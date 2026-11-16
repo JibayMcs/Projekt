@@ -35,6 +35,13 @@ const SOURCE_LABELS: Record<ModulationSource, string> = {
   'lfo.saw': 'LFO dents de scie',
   'lfo.square': 'LFO carré',
   'lfo.random': 'Hasard doux',
+  'link.macro': 'Link : macro',
+  'link.level': 'Link : niveau',
+  'link.note': 'Link : note',
+  'link.hit': 'Link : impact',
+  'link.beat': 'Link : temps',
+  'link.bar': 'Link : mesure',
+  'link.pulse': 'Link : pulsation',
 };
 
 function nextFreeIndex(scene: Scene): number {
