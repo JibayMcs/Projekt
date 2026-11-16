@@ -25,7 +25,7 @@ cp "$DLL" "$OUT/$NAME.vst3"
 echo "DLL importees :"
 IMPORTS=$(x86_64-w64-mingw32-objdump -p "$OUT/$NAME.vst3" | sed -n 's/^[[:space:]]*DLL Name: //p' | sort -u)
 echo "$IMPORTS"
-BAD=$(echo "$IMPORTS" | grep -viE '^(kernel32|user32|advapi32|ntdll|ws2_32|msvcrt|api-ms-win-[a-z0-9-]+|ucrtbase|bcrypt|userenv|shell32|ole32|oleaut32|gdi32|comdlg32|secur32|crypt32|iphlpapi|rpcrt4|synchronization|ncrypt)\.dll$' || true)
+BAD=$(echo "$IMPORTS" | grep -viE '^(kernel32|user32|advapi32|ntdll|ws2_32|msvcrt|api-ms-win-[a-z0-9-]+|ucrtbase|bcrypt|userenv|shell32|ole32|oleaut32|gdi32|comdlg32|secur32|crypt32|iphlpapi|rpcrt4|synchronization|ncrypt|bcryptprimitives)\.dll$' || true)
 if [ -n "$BAD" ]; then
   echo "ERREUR : DLL non systeme importees :" >&2
   echo "$BAD" >&2

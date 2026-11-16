@@ -1,4 +1,8 @@
 #!/bin/sh
-# Lance les tests du plugin Projekt Link, s'il existe.
+# Lance les tests du coeur Projekt Link puis compile le crate du plugin (nih-plug, VST3),
+# pour qu'une erreur de compilation du plugin fasse echouer la gate.
 [ -f plugins/projekt-link/Cargo.toml ] || { echo "Pas de plugin."; exit 0; }
-cd plugins/projekt-link && exec cargo test --quiet
+set -e
+cd plugins/projekt-link
+cargo test --quiet
+(cd plugin && cargo build --quiet)
