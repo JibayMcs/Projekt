@@ -26,14 +26,14 @@ enabled = true
 
 [[gate]]
 name = "tests-js"
-command = 'files=$(ls packages/*/test/*.test.ts 2>/dev/null); [ -z "$files" ] || node --test $files'
+command = "sh scripts/test-js.sh"
 dir = ""
 timeout = 300
 enabled = true
 
 [[gate]]
 name = "plugin-rust"
-command = "[ ! -f plugins/projekt-link/Cargo.toml ] || (cd plugins/projekt-link && cargo test --quiet)"
+command = "sh scripts/test-plugin.sh"
 dir = ""
 timeout = 900
 enabled = true
