@@ -83,15 +83,9 @@ export class LinkHub {
   }
 }
 
-/**
- * Opération qui enregistre le nom d'un slot dans scene.link.slots (chaîne vide = nom retiré).
- * Le cœur n'a pas encore d'opération dédiée : « set_link » (remplace scene.link) est celle qu'il doit exposer.
- */
-export function slotNameOp(scene: Scene, slot: number, name: string): SceneOp {
-  const slots = { ...(scene.link?.slots ?? {}) };
-  if (name) slots[String(slot)] = name;
-  else delete slots[String(slot)];
-  return { op: 'set_link', link: { slots } } as unknown as SceneOp;
+/** Opération qui enregistre le nom d'un slot dans la scène (chaîne vide = nom retiré). Ne touche qu'à ce slot. */
+export function slotNameOp(slot: number, name: string): SceneOp {
+  return { op: 'set_link_slot', slot, name };
 }
 
 /** Libellé d'un slot : « 2 - Kick » ou « 2 ». */
@@ -122,7 +116,7 @@ export function abletonSection(scene: Scene, hub: LinkHub, apply: (ops: SceneOp[
       class: 'grow',
       placeholder: `Slot ${n}`,
       value: scene.link?.slots[key] ?? '',
-      onchange: (e: Event) => apply([slotNameOp(scene, n, (e.target as HTMLInputElement).value.trim())]),
+      onchange: (e: Event) => apply([slotNameOp(n, (e.target as HTMLInputElement).value.trim())]),
     });
     const kind = h('span', { class: 'value link-kind' });
     const level = h('div');

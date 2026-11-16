@@ -52,6 +52,8 @@ export const SceneOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('remove_modulation'), id: z.string() }),
   z.object({ op: z.literal('set_calibration'), calibration: CalibrationSchema }),
   z.object({ op: z.literal('set_output'), output: patchSchema(OutputSchema) }),
+  /** Nomme un seul slot Projekt Link (nom vide = retire le nom), sans toucher aux autres slots. */
+  z.object({ op: z.literal('set_link_slot'), slot: z.number().int().min(1).max(16), name: z.string() }),
 ]);
 
 /** Forme acceptée en entrée : les champs qui ont une valeur par défaut peuvent être omis. */
@@ -152,6 +154,14 @@ export function applyOp(scene: Scene, rawOp: SceneOp): Scene {
     case 'set_output':
       s.output = { ...s.output, ...op.output };
       break;
+    case 'set_link_slot': {
+      const slots = { ...(s.link?.slots ?? {}) };
+      const key = String(op.slot);
+      if (op.name) slots[key] = op.name;
+      else delete slots[key];
+      s.link = { ...s.link, slots };
+      break;
+    }
   }
 
   validateReferences(s);
