@@ -5,6 +5,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { pathToFileURL } from 'node:url';
 import { allEffects, createScene, SceneStore, type AudioFrame, type EffectModule, type Scene, type SceneOp } from '@projekt/core';
 import { startBridge } from './bridge.ts';
+import { startLinkReceiver, type LinkReceiver } from './link.ts';
 import { EffectLibrary } from './effects.ts';
 import { encodeGrayPng } from './png.ts';
 
@@ -25,6 +26,7 @@ const store = new SceneStore();
 let scenePath: string | undefined;
 let consoleWin: BrowserWindow | null = null;
 let projectorWin: BrowserWindow | null = null;
+let linkReceiver: LinkReceiver | null = null;
 
 const autosavePath = () => join(app.getPath('userData'), 'current-scene.json');
 
@@ -377,7 +379,13 @@ app.whenReady().then(async () => {
     },
   });
 
+  // Projekt Link : un port pris ne doit jamais empêcher l'app de démarrer.
+  startLinkReceiver({ onState: (state) => broadcast('link:state', state) })
+    .then((r) => (linkReceiver = r))
+    .catch((e: Error) => console.warn(`Projekt Link indisponible : ${e.message}`));
+
   screen.on('display-added', () => projectorWin || createProjector());
 });
 
+app.on('before-quit', () => linkReceiver?.close());
 app.on('window-all-closed', () => app.quit());
