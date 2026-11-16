@@ -1,5 +1,7 @@
 import { effectParams, getEffect } from './effects.ts';
-import type { ModulationSource, Scene } from './scene.ts';
+import { linkBarPhase, linkBeatPhase, linkHit, linkLevel, linkMacro, linkNote, linkPulse } from './link.ts';
+import type { LinkState } from './link.ts';
+import type { Modulation, Scene } from './scene.ts';
 
 /** Valeurs audio normalisées entre 0 et 1, produites à chaque image par l'analyseur. */
 export interface AudioFrame {
@@ -13,8 +15,18 @@ export interface AudioFrame {
 
 export const SILENCE: AudioFrame = { bass: 0, mid: 0, high: 0, energy: 0, onset: 0 };
 
-function sourceValue(source: ModulationSource, audio: AudioFrame, time: number, rate: number): number {
-  switch (source) {
+/** Valeur brute (avant lissage et amount) d'une source, `linkNow` étant l'instant courant dans l'horloge de `link`. */
+export function modulationSourceValue(
+  m: Modulation,
+  audio: AudioFrame,
+  time: number,
+  link: LinkState | undefined,
+  linkNow: number,
+): number {
+  const rate = m.rate;
+  const slot = m.slot ?? 1;
+  const release = m.release ?? 0.3;
+  switch (m.source) {
     case 'audio.bass':
       return audio.bass;
     case 'audio.mid':
@@ -37,6 +49,20 @@ function sourceValue(source: ModulationSource, audio: AudioFrame, time: number, 
       return (rate * time) % 1 < 0.5 ? 1 : 0;
     case 'lfo.random':
       return smoothRandom(rate * time);
+    case 'link.macro':
+      return link ? linkMacro(link, slot, m.index ?? 1) : 0;
+    case 'link.level':
+      return link ? linkLevel(link, slot) : 0;
+    case 'link.note':
+      return link ? linkNote(link, slot, m.note ?? -1, m.attack ?? 0.01, release, linkNow) : 0;
+    case 'link.hit':
+      return link ? linkHit(link, slot, m.note ?? -1, release, linkNow) : 0;
+    case 'link.beat':
+      return link ? linkBeatPhase(link, linkNow) : 0;
+    case 'link.bar':
+      return link ? linkBarPhase(link, linkNow) : 0;
+    case 'link.pulse':
+      return link ? linkPulse(link, release, linkNow) : 0;
   }
 }
 
@@ -60,7 +86,17 @@ function smoothRandom(t: number): number {
 export class ModulationEngine {
   private smoothed = new Map<string, number>();
 
-  evaluate(scene: Scene, audio: AudioFrame, time: number): Map<string, Record<string, number>> {
+  /**
+   * `link` : état Projekt Link (sans lui, les sources link.* valent 0).
+   * `linkNow` : instant courant dans la même horloge (en secondes) que ceux de `link` ; par défaut `time`.
+   */
+  evaluate(
+    scene: Scene,
+    audio: AudioFrame,
+    time: number,
+    link?: LinkState,
+    linkNow: number = time,
+  ): Map<string, Record<string, number>> {
     const out = new Map<string, Record<string, number>>();
     for (const e of scene.effects) out.set(e.id, effectParams(e.type, e.params));
 
@@ -70,7 +106,7 @@ export class ModulationEngine {
       const def = effect && getEffect(effect.type)?.params[m.target.param];
       if (!params || !def) continue;
 
-      const raw = sourceValue(m.source, audio, time, m.rate);
+      const raw = modulationSourceValue(m, audio, time, link, linkNow);
       const prev = this.smoothed.get(m.id) ?? raw;
       const v = prev * m.smoothing + raw * (1 - m.smoothing);
       this.smoothed.set(m.id, v);

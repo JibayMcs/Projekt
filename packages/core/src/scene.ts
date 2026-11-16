@@ -57,6 +57,13 @@ export const MODULATION_SOURCES = [
   'lfo.saw',
   'lfo.square',
   'lfo.random',
+  'link.macro',
+  'link.level',
+  'link.note',
+  'link.hit',
+  'link.beat',
+  'link.bar',
+  'link.pulse',
 ] as const;
 
 /** Relie une source (audio, LFO) à un paramètre d'effet : valeur = base + source * amount. */
@@ -69,6 +76,16 @@ export const ModulationSchema = z.object({
   smoothing: z.number().min(0).max(0.99).default(0.6),
   /** Fréquence en Hz, utilisée seulement par les LFO. */
   rate: z.number().positive().default(0.1),
+  /** Sources link.* : slot Projekt Link (1 à 16, défaut 1). */
+  slot: z.number().int().min(1).max(16).optional(),
+  /** link.macro : numéro de la macro (1 à 8, défaut 1). */
+  index: z.number().int().min(1).max(8).optional(),
+  /** link.note et link.hit : note MIDI suivie (-1 = toutes, défaut -1). */
+  note: z.number().int().min(-1).max(127).optional(),
+  /** link.note : durée de montée en secondes (défaut 0.01). */
+  attack: z.number().min(0).optional(),
+  /** link.note, link.hit et link.pulse : durée de descente en secondes (défaut 0.3). */
+  release: z.number().min(0).optional(),
 });
 
 export const PaletteSchema = z.object({
@@ -140,6 +157,11 @@ export const AssetsSchema = z.object({
   revision: z.number().int().min(0).default(0),
 });
 
+/** Noms donnés aux slots de Projekt Link (« Kick », « Basse »...), clés "1" à "16". */
+export const LinkSchema = z.object({
+  slots: z.record(z.string().regex(/^([1-9]|1[0-6])$/, 'Slot attendu : 1 à 16'), z.string()).default({}),
+});
+
 export const SceneSchema = z.object({
   version: z.literal(SCENE_VERSION),
   name: z.string().default('Nouvelle scène'),
@@ -148,6 +170,7 @@ export const SceneSchema = z.object({
   regions: z.array(RegionSchema).default([]),
   effects: z.array(EffectSchema).default([]),
   modulations: z.array(ModulationSchema).default([]),
+  link: LinkSchema.optional(),
   calibration: CalibrationSchema.default({}),
   output: OutputSchema.default({
     brightness: 1,
