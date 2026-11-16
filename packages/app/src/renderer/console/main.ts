@@ -5,6 +5,7 @@ import { api } from '../shared/api.ts';
 import { CalibrationEditor } from './calibration.ts';
 import { LayerEditor } from './layers.ts';
 import { h } from './dom.ts';
+import { LinkHub } from './link.ts';
 import { renderPanel, type PanelContext } from './panel.ts';
 
 const $ = <T extends Element>(sel: string) => document.querySelector<T>(sel)!;
@@ -94,7 +95,8 @@ const panel = $<HTMLElement>('#panel');
 const apply = (ops: SceneOp[], coalesceKey?: string) => {
   api.apply(ops, coalesceKey).catch((e: Error) => console.error(e.message));
 };
-const ctx: PanelContext = { apply, audio };
+const link = new LinkHub();
+const ctx: PanelContext = { apply, audio, link };
 
 // Reconstruire le panneau pendant qu'on manipule un curseur casserait le geste :
 // on attend la fin de l'interaction.
@@ -145,7 +147,10 @@ function onScene(next: Scene): void {
 }
 onScene(scene);
 api.onScene(onScene);
-api.onLink((state) => renderer.setLink(state));
+api.onLink((state) => {
+  renderer.setLink(state);
+  link.setState(state);
+});
 api.onEffectModules((modules) => {
   setUserEffects(modules);
   refreshPanel();
@@ -196,6 +201,7 @@ const loop = () => {
   renderer.setAudio(frame);
   calibration.renderer.setAudio(frame);
   for (const n of meterNames) meterBars[n].style.width = `${frame[n] * 100}%`;
+  link.tick();
   if (!wrap.hidden) renderer.render();
   if (!calibrationTab.hidden) calibration.render();
   requestAnimationFrame(loop);

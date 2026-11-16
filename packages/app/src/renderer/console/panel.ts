@@ -1,10 +1,13 @@
 import {
   MAX_EFFECT_STACK,
+  LINK_MACROS,
+  LINK_SLOTS,
   MODULATION_SOURCES,
   effectParams,
   effectTypes,
   getEffect,
   type Effect,
+  type Modulation,
   type ModulationSource,
   type Region,
   type Scene,
@@ -13,6 +16,7 @@ import {
 import { api } from '../shared/api.ts';
 import { defaultColor } from './colors.ts';
 import { h, slider } from './dom.ts';
+import { abletonSection, noteName, slotLabel, type LinkHub } from './link.ts';
 
 export interface PanelContext {
   apply: (ops: SceneOp[], coalesceKey?: string) => void;
@@ -22,6 +26,7 @@ export interface PanelContext {
     stop: () => void;
     meters: HTMLElement;
   };
+  link: LinkHub;
 }
 
 const SOURCE_LABELS: Record<ModulationSource, string> = {
@@ -35,13 +40,13 @@ const SOURCE_LABELS: Record<ModulationSource, string> = {
   'lfo.saw': 'LFO dents de scie',
   'lfo.square': 'LFO carré',
   'lfo.random': 'Hasard doux',
-  'link.macro': 'Link : macro',
-  'link.level': 'Link : niveau',
-  'link.note': 'Link : note',
-  'link.hit': 'Link : impact',
-  'link.beat': 'Link : temps',
-  'link.bar': 'Link : mesure',
-  'link.pulse': 'Link : pulsation',
+  'link.macro': 'Ableton - Macro',
+  'link.level': 'Ableton - Niveau de piste',
+  'link.note': 'Ableton - Note (enveloppe)',
+  'link.hit': 'Ableton - Note (impulsion)',
+  'link.beat': 'Ableton - Temps',
+  'link.bar': 'Ableton - Mesure',
+  'link.pulse': 'Ableton - Pulsation',
 };
 
 function nextFreeIndex(scene: Scene): number {
@@ -288,6 +293,22 @@ function effectCard(e: Effect, scene: Scene, ctx: PanelContext): HTMLElement {
   );
 }
 
+type ModPatch = Partial<Pick<Modulation, 'amount' | 'smoothing' | 'rate' | 'slot' | 'index' | 'note' | 'attack' | 'release'>> & {
+  source?: ModulationSource | '';
+  param?: string;
+};
+
+type LinkField = 'slot' | 'index' | 'note' | 'attack' | 'release';
+
+/** Réglages utiles selon la source link.*. */
+const LINK_FIELDS: Partial<Record<ModulationSource, LinkField[]>> = {
+  'link.macro': ['slot', 'index'],
+  'link.level': ['slot'],
+  'link.note': ['slot', 'note', 'attack', 'release'],
+  'link.hit': ['slot', 'note', 'release'],
+  'link.pulse': ['release'],
+};
+
 /** Une modulation par effet dans l'interface ; l'IA peut en poser davantage via MCP. */
 function modulationRow(e: Effect, scene: Scene, ctx: PanelContext): HTMLElement {
   const def = getEffect(e.type)!;
@@ -295,29 +316,113 @@ function modulationRow(e: Effect, scene: Scene, ctx: PanelContext): HTMLElement 
   const id = mod?.id ?? `${e.id}-mod`;
   const paramNames = Object.keys(def.params);
 
-  const set = (patch: { source?: ModulationSource | ''; param?: string; amount?: number; rate?: number }, key?: string) => {
+  const set = (patch: ModPatch, key?: string) => {
     const source = patch.source ?? mod?.source ?? '';
     if (!source) {
       if (mod) ctx.apply([{ op: 'remove_modulation', id: mod.id }]);
       return;
     }
+    const { source: _source, param, ...rest } = patch;
     ctx.apply(
       [
         {
           op: 'upsert_modulation',
           modulation: {
+            amount: 0.5,
+            smoothing: 0.6,
+            rate: 0.1,
+            ...mod,
+            ...rest,
             id,
             source,
-            target: { effectId: e.id, param: patch.param ?? mod?.target.param ?? paramNames[0]! },
-            amount: patch.amount ?? mod?.amount ?? 0.5,
-            smoothing: mod?.smoothing ?? 0.6,
-            rate: patch.rate ?? mod?.rate ?? 0.1,
+            target: { effectId: e.id, param: param ?? mod?.target.param ?? paramNames[0]! },
           },
         },
       ],
       key,
     );
   };
+
+  const fields: LinkField[] = mod ? (LINK_FIELDS[mod.source] ?? []) : [];
+  const note = mod?.note ?? -1;
+  const learnMode = mod?.source === 'link.macro' ? 'macro' : mod?.source === 'link.note' || mod?.source === 'link.hit' ? 'note' : null;
+  const learning = !!mod && ctx.link.learningId === mod.id;
+
+  const learnButton =
+    mod && learnMode
+      ? h(
+          'button',
+          {
+            title: learnMode === 'note' ? 'Jouer une note dans Ableton pour régler le slot et la note' : 'Bouger une macro dans Ableton pour régler le slot et la macro',
+            class: learning ? 'active' : '',
+            onclick: (ev: Event) => {
+              const btn = ev.target as HTMLButtonElement;
+              if (ctx.link.learningId === mod.id) {
+                ctx.link.cancelLearn();
+                btn.textContent = 'Apprendre';
+                btn.classList.remove('active');
+                return;
+              }
+              btn.textContent = 'En attente...';
+              btn.classList.add('active');
+              ctx.link.learn(mod.id, learnMode, (r) => set(learnMode === 'note' ? { slot: r.slot, note: r.note } : { slot: r.slot, index: r.index }));
+            },
+          },
+          learning ? 'En attente...' : 'Apprendre',
+        )
+      : null;
+
+  const linkRows: (HTMLElement | false)[] = [];
+  if (mod) {
+    linkRows.push(
+      fields.includes('slot') &&
+        h(
+          'div',
+          { class: 'row' },
+          h('label', {}, 'Slot'),
+          h(
+            'select',
+            { class: 'grow', onchange: (ev: Event) => set({ slot: Number((ev.target as HTMLSelectElement).value) }) },
+            ...Array.from({ length: LINK_SLOTS }, (_, i) => h('option', { value: String(i + 1), selected: (mod.slot ?? 1) === i + 1 }, slotLabel(scene, i + 1))),
+          ),
+          learnButton,
+        ),
+      fields.includes('index') &&
+        h(
+          'div',
+          { class: 'row' },
+          h('label', {}, 'Macro'),
+          h(
+            'select',
+            { class: 'grow', onchange: (ev: Event) => set({ index: Number((ev.target as HTMLSelectElement).value) }) },
+            ...Array.from({ length: LINK_MACROS }, (_, i) => h('option', { value: String(i + 1), selected: (mod.index ?? 1) === i + 1 }, `Macro ${i + 1}`)),
+          ),
+        ),
+      fields.includes('note') &&
+        h(
+          'div',
+          { class: 'row', title: 'Note MIDI suivie (-1 = toutes les notes)' },
+          h('label', {}, 'Note'),
+          h('input', {
+            type: 'number',
+            class: 'grow',
+            min: '-1',
+            max: '127',
+            step: '1',
+            value: String(note),
+            onchange: (ev: Event) => {
+              const v = Math.round(Number((ev.target as HTMLInputElement).value));
+              set({ note: Number.isFinite(v) ? Math.min(127, Math.max(-1, v)) : -1 });
+            },
+          }),
+          h('span', { class: 'value note-name' }, noteName(note)),
+        ),
+      fields.includes('attack') &&
+        slider({ label: 'Attack (s)', title: 'Durée de montée', value: mod.attack ?? 0.01, min: 0, max: 2, onInput: (v) => set({ attack: v }, `attack:${mod.id}`) }),
+      fields.includes('release') &&
+        slider({ label: 'Release (s)', title: 'Durée de descente', value: mod.release ?? 0.3, min: 0, max: 4, onInput: (v) => set({ release: v }, `release:${mod.id}`) }),
+    );
+  }
 
   return h(
     'div',
@@ -339,7 +444,9 @@ function modulationRow(e: Effect, scene: Scene, ctx: PanelContext): HTMLElement 
           ...paramNames.map((n) => h('option', { value: n, selected: mod.target.param === n }, n)),
         ),
     ),
+    ...linkRows.filter((r): r is HTMLElement => !!r),
     mod && slider({ label: 'Quantité', value: mod.amount, min: -2, max: 2, onInput: (v) => set({ amount: v }, `mod:${mod.id}`) }),
+    mod && slider({ label: 'Lissage', title: '0 = brut, proche de 1 = très lissé', value: mod.smoothing, min: 0, max: 0.99, onInput: (v) => set({ smoothing: v }, `smooth:${mod.id}`) }),
     mod?.source.startsWith('lfo.') &&
       slider({ label: 'Fréquence (Hz)', title: 'Cycles par seconde', value: mod.rate, min: 0.01, max: 4, onInput: (v) => set({ rate: v }, `rate:${mod.id}`) }),
   );
@@ -410,6 +517,7 @@ export function renderPanel(root: HTMLElement, scene: Scene, ctx: PanelContext):
     ...filesSection(scene, ctx),
     ...regionsSection(scene, ctx),
     ...effectsSection(scene, ctx),
+    ...abletonSection(scene, ctx.link, ctx.apply),
     ...audioSection(ctx),
     ...outputSection(scene, ctx),
   );
