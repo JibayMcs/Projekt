@@ -145,6 +145,7 @@ function onScene(next: Scene): void {
 }
 onScene(scene);
 api.onScene(onScene);
+api.onLink((state) => renderer.setLink(state));
 api.onEffectModules((modules) => {
   setUserEffects(modules);
   refreshPanel();

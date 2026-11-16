@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
-import type { AudioFrame, EffectModule, Scene, SceneOp } from '@projekt/core';
+import type { AudioFrame, LinkState, EffectModule, Scene, SceneOp } from '@projekt/core';
 
 function on<T>(channel: string, cb: (payload: T) => void): () => void {
   const listener = (_e: IpcRendererEvent, payload: T) => cb(payload);
@@ -51,6 +51,8 @@ const api = {
 
   sendAudio: (frame: AudioFrame) => ipcRenderer.send('audio:frame', frame),
   onAudio: (cb: (frame: AudioFrame) => void) => on('audio:frame', cb),
+  /** État Projekt Link (Ableton), au plus 60 fois par seconde. */
+  onLink: (cb: (state: LinkState) => void) => on('link:state', cb),
 
   onSnapshotRequest: (cb: (req: { id: number; width?: number }) => string) =>
     on<{ id: number; width?: number }>('snapshot:request', (req) => ipcRenderer.send(`snapshot:${req.id}`, cb(req))),
