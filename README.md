@@ -124,6 +124,42 @@ Outils de scène : `describe_capabilities`, `get_scene`, `snapshot` (l'IA voit l
 `apply_ops` (lot atomique), `undo`, `redo`, `save_scene`, `load_scene`, `create_effect`, `remove_effect_module`.
 Chaque appel de l'IA s'annule en une fois avec Ctrl+Z dans la console.
 
+## Piloter depuis Ableton (Projekt Link)
+
+Le plugin VST3 **Projekt Link** envoie depuis Ableton les notes, des macros automatisables, le niveau de piste
+et le transport vers Projekt (OSC sur UDP, port 47810 par défaut, `PROJEKT_LINK_PORT` pour en changer).
+Installation du plugin : [plugins/projekt-link/README.md](plugins/projekt-link/README.md). Protocole complet :
+[docs/projekt-link.md](docs/projekt-link.md).
+
+Chaque instance du plugin a un **slot** (1 à 16) : l'identité de la piste. Dans la console, la section
+**Ableton** du panneau montre en direct la connexion, le transport, et pour chaque slot actif son niveau, ses
+macros et ses dernières notes. Le nom d'un slot (« Kick », « Basse »...) se saisit à cet endroit et s'enregistre
+dans la scène.
+
+Sources de modulation, à choisir dans la modulation d'un effet :
+
+| Source | Valeur | Réglages |
+|---|---|---|
+| Ableton - Macro | la macro, de 0 à 1 | slot, macro 1-8 |
+| Ableton - Niveau de piste | le niveau audio de la piste | slot |
+| Ableton - Note (enveloppe) | monte à l'attaque, tient, redescend au relâchement | slot, note (-1 = toutes), attack, release |
+| Ableton - Note (impulsion) | vélocité à chaque note, puis décroît | slot, note, release |
+| Ableton - Temps | phase dans la noire (0 à 1) | - |
+| Ableton - Mesure | phase dans la mesure (0 à 1) | - |
+| Ableton - Pulsation | 1 à chaque temps, puis décroît | release |
+
+Tous ont aussi la quantité et le lissage. Le bouton **Apprendre** attend la prochaine note jouée (ou la
+prochaine macro bougée) dans Ableton et règle tout seul le slot et la note (ou la macro).
+
+Exemples :
+
+1. **Kick -> flash** : mettre Projekt Link Notes sur la piste du kick (slot 1, nommé « Kick »). Sur un effet de
+   lumière, choisir « Ableton - Note (impulsion) », cliquer sur **Apprendre**, jouer le kick, puis régler le
+   release vers 0,2 s et la quantité sur le paramètre d'intensité.
+2. **Macro automatisée -> paramètre d'effet** : sur une piste, charger Projekt Link FX (slot 2) et automatiser
+   sa macro 1 dans Ableton. Sur l'effet, choisir « Ableton - Macro », slot 2, macro 1, et la cible : le paramètre
+   suit la courbe d'automation, avec un peu de lissage pour adoucir les paliers.
+
 ## Préparer un dessin et le masquer (MCP)
 
 Demande simplement à Claude : « importe ~/Images/mon-dessin.webp et prépare les régions ciel, eau, tours... ».
