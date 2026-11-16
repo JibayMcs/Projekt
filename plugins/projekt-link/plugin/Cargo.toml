@@ -1,0 +1,20 @@
+[package]
+name = "projekt_link"
+version = "0.1.0"
+edition = "2021"
+description = "Projekt Link : plugins VST3 (Notes et FX) qui envoient notes, macros, niveau et transport a Projekt en OSC/UDP"
+license = "MIT"
+
+# Espace de travail propre, separe du crate projekt-link-core (qui se teste hors ligne).
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", default-features = false }
+projekt-link-core = { path = ".." }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
