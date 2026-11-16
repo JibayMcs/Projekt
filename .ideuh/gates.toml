@@ -1,0 +1,39 @@
+# Vérifications des tâches parallèles d'IDEuh, lancées dans le worktree de chaque tâche,
+# dans l'ordre. Une gate échoue si sa commande sort avec un code non nul.
+#
+# [[gate]]
+# name = "tests"            # nom affiché
+# command = "npm test"      # lancée par sh -c, avec CI=1
+# dir = ""                  # sous-dossier du projet (vide = racine)
+# timeout = 900             # délai maximal, en secondes
+# enabled = true
+# baseline = false          # true : les échecs déjà présents sur la base du run sont tolérés
+# junit = ""                # rapport JUnit écrit par la commande, pour comparer test par test
+#
+# Variables utilisables dans les commandes (et dans .ideuh/worktree.toml) : {worktree},
+# {slug}, {task_id}, {root} ; aussi en variables d'environnement IDEUH_WORKTREE, IDEUH_SLUG,
+# IDEUH_TASK_ID, IDEUH_ROOT. Exemple : DB_DATABASE=app_wt_{slug} php artisan test
+#
+# Attention aux ressources partagées : des tests lancés dans plusieurs worktrees en même
+# temps sur la même base de données se marchent dessus.
+
+[[gate]]
+name = "typecheck"
+command = "npm run typecheck"
+dir = ""
+timeout = 900
+enabled = true
+
+[[gate]]
+name = "tests-js"
+command = 'files=$(ls packages/*/test/*.test.ts 2>/dev/null); [ -z "$files" ] || node --test $files'
+dir = ""
+timeout = 300
+enabled = true
+
+[[gate]]
+name = "plugin-rust"
+command = "[ ! -f plugins/projekt-link/Cargo.toml ] || (cd plugins/projekt-link && cargo test --quiet)"
+dir = ""
+timeout = 900
+enabled = true

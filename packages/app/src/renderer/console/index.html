@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' projekt-asset: data: blob:; media-src 'self' projekt-asset: blob:; connect-src 'self' projekt-asset: ws:; style-src 'self' 'unsafe-inline'" />
+    <title>Projekt</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <strong>Projekt</strong>
+      <span id="scene-name"></span>
+      <nav>
+        <button data-action="new">Nouveau</button>
+        <button data-action="open">Ouvrir</button>
+        <button data-action="save">Enregistrer</button>
+        <button data-action="save-as">Enregistrer sous</button>
+        <button data-action="undo" title="Ctrl+Z">Annuler</button>
+        <button data-action="redo" title="Ctrl+Maj+Z">Rétablir</button>
+      </nav>
+    </header>
+    <main>
+      <section id="stage">
+        <div class="tabs">
+          <button data-tab="preview" class="active">Aperçu</button>
+          <button data-tab="layers">Calques</button>
+          <button data-tab="calibration">Calage</button>
+        </div>
+        <div id="preview-wrap"><canvas id="preview"></canvas></div>
+        <div id="layers" hidden></div>
+        <div id="calibration" hidden>
+          <div id="calib-toolbar"></div>
+          <div id="calib-area"></div>
+        </div>
+      </section>
+      <aside id="panel"></aside>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

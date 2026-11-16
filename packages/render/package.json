@@ -1,0 +1,17 @@
+{
+  "name": "@projekt/render",
+  "version": "0.1.0",
+  "description": "Moteur de rendu Three.js : régions, effets, calage et sortie projecteur.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@projekt/core": "0.1.0",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@types/three": "^0.186.0"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "type": "aurore",
+  "label": "Aurore",
+  "description": "Voiles colorés qui ondulent lentement sur la zone, du vert au violet.",
+  "params": {
+    "speed": { "default": 0.2, "min": 0, "max": 2, "description": "Vitesse de dérive" },
+    "intensity": { "default": 0.7, "min": 0, "max": 1, "description": "Force des voiles" }
+  },
+  "color": "float n = fbm(vec2(ruv.x * 3.0 + uTime * p[0], ruv.y * 1.5));\nvec3 tint = mix(vec3(0.2, 1.0, 0.6), vec3(0.6, 0.3, 1.0), n);\nreturn mix(c, c * tint * 1.6, p[1] * smoothstep(0.3, 0.7, n));"
+}

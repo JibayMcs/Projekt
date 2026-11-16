@@ -1,0 +1,14 @@
+# Préparation des worktrees des tâches d'IDEuh (et du run d'intégration), à leur création.
+# setup    : commande lancée par sh -c dans le worktree (composer install, npm ci…)
+# copy     : fichiers ou dossiers copiés du projet principal (.env…)
+# hardlink : dossiers repris en liens physiques (vendor, public/build…)
+# env      : variables d'environnement des agents, des gates et de setup
+# Variables : {worktree}, {slug}, {task_id}, {root} (aussi IDEUH_WORKTREE, IDEUH_SLUG…).
+# Exemple d'isolation : [worktree.env] DB_DATABASE = "app_wt_{slug}"
+[worktree]
+setup = ""
+copy = []
+hardlink = ["node_modules"]
+timeout = 1800
+
+[worktree.env]

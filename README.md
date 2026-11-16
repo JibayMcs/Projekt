@@ -1,0 +1,192 @@
+# Projekt
+
+Transforme un dessin imprimé en **tableau vivant** : un vidéoprojecteur éclaire chaque zone du dessin
+(ciel, eau, pierres...) avec ses couleurs et ses effets animés, synchronisés à la musique.
+Tout se règle à la main dans la console, ou en le demandant à une IA via MCP.
+
+Le trait du dessin n'est jamais redessiné : on projette seulement de la lumière dans des zones
+définies par un **masque**. La géométrie de l'œuvre reste donc exacte.
+
+## Démarrer
+
+```sh
+npm install        # installe aussi le binaire Electron
+npm run dev        # console + fenêtre projecteur
+```
+
+Si un second écran (le projecteur en HDMI) est branché, la sortie s'y ouvre en plein écran.
+Sinon, elle s'ouvre dans une fenêtre.
+
+Pour essayer : **Ouvrir** → `examples/demo/scene.projekt.json`.
+
+## Fonctionnement
+
+| Élément | Rôle |
+|---|---|
+| **Dessin** | Scan ou fichier source. Sert à l'aperçu et au calage, pas à la projection. |
+| **Masque** | PNG de même cadrage : le canal rouge vaut l'index de la région (1 à 255, 0 = rien). |
+| **Régions** | Par index du masque : une couleur unie, **l'image du dessin** ou un **média** (image, vidéo MP4/WebM en boucle, calé dans la région) teintés par la couleur (blanc = couleurs d'origine), et une opacité. Hors des régions : noir, ou l'image du dessin (*Hors calques*). Idéal pour projeter une version colorisée sur un print noir et blanc et n'en animer que certaines zones. |
+| **Effets** | 14 effets intégrés, **empilables** (4 par région, dans l'ordre de la liste) : respiration, écoulement, rotation de teinte, scintillement, ondulation, vent, pixelisation, balayage lumineux, écriture, étincelles, trait vivant, pluie, éclairs, jour/nuit. Et des effets perso (voir plus bas). |
+| **Modulations** | Relient un paramètre d'effet à une source : basses, médiums, aigus, attaques, LFO sinus, triangle, dents de scie, carré, hasard doux. |
+| **Calage** | Onglet *Calage*, vu comme sur le mur. Mode *Déformation* : coins libres, milieux de bord pour étirer un côté, intérieur pour tout déplacer, grille 3x3 à 6x6 ; flèches = coin choisi, Ctrl+flèches = tout, + / − = taille. Orientation du projecteur (couché à 90° ou 270°, à l'envers, rétroprojection). Mode *Masques noirs* : zones noires et zone visible tracées sur l'image projetée, pour couper ce qui déborde sur un cadre. |
+| **Sortie** | Luminosité, contraste et gamma du projecteur. |
+
+La scène est un fichier JSON. Les ressources placées à côté sont enregistrées en chemins relatifs :
+un dossier de scène peut se partager tel quel. La scène courante est aussi enregistrée automatiquement
+et rechargée au lancement, calage compris.
+
+## Table à calque (onglet Calques)
+
+Pour construire les masques à la main, à la tablette graphique (Wacom) ou à la souris, en regardant le mur :
+
+- le dessin sert de **fond de référence** dans la console, il n'est **pas projeté** ;
+- sur le mur, on voit les calques et une **croix de visée** qui suit le stylo ;
+- les autres calques sont atténués sur le mur pour voir ce qu'on peint.
+
+| Outil | Touche | Rôle |
+|---|---|---|
+| Pinceau | B | Peint le calque ; la pression du stylo règle la taille. Alt : efface. |
+| Gomme | E | Efface le calque courant (le bout gomme du stylo aussi). |
+| Contour | L | Contour à main levée, rempli au relâché. Alt : retire. |
+| Polygone | P | Un clic par sommet ; double-clic ou Entrée pour fermer. |
+| Pot | G | Remplit la zone cliquée, arrêtée par le trait du dessin, par les contours Canny ou par les calques. |
+
+**Calques exclusifs** : un pixel n'appartient qu'à un calque, peindre un calque le retire des autres.
+*Protéger les autres calques* fait l'inverse : on ne peint que dans le vide. *Remplir le reste* donne au
+calque courant tout ce qui n'est à personne. `[` et `]` changent la taille, molette pour zoomer, Espace
+ou clic molette pour se déplacer, Ctrl+Z pour annuler un trait.
+
+**Feuille blanche** : sans aucun dessin numérique, on part d'une feuille vierge (A4/A3, carré, 16:9 ou
+proportions du projecteur) et on construit ses formes directement sur le mur, à la MadMapper.
+
+Tout est enregistré automatiquement dans `mask.png` et `masks/<calque>.png`, les mêmes fichiers que
+ceux du MCP : on peut alterner masquage par l'IA et retouche au stylo.
+
+## Lettrages animés
+
+Un calque posé sur les lettres (pot de peinture dans l'intérieur des lettres, ou contour autour du titre),
+en *Image du dessin* ou en couleur, puis :
+
+- **Écriture** : le lettrage apparaît dans un sens, reste affiché, puis recommence ;
+- **Balayage lumineux** : un reflet traverse les lettres, puis une pause ;
+- **Étincelles** : un lettrage doré qui scintille.
+
+## Effets perso (modules)
+
+Chaque effet est un module : des paramètres bornés et un peu de GLSL. Pour en ajouter un, déposer un
+fichier JSON dans le dossier `effets` des données de l'application (`~/.config/Projekt/effets` sous Linux) :
+il est chargé aussitôt, sans redémarrer, et apparaît dans la liste des effets. Exemple : `examples/effets/aurore.json`.
+
+```json
+{
+  "type": "aurore",
+  "label": "Aurore",
+  "params": { "speed": { "default": 0.2, "min": 0, "max": 2 } },
+  "color": "float n = fbm(vec2(ruv.x * 3.0 + uTime * p[0], ruv.y));\nreturn c * mix(vec3(0.2, 1.0, 0.6), vec3(0.6, 0.3, 1.0), n);"
+}
+```
+
+- `color` : corps de `vec3 f(vec3 c, vec2 uv, vec2 ruv, float p[7])`, renvoie la couleur ;
+- `uv` : corps de `vec2 f(vec2 uv, vec2 ruv, float p[7])`, renvoie où lire l'image (déformations) ;
+- `glsl` (facultatif) : code global placé avant les corps, pour déclarer des fonctions utilitaires
+  (une scène 3D en lancer de rayons par exemple) ; préfixer les noms par le type de l'effet ;
+- `uv` est la position dans le dessin (y vers le haut), `ruv` la position dans la boîte de la région (y vers le bas),
+  `p[i]` les paramètres dans l'ordre ;
+- disponibles : `uTime`, `uDrawingSize`, `gFlat`, `image(uv)`, `lum(rgb)`, `hash`, `noise`, `fbm`, `hueRotate`.
+
+Un module dont le GLSL ne compile pas est écarté et signalé, sans bloquer le rendu. Claude peut aussi
+écrire des effets avec l'outil MCP `create_effect` : le shader est compilé dans l'application avant
+d'être installé, et l'erreur du compilateur lui est renvoyée sinon.
+
+## Piloter avec Claude (MCP)
+
+L'application doit être lancée. Le serveur MCP s'y connecte en local (`ws://127.0.0.1:47800`,
+modifiable avec `PROJEKT_PORT`).
+
+**Claude Code**, depuis la racine du dépôt :
+
+```sh
+claude mcp add projekt -- node "$PWD/packages/mcp/src/index.ts"
+```
+
+**Claude Desktop**, dans `claude_desktop_config.json` :
+
+```json
+{
+  "mcpServers": {
+    "projekt": { "command": "node", "args": ["/chemin/vers/Projekt/packages/mcp/src/index.ts"] }
+  }
+}
+```
+
+Outils de scène : `describe_capabilities`, `get_scene`, `snapshot` (l'IA voit le rendu), `capture_app`, `set_assets`,
+`set_palette`, `set_region`, `set_effect`, `set_modulation`, `set_output`, `set_calibration`,
+`apply_ops` (lot atomique), `undo`, `redo`, `save_scene`, `load_scene`, `create_effect`, `remove_effect_module`.
+Chaque appel de l'IA s'annule en une fois avec Ctrl+Z dans la console.
+
+## Préparer un dessin et le masquer (MCP)
+
+Demande simplement à Claude : « importe ~/Images/mon-dessin.webp et prépare les régions ciel, eau, tours... ».
+
+| Outil | Rôle |
+|---|---|
+| `import_drawing` | Crée un projet (copie normalisée du dessin, scène neuve), extrait le trait et numérote les zones fermées (A1, A2...). |
+| `view_drawing` | Vue du dessin ou d'un détail zoomé, avec grille de coordonnées, régions ou candidats superposés. |
+| `find_areas` | Zones fermées d'une partie du dessin : ce qu'un pot de peinture remplirait. |
+| `segment` | Crée un masque candidat : `areas`, `fill`, `sam` (IA, depuis une boîte et des points), `polygon`, `box`. |
+| `edit_candidate` | Agrandir, rétrécir, lisser, boucher, réunir, soustraire, intersecter. |
+| `assign_region` | Affecte un candidat à une région (remplacer, ajouter, retrancher). |
+| `remove_region`, `rebuild_mask` | Supprimer une région ; relire les masques retouchés à la main. |
+
+**Recalage sur le trait.** Toute sélection approximative (SAM, polygone) est recalée sur les zones fermées
+du dessin : chaque zone est prise entière ou laissée, si bien que les bords du masque suivent exactement
+le trait de l'artiste. Une laisse empêche le masque de fuir par une brèche du trait.
+
+**Retouche à la main.** Chaque région a son masque dans `masks/<région>.png` (blanc = dans la région).
+On peut le reprendre dans Krita, GIMP ou Photoshop, puis demander `rebuild_mask` : la carte d'index
+`mask.png` est recomposée et l'application se met à jour.
+
+Limites connues : deux zones hachurées qui se touchent (eau et mur de quai) ne se séparent pas au recalage,
+il faut un polygone précis, SAM ou une retouche. SAM télécharge son modèle au premier usage
+(`Xenova/sam-vit-base`, environ 360 Mo, dans `~/.cache/projekt/models` ; voir `PROJEKT_SAM_MODEL` et `PROJEKT_MODELS_DIR`).
+
+Un projet ressemble à ceci :
+
+```
+mon-dessin-projekt/
+  scene.projekt.json
+  print.png        dessin normalisé
+  mask.png         carte d'index (générée)
+  masks/ciel.png   un masque par région
+```
+
+## Architecture
+
+```
+packages/
+  core/     format de scène (Zod), catalogue d'effets, opérations, store annulable, modulations
+  render/   moteur Three.js : passe régions/effets, passe calage (homographie) + réglages de sortie
+  audio/    analyse Web Audio : bandes, énergie, attaques, normalisation adaptative
+  vision/   analyse du trait, Canny, zones fermées, SAM local, recalage, masques, vues annotées
+            (`@projekt/vision/pure` : la partie sans Node, utilisée par la console)
+  mcp/      serveur MCP stdio : outils de scène relayés vers l'application, outils de masquage
+  app/      Electron : processus principal (store, pont MCP), console, fenêtre projecteur
+```
+
+La scène vit dans le processus principal. La console, la sortie projecteur et l'IA envoient toutes des
+**opérations** au même store : il n'y a qu'une source de vérité et un seul historique d'annulation.
+
+Développement : `PROJEKT_PORT` et `PROJEKT_USER_DATA` lancent une instance séparée, `PROJEKT_WINDOWED=1` garde la sortie dans une fenêtre ; `PROJEKT_DEBUG=1`
+autorise le pont à exécuter du JavaScript dans la console (tests automatisés de l'interface).
+
+Les paquets exportent directement leurs sources TypeScript. Node ≥ 22.18 exécute le serveur MCP sans étape
+de compilation.
+
+## Rappel sur la projection
+
+Un projecteur **ajoute** de la lumière : il ne peut pas rendre le papier plus sombre que l'éclairage de la pièce.
+Une région noire signifie « pas de lumière ». Les ambiances sombres demandent une pièce sombre.
+
+## Licence
+
+MIT

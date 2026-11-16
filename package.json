@@ -1,0 +1,25 @@
+{
+  "name": "projekt",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Transforme un dessin imprimé en tableau vivant : régions, effets, synchro musicale et projection calée, pilotable à la main ou par une IA via MCP.",
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "postinstall": "install-electron --no",
+    "dev": "npm run dev -w @projekt/app",
+    "build": "npm run build -w @projekt/app",
+    "mcp": "node packages/mcp/src/index.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.18"
+  }
+}

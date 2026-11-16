@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "name": "Démo - mer au couchant",
+  "assets": { "print": "print.png", "mask": "mask.png" },
+  "palette": { "name": "Couchant", "colors": ["#f6b38a", "#ffd27a", "#3c7fb8", "#8a7f9e"] },
+  "regions": [
+    { "id": "ciel", "name": "Ciel", "index": 1, "color": "#f6b38a", "opacity": 0.9, "enabled": true },
+    { "id": "soleil", "name": "Soleil", "index": 2, "color": "#ffd27a", "opacity": 1, "enabled": true },
+    { "id": "mer", "name": "Mer", "index": 3, "color": "#3c7fb8", "opacity": 1, "enabled": true },
+    { "id": "rochers", "name": "Rochers", "index": 4, "color": "#8a7f9e", "opacity": 0.8, "enabled": true }
+  ],
+  "effects": [
+    { "id": "ciel-teinte", "type": "hueCycle", "regionIds": ["ciel"], "params": { "speed": 0.0125, "intensity": 0.08 }, "enabled": true },
+    { "id": "soleil-souffle", "type": "breathe", "regionIds": ["soleil"], "params": { "speed": 0.1, "intensity": 0.25 }, "enabled": true },
+    { "id": "mer-reflets", "type": "flow", "regionIds": ["mer"], "params": { "speed": 0.4, "intensity": 0.5, "scale": 0.45 }, "enabled": true },
+    { "id": "rochers-lueur", "type": "flicker", "regionIds": ["rochers"], "params": { "speed": 0.6, "intensity": 0.15, "scale": 0.2 }, "enabled": true }
+  ],
+  "modulations": [
+    { "id": "mer-basses", "source": "audio.bass", "target": { "effectId": "mer-reflets", "param": "intensity" }, "amount": 0.4, "smoothing": 0.7, "rate": 0.1 },
+    { "id": "soleil-attaques", "source": "audio.onset", "target": { "effectId": "soleil-souffle", "param": "intensity" }, "amount": -0.2, "smoothing": 0.5, "rate": 0.1 }
+  ],
+  "calibration": {},
+  "output": { "brightness": 1, "contrast": 1, "gamma": 1, "showPrint": false, "testPattern": false }
+}
