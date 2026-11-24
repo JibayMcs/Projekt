@@ -1,0 +1,13 @@
+[package]
+name = "projekt-link-core"
+version = "0.1.0"
+edition = "2021"
+description = "Coeur de Projekt Link : encodage OSC, file sans verrou, thread d'envoi UDP (sans dependance)"
+license = "MIT"
+
+# Espace de travail propre : le crate plugin/ (qui depend de nih-plug) est resolu a part,
+# pour que `cargo test` ici reste hors ligne et sans dependance externe.
+[workspace]
+
+[lib]
+path = "src/lib.rs"

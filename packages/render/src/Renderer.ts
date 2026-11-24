@@ -7,6 +7,7 @@ import {
   ModulationEngine,
   SILENCE,
   type AudioFrame,
+  type LinkState,
   type Scene,
 } from '@projekt/core';
 import { compositeFragment, fullscreenVertex, outputFragment, REGION_ROWS } from './shaders.ts';
@@ -93,6 +94,7 @@ export class ProjektRenderer {
   private maskKey: string | undefined;
   private printSize: THREE.Vector2 | null = null;
   private audio: AudioFrame = SILENCE;
+  private link: LinkState | undefined;
   private readonly timer = new THREE.Timer();
   private onSize?: (w: number, h: number) => void;
   private warpDirty = true;
@@ -167,6 +169,11 @@ export class ProjektRenderer {
 
   setAudio(frame: AudioFrame): void {
     this.audio = frame;
+  }
+
+  /** État Projekt Link (Ableton) pour les sources de modulation link.*. */
+  setLink(state: LinkState): void {
+    this.link = state;
   }
 
   /** Croix de visée projetée sur le papier (null pour la masquer). */
@@ -553,7 +560,7 @@ export class ProjektRenderer {
     }
 
     // Pile d'effets : jusqu'à MAX_EFFECT_STACK par région, dans l'ordre de la scène.
-    const params = this.modulations.evaluate(scene, this.audio, time);
+    const params = this.modulations.evaluate(scene, this.audio, time, this.link, Date.now() / 1000);
     const depth = new Uint8Array(256);
     for (const e of scene.effects) {
       const def = e.enabled ? getEffect(e.type) : undefined;

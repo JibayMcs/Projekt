@@ -59,6 +59,16 @@ server.registerTool(
         effectModuleErrors: fx.errors,
         effectFolder: fx.folder,
         modulationSources: MODULATION_SOURCES,
+        linkSources: {
+          'link.macro': "Valeur (0..1) d'une des 8 macros du plugin Projekt Link d'Ableton ; champs slot (1-16) et index (1-8).",
+          'link.level': 'Niveau RMS (0..1) de la piste Ableton du slot ; champ slot.',
+          'link.note':
+            "Enveloppe d'une note jouée dans Ableton : monte en attack s, tient tant que la note est tenue, redescend en release s, multipliée par la vélocité ; champs slot, note (-1 = toutes), attack, release.",
+          'link.hit': "Vaut la vélocité à chaque note on puis décroît en release s, même si la note est tenue ; champs slot, note (-1 = toutes), release.",
+          'link.beat': "Phase dans le temps du transport d'Ableton (0 → 1 à chaque noire).",
+          'link.bar': "Phase dans la mesure du transport d'Ableton (0 → 1 à chaque mesure).",
+          'link.pulse': "Vaut 1 à chaque temps du transport d'Ableton puis décroît en release s ; champ release.",
+        },
         notes: [
           "La projection ajoute de la lumière : elle ne peut pas assombrir le papier. Une couleur sombre projette peu de lumière.",
           "Lettrage animé : une région sur les lettres, source 'image' ou couleur, effet 'reveal' (écriture) ou 'sweep' (balayage).",
@@ -184,7 +194,8 @@ server.registerTool(
   'set_modulation',
   {
     description:
-      "Lie un paramètre d'effet à une source (audio.bass, lfo.sine...). Valeur effective = valeur de base + source(0..1) * amount, bornée.",
+      "Lie un paramètre d'effet à une source (audio.bass, lfo.sine, link.note...). Valeur effective = valeur de base + source(0..1) * amount, bornée. " +
+      "Sources link.* (Ableton) : slot (1-16), index (macro 1-8), note (-1 = toutes), attack et release (secondes).",
     inputSchema: ModulationSchema.shape,
   },
   (modulation) => applyOps([{ op: 'upsert_modulation', modulation }]),

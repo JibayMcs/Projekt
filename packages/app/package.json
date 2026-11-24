@@ -8,18 +8,21 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "preview": "electron-vite preview"
+    "preview": "electron-vite preview",
+    "dist:win": "cd ../.. && bash scripts/build-windows.sh"
   },
   "dependencies": {
     "@projekt/audio": "0.1.0",
     "@projekt/core": "0.1.0",
     "@projekt/render": "0.1.0",
     "@projekt/vision": "0.1.0",
+    "sharp": "^0.35.5",
     "ws": "^8.22.0"
   },
   "devDependencies": {
     "@types/ws": "^8.18.2",
     "electron": "^43.7.7",
+    "electron-builder": "^26.0.12",
     "electron-vite": "^5.0.0",
     "vite": "^7.3.7"
   }
