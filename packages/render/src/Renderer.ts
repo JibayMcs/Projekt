@@ -401,6 +401,7 @@ export class ProjektRenderer {
     this.prepareFrame();
     const rt = this.exportRenderTarget(width, height);
     const pixels = this.nextExportBuffer(width, height);
+    this.fitExportGeometry(width, height);
     try {
       this.gl.setRenderTarget(rt);
       this.gl.clear();
@@ -422,6 +423,22 @@ export class ProjektRenderer {
       b.set(tmp);
     }
     return pixels;
+  }
+
+  /**
+   * Cadre le dessin dans l'image exportée sans le déformer : il est centré, avec des bandes noires
+   * si ses proportions diffèrent de celles du clip (le reste de l'image est effacé en noir).
+   */
+  private fitExportGeometry(width: number, height: number): void {
+    const d = this.drawingSize;
+    const drawingAspect = d.width / Math.max(1, d.height);
+    const frameAspect = width / Math.max(1, height);
+    const sx = drawingAspect >= frameAspect ? 1 : drawingAspect / frameAspect;
+    const sy = drawingAspect >= frameAspect ? frameAspect / drawingAspect : 1;
+    const pos = this.exportGeometry.getAttribute('position') as THREE.BufferAttribute;
+    if (pos.getX(1) === sx && pos.getY(0) === sy) return;
+    pos.set([-sx, sy, 0, sx, sy, 0, -sx, -sy, 0, sx, -sy, 0]);
+    pos.needsUpdate = true;
   }
 
   /** Cible de rendu de l'export à la taille demandée (recréée seulement si la taille change). */
