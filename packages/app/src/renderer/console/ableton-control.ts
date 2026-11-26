@@ -3,6 +3,14 @@ import type { AbletonState } from '../../preload/index.ts';
 import { api } from '../shared/api.ts';
 import { h } from './dom.ts';
 
+/** Tailles d'export proposées dans la console (le Master envoie la sienne). */
+const EXPORT_PRESETS = [
+  { label: '4K 60 i/s', width: 3840, height: 2160, fps: 60 },
+  { label: '4K 30 i/s', width: 3840, height: 2160, fps: 30 },
+  { label: '1080p 60 i/s', width: 1920, height: 1080, fps: 60 },
+  { label: '1080p 30 i/s', width: 1920, height: 1080, fps: 30 },
+];
+
 const CAPTURE_LABELS = ['Désarmée', 'Armée : démarre à la première lecture du transport', 'Enregistre'];
 
 /** Dernière version de l'état, et fonction qui met à jour la section affichée (une seule à la fois). */
@@ -31,6 +39,10 @@ export function abletonControlSection(): HTMLElement[] {
   const scenesBox = h('div', {});
   const capturesBox = h('div', {});
   let armed = false;
+  const presetSelect = h('select', { title: 'Taille et cadence du clip exporté' }) as HTMLSelectElement;
+  EXPORT_PRESETS.forEach((p, i) => presetSelect.append(h('option', { value: String(i) }, p.label)));
+  const cancelButton = h('button', { class: 'danger', onclick: () => void api.cancelExport() }, 'Annuler l\'export');
+  const exportRow = h('div', { class: 'row' }, h('label', {}, 'Export'), presetSelect, h('span', { class: 'grow' }), cancelButton);
   armButton.addEventListener('click', () => void api.armCapture(!armed));
 
   const sceneRow = (n: number, path: string | undefined) => {
@@ -56,6 +68,8 @@ export function abletonControlSection(): HTMLElement[] {
     if (s.exportProgress >= 0) parts.push(`export ${Math.round(s.exportProgress * 100)} %`);
     if (s.message) parts.push(s.message);
     message.textContent = parts.join(' - ');
+    const exporting = s.exportProgress >= 0;
+    cancelButton.style.display = exporting ? '' : 'none';
     // Les lignes ne sont pas reconstruites au milieu d'un clic : le rendu est instantané et sans saisie.
     scenesBox.replaceChildren(...Array.from({ length: LINK_SLOTS }, (_, i) => sceneRow(i + 1, s.table[String(i + 1)])));
     capturesBox.replaceChildren(
@@ -65,6 +79,18 @@ export function abletonControlSection(): HTMLElement[] {
               'div',
               { class: 'row' },
               h('span', { class: 'grow', title: c.dir }, `${formatDate(c.date, c.id)} - ${formatDuration(c.duration)}${c.hasAudio ? '' : ' (sans audio)'}`),
+              h(
+                'button',
+                {
+                  title: 'Rendre cette capture en clip MP4 (dossier Vidéos)',
+                  disabled: exporting || (s.capture === 2 && c === s.captures[0]),
+                  onclick: () => {
+                    const p = EXPORT_PRESETS[Number(presetSelect.value)] ?? EXPORT_PRESETS[0]!;
+                    void api.exportCapture(c.id, { width: p.width, height: p.height, fps: p.fps });
+                  },
+                },
+                'Exporter',
+              ),
               h(
                 'button',
                 {
@@ -95,6 +121,7 @@ export function abletonControlSection(): HTMLElement[] {
     scenesBox,
     h('h3', {}, 'Capture'),
     h('div', { class: 'row' }, h('label', {}, 'État'), captureLabel, armButton),
+    exportRow,
     capturesBox,
   ];
 }

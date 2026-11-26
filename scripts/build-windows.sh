@@ -17,7 +17,10 @@ if [ ! -f "$DEST/lib/sharp-win32-x64.node" ]; then
   rm -rf "$TMP"
 fi
 
-# 2. Construction du code puis empaquetage.
+# 2. ffmpeg Windows embarqué (export du clip MP4 : Windows n'a pas de ffmpeg système).
+bash scripts/fetch-ffmpeg.sh win
+
+# 3. Construction du code puis empaquetage.
 npm run build -w @projekt/app
 cd packages/app
 # Pas de signature ni de mise à jour automatique : paquet de développement.
@@ -29,6 +32,10 @@ fi
 # Garde-fou : sharp doit être livré avec sa DLL libvips, sinon le paquet est inutilisable.
 if ! find ../../release -iname 'libvips*.dll' | grep -q .; then
   echo "Erreur : libvips*.dll absent du paquet Windows." >&2
+  exit 1
+fi
+if ! find ../../release -path '*resources/ffmpeg/ffmpeg.exe' | grep -q .; then
+  echo "Erreur : ffmpeg.exe absent du paquet Windows (resources/ffmpeg)." >&2
   exit 1
 fi
 echo "Paquets dans $(cd ../.. && pwd)/release"

@@ -13,6 +13,11 @@ export default defineConfig({
     build: {
       externalizeDeps: { exclude: workspace },
       rollupOptions: {
+        // Preload des fenêtres de l'app, et celui de la fenêtre cachée de l'export du clip.
+        input: {
+          index: resolve(import.meta.dirname, 'src/preload/index.ts'),
+          export: resolve(import.meta.dirname, 'src/preload/export.ts'),
+        },
         // Les preloads en mode sandbox doivent être en CommonJS.
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },
@@ -25,6 +30,7 @@ export default defineConfig({
         input: {
           console: resolve(import.meta.dirname, 'src/renderer/console/index.html'),
           projector: resolve(import.meta.dirname, 'src/renderer/projector/index.html'),
+          export: resolve(import.meta.dirname, 'src/renderer/export/index.html'),
         },
       },
     },

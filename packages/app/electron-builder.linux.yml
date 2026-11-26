@@ -29,6 +29,11 @@ asarUnpack:
   - '**/*.node'
   - '**/*.so*'
 npmRebuild: false
+# ffmpeg embarqué pour l'export du clip MP4 (scripts/fetch-ffmpeg.sh), hors de l'asar : resources/ffmpeg.
+extraResources:
+  - from: vendor/ffmpeg/linux-x64
+    to: ffmpeg
+    filter: ['**/*']
 linux:
   target:
     - target: dir

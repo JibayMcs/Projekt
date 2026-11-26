@@ -43,6 +43,7 @@ export class CaptureManager {
   private writer: CaptureWriter | null = null;
   private starting: { buffered: { m: LinkMessage; at: number }[] } | null = null;
   private lastFinished: CaptureFileMeta | null = null;
+  private lastFinishedDir: string | null = null;
   private pendingFinish: Promise<unknown> = Promise.resolve();
 
   private readonly opts: CaptureManagerOptions;
@@ -67,6 +68,11 @@ export class CaptureManager {
 
   get last(): CaptureFileMeta | null {
     return this.lastFinished;
+  }
+
+  /** Dossier de la dernière capture terminée. */
+  get lastDir(): string | null {
+    return this.lastFinishedDir;
   }
 
   setArmed(on: boolean): void {
@@ -139,6 +145,7 @@ export class CaptureManager {
         .finish()
         .then((meta) => {
           this.lastFinished = meta;
+          this.lastFinishedDir = w.dir;
           this.opts.onChange(meta);
         })
         .catch((e: Error) => {

@@ -79,6 +79,10 @@ const api = {
   pickSceneEntry: (n: number): Promise<AbletonState> => ipcRenderer.invoke('scenes:pick', n),
   armCapture: (on: boolean): Promise<AbletonState> => ipcRenderer.invoke('capture:arm', on),
   deleteCapture: (id: string): Promise<AbletonState> => ipcRenderer.invoke('captures:delete', id),
+  /** Exporte la capture `id` en MP4 (dossier Vidéos) ; l'avancement arrive dans AbletonState. */
+  exportCapture: (id: string, p: { width: number; height: number; fps: number }): Promise<{ ok: boolean; message: string }> =>
+    ipcRenderer.invoke('export:start', id, p),
+  cancelExport: (): Promise<{ ok: boolean; message: string }> => ipcRenderer.invoke('export:cancel'),
   /** Fondu au noir de séance (0 à 1), commandé par le Master. */
   getBlack: (): Promise<number> => ipcRenderer.invoke('display:black'),
   onBlack: (cb: (v: number) => void) => on('display:black', cb),
