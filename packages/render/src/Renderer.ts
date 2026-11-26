@@ -95,6 +95,15 @@ export class ProjektRenderer {
   private printSize: THREE.Vector2 | null = null;
   private audio: AudioFrame = SILENCE;
   private link: LinkState | undefined;
+  /** Horloge manuelle (secondes) ; null = horloge normale. */
+  private manualClock: number | null = null;
+  private readonly exportScene = new THREE.Scene();
+  /** Cible et tampons de l'export, réutilisés tant que la taille ne change pas. */
+  private exportTarget: THREE.WebGLRenderTarget | null = null;
+  private exportBuffers: Uint8Array[] = [];
+  private exportBufferIndex = 0;
+  private exportRow = new Uint8Array(0);
+  private readonly exportGeometry = new THREE.BufferGeometry();
   private readonly timer = new THREE.Timer();
   private onSize?: (w: number, h: number) => void;
   private warpDirty = true;
@@ -151,6 +160,7 @@ export class ProjektRenderer {
         uBrightness: { value: 1 },
         uContrast: { value: 1 },
         uGamma: { value: 1 },
+        uBlack: { value: 0 },
         uTestPattern: { value: false },
         uPrintSize: { value: new THREE.Vector2(1600, 1000) },
       },
@@ -160,6 +170,30 @@ export class ProjektRenderer {
     // Les masques noirs sont dessinés par-dessus, dans l'espace du projecteur.
     this.masks.renderOrder = 1;
     this.outputScene.add(this.masks);
+    // Rendu d'export : un quad plein cadre, sans calage ni masques. Les uv suivent le maillage de
+    // sortie (v = 0 en haut) pour que le shader de sortie lise la composition dans le bon sens.
+    this.exportGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 1, 0, 1, 1, 0, -1, -1, 0, 1, -1, 0]), 3));
+    this.exportGeometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), 2));
+    this.exportGeometry.setIndex([0, 2, 1, 1, 2, 3]);
+    this.exportScene.add(new THREE.Mesh(this.exportGeometry, this.outputMat));
+  }
+
+  /**
+   * Horloge manuelle : si `t` (secondes) est donné, uTime, le temps des modulations et celui de l'état
+   * link valent `t` (rendu déterministe, relecture d'une capture). `null` rend l'horloge normale.
+   */
+  setManualClock(t: number | null): void {
+    this.manualClock = t;
+  }
+
+  /** Fondu au noir de la sortie, de 0 (image normale) à 1 (noir), appliqué dans la passe de sortie. */
+  setBlack(v: number): void {
+    this.outputMat.uniforms.uBlack!.value = Math.min(1, Math.max(0, v));
+  }
+
+  /** Instant de l'état link : celui de l'horloge manuelle, sinon l'horloge murale. */
+  private linkNow(): number {
+    return this.manualClock ?? Date.now() / 1000;
   }
 
   /** Appelé quand les dimensions du dessin changent (pour adapter l'aperçu). */
@@ -349,8 +383,71 @@ export class ProjektRenderer {
 
   /** Rend une image. À appeler dans une boucle requestAnimationFrame. */
   render(): void {
+    this.prepareFrame();
+    this.gl.setRenderTarget(null);
+    this.gl.clear();
+    this.gl.render(this.outputScene, this.camera);
+  }
+
+  /**
+   * Rend une image pour l'export, sans calage (ni déformation ni masques noirs), à la taille donnée,
+   * et renvoie ses pixels RGBA (width * height * 4 octets). Les lignes sont rangées de haut en bas
+   * (première ligne = haut de l'image), l'ordre attendu par ffmpeg (`-f rawvideo -pix_fmt rgba`) :
+   * readRenderTargetPixels lit de bas en haut, on retourne donc les lignes ici. Passer
+   * `flipY = false` pour obtenir l'ordre brut d'OpenGL (image à l'envers pour ffmpeg).
+   * Le fondu au noir (setBlack) et l'horloge manuelle s'appliquent.
+   */
+  renderFrame(width: number, height: number, flipY = true): Uint8Array {
+    this.prepareFrame();
+    const rt = this.exportRenderTarget(width, height);
+    const pixels = this.nextExportBuffer(width, height);
+    try {
+      this.gl.setRenderTarget(rt);
+      this.gl.clear();
+      this.gl.render(this.exportScene, this.camera);
+      this.gl.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
+    } finally {
+      this.gl.setRenderTarget(null);
+    }
+    if (!flipY) return pixels;
+    // Retournement sur place : une seule ligne de travail, aucune copie de l'image entière.
+    const row = width * 4;
+    if (this.exportRow.length !== row) this.exportRow = new Uint8Array(row);
+    const tmp = this.exportRow;
+    for (let y = 0, z = height - 1; y < z; y++, z--) {
+      const a = pixels.subarray(y * row, (y + 1) * row);
+      const b = pixels.subarray(z * row, (z + 1) * row);
+      tmp.set(a);
+      a.set(b);
+      b.set(tmp);
+    }
+    return pixels;
+  }
+
+  /** Cible de rendu de l'export à la taille demandée (recréée seulement si la taille change). */
+  private exportRenderTarget(width: number, height: number): THREE.WebGLRenderTarget {
+    const rt = this.exportTarget;
+    if (rt && rt.width === width && rt.height === height) return rt;
+    rt?.dispose();
+    this.exportBuffers = [];
+    this.exportTarget = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+    return this.exportTarget;
+  }
+
+  /**
+   * Tampon de pixels de l'image suivante. Deux tampons alternés : l'image précédente, encore en route
+   * vers ffmpeg, n'est jamais écrasée par la suivante.
+   */
+  private nextExportBuffer(width: number, height: number): Uint8Array {
+    if (this.exportBuffers.length !== 2) this.exportBuffers = [new Uint8Array(width * height * 4), new Uint8Array(width * height * 4)];
+    this.exportBufferIndex ^= 1;
+    return this.exportBuffers[this.exportBufferIndex]!;
+  }
+
+  /** Passe 1 (composition dans l'espace du dessin), commune au rendu écran et au rendu d'export. */
+  private prepareFrame(): void {
     this.timer.update();
-    const t = this.timer.getElapsed();
+    const t = this.manualClock ?? this.timer.getElapsed();
     this.compositeMat.uniforms.uTime!.value = t;
     // Un module ajouté ou modifié : on reconstruit le shader.
     if (this.shaderVersion !== effectsVersion()) {
@@ -366,8 +463,6 @@ export class ProjektRenderer {
     this.gl.setRenderTarget(this.target);
     this.gl.render(this.compositeScene, this.camera);
     this.gl.setRenderTarget(null);
-    this.gl.clear();
-    this.gl.render(this.outputScene, this.camera);
   }
 
   /**
@@ -422,12 +517,14 @@ export class ProjektRenderer {
 
   dispose(): void {
     this.target.dispose();
+    this.exportTarget?.dispose();
     this.regionTex.dispose();
     this.maskTex?.dispose();
     this.compositeMat.dispose();
     this.outputMat.dispose();
     this.quad.dispose();
     this.warpGeometry.dispose();
+    this.exportGeometry.dispose();
     for (const m of this.masks.children) (m as THREE.Mesh).geometry.dispose();
     this.maskMaterial.dispose();
     for (const e of this.media.values()) {
@@ -560,7 +657,7 @@ export class ProjektRenderer {
     }
 
     // Pile d'effets : jusqu'à MAX_EFFECT_STACK par région, dans l'ordre de la scène.
-    const params = this.modulations.evaluate(scene, this.audio, time, this.link, Date.now() / 1000);
+    const params = this.modulations.evaluate(scene, this.audio, time, this.link, this.linkNow());
     const depth = new Uint8Array(256);
     for (const e of scene.effects) {
       const def = e.enabled ? getEffect(e.type) : undefined;

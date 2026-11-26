@@ -8,6 +8,14 @@ import { startBridge } from './bridge.ts';
 import { startLinkReceiver, type LinkReceiver } from './link.ts';
 import { EffectLibrary } from './effects.ts';
 import { encodeGrayPng } from './png.ts';
+import { CaptureManager } from './capture-manager.ts';
+import { deleteCapture, listCaptures, type CaptureInfo } from './capture-writer.ts';
+import { cancelExport, configureExport, exportProgress, onExportChange, onExportEnd, startExport, type ExportParams } from './export.ts';
+import { DEFAULT_EXPORT } from './master.ts';
+import { embeddedCandidates, parseExportSpec } from './ffmpeg.ts';
+import { mapAssets, readSceneFile } from './scene-file.ts';
+import { MasterController } from './master.ts';
+import { readScenesTable, SCENE_NUMBERS, validSceneNumber, writeScenesTable, type ScenesTable } from './scenes-table.ts';
 
 const ASSET_SCHEME = 'projekt-asset';
 const AUTOSAVE_MS = 800;
@@ -27,15 +35,29 @@ let scenePath: string | undefined;
 let consoleWin: BrowserWindow | null = null;
 let projectorWin: BrowserWindow | null = null;
 let linkReceiver: LinkReceiver | null = null;
+/** Fondu au noir de séance (commande du Master), non enregistré dans la scène. */
+let blackValue = 0;
+/** Dernier écran choisi pour la sortie projecteur. */
+let projectorDisplayId: number | undefined;
+let scenesTable: ScenesTable = {};
+let captures: CaptureInfo[] = [];
+/** Numéro de la table des scènes de la scène en cours (si elle a été chargée par numéro). */
+let sceneNumber: number | undefined;
 
 const autosavePath = () => join(app.getPath('userData'), 'current-scene.json');
+const scenesTablePath = () => join(app.getPath('userData'), 'scenes-table.json');
+const capturesRoot = () => join(app.getPath('userData'), 'captures');
+/** PROJEKT_HIDE_WINDOWS=1 : fenêtres cachées (contrôle de bout en bout, aucun affichage). */
+const hideWindows = process.env.PROJEKT_HIDE_WINDOWS === '1';
 
-function rendererUrl(page: 'console' | 'projector'): { url?: string; file?: string } {
+type Page = 'console' | 'projector' | 'export';
+
+function rendererUrl(page: Page): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL;
   return dev ? { url: `${dev}/${page}/index.html` } : { file: join(import.meta.dirname, `../renderer/${page}/index.html`) };
 }
 
-function load(win: BrowserWindow, page: 'console' | 'projector'): void {
+function load(win: BrowserWindow, page: Page): void {
   const target = rendererUrl(page);
   if (target.url) void win.loadURL(target.url);
   else void win.loadFile(target.file!);
@@ -67,6 +89,7 @@ function createConsole(): void {
     height: 900,
     title: 'Projekt',
     backgroundColor: '#15151a',
+    show: !hideWindows,
     webPreferences: webPreferences(),
   });
   devtoolsShortcut(consoleWin);
@@ -79,6 +102,8 @@ function createConsole(): void {
 
 function createProjector(displayId?: number): void {
   projectorWin?.destroy();
+  projectorDisplayId = displayId ?? projectorDisplayId;
+  displayId = projectorDisplayId;
   // PROJEKT_WINDOWED=1 : sortie dans une fenêtre, même si un projecteur est branché (tests).
   const display = process.env.PROJEKT_WINDOWED === '1'
     ? undefined
@@ -87,6 +112,7 @@ function createProjector(displayId?: number): void {
   projectorWin = new BrowserWindow({
     title: 'Projekt - sortie',
     backgroundColor: '#000000',
+    show: !hideWindows,
     frame: !display,
     autoHideMenuBar: true,
     ...(display
@@ -104,6 +130,41 @@ function createProjector(displayId?: number): void {
   projectorWin.on('closed', () => (projectorWin = null));
 }
 
+/**
+ * Fenêtre cachée de l'export du clip. Elle ne charge que la page locale d'export, d'où l'absence
+ * d'isolation de contexte : les pixels vont directement dans l'IPC (voir preload/export.ts).
+ */
+function createExportWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    show: false,
+    width: 320,
+    height: 180,
+    title: 'Projekt - export',
+    paintWhenInitiallyHidden: false,
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/export.cjs'),
+      sandbox: true,
+      contextIsolation: false,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  if (process.env.PROJEKT_DEBUG === '1')
+    win.webContents.on('console-message', (e) => console.log(`[export] ${e.level}: ${e.message}`));
+  load(win, 'export');
+  return win;
+}
+
+/** Export demandé par la console : la capture `id` (nom de dossier), à la taille donnée. */
+function exportCapture(id: string, p: Partial<ExportParams>): { ok: boolean; message: string } {
+  const c = captures.find((x) => x.id === id);
+  if (!c) return { ok: false, message: 'Capture introuvable' };
+  if (captureManager.currentDir === c.dir) return { ok: false, message: 'Capture en cours : attendre la fin de l\'enregistrement' };
+  const r = startExport({ ...DEFAULT_EXPORT, ...p, captureDir: c.dir });
+  master.setMessage(r.message);
+  return r;
+}
+
 function projectorSize(): { width: number; height: number } | null {
   if (!projectorWin) return null;
   const [width, height] = projectorWin.getContentSize() as [number, number];
@@ -112,19 +173,6 @@ function projectorSize(): { width: number; height: number } | null {
 
 function broadcast(channel: string, payload: unknown): void {
   for (const w of [consoleWin, projectorWin]) w?.webContents.send(channel, payload);
-}
-
-/**
- * Dans le fichier, les ressources situées à côté de la scène sont en chemins relatifs,
- * pour qu'un dossier de scène puisse être partagé. En mémoire, tout est absolu.
- */
-function mapAssets(scene: Scene, fn: (p: string) => string): Scene {
-  const { print, mask } = scene.assets;
-  return {
-    ...scene,
-    assets: { ...scene.assets, print: print && fn(print), mask: mask && fn(mask) },
-    regions: scene.regions.map((r) => ({ ...r, mask: r.mask && fn(r.mask) })),
-  };
 }
 
 async function saveScene(path?: string): Promise<string> {
@@ -141,9 +189,8 @@ async function saveScene(path?: string): Promise<string> {
 }
 
 async function loadScene(path: string): Promise<Scene> {
-  const dir = dirname(resolve(path));
-  const data = JSON.parse(await readFile(path, 'utf8')) as Scene;
-  const scene = store.load(mapAssets(data, (p) => resolve(dir, p)));
+  sceneNumber = undefined;
+  const scene = store.load(await readSceneFile(path));
   scenePath = path;
   return scene;
 }
@@ -254,10 +301,108 @@ function requestSnapshot(width?: number): Promise<string> {
   });
 }
 
+
+// --- Pilotage depuis Ableton (plugin Master) --------------------------------
+
+function abletonState() {
+  return {
+    capture: captureManager.state,
+    captureSeconds: captureManager.currentDuration,
+    message: master.lastMessage,
+    exportProgress: exportProgress(),
+    masterConnected: master.master !== null,
+    table: scenesTable,
+    captures,
+  };
+}
+
+function pushAbleton(): void {
+  consoleWin?.webContents.send('ableton:changed', abletonState());
+}
+
+async function refreshCaptures(): Promise<void> {
+  captures = await listCaptures(capturesRoot());
+  pushAbleton();
+}
+
+async function setSceneEntry(n: number, path: string | null): Promise<void> {
+  if (!validSceneNumber(n)) throw new Error(`Numéro de scène invalide : ${n} (1 à ${SCENE_NUMBERS})`);
+  const next = { ...scenesTable };
+  if (path) next[String(n)] = path;
+  else delete next[String(n)];
+  scenesTable = next;
+  await writeScenesTable(scenesTablePath(), scenesTable);
+  pushAbleton();
+}
+
+/** Charge la scène n de la table. Un numéro sans scène ne fait rien et le dit dans le message de status. */
+async function loadSceneNumber(n: number): Promise<string> {
+  if (n === 0) return master.lastMessage;
+  if (!validSceneNumber(n)) return `Scène ${n} : numéro invalide (1 à ${SCENE_NUMBERS})`;
+  const path = scenesTable[String(n)];
+  if (!path) return `Scène ${n} : aucune scène associée`;
+  if (!existsSync(path)) return `Scène ${n} : fichier introuvable (${basename(path)})`;
+  try {
+    const scene = await loadScene(path);
+    sceneNumber = n;
+    return `Scène ${n} chargée : ${scene.name}`;
+  } catch (e) {
+    return `Scène ${n} : lecture impossible (${(e as Error).message})`;
+  }
+}
+
+function setBlack(v: number): void {
+  if (v === blackValue) return;
+  blackValue = v;
+  broadcast('display:black', v);
+}
+
+/** Ouvre (plein écran sur l'écran choisi) ou ferme la sortie projecteur, comme le bouton de la console. */
+function setFullscreen(on: boolean): void {
+  if (!on) {
+    projectorWin?.destroy();
+    projectorWin = null;
+    return;
+  }
+  if (projectorWin && !projectorWin.isDestroyed()) return;
+  createProjector();
+}
+
+const captureManager = new CaptureManager({
+  root: capturesRoot,
+  sceneInfo: () => ({ scene: store.get(), scenePath, sceneNumber }),
+  onChange: (finished) => {
+    master.sendStatus();
+    if (finished) void refreshCaptures();
+    else pushAbleton();
+    // PROJEKT_EXPORT_ON_CAPTURE=1920x1080@30 : chaque capture terminée est exportée aussitôt.
+    const auto = finished && parseExportSpec(process.env.PROJEKT_EXPORT_ON_CAPTURE);
+    if (auto && captureManager.last) {
+      const dir = captureManager.lastDir;
+      if (dir) master.setMessage(startExport({ ...auto, captureDir: dir }).message);
+    }
+  },
+  log: (m) => console.warn(m),
+});
+
+const master = new MasterController({
+  send: (data, port, address) => linkReceiver?.send(data, port, address),
+  status: () => ({ scene: store.get().name, capture: captureManager.state, exportProgress: exportProgress() }),
+  loadSceneNumber,
+  setBlack,
+  setFullscreen,
+  setCapture: (on) => captureManager.setArmed(on),
+  startExport: (p) => startExport(p),
+  cancelExport: () => cancelExport(),
+  changed: pushAbleton,
+  log: (m) => console.warn(m),
+});
+
 function registerIpc(): void {
   ipcMain.handle('scene:get', () => store.get());
   ipcMain.handle('scene:new', () => {
     scenePath = undefined;
+    sceneNumber = undefined;
     return store.load(createScene());
   });
   ipcMain.handle('projector:size', () => projectorSize());
@@ -314,6 +459,51 @@ function registerIpc(): void {
   for (const channel of ['mask:patch', 'mask:cursor', 'mask:focus', 'mask:replace'])
     ipcMain.on(channel, (_e, payload: unknown) => projectorWin?.webContents.send(channel, payload));
   ipcMain.handle('mask:save', (_e, p: IndexMapPayload) => saveIndexMap(p));
+  // Section Ableton de la console : table des scènes et captures.
+  ipcMain.handle('ableton:get', () => abletonState());
+  ipcMain.handle('scenes:set', async (_e, n: number, path: string | null) => {
+    await setSceneEntry(n, path);
+    return abletonState();
+  });
+  ipcMain.handle('scenes:assign-current', async (_e, n: number) => {
+    let path = scenePath;
+    if (!path) {
+      const r = await dialog.showSaveDialog(consoleWin!, {
+        defaultPath: 'scene.projekt.json',
+        filters: [{ name: 'Scène Projekt', extensions: ['json'] }],
+      });
+      if (r.canceled || !r.filePath) return abletonState();
+      path = await saveScene(r.filePath);
+    }
+    await setSceneEntry(n, path);
+    return abletonState();
+  });
+  ipcMain.handle('scenes:pick', async (_e, n: number) => {
+    const r = await dialog.showOpenDialog(consoleWin!, {
+      filters: [{ name: 'Scène Projekt', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (!r.canceled && r.filePaths[0]) await setSceneEntry(n, r.filePaths[0]);
+    return abletonState();
+  });
+  ipcMain.handle('capture:arm', (_e, on: boolean) => {
+    captureManager.setArmed(on);
+    return abletonState();
+  });
+  ipcMain.handle('captures:delete', async (_e, id: string) => {
+    if (captureManager.currentDir && basename(captureManager.currentDir) === id) throw new Error('Capture en cours');
+    await deleteCapture(capturesRoot(), id);
+    await refreshCaptures();
+    return abletonState();
+  });
+  ipcMain.handle('display:black', () => blackValue);
+  ipcMain.handle('export:start', (_e, id: string, p: Partial<ExportParams>) => exportCapture(id, p ?? {}));
+  ipcMain.handle('export:cancel', () => {
+    const r = cancelExport();
+    master.setMessage(r.message);
+    return r;
+  });
+
   ipcMain.handle('mask:new-sheet', (_e, width: number, height: number) => newSheet(width, height));
 }
 
@@ -342,9 +532,36 @@ app.whenReady().then(async () => {
       console.warn('Scène auto-enregistrée illisible, on repart de zéro', e);
     }
   }
+  let statusScene = store.get().name;
   store.subscribe((scene) => {
     broadcast('scene:changed', scene);
     scheduleAutosave();
+    if (scene.name !== statusScene) {
+      statusScene = scene.name;
+      master.sendStatus();
+    }
+  });
+  scenesTable = await readScenesTable(scenesTablePath());
+  captures = await listCaptures(capturesRoot());
+  onExportChange((_progress, message) => master.setMessage(message));
+  configureExport({
+    capturesRoot,
+    // PROJEKT_EXPORT_DIR : autre dossier de sortie (tests) ; défaut : Vidéos de l'utilisateur.
+    outputDir: () => process.env.PROJEKT_EXPORT_DIR || app.getPath('videos'),
+    sceneTablePath: (n) => scenesTable[String(n)],
+    embeddedFfmpeg: () =>
+      embeddedCandidates({ resourcesPath: app.isPackaged ? process.resourcesPath : undefined, appPath: app.getAppPath() }),
+    createWindow: createExportWindow,
+    currentCapture: () => captureManager.currentDir,
+    log: (m) => console.warn(m),
+  });
+  onExportEnd((end) => {
+    console.log(end.ok ? `[export] ${end.message}` : `[export] ${end.message}`);
+    // PROJEKT_EXPORT_QUIT=1 : l'app quitte à la fin d'un export (réussi ou en erreur), code 0 ou 1.
+    if (process.env.PROJEKT_EXPORT_QUIT === '1' && !end.cancelled) {
+      // Le status final part vers le Master avant la sortie.
+      setTimeout(() => app.exit(end.ok ? 0 : 1), 300);
+    }
   });
 
   Menu.setApplicationMenu(null);
@@ -367,6 +584,8 @@ app.whenReady().then(async () => {
     }),
     save_effect_module: async ({ module }) => effects.save(module, checkEffects),
     remove_effect_module: async ({ type }) => ({ removed: await effects.remove(type) }),
+    capture_status: async () => ({ ...abletonState(), captures: undefined }),
+    list_captures: async () => ({ captures }),
     debug_eval: async ({ code }) => {
       if (process.env.PROJEKT_DEBUG !== '1') throw new Error('Désactivé (PROJEKT_DEBUG=1 pour l\'activer)');
       return consoleWin?.webContents.executeJavaScript(code);
@@ -380,12 +599,45 @@ app.whenReady().then(async () => {
   });
 
   // Projekt Link : un port pris ne doit jamais empêcher l'app de démarrer.
-  startLinkReceiver({ onState: (state) => broadcast('link:state', state) })
+  startLinkReceiver({
+    onState: (state) => broadcast('link:state', state),
+    onMessage: (m, from, state, at) => {
+      captureManager.onMessage(m, state, at * 1000);
+      void master.handle(m, from);
+    },
+  })
     .then((r) => (linkReceiver = r))
     .catch((e: Error) => console.warn(`Projekt Link indisponible : ${e.message}`));
 
   screen.on('display-added', () => projectorWin || createProjector());
 });
 
-app.on('before-quit', () => linkReceiver?.close());
+let quitting = false;
+let finishingCapture = false;
+app.on('before-quit', (e) => {
+  // Un export en cours est annulé proprement (ffmpeg arrêté, fichier partiel supprimé) avant de quitter.
+  if (exportProgress() >= 0 && !quitting) {
+    e.preventDefault();
+    quitting = true;
+    onExportEnd(() => app.quit());
+    cancelExport();
+    return;
+  }
+  // Une capture en cours est terminée et écrite (en-tête WAV, capture.json) avant de quitter.
+  if (!finishingCapture && captureManager.state !== 0) {
+    e.preventDefault();
+    finishingCapture = true;
+    captureManager.setArmed(false);
+    void captureManager
+      .flush()
+      .catch((err: Error) => console.warn(`Capture : fermeture incomplète (${err.message})`))
+      .finally(() => {
+        linkReceiver?.close();
+        app.quit();
+      });
+    return;
+  }
+  linkReceiver?.close();
+  captureManager.setArmed(false);
+});
 app.on('window-all-closed', () => app.quit());

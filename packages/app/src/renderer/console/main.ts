@@ -151,6 +151,8 @@ api.onLink((state) => {
   renderer.setLink(state);
   link.setState(state);
 });
+api.onBlack((v) => renderer.setBlack(v));
+void api.getBlack().then((v) => renderer.setBlack(v));
 api.onEffectModules((modules) => {
   setUserEffects(modules);
   refreshPanel();

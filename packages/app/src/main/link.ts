@@ -1,5 +1,5 @@
 import dgram from 'node:dgram';
-import { applyLinkMessage, createLinkState, type LinkState } from '@projekt/core';
+import { applyLinkMessage, createLinkState, type LinkMessage, type LinkState } from '@projekt/core';
 import { decodeOsc } from './osc.ts';
 
 export const LINK_DEFAULT_PORT = 47810;
@@ -10,6 +10,8 @@ export interface LinkReceiver {
   /** Port réellement écouté (utile avec le port 0), null si le port n'a pas pu être ouvert. */
   readonly port: number | null;
   readonly state: LinkState;
+  /** Envoie un datagramme (réponses au plugin Master). Sans effet si le socket est fermé. */
+  send(data: Buffer, port: number, address: string): void;
   close(): void;
 }
 
@@ -19,6 +21,11 @@ export interface LinkReceiverOptions {
   host?: string;
   /** Appelé au plus 60 fois par seconde, seulement si l'état a changé. */
   onState: (state: LinkState) => void;
+  /**
+   * Appelé pour chaque message décodé, juste après l'application à l'état (`state` est l'état à jour),
+   * avec l'adresse et le port source. `receivedAt` est l'horloge `now` en secondes.
+   */
+  onMessage?: (message: LinkMessage, from: { address: string; port: number }, state: LinkState, receivedAt: number) => void;
   /** Horloge en secondes. */
   now?: () => number;
   log?: (message: string) => void;
@@ -54,10 +61,17 @@ export function startLinkReceiver(opts: LinkReceiverOptions): Promise<LinkReceiv
     }
   };
 
-  socket.on('message', (msg) => {
+  socket.on('message', (msg, rinfo) => {
     const m = decodeOsc(msg);
     if (!m) return;
-    state = applyLinkMessage(state, m, now());
+    const at = now();
+    // Les blocs audio ne portent rien pour l'état : on évite une copie d'état à 100 messages par seconde.
+    if (m.address !== '/projekt/audio') state = applyLinkMessage(state, m, at);
+    try {
+      opts.onMessage?.(m, { address: rinfo.address, port: rinfo.port }, state, at);
+    } catch (e) {
+      log(`Projekt Link : traitement d'un message impossible (${(e as Error).message})`);
+    }
     if (state !== sent && !timer) timer = setTimeout(flush, SEND_INTERVAL_MS);
   });
 
@@ -67,6 +81,12 @@ export function startLinkReceiver(opts: LinkReceiverOptions): Promise<LinkReceiv
     },
     get state() {
       return state;
+    },
+    send(data, port, address) {
+      if (closed || boundPort === null) return;
+      socket.send(data, port, address, (err) => {
+        if (err) log(`Projekt Link : envoi impossible (${err.message})`);
+      });
     },
     close() {
       closed = true;

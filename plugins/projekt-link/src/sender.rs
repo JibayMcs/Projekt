@@ -1,9 +1,10 @@
 //! Thread d'envoi : vide la file, encode en OSC, envoie en UDP. Emet aussi `/projekt/hello`
 //! au demarrage puis toutes les 2 s.
 
-use crate::osc::{encode_event, encode_hello};
+use crate::osc::{decode_status, encode_audio, encode_control, encode_event, encode_hello};
 use crate::queue::Consumer;
-use crate::Event;
+use crate::status::StatusShared;
+use crate::{AudioBlock, Control, Event};
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ const POLL: Duration = Duration::from_millis(2);
 pub enum Kind {
     Notes,
     Fx,
+    Master,
 }
 
 impl Kind {
@@ -24,6 +26,7 @@ impl Kind {
         match self {
             Kind::Notes => "notes",
             Kind::Fx => "fx",
+            Kind::Master => "master",
         }
     }
 }
@@ -32,6 +35,23 @@ impl Kind {
 pub struct SenderHandle {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+    socket: Arc<UdpSocket>,
+    dest: SocketAddr,
+}
+
+impl SenderHandle {
+    /// Envoie une commande depuis le thread appelant (interface, jamais le thread audio).
+    pub fn send_control(&self, c: &Control) -> std::io::Result<()> {
+        let mut buf = Vec::with_capacity(96);
+        encode_control(&mut buf, c);
+        self.socket.send_to(&buf, self.dest).map(|_| ())
+    }
+}
+
+/// Pieces propres au Master : file audio et etat partage ecrit par la reception de `/projekt/status`.
+pub struct MasterParts {
+    pub audio: Consumer<AudioBlock>,
+    pub status: Arc<StatusShared>,
 }
 
 impl Drop for SenderHandle {
@@ -48,14 +68,21 @@ pub fn spawn(
     kind: Kind,
     slot: Arc<AtomicU8>,
     mut consumer: Consumer<Event>,
+    master: Option<MasterParts>,
 ) -> std::io::Result<SenderHandle> {
-    let socket = UdpSocket::bind(("127.0.0.1", 0))?;
+    let socket = Arc::new(UdpSocket::bind(("127.0.0.1", 0))?);
+    // Lecture sans blocage : le meme socket envoie et recoit (Projekt repond a la source du hello).
+    socket.set_nonblocking(true)?;
+    let socket2 = socket.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
+    let mut master = master;
     let thread = std::thread::Builder::new()
         .name("projekt-link-sender".into())
         .spawn(move || {
-            let mut buf: Vec<u8> = Vec::with_capacity(128);
+            let mut buf: Vec<u8> = Vec::with_capacity(4352);
+            let mut rx = [0u8; 2048];
+            let socket = socket2;
             let mut next_hello = Instant::now();
             while !stop2.load(Ordering::Acquire) {
                 let now = Instant::now();
@@ -70,12 +97,32 @@ pub fn spawn(
                     encode_event(&mut buf, &ev);
                     let _ = socket.send_to(&buf, dest);
                 }
+                if let Some(m) = master.as_mut() {
+                    while let Some(block) = m.audio.pop() {
+                        any = true;
+                        encode_audio(&mut buf, &block);
+                        let _ = socket.send_to(&buf, dest);
+                    }
+                    loop {
+                        match socket.recv_from(&mut rx) {
+                            Ok((n, _)) => {
+                                any = true;
+                                if let Some(st) = decode_status(&rx[..n]) {
+                                    m.status.update(st);
+                                }
+                            }
+                            // Windows signale par cette erreur qu'un envoi precedent est reste sans ecoute.
+                            Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
+                            Err(_) => break,
+                        }
+                    }
+                }
                 if !any {
                     std::thread::sleep(POLL);
                 }
             }
         })?;
-    Ok(SenderHandle { stop, thread: Some(thread) })
+    Ok(SenderHandle { stop, thread: Some(thread), socket, dest })
 }
 
 #[cfg(test)]
@@ -97,7 +144,7 @@ mod tests {
 
         let (mut p, c) = channel::<Event>(64);
         let slot = Arc::new(AtomicU8::new(7));
-        let handle = spawn(dest, Kind::Notes, slot, c).unwrap();
+        let handle = spawn(dest, Kind::Notes, slot, c, None).unwrap();
 
         // 1) hello au demarrage
         let mut expected = Vec::new();
