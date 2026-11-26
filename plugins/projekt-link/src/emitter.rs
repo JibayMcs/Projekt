@@ -3,7 +3,7 @@
 
 use crate::queue::Producer;
 use crate::{AudioBlock, Control, Event, AUDIO_BLOCK_FRAMES};
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
 pub const RATE_HZ: f32 = 60.0;
@@ -97,6 +97,8 @@ pub struct Emitter {
     black_timer: f32,
     last_capture: Option<bool>,
     audio: Option<AudioPush>,
+    /// capture annoncee par Projekt dans son dernier status (>= 1 : armee ou en cours)
+    remote_capture: Option<Arc<AtomicI32>>,
 }
 
 impl Emitter {
@@ -120,6 +122,7 @@ impl Emitter {
             black_timer: 0.0,
             last_capture: None,
             audio: None,
+            remote_capture: None,
         }
     }
 
@@ -128,6 +131,12 @@ impl Emitter {
     pub fn with_master(mut self, audio: Producer<AudioBlock>, lost: Arc<AtomicU64>) -> Self {
         self.master = true;
         self.audio = Some(AudioPush { producer: audio, lost, stage: Box::new(AudioBlock::empty()), next_pos: 0 });
+        self
+    }
+
+    /// Etat de capture annonce par Projekt : l'audio part aussi quand il vaut 1 ou plus.
+    pub fn with_remote_capture(mut self, flag: Arc<AtomicI32>) -> Self {
+        self.remote_capture = Some(flag);
         self
     }
 
@@ -145,6 +154,7 @@ impl Emitter {
         armed: bool,
         playing: bool,
     ) {
+        let armed = armed || self.remote_capture.as_ref().map_or(false, |f| f.load(Ordering::Relaxed) >= 1);
         let Some(a) = self.audio.as_mut() else { return };
         if !(armed && playing) {
             a.flush();
@@ -390,6 +400,23 @@ mod tests {
         let mut f = frame(480, [0.0; 8], false);
         f.master = MasterState { scene, black, capture };
         f
+    }
+
+    #[test]
+    fn audio_part_si_status_capture_arme_meme_parametre_faux() {
+        let (e, _c, mut a, _l) = setup_master();
+        let st = crate::status::StatusShared::new();
+        let mut e = e.with_remote_capture(st.capture_flag());
+        let l = vec![0.1f32; 512];
+        // aucun status : parametre faux, rien ne part
+        e.capture_audio(&l, &l, 0, 0.0, 120.0, 48000.0, false, true);
+        assert!(a.pop().is_none());
+        st.update(crate::osc::Status { connected: true, scene: String::new(), capture: 1, export_progress: -1.0, message: String::new() });
+        e.capture_audio(&l, &l, 512, 0.0, 120.0, 48000.0, false, true);
+        assert!(a.pop().is_some(), "un bloc audio doit partir si status capture >= 1");
+        st.update(crate::osc::Status { connected: true, scene: String::new(), capture: 0, export_progress: -1.0, message: String::new() });
+        e.capture_audio(&l, &l, 1024, 0.0, 120.0, 48000.0, false, true);
+        assert!(a.pop().is_none());
     }
 
     #[test]

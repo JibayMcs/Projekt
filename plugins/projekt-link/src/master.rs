@@ -79,7 +79,7 @@ pub fn start_master_to(addr: SocketAddr, initial_slot: u8) -> std::io::Result<(E
     let lost = Arc::new(AtomicU64::new(0));
     let parts = MasterParts { audio: audio_c, status: status.clone() };
     let handle = sender::spawn(addr, Kind::Master, slot.clone(), consumer, Some(parts))?;
-    let emitter = Emitter::new(producer, slot, false).with_master(audio_p, lost.clone());
+    let emitter = Emitter::new(producer, slot, false).with_master(audio_p, lost.clone()).with_remote_capture(status.capture_flag());
     Ok((emitter, MasterApi { inner: Arc::new(Inner { handle, status, lost }) }))
 }
 

@@ -127,7 +127,8 @@ test('capture simulée : WAV valide, durée juste, events.jsonl relisible, captu
     assert.ok(events.every((e) => e.address !== '/projekt/audio'));
     const macro = events.find((e) => e.address === '/projekt/macro')!;
     assert.deepEqual(macro.args, [1, 2, 0.5]);
-    assert.ok(Math.abs(macro.t - (10 * FRAMES) / RATE) < 0.02, `t macro ${macro.t}`);
+    // Reçu juste après le bloc 10 : daté à la fin de ce bloc (bloc 11 commence), pas à son début.
+    assert.ok(Math.abs(macro.t - (11 * FRAMES) / RATE) < 0.002, `t macro ${macro.t}`);
     assert.ok(events.some((e) => e.address === '/projekt/transport' && e.args[0] === 0));
     assert.ok(events.every((e) => e.t >= 0 && e.t <= meta.duration + 0.1));
 
