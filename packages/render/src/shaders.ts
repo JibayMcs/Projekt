@@ -220,6 +220,7 @@ uniform sampler2D uComposite;
 uniform float uBrightness;
 uniform float uContrast;
 uniform float uGamma;
+uniform float uBlack;
 uniform bool uTestPattern;
 uniform vec2 uPrintSize;
 
@@ -242,6 +243,7 @@ void main() {
   c = (c - 0.5) * uContrast + 0.5;
   c = max(c * uBrightness, 0.0);
   c = pow(c, vec3(1.0 / uGamma));
+  c *= 1.0 - uBlack;
   gl_FragColor = vec4(c, 1.0);
 }
 `;

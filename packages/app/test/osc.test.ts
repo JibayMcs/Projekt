@@ -79,3 +79,42 @@ test('port déjà pris : pas d exception, récepteur inactif', async () => {
   receiver.close();
   blocker.close();
 });
+
+test('types d, h et b : aller-retour', () => {
+  const blob = new Uint8Array([1, 2, 3, 4, 5]);
+  const m = decodeOsc(encodeOsc('/projekt/audio', [{ h: 123456789012 }, { d: 12.5 }, 48000, 2, blob]));
+  assert.ok(m);
+  assert.equal(m.args[0], 123456789012);
+  assert.equal(m.args[1], 12.5);
+  assert.deepEqual(m.args.slice(2, 4), [48000, 2]);
+  assert.ok(m.args[4] instanceof Uint8Array);
+  assert.deepEqual([...(m.args[4] as Uint8Array)], [1, 2, 3, 4, 5]);
+});
+
+test('h : négatif, et bigint au-delà de 2^53', () => {
+  assert.equal(decodeOsc(encodeOsc('/x', [{ h: -5 }]))!.args[0], -5);
+  assert.equal(decodeOsc(encodeOsc('/x', [{ h: 2n ** 60n }]))!.args[0], 2n ** 60n);
+  assert.equal(decodeOsc(encodeOsc('/x', [{ h: BigInt(Number.MAX_SAFE_INTEGER) }]))!.args[0], Number.MAX_SAFE_INTEGER);
+});
+
+test('b : vide, aligné, grand bloc, puis argument suivant', () => {
+  assert.deepEqual([...(decodeOsc(encodeOsc('/x', [new Uint8Array(0)]))!.args[0] as Uint8Array)], []);
+  const four = new Uint8Array([9, 8, 7, 6]);
+  const big = new Uint8Array(4096).map((_, i) => i & 255);
+  const m = decodeOsc(encodeOsc('/x', [four, big, 'fin']))!;
+  assert.deepEqual([...(m.args[0] as Uint8Array)], [9, 8, 7, 6]);
+  assert.deepEqual([...(m.args[1] as Uint8Array)], [...big]);
+  assert.equal(m.args[2], 'fin');
+});
+
+test('d, h, b tronqués ou taille de blob invalide : null', () => {
+  const d = encodeOsc('/x', [{ d: 1 }]);
+  assert.equal(decodeOsc(d.subarray(0, d.length - 4)), null);
+  const h = encodeOsc('/x', [{ h: 1 }]);
+  assert.equal(decodeOsc(h.subarray(0, h.length - 4)), null);
+  const b = encodeOsc('/x', [new Uint8Array([1, 2, 3, 4])]);
+  b.writeInt32BE(1000, b.length - 8); // taille annoncée trop grande
+  assert.equal(decodeOsc(b), null);
+  b.writeInt32BE(-1, b.length - 8);
+  assert.equal(decodeOsc(b), null);
+});

@@ -50,10 +50,16 @@ export interface LinkState {
   transport: LinkTransport;
 }
 
+/**
+ * Argument OSC décodé : i, f, d = number ; s = string ; h = number si l'entier tient dans un number
+ * sûr, sinon bigint ; b = Uint8Array.
+ */
+export type OscArg = number | string | bigint | Uint8Array;
+
 /** Message OSC décodé. */
 export interface LinkMessage {
   address: string;
-  args: (number | string)[];
+  args: OscArg[];
 }
 
 export function createLinkState(): LinkState {
