@@ -198,10 +198,15 @@ impl Emitter {
             self.black_timer = 0.0;
             let _ = self.producer.push(Event::Control(Control::Black(v)));
         }
-        // Capture : a chaque changement (et une fois au premier bloc pour synchroniser Projekt).
-        if self.last_capture != Some(m.capture) {
-            self.last_capture = Some(m.capture);
-            let _ = self.producer.push(Event::Control(Control::Capture(m.capture)));
+        // Capture : a chaque vrai changement du parametre. Le premier bloc ne sert qu'a memoriser
+        // la valeur : l'etat armé de la console n'est pas connu du plugin, il ne doit pas desarmer une capture.
+        match self.last_capture {
+            None => self.last_capture = Some(m.capture),
+            Some(prev) if prev != m.capture => {
+                self.last_capture = Some(m.capture);
+                let _ = self.producer.push(Event::Control(Control::Capture(m.capture)));
+            }
+            Some(_) => {}
         }
     }
 
@@ -391,8 +396,8 @@ mod tests {
     fn master_scene_noir_capture() {
         let (mut e, mut c, _a, _l) = setup_master();
         e.process(&mframe(0, 0.0, false));
-        // premier bloc : noir et capture pour synchroniser, pas de scene
-        assert_eq!(controls(&drain(&mut c)), vec![Control::Black(0.0), Control::Capture(false)]);
+        // premier bloc : noir pour synchroniser, pas de scene ni de capture (etat initial non synchronise)
+        assert_eq!(controls(&drain(&mut c)), vec![Control::Black(0.0)]);
         e.process(&mframe(0, 0.0005, false)); // sous le seuil
         assert!(controls(&drain(&mut c)).is_empty());
         e.process(&mframe(3, 0.0, false));
@@ -413,6 +418,17 @@ mod tests {
             n += controls(&drain(&mut c)).len();
         }
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn master_premier_bloc_ne_desarme_pas_la_console() {
+        let (mut e, mut c, _a, _l) = setup_master();
+        // capture armee cote console avant le premier bloc : rien n'est envoye
+        e.process(&mframe(0, 0.0, true));
+        assert_eq!(controls(&drain(&mut c)), vec![Control::Black(0.0)]);
+        // un vrai changement de parametre est bien envoye
+        e.process(&mframe(0, 0.0, false));
+        assert_eq!(controls(&drain(&mut c)), vec![Control::Capture(false)]);
     }
 
     #[test]

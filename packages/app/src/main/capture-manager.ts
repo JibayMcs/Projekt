@@ -45,6 +45,8 @@ export class CaptureManager {
   private lastFinished: CaptureFileMeta | null = null;
   private lastFinishedDir: string | null = null;
   private pendingFinish: Promise<unknown> = Promise.resolve();
+  /** Création du dossier et du writer en cours (pour que `flush` ne rate pas une capture qui démarre). */
+  private startDone: Promise<unknown> = Promise.resolve();
 
   private readonly opts: CaptureManagerOptions;
 
@@ -84,6 +86,7 @@ export class CaptureManager {
 
   /** Attend la fin des écritures en cours (arrêt de l'application, tests). */
   async flush(): Promise<void> {
+    await this.startDone;
     await this.pendingFinish;
   }
 
@@ -109,7 +112,7 @@ export class CaptureManager {
     let dir = join(this.opts.root(), captureDirName(startedAt));
     for (let i = 2; existsSync(dir); i++) dir = join(this.opts.root(), `${captureDirName(startedAt)}-${i}`);
     this.opts.onChange();
-    CaptureWriter.create({
+    this.startDone = CaptureWriter.create({
       dir,
       startedAt,
       nowMs,

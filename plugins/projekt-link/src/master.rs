@@ -120,7 +120,9 @@ mod tests {
         osc::encode_hello(&mut e, 16, "master", crate::VERSION);
         assert_eq!(hello, e);
 
-        // control : commandes automatisees
+        // control : commandes automatisees. Le premier bloc n'envoie pas `capture` (etat initial non
+        // synchronise) : il est envoye au changement, au bloc suivant.
+        em.process(&frame(MasterState { scene: 5, black: 0.25, capture: false }));
         em.process(&frame(MasterState { scene: 5, black: 0.25, capture: true }));
         let mut got_control = Vec::new();
         let mut got_other = 0;

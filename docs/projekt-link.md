@@ -78,6 +78,8 @@ Paramètres (automatisables dans l'arrangement) :
 | `Noir` | 0 à 1 | fondu au noir de la sortie (0 = image normale, 1 = noir total), envoyé à chaque changement (seuil 0.001) et toutes les 500 ms |
 | `Capture` | interrupteur | armé : Projekt enregistre tout tant que le transport joue (voir plus bas) |
 
+Le paramètre `Capture` n'est envoyé qu'à un vrai changement : au premier bloc, le plugin ne connaît pas l'état armé de la console et ne l'envoie pas (une capture armée dans la console n'est pas désarmée au chargement).
+
 Le Master envoie aussi `hello` (kind `"master"`), `transport` et ses macros comme les autres plugins (paramètre Slot conservé, défaut 16).
 
 ### Nouveaux types OSC
@@ -89,7 +91,7 @@ Le Master envoie aussi `hello` (kind `"master"`), `transport` et ses macros comm
 | Adresse | Arguments | Quand |
 |---|---|---|
 | `/projekt/control` | `s action`, puis selon l'action | à chaque action de l'utilisateur ou changement de paramètre |
-| `/projekt/audio` | `h samplePos` (position du bloc en échantillons depuis le temps 0 du morceau, d'après l'hôte), `d beats` (position du bloc en temps), `i sampleRate`, `i channels` (2), `b pcm` (int16 little-endian entrelacé, 256 à 1024 trames) | pendant une capture seulement, en continu tant que le transport joue |
+| `/projekt/audio` | `h samplePos` (position du bloc en échantillons depuis le temps 0 du morceau, d'après l'hôte), `d beats` (position du bloc en temps), `i sampleRate`, `i channels` (2), `b pcm` (int16 little-endian entrelacé, 256 à 1024 trames, moins pour le dernier bloc avant un saut de lecture ou un arrêt du transport) | pendant une capture seulement, en continu tant que le transport joue |
 
 Actions de `/projekt/control` :
 

@@ -17,8 +17,12 @@ export interface WavInfo {
   duration: number;
 }
 
-/** Lit l'en-tête d'un WAV PCM (chunks parcourus, pas de taille supposée). Lève une erreur lisible sinon. */
-export function parseWav(buf: Uint8Array): WavInfo {
+/**
+ * Lit l'en-tête d'un WAV PCM (chunks parcourus, pas de taille supposée). Lève une erreur lisible sinon.
+ * `fileSize` : taille réelle du fichier, si `buf` n'en contient que le début. Une taille de données
+ * déclarée à 0 (ou plus grande que le fichier, cas d'une capture interrompue) se rabat sur la taille réelle.
+ */
+export function parseWav(buf: Uint8Array, fileSize = buf.length): WavInfo {
   const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const tag = (at: number) => String.fromCharCode(buf[at]!, buf[at + 1]!, buf[at + 2]!, buf[at + 3]!);
   if (buf.length < 12 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('audio.wav : pas un fichier WAV');
@@ -40,8 +44,9 @@ export function parseWav(buf: Uint8Array): WavInfo {
       if (fmt.format !== 1 || fmt.bits !== 16) throw new Error('audio.wav : seul le PCM 16 bits est pris en charge');
       if (!(fmt.channels >= 1) || !(fmt.sampleRate > 0)) throw new Error('audio.wav : en-tête invalide');
       const frameBytes = fmt.channels * 2;
-      const available = Math.min(size, buf.length - body);
-      const dataBytes = available - (available % frameBytes);
+      const remaining = Math.max(0, fileSize - body);
+      const declared = size === 0 || size > remaining ? remaining : size;
+      const dataBytes = declared - (declared % frameBytes);
       return {
         sampleRate: fmt.sampleRate,
         channels: fmt.channels,
