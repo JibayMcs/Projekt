@@ -2,7 +2,8 @@
 //! Un verrou ici est sans danger : ni le thread audio ni `process()` n'y touchent.
 
 use crate::osc::Status;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Sans `status` depuis ce delai, Projekt est considere deconnecte.
@@ -32,6 +33,8 @@ struct Inner {
 
 pub struct StatusShared {
     inner: Mutex<Inner>,
+    /// Dernier `capture` recu, lisible sans verrou par le thread audio.
+    capture: Arc<AtomicI32>,
 }
 
 impl Default for StatusShared {
@@ -42,7 +45,12 @@ impl Default for StatusShared {
 
 impl StatusShared {
     pub fn new() -> Self {
-        Self { inner: Mutex::new(Inner { last: None, snap: StatusSnapshot::default() }) }
+        Self { inner: Mutex::new(Inner { last: None, snap: StatusSnapshot::default() }), capture: Arc::new(AtomicI32::new(0)) }
+    }
+
+    /// Atomique du dernier `capture` recu (0 desarmee, 1 armee, 2 enregistre).
+    pub fn capture_flag(&self) -> Arc<AtomicI32> {
+        self.capture.clone()
     }
 
     pub fn update(&self, st: Status) {
@@ -50,6 +58,7 @@ impl StatusShared {
     }
 
     pub fn update_at(&self, st: Status, now: Instant) {
+        self.capture.store(st.capture, Ordering::Relaxed);
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.last = Some(now);
         g.snap = StatusSnapshot {

@@ -191,7 +191,7 @@ export class CaptureWriter {
     const bytes = Buffer.from(pcm.buffer, pcm.byteOffset, frames * frameBytes);
     const at = WAV_HEADER_BYTES + offset * frameBytes;
     this.dataEnd = Math.max(this.dataEnd, offset * frameBytes + bytes.length);
-    this.lastBlockT = offset / this.sampleRate;
+    this.lastBlockT = (offset + frames) / this.sampleRate;
     this.lastBlockMs = nowMs;
     // Copie : le tampon vient du réseau, l'écriture est différée.
     const copy = Buffer.from(bytes);
