@@ -1,5 +1,5 @@
 import { effectParams, getEffect } from './effects.ts';
-import { linkBarPhase, linkBeatPhase, linkHit, linkLevel, linkMacro, linkNote, linkPulse } from './link.ts';
+import { linkBarPhase, linkBeatsAt, linkBeatPhase, linkHit, linkLevel, linkMacro, linkNote, linkPulse } from './link.ts';
 import type { LinkState } from './link.ts';
 import type { Modulation, Scene } from './scene.ts';
 
@@ -63,6 +63,8 @@ export function modulationSourceValue(
       return link ? linkBarPhase(link, linkNow) : 0;
     case 'link.pulse':
       return link ? linkPulse(link, release, linkNow) : 0;
+    case 'link.position':
+      return link ? linkBeatsAt(link, linkNow) : 0;
   }
 }
 

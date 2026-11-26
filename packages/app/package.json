@@ -9,7 +9,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "dist:win": "cd ../.. && bash scripts/build-windows.sh"
+    "dist:win": "cd ../.. && bash scripts/build-windows.sh",
+    "dist:linux": "cd ../.. && bash scripts/build-linux.sh"
   },
   "dependencies": {
     "@projekt/audio": "0.1.0",

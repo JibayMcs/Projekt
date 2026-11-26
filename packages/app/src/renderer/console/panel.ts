@@ -47,6 +47,7 @@ const SOURCE_LABELS: Record<ModulationSource, string> = {
   'link.beat': 'Ableton - Temps',
   'link.bar': 'Ableton - Mesure',
   'link.pulse': 'Ableton - Pulsation',
+  'link.position': 'Ableton - Position (temps)',
 };
 
 function nextFreeIndex(scene: Scene): number {
@@ -307,6 +308,7 @@ const LINK_FIELDS: Partial<Record<ModulationSource, LinkField[]>> = {
   'link.note': ['slot', 'note', 'attack', 'release'],
   'link.hit': ['slot', 'note', 'release'],
   'link.pulse': ['release'],
+  'link.position': [],
 };
 
 /** Une modulation par effet dans l'interface ; l'IA peut en poser davantage via MCP. */

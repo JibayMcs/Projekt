@@ -14,7 +14,9 @@
     "build": "npm run build -w @projekt/app",
     "mcp": "node packages/mcp/src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "dist:win": "bash scripts/build-windows.sh"
+    "dist:win": "bash scripts/build-windows.sh",
+    "dist:linux": "bash scripts/build-linux.sh",
+    "install:linux": "bash scripts/build-linux.sh && bash scripts/install-linux.sh"
   },
   "devDependencies": {
     "@types/node": "^24.19.0",

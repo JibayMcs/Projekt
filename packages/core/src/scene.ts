@@ -64,6 +64,7 @@ export const MODULATION_SOURCES = [
   'link.beat',
   'link.bar',
   'link.pulse',
+  'link.position',
 ] as const;
 
 /** Relie une source (audio, LFO) à un paramètre d'effet : valeur = base + source * amount. */

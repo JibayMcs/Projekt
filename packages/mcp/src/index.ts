@@ -68,6 +68,7 @@ server.registerTool(
           'link.beat': "Phase dans le temps du transport d'Ableton (0 → 1 à chaque noire).",
           'link.bar': "Phase dans la mesure du transport d'Ableton (0 → 1 à chaque mesure).",
           'link.pulse': "Vaut 1 à chaque temps du transport d'Ableton puis décroît en release s ; champ release.",
+          'link.position': "Position absolue du transport d'Ableton, en temps (noires) depuis le début, extrapolée entre deux messages. Valeur brute (pas entre 0 et 1) : la cibler sur un paramètre de grande plage avec amount 1 et smoothing 0, pour caler un effet exactement sur le morceau.",
         },
         notes: [
           "La projection ajoute de la lumière : elle ne peut pas assombrir le papier. Une couleur sombre projette peu de lumière.",

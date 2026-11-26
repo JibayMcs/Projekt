@@ -1,0 +1,37 @@
+# Empaquetage Linux x64 de Projekt : dossier prêt à lancer (release/linux-unpacked).
+# Contrairement à Windows, la segmentation SAM (transformers.js, onnxruntime-node) est embarquée.
+appId: art.projekt.app
+productName: Projekt
+directories:
+  output: ../../release
+  buildResources: build
+# Les paquets @projekt/* sont intégrés au bundle par electron-vite : seules les
+# dépendances natives restent à l'extérieur.
+files:
+  - out/**
+  - package.json
+  - '!node_modules/@projekt/**'
+  - '!node_modules/@img/sharp-win32*/**'
+  # Dépendances optionnelles de @projekt/vision (SAM), absentes des dépendances de l'app.
+  - from: ../../node_modules/@huggingface
+    to: node_modules/@huggingface
+    filter: ['**/*']
+  - from: ../../node_modules/onnxruntime-node
+    to: node_modules/onnxruntime-node
+    filter: ['**/*', '!bin/napi-v*/win32/**', '!bin/napi-v*/darwin/**', '!bin/napi-v*/linux/arm64/**']
+  - from: ../../node_modules/onnxruntime-common
+    to: node_modules/onnxruntime-common
+    filter: ['**/*']
+  - from: ../../node_modules/onnxruntime-web
+    to: node_modules/onnxruntime-web
+    filter: ['**/*']
+asarUnpack:
+  - '**/*.node'
+  - '**/*.so*'
+npmRebuild: false
+linux:
+  target:
+    - target: dir
+      arch: [x64]
+  category: Graphics
+  executableName: projekt

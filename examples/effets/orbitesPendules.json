@@ -1,0 +1,51 @@
+{
+  "type": "orbitesPendules",
+  "label": "Orbites polyrythmiques (pendulum wave)",
+  "description": "Les 34 pendules du pendulum wave (N = 416 + k oscillations en 898 temps), une bille par anneau, grave au centre, reliées par la ligne de phase. Position calée sur le transport d'Ableton (source link.position), frappes à chaque oscillation, pompe, onde de choc du kick, lueur de basse, scénario par section (intro, break, principale, convergence et frappe finale).",
+  "params": {
+    "position": {
+      "default": 0,
+      "min": 0,
+      "max": 1000,
+      "description": "Position dans le morceau, en temps (relier à Ableton - Position)"
+    },
+    "pompe": {
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "description": "Respiration de l'image (niveau du bus SHAPER)"
+    },
+    "kick": {
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "description": "Impulsion du kick : 1 au coup, puis décroît (onde de choc)"
+    },
+    "basse": {
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "description": "Lueur centrale (niveau de la basse)"
+    },
+    "taille": {
+      "default": 1,
+      "min": 0.3,
+      "max": 1.6,
+      "description": "Taille du système d'orbites"
+    },
+    "frappes": {
+      "default": 1,
+      "min": 0,
+      "max": 2,
+      "description": "Force des flashs à chaque frappe"
+    },
+    "demo": {
+      "default": 0,
+      "min": 0,
+      "max": 1,
+      "description": "1 = position tirée de l'horloge (120 bpm), pour tester sans Ableton"
+    }
+  },
+  "glsl": "// Orbites polyrythmiques : les 34 pendules du pendulum wave (N = 416 + k oscillations en 898 temps),\n// une bille par anneau (grave au centre), reliées par la ligne de phase.\n// p[0] position (temps), p[1] pompe, p[2] kick (impulsion 1 -> 0), p[3] basse, p[4] taille,\n// p[5] force des frappes, p[6] démo (1 = position tirée de l'horloge, sans Ableton).\n\nconst float pk_T = 898.0;\nconst int pk_NB = 34;\n\nvec3 pk_hsv(float h, float s, float v) {\n  vec3 k = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);\n  return v * mix(vec3(1.0), k, s);\n}\n\nfloat pk_seg(vec2 p, vec2 a, vec2 b) {\n  vec2 pa = p - a, ba = b - a;\n  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-8), 0.0, 1.0);\n  return length(pa - ba * h);\n}\n\nvec3 pk_render(vec2 uv, float p[7]) {\n  float asp = uDrawingSize.x / max(uDrawingSize.y, 1.0);\n  vec2 q = (uv - 0.5) * vec2(asp, 1.0);\n  float px = 1.0 / max(uDrawingSize.y, 1.0);\n  float pos = p[6] > 0.5 ? mod(uTime * 2.0, 920.0) : p[0];\n\n  // --- Sections du morceau ---\n  float inB = smoothstep(158.0, 162.0, pos) * (1.0 - smoothstep(222.0, 226.0, pos));  // break\n  float inD = smoothstep(832.0, 898.0, pos);                                        // convergence\n  float after = smoothstep(898.4, 899.5, pos);                                      // après la frappe\n  float flash = pos >= 898.0 ? exp(-(pos - 898.0) * 2.0) : 0.0;                     // frappe finale\n\n  float zoom = p[4] * mix(1.0, 0.78, inB);\n  float dim = mix(1.0, 0.5, inB);\n  float sat = mix(0.85, 0.12, max(inB * 0.85, inD * inD));\n\n  float r0 = 0.045 * zoom;\n  float r1 = 0.47 * zoom;\n  float dr = (r1 - r0) / float(pk_NB - 1);\n  float ballR = dr * 0.36;\n  float pump = 0.55 + 0.65 * clamp(p[1], 0.0, 1.0);\n  float rr = length(q);\n\n  vec3 col = vec3(0.0);\n  // Lueur de basse au centre.\n  col += vec3(0.38, 0.06, 0.28) * clamp(p[3], 0.0, 1.0) * 0.7 * exp(-rr / (0.35 * zoom)) * dim;\n\n  vec2 prev = vec2(0.0);\n  for (int k = 0; k < pk_NB; k++) {\n    float fk = float(k);\n    float N = 416.0 + fk;\n    float ph = fract(N * pos / pk_T);\n    float vis = smoothstep(fk * 2.6, fk * 2.6 + 4.0, pos + 1e-4) * (1.0 - after);\n    float r = r0 + dr * fk;\n    float ang = 6.2831853 * ph;\n    vec2 b = r * vec2(sin(ang), cos(ang));\n    vec3 hue = pk_hsv(0.78 * fk / float(pk_NB - 1), sat, 1.0);\n\n    // Frappe : une par oscillation, au passage en haut.\n    float since = ph * pk_T / N;\n    float strike = exp(-since * 3.5) * p[5];\n\n    float ring = (1.0 - smoothstep(0.0, px * 1.5, abs(rr - r))) * 0.09;\n    float dB = length(q - b);\n    float br = ballR * (1.0 + 0.6 * strike);\n    float ball = 1.0 - smoothstep(br - px, br + px, dB);\n    float halo = exp(-dB / (ballR * (1.4 + 3.0 * strike))) * (0.2 + 0.9 * strike);\n    float line = 0.0;\n    if (k > 0) line = (1.0 - smoothstep(px * 0.6, px * 2.2, pk_seg(q, prev, b))) * 0.5 * pump;\n    prev = b;\n\n    col += hue * vis * dim * (ring + ball * (0.85 + strike) + halo * 0.55 + line);\n  }\n\n  // Onde de choc du kick : part du centre et traverse les orbites.\n  float kick = clamp(p[2], 0.0, 1.0);\n  float kr = r1 * 1.1 * (1.0 - kick);\n  col += vec3(1.0, 0.95, 0.9) * exp(-abs(rr - kr) / (px * 5.0 + 0.012 * (1.0 - kick))) * kick * 0.7 * dim * (1.0 - after);\n\n  col *= mix(1.0, pump, 0.4);\n  col = 1.0 - exp(-col * 1.3);\n  col = mix(col, vec3(1.0), flash);\n  return col;\n}\n",
+  "color": "return c * pk_render(uv, p);"
+}

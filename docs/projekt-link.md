@@ -53,5 +53,6 @@ Sources de modulation ajoutées (champ `source` d'une modulation), avec le champ
 | `link.beat` | phase dans le temps (0 → 1 à chaque noire) | - |
 | `link.bar` | phase dans la mesure | - |
 | `link.pulse` | 1 à chaque temps, puis décroît en `release` s | `release` |
+| `link.position` | position absolue du transport en temps (valeur brute, non normalisée), extrapolée | - |
 
 Le transport est extrapolé entre deux messages (position + temps écoulé × bpm / 60) pour rester fluide.

@@ -63,7 +63,7 @@ test('transport extrapolé', () => {
 });
 
 test('sans LinkState, les sources link.* valent 0', () => {
-  for (const s of ['link.macro', 'link.level', 'link.note', 'link.hit', 'link.beat', 'link.bar', 'link.pulse'])
+  for (const s of ['link.macro', 'link.level', 'link.note', 'link.hit', 'link.beat', 'link.bar', 'link.pulse', 'link.position'])
     near(src(s, {}, undefined, 1), 0);
 });
 
@@ -117,4 +117,13 @@ test('scènes existantes et champs optionnels', () => {
   assert.equal(createScene().link, undefined);
   assert.equal(parseScene({ version: 1, link: { slots: { '1': 'Kick' } } }).link?.slots['1'], 'Kick');
   assert.throws(() => ModulationSchema.parse({ id: 'm', source: 'link.note', target: { effectId: 'e', param: 'p' }, slot: 17 }));
+});
+
+test('link.position : position absolue extrapolée, figée à l\'arrêt', () => {
+  let s = createLinkState();
+  s = applyLinkMessage(s, msg('/projekt/transport', 1, 120, 448.5, 4, 4), 10);
+  near(src('link.position', {}, s, 10), 448.5);
+  near(src('link.position', {}, s, 11), 450.5);
+  s = applyLinkMessage(s, msg('/projekt/transport', 0, 120, 451, 4, 4), 12);
+  near(src('link.position', {}, s, 30), 451);
 });
