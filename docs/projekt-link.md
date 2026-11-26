@@ -56,3 +56,72 @@ Sources de modulation ajoutées (champ `source` d'une modulation), avec le champ
 | `link.position` | position absolue du transport en temps (valeur brute, non normalisée), extrapolée | - |
 
 Le transport est extrapolé entre deux messages (position + temps écoulé × bpm / 60) pour rester fluide.
+
+## Version 2 : pilotage, capture et export du clip
+
+Ajouts rétrocompatibles : les plugins Notes et FX et leurs messages ne changent pas.
+
+### Troisième plugin : Projekt Link Master
+
+Effet audio stéréo, à poser **une seule fois, sur la piste Master** d'Ableton. Il laisse passer le son et :
+
+- envoie le son du master à Projekt pendant une capture (messages `/projekt/audio`) ;
+- porte les commandes automatisables (scène, noir) ;
+- a une **fenêtre** (interface du plugin) : état de la connexion, scène en cours, boutons, avancement de l'export ;
+- peut **lancer Projekt** s'il n'est pas démarré.
+
+Paramètres (automatisables dans l'arrangement) :
+
+| Paramètre | Valeurs | Effet |
+|---|---|---|
+| `Scène` | entier 0 à 16 | 0 = ne rien changer ; n = charger la scène n de la table des scènes de Projekt (envoyé à chaque changement) |
+| `Noir` | 0 à 1 | fondu au noir de la sortie (0 = image normale, 1 = noir total), envoyé à chaque changement (seuil 0.001) et toutes les 500 ms |
+| `Capture` | interrupteur | armé : Projekt enregistre tout tant que le transport joue (voir plus bas) |
+
+Le Master envoie aussi `hello` (kind `"master"`), `transport` et ses macros comme les autres plugins (paramètre Slot conservé, défaut 16).
+
+### Nouveaux types OSC
+
+`d` (float64 big-endian), `h` (int64 big-endian) et `b` (blob : int32 taille, octets, complété à 4) s'ajoutent à `i`, `f`, `s`.
+
+### Messages plugin vers Projekt
+
+| Adresse | Arguments | Quand |
+|---|---|---|
+| `/projekt/control` | `s action`, puis selon l'action | à chaque action de l'utilisateur ou changement de paramètre |
+| `/projekt/audio` | `h samplePos` (position du bloc en échantillons depuis le temps 0 du morceau, d'après l'hôte), `d beats` (position du bloc en temps), `i sampleRate`, `i channels` (2), `b pcm` (int16 little-endian entrelacé, 256 à 1024 trames) | pendant une capture seulement, en continu tant que le transport joue |
+
+Actions de `/projekt/control` :
+
+| Action | Arguments suivants | Effet dans Projekt |
+|---|---|---|
+| `scene` | `i n` (1-16) | charge la scène n de la table des scènes |
+| `black` | `f v` (0-1) | fondu au noir de la sortie projecteur (réglage de séance, non enregistré dans la scène) |
+| `fullscreen` | `i on` (0/1) | ouvre ou ferme la sortie projecteur en plein écran sur l'écran choisi |
+| `capture` | `i on` (0/1) | arme ou désarme la capture |
+| `export` | `i width`, `i height`, `i fps` (défaut 3840, 2160, 60) | rend la dernière capture en clip MP4 |
+| `export_cancel` | - | arrête l'export en cours |
+
+### Messages Projekt vers plugin
+
+Projekt répond à l'adresse et au port **source** du dernier `hello` de kind `"master"` (le plugin lit sur le même socket UDP que celui qui envoie).
+
+| Adresse | Arguments | Quand |
+|---|---|---|
+| `/projekt/status` | `i connected` (1), `s scene` (nom), `i capture` (0 désarmée, 1 armée, 2 enregistre), `f exportProgress` (-1 aucun, 0 à 1 en cours), `s message` (dernier état lisible : fichier exporté, erreur...) | en réponse à chaque `hello` du master, et à chaque changement d'état |
+
+Le plugin considère Projekt déconnecté sans `status` depuis 5 s.
+
+### Capture
+
+Armée, la capture démarre au premier `transport` en lecture et s'arrête à l'arrêt du transport. Elle est écrite dans `<données de Projekt>/captures/<date-heure>/` :
+
+- `audio.wav` : le son du master (PCM 16 bits, cadence et canaux reçus), placé selon `samplePos` (silence si un bloc manque) ;
+- `events.jsonl` : chaque message OSC reçu (toutes sources), avec `t` = temps en secondes sur l'horloge audio de la capture ;
+- `capture.json` : métadonnées (début en échantillons et en temps, tempo, durée, scène utilisée, version).
+
+L'horloge de référence est celle de l'audio : `t = (samplePos - samplePosDébut) / sampleRate`. Les événements reçus entre deux blocs audio reçoivent le temps extrapolé depuis le dernier bloc.
+
+### Export hors ligne
+
+Le clip est calculé image par image à partir de la capture : pour l'image i, `t = i / fps`, l'état Ableton est reconstitué en rejouant `events.jsonl` jusqu'à `t`, l'horloge des effets vaut `t`, et l'image est rendue comme la sortie projecteur **sans calage** (pas de déformation ni de masques noirs), sur fond noir. Les images et `audio.wav` sont assemblés par ffmpeg en MP4 (H.264, NVENC si disponible sinon libx264, AAC 320 kb/s, `+faststart`), dans le dossier Vidéos de l'utilisateur.
