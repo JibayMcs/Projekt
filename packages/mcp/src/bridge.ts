@@ -22,15 +22,20 @@ export class BridgeClient {
     method: M,
     params: BridgeMethods[M]['params'],
   ): Promise<BridgeMethods[M]['result']> {
+    return (await this.callAny(method, params)) as BridgeMethods[M]['result'];
+  }
+
+  /** Méthodes hors du protocole typé du cœur (Projekt Link v2 : capture_status, list_captures). */
+  async callAny(method: string, params: unknown): Promise<unknown> {
     const ws = await this.connect();
     const id = this.nextId++;
-    return new Promise((resolve, reject) => {
+    return new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Pas de réponse de l'application pour "${method}"`));
       }, TIMEOUT_MS);
       this.pending.set(id, {
-        resolve: (v) => (clearTimeout(timer), resolve(v as BridgeMethods[M]['result'])),
+        resolve: (v) => (clearTimeout(timer), resolve(v)),
         reject: (e) => (clearTimeout(timer), reject(e)),
       });
       ws.send(JSON.stringify({ id, method, params }));

@@ -160,6 +160,37 @@ Exemples :
    sa macro 1 dans Ableton. Sur l'effet, choisir « Ableton - Macro », slot 2, macro 1, et la cible : le paramètre
    suit la courbe d'automation, avec un peu de lissage pour adoucir les paliers.
 
+### Pilotage depuis Ableton : plugin Master, table des scènes, capture
+
+Le plugin **Projekt Link Master** se pose une seule fois sur la piste Master d'Ableton (contrat : `docs/projekt-link.md`,
+« Version 2 »). Ses paramètres sont automatisables dans l'arrangement :
+
+- **Scène** (0 à 16) : charge la scène du numéro choisi dans la **table des scènes** (0 ne change rien).
+- **Noir** (0 à 1) : fondu au noir de la sortie projecteur et de l'aperçu. C'est un réglage de séance, il n'est pas enregistré dans la scène.
+- **Capture** : armée, Projekt enregistre tout tant que le transport joue.
+
+Le Master peut aussi ouvrir ou fermer la sortie projecteur en plein écran (sur l'écran choisi dans la console) et lancer
+l'export du clip (pas encore disponible : Projekt répond « Export pas encore disponible »). Projekt renvoie au Master un
+`status` (scène, état de la capture, avancement de l'export, dernier message) à chaque changement.
+
+**Table des scènes** : section **Ableton** de la console. Pour chacun des 16 numéros, **Courante** associe la scène
+ouverte (enregistrée au besoin), **Fichier** en choisit une autre. La table est dans `scenes-table.json`, dans le dossier de
+données de Projekt (`~/.config/Projekt` sous Linux, `%APPDATA%\Projekt` sous Windows). Un numéro sans scène ne fait rien :
+le message de status le dit au plugin.
+
+**Capture** : une fois armée (paramètre du Master ou bouton **Armer** de la console), elle démarre au premier transport en
+lecture et s'arrête à l'arrêt. Chaque capture est un dossier `captures/<date-heure>/` du dossier de données :
+
+- `audio.wav` : le son du master, PCM 16 bits, placé selon la position envoyée par le plugin (silence si un bloc manque) ;
+- `events.jsonl` : tous les messages reçus, avec `t` en secondes sur l'horloge de l'audio ;
+- `capture.json` : métadonnées (début, tempo, durée, scène) ;
+- `scene.json` : copie de la scène au départ.
+
+Sans plugin Master, la capture reste valide : il n'y a pas d'audio et `t` suit le transport. La console liste les captures
+(date, durée) avec un bouton **Supprimer**. Côté Claude, les outils MCP `capture_status` et `list_captures` donnent l'état et la liste, et
+`describe_capabilities` indique la table des scènes. Pour tester sans Ableton : `node scripts/link-send.ts master 10` simule le
+Master (commandes, 10 s de sinus) et affiche les `status` reçus.
+
 ## Préparer un dessin et le masquer (MCP)
 
 Demande simplement à Claude : « importe ~/Images/mon-dessin.webp et prépare les régions ciel, eau, tours... ».

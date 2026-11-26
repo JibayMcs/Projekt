@@ -7,6 +7,20 @@ function on<T>(channel: string, cb: (payload: T) => void): () => void {
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+/** État du pilotage depuis Ableton (voir main/index.ts, abletonState). */
+export interface AbletonState {
+  /** 0 désarmée, 1 armée, 2 enregistre. */
+  capture: 0 | 1 | 2;
+  captureSeconds: number;
+  message: string;
+  /** -1 aucun export, 0 à 1 en cours. */
+  exportProgress: number;
+  masterConnected: boolean;
+  /** Numéro (« 1 » à « 16 ») vers chemin de scène. */
+  table: Record<string, string>;
+  captures: { id: string; date: string; duration: number; hasAudio: boolean; dir: string }[];
+}
+
 export interface MaskPatch {
   x: number;
   y: number;
@@ -56,6 +70,18 @@ const api = {
 
   onSnapshotRequest: (cb: (req: { id: number; width?: number }) => string) =>
     on<{ id: number; width?: number }>('snapshot:request', (req) => ipcRenderer.send(`snapshot:${req.id}`, cb(req))),
+
+  /** Pilotage depuis Ableton : table des scènes, captures. */
+  getAbleton: (): Promise<AbletonState> => ipcRenderer.invoke('ableton:get'),
+  onAbleton: (cb: (state: AbletonState) => void) => on('ableton:changed', cb),
+  setSceneEntry: (n: number, path: string | null): Promise<AbletonState> => ipcRenderer.invoke('scenes:set', n, path),
+  assignCurrentScene: (n: number): Promise<AbletonState> => ipcRenderer.invoke('scenes:assign-current', n),
+  pickSceneEntry: (n: number): Promise<AbletonState> => ipcRenderer.invoke('scenes:pick', n),
+  armCapture: (on: boolean): Promise<AbletonState> => ipcRenderer.invoke('capture:arm', on),
+  deleteCapture: (id: string): Promise<AbletonState> => ipcRenderer.invoke('captures:delete', id),
+  /** Fondu au noir de séance (0 à 1), commandé par le Master. */
+  getBlack: (): Promise<number> => ipcRenderer.invoke('display:black'),
+  onBlack: (cb: (v: number) => void) => on('display:black', cb),
 
   assetUrl: (path: string) => `projekt-asset://local${encodeURI(path)}`,
 };

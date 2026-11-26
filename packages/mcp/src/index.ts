@@ -39,6 +39,8 @@ server.registerTool(
   () =>
     run(async () => {
       const fx = await bridge.call('get_effects', {});
+      // Table des scènes du pilotage depuis Ableton : absente si l'application est trop ancienne.
+      const link = (await bridge.callAny('capture_status', {}).catch(() => null)) as { table?: Record<string, string> } | null;
       return {
         workflow: [
           "1. Nouveau dessin : import_drawing (crée le projet et détecte les zones fermées). Sinon get_scene.",
@@ -70,12 +72,38 @@ server.registerTool(
           'link.pulse': "Vaut 1 à chaque temps du transport d'Ableton puis décroît en release s ; champ release.",
           'link.position': "Position absolue du transport d'Ableton, en temps (noires) depuis le début, extrapolée entre deux messages. Valeur brute (pas entre 0 et 1) : la cibler sur un paramètre de grande plage avec amount 1 et smoothing 0, pour caler un effet exactement sur le morceau.",
         },
+        sceneTable: {
+          description:
+            "Table des scènes de Projekt (numéro 1 à 16 vers fichier de scène) : le paramètre Scène du plugin Projekt Link Master d'Ableton charge la scène du numéro choisi. " +
+            "Modifiable dans la console (section Ableton). Un numéro absent ne fait rien. Voir capture_status et list_captures pour la capture.",
+          entries: link?.table ?? {},
+        },
         notes: [
           "La projection ajoute de la lumière : elle ne peut pas assombrir le papier. Une couleur sombre projette peu de lumière.",
           "Lettrage animé : une région sur les lettres, source 'image' ou couleur, effet 'reveal' (écriture) ou 'sweep' (balayage).",
         ],
       };
     }),
+);
+
+server.registerTool(
+  'capture_status',
+  {
+    description:
+      "État du pilotage depuis Ableton : capture (0 désarmée, 1 armée, 2 enregistre), durée en cours, dernier message, avancement de l'export (-1 aucun), " +
+      'Master détecté, table des scènes (numéro vers fichier).',
+    inputSchema: {},
+  },
+  () => run(() => bridge.callAny('capture_status', {})),
+);
+
+server.registerTool(
+  'list_captures',
+  {
+    description: 'Liste les captures enregistrées depuis Ableton (id, date, durée en secondes, audio présent, dossier), de la plus récente à la plus ancienne.',
+    inputSchema: {},
+  },
+  () => run(() => bridge.callAny('list_captures', {})),
 );
 
 server.registerTool(

@@ -1,11 +1,16 @@
 // Envoie une séquence de messages OSC conformes à docs/projekt-link.md, pour tester sans Ableton.
 // Usage : node scripts/link-send.ts [slot] [durée en secondes]   (port : PROJEKT_LINK_PORT, sinon 47810)
+//         node scripts/link-send.ts master [durée en secondes]   (simule le plugin Master : commandes, audio, status affichés)
 import dgram from 'node:dgram';
 import { encodeOsc } from '../packages/app/src/main/osc.ts';
 
 const port = Number(process.env.PROJEKT_LINK_PORT) || 47810;
-const slot = Number(process.argv[2]) || 1;
 const seconds = Number(process.argv[3]) || 10;
+if (process.argv[2] === 'master') {
+  await (await import('./link-send-master.ts')).runMaster(port, seconds);
+  process.exit(0);
+}
+const slot = Number(process.argv[2]) || 1;
 const BPM = 120;
 
 const socket = dgram.createSocket('udp4');
