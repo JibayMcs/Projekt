@@ -9,7 +9,10 @@
 use nih_plug::prelude::*;
 use projekt_link_core::{Emitter, Frame, Kind, MasterApi, MasterState, SenderHandle, TransportSnapshot};
 use std::num::NonZeroU32;
+use nih_plug_egui::EguiState;
 use std::sync::{Arc, Mutex, RwLock};
+
+mod master_ui;
 
 #[derive(Params)]
 pub struct LinkParams {
@@ -299,6 +302,8 @@ pub struct MasterParams {
     /// Chemin de Projekt, conserve avec le Set (vide = chemin par defaut).
     #[persist = "projekt_path"]
     pub projekt_path: RwLock<String>,
+    #[persist = "editor_state"]
+    pub editor_state: Arc<EguiState>,
 }
 
 impl Default for MasterParams {
@@ -317,6 +322,7 @@ impl Default for MasterParams {
             black: FloatParam::new("Noir", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 }),
             capture: BoolParam::new("Capture", false),
             projekt_path: RwLock::new(String::new()),
+            editor_state: EguiState::from_size(master_ui::WIDTH, master_ui::HEIGHT),
         }
     }
 }
@@ -403,6 +409,10 @@ impl Plugin for ProjektLinkMaster {
 
     fn params(&self) -> Arc<dyn Params> {
         self.params.clone()
+    }
+
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        master_ui::editor(self.params.editor_state.clone(), self.params.clone(), self.handle.clone())
     }
 
     fn initialize(
