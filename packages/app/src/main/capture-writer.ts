@@ -1,6 +1,7 @@
 import { createWriteStream, type WriteStream } from 'node:fs';
 import { mkdir, open, readFile, readdir, rm, writeFile, type FileHandle } from 'node:fs/promises';
 import { join } from 'node:path';
+import { parseWav } from './audio-offline.ts';
 import { formatCaptureEvent, parseCaptureMeta, type CaptureEvent, type CaptureMeta, type LinkMessage, type Scene } from '@projekt/core';
 
 export const CAPTURE_VERSION = 1;
@@ -245,6 +246,22 @@ export interface CaptureInfo {
   dir: string;
 }
 
+/** Durée d'un audio.wav d'après son en-tête, rabattue sur la taille réelle du fichier (0 si illisible). */
+async function wavDuration(path: string): Promise<number> {
+  let fh: FileHandle | null = null;
+  try {
+    fh = await open(path, 'r');
+    const { size } = await fh.stat();
+    const head = Buffer.alloc(Math.min(size, 65536));
+    const { bytesRead } = await fh.read(head, 0, head.length, 0);
+    return parseWav(head.subarray(0, bytesRead), size).duration;
+  } catch {
+    return 0;
+  } finally {
+    await fh?.close();
+  }
+}
+
 /** Liste les captures d'un dossier, de la plus récente à la plus ancienne. Les dossiers illisibles sont ignorés. */
 export async function listCaptures(root: string): Promise<CaptureInfo[]> {
   let names: string[];
@@ -259,7 +276,9 @@ export async function listCaptures(root: string): Promise<CaptureInfo[]> {
       const raw = await readFile(join(root, id, 'capture.json'), 'utf8');
       const meta = parseCaptureMeta(raw) as Partial<CaptureFileMeta> | null;
       if (!meta) continue;
-      out.push({ id, date: meta.startedAt ?? '', duration: meta.duration ?? 0, hasAudio: meta.hasAudio ?? false, dir: join(root, id) });
+      // Capture interrompue (capture.json provisoire, durée à 0) : la durée vient de l'audio.
+      const duration = meta.duration && meta.duration > 0 ? meta.duration : await wavDuration(join(root, id, 'audio.wav'));
+      out.push({ id, date: meta.startedAt ?? '', duration, hasAudio: meta.hasAudio ?? false, dir: join(root, id) });
     } catch {
       /* pas une capture */
     }

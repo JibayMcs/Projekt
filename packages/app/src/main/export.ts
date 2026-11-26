@@ -48,6 +48,8 @@ export interface ExportDeps {
   outputDir: () => string;
   /** Chemin de la scène n de la table des scènes, s'il y en a une. */
   sceneTablePath: (n: number) => string | undefined;
+  /** Dossier de la capture en cours d'enregistrement, s'il y en a une (jamais exportée). */
+  currentCapture: () => string | null;
   /** Emplacements possibles du ffmpeg embarqué. */
   embeddedFfmpeg: () => string[];
   /** Crée la fenêtre cachée et y charge la page d'export. */
@@ -78,6 +80,7 @@ function emit(progress: number, message: string): void {
 export function startExport(params: ExportParams): ExportResult {
   if (!deps) return { ok: false, message: 'Export indisponible (non configuré)' };
   if (current) return { ok: false, message: 'Un export est déjà en cours' };
+  if (params.captureDir && params.captureDir === deps.currentCapture()) return { ok: false, message: 'Capture en cours : attendre la fin de l\'enregistrement' };
   const fps = Math.round(params.fps);
   if (!(fps >= 1 && fps <= MAX_FPS)) return { ok: false, message: `Cadence invalide : ${params.fps} (1 à ${MAX_FPS} i/s)` };
   if (!(params.width >= 16 && params.height >= 16)) return { ok: false, message: `Taille invalide : ${params.width}x${params.height}` };
@@ -206,15 +209,17 @@ class ExportJobRunner {
     this.partFile = null;
   }
 
-  /** Dossier de capture : celui demandé, sinon la plus récente. */
+  /** Dossier de capture : celui demandé, sinon la plus récente terminée (la capture en cours est exclue). */
   private async captureDir(): Promise<string> {
     if (this.params.captureDir) return this.params.captureDir;
+    const current = this.deps.currentCapture();
     const list = await listCaptures(this.deps.capturesRoot());
-    if (!list[0]) throw new Error('aucune capture à exporter');
-    return list[0].dir;
+    const last = list.find((c) => c.dir !== current);
+    if (!last) throw new Error(current ? 'aucune capture terminée à exporter (une capture est en cours)' : 'aucune capture à exporter');
+    return last.dir;
   }
 
-  private async prepare(dir: string): Promise<{ job: ExportJob; audioPath?: string; name: string }> {
+  private async prepare(dir: string): Promise<{ job: ExportJob; audioPath?: string; name: string; missingScenes: string[] }> {
     const { width, height, fps } = this.params;
     let meta: Partial<CaptureFileMeta> | null;
     try {
@@ -263,12 +268,18 @@ class ExportJobRunner {
 
     // Scènes chargées par le Master pendant la capture : lues maintenant dans la table des scènes.
     const scenes: Record<string, Scene> = {};
+    const missingScenes: string[] = [];
     for (const e of events) {
       if (e.address !== '/projekt/control' || e.args[0] !== 'scene' || typeof e.args[1] !== 'number') continue;
       const key = String(e.args[1]);
-      if (key in scenes) continue;
+      if (key in scenes || missingScenes.includes(key)) continue;
       const path = this.deps.sceneTablePath(e.args[1]);
-      if (!path || !existsSync(path)) continue;
+      if (!path || !existsSync(path)) {
+        // Scène chargée pendant la capture mais absente de la table : elle est ignorée au rendu.
+        missingScenes.push(key);
+        this.deps.log?.(`Export : scène ${key} absente de la table des scènes, ignorée au rendu`);
+        continue;
+      }
       try {
         scenes[key] = await readSceneFile(path);
       } catch (err) {
@@ -280,6 +291,7 @@ class ExportJobRunner {
       job: { width, height, fps, frames, scene, scenes, modules: userEffects(), events, audio },
       audioPath: hasAudio ? audioPath : undefined,
       name: exportFileName(meta.sceneName ?? String(meta.scene ?? scene.name), basename(dir)),
+      missingScenes,
     };
   }
 
@@ -287,8 +299,11 @@ class ExportJobRunner {
     const { width, height, fps } = this.params;
     this.setProgress(0, 'Export : préparation', true);
     const dir = await this.captureDir();
-    const { job, audioPath, name } = await this.prepare(dir);
+    const { job, audioPath, name, missingScenes } = await this.prepare(dir);
     this.check();
+    if (missingScenes.length) {
+      this.setProgress(0, `Export : scène(s) ${missingScenes.join(', ')} absente(s) de la table, ignorée(s) au rendu`, true);
+    }
 
     const bin = resolveFfmpeg(this.deps.embeddedFfmpeg());
     const encoder = await chooseEncoder(bin.path);

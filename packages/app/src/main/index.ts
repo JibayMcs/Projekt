@@ -552,6 +552,7 @@ app.whenReady().then(async () => {
     embeddedFfmpeg: () =>
       embeddedCandidates({ resourcesPath: app.isPackaged ? process.resourcesPath : undefined, appPath: app.getAppPath() }),
     createWindow: createExportWindow,
+    currentCapture: () => captureManager.currentDir,
     log: (m) => console.warn(m),
   });
   onExportEnd((end) => {
@@ -612,6 +613,7 @@ app.whenReady().then(async () => {
 });
 
 let quitting = false;
+let finishingCapture = false;
 app.on('before-quit', (e) => {
   // Un export en cours est annulé proprement (ffmpeg arrêté, fichier partiel supprimé) avant de quitter.
   if (exportProgress() >= 0 && !quitting) {
@@ -621,8 +623,21 @@ app.on('before-quit', (e) => {
     cancelExport();
     return;
   }
+  // Une capture en cours est terminée et écrite (en-tête WAV, capture.json) avant de quitter.
+  if (!finishingCapture && captureManager.state !== 0) {
+    e.preventDefault();
+    finishingCapture = true;
+    captureManager.setArmed(false);
+    void captureManager
+      .flush()
+      .catch((err: Error) => console.warn(`Capture : fermeture incomplète (${err.message})`))
+      .finally(() => {
+        linkReceiver?.close();
+        app.quit();
+      });
+    return;
+  }
   linkReceiver?.close();
-  // Une capture en cours est terminée proprement (en-tête WAV, capture.json).
   captureManager.setArmed(false);
 });
 app.on('window-all-closed', () => app.quit());

@@ -98,6 +98,11 @@ export class ProjektRenderer {
   /** Horloge manuelle (secondes) ; null = horloge normale. */
   private manualClock: number | null = null;
   private readonly exportScene = new THREE.Scene();
+  /** Cible et tampons de l'export, réutilisés tant que la taille ne change pas. */
+  private exportTarget: THREE.WebGLRenderTarget | null = null;
+  private exportBuffers: Uint8Array[] = [];
+  private exportBufferIndex = 0;
+  private exportRow = new Uint8Array(0);
   private readonly exportGeometry = new THREE.BufferGeometry();
   private readonly timer = new THREE.Timer();
   private onSize?: (w: number, h: number) => void;
@@ -394,8 +399,8 @@ export class ProjektRenderer {
    */
   renderFrame(width: number, height: number, flipY = true): Uint8Array {
     this.prepareFrame();
-    const rt = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
-    const pixels = new Uint8Array(width * height * 4);
+    const rt = this.exportRenderTarget(width, height);
+    const pixels = this.nextExportBuffer(width, height);
     try {
       this.gl.setRenderTarget(rt);
       this.gl.clear();
@@ -403,13 +408,40 @@ export class ProjektRenderer {
       this.gl.readRenderTargetPixels(rt, 0, 0, width, height, pixels);
     } finally {
       this.gl.setRenderTarget(null);
-      rt.dispose();
     }
     if (!flipY) return pixels;
+    // Retournement sur place : une seule ligne de travail, aucune copie de l'image entière.
     const row = width * 4;
-    const out = new Uint8Array(pixels.length);
-    for (let y = 0; y < height; y++) out.set(pixels.subarray((height - 1 - y) * row, (height - y) * row), y * row);
-    return out;
+    if (this.exportRow.length !== row) this.exportRow = new Uint8Array(row);
+    const tmp = this.exportRow;
+    for (let y = 0, z = height - 1; y < z; y++, z--) {
+      const a = pixels.subarray(y * row, (y + 1) * row);
+      const b = pixels.subarray(z * row, (z + 1) * row);
+      tmp.set(a);
+      a.set(b);
+      b.set(tmp);
+    }
+    return pixels;
+  }
+
+  /** Cible de rendu de l'export à la taille demandée (recréée seulement si la taille change). */
+  private exportRenderTarget(width: number, height: number): THREE.WebGLRenderTarget {
+    const rt = this.exportTarget;
+    if (rt && rt.width === width && rt.height === height) return rt;
+    rt?.dispose();
+    this.exportBuffers = [];
+    this.exportTarget = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, type: THREE.UnsignedByteType, format: THREE.RGBAFormat });
+    return this.exportTarget;
+  }
+
+  /**
+   * Tampon de pixels de l'image suivante. Deux tampons alternés : l'image précédente, encore en route
+   * vers ffmpeg, n'est jamais écrasée par la suivante.
+   */
+  private nextExportBuffer(width: number, height: number): Uint8Array {
+    if (this.exportBuffers.length !== 2) this.exportBuffers = [new Uint8Array(width * height * 4), new Uint8Array(width * height * 4)];
+    this.exportBufferIndex ^= 1;
+    return this.exportBuffers[this.exportBufferIndex]!;
   }
 
   /** Passe 1 (composition dans l'espace du dessin), commune au rendu écran et au rendu d'export. */
@@ -485,6 +517,7 @@ export class ProjektRenderer {
 
   dispose(): void {
     this.target.dispose();
+    this.exportTarget?.dispose();
     this.regionTex.dispose();
     this.maskTex?.dispose();
     this.compositeMat.dispose();

@@ -45,6 +45,24 @@ test('parseWav borne la taille à celle du fichier et refuse ce qui n est pas un
   assert.throws(() => parseWav(Buffer.from('pas un wav du tout')), /pas un fichier WAV/);
 });
 
+test('parseWav se rabat sur la taille réelle quand la taille déclarée est 0 (capture interrompue)', () => {
+  // En-tête écrit au début de la capture (taille de données à 0), puis 1 s stéréo de PCM réel.
+  const s = new Int16Array(48000 * 2 * 1);
+  const full = wav(s, 48000, 2);
+  full.writeUInt32LE(0, 40);
+  full.writeUInt32LE(0, 4);
+  const info = parseWav(full);
+  assert.equal(info.dataBytes, s.byteLength);
+  assert.equal(info.duration, 1);
+  // Taille déclarée plus grande que le fichier (fichier tronqué) : même rabattement, sans octet partiel de trame.
+  const cut = wav(new Int16Array(48000 * 2), 48000, 2);
+  cut.writeUInt32LE(999999, 40);
+  assert.equal(parseWav(cut.subarray(0, 44 + 4 * 1001 + 3)).dataBytes, 4 * 1001);
+  // Durée lue sur l'en-tête partiel avec la taille réelle du fichier (cas de listCaptures).
+  const head = full.subarray(0, 44);
+  assert.equal(parseWav(head, full.length).duration, 1);
+});
+
 test('analyzeAudio : silence puis attaque, une image audio par image vidéo', () => {
   const rate = 48000;
   const pcm = new Int16Array(rate * 2); // 2 s mono : silence puis basse à 60 Hz à partir de 1 s
