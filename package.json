@@ -16,6 +16,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "dist:win": "bash scripts/build-windows.sh",
     "dist:linux": "bash scripts/build-linux.sh",
+    "e2e:export": "bash scripts/e2e-export.sh",
     "install:linux": "bash scripts/build-linux.sh && bash scripts/install-linux.sh"
   },
   "devDependencies": {

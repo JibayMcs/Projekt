@@ -170,7 +170,7 @@ Le plugin **Projekt Link Master** se pose une seule fois sur la piste Master d'A
 - **Capture** : armée, Projekt enregistre tout tant que le transport joue.
 
 Le Master peut aussi ouvrir ou fermer la sortie projecteur en plein écran (sur l'écran choisi dans la console) et lancer
-l'export du clip (pas encore disponible : Projekt répond « Export pas encore disponible »). Projekt renvoie au Master un
+l'export du clip (voir « Export du clip » plus bas). Projekt renvoie au Master un
 `status` (scène, état de la capture, avancement de l'export, dernier message) à chaque changement.
 
 **Table des scènes** : section **Ableton** de la console. Pour chacun des 16 numéros, **Courante** associe la scène
@@ -187,9 +187,44 @@ lecture et s'arrête à l'arrêt. Chaque capture est un dossier `captures/<date-
 - `scene.json` : copie de la scène au départ.
 
 Sans plugin Master, la capture reste valide : il n'y a pas d'audio et `t` suit le transport. La console liste les captures
-(date, durée) avec un bouton **Supprimer**. Côté Claude, les outils MCP `capture_status` et `list_captures` donnent l'état et la liste, et
+(date, durée) avec les boutons **Exporter** et **Supprimer**. Côté Claude, les outils MCP `capture_status` et `list_captures` donnent l'état et la liste, et
 `describe_capabilities` indique la table des scènes. Pour tester sans Ableton : `node scripts/link-send.ts master 10` simule le
 Master (commandes, 10 s de sinus) et affiche les `status` reçus.
+
+### Export du clip
+
+Une capture se rend en clip **MP4** image par image, hors temps réel : pour l'image i (`t = i / fps`), Projekt rejoue
+`events.jsonl` jusqu'à `t` (notes, macros, transport, et aussi les commandes **Scène** et **Noir** du Master), l'horloge des
+effets vaut `t`, l'audio de `audio.wav` est analysé à cet instant pour les modulations `audio.*`, et l'image est rendue comme la
+sortie projecteur **sans calage** (ni déformation ni masques noirs), sur fond noir. Le clip dure exactement l'audio.
+
+- **Depuis Ableton** : commande `export` du Master (défaut 3840x2160, 60 i/s), `export_cancel` pour l'arrêter. L'export porte
+  sur la dernière capture ; l'avancement (0 à 1) et le message partent dans `/projekt/status`.
+- **Depuis la console** : section **Ableton**, choisir la taille (4K ou 1080p, 60 ou 30 i/s) puis **Exporter** à côté d'une
+  capture. L'avancement s'affiche en haut de la section, **Annuler l'export** l'arrête.
+
+Le fichier `Projekt-<scène>-<date de la capture>.mp4` arrive dans le dossier **Vidéos** de l'utilisateur
+(`PROJEKT_EXPORT_DIR` pour un autre dossier). Il est écrit sous un nom temporaire `.part` et renommé à la fin : une annulation
+ou une erreur arrête ffmpeg et ne laisse aucun fichier partiel. Encodage : H.264 yuv420p (BT.709) par **NVENC** si la carte
+le permet (test rapide au premier export), sinon **libx264** (preset medium, crf 16) ; audio AAC 320 kb/s ; `+faststart`.
+`PROJEKT_EXPORT_ENCODER=libx264` ou `h264_nvenc` force l'encodeur.
+
+**ffmpeg** est pris dans cet ordre : variable `PROJEKT_FFMPEG` (chemin du binaire), ffmpeg **embarqué** dans le paquet
+(`resources/ffmpeg`, téléchargé par `scripts/fetch-ffmpeg.sh` lors de `npm run dist:linux` et `npm run dist:win` : builds
+statiques GPL de BtbN, avec libx264 et NVENC), puis le `ffmpeg` du PATH. En développement, `bash scripts/fetch-ffmpeg.sh linux`
+place le binaire embarqué dans `packages/app/vendor/ffmpeg` ; sans lui, c'est celui du système.
+
+Limites : une vidéo utilisée comme média de région est lue en temps réel pendant l'export, elle n'est donc pas calée sur le
+clip ; la taille est arrondie à des valeurs paires (yuv420p).
+
+**Contrôle de bout en bout** (Linux, ffmpeg et ffprobe installés) : `bash scripts/e2e-export.sh` construit l'app, la lance
+(Electron sans bac à sable, fenêtres cachées, dossier de données temporaire, ports libres), produit une capture de 10 s avec le
+Master simulé et la scène `examples/demo`, lance un export par `/projekt/control` puis l'annule (aucun fichier ne doit rester),
+relance l'export en 1920x1080 30 i/s suivi dans `/projekt/status`, puis vérifie le MP4 avec ffprobe : flux h264 et aac,
+durée à 0,1 s près de l'audio, nombre d'images = durée x fps, `+faststart`, image non noire. Variables : `E2E_SKIP_BUILD=1`,
+`E2E_SECONDS`, `E2E_SIZE` (`1920x1080`), `E2E_FPS`, `E2E_KEEP=1` (garde le dossier temporaire), `PROJEKT_EXPORT_ENCODER`.
+Sans écran, il passe par `xvfb-run`. Pour un export automatique sans Master : `PROJEKT_EXPORT_ON_CAPTURE=1920x1080@30` exporte
+chaque capture dès sa fin, et `PROJEKT_EXPORT_QUIT=1` fait quitter Projekt à la fin d'un export (code 0 si réussi, 1 sinon).
 
 ## Préparer un dessin et le masquer (MCP)
 
