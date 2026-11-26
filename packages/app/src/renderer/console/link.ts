@@ -1,5 +1,6 @@
 import { LINK_MACROS, LINK_SLOTS, linkBeatsAt, type LinkState, type Scene, type SceneOp } from '@projekt/core';
 import { h } from './dom.ts';
+import { abletonControlSection } from './ableton-control.ts';
 
 /** Un slot est connecté si son dernier hello date de moins de cette durée (s). */
 export const HELLO_TIMEOUT = 5;
@@ -180,5 +181,5 @@ export function abletonSection(scene: Scene, hub: LinkHub, apply: (ops: SceneOp[
 
   hub.setFrameHandler(update);
   update();
-  return [h('h2', {}, 'Ableton'), h('div', { class: 'row' }, h('label', {}, 'Connexion'), status), h('div', { class: 'row' }, h('label', {}, 'Transport'), transport), slotsBox];
+  return [h('h2', {}, 'Ableton'), h('div', { class: 'row' }, h('label', {}, 'Connexion'), status), h('div', { class: 'row' }, h('label', {}, 'Transport'), transport), ...abletonControlSection(), slotsBox];
 }

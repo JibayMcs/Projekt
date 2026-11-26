@@ -9,6 +9,10 @@ import {
 
 export type BridgeHandlers = {
   [M in BridgeMethod]: (params: BridgeMethods[M]['params']) => Promise<BridgeMethods[M]['result']>;
+} & {
+  /** Méthodes de Projekt Link v2 (état de capture, liste des captures), hors du protocole typé du cœur. */
+  capture_status: (params: Record<string, never>) => Promise<unknown>;
+  list_captures: (params: Record<string, never>) => Promise<unknown>;
 };
 
 /**

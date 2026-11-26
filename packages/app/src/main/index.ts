@@ -8,6 +8,11 @@ import { startBridge } from './bridge.ts';
 import { startLinkReceiver, type LinkReceiver } from './link.ts';
 import { EffectLibrary } from './effects.ts';
 import { encodeGrayPng } from './png.ts';
+import { CaptureManager } from './capture-manager.ts';
+import { deleteCapture, listCaptures, type CaptureInfo } from './capture-writer.ts';
+import { cancelExport, exportProgress, onExportChange, startExport } from './export.ts';
+import { MasterController } from './master.ts';
+import { readScenesTable, SCENE_NUMBERS, validSceneNumber, writeScenesTable, type ScenesTable } from './scenes-table.ts';
 
 const ASSET_SCHEME = 'projekt-asset';
 const AUTOSAVE_MS = 800;
@@ -27,8 +32,18 @@ let scenePath: string | undefined;
 let consoleWin: BrowserWindow | null = null;
 let projectorWin: BrowserWindow | null = null;
 let linkReceiver: LinkReceiver | null = null;
+/** Fondu au noir de séance (commande du Master), non enregistré dans la scène. */
+let blackValue = 0;
+/** Dernier écran choisi pour la sortie projecteur. */
+let projectorDisplayId: number | undefined;
+let scenesTable: ScenesTable = {};
+let captures: CaptureInfo[] = [];
+/** Numéro de la table des scènes de la scène en cours (si elle a été chargée par numéro). */
+let sceneNumber: number | undefined;
 
 const autosavePath = () => join(app.getPath('userData'), 'current-scene.json');
+const scenesTablePath = () => join(app.getPath('userData'), 'scenes-table.json');
+const capturesRoot = () => join(app.getPath('userData'), 'captures');
 
 function rendererUrl(page: 'console' | 'projector'): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL;
@@ -79,6 +94,8 @@ function createConsole(): void {
 
 function createProjector(displayId?: number): void {
   projectorWin?.destroy();
+  projectorDisplayId = displayId ?? projectorDisplayId;
+  displayId = projectorDisplayId;
   // PROJEKT_WINDOWED=1 : sortie dans une fenêtre, même si un projecteur est branché (tests).
   const display = process.env.PROJEKT_WINDOWED === '1'
     ? undefined
@@ -141,6 +158,7 @@ async function saveScene(path?: string): Promise<string> {
 }
 
 async function loadScene(path: string): Promise<Scene> {
+  sceneNumber = undefined;
   const dir = dirname(resolve(path));
   const data = JSON.parse(await readFile(path, 'utf8')) as Scene;
   const scene = store.load(mapAssets(data, (p) => resolve(dir, p)));
@@ -254,10 +272,102 @@ function requestSnapshot(width?: number): Promise<string> {
   });
 }
 
+
+// --- Pilotage depuis Ableton (plugin Master) --------------------------------
+
+function abletonState() {
+  return {
+    capture: captureManager.state,
+    captureSeconds: captureManager.currentDuration,
+    message: master.lastMessage,
+    exportProgress: exportProgress(),
+    masterConnected: master.master !== null,
+    table: scenesTable,
+    captures,
+  };
+}
+
+function pushAbleton(): void {
+  consoleWin?.webContents.send('ableton:changed', abletonState());
+}
+
+async function refreshCaptures(): Promise<void> {
+  captures = await listCaptures(capturesRoot());
+  pushAbleton();
+}
+
+async function setSceneEntry(n: number, path: string | null): Promise<void> {
+  if (!validSceneNumber(n)) throw new Error(`Numéro de scène invalide : ${n} (1 à ${SCENE_NUMBERS})`);
+  const next = { ...scenesTable };
+  if (path) next[String(n)] = path;
+  else delete next[String(n)];
+  scenesTable = next;
+  await writeScenesTable(scenesTablePath(), scenesTable);
+  pushAbleton();
+}
+
+/** Charge la scène n de la table. Un numéro sans scène ne fait rien et le dit dans le message de status. */
+async function loadSceneNumber(n: number): Promise<string> {
+  if (n === 0) return master.lastMessage;
+  if (!validSceneNumber(n)) return `Scène ${n} : numéro invalide (1 à ${SCENE_NUMBERS})`;
+  const path = scenesTable[String(n)];
+  if (!path) return `Scène ${n} : aucune scène associée`;
+  if (!existsSync(path)) return `Scène ${n} : fichier introuvable (${basename(path)})`;
+  try {
+    const scene = await loadScene(path);
+    sceneNumber = n;
+    return `Scène ${n} chargée : ${scene.name}`;
+  } catch (e) {
+    return `Scène ${n} : lecture impossible (${(e as Error).message})`;
+  }
+}
+
+function setBlack(v: number): void {
+  if (v === blackValue) return;
+  blackValue = v;
+  broadcast('display:black', v);
+}
+
+/** Ouvre (plein écran sur l'écran choisi) ou ferme la sortie projecteur, comme le bouton de la console. */
+function setFullscreen(on: boolean): void {
+  if (!on) {
+    projectorWin?.destroy();
+    projectorWin = null;
+    return;
+  }
+  if (projectorWin && !projectorWin.isDestroyed()) return;
+  createProjector();
+}
+
+const captureManager = new CaptureManager({
+  root: capturesRoot,
+  sceneInfo: () => ({ scene: store.get(), scenePath, sceneNumber }),
+  onChange: (finished) => {
+    master.sendStatus();
+    if (finished) void refreshCaptures();
+    else pushAbleton();
+  },
+  log: (m) => console.warn(m),
+});
+
+const master = new MasterController({
+  send: (data, port, address) => linkReceiver?.send(data, port, address),
+  status: () => ({ scene: store.get().name, capture: captureManager.state, exportProgress: exportProgress() }),
+  loadSceneNumber,
+  setBlack,
+  setFullscreen,
+  setCapture: (on) => captureManager.setArmed(on),
+  startExport: (p) => startExport(p),
+  cancelExport: () => cancelExport(),
+  changed: pushAbleton,
+  log: (m) => console.warn(m),
+});
+
 function registerIpc(): void {
   ipcMain.handle('scene:get', () => store.get());
   ipcMain.handle('scene:new', () => {
     scenePath = undefined;
+    sceneNumber = undefined;
     return store.load(createScene());
   });
   ipcMain.handle('projector:size', () => projectorSize());
@@ -314,6 +424,45 @@ function registerIpc(): void {
   for (const channel of ['mask:patch', 'mask:cursor', 'mask:focus', 'mask:replace'])
     ipcMain.on(channel, (_e, payload: unknown) => projectorWin?.webContents.send(channel, payload));
   ipcMain.handle('mask:save', (_e, p: IndexMapPayload) => saveIndexMap(p));
+  // Section Ableton de la console : table des scènes et captures.
+  ipcMain.handle('ableton:get', () => abletonState());
+  ipcMain.handle('scenes:set', async (_e, n: number, path: string | null) => {
+    await setSceneEntry(n, path);
+    return abletonState();
+  });
+  ipcMain.handle('scenes:assign-current', async (_e, n: number) => {
+    let path = scenePath;
+    if (!path) {
+      const r = await dialog.showSaveDialog(consoleWin!, {
+        defaultPath: 'scene.projekt.json',
+        filters: [{ name: 'Scène Projekt', extensions: ['json'] }],
+      });
+      if (r.canceled || !r.filePath) return abletonState();
+      path = await saveScene(r.filePath);
+    }
+    await setSceneEntry(n, path);
+    return abletonState();
+  });
+  ipcMain.handle('scenes:pick', async (_e, n: number) => {
+    const r = await dialog.showOpenDialog(consoleWin!, {
+      filters: [{ name: 'Scène Projekt', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    if (!r.canceled && r.filePaths[0]) await setSceneEntry(n, r.filePaths[0]);
+    return abletonState();
+  });
+  ipcMain.handle('capture:arm', (_e, on: boolean) => {
+    captureManager.setArmed(on);
+    return abletonState();
+  });
+  ipcMain.handle('captures:delete', async (_e, id: string) => {
+    if (captureManager.currentDir && basename(captureManager.currentDir) === id) throw new Error('Capture en cours');
+    await deleteCapture(capturesRoot(), id);
+    await refreshCaptures();
+    return abletonState();
+  });
+  ipcMain.handle('display:black', () => blackValue);
+
   ipcMain.handle('mask:new-sheet', (_e, width: number, height: number) => newSheet(width, height));
 }
 
@@ -342,10 +491,18 @@ app.whenReady().then(async () => {
       console.warn('Scène auto-enregistrée illisible, on repart de zéro', e);
     }
   }
+  let statusScene = store.get().name;
   store.subscribe((scene) => {
     broadcast('scene:changed', scene);
     scheduleAutosave();
+    if (scene.name !== statusScene) {
+      statusScene = scene.name;
+      master.sendStatus();
+    }
   });
+  scenesTable = await readScenesTable(scenesTablePath());
+  captures = await listCaptures(capturesRoot());
+  onExportChange((_progress, message) => master.setMessage(message));
 
   Menu.setApplicationMenu(null);
   registerIpc();
@@ -367,6 +524,8 @@ app.whenReady().then(async () => {
     }),
     save_effect_module: async ({ module }) => effects.save(module, checkEffects),
     remove_effect_module: async ({ type }) => ({ removed: await effects.remove(type) }),
+    capture_status: async () => ({ ...abletonState(), captures: undefined }),
+    list_captures: async () => ({ captures }),
     debug_eval: async ({ code }) => {
       if (process.env.PROJEKT_DEBUG !== '1') throw new Error('Désactivé (PROJEKT_DEBUG=1 pour l\'activer)');
       return consoleWin?.webContents.executeJavaScript(code);
@@ -380,12 +539,22 @@ app.whenReady().then(async () => {
   });
 
   // Projekt Link : un port pris ne doit jamais empêcher l'app de démarrer.
-  startLinkReceiver({ onState: (state) => broadcast('link:state', state) })
+  startLinkReceiver({
+    onState: (state) => broadcast('link:state', state),
+    onMessage: (m, from, state, at) => {
+      captureManager.onMessage(m, state, at * 1000);
+      void master.handle(m, from);
+    },
+  })
     .then((r) => (linkReceiver = r))
     .catch((e: Error) => console.warn(`Projekt Link indisponible : ${e.message}`));
 
   screen.on('display-added', () => projectorWin || createProjector());
 });
 
-app.on('before-quit', () => linkReceiver?.close());
+app.on('before-quit', () => {
+  linkReceiver?.close();
+  // Une capture en cours est terminée proprement (en-tête WAV, capture.json).
+  captureManager.setArmed(false);
+});
 app.on('window-all-closed', () => app.quit());

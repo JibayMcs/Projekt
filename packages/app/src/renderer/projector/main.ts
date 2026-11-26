@@ -17,6 +17,8 @@ renderer.setScene(await api.getScene());
 api.onScene((scene) => renderer.setScene(scene));
 api.onAudio((frame) => renderer.setAudio(frame));
 api.onLink((state) => renderer.setLink(state));
+api.onBlack((v) => renderer.setBlack(v));
+renderer.setBlack(await api.getBlack());
 api.onMaskPatch((p) => renderer.patchIndexMap(p.x, p.y, p.w, p.h, p.data));
 api.onMaskReplace((m) => renderer.setIndexMap(m));
 api.onCursor((c) => renderer.setCursor(c));
