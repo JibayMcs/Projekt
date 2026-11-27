@@ -63,6 +63,12 @@ struct Dialogue {
     chemin: String,
 }
 
+/// Action destructrice en attente de la décision de l'utilisateur (projet modifié).
+enum Remplacement {
+    Nouveau,
+    Ouvrir(PathBuf),
+}
+
 struct Sortie {
     ouverte: bool,
     plein_ecran: bool,
@@ -87,6 +93,7 @@ pub struct App {
     fps: f32,
     temps_rendu_ms: f32,
     dialogue: Option<Dialogue>,
+    confirmation: Option<Remplacement>,
     recherche_menu: String,
     recherche_tab: Option<(Pos2, String)>,
     transform: TSTransform,
@@ -126,6 +133,7 @@ impl App {
             fps: 60.0,
             temps_rendu_ms: 0.0,
             dialogue: None,
+            confirmation: None,
             recherche_menu: String::new(),
             recherche_tab: None,
             transform: TSTransform::IDENTITY,
@@ -158,11 +166,76 @@ impl App {
         let _ = self.projet.sauvegarde_auto(&self.config);
     }
 
+    /// Exécute le remplacement du projet.
+    fn remplacer(&mut self, r: Remplacement) {
+        match r {
+            Remplacement::Nouveau => self.remplacer_projet(Projet::vide()),
+            Remplacement::Ouvrir(chemin) => match Projet::ouvrir(&chemin) {
+                Ok(p) => {
+                    self.remplacer_projet(p);
+                    self.signaler(format!("Ouvert : {}", chemin.display()));
+                }
+                Err(e) => self.signaler(e),
+            },
+        }
+    }
+
+    /// Envoie le code en attente, puis remplace le projet, ou demande confirmation s'il a des
+    /// modifications non enregistrées (l'enregistrement automatique n'est alors pas touché).
+    fn demander_remplacement(&mut self, r: Remplacement) {
+        self.envoyer_code(true);
+        if self.projet.modifie() {
+            self.confirmation = Some(r);
+        } else {
+            self.remplacer(r);
+        }
+    }
+
+    fn fenetre_confirmation(&mut self, ctx: &egui::Context) {
+        if self.confirmation.is_none() {
+            return;
+        }
+        let (mut enregistrer, mut perdre, mut annuler) = (false, false, false);
+        egui::Window::new("Modifications non enregistrées")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("Le projet a des modifications non enregistrées. Que faire ?");
+                ui.horizontal(|ui| {
+                    enregistrer = ui.button("Enregistrer").clicked();
+                    perdre = ui.button("Ne pas enregistrer").clicked();
+                    annuler = ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                });
+            });
+        if enregistrer {
+            match self.projet.chemin.clone() {
+                Some(c) => {
+                    self.enregistrer(&c);
+                    if !self.projet.modifie() {
+                        let r = self.confirmation.take().expect("confirmation en attente");
+                        self.remplacer(r);
+                    }
+                }
+                None => {
+                    // Pas encore de fichier : on laisse l'utilisateur choisir, l'action est abandonnée.
+                    self.confirmation = None;
+                    self.executer(ctx, Act::EnregistrerSous);
+                }
+            }
+        } else if perdre {
+            let r = self.confirmation.take().expect("confirmation en attente");
+            self.remplacer(r);
+        } else if annuler {
+            self.confirmation = None;
+        }
+    }
+
     // ---------------------------------------------------------------- actions
 
     fn executer(&mut self, ctx: &egui::Context, act: Act) {
         match act {
-            Act::Nouveau => self.remplacer_projet(Projet::vide()),
+            Act::Nouveau => self.demander_remplacement(Remplacement::Nouveau),
             Act::Ouvrir => {
                 let base = self
                     .projet
@@ -223,13 +296,7 @@ impl App {
             chemin.set_extension("projekt");
         }
         if d.ouvrir {
-            match Projet::ouvrir(&chemin) {
-                Ok(p) => {
-                    self.remplacer_projet(p);
-                    self.signaler(format!("Ouvert : {}", chemin.display()));
-                }
-                Err(e) => self.signaler(e),
-            }
+            self.demander_remplacement(Remplacement::Ouvrir(chemin));
         } else {
             self.enregistrer(&chemin);
         }
@@ -643,6 +710,7 @@ impl eframe::App for App {
         });
         self.recherche_tab(&ctx);
         self.fenetre_dialogue(&ctx);
+        self.fenetre_confirmation(&ctx);
         for a in actes {
             self.executer(&ctx, a);
         }

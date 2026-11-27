@@ -17,13 +17,13 @@ Le workspace Cargo racine regroupe les crates de `crates/` :
 
 - `projekt-graph` : modèle du graphe de nœuds, sans GPU.
 - `projekt-engine` : évaluation du graphe et rendu wgpu.
-- `projekt-video` : décodage vidéo (pas encore de dépendance).
+- `projekt-video` : décodage vidéo (`thiserror` ; `ffmpeg-next` en option, derrière la feature `ffmpeg`).
 - `projekt-app` : le binaire `projekt`, l'application.
 
 Les versions des dépendances communes sont fixées une fois dans `[workspace.dependencies]`
 du `Cargo.toml` racine ; chaque crate les reprend avec `dep.workspace = true`.
 
-Versions retenues : wgpu 30, egui/eframe/egui-wgpu 0.37, egui-snarl 0.13. Ces versions se
+Versions retenues : wgpu 30, egui/eframe 0.37 (rendu wgpu), egui-snarl 0.13. Ces versions se
 résolvent ensemble (une seule version de wgpu dans l'arbre) ; egui-snarl 0.13 est la version
 la plus récente compatible avec egui 0.37.
 

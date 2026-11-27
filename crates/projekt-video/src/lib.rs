@@ -13,9 +13,6 @@ pub mod decoder;
 #[cfg(feature = "ffmpeg")]
 pub use decoder::{DecodeStage, DecoderOptions, StreamInfo, VideoDecoder};
 
-/// Nombre de flux vidéo décodés simultanément (aucun pour l'instant).
-pub const DECODED_STREAMS: usize = 0;
-
 /// Accélérateur matériel demandé pour le décodage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HwBackend {
@@ -113,11 +110,6 @@ pub enum VideoError {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn aucun_flux_decode_au_depart() {
-        assert_eq!(DECODED_STREAMS, 0);
-    }
 
     #[test]
     fn analyse_des_accelerateurs() {
