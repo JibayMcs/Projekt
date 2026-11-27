@@ -11,6 +11,7 @@
 //! sale. Une erreur d'opérateur (shader invalide...) n'arrête jamais le rendu : elle est
 //! portée par le nœud, qui garde sa dernière image valide.
 
+pub mod fichiers;
 mod headless;
 mod operateur;
 mod plein_ecran;
@@ -25,6 +26,7 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, SortieTexture, registry};
@@ -85,6 +87,8 @@ struct EtatNoeud {
     /// Nœud dont la texture est relayée ([`Resultat::Relais`]).
     source: Option<NodeId>,
     erreur: Option<String>,
+    /// Texte d'information de l'opérateur (accélérateur, résolution, cadence...).
+    info: Option<String>,
     duree: Option<Duration>,
 }
 
@@ -108,6 +112,7 @@ impl EtatNoeud {
             canaux: Vec::new(),
             source: None,
             erreur: None,
+            info: None,
             duree: None,
         }
     }
@@ -150,6 +155,8 @@ pub struct Engine {
     textures_creees: usize,
     etats: BTreeMap<NodeId, EtatNoeud>,
     ressources: Ressources,
+    /// Dossier du fichier projet : base des chemins relatifs (images, vidéos).
+    dossier_projet: Option<PathBuf>,
 }
 
 impl Engine {
@@ -165,6 +172,7 @@ impl Engine {
             textures_creees: 0,
             etats: BTreeMap::new(),
             ressources,
+            dossier_projet: None,
         }
     }
 
@@ -200,6 +208,23 @@ impl Engine {
     /// Revient à la résolution du projet portée par le graphe.
     pub fn resolution_du_graphe(&mut self) {
         self.resolution_forcee = None;
+    }
+
+    /// Dossier du fichier projet : les chemins relatifs des nœuds image et vidéo s'y lisent.
+    /// Les nœuds sont recalculés si le dossier change.
+    pub fn set_dossier_projet(&mut self, dossier: Option<&Path>) {
+        if self.dossier_projet.as_deref() != dossier {
+            self.dossier_projet = dossier.map(Path::to_path_buf);
+        }
+    }
+
+    pub fn dossier_projet(&self) -> Option<&Path> {
+        self.dossier_projet.as_deref()
+    }
+
+    /// Information affichable sur le nœud (accélérateur, résolution, cadence d'une vidéo...).
+    pub fn info(&self, node: NodeId) -> Option<&str> {
+        self.etats.get(&node)?.info.as_deref()
     }
 
     /// Nombre de textures de nœud créées depuis le début (pour vérifier la réutilisation).
@@ -317,6 +342,7 @@ impl Engine {
                 self.etats.get(src).map_or(0, |e| e.version).hash(&mut h);
             }
             spec.hash(&mut h);
+            self.dossier_projet.hash(&mut h);
             let signature = h.finish();
 
             let mut etat = match self.etats.remove(&id) {
@@ -383,6 +409,7 @@ impl Engine {
                     temps,
                     sortie: etat.texture.as_ref(),
                     resolution_projet: projet,
+                    dossier_projet: self.dossier_projet.as_deref(),
                     entrees: &entrees,
                     ressources: &mut self.ressources,
                 };
@@ -400,6 +427,7 @@ impl Engine {
                     }
                     Err(message) => etat.erreur = Some(message),
                 }
+                etat.info = op.info();
             } else {
                 etat.erreur = Some(format!("aucun opérateur pour le type « {} »", noeud.kind));
             }

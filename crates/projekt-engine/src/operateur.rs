@@ -29,6 +29,12 @@ pub trait Operateur {
     /// Une erreur (`Err(message)`) est portée par le nœud ([`crate::Engine::erreur`]) et
     /// n'arrête jamais le rendu : le nœud garde sa dernière image valide.
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String>;
+
+    /// Texte d'information affiché sur le nœud, relevé après chaque évaluation (par exemple
+    /// l'accélérateur, la résolution et la cadence d'une vidéo).
+    fn info(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Ce qu'une évaluation a produit.
@@ -237,6 +243,8 @@ pub struct Contexte<'a> {
     pub sortie: Option<&'a TextureNoeud>,
     /// Résolution du projet.
     pub resolution_projet: [u32; 2],
+    /// Dossier du fichier projet (base des chemins relatifs), s'il est connu.
+    pub dossier_projet: Option<&'a std::path::Path>,
     pub(crate) entrees: &'a BTreeMap<String, Entree>,
     pub(crate) ressources: &'a mut Ressources,
 }

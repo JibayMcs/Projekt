@@ -80,6 +80,12 @@ fn info() -> Result<(), String> {
 
 /// Rend le premier nœud `sortie.ecran` du projet, sans fenêtre, à l'instant `temps`.
 pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
+    rendre_depuis(graphe, temps, None)
+}
+
+/// Comme [`rendre`], avec le dossier du fichier projet (base des chemins relatifs des
+/// nœuds image et vidéo).
+pub fn rendre_depuis(graphe: &Graph, temps: f32, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
     let sortie = graphe
         .nodes()
         .find(|n| n.kind == "sortie.ecran")
@@ -87,6 +93,7 @@ pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
         .id;
     let h = creer_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
+    moteur.set_dossier_projet(dossier);
     moteur.evaluate(graphe, temps, &[sortie]).map_err(|e| e.to_string())?;
     for n in graphe.nodes() {
         if let Some(e) = moteur.erreur(n.id) {
@@ -99,7 +106,7 @@ pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
 fn snapshot(projet: &Path, png: &Path) -> Result<(), String> {
     let texte = std::fs::read_to_string(projet).map_err(|e| format!("lecture de {} : {e}", projet.display()))?;
     let graphe = Graph::from_json(&texte).map_err(|e| format!("{} : {e}", projet.display()))?;
-    let img = rendre(&graphe, 1.0)?;
+    let img = rendre_depuis(&graphe, 1.0, projet.parent())?;
     img.save(png).map_err(|e| format!("écriture de {} : {e}", png.display()))?;
     println!("{} écrit ({}x{})", png.display(), img.width(), img.height());
     Ok(())

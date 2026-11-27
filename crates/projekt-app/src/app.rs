@@ -532,6 +532,9 @@ impl App {
             ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur");
             ui.monospace(e);
         }
+        if let Some(i) = self.moteur.info(n) {
+            ui.weak(i);
+        }
         ui.separator();
         let maintenant = Instant::now();
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -553,10 +556,17 @@ impl App {
                     self.editeur_code(ui, n, maintenant);
                     continue;
                 }
-                if let Some(nouveau) = widget_param(ui, p, &courant)
-                    && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
-                {
-                    self.signaler(e);
+                if let Some(mut nouveau) = widget_param(ui, p, &courant) {
+                    // Un chemin de fichier sous le dossier du projet est gardé en relatif.
+                    if p.id == "fichier"
+                        && let ParamValue::Texte(t) = &mut nouveau
+                        && let Some(d) = self.moteur.dossier_projet()
+                    {
+                        *t = projekt_engine::fichiers::relativiser(t, d);
+                    }
+                    if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
+                        self.signaler(e);
+                    }
                 }
             }
         });
@@ -735,6 +745,7 @@ impl eframe::App for App {
         }
         self.miroir.reconcilier(self.projet.history.graph());
         let t0 = Instant::now();
+        self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
         if let Err(e) = self.moteur.evaluate(self.projet.history.graph(), self.debut.elapsed().as_secs_f32(), &ids) {
             self.signaler(e.to_string());

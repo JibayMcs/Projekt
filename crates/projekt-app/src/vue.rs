@@ -166,6 +166,9 @@ impl SnarlViewer<NodeId> for Vue<'_> {
                 }
             }
         }
+        if let Some(i) = self.moteur.info(id) {
+            ui.add_sized(vec2(MINIATURE.x, 0.0), egui::Label::new(egui::RichText::new(i).weak().small()).wrap());
+        }
         if let Some(e) = self.moteur.erreur(id) {
             let court: String = e.lines().take(4).collect::<Vec<_>>().join("\n");
             ui.add_sized(
