@@ -93,6 +93,8 @@ struct EtatNoeud {
     /// Résolution et format résolus de la sortie (nœuds Texture).
     spec: Option<SortieTexture>,
     texture: Option<TextureNoeud>,
+    /// Textures des sorties secondaires de l'opérateur, par port (voir [`Operateur::textures_secondaires`]).
+    extras: BTreeMap<String, TextureNoeud>,
     /// La texture contient une image produite (sinon elle est effacée en fin d'évaluation).
     image_valide: bool,
     /// Canaux nommés produits (un seul canal `valeur` pour `valeur.lfo`).
@@ -125,6 +127,7 @@ impl EtatNoeud {
             version: 0,
             spec: None,
             texture: None,
+            extras: BTreeMap::new(),
             image_valide: false,
             canaux: Vec::new(),
             source: None,
@@ -280,6 +283,19 @@ impl Engine {
         texture_de(&self.etats, node)
     }
 
+    /// Texture d'une sortie secondaire d'un nœud (ex. « mouvement » de `texture.video`), si
+    /// l'opérateur en a produit une ; pour la sortie principale, c'est la texture du nœud.
+    pub fn texture_port(&self, node: NodeId, port: &str) -> Option<&TextureNoeud> {
+        let etat = self.etats.get(&node)?;
+        if let Some(t) = etat.extras.get(port) {
+            return Some(t);
+        }
+        // Une sortie secondaire que l'opérateur n'a pas (encore) produite n'a pas de texture :
+        // elle ne doit pas retomber sur l'image principale.
+        let principale = registry().get(&etat.kind).and_then(|d| d.sorties.first()).is_none_or(|p| p.nom == port);
+        if principale { self.texture_noeud(node) } else { None }
+    }
+
     pub fn texture_view(&self, node: NodeId) -> Option<&wgpu::TextureView> {
         self.texture_noeud(node).map(|t| &t.vue)
     }
@@ -415,7 +431,8 @@ impl Engine {
             let avertissement = (!avertissements.is_empty()).then(|| avertissements.join(" ; "));
             let params = Params::new(noeud, def).avec_resolus(&resolus);
             // Entrées du graphe aplati : les ports de composant traversés, sans copie.
-            let liens: BTreeMap<String, NodeId> = graph.entrees_effectives(id);
+            let ports: BTreeMap<String, projekt_graph::PortRef> = graph.entrees_effectives_ports(id);
+            let liens: BTreeMap<String, NodeId> = ports.iter().map(|(k, p)| (k.clone(), p.node)).collect();
             let spec = graph.resoudre_sortie_texture(id, projet, |a| self.etats.get(&a).and_then(|e| e.spec));
 
             // Signature : type, paramètres, liens entrants, version de chaque amont, sortie.
@@ -426,10 +443,10 @@ impl Engine {
             for l in noeud.liaisons.values() {
                 self.etats.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
             }
-            for (port, src) in &liens {
+            for (port, src) in &ports {
                 port.hash(&mut h);
                 src.hash(&mut h);
-                self.etats.get(src).map_or(0, |e| e.version).hash(&mut h);
+                self.etats.get(&src.node).map_or(0, |e| e.version).hash(&mut h);
             }
             spec.hash(&mut h);
             self.dossier_projet.hash(&mut h);
@@ -483,13 +500,14 @@ impl Engine {
                 let pluriel = if manquantes.len() > 1 { "s" } else { "" };
                 etat.erreur = Some(format!("entrée{pluriel} non reliée{pluriel} : {}", manquantes.join(", ")));
             } else if let Some(op) = etat.operateur.as_mut() {
-                let entrees: BTreeMap<String, Entree> = liens
+                let entrees: BTreeMap<String, Entree> = ports
                     .iter()
                     .map(|(port, src)| {
+                        let src_id = &src.node;
                         let entree = Entree {
-                            texture: self.texture_noeud(*src).cloned(),
-                            valeur: self.etats.get(src).and_then(|e| e.canaux.first()).map(|(_, v)| *v),
-                            canaux: self.etats.get(src).map_or_else(Vec::new, |e| e.canaux.clone()),
+                            texture: self.texture_port(*src_id, &src.port).cloned(),
+                            valeur: self.etats.get(src_id).and_then(|e| e.canaux.first()).map(|(_, v)| *v),
+                            canaux: self.etats.get(src_id).map_or_else(Vec::new, |e| e.canaux.clone()),
                         };
                         (port.clone(), entree)
                     })
@@ -525,6 +543,7 @@ impl Engine {
                     Err(message) => etat.erreur = Some(message),
                 }
                 etat.info = op.info();
+                etat.extras = op.textures_secondaires().into_iter().collect();
             } else {
                 etat.erreur = Some(format!("aucun opérateur pour le type « {} »", noeud.kind));
             }
@@ -548,6 +567,48 @@ impl Engine {
         }
         self.queue.submit(Some(encodeur.finish()));
         Ok(rapport)
+    }
+
+    /// Lit une texture RG16Float (sortie « mouvement » de `texture.video`) : renvoie
+    /// (largeur, hauteur, valeurs) avec deux flottants (x, y) par texel, ligne par ligne.
+    pub fn read_rg16f(&self, node: NodeId, port: &str) -> Result<(u32, u32, Vec<f32>), EngineError> {
+        let t = self.texture_port(node, port).ok_or(EngineError::PasDeTexture(node))?;
+        let (l, h) = (t.largeur, t.hauteur);
+        let octets_ligne = l * 4;
+        let ligne_alignee = octets_ligne.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let tampon = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("projekt.lecture"),
+            size: (ligne_alignee * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            t.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &tampon,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(ligne_alignee), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit(Some(enc.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tampon.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| EngineError::Lecture(e.to_string()))?;
+        rx.recv().map_err(|e| EngineError::Lecture(e.to_string()))?.map_err(|e| EngineError::Lecture(e.to_string()))?;
+        let donnees = tampon.slice(..).get_mapped_range().map_err(|e| EngineError::Lecture(e.to_string()))?;
+        let mut sortie = Vec::with_capacity((l * h * 2) as usize);
+        for y in 0..h {
+            let ligne = &donnees[(y * ligne_alignee) as usize..][..octets_ligne as usize];
+            for c in ligne.chunks_exact(2) {
+                sortie.push(f16_vers_f32(u16::from_le_bytes([c[0], c[1]])));
+            }
+        }
+        drop(donnees);
+        tampon.unmap();
+        Ok((l, h, sortie))
     }
 
     /// Lit la texture d'un nœud sur le CPU en RGBA8. Les valeurs linéaires sont bornées à
