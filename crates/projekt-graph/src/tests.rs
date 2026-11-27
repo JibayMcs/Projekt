@@ -93,7 +93,6 @@ fn refus() {
     let m = add(&mut g, "texture.mix");
     let m2 = add(&mut g, "texture.mix");
     let rev = g.revision();
-    let snap = g.clone();
     // type de nœud inconnu
     assert!(matches!(
         g.apply(Command::AddNode { kind: "x.y".into(), position: [0.0; 2], nom: None }),
@@ -137,7 +136,6 @@ fn refus() {
     // rien n'a bougé sauf les 2 liens valides
     assert_eq!(g.revision(), rev + 2);
     assert_eq!(g.links().count(), 2);
-    let _ = snap;
 }
 
 #[test]
@@ -274,6 +272,24 @@ fn serialisation_aller_retour() {
     let futur = json.replacen("\"version\": 1", "\"version\": 99", 1);
     assert_eq!(Graph::from_json(&futur), Err(GraphError::VersionNonSupportee(99)));
     assert!(matches!(Graph::from_json("{"), Err(GraphError::Json(_))));
+}
+
+#[test]
+fn chargement_refuse_un_compteur_ou_un_identifiant_incoherent() {
+    let mut g = Graph::new();
+    add(&mut g, "texture.bruit");
+    add(&mut g, "texture.mix");
+    let json = g.to_json();
+    // Compteur trop bas : une création écraserait un nœud existant.
+    let faux = json.replacen("\"next_id\": 3", "\"next_id\": 1", 1);
+    assert_ne!(faux, json);
+    assert_eq!(Graph::from_json(&faux), Err(GraphError::CompteurIncoherent { suivant: 1, max: 2 }));
+    // Identifiant du nœud différent de sa clé.
+    let faux = json.replacen("\"id\": 2", "\"id\": 7", 1);
+    assert_ne!(faux, json);
+    assert_eq!(Graph::from_json(&faux), Err(GraphError::IdentifiantIncoherent(NodeId(2))));
+    // Le fichier sain se recharge.
+    assert!(Graph::from_json(&json).is_ok());
 }
 
 #[test]

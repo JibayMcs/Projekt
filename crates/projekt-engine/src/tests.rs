@@ -2,17 +2,19 @@ use projekt_graph::{Command, Graph, NodeId, ParamValue};
 
 use crate::Engine;
 
-/// Moteur headless, ou `None` (test ignoré proprement) sans adaptateur GPU.
+/// Moteur headless. Sans adaptateur GPU, le test échoue, sauf si `PROJEKT_SANS_GPU=1`
+/// (machine sans GPU) : le test est alors sauté explicitement (`None`).
 fn moteur() -> Option<Engine> {
     match Engine::new_headless() {
         Ok(mut e) => {
             e.set_resolution(64, 36);
             Some(e)
         }
-        Err(err) => {
-            eprintln!("test ignoré : {err}");
+        Err(err) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
+            eprintln!("test sauté (PROJEKT_SANS_GPU=1) : {err}");
             None
         }
+        Err(err) => panic!("aucun adaptateur GPU ({err}) ; définir PROJEKT_SANS_GPU=1 pour sauter ces tests"),
     }
 }
 

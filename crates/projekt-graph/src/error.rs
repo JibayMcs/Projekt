@@ -33,6 +33,10 @@ pub enum GraphError {
     NomVide,
     #[error("version de graphe non prise en charge : {0}")]
     VersionNonSupportee(u32),
+    #[error("identifiant du nœud {0:?} différent de sa clé dans le fichier")]
+    IdentifiantIncoherent(NodeId),
+    #[error("compteur d'identifiants {suivant} incohérent : un nœud porte déjà l'identifiant {max}")]
+    CompteurIncoherent { suivant: u64, max: u64 },
     #[error("JSON invalide : {0}")]
     Json(String),
 }

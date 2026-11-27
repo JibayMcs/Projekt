@@ -129,7 +129,14 @@ mod tests {
     #[test]
     fn la_demo_se_rend_sans_fenetre() {
         let g = Graph::from_json(crate::projet::DEMO).unwrap();
-        let img = rendre(&g, 1.0).unwrap();
+        let img = match rendre(&g, 1.0) {
+            Ok(img) => img,
+            Err(e) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
+                eprintln!("test sauté (PROJEKT_SANS_GPU=1) : {e}");
+                return;
+            }
+            Err(e) => panic!("rendu impossible ({e}) ; définir PROJEKT_SANS_GPU=1 pour sauter ce test"),
+        };
         assert_eq!((img.width(), img.height()), (1280, 720));
         assert!(img.pixels().any(|p| p.0[..3] != [0, 0, 0]));
     }

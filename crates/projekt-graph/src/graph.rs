@@ -121,9 +121,19 @@ impl Graph {
 
     /// Recharge un graphe et vérifie sa cohérence.
     pub fn from_json(json: &str) -> Result<Self, GraphError> {
-        let g: Graph = serde_json::from_str(json).map_err(|e| GraphError::Json(e.to_string()))?;
+        let mut g: Graph = serde_json::from_str(json).map_err(|e| GraphError::Json(e.to_string()))?;
         if g.version == 0 || g.version > MODEL_VERSION {
             return Err(GraphError::VersionNonSupportee(g.version));
+        }
+        for (cle, n) in &g.nodes {
+            if n.id != *cle {
+                return Err(GraphError::IdentifiantIncoherent(*cle));
+            }
+        }
+        if let Some(max) = g.nodes.keys().next_back().map(|k| k.0)
+            && g.next_id <= max
+        {
+            return Err(GraphError::CompteurIncoherent { suivant: g.next_id, max });
         }
         for n in g.nodes.values() {
             let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
@@ -134,10 +144,11 @@ impl Graph {
                 pd.valider(v)?;
             }
         }
-        let mut sain = Graph { links: BTreeSet::new(), ..g.clone() };
-        for l in &g.links {
-            sain.check_link(&l.from, &l.to)?;
-            sain.links.insert(l.clone());
+        // Les liens sont revalidés un à un contre ceux déjà acceptés.
+        let a_valider = std::mem::take(&mut g.links);
+        for l in a_valider {
+            g.check_link(&l.from, &l.to)?;
+            g.links.insert(l);
         }
         Ok(g)
     }
@@ -180,6 +191,9 @@ impl Graph {
                     return Err(GraphError::NomVide);
                 }
                 let id = NodeId(self.next_id);
+                if self.nodes.contains_key(&id) {
+                    return Err(GraphError::NoeudExistant(id));
+                }
                 self.next_id += 1;
                 let params = def.parametres.iter().map(|p| (p.id.clone(), p.defaut.clone())).collect();
                 let node = Node { id, kind, nom, position, params };
