@@ -80,7 +80,8 @@ struct EtatNoeud {
     texture: Option<TextureNoeud>,
     /// La texture contient une image produite (sinon elle est effacée en fin d'évaluation).
     image_valide: bool,
-    valeur: Option<f32>,
+    /// Canaux nommés produits (un seul canal `valeur` pour `valeur.lfo`).
+    canaux: Vec<(String, f32)>,
     /// Nœud dont la texture est relayée ([`Resultat::Relais`]).
     source: Option<NodeId>,
     erreur: Option<String>,
@@ -104,7 +105,7 @@ impl EtatNoeud {
             spec: None,
             texture: None,
             image_valide: false,
-            valeur: None,
+            canaux: Vec::new(),
             source: None,
             erreur: None,
             duree: None,
@@ -253,9 +254,14 @@ impl Engine {
         self.etats.get(&node)?.duree
     }
 
-    /// Valeur scalaire d'un nœud Valeur (ex. `valeur.lfo`).
+    /// Valeur scalaire d'un nœud Valeur (ex. `valeur.lfo`) : premier canal du nœud.
     pub fn valeur(&self, node: NodeId) -> Option<f32> {
-        self.etats.get(&node)?.valeur
+        self.canaux(node).first().map(|(_, v)| *v)
+    }
+
+    /// Canaux nommés d'un nœud Canaux (vide si le nœud n'en produit pas ou n'est pas évalué).
+    pub fn canaux(&self, node: NodeId) -> &[(String, f32)] {
+        self.etats.get(&node).map_or(&[], |e| e.canaux.as_slice())
     }
 
     fn prendre_texture(&mut self, s: SortieTexture) -> TextureNoeud {
@@ -370,7 +376,8 @@ impl Engine {
                     .map(|(port, src)| {
                         let entree = Entree {
                             texture: self.texture_noeud(*src).cloned(),
-                            valeur: self.etats.get(src).and_then(|e| e.valeur),
+                            valeur: self.etats.get(src).and_then(|e| e.canaux.first()).map(|(_, v)| *v),
+                            canaux: self.etats.get(src).map_or_else(Vec::new, |e| e.canaux.clone()),
                         };
                         (port.clone(), entree)
                     })
@@ -395,7 +402,8 @@ impl Engine {
                         change = true;
                         match r {
                             Resultat::Image => etat.image_valide = true,
-                            Resultat::Valeur(v) => etat.valeur = Some(v),
+                            Resultat::Valeur(v) => etat.canaux = vec![("valeur".to_string(), v)],
+                            Resultat::Canaux(c) => etat.canaux = c,
                             Resultat::Relais(port) => etat.source = liens.get(&port).copied(),
                             Resultat::Inchange => change = false,
                         }

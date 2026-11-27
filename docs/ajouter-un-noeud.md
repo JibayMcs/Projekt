@@ -167,8 +167,10 @@ vidéo, pipeline compilé...). L'enregistrement : `operateur!("kind", Type)` si
 `evaluer` rend :
 
 - `Ok(Resultat::Image)` : la texture de sortie a été dessinée ;
-- `Ok(Resultat::Valeur(v))` : valeur d'un nœud Valeur / Canaux (lue en aval par
-  `ctx.valeur(port)`, et par `Engine::valeur`) ;
+- `Ok(Resultat::Valeur(v))` : valeur scalaire d'un nœud Valeur (canal `valeur`, lu en aval
+  par `ctx.valeur(port)`, et par `Engine::valeur`) ;
+- `Ok(Resultat::Canaux(vec![(nom, v), ...]))` : canaux nommés d'un nœud Canaux (lus en aval
+  par `ctx.canaux(port)` et `ctx.canal(port, nom)`, et par `Engine::canaux`) ;
 - `Ok(Resultat::Relais(port))` : le nœud montre la texture de cette entrée (`sortie.ecran`) ;
 - `Ok(Resultat::Inchange)` : rien de neuf, les dépendants ne sont pas recalculés ;
 - `Err(message)` : erreur portée par le nœud (`Engine::erreur`, affichée dans l'éditeur),

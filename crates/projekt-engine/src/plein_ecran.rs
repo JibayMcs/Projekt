@@ -29,6 +29,9 @@ pub struct Uniformes {
     /// (temps, largeur, hauteur, 0) : rempli par [`OperateurPleinEcran`] ; libre à qui
     /// appelle [`Contexte::dessiner`] directement.
     pub globales: [f32; 4],
+    /// Quatrième vec4 libre (`u.s` en WGSL), zéro par défaut : utile quand il faut plus de
+    /// 12 valeurs (par exemple deux couleurs et des réglages).
+    pub s: [f32; 4],
 }
 
 impl Uniformes {
@@ -42,7 +45,7 @@ impl Uniformes {
 pub fn entete(entrees: &[&str]) -> String {
     let mut s = String::from(
         r#"
-struct Uniformes { p: vec4<f32>, q: vec4<f32>, r: vec4<f32>, globales: vec4<f32> };
+struct Uniformes { p: vec4<f32>, q: vec4<f32>, r: vec4<f32>, globales: vec4<f32>, s: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniformes;
 @group(0) @binding(1) var smp: sampler;
 "#,

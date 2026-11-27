@@ -22,6 +22,17 @@ pub struct PortDef {
     pub optionnel: bool,
 }
 
+/// Recadrage proportionnel d'une texture d'entrée (nœud `texture.recadrage`) : les quatre
+/// paramètres, de nom donné, valent des proportions (0 à 1) retirées de chaque bord. En
+/// mode de résolution « Héritée », la sortie a la taille de l'entrée recadrée.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CadrageEntree {
+    pub gauche: String,
+    pub droite: String,
+    pub haut: String,
+    pub bas: String,
+}
+
 /// Définition d'un type de nœud.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeKindDef {
@@ -31,6 +42,9 @@ pub struct NodeKindDef {
     pub entrees: Vec<PortDef>,
     pub sorties: Vec<PortDef>,
     pub parametres: Vec<ParamDef>,
+    /// Résolution de sortie ajustée au recadrage (absent pour la plupart des nœuds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cadrage: Option<CadrageEntree>,
 }
 
 impl NodeKindDef {
@@ -43,7 +57,14 @@ impl NodeKindDef {
             entrees: vec![],
             sorties: vec![],
             parametres: vec![],
+            cadrage: None,
         }
+    }
+
+    /// La résolution de sortie suit le recadrage décrit par ces quatre paramètres.
+    pub fn avec_cadrage(mut self, gauche: &str, droite: &str, haut: &str, bas: &str) -> Self {
+        self.cadrage = Some(CadrageEntree { gauche: gauche.into(), droite: droite.into(), haut: haut.into(), bas: bas.into() });
+        self
     }
 
     /// Ajoute une entrée obligatoire (l'évaluation signale l'erreur tant qu'elle n'est pas reliée).

@@ -36,8 +36,10 @@ pub trait Operateur {
 pub enum Resultat {
     /// La texture de sortie a été dessinée.
     Image,
-    /// Valeur scalaire (nœuds Valeur / Canaux).
+    /// Valeur scalaire (nœud `valeur.lfo`) : elle devient le canal `valeur`.
     Valeur(f32),
+    /// Canaux nommés (nœuds Canaux) : `(nom, valeur)`, dans l'ordre de la liste.
+    Canaux(Vec<(String, f32)>),
     /// Le nœud montre la texture reçue sur cette entrée, sans copie (ex. `sortie.ecran`).
     Relais(String),
     /// Rien n'a changé : les dépendants gardent leur résultat.
@@ -175,8 +177,10 @@ pub struct TextureNoeud {
 pub struct Entree {
     /// Texture du nœud amont (entrées Texture).
     pub texture: Option<TextureNoeud>,
-    /// Valeur du nœud amont (entrées Valeur / Canaux).
+    /// Premier canal du nœud amont (rétrocompatible avec les entrées scalaires).
     pub valeur: Option<f32>,
+    /// Tous les canaux nommés du nœud amont (entrées Canaux).
+    pub canaux: Vec<(String, f32)>,
 }
 
 /// Ressources partagées par tous les opérateurs : sampler, texture vide, pipelines en cache.
@@ -282,9 +286,19 @@ impl<'a> Contexte<'a> {
         crate::texture_de(self.etats, id)
     }
 
-    /// Valeur reçue sur l'entrée `port` (nœud Valeur / Canaux en amont).
+    /// Valeur reçue sur l'entrée `port` : premier canal du nœud amont.
     pub fn valeur(&self, port: &str) -> Option<f32> {
         self.entrees.get(port)?.valeur
+    }
+
+    /// Canaux nommés reçus sur l'entrée `port` (vide si l'entrée n'est pas reliée).
+    pub fn canaux(&self, port: &str) -> &[(String, f32)] {
+        self.entrees.get(port).map_or(&[], |e| e.canaux.as_slice())
+    }
+
+    /// Valeur du canal `nom` reçu sur l'entrée `port`, si elle existe.
+    pub fn canal(&self, port: &str, nom: &str) -> Option<f32> {
+        self.canaux(port).iter().find(|(n, _)| n == nom).map(|(_, v)| *v)
     }
 
     /// Texture de sortie ; erreur lisible si le nœud n'en a pas (pas de sortie Texture).
