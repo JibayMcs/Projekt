@@ -6,7 +6,7 @@
 //! marquée comme venant du MCP : un agent ne peut annuler qu'une modification de même origine
 //! (voir [`projekt_mcp::annuler_depuis_mcp`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use projekt_engine::Engine;
 use projekt_graph::{NodeId, Origin};
@@ -30,6 +30,47 @@ pub fn demande_active(sans_mcp: bool, variable: Option<&str>) -> bool {
         return false;
     }
     !matches!(variable.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "false" | "off" | "non"))
+}
+
+/// Extension des fichiers de projet que le MCP lit ou écrit (sans point, sans tenir compte de la casse).
+pub const EXTENSION_PROJET: &str = "projekt";
+
+/// Refuse un chemin qui n'est pas un fichier `.projekt` : le MCP ne lit ni n'écrit d'autre type de fichier.
+pub fn verifier_fichier_projet(chemin: &Path) -> Result<(), String> {
+    if chemin.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION_PROJET)) {
+        Ok(())
+    } else {
+        Err(format!("chemin refusé : {} n'est pas un fichier .projekt", chemin.display()))
+    }
+}
+
+/// Vérifie la cible d'un `save_project` donné avec un chemin : fichier `.projekt`, dossier parent
+/// existant, et pas d'écrasement d'un autre fichier sans `ecraser`. `ouverts` : les fichiers du
+/// projet ouvert (le projet courant, et le projet principal pendant une scène), qu'on peut réécrire.
+pub fn verifier_cible_enregistrement(cible: &Path, ouverts: &[&Path], ecraser: bool) -> Result<(), String> {
+    verifier_fichier_projet(cible)?;
+    let dossier = match cible.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    if !dossier.is_dir() {
+        return Err(format!("enregistrement refusé : le dossier {} n'existe pas", dossier.display()));
+    }
+    if cible.exists() && !ecraser && !ouverts.iter().any(|o| meme_fichier(cible, o)) {
+        return Err(format!(
+            "enregistrement refusé : {} existe déjà et n'est pas le projet ouvert (ecraser=true pour l'écraser)",
+            cible.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Vrai si les deux chemins désignent le même fichier (chemins canoniques quand ils existent).
+fn meme_fichier(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => a == b,
+    }
 }
 
 /// Serveur en marche et son pont, à traiter une fois par image.
@@ -159,13 +200,24 @@ impl Hote for HoteMcp<'_> {
         rapport_canaux(self.projet.history.graph(), noeuds.as_deref(), |n| moteur.canaux(n).to_vec())
     }
 
-    fn enregistrer(&mut self, chemin: Option<PathBuf>) -> Result<PathBuf, String> {
+    /// Un chemin donné doit être un `.projekt` dans un dossier existant, et ne remplace pas un
+    /// autre fichier sans `ecraser` (voir [`verifier_cible_enregistrement`]).
+    fn enregistrer(&mut self, chemin: Option<PathBuf>, ecraser: bool) -> Result<PathBuf, String> {
+        if let Some(cible) = &chemin {
+            let ouverts: Vec<&Path> = [self.projet.chemin.as_deref(), self.principal.as_ref().and_then(|p| p.chemin.as_deref())]
+                .into_iter()
+                .flatten()
+                .collect();
+            verifier_cible_enregistrement(cible, &ouverts, ecraser)?;
+        }
         enregistrer_document(&mut *self.projet, &mut *self.principal, chemin.as_deref())
     }
 
-    /// Refusé si le projet courant a des modifications non enregistrées : l'ouverture ne doit
-    /// jamais effacer un travail qui n'est que dans la copie de session.
+    /// Refusé si le fichier n'est pas un `.projekt`, ou si le projet courant a des modifications
+    /// non enregistrées : l'ouverture ne doit jamais effacer un travail qui n'est que dans la copie
+    /// de session.
     fn ouvrir(&mut self, chemin: PathBuf) -> Result<PathBuf, String> {
+        verifier_fichier_projet(&chemin)?;
         if self.projet.modifie() || self.principal.as_ref().is_some_and(Projet::modifie) {
             return Err(
                 "ouverture refusée : le projet courant a des modifications non enregistrées (enregistrer d'abord avec save_project)"
@@ -348,6 +400,81 @@ mod tests {
         assert!(matches!(v, Some(ParamValue::Couleur(_))), "{v:?}");
     }
 
+    fn dossier_mcp(nom: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("projekt-mcp-{nom}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn save_project_refuse_un_fichier_qui_n_est_pas_un_projekt() {
+        let d = dossier_mcp("extension");
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        let cible = d.join("note.txt");
+        let refus = h.enregistrer(Some(cible.clone()), true).unwrap_err();
+        assert!(refus.contains(".projekt"), "{refus}");
+        assert!(!cible.exists(), "rien n'a été écrit");
+        assert!(h.enregistrer(Some(d.join("sans-extension")), false).is_err());
+        assert!(h.enregistrer(Some(d.join("MAJ.PROJEKT")), false).is_ok(), "l'extension ne tient pas compte de la casse");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn save_project_refuse_un_dossier_parent_inexistant() {
+        let d = dossier_mcp("parent");
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        let dossier = d.join("absent");
+        let refus = h.enregistrer(Some(dossier.join("a.projekt")), false).unwrap_err();
+        assert!(refus.contains("n'existe pas"), "{refus}");
+        assert!(!dossier.exists(), "le dossier n'est pas créé");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn save_project_n_ecrase_un_autre_fichier_que_avec_ecraser() {
+        let d = dossier_mcp("ecraser");
+        let autre = d.join("autre.projekt");
+        Projet::vide().enregistrer_sous(&autre).unwrap();
+        let octets = std::fs::read(&autre).unwrap();
+        let (mut p, mut principal) = projet_vide();
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        let mut h = hote(&mut p, &mut principal);
+        let refus = h.enregistrer(Some(autre.clone()), false).unwrap_err();
+        assert!(refus.contains("ecraser=true"), "{refus}");
+        assert_eq!(std::fs::read(&autre).unwrap(), octets, "le fichier existant est intact");
+        assert_eq!(h.enregistrer(Some(autre.clone()), true).unwrap(), autre);
+        assert_ne!(std::fs::read(&autre).unwrap(), octets, "écrasé avec ecraser=true");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn save_project_reecrit_le_projet_ouvert_sans_ecraser() {
+        let d = dossier_mcp("ouvert");
+        let courant = d.join("courant.projekt");
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        h.enregistrer(Some(courant.clone()), false).unwrap();
+        assert_eq!(h.enregistrer(Some(courant.clone()), false).unwrap(), courant, "le projet ouvert se réécrit");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_project_refuse_un_fichier_qui_n_est_pas_un_projekt() {
+        let d = dossier_mcp("ouvrir-extension");
+        let fichier = d.join("donnees.json");
+        Projet::vide().enregistrer_sous(&d.join("ok.projekt")).unwrap();
+        std::fs::copy(d.join("ok.projekt"), &fichier).unwrap();
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        let refus = h.ouvrir(fichier).unwrap_err();
+        assert!(refus.contains(".projekt"), "{refus}");
+        assert!(!h.projet_remplace, "le projet courant est intact");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn une_ouverture_refusee_si_le_projet_courant_est_modifie() {
         let d = std::env::temp_dir().join(format!("projekt-mcp-ouvrir-{}", std::process::id()));
@@ -359,7 +486,7 @@ mod tests {
         let mut h = hote(&mut p, &mut principal);
         assert!(h.ouvrir(fichier.clone()).is_err(), "modifié : refusé");
         assert!(!h.projet_remplace);
-        h.enregistrer(Some(d.join("courant.projekt"))).unwrap();
+        h.enregistrer(Some(d.join("courant.projekt")), false).unwrap();
         assert_eq!(h.ouvrir(fichier.clone()).unwrap(), fichier);
         assert!(h.projet_remplace);
         assert_eq!(h.graphe().graphe.nodes().count(), 0, "le projet ouvert a remplacé le courant");

@@ -134,6 +134,11 @@ pub struct Apercus {
     reducteur: Option<Reducteur>,
 }
 
+/// Nœuds des `minis` qui ne sont pas dans `visibles` : leurs miniatures sont à libérer.
+fn hors_de_vue(minis: impl Iterator<Item = NodeId>, visibles: &[NodeId]) -> Vec<NodeId> {
+    minis.filter(|n| !visibles.contains(n)).collect()
+}
+
 /// Largeur de la miniature réduite pour un affichage de `px` pixels d'écran sur une source de
 /// `source` pixels de large : puissance de deux, ou `None` si la source suffit (pas de gain).
 pub fn largeur_miniature(px: f32, source: u32) -> Option<u32> {
@@ -154,9 +159,11 @@ impl Apercus {
 
     pub fn mettre_a_jour(&mut self, moteur: &Engine, graphe: &Graph, rs: &RenderState) {
         let mut renderer = rs.renderer.write();
+        // Nœuds supprimés (ou sans texture) : texture pleine et miniature libérées.
         let a_retirer: Vec<NodeId> = self
             .cache
             .keys()
+            .chain(self.minis.keys())
             .filter(|n| graphe.node(**n).is_none() || moteur.texture(**n).is_none())
             .copied()
             .collect();
@@ -188,11 +195,18 @@ impl Apercus {
     /// Réduit les textures des `noeuds` (affichés en miniature de `px` pixels d'écran de large)
     /// vers des textures de taille adaptée. Une seule soumission GPU, aucune lecture CPU.
     /// Un nœud dont la source est déjà assez petite n'a pas de miniature réduite.
+    /// Les miniatures des nœuds absents de `noeuds` (hors de vue) sont libérées : à leur
+    /// réapparition, elles sont recréées depuis le contenu courant.
     pub fn reduire(&mut self, moteur: &Engine, rs: &RenderState, noeuds: &[NodeId], px: f32) {
         let device = &rs.device;
         let reducteur = self.reducteur.get_or_insert_with(|| Reducteur::new(device));
         let mut encodeur = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.miniatures") });
         let mut renderer = rs.renderer.write();
+        for n in hors_de_vue(self.minis.keys().copied(), noeuds) {
+            if let Some(m) = self.minis.remove(&n) {
+                renderer.free_texture(&m.id);
+            }
+        }
         let mut passes = 0;
         for &n in noeuds {
             let (Some(source), Some(vue)) = (moteur.texture(n), moteur.texture_view(n)) else { continue };
@@ -311,5 +325,13 @@ mod tests {
         // Source déjà petite : pas de réduction.
         assert_eq!(largeur_miniature(168.0, 256), None);
         assert_eq!(largeur_miniature(10.0, 1920), Some(LARGEUR_MIN));
+    }
+
+    #[test]
+    fn les_miniatures_hors_de_vue_sont_a_liberer() {
+        let (a, b, c) = (NodeId(1), NodeId(2), NodeId(3));
+        assert_eq!(hors_de_vue([a, b, c].into_iter(), &[b]), vec![a, c]);
+        assert!(hors_de_vue([a].into_iter(), &[a]).is_empty(), "une miniature visible est gardée");
+        assert_eq!(hors_de_vue([a].into_iter(), &[]), vec![a], "rien de visible : tout est libéré");
     }
 }

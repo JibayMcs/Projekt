@@ -316,6 +316,18 @@ mod tests {
     }
 
     #[test]
+    fn ranger_sans_noeud_ne_cree_aucune_annulation() {
+        // Ctrl+R avec une sélection hors du niveau courant : le lot de déplacements est vide.
+        let mut g = Graph::default();
+        let a = ajoute(&mut g, "texture.couleur", [0.0, 0.0]);
+        let mut h = crate::History::new(g);
+        let cmd = ranger(h.graph(), None, Some(&[]));
+        h.apply(cmd).unwrap();
+        assert!(!h.can_undo(), "un rangement vide n'a rien à annuler");
+        assert!(h.graph().node(a).is_some());
+    }
+
+    #[test]
     fn un_rangement_s_annule_en_un_seul_pas() {
         let mut g = Graph::default();
         let a = ajoute(&mut g, "texture.couleur", [0.0, 0.0]);

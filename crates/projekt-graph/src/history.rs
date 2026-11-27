@@ -174,7 +174,12 @@ impl History {
     }
 
     fn enregistre(&mut self, cmd: Command, explicite: Option<GestureKey>) -> Result<Applied, GraphError> {
+        // Lot vide (rien à ranger, rien à coller) : aucune entrée d'annulation, et le refaire reste.
+        let vide = matches!(&cmd, Command::Batch(v) if v.is_empty());
         let a = self.graph.apply(cmd)?;
+        if vide {
+            return Ok(a);
+        }
         self.redo.clear();
         let key = explicite.or_else(|| if self.group.is_some() { auto_key(&a.forward) } else { None });
         let origine = self.origin;
@@ -198,5 +203,39 @@ impl History {
             self.merge_open = key.is_some();
         }
         Ok(a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ajouter(h: &mut History) {
+        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+    }
+
+    #[test]
+    fn un_lot_vide_ne_cree_aucune_entree_d_annulation() {
+        let mut h = History::new(Graph::default());
+        h.apply_batch(vec![]).unwrap();
+        assert!(!h.can_undo(), "un lot vide n'a rien à annuler");
+        h.begin_group();
+        h.apply_batch(vec![]).unwrap();
+        h.end_group();
+        assert!(!h.can_undo(), "un groupe ne contenant qu'un lot vide ne crée pas d'entrée");
+    }
+
+    #[test]
+    fn un_lot_vide_garde_le_refaire_et_ne_touche_pas_l_annulation_precedente() {
+        let mut h = History::new(Graph::default());
+        ajouter(&mut h);
+        h.undo().unwrap();
+        assert!(h.can_redo());
+        h.apply_batch(vec![]).unwrap();
+        assert!(h.can_redo(), "un lot vide ne vide pas le refaire");
+        assert!(!h.can_undo());
+        ajouter(&mut h);
+        h.undo().unwrap();
+        assert!(!h.can_undo(), "l'annulation précédente n'est pas touchée par le lot vide");
     }
 }

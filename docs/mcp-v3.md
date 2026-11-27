@@ -117,7 +117,7 @@ désormais explicite et ne dépend plus de la version de rmcp.
 | `snapshot` | Image PNG d'un nœud (`noeud`) ou de la sortie, en contenu image MCP ; `taille_max` borne le plus grand côté (512 par défaut, 2048 au plus). |
 | `get_canaux` | Valeurs courantes des canaux des nœuds Canaux (`noeuds` optionnel : tous par défaut). |
 | `undo` / `redo` | Annule / rétablit la dernière modification du MCP. `force` (faux par défaut) permet de passer outre le refus sur un geste de l'utilisateur. |
-| `save_project` | Enregistre le projet ouvert, dans `chemin` s'il est donné, sinon dans son fichier. |
+| `save_project` | Enregistre le projet ouvert, dans `chemin` s'il est donné (`.projekt` uniquement, dossier existant), sinon dans son fichier. Écrase un autre fichier seulement avec `ecraser=true`. |
 | `open_project` | Ouvre un fichier `.projekt` à la place du projet courant (refusé si celui-ci a des modifications non enregistrées). |
 | `get_ableton` | Instantané de l'état Ableton (Projekt Link) s'il est disponible : `{"disponible": false}` sinon. |
 
@@ -154,8 +154,14 @@ pas de canaux, est une erreur. Sans GPU, l'outil répond par une erreur claire.
 
 - `save_project` écrit le projet ouvert (ou la scène chargée) dans son fichier, ou dans `chemin` s'il est
   donné (il devient alors le fichier du projet). Le projet principal modifié pendant une scène est enregistré aussi.
-- `open_project` ouvre un fichier à la place du projet courant. Refusé si celui-ci a des modifications non
-  enregistrées, pour ne jamais effacer un travail qui n'est que dans la copie de session. Après l'ouverture,
+  Un `chemin` donné est refusé dans ces cas, sans rien écrire :
+  - il ne se termine pas par `.projekt` (la comparaison ne tient pas compte de la casse) ;
+  - son dossier parent n'existe pas (le dossier n'est pas créé) ;
+  - il existe et n'est pas le projet ouvert (ni la scène ou le projet principal chargés) : il n'est écrasé
+    qu'avec `ecraser=true`. Réécrire le projet ouvert ne demande pas `ecraser`.
+- `open_project` ouvre un fichier à la place du projet courant. `chemin` doit se terminer par `.projekt`, sinon
+  l'ouverture est refusée. Elle est aussi refusée si le projet courant a des modifications non enregistrées,
+  pour ne jamais effacer un travail qui n'est que dans la copie de session. Après l'ouverture,
   l'éditeur est réinitialisé comme après « Ouvrir ».
 - L'enregistrement automatique (environ 3 secondes après une modification) n'écrit que la copie de
   session : le fichier du projet n'est jamais modifié à son insu. Le fichier est écrit par Ctrl+S, par
@@ -208,7 +214,8 @@ En cas d'erreur (`isError`) : `{"applique": false, "erreurs": [{"index": 1, "mes
   `save_project` et `open_project`.
 - `cargo test -p projekt-app --lib` : la politique d'annulation de l'hôte réel (`HoteMcp`), l'ouverture
   refusée sur un projet modifié, et la création du fichier d'un chemin inexistant au lancement (une seule
-  fois), et l'enregistrement automatique, qui ne touche pas au fichier ouvert.
+  fois), et l'enregistrement automatique, qui ne touche pas au fichier ouvert. Refus de chemin : extension
+  non `.projekt`, dossier parent absent, écrasement d'un autre fichier sans `ecraser`.
 - `cargo test -p projekt-app --test mcp` : l'application lance le serveur (`projekt_app::mcp::lancer`),
   un client rmcp liste les outils, ajoute deux nœuds par un lot, les annule puis les rétablit, sur
   l'hôte réel (`HoteMcp`) traité dans la boucle de test comme dans la boucle d'images. Le test du port

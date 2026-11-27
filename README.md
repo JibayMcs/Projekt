@@ -62,6 +62,27 @@ cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt sort
 le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même chemin dans
 `projekt-engine`.
 
+## Dépendances système (Linux)
+
+Sous Linux, la compilation demande des en-têtes système, en plus de Rust stable (Debian, Ubuntu) :
+
+```
+sudo apt install pkg-config libpulse-dev libasound2-dev
+sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libclang-dev
+```
+
+- `libpulse-dev` (obligatoire) : en-têtes de PulseAudio pour `projekt-audio`, qui lit les sources
+  « monitor » de PulseAudio et PipeWire (`libpulse-sys`). Sans eux, la compilation échoue.
+- `libasound2-dev` : ALSA, utilisé par `cpal` pour la capture audio (`alsa-sys`).
+- `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswscale-dev`, `libclang-dev` : ffmpeg du
+  système pour la lecture vidéo, activée par défaut dans `projekt-app` (feature `ffmpeg`,
+  `libclang-dev` pour bindgen). `cargo build --no-default-features` compile sans elle ; le build
+  partagé de `scripts/ffmpeg-dev.sh` est une autre voie (voir `docs/video-v3.md`).
+- À l'exécution, la liste des écrans passe par `xrandr` sous Linux (`crates/projekt-app/src/ecrans.rs`),
+  et le rendu par un pilote Vulkan, GL ou Metal selon la plateforme.
+
+Pour la cible Windows, voir la section « Windows ».
+
 ## Éditeur de nœuds
 
 Sélection multiple (clic, Maj+clic, Maj+glisser pour un rectangle, Ctrl+A), déplacement et
