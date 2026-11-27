@@ -122,10 +122,10 @@ const RACCOURCIS: [(&str, &str); 22] = [
     ("Accueil", "Tout cadrer"),
     ("Ctrl+N / O / S", "Nouveau / ouvrir / enregistrer"),
     ("Ctrl+G / Ctrl+Maj+G", "Grouper la sélection en composant / dégrouper"),
-    ("Double-clic sur un composant", "Entrer dans le composant (fil d'Ariane pour remonter)"),
+    ("Double-clic sur un composant", "Entrer dans le composant (panneau Arborescence, bouton Remonter)"),
     ("F11", "Plein écran des sorties"),
     ("Espace", "Pause de l'animation du projet (la sortie reste affichée)"),
-    ("Échap", "Fermer la recherche ou une fenêtre"),
+    ("Échap, Retour arrière", "Fermer la recherche ou une fenêtre ; sortir du composant ouvert"),
     ("Double-clic sur un cadre ou une note", "Modifier"),
     ("Poignée en bas à droite", "Redimensionner un cadre ou une note"),
     ("Glisser un cadre", "Déplace le cadre et les nœuds qu'il regroupe"),
@@ -247,6 +247,23 @@ pub struct App {
     survol: Option<NodeId>,
     /// Aperçus animés de la dernière mise à jour (une nouvelle liste relance la mise à jour).
     apercus_animes: BTreeSet<NodeId>,
+    /// Panneau « Arborescence » (arbre du projet) ouvert, et sa recherche.
+    arbre_ouvert: bool,
+    recherche_arbre: String,
+    /// Nœud épinglé : le panneau de paramètres le garde, quelle que soit la sélection.
+    fixe: Option<NodeId>,
+    /// Nœud à sélectionner et cadrer dès que le niveau demandé est affiché.
+    focus_apres: Option<NodeId>,
+    /// Transition de zoom à jouer au prochain cadrage : `true` en entrant dans un composant,
+    /// `false` en en sortant.
+    transition: Option<bool>,
+    /// Plus grand identifiant de nœud vu : un nœud plus grand est un nouveau nœud (il prend le focus).
+    max_id_connu: u64,
+    /// Boîte de dialogue « Parcourir… » en cours : résultat attendu (nœud, paramètre, fichier choisi).
+    parcourir: Option<Receiver<(NodeId, String, Option<PathBuf>)>>,
+    /// Aides d'essai : lignes de l'arborescence et bouton « Remonter » de la dernière image.
+    lignes_arbre: Vec<(NodeId, String, Rect)>,
+    rect_remonter: Option<Rect>,
 }
 
 impl App {
@@ -324,6 +341,15 @@ impl App {
             apercus_largeur: 0,
             apercus_tout: std::env::var("PROJEKT_APERCUS").is_ok_and(|v| v == "tout"),
             epingles: BTreeSet::new(),
+            arbre_ouvert: true,
+            recherche_arbre: String::new(),
+            fixe: None,
+            focus_apres: None,
+            transition: None,
+            max_id_connu: u64::MAX,
+            parcourir: None,
+            lignes_arbre: Vec::new(),
+            rect_remonter: None,
             survol: None,
             apercus_animes: BTreeSet::new(),
             courbes: HistoriqueCanaux::default(),
@@ -498,12 +524,62 @@ impl App {
             return;
         }
         self.envoyer_code(true);
+        // Zoom avant en descendant dans un composant, arrière en remontant.
+        let g = self.projet.history.graph();
+        let entrant = match (self.niveau(), niveau) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(ancien), Some(nouveau)) => g.ancetres(Some(nouveau)).contains(&ancien),
+        };
+        self.transition = Some(entrant);
         self.miroir.set_niveau(niveau);
         self.selection.clear();
         self.selection_manuelle.clear();
         self.selection_editeur.clear();
         self.renommage = None;
         self.cadrer_tout = true;
+    }
+
+    /// Sort du composant ouvert (bouton « Remonter », Retour arrière, Échap) : le composant quitté
+    /// reste sélectionné.
+    fn remonter(&mut self) {
+        let Some(c) = self.niveau() else { return };
+        let parent = self.projet.history.graph().parent_de(c);
+        self.aller_au_niveau(parent);
+        self.selection_manuelle = vec![c];
+        self.selection = vec![c];
+    }
+
+    /// Va au nœud `n` (ouvre son niveau si besoin), le sélectionne et le cadre.
+    fn aller_au_noeud(&mut self, n: NodeId) {
+        let g = self.projet.history.graph();
+        let Some(noeud) = g.node(n) else { return };
+        let parent = noeud.parent;
+        let change = parent != self.niveau();
+        self.aller_au_niveau(parent);
+        self.selection_manuelle = vec![n];
+        self.selection = vec![n];
+        if change {
+            self.focus_apres = Some(n);
+        } else {
+            self.cadrer(true);
+        }
+    }
+
+    /// Cherche un nœud nouvellement créé (identifiant plus grand que tous ceux déjà vus) : il
+    /// prend le focus du panneau de paramètres.
+    fn focus_nouveau_noeud(&mut self) {
+        let g = self.projet.history.graph();
+        let max = g.nodes().map(|n| n.id.0).max().unwrap_or(0);
+        let ancien = self.max_id_connu;
+        self.max_id_connu = max;
+        if ancien == u64::MAX || max <= ancien {
+            return;
+        }
+        let niveau = self.niveau();
+        if let Some(n) = g.nodes().filter(|n| n.id.0 > ancien && n.parent == niveau).map(|n| n.id).max() {
+            self.selection_manuelle = vec![n];
+        }
     }
 
     fn grouper(&mut self) {
@@ -593,6 +669,9 @@ impl App {
         self.selection.clear();
         self.selection_manuelle.clear();
         self.selection_editeur.clear();
+        self.fixe = None;
+        self.focus_apres = None;
+        self.max_id_connu = u64::MAX;
         self.courbes = HistoriqueCanaux::default();
         self.commentaires = EtatCommentaires::default();
     }
@@ -721,6 +800,8 @@ impl App {
     /// La scène remplace le graphe affiché ; le projet principal est mis de côté (voir
     /// [`poser_scene`]) et garde sa table des scènes, ses noms de slots et son autosave.
     fn appliquer_scene(&mut self, numero: u8, chemin: PathBuf, graphe: Graph) {
+        self.max_id_connu = u64::MAX;
+        self.fixe = None;
         // Un projet modifié pendant la lecture n'est pas remplacé.
         if self.modifie_ouvert() {
             self.pilotage.signaler(format!("scène {numero} refusée : projet modifié, enregistrer d'abord"));
@@ -1273,6 +1354,8 @@ impl App {
                 }
             });
             ui.menu_button("Vue", |ui| {
+                ui.checkbox(&mut self.arbre_ouvert, "Arborescence");
+                ui.separator();
                 for (t, a) in [("Cadrer la sélection  (F)", Act::Cadrer), ("Tout cadrer  (Accueil)", Act::Tout)] {
                     if ui.button(t).clicked() {
                         actes.push(a);
@@ -1426,57 +1509,98 @@ impl App {
         });
     }
 
-    /// Fil d'Ariane : Projet › Composant › Sous-composant ; un clic remonte à ce niveau. Toujours
-    /// affiché, dans une barre à part, le niveau courant en pastille d'accent.
-    fn fil_ariane(&mut self, ui: &mut egui::Ui) {
-        let courant = self.niveau();
-        let g = self.projet.history.graph();
-        let mut aller = None;
-        egui::Frame::new()
-            .fill(theme::FOND_CREUX)
-            .stroke(egui::Stroke::new(1.0, theme::BORD))
-            .corner_radius(egui::CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(8, 3))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    if let Some(c) = courant
-                        && ui.button("Parent").on_hover_text("Remonter au niveau parent").clicked()
-                    {
-                        aller = Some(g.parent_de(c));
-                    }
-                    let pastille = |ui: &mut egui::Ui, texte: &str| {
-                        egui::Frame::new()
-                            .fill(theme::ACCENT.gamma_multiply(0.22))
-                            .stroke(egui::Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.8)))
-                            .corner_radius(egui::CornerRadius::same(5))
-                            .inner_margin(egui::Margin::symmetric(8, 1))
-                            .show(ui, |ui| ui.label(egui::RichText::new(texte).strong().color(theme::TEXTE)));
-                    };
-                    if courant.is_none() {
-                        pastille(ui, "Projet");
-                    } else if ui.link(egui::RichText::new("Projet").strong()).on_hover_text("Revenir à la racine du projet").clicked() {
-                        aller = Some(None);
-                    }
-                    for c in g.ancetres(courant) {
-                        ui.label(egui::RichText::new("›").color(theme::TEXTE_DOUX));
-                        let nom = g.node(c).map(|n| n.nom.clone()).unwrap_or_default();
-                        if Some(c) == courant {
-                            pastille(ui, &nom);
-                        } else if ui.link(egui::RichText::new(nom).strong()).clicked() {
-                            aller = Some(Some(c));
-                        }
-                    }
-                });
+    /// Panneau « Arborescence » : l'arbre du projet (composants et nœuds), avec recherche. Un clic
+    /// sur un nœud y va et le cadre ; un clic sur un composant y entre. L'icône du composant
+    /// ouvert est en couleur d'accent.
+    fn arborescence(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("Arborescence");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Replier").on_hover_text("Replier le panneau (menu Vue pour le rouvrir)").clicked() {
+                    self.arbre_ouvert = false;
+                }
             });
-        ui.add_space(2.0);
-        if let Some(n) = aller {
-            self.aller_au_niveau(n);
+        });
+        ui.add(egui::TextEdit::singleline(&mut self.recherche_arbre).hint_text("Rechercher un nœud…").desired_width(f32::INFINITY));
+        ui.separator();
+        let courant = self.niveau();
+        let selection = self.selection.clone();
+        let g = self.projet.history.graph();
+        let filtre = self.recherche_arbre.trim().to_lowercase();
+        let mut aller: Option<NodeId> = None;
+        let mut racine = false;
+        let mut lignes: Vec<(NodeId, String, Rect)> = Vec::new();
+        let essai = self.essai.is_some();
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            if filtre.is_empty() {
+                let r = ui.selectable_label(courant.is_none(), egui::RichText::new("Projet").strong());
+                if r.clicked() {
+                    racine = true;
+                }
+                ligne_arbre(ui, g, None, courant, &selection, 0, &mut aller, &mut lignes, essai);
+            } else {
+                let mut trouves: Vec<(NodeId, String)> = g
+                    .nodes()
+                    .filter(|n| n.nom.to_lowercase().contains(&filtre))
+                    .map(|n| (n.id, g.chemin(n.id).unwrap_or_else(|| n.nom.clone())))
+                    .collect();
+                trouves.sort_by(|a, b| a.1.cmp(&b.1));
+                if trouves.is_empty() {
+                    ui.weak("Aucun résultat.");
+                }
+                for (id, chemin) in trouves {
+                    let r = ui.selectable_label(selection.contains(&id), chemin.clone());
+                    if essai && let Some(n) = g.node(id) {
+                        lignes.push((id, n.nom.clone(), r.rect));
+                    }
+                    if r.clicked() {
+                        aller = Some(id);
+                    }
+                }
+            }
+        });
+        self.lignes_arbre = lignes;
+        if racine {
+            self.aller_au_niveau(None);
+        } else if let Some(n) = aller {
+            if self.projet.history.graph().est_composant(n) {
+                self.aller_au_niveau(Some(n));
+                self.selection_manuelle.clear();
+            } else {
+                self.aller_au_noeud(n);
+            }
+        }
+    }
+
+    /// Bouton flottant « Remonter » en haut à gauche de l'éditeur, dans un composant.
+    fn bouton_remonter(&mut self, ctx: &egui::Context) {
+        self.rect_remonter = None;
+        if self.onglet != Onglet::Editeur || self.niveau().is_none() || self.rect_editeur.width() < 10.0 {
+            return;
+        }
+        let nom = self.niveau().and_then(|c| self.projet.history.graph().node(c)).map(|n| n.nom.clone()).unwrap_or_default();
+        let r = egui::Area::new(egui::Id::unique("bouton-remonter"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(self.rect_editeur.left_top() + vec2(12.0, 12.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            theme::icone_composant(ui, theme::ACCENT);
+                            ui.label(egui::RichText::new(&nom).strong());
+                            ui.button("Remonter").on_hover_text("Sortir du composant (Retour arrière ou Échap)")
+                        })
+                        .inner
+                    })
+                    .inner
+            });
+        self.rect_remonter = self.essai.is_some().then(|| r.inner.rect);
+        if r.inner.clicked() {
+            self.remonter();
         }
     }
 
     fn editeur(&mut self, ui: &mut egui::Ui) {
-        self.fil_ariane(ui);
         let id = egui::Id::unique(("projekt-snarl", self.niveau().map(|n| n.0)));
         let mut message = None;
         let mut entrer = None;
@@ -1485,7 +1609,23 @@ impl App {
         // SnarlWidget peut être infini (contenu), ce qui cassait le cadrage à l'entrée d'un
         // composant (translation infinie, éditeur noir).
         let zone_editeur = ui.available_rect_before_wrap();
+        self.rect_editeur = zone_editeur;
+        // Cadrage demandé (entrée dans un niveau, sélection depuis l'arborescence) : posé avant
+        // l'éditeur, pour que la première image du niveau soit déjà cadrée et animée.
+        let mut cadrage_auto_demande = false;
+        if self.cadrer_tout && self.rect_editeur.width() > 10.0 {
+            self.cadrer_tout = false;
+            let focus = self.focus_apres.take().is_some();
+            self.cadrer(focus);
+            if let (Some(entrant), Some(cible)) = (self.transition.take(), self.cible_vue) {
+                let depart = vue::zoomer_autour(cible, self.rect_editeur.center(), if entrant { 0.4 } else { 2.4 });
+                self.animation_vue.demarrer(depart, cible);
+            }
+            cadrage_auto_demande = !focus;
+        }
         let mut titres = self.essai.as_ref().map(|_| Vec::new());
+        let mut cadres = self.essai.as_ref().map(|_| Vec::new());
+        let mut clique = None;
         {
             let mut vue = Vue {
                 history: &mut self.projet.history,
@@ -1504,21 +1644,30 @@ impl App {
                 niveau,
                 entrer: &mut entrer,
                 titres: titres.as_mut(),
+                clique: &mut clique,
+                cadres: cadres.as_mut(),
             };
             SnarlWidget::new().id(id).style(vue::style_editeur()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
-        self.rect_editeur = zone_editeur;
-        if let (Some(essai), Some(titres)) = (self.essai.as_mut(), titres.as_ref())
-            && let Err(e) = essai.ecrire(zone_editeur, ui.ctx().pixels_per_point(), self.transform.scaling, titres)
-        {
-            eprintln!("aide d'essai : {e}");
+        if let (Some(titres), Some(cadres)) = (titres.as_ref(), cadres.take()) {
+            let g = self.projet.history.graph();
+            let etat = essai::Etat {
+                panneau: self.noeud_du_panneau().and_then(|n| g.node(n)).map(|n| n.nom.clone()),
+                niveau: self.niveau().and_then(|c| g.node(c)).map_or_else(|| "Projet".to_string(), |n| n.nom.clone()),
+                cadres,
+                arbre: self.lignes_arbre.clone(),
+                remonter: self.rect_remonter,
+            };
+            if let Some(essai) = self.essai.as_mut()
+                && let Err(e) = essai.ecrire_etat(zone_editeur, ui.ctx().pixels_per_point(), self.transform.scaling, titres, &etat)
+            {
+                eprintln!("aide d'essai : {e}");
+            }
         }
         if let Some(m) = message {
             self.signaler(m);
         }
-        if self.cadrer_tout && self.rect_editeur.width() > 10.0 {
-            self.cadrer_tout = false;
-            self.cadrer(false);
+        if cadrage_auto_demande {
             self.cadrage_auto = Some((self.rect_editeur, 30));
         } else if let Some((zone, reste)) = self.cadrage_auto {
             let action = ui.ctx().input(|i| {
@@ -1560,7 +1709,26 @@ impl App {
             // Clic dans le vide : l'éditeur n'avait rien à désélectionner, la sélection manuelle si.
             self.selection_manuelle.clear();
         }
+        // Clic n'importe où sur un nœud (en-tête, corps, aperçu) : il prend le panneau de
+        // paramètres, sans exiger de sélection précise. Maj+clic reste à l'éditeur, et un clic
+        // sur un nœud d'une sélection multiple la garde (pour la déplacer ou l'éditer ensemble).
+        if let Some(n) = clique
+            && !maj
+            && self.rect_editeur.contains(ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO))
+            && !de_l_editeur.contains(&n)
+            && !self.selection_manuelle.contains(&n)
+        {
+            self.selection_manuelle = vec![n];
+        }
+        // Un nœud qui vient d'être créé (menu, recherche Tab, collage) prend le focus.
+        self.focus_nouveau_noeud();
         self.selection = if self.selection_manuelle.is_empty() { de_l_editeur } else { self.selection_manuelle.clone() };
+    }
+
+    /// Nœud montré par le panneau de paramètres : le nœud épinglé, sinon le dernier sélectionné.
+    fn noeud_du_panneau(&self) -> Option<NodeId> {
+        let g = self.projet.history.graph();
+        self.fixe.filter(|f| g.node(*f).is_some()).or_else(|| self.selection.last().copied().filter(|n| g.node(*n).is_some()))
     }
 
     fn visionneuse(&self, ui: &mut egui::Ui) {
@@ -1589,8 +1757,18 @@ impl App {
 
     fn panneau_parametres(&mut self, ui: &mut egui::Ui) {
         ui.heading("Paramètres");
-        let Some(n) = self.selection.last().copied() else {
-            ui.label("Aucun nœud sélectionné.");
+        if self.fixe.is_some_and(|f| self.projet.history.graph().node(f).is_none()) {
+            self.fixe = None;
+        }
+        if self.fixe.is_none() {
+            let plusieurs = self.noeuds_selectionnes();
+            if plusieurs.len() > 1 {
+                self.panneau_multiple(ui, &plusieurs);
+                return;
+            }
+        }
+        let Some(n) = self.noeud_du_panneau() else {
+            ui.label("Aucun nœud sélectionné : cliquez sur un nœud, n'importe où.");
             return;
         };
         let Some(noeud) = self.projet.history.graph().node(n).cloned() else { return };
@@ -1614,6 +1792,11 @@ impl App {
                     ui.label(egui::RichText::new(format!("{} ({})", def.libelle, def.id)).small().color(theme::TEXTE_DOUX));
                 });
                 self.champ_nom(ui, n, &noeud.nom);
+                let mut epingle = self.fixe == Some(n);
+                let aide = "Épingler : le panneau garde ce nœud, même si vous cliquez ailleurs.";
+                if ui.toggle_value(&mut epingle, "Épingler le nœud dans le panneau").on_hover_text(aide).changed() {
+                    self.fixe = epingle.then_some(n);
+                }
                 if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
                     ui.label(egui::RichText::new(format!("Chemin : {chemin}")).small().color(theme::TEXTE_DOUX));
                 }
@@ -1671,6 +1854,7 @@ impl App {
         let mut erreurs: Vec<String> = Vec::new();
         let mut actes_sortie: Vec<Act> = Vec::new();
         let mut expositions: Vec<Command> = Vec::new();
+        let mut parcourir: Option<String> = None;
         // Paramètres exposables : ceux d'un nœud calculé contenu dans un composant.
         let parent = noeud.parent.filter(|_| !def.structurel);
         let exposes: BTreeMap<String, String> = parent
@@ -1751,7 +1935,12 @@ impl App {
                     let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
                         ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
                     } else {
-                        ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, module.as_deref())).inner
+                        let mut demande = false;
+                        let r = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, module.as_deref(), &mut demande)).inner;
+                        if demande {
+                            parcourir = Some(p.id.clone());
+                        }
+                        r
                     };
                     if let Some(mut nouveau) = nouveau {
                         // Un chemin de fichier sous le dossier du projet est gardé en relatif.
@@ -1790,6 +1979,9 @@ impl App {
                     });
             }
         });
+        if let Some(param) = parcourir {
+            self.lancer_parcourir(n, &param, &noeud.kind);
+        }
         for cmd in expositions {
             if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
                 erreurs.push(e);
@@ -1801,6 +1993,106 @@ impl App {
         let ctx = ui.ctx().clone();
         for a in actes_sortie {
             self.executer(&ctx, a);
+        }
+    }
+
+    /// Ouvre la boîte de dialogue de fichier (portail du système) dans un fil : l'interface ne se
+    /// fige pas. Le résultat est repris par [`Self::recevoir_fichier_choisi`].
+    fn lancer_parcourir(&mut self, n: NodeId, param: &str, kind: &str) {
+        if self.parcourir.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dossier = self.moteur.dossier_projet().map(Path::to_path_buf);
+        let extensions = extensions_fichier(kind);
+        let param = param.to_string();
+        std::thread::spawn(move || {
+            let mut d = rfd::FileDialog::new().set_title("Choisir un fichier");
+            if let Some(dossier) = dossier {
+                d = d.set_directory(dossier);
+            }
+            if !extensions.is_empty() {
+                d = d.add_filter("Fichiers pris en charge", extensions);
+            }
+            d = d.add_filter("Tous les fichiers", &["*"]);
+            let _ = tx.send((n, param, d.pick_file()));
+        });
+        self.parcourir = Some(rx);
+    }
+
+    /// Applique le fichier choisi dans la boîte « Parcourir… » (relatif au projet si possible).
+    fn recevoir_fichier_choisi(&mut self) {
+        let Some(rx) = &self.parcourir else { return };
+        let (n, param, chemin) = match rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => (NodeId(0), String::new(), None),
+        };
+        self.parcourir = None;
+        let Some(chemin) = chemin else { return };
+        let mut texte = chemin.to_string_lossy().into_owned();
+        if let Some(d) = self.moteur.dossier_projet() {
+            texte = projekt_engine::fichiers::relativiser(&texte, d);
+        }
+        if let Err(e) = sync::regler(&mut self.projet.history, n, &param, ParamValue::Texte(texte), self.geste) {
+            self.signaler(e);
+        }
+    }
+
+    /// Sélection multiple : les paramètres communs (même identifiant et même type) sont
+    /// modifiables ensemble ; une modification s'applique à tous les nœuds.
+    fn panneau_multiple(&mut self, ui: &mut egui::Ui, ids: &[NodeId]) {
+        ui.label(egui::RichText::new(format!("{} nœuds sélectionnés", ids.len())).strong());
+        let g = self.projet.history.graph();
+        let noeuds: Vec<projekt_graph::Node> = ids.iter().filter_map(|n| g.node(*n).cloned()).collect();
+        let defs: Vec<&projekt_graph::NodeKindDef> = noeuds.iter().filter_map(|n| registry().get(&n.kind)).collect();
+        if noeuds.len() < 2 || defs.len() != noeuds.len() {
+            return;
+        }
+        let communs: Vec<&ParamDef> = defs[0]
+            .parametres
+            .iter()
+            .filter(|p| p.id != "code" && !defs[0].structurel)
+            .filter(|p| {
+                defs.iter().all(|d| {
+                    d.parametre(&p.id)
+                        .is_some_and(|q| std::mem::discriminant(&q.defaut) == std::mem::discriminant(&p.defaut) && q.choix == p.choix)
+                })
+            })
+            .collect();
+        ui.separator();
+        if communs.is_empty() {
+            ui.label("Aucun paramètre commun à ces nœuds.");
+            return;
+        }
+        let mut changements: Vec<(String, ParamValue)> = Vec::new();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::CollapsingHeader::new(egui::RichText::new("Paramètres communs").strong()).id_salt("communs").default_open(true).show(ui, |ui| {
+                for p in communs {
+                    let valeur = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    let courant = valeur(&noeuds[0]);
+                    let differents = noeuds.iter().any(|n| valeur(n) != courant);
+                    let liee = noeuds.iter().any(|n| n.liaisons.contains_key(&p.id));
+                    let mut ignore = false;
+                    if let Some(v) = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, liee.then_some("canal"), &mut ignore)).inner {
+                        changements.push((p.id.clone(), v));
+                    }
+                    if differents {
+                        ui.weak("Valeurs différentes : une modification les aligne toutes.");
+                    }
+                }
+            });
+        });
+        let mut erreurs = Vec::new();
+        for (param, v) in changements {
+            for n in ids {
+                if let Err(e) = sync::regler(&mut self.projet.history, *n, &param, v.clone(), self.geste) {
+                    erreurs.push(e);
+                }
+            }
+        }
+        for e in erreurs {
+            self.signaler(e);
         }
     }
 
@@ -1857,7 +2149,7 @@ impl App {
                 let mut affiche = pd.clone();
                 affiche.libelle = nom.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
-                    if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant, lie.then_some("canal"))).inner
+                    if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant, lie.then_some("canal"), &mut false)).inner
                         && let Err(e) = sync::regler(&mut self.projet.history, *node, &pd.id, v, self.geste)
                     {
                         erreurs.push(e);
@@ -2089,6 +2381,58 @@ fn g_ajout(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], niveau: Opt
 }
 
 /// Liste des écrans (0 : celui de la fenêtre) ; renvoie la valeur du paramètre `ecran` choisie.
+/// Lignes de l'arborescence sous `parent` : un composant est un en-tête repliable (ouvert s'il
+/// contient le niveau affiché), un nœud simple une ligne sélectionnable.
+#[allow(clippy::too_many_arguments)]
+fn ligne_arbre(
+    ui: &mut egui::Ui,
+    g: &Graph,
+    parent: Option<NodeId>,
+    courant: Option<NodeId>,
+    selection: &[NodeId],
+    profondeur: usize,
+    aller: &mut Option<NodeId>,
+    lignes: &mut Vec<(NodeId, String, Rect)>,
+    essai: bool,
+) {
+    let mut enfants: Vec<&projekt_graph::Node> = g.enfants(parent).filter(|n| !projekt_graph::composant::est_kind_port(&n.kind)).collect();
+    enfants.sort_by(|a, b| (!g.est_composant(a.id), a.nom.to_lowercase()).cmp(&(!g.est_composant(b.id), b.nom.to_lowercase())));
+    for n in enfants {
+        if g.est_composant(n.id) {
+            let ouvert_ici = courant == Some(n.id);
+            let contient = g.ancetres(courant).contains(&n.id);
+            let id = ui.make_persistent_id(("arbre", n.id.0));
+            let mut etat = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, contient || ouvert_ici);
+            let r = ui.horizontal(|ui| {
+                etat.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+                theme::icone_composant(ui, if ouvert_ici { theme::ACCENT } else { theme::TEXTE_DOUX });
+                let texte = if ouvert_ici { egui::RichText::new(&n.nom).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.nom) };
+                ui.selectable_label(ouvert_ici, texte).on_hover_text("Entrer dans le composant")
+            });
+            if essai {
+                lignes.push((n.id, n.nom.clone(), r.inner.rect));
+            }
+            if r.inner.clicked() {
+                *aller = Some(n.id);
+            }
+            etat.show_body_indented(&r.response, ui, |ui| {
+                ligne_arbre(ui, g, Some(n.id), courant, selection, profondeur + 1, aller, lignes, essai);
+            });
+        } else {
+            let r = ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().indent);
+                ui.selectable_label(selection.contains(&n.id), &n.nom).on_hover_text(g.chemin(n.id).unwrap_or_default())
+            });
+            if essai {
+                lignes.push((n.id, n.nom.clone(), r.inner.rect));
+            }
+            if r.inner.clicked() {
+                *aller = Some(n.id);
+            }
+        }
+    }
+}
+
 fn choix_ecran(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, ecrans: &[Ecran], actuel: Option<usize>) -> Option<i32> {
     let texte = |e: Option<usize>| match e.and_then(|i| ecrans.get(i)) {
         Some(x) => x.libelle(),
@@ -2143,8 +2487,14 @@ impl eframe::App for App {
                 let t = sur_editeur && self.onglet == Onglet::Editeur && i.consume_key(Modifiers::NONE, Key::Tab);
                 (s, t.then(|| i.pointer.hover_pos()).flatten())
             });
+            // Retour arrière : supprime la sélection, ou sort du composant s'il n'y en a pas.
+            let retour = ctx.input(|i| i.key_pressed(Key::Backspace));
             if suppr && self.onglet == Onglet::Editeur {
-                self.supprimer_selection();
+                if retour && self.noeuds_selectionnes().is_empty() && self.niveau().is_some() {
+                    self.remonter();
+                } else {
+                    self.supprimer_selection();
+                }
             }
             if self.onglet == Onglet::Editeur {
                 let (degrouper, grouper) = ctx.input_mut(|i| {
@@ -2197,6 +2547,10 @@ impl eframe::App for App {
                 }
                 if echap && self.recherche_tab.is_none() {
                     self.selection_manuelle.clear();
+                    let fenetre = self.aide || self.dialogue.is_some() || self.confirmation.is_some() || self.dialogue_composant.is_some();
+                    if !fenetre && self.niveau().is_some() {
+                        self.remonter();
+                    }
                 }
             }
             if let Some(p) = tab {
@@ -2295,6 +2649,9 @@ impl eframe::App for App {
         // Interface.
         egui::Panel::top("menu").show(ui, |ui| actes.extend(self.menu(ui)));
         egui::Panel::bottom("etat").show(ui, |ui| self.barre_etat(ui));
+        if self.arbre_ouvert {
+            egui::Panel::left("arborescence").default_size(230.0).min_size(160.0).show(ui, |ui| self.arborescence(ui));
+        }
         egui::Panel::right("parametres").default_size(340.0).min_size(240.0).show(ui, |ui| self.panneau_parametres(ui));
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2331,6 +2688,8 @@ impl eframe::App for App {
         for a in actes {
             self.executer(&ctx, a);
         }
+        self.bouton_remonter(&ctx);
+        self.recevoir_fichier_choisi();
         self.fenetre_composant(&ctx);
         self.afficher_sorties(&ctx);
 
@@ -2454,9 +2813,26 @@ fn champs_numeriques(ui: &mut egui::Ui, valeurs: &mut [f32]) -> bool {
     .inner
 }
 
+/// Le paramètre est un chemin de fichier (bouton « Parcourir… »).
+fn est_chemin(p: &ParamDef) -> bool {
+    p.id == "fichier"
+}
+
+/// Extensions proposées par la boîte « Parcourir… » selon le type du nœud.
+fn extensions_fichier(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "texture.image" => &["png", "jpg", "jpeg", "webp"],
+        "texture.video" => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
+        "audio.lecteur" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
+        "geometrie.import_gltf" => &["gltf", "glb"],
+        _ => &[],
+    }
+}
+
 /// Contrôle d'un paramètre (libellé au-dessus, curseur ou champ sur toute la largeur du panneau).
 /// `module` : source du canal si le paramètre est modulé.
-fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: Option<&str>) -> Option<ParamValue> {
+/// `parcourir` passe à vrai si l'utilisateur demande la boîte de dialogue « Parcourir… » (chemins).
+fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: Option<&str>, parcourir: &mut bool) -> Option<ParamValue> {
     let suffixe = p.unite.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
     let plage = p.min.zip(p.max);
     if !matches!(courant, ParamValue::Bool(_)) {
@@ -2520,7 +2896,22 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
         }
         ParamValue::Texte(t) => {
             let mut x = t.clone();
-            ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Texte(x))
+            if est_chemin(p) {
+                // Chemin de fichier : champ et bouton « Parcourir… » côte à côte.
+                let change = ui
+                    .horizontal(|ui| {
+                        let largeur = (ui.available_width() - 96.0).max(60.0);
+                        let r = ui.add(egui::TextEdit::singleline(&mut x).desired_width(largeur));
+                        if ui.button("Parcourir…").on_hover_text("Choisir un fichier").clicked() {
+                            *parcourir = true;
+                        }
+                        r.changed()
+                    })
+                    .inner;
+                change.then_some(ParamValue::Texte(x))
+            } else {
+                ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Texte(x))
+            }
         }
     };
     ui.add_space(4.0);
