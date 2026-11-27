@@ -1,0 +1,11 @@
+[package]
+name = "projekt-link"
+description = "Réception OSC du plugin Projekt Link et état Ableton partagé (notes, macros, niveau, transport)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Décodage et encodage OSC du coeur du plugin (sans dépendance).
+projekt-link-core = { path = "../../plugins/projekt-link" }

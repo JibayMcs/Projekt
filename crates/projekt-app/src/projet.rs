@@ -52,7 +52,8 @@ impl Projet {
         g.revision() != self.revision_enregistree
             && !(g.nodes().eq(self.enregistre.nodes())
                 && g.links().eq(self.enregistre.links())
-                && g.resolution() == self.enregistre.resolution())
+                && g.resolution() == self.enregistre.resolution()
+                && g.ableton() == self.enregistre.ableton())
     }
 
     pub fn a_sauvegarder_auto(&self) -> bool {
@@ -65,6 +66,19 @@ impl Projet {
         self.revision_auto = self.history.graph().revision();
         Ok(())
     }
+}
+
+/// Charge une scène à la place du document courant. Le projet principal (chemin, table des
+/// scènes, noms de slots, autosave) est mis de côté dans `principal` au premier chargement et y
+/// reste aux suivants : la scène ne le remplace pas. Le document courant devient le fichier de
+/// la scène, et ses éditions s'enregistrent dans ce fichier.
+pub fn poser_scene(courant: &mut Projet, principal: &mut Option<Projet>, graphe: Graph, chemin: PathBuf) {
+    let mis_de_cote = match principal.take() {
+        Some(p) => p,
+        None => std::mem::replace(courant, Projet::vide()),
+    };
+    *principal = Some(mis_de_cote);
+    *courant = Projet::depuis_graphe(graphe, Some(chemin));
 }
 
 fn ecrire(chemin: &Path, contenu: &str) -> Result<(), String> {
@@ -153,7 +167,10 @@ impl Configuration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use projekt_graph::{Command, ParamValue};
+    use crate::master::Pilotage;
+    use projekt_graph::{Ableton, Command, History, ParamValue};
+    use projekt_link::Control;
+    use std::collections::BTreeMap;
 
     fn dossier_temp(nom: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("projekt-test-{nom}-{}", std::process::id()));
@@ -260,6 +277,32 @@ mod tests {
     }
 
     #[test]
+    fn les_reglages_ableton_sont_enregistres_et_les_anciens_fichiers_se_chargent() {
+        let d = dossier_temp("ableton");
+        let chemin = d.join("a.projekt");
+        // Un fichier d'avant les réglages Ableton (sans champ `ableton`) se charge tel quel.
+        let ancien = Projet::demo();
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&chemin, ancien.history.graph().to_json()).unwrap();
+        let mut p = Projet::ouvrir(&chemin).unwrap();
+        assert!(p.history.graph().ableton().est_vide());
+        assert!(!p.modifie());
+
+        let reglages = projekt_graph::Ableton {
+            scenes: vec!["intro.projekt".into(), "drop.projekt".into()],
+            noms_slots: [(1, "Kick".to_string())].into_iter().collect(),
+        };
+        p.history.apply(Command::SetAbleton { ableton: reglages.clone() }).unwrap();
+        assert!(p.modifie(), "un réglage Ableton est une modification");
+        p.enregistrer_sous(&chemin).unwrap();
+        assert!(!p.modifie());
+        let q = Projet::ouvrir(&chemin).unwrap();
+        assert_eq!(q.history.graph().ableton(), &reglages);
+        assert_eq!(q.history.graph().ableton().scene(2), Some("drop.projekt"));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn un_fichier_invalide_est_refuse() {
         let d = dossier_temp("invalide");
         std::fs::create_dir_all(&d).unwrap();
@@ -267,5 +310,68 @@ mod tests {
         std::fs::write(&f, "pas du json").unwrap();
         assert!(Projet::ouvrir(&f).is_err());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Graphe dont la table des scènes du projet principal est `scenes`.
+    fn graphe_principal(scenes: &[&str]) -> Graph {
+        let table = Ableton {
+            scenes: scenes.iter().map(|s| s.to_string()).collect(),
+            noms_slots: BTreeMap::from([(1, "Kick".to_string())]),
+        };
+        let mut h = History::new(Graph::new());
+        h.apply(Command::SetAbleton { ableton: table }).unwrap();
+        h.graph().clone()
+    }
+
+    fn scene_vide() -> Graph {
+        Graph::new()
+    }
+
+    #[test]
+    fn deux_chargements_de_scene_gardent_le_projet_principal() {
+        let dossier = PathBuf::from("/projet");
+        let mut courant = Projet::depuis_graphe(graphe_principal(&["scenes/intro.projekt", "scenes/drop.projekt"]), Some(dossier.join("principal.projekt")));
+        let mut principal = None;
+
+        poser_scene(&mut courant, &mut principal, scene_vide(), dossier.join("scenes/intro.projekt"));
+        assert_eq!(courant.chemin, Some(dossier.join("scenes/intro.projekt")));
+        let p = principal.as_ref().expect("projet principal mis de côté");
+        assert_eq!(p.chemin, Some(dossier.join("principal.projekt")));
+        assert_eq!(p.history.graph().ableton().scenes.len(), 2);
+
+        // Deuxième chargement : la table et le chemin du principal sont ceux du premier.
+        poser_scene(&mut courant, &mut principal, scene_vide(), dossier.join("scenes/drop.projekt"));
+        assert_eq!(courant.chemin, Some(dossier.join("scenes/drop.projekt")));
+        let p = principal.as_ref().unwrap();
+        assert_eq!(p.chemin, Some(dossier.join("principal.projekt")));
+        assert_eq!(p.history.graph().ableton().scenes, ["scenes/intro.projekt", "scenes/drop.projekt"]);
+        assert_eq!(p.history.graph().ableton().noms_slots.get(&1).map(String::as_str), Some("Kick"));
+        assert!(!p.modifie(), "le principal n'a pas été touché par les chargements");
+
+        // La commande « scène » du Master reste valable après deux chargements.
+        let mut pilotage = Pilotage::default();
+        let effet = pilotage.traiter(
+            Control::Scene(2),
+            p.history.graph().ableton(),
+            p.chemin.as_deref().and_then(Path::parent),
+            false,
+        );
+        assert_eq!(effet, Some(crate::master::Effet::Scene { numero: 2, chemin: dossier.join("scenes/drop.projekt") }));
+    }
+
+    #[test]
+    fn les_editions_pendant_une_scene_vont_dans_la_scene() {
+        let dossier = PathBuf::from("/projet");
+        let mut courant = Projet::depuis_graphe(graphe_principal(&["scenes/intro.projekt"]), Some(dossier.join("principal.projekt")));
+        let mut principal = None;
+        poser_scene(&mut courant, &mut principal, scene_vide(), dossier.join("scenes/intro.projekt"));
+
+        courant
+            .history
+            .apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None })
+            .unwrap();
+        assert!(courant.modifie(), "l'édition est dans la scène");
+        assert!(!principal.as_ref().unwrap().modifie(), "pas dans le projet principal");
+        assert_eq!(courant.chemin, Some(dossier.join("scenes/intro.projekt")), "enregistrer écrit la scène");
     }
 }

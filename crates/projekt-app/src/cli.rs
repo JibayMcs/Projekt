@@ -1,35 +1,59 @@
-//! Ligne de commande : `--info`, `--snapshot <projet> <png>`, sinon l'interface.
+//! Ligne de commande : `--info`, `--snapshot <projet> <png> [--snapshot-position <noires>]`,
+//! sinon l'interface.
+//! `--sans-mcp` (ou PROJEKT_MCP=0) empêche le démarrage du serveur MCP intégré.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use projekt_engine::{Engine, creer_headless};
 use projekt_graph::Graph;
+use projekt_link::{LinkSnapshot, LinkState, TransportSnapshot};
 
 use crate::gpu;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum Commande {
-    Interface(Option<PathBuf>),
+    Interface { projet: Option<PathBuf>, sans_mcp: bool },
     Info,
-    Snapshot { projet: PathBuf, png: PathBuf },
+    /// `position` : position du transport Ableton simulé, en noires (absente : aucun état Ableton).
+    Snapshot { projet: PathBuf, png: PathBuf, position: Option<f64> },
     Aide,
     Version,
 }
 
 pub fn analyser(args: &[String]) -> Result<Commande, String> {
-    let mut it = args.iter();
-    match it.next().map(String::as_str) {
-        None => Ok(Commande::Interface(None)),
+    // `--sans-mcp` vaut pour l'interface, où qu'il soit placé sur la ligne.
+    let sans_mcp = args.iter().any(|a| a == "--sans-mcp");
+    let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--sans-mcp").collect();
+    let mut it = args.into_iter();
+    match it.next() {
+        None => Ok(Commande::Interface { projet: None, sans_mcp }),
         Some("--info") => Ok(Commande::Info),
         Some("--aide" | "--help" | "-h") => Ok(Commande::Aide),
         Some("--version" | "-V") => Ok(Commande::Version),
-        Some("--snapshot") => match (it.next(), it.next()) {
-            (Some(p), Some(o)) => Ok(Commande::Snapshot { projet: p.into(), png: o.into() }),
-            _ => Err("usage : projekt --snapshot <projet.projekt> <sortie.png>".into()),
-        },
+        Some("--snapshot") => {
+            let (Some(p), Some(o)) = (it.next(), it.next()) else {
+                return Err(USAGE_SNAPSHOT.into());
+            };
+            let position = match it.next() {
+                None => None,
+                Some("--snapshot-position") => Some(position_analysee(it.next())?),
+                Some(autre) => return Err(format!("option inconnue : {autre} (voir --aide)")),
+            };
+            Ok(Commande::Snapshot { projet: p.into(), png: o.into(), position })
+        }
         Some(o) if o.starts_with('-') => Err(format!("option inconnue : {o} (voir --aide)")),
-        Some(chemin) => Ok(Commande::Interface(Some(chemin.into()))),
+        Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp }),
     }
+}
+
+const USAGE_SNAPSHOT: &str = "usage : projekt --snapshot <projet.projekt> <sortie.png> [--snapshot-position <noires>]";
+
+/// Position passée à `--snapshot-position` : un nombre de noires fini et positif ou nul.
+fn position_analysee(valeur: Option<&str>) -> Result<f64, String> {
+    let erreur = || "--snapshot-position attend une position en noires (nombre positif ou nul)".to_string();
+    let v: f64 = valeur.ok_or_else(erreur)?.parse().map_err(|_| erreur())?;
+    if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(erreur()) }
 }
 
 const AIDE: &str = "Projekt, création visuelle temps réel
@@ -37,9 +61,14 @@ const AIDE: &str = "Projekt, création visuelle temps réel
 Usage :
   projekt [projet.projekt]                   ouvre l'interface
   projekt --info                             affiche l'adaptateur GPU choisi, puis quitte
-  projekt --snapshot <projet> <sortie.png>   rend la sortie sans fenêtre, puis quitte
+  projekt --snapshot <projet> <sortie.png> [--snapshot-position <noires>]
+                                             rend la sortie sans fenêtre, puis quitte ;
+                                             avec --snapshot-position, le transport Ableton
+                                             simulé est arrêté à cette position (en noires)
+  --sans-mcp                                 ne démarre pas le serveur MCP (127.0.0.1:47811)
 
-Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.";
+Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.
+                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.";
 
 /// Exécute la commande et renvoie le code de sortie du processus.
 pub fn lancer(args: Vec<String>) -> i32 {
@@ -60,8 +89,11 @@ pub fn lancer(args: Vec<String>) -> i32 {
             Ok(())
         }
         Commande::Info => info(),
-        Commande::Snapshot { projet, png } => snapshot(&projet, &png),
-        Commande::Interface(projet) => crate::app::lancer(projet),
+        Commande::Snapshot { projet, png, position } => snapshot(&projet, &png, position),
+        Commande::Interface { projet, sans_mcp } => {
+            let variable = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
+            crate::app::lancer(projet, crate::mcp::demande_active(sans_mcp, variable.as_deref()))
+        }
     };
     match r {
         Ok(()) => 0,
@@ -101,6 +133,37 @@ pub fn rendre_images(graphe: &Graph, temps: f32, images: u32) -> Result<image::R
 
 /// Comme [`rendre_images`], avec le dossier du fichier projet.
 pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
+    rendre_images_avec(graphe, temps, images, dossier, None)
+}
+
+/// Comme [`rendre`], avec le transport Ableton arrêté à la position `position` (en noires) :
+/// les nœuds `ableton.*` lisent cet état simulé, comme pendant une session Live.
+pub fn rendre_a_position(graphe: &Graph, position: f64, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
+    rendre_images_avec(graphe, 1.0, IMAGES_SNAPSHOT, dossier, Some(transport_arrete(position)))
+}
+
+/// État Ableton simulé : transport arrêté à `position` (noires), donc sans extrapolation, et
+/// aucune note ni macro. Un rendu à une position donnée est ainsi déterministe.
+fn transport_arrete(position: f64) -> LinkSnapshot {
+    let mut state = LinkState::default();
+    state.transport = TransportSnapshot {
+        playing: false,
+        bpm: 120.0,
+        beats: position,
+        num: 4,
+        den: 4,
+        received_at: None,
+    };
+    LinkSnapshot { state, at: Instant::now() }
+}
+
+fn rendre_images_avec(
+    graphe: &Graph,
+    temps: f32,
+    images: u32,
+    dossier: Option<&Path>,
+    ableton: Option<LinkSnapshot>,
+) -> Result<image::RgbaImage, String> {
     let sortie = graphe
         .nodes()
         .find(|n| n.kind == "sortie.ecran")
@@ -109,6 +172,7 @@ pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Op
     let h = creer_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
     moteur.set_dossier_projet(dossier);
+    moteur.set_ableton(ableton);
     let images = images.max(1);
     for k in (0..images).rev() {
         let t = temps - k as f32 / 30.0;
@@ -122,10 +186,13 @@ pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Op
     moteur.read_rgba8(sortie).map_err(|e| e.to_string())
 }
 
-fn snapshot(projet: &Path, png: &Path) -> Result<(), String> {
+fn snapshot(projet: &Path, png: &Path, position: Option<f64>) -> Result<(), String> {
     let texte = std::fs::read_to_string(projet).map_err(|e| format!("lecture de {} : {e}", projet.display()))?;
     let graphe = Graph::from_json(&texte).map_err(|e| format!("{} : {e}", projet.display()))?;
-    let img = rendre_depuis(&graphe, 1.0, projet.parent())?;
+    let img = match position {
+        Some(p) => rendre_a_position(&graphe, p, projet.parent())?,
+        None => rendre_depuis(&graphe, 1.0, projet.parent())?,
+    };
     img.save(png).map_err(|e| format!("écriture de {} : {e}", png.display()))?;
     println!("{} écrit ({}x{})", png.display(), img.width(), img.height());
     Ok(())
@@ -141,15 +208,46 @@ mod tests {
 
     #[test]
     fn les_options_sont_analysees() {
-        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface(None)));
+        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface { projet: None, sans_mcp: false }));
+        assert_eq!(analyser(&a(&["--sans-mcp"])), Ok(Commande::Interface { projet: None, sans_mcp: true }));
+        assert_eq!(
+            analyser(&a(&["--sans-mcp", "x.projekt"])),
+            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: true })
+        );
         assert_eq!(analyser(&a(&["--info"])), Ok(Commande::Info));
         assert_eq!(
             analyser(&a(&["--snapshot", "p.projekt", "o.png"])),
-            Ok(Commande::Snapshot { projet: "p.projekt".into(), png: "o.png".into() })
+            Ok(Commande::Snapshot { projet: "p.projekt".into(), png: "o.png".into(), position: None })
         );
         assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(analyser(&a(&["--bidon"])).is_err());
-        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface(Some("x.projekt".into()))));
+        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false }));
+    }
+
+    #[test]
+    fn la_position_ableton_se_lit_et_se_valide() {
+        assert_eq!(
+            analyser(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position", "12.5"])),
+            Ok(Commande::Snapshot { projet: "p.projekt".into(), png: "o.png".into(), position: Some(12.5) })
+        );
+        assert!(analyser(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position"])).is_err());
+        assert!(analyser(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position", "-1"])).is_err());
+        assert!(analyser(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position", "x"])).is_err());
+        assert!(analyser(&a(&["--snapshot", "p.projekt", "o.png", "--bidon"])).is_err());
+    }
+
+    #[test]
+    fn l_exemple_pendules_ableton_rend_a_une_position_non_nulle() {
+        let g = Graph::from_json(include_str!("../../../examples/v3/pendules-ableton.projekt")).unwrap();
+        let img = match rendre_a_position(&g, 300.0, None) {
+            Ok(img) => img,
+            Err(e) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
+                eprintln!("test sauté (PROJEKT_SANS_GPU=1) : {e}");
+                return;
+            }
+            Err(e) => panic!("rendu impossible ({e}) ; définir PROJEKT_SANS_GPU=1 pour sauter ce test"),
+        };
+        assert!(img.pixels().any(|p| p.0[..3] != [0, 0, 0]));
     }
 
     #[test]

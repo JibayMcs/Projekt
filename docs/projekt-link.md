@@ -127,3 +127,15 @@ L'horloge de référence est celle de l'audio : `t = (samplePos - samplePosDébu
 ### Export hors ligne
 
 Le clip est calculé image par image à partir de la capture : pour l'image i, `t = i / fps`, l'état Ableton est reconstitué en rejouant `events.jsonl` jusqu'à `t`, l'horloge des effets vaut `t`, et l'image est rendue comme la sortie projecteur **sans calage** (pas de déformation ni de masques noirs), sur fond noir. Les images et `audio.wav` sont assemblés par ffmpeg en MP4 (H.264, NVENC si disponible sinon libx264, AAC 320 kb/s, `+faststart`), dans le dossier Vidéos de l'utilisateur.
+
+## Version 3 : côté Projekt (crate `projekt-link`)
+
+La crate `crates/projekt-link` reçoit ce protocole. Elle réutilise le décodage OSC de `projekt-link-core` (`plugins/projekt-link`, par dépendance de chemin : `osc::decode_incoming`).
+
+- `LinkHandle::start()` lance un thread dédié qui écoute en UDP sur `127.0.0.1:47810` (`PROJEKT_LINK_PORT` pour changer le port) et tient l'état Ableton.
+- `handle.snapshot()` renvoie une copie de l'état (verrou tenu le temps de la copie), à lire une fois par image sans bloquer le rendu. L'instantané donne, par slot 1..16 : notes tenues, dernières attaques horodatées, 8 macros, niveau rms / peak, présence (`hello` de moins de 5 s) et kind ; et le transport (playing, bpm, beats, signature) extrapolé à l'instant de l'instantané.
+- Fonctions d'enveloppe de l'instantané : `note(slot, note, attack, release)` (`note` -1 = toutes), `hit(slot, note, release)`, `beat()`, `bar()`, `pulse(release)`, `position()`.
+- `handle.drain_controls()` vide la file des commandes du Master (`scene`, `black`, `fullscreen`, `capture`, `export`, `export_cancel`) ; l'application l'appelle à chaque image.
+- `handle.set_status(StatusInfo { scene, capture, export_progress, message })` (ou `set_status_parts`) fournit l'état renvoyé en `/projekt/status` à la source du dernier `hello` de kind `master`, à chaque `hello` du master et à chaque changement. `capture` reste à 0 et `export_progress` à -1 tant que l'application ne les fournit pas.
+
+Pour tester sans Ableton : `cargo run -p projekt-link --bin projekt-link-sim [secondes]` envoie un transport à 120 bpm, une note par temps sur le slot 1, ses 8 macros et un niveau sur le slot 2.

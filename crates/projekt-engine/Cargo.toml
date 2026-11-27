@@ -21,3 +21,12 @@ image.workspace = true
 thiserror.workspace = true
 inventory.workspace = true
 projekt-video = { path = "../projekt-video", optional = true }
+# État Ableton (Projekt Link) lu par les nœuds `ableton.*` ; absent en headless, injectable.
+projekt-link = { path = "../projekt-link" }
+# Entrée audio (cpal) et analyse des bandes, pour le nœud `audio.analyse` ; ouverte seulement
+# si un tel nœud existe dans le graphe.
+projekt-audio = { path = "../projekt-audio" }
+
+[dev-dependencies]
+# Messages OSC simulés pour les tests des nœuds Ableton (`tests::ableton_simule`).
+projekt-link-core = { path = "../../plugins/projekt-link" }

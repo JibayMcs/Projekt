@@ -19,6 +19,9 @@ video = ["projekt-engine/video"]
 [dependencies]
 projekt-graph = { path = "../projekt-graph" }
 projekt-engine = { path = "../projekt-engine" }
+projekt-link = { path = "../projekt-link" }
+projekt-audio = { path = "../projekt-audio" }
+projekt-mcp = { path = "../projekt-mcp" }
 eframe = { workspace = true, features = ["default_fonts", "x11", "wayland", "clipboard"] }
 egui.workspace = true
 egui-snarl.workspace = true
@@ -27,3 +30,10 @@ image.workspace = true
 dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# Émetteur OSC des tests de réception (messages du plugin Projekt Link).
+projekt-link-core = { path = "../../plugins/projekt-link" }
+# Client MCP (rmcp) des tests du serveur intégré, et runtime tokio pour lui.
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

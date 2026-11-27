@@ -255,6 +255,9 @@ pub struct Contexte<'a> {
     pub resolution_projet: [u32; 2],
     /// Dossier du fichier projet (base des chemins relatifs), s'il est connu.
     pub dossier_projet: Option<&'a std::path::Path>,
+    /// État Ableton de l'image (Projekt Link), `None` sans Projekt Link (headless, tests) :
+    /// les nœuds `ableton.*` rendent alors des valeurs neutres.
+    pub ableton: Option<&'a projekt_link::LinkSnapshot>,
     pub(crate) entrees: &'a BTreeMap<String, Entree>,
     pub(crate) etats: &'a BTreeMap<NodeId, crate::EtatNoeud>,
     pub(crate) en_attente: &'a HashSet<NodeId>,

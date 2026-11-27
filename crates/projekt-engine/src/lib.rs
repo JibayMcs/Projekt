@@ -12,6 +12,7 @@
 //! portée par le nœud, qui garde sa dernière image valide.
 
 pub mod fichiers;
+mod ableton;
 mod headless;
 mod operateur;
 mod plein_ecran;
@@ -30,6 +31,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, ParamValue, SortieTexture, registry};
+
+/// État Ableton de l'image (Projekt Link) : une copie figée, voir [`Engine::set_ableton`].
+pub use projekt_link::{LinkSnapshot, LinkState};
 
 pub use headless::{Headless, VARIABLE_BACKEND, backends, backends_depuis, creer_headless};
 pub use operateur::{
@@ -172,6 +176,11 @@ pub struct Engine {
     ressources: Ressources,
     /// Dossier du fichier projet : base des chemins relatifs (images, vidéos).
     dossier_projet: Option<PathBuf>,
+    /// État Ableton lu par les nœuds `ableton.*` (`None` : valeurs neutres).
+    ableton: Option<LinkSnapshot>,
+    /// Vrai depuis le dernier [`Engine::set_ableton`] : les nœuds temporels sont recalculés même
+    /// si le temps n'a pas changé.
+    ableton_modifie: bool,
 }
 
 impl Engine {
@@ -188,6 +197,8 @@ impl Engine {
             etats: BTreeMap::new(),
             ressources,
             dossier_projet: None,
+            ableton: None,
+            ableton_modifie: false,
         }
     }
 
@@ -319,11 +330,25 @@ impl Engine {
         self.pool.entry((t.largeur, t.hauteur, t.format)).or_default().push(t);
     }
 
+    /// Fournit l'état Ableton de l'image suivante (`None` : les nœuds `ableton.*` rendent des
+    /// valeurs neutres). L'application le renouvelle à chaque image ; le headless et les tests
+    /// y injectent un état simulé (voir `LinkState::apply`).
+    pub fn set_ableton(&mut self, etat: Option<LinkSnapshot>) {
+        self.ableton = etat;
+        self.ableton_modifie = true;
+    }
+
+    /// Dernier état Ableton fourni, s'il y en a un.
+    pub fn ableton(&self) -> Option<&LinkSnapshot> {
+        self.ableton.as_ref()
+    }
+
     /// Évalue les nœuds nécessaires aux `sorties` pour l'instant `temps` (secondes).
     pub fn evaluate(&mut self, graph: &Graph, temps: f32, sorties: &[NodeId]) -> Result<EvalReport, EngineError> {
         let ordre = graph.evaluation_order(sorties)?;
         let projet = self.resolution_forcee.unwrap_or(graph.resolution());
         self.resolution = projet;
+        let ableton_modifie = std::mem::take(&mut self.ableton_modifie);
 
         // Nœuds disparus du graphe (ou changés de type) : leur texture retourne au pool.
         let a_retirer: Vec<NodeId> = self
@@ -405,7 +430,9 @@ impl Engine {
             etat.avertissement = avertissement;
             etat.resolus = resolus.clone();
             let temporel = etat.operateur.as_ref().is_some_and(|op| op.temporel(&params));
-            let sale = !etat.evalue || etat.signature != signature || (temporel && etat.temps != temps);
+            let sale = !etat.evalue
+                || etat.signature != signature
+                || (temporel && (etat.temps != temps || ableton_modifie));
             if !sale {
                 self.etats.insert(id, etat);
                 rapport.reutilises.push(id);
@@ -465,6 +492,7 @@ impl Engine {
                     sortie: etat.texture.as_ref(),
                     resolution_projet: projet,
                     dossier_projet: self.dossier_projet.as_deref(),
+                    ableton: self.ableton.as_ref(),
                     entrees: &entrees,
                     etats: &self.etats,
                     en_attente: &en_attente,

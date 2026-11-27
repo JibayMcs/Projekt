@@ -1,0 +1,23 @@
+[package]
+name = "projekt-mcp"
+description = "Serveur MCP de Projekt (HTTP streamable local) : outils de lecture et de modification du graphe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+projekt-graph = { path = "../projekt-graph" }
+rmcp = { version = "3.12", default-features = false, features = ["server", "macros", "schemars", "base64", "transport-streamable-http-server"] }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
+tokio-util = "0.7"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+image.workspace = true
+base64 = "0.22"
+
+[dev-dependencies]
+projekt-engine = { path = "../projekt-engine" }
+rmcp = { version = "3.12", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }

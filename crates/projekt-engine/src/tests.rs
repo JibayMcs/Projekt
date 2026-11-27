@@ -430,3 +430,88 @@ fn deux_instances_d_un_composant_ont_chacune_leur_etat() {
     assert_eq!(e.read_rgba8(r).unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
     assert_eq!(e.read_rgba8(r2).unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
 }
+
+/// Exemple `pendules-ableton.projekt` : la position du transport Ableton fait bouger les
+/// pendules (à 0 ils sont alignés, image presque noire), et une note du slot 1 produit un flash.
+#[test]
+fn pendules_ableton_suivent_la_position_et_flashent() {
+    use std::time::{Duration, Instant};
+    let Some(mut e) = moteur() else { return };
+    let g = Graph::from_json(include_str!("../../../examples/v3/pendules-ableton.projekt")).unwrap();
+    let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().id;
+    let t0 = Instant::now();
+    // Image après 30 images évaluées, transport arrêté à `beats` plus les `messages` reçus.
+    let rendre = |e: &mut crate::Engine, beats: f32, messages: &[(Duration, projekt_link_core::osc::Incoming)]| {
+        let mut recus = vec![(Duration::ZERO, msg_transport(false, 120.0, beats, 4, 4))];
+        recus.extend_from_slice(messages);
+        e.set_ableton(Some(ableton_simule(t0, &recus, Duration::ZERO)));
+        for k in (0..30).rev() {
+            e.evaluate(&g, -(k as f32) / 30.0, &[sortie]).unwrap();
+        }
+        e.read_rgba8(sortie).unwrap()
+    };
+    let luminosite = |img: &image::RgbaImage| {
+        let total: f64 = img.pixels().map(|p| p.0[..3].iter().map(|c| *c as f64).sum::<f64>()).sum();
+        total / (3.0 * img.pixels().count() as f64)
+    };
+
+    let zero = rendre(&mut e, 0.0, &[]);
+    let p100 = rendre(&mut e, 100.0, &[]);
+    let p101 = rendre(&mut e, 101.0, &[]);
+    assert!(luminosite(&zero) < 2.0, "à la position 0, image presque noire ({})", luminosite(&zero));
+    assert!(luminosite(&p100) > 10.0, "à la position 100, image non noire ({})", luminosite(&p100));
+    assert!(p100.pixels().zip(p101.pixels()).any(|(a, b)| a != b), "l'image ne change pas avec la position");
+
+    // Une note du slot 1 (mode frappe) fait flasher la sortie.
+    let frappe = rendre(&mut e, 100.0, &[(Duration::ZERO, msg_note(1, 60, 1.0))]);
+    assert!(
+        luminosite(&frappe) > luminosite(&p100) + 20.0,
+        "la note ne fait pas flasher : {} contre {}",
+        luminosite(&frappe),
+        luminosite(&p100)
+    );
+}
+
+// Aides des nœuds `ableton.*` : un état Ableton simulé, construit par les mêmes messages
+// OSC que ceux du plugin Projekt Link (`LinkState::apply`), sans réseau ni Live.
+
+use projekt_link::LinkSnapshot;
+use projekt_link_core::{Event, osc::Incoming};
+use std::time::{Duration, Instant};
+
+/// État Ableton simulé : les `messages` arrivent à leur instant (décalé de `t0`), et l'image
+/// est lue à `t0 + lecture`.
+pub(crate) fn ableton_simule(t0: Instant, messages: &[(Duration, Incoming)], lecture: Duration) -> LinkSnapshot {
+    let mut state = projekt_link::LinkState::default();
+    for (decalage, message) in messages {
+        state.apply(message, t0 + *decalage);
+    }
+    LinkSnapshot { state, at: t0 + lecture }
+}
+
+pub(crate) fn msg_transport(playing: bool, bpm: f32, beats: f32, num: i32, den: i32) -> Incoming {
+    Incoming::Event(Event::Transport { playing, bpm, beats, num, den })
+}
+
+/// Attaque d'une note (`velocity` 0 à 1).
+pub(crate) fn msg_note(slot: u8, note: u8, velocity: f32) -> Incoming {
+    Incoming::Event(Event::Note { slot, note, velocity, channel: 1 })
+}
+
+/// Relâchement d'une note (vélocité 0).
+pub(crate) fn msg_note_off(slot: u8, note: u8) -> Incoming {
+    msg_note(slot, note, 0.0)
+}
+
+pub(crate) fn msg_macro(slot: u8, index: u8, value: f32) -> Incoming {
+    Incoming::Event(Event::Macro { slot, index, value })
+}
+
+pub(crate) fn msg_niveau(slot: u8, rms: f32, peak: f32) -> Incoming {
+    Incoming::Event(Event::Level { slot, rms, peak })
+}
+
+/// `hello` d'un plugin Projekt Link sur un slot (présence valable 5 s).
+pub(crate) fn msg_hello(slot: u8) -> Incoming {
+    Incoming::Hello { slot, kind: "fx".into(), version: "0.1".into() }
+}

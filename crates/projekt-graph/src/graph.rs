@@ -162,6 +162,8 @@ pub enum Command {
     RenameNode { node: NodeId, nom: String },
     /// Change la résolution du projet (largeur, hauteur), entre 1 et `resolution::COTE_MAX`.
     SetResolution { resolution: [u32; 2] },
+    /// Remplace les réglages Ableton du projet (table des scènes, noms des slots).
+    SetAbleton { ableton: Ableton },
     /// Réinsère un nœud (id conservé) avec ses liens : inverse de `RemoveNode` et
     /// forme canonique de `AddNode` pour rejouer (redo) avec le même identifiant.
     RestoreNode { node: Node, links: Vec<Link> },
@@ -212,6 +214,40 @@ pub struct Applied {
     pub revision: u64,
 }
 
+/// Réglages Ableton du projet, absents des anciens fichiers : table des scènes (commande
+/// `scene` du Master Projekt Link) et nom donné à chaque slot.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ableton {
+    /// Fichiers `.projekt` des scènes, relatifs au dossier du projet. La scène n (1 à 16) est
+    /// l'entrée n - 1 ; une entrée vide ne désigne aucune scène.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<String>,
+    /// Nom de chaque slot (1 à 16), affiché dans l'état Ableton de l'interface.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub noms_slots: BTreeMap<u8, String>,
+}
+
+impl Ableton {
+    /// Nombre maximal de scènes (commande `scene` : 1 à 16).
+    pub const SCENES_MAX: usize = 16;
+
+    /// Chemin relatif de la scène n (1 à 16), s'il y en a un.
+    pub fn scene(&self, n: u8) -> Option<&str> {
+        let i = (n as usize).checked_sub(1)?;
+        self.scenes.get(i).map(String::as_str).filter(|s| !s.trim().is_empty())
+    }
+
+    /// Nom du slot (1 à 16), s'il est renseigné.
+    pub fn nom_slot(&self, slot: u8) -> Option<&str> {
+        self.noms_slots.get(&slot).map(String::as_str).filter(|s| !s.trim().is_empty())
+    }
+
+    /// Vrai si rien n'est réglé (le fichier n'a alors pas de champ `ableton`).
+    pub fn est_vide(&self) -> bool {
+        self.scenes.is_empty() && self.noms_slots.is_empty()
+    }
+}
+
 /// Le graphe de nœuds : une donnée sérialisable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
@@ -229,6 +265,9 @@ pub struct Graph {
     commentaires: BTreeMap<CommentId, Commentaire>,
     #[serde(default = "un", skip_serializing_if = "est_un")]
     next_comment: u64,
+    /// Table des scènes et noms des slots Ableton (absents des anciens fichiers).
+    #[serde(default, skip_serializing_if = "Ableton::est_vide")]
+    ableton: Ableton,
     #[serde(skip)]
     revision: u64,
 }
@@ -243,6 +282,7 @@ impl PartialEq for Graph {
             && self.resolution == o.resolution
             && self.commentaires == o.commentaires
             && self.next_comment == o.next_comment
+            && self.ableton == o.ableton
     }
 }
 
@@ -265,6 +305,7 @@ impl Graph {
             resolution: RESOLUTION_PROJET_DEFAUT,
             commentaires: BTreeMap::new(),
             next_comment: 1,
+            ableton: Ableton::default(),
             revision: 0,
         }
     }
@@ -272,6 +313,11 @@ impl Graph {
     /// Résolution du projet (largeur, hauteur).
     pub fn resolution(&self) -> [u32; 2] {
         self.resolution
+    }
+
+    /// Réglages Ableton du projet (table des scènes, noms des slots).
+    pub fn ableton(&self) -> &Ableton {
+        &self.ableton
     }
 
     /// Identifiant que recevra le prochain nœud ajouté (pour préparer un lot qui en crée
@@ -612,6 +658,11 @@ impl Graph {
                 let touched = self.nodes.keys().copied().collect();
                 (Command::SetResolution { resolution }, Command::SetResolution { resolution: ancienne }, touched)
             }
+            Command::SetAbleton { ableton } => {
+                // Rien ne dépend de ces réglages dans le graphe : aucun nœud n'est touché.
+                let ancien = std::mem::replace(&mut self.ableton, ableton.clone());
+                (Command::SetAbleton { ableton }, Command::SetAbleton { ableton: ancien }, Vec::new())
+            }
             Command::AddComment { mut commentaire } => {
                 commentaire.id = CommentId(self.next_comment);
                 self.exec(Command::RestoreComment { commentaire })?.into_parts()
@@ -863,4 +914,57 @@ fn pref(p: &(NodeId, String)) -> PortRef {
 
 fn check_pos(p: [f32; 2]) -> Result<(), GraphError> {
     if p.iter().all(|c| c.is_finite()) { Ok(()) } else { Err(GraphError::NonFinie) }
+}
+
+#[cfg(test)]
+mod tests_ableton {
+    use super::*;
+
+    fn reglages() -> Ableton {
+        Ableton {
+            scenes: vec!["scenes/intro.projekt".into(), String::new(), "scenes/drop.projekt".into()],
+            noms_slots: BTreeMap::from([(1, "Kick".to_string()), (2, "  ".to_string())]),
+        }
+    }
+
+    #[test]
+    fn la_scene_n_est_l_entree_n_moins_un() {
+        let a = reglages();
+        assert_eq!(a.scene(1), Some("scenes/intro.projekt"));
+        assert_eq!(a.scene(2), None, "entrée vide : aucune scène");
+        assert_eq!(a.scene(3), Some("scenes/drop.projekt"));
+        assert_eq!(a.scene(0), None);
+        assert_eq!(a.scene(4), None);
+        assert_eq!(a.nom_slot(1), Some("Kick"));
+        assert_eq!(a.nom_slot(2), None, "nom blanc : ignoré");
+    }
+
+    #[test]
+    fn un_graphe_sans_reglages_ne_les_ecrit_pas() {
+        let g = Graph::new();
+        assert!(!g.to_json().contains("ableton"));
+        let vieux = Graph::from_json(&g.to_json()).unwrap();
+        assert!(vieux.ableton().est_vide());
+    }
+
+    #[test]
+    fn les_reglages_font_l_aller_retour_json() {
+        let mut g = Graph::new();
+        g.apply(Command::SetAbleton { ableton: reglages() }).unwrap();
+        let json = g.to_json();
+        let relu = Graph::from_json(&json).unwrap();
+        assert_eq!(relu.ableton(), &reglages());
+        assert_eq!(relu, g);
+    }
+
+    #[test]
+    fn une_commande_se_defait_et_se_rejoue() {
+        let mut g = Graph::new();
+        let a = g.apply(Command::SetAbleton { ableton: reglages() }).unwrap();
+        assert!(a.touched.is_empty());
+        g.apply(a.inverse.clone()).unwrap();
+        assert!(g.ableton().est_vide());
+        g.apply(a.forward.clone()).unwrap();
+        assert_eq!(g.ableton(), &reglages());
+    }
 }
