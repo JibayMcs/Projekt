@@ -2071,6 +2071,8 @@ dependencies = [
  "image",
  "projekt-engine",
  "projekt-graph",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 

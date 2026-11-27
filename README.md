@@ -62,6 +62,19 @@ cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png   # r
 le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même chemin dans
 `projekt-engine`.
 
+## Éditeur de nœuds
+
+Sélection multiple (clic, Maj+clic, Maj+glisser pour un rectangle, Ctrl+A), déplacement et
+suppression groupés (une seule annulation). Ctrl+C / X / V / D copient, coupent, collent (à la
+position de la souris) et dupliquent les nœuds avec leurs liens internes et leurs liaisons, via le
+presse-papiers système en JSON ; coller est un lot atomique avec de nouveaux identifiants
+(`crates/projekt-app/src/presse_papiers.rs`). Les notes et cadres colorés (clic droit, menu
+Édition) sont stockés dans le graphe (`Command::AddComment`, `UpdateComment`, `RemoveComment`) ;
+un cadre déplacé emmène les nœuds qu'il recouvre. Tab ouvre la recherche de nœud (filtre
+approximatif, flèches, Entrée ; un nœud déposé sur un lien s'y insère). Les nœuds Canaux
+affichent leurs courbes sur 5 secondes. F cadre la sélection, Accueil cadre tout ; le menu
+Aide liste les raccourcis.
+
 ## Windows
 
 La cible Windows est `x86_64-pc-windows-gnu`, compilée depuis Linux (cible rustup et
