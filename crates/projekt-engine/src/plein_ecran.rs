@@ -290,7 +290,7 @@ impl<T: PleinEcran> Operateur for OperateurPleinEcran<T> {
         let sortie = ctx.texture_sortie()?;
         let pipeline = ctx.pipeline(std::any::type_name::<T>(), T::ENTREES, || format!("{}{}", entete(T::ENTREES), T::FRAGMENT))?;
         let mut u = T::uniformes(ctx);
-        u.globales = [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0];
+        u.globales = [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, ctx.dt];
         let vues: Vec<wgpu::TextureView> = T::ENTREES.iter().map(|e| ctx.vue_ou_vide(e)).collect();
         let refs: Vec<&wgpu::TextureView> = vues.iter().collect();
         ctx.dessiner(&pipeline, &sortie.vue, &u, &refs);

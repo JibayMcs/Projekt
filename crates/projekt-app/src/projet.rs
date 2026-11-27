@@ -172,6 +172,18 @@ impl Configuration {
         ecrire(&self.dossier.join("apercu.txt"), nom)
     }
 
+    /// Limite de cadence mémorisée ; `Synchro` au premier lancement ou si la valeur est inconnue.
+    pub fn limite_cadence(&self) -> crate::cadence::Limite {
+        std::fs::read_to_string(self.dossier.join("cadence.txt"))
+            .ok()
+            .and_then(|t| crate::cadence::Limite::depuis_cle(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn memoriser_limite_cadence(&self, limite: crate::cadence::Limite) -> Result<(), String> {
+        ecrire(&self.dossier.join("cadence.txt"), limite.cle())
+    }
+
     fn memoriser_chemin(&self, chemin: Option<&Path>) {
         let f = self.fichier_chemin();
         match chemin {

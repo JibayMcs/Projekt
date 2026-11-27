@@ -1008,6 +1008,7 @@ mod tests {
                         noeud: r,
                         params: Params::new(&noeud, def),
                         temps: 0.0,
+                        dt: 0.0,
                         sortie: Some(&sortie),
                         resolution_projet: [1920, 1080],
                         dossier_projet: None,

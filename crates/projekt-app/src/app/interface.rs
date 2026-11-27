@@ -218,6 +218,17 @@ impl App {
             });
             separateur(ui);
 
+            // Limite de cadence de rendu (moteur et sorties).
+            ui.label(RichText::new("Cadence").color(theme::TEXTE_DOUX)).on_hover_text(
+                "Limite de cadence de rendu : moteur et sorties. Illimitée : aucune attente, la présentation ne se synchronise pas sur l'écran. Synchro écran : une image par rafraîchissement.",
+            );
+            egui::ComboBox::from_id_salt("limite_cadence").selected_text(self.limite_cadence.libelle()).width(104.0).show_ui(ui, |ui| {
+                for l in crate::cadence::Limite::TOUTES {
+                    ui.selectable_value(&mut self.limite_cadence, l, l.libelle());
+                }
+            });
+            separateur(ui);
+
             // Sortie.
             let a_sortie = !self.noeuds_sortie().is_empty();
             ui.add_enabled_ui(a_sortie, |ui| {

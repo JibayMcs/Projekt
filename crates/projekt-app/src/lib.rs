@@ -7,6 +7,7 @@ pub mod aide;
 pub mod apercus;
 pub mod app;
 pub mod bibliotheque;
+pub mod cadence;
 pub mod catalogue;
 pub mod cli;
 pub mod code;

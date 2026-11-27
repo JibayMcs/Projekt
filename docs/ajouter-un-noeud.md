@@ -130,8 +130,8 @@ plein_ecran!("texture.mix", Mix);
 Le moteur place avant `FRAGMENT` un en-tête (`projekt_engine::entete`) qui déclare :
 
 - `u` : les uniformes, quatre `vec4<f32>` : `u.p`, `u.q`, `u.r` (libres, remplis par
-  `uniformes()`) et `u.globales` = (temps en secondes, largeur, hauteur, 0), rempli par le
-  moteur ;
+  `uniformes()`) et `u.globales` = (temps en secondes, largeur, hauteur, dt), rempli par le
+  moteur ; `dt` est la durée de l'image en secondes (voir « Pas de temps (dt) » ci-dessous) ;
 - `smp` : un sampler linéaire ;
 - une `texture_2d<f32>` par nom de `ENTREES`, **nommée comme le port** (`a`, `b`, `entree`...) ;
 - `SortieSommet { pos, uv }` (origine de `uv` en haut à gauche) et le sommet `vs`.
@@ -187,7 +187,7 @@ Le `Contexte` donne :
 |---|---|
 | `device`, `queue`, `encodeur` | wgpu ; l'encodeur est soumis une fois tous les nœuds encodés |
 | `params` | `float`, `entier`, `booleen`, `vec2`, `vec3`, `couleur`, `texte`, `valeur` (défaut du registre si absent) |
-| `temps`, `noeud`, `resolution_projet` | temps en secondes, identifiant du nœud, résolution du projet |
+| `temps`, `dt`, `noeud`, `resolution_projet` | temps en secondes, pas de temps (secondes depuis l'évaluation précédente), identifiant du nœud, résolution du projet |
 | `texture_sortie()` / `sortie` | texture de sortie (`TextureNoeud` : `texture`, `vue`, `largeur`, `hauteur`, `format`) |
 | `format_sortie()` | format wgpu de la sortie, à donner aux pipelines |
 | `texture(port)`, `vue_ou_vide(port)`, `valeur(port)`, `entree(port)` | ce qui arrive sur les entrées |
@@ -476,6 +476,26 @@ Un état simulé se construit avec les messages OSC du plugin, sans réseau ni L
 `LinkState::apply(&Incoming::Event(Event::Note { .. }), instant)` puis
 `LinkSnapshot { state, at }` (voir `ableton_simule` dans `src/tests.rs`). Les nœuds `ableton.*`
 sont temporels : un nouvel état est pris en compte même si le temps de l'évaluation ne change pas.
+
+### Pas de temps (dt) : ne pas compter les images
+
+Le moteur évalue une fois par image affichée, à la cadence de l'interface (60, 144 i/s...). Un
+effet qui avance « d'un pas par image » change donc de rendu selon la cadence. Règle : un effet
+qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'images.
+
+- `ctx.dt` (Rust) et `u.globales.w` (WGSL) = secondes écoulées depuis l'évaluation précédente,
+  bornées à 1 s (un retour en arrière du temps donne 0). Première évaluation : 0.
+- En GLSL, `iDt` est défini comme `u.globales.w`.
+- Dans un shader utilisateur, une décroissance par image à 60 i/s devient
+  `decroissance = pow(d, dt * 60.0)` : `d` est le facteur voulu pour une image à 60 i/s, et
+  le rendu reste le même à 144 i/s.
+- Les nœuds temporels intégrés l'utilisent : `canaux.lissage` (constantes de temps en
+  secondes), `texture.particules` (dt borné à 0,1 s), `texture.datamosh` (taux `figer` et
+  `injection` ramenés à la durée : `1 - (1 - x)^(dt * 60)`). Un test vérifie que
+  `canaux.lissage` donne la même valeur à 60 et à 144 i/s (`meme_rendu_a_60_et_144_images_par_seconde`).
+- Limite connue : `texture.retroaction` reste un retard d'une image (la copie de la source). Son
+  effet de traînée dépend de l'opacité des nœuds en aval : pour un rendu indépendant de la
+  cadence, réglez cette opacité avec `dt` (dans un shader, ou une décroissance pilotée par `dt`).
 
 ## 3. Les tests
 
