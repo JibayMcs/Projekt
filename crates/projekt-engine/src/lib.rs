@@ -18,6 +18,7 @@ mod etat_gpu;
 pub mod geometrie;
 mod headless;
 mod liaisons;
+pub mod materiau;
 mod rendu3d;
 mod operateur;
 mod plein_ecran;
@@ -42,6 +43,7 @@ use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, ParamValue, Sortie
 pub use projekt_link::{LinkSnapshot, LinkState};
 
 pub use geometrie::{Geometrie, Instance, Maillage, Sommet};
+pub use materiau::{GenreLumiere, Lumiere, Materiau};
 pub use headless::{Headless, VARIABLE_BACKEND, backends, backends_depuis, creer_headless};
 pub use operateur::{
     Contexte, Entree, FabriqueOperateur, Operateur, Params, Resultat, TextureNoeud, creer_par_defaut, fabrique,
@@ -56,7 +58,7 @@ pub use inventory;
 pub use compute::PipelineCompute;
 pub use etat_gpu::{EtatGpu, FORMAT_PROFONDEUR, TamponProfondeur, TextureHistorique};
 pub use liaisons::{Liaison, TypeLiaison};
-pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PipelineRendu3d, identite, multiplier};
+pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PasseScene, PipelineRendu3d, identite, multiplier};
 
 use operateur::Ressources;
 

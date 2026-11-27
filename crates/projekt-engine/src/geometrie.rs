@@ -19,6 +19,7 @@ use std::rc::Rc;
 
 use wgpu::util::DeviceExt;
 
+use crate::materiau::{Lumiere, Materiau};
 use crate::rendu3d::{Mat4, identite, multiplier};
 
 /// Nombre maximal d'instances d'une géométrie et de sommets d'un maillage cuit (garde-fou).
@@ -178,6 +179,10 @@ impl std::fmt::Debug for Maillage {
 pub struct Geometrie {
     pub maillage: Rc<Maillage>,
     pub instances: Vec<Instance>,
+    /// Matériau posé par le nœud `geometrie.materiau` (le rendu 3D en a un par défaut).
+    pub materiau: Option<Rc<Materiau>>,
+    /// Lumière portée par un nœud `geometrie.lumiere` (maillage vide, aucune instance).
+    pub lumiere: Option<Lumiere>,
     gpu_instances: OnceCell<wgpu::Buffer>,
 }
 
@@ -188,12 +193,34 @@ impl Geometrie {
     }
 
     pub fn avec_instances(maillage: Rc<Maillage>, instances: Vec<Instance>) -> Self {
-        Self { maillage, instances, gpu_instances: OnceCell::new() }
+        Self { maillage, instances, materiau: None, lumiere: None, gpu_instances: OnceCell::new() }
+    }
+
+    /// Reprend le matériau et la lumière de `autre` (pour les nœuds qui refont les instances).
+    pub fn heritant_de(mut self, autre: &Geometrie) -> Self {
+        self.materiau = autre.materiau.clone();
+        self.lumiere = autre.lumiere;
+        self
+    }
+
+    /// Une lumière : aucun sommet, aucune instance.
+    pub fn depuis_lumiere(lumiere: Lumiere) -> Self {
+        let mut g = Self::avec_instances(Rc::new(Maillage::new(Vec::new(), Vec::new())), Vec::new());
+        g.lumiere = Some(lumiere);
+        g
+    }
+
+    /// Même géométrie, autre matériau.
+    pub fn avec_materiau(&self, materiau: Materiau) -> Self {
+        let mut g = Self::avec_instances(self.maillage.clone(), self.instances.clone());
+        g.materiau = Some(Rc::new(materiau));
+        g.lumiere = self.lumiere;
+        g
     }
 
     /// Même maillage (sommets et tampons partagés), autres instances.
     pub fn avec_autres_instances(&self, instances: Vec<Instance>) -> Self {
-        Self::avec_instances(self.maillage.clone(), instances)
+        Self::avec_instances(self.maillage.clone(), instances).heritant_de(self)
     }
 
     pub fn nb_sommets(&self) -> usize {

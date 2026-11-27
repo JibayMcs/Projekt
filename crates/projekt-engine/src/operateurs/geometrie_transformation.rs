@@ -24,7 +24,7 @@ impl Producteur for Transformation {
             [e * p.float("echelle_x"), e * p.float("echelle_y"), e * p.float("echelle_z")],
         );
         let instances = entree.instances.iter().map(|i| Instance { matrice: multiplier(&m, &i.matrice), couleur: i.couleur }).collect();
-        Ok(Geometrie::avec_instances(Rc::clone(&entree.maillage), instances))
+        Ok(Geometrie::avec_instances(Rc::clone(&entree.maillage), instances).heritant_de(&entree))
     }
 }
 

@@ -1,0 +1,156 @@
+# Scène 3D : géométries, matériaux, lumières, caméra, rendu
+
+La scène 3D s'écrit en nœuds. Les géométries (primitives, transformations, instances, glTF)
+produisent des valeurs de port `Geometrie` ; trois nœuds les habillent et les rendent :
+
+| Nœud | Kind | Rôle |
+|---|---|---|
+| Matériau | `geometrie.materiau` | pose un matériau sur une géométrie (sortie `Geometrie`) |
+| Lumière | `geometrie.lumiere` | une lumière, portée par une géométrie vide (sortie `Geometrie`) |
+| Rendu 3D | `texture.rendu3d` | rend objets, lumières et caméra dans une texture (sortie `Texture`) |
+
+Il n'y a pas de type de port `Materiau` ni `Lumiere` : un matériau est un attribut de la
+valeur `Geometrie`, une lumière est une valeur `Geometrie` sans sommet. Les liens existants
+(Transformation, Instances, Fusion) restent donc valables.
+
+```
+Sphère -> Transformation -> Matériau -> Rendu 3D.objet1
+Vidéo (Soleil) --------------^ (entrée couleur ou émission)
+Lumière -> Rendu 3D.lumiere1       Caméra 3D -> Rendu 3D.camera
+```
+
+Une planète ou un soleil est une **sphère** dont le Matériau reçoit une texture (la vidéo du
+Soleil sur l'entrée `emission` pour un astre qui brille, sur `couleur` pour une planète éclairée).
+Les `uv` de la sphère sont équirectangulaires, sans couture.
+
+> Ordre des nœuds : Transformation et Instances conservent le matériau de leur entrée, mais
+> Fusion cuit les sommets et l'oublie. Posez le Matériau avant ou après une Transformation
+> sans souci ; après une Fusion, posez-le sur le résultat.
+
+## Matériau (`geometrie.materiau`)
+
+Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (textures, facultatives).
+
+| Paramètre | Effet |
+|---|---|
+| `couleur` | couleur de base (RGBA linéaire), multipliée par la texture `couleur` et par la couleur de chaque instance. L'alpha est ignoré : les objets sont opaques. Sans texture reliée, la texture du maillage (glTF) sert |
+| `emission_couleur`, `emission_intensite` | lumière propre de l'objet, **visible sans aucune lumière**. La texture `emission` la module (couleur x texture x intensité). Intensité 0 : pas d'émission. Peut dépasser 1 (le halo en profite) |
+| `rugosite` | 0 : brillant (reflet net), 1 : mat (aucun reflet) |
+| `deplacement` | distance dont la luminance de la texture `deplacement` pousse chaque sommet le long de sa normale. Les normales deviennent celles des facettes : utilisez une sphère assez finement découpée |
+| `shader` | corps WGSL facultatif, voir plus bas |
+
+Les paramètres numériques et les couleurs se lient à des canaux comme partout : une valeur
+Ableton, un LFO ou une analyse audio peuvent piloter l'émission, la rugosité ou le relief.
+
+### Shader WGSL de matériau
+
+Si `shader` n'est pas vide, il doit définir `fn materiau(s: Surface) -> Surface`, appelée pour
+chaque pixel **avant** l'éclairage. `Surface` :
+
+```wgsl
+struct Surface {
+    couleur: vec4<f32>,   // couleur de base après texture et instance
+    emission: vec3<f32>,  // émission après texture
+    rugosite: f32,
+    position: vec3<f32>,  // monde
+    normale: vec3<f32>,   // monde, orientée vers la caméra
+    uv: vec2<f32>,
+    temps: f32,           // secondes
+};
+```
+
+Exemple, une surface qui pulse :
+
+```wgsl
+fn materiau(s: Surface) -> Surface {
+    var t = s;
+    t.emission = s.emission * (0.6 + 0.4 * sin(s.temps * 3.0 + s.position.y * 4.0));
+    return t;
+}
+```
+
+Votre code est placé au début du module : les numéros de ligne d'une erreur (« wgsl:2:... »)
+sont ceux de votre texte. Une erreur est portée par le nœud **Rendu 3D** (« matériau de
+l'objet N : ... ») qui garde sa dernière image. Scène (`scene.vp`, `scene.camera`...),
+objet, textures et échantillonneur sont aussi visibles par votre code, mais seuls les champs
+de `Surface` sont un contrat stable. Un shader rend le nœud dépendant du temps.
+
+## Lumière (`geometrie.lumiere`)
+
+| Paramètre | Effet |
+|---|---|
+| `genre` | Ambiante (éclaire tout, sans direction), Directionnelle (rayons parallèles, le soleil), Ponctuelle (ampoule) |
+| `couleur`, `intensite` | la couleur est multipliée par l'intensité (peut dépasser 1) |
+| `direction` | sens de **propagation** des rayons (directionnelle) : `(0, 0, -1)` éclaire les faces tournées vers +Z |
+| `position`, `portee` | position (ponctuelle) ; à `portee` unités, l'intensité est divisée par deux (atténuation `1 / (1 + (d / portée)^2)`) |
+
+Éclairage : diffus de Lambert plus reflet de Blinn-Phong dont l'exposant et la force dépendent
+de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
+
+## Rendu 3D (`texture.rendu3d`)
+
+Entrées : `objet1` à `objet16` (géométries, chacune avec ses instances), `lumiere1` à
+`lumiere4`, `camera` (canaux de la Caméra 3D), `environnement` (texture équirectangulaire).
+Sortie : `sortie` (Texture, à la résolution du nœud comme tout nœud Texture).
+
+Chaque entrée objet est **un appel de dessin instancié** : un objet portant 1 000 instances
+(nœud Instances) coûte un appel, pas 1 000. Pour plus de 16 objets distincts, multipliez les
+instances ou dessinez plusieurs rendus et mélangez-les.
+
+| Paramètre | Effet |
+|---|---|
+| `profondeur` | test de profondeur (occlusion correcte). Désactivé : le dernier objet recouvre les précédents |
+| `proche`, `loin` | plans de découpe de la caméra |
+| `fond`, `environnement` | couleur d'effacement ; une texture reliée à `environnement` la remplace (projection équirectangulaire dans la direction de chaque pixel, `environnement_intensite` la module) |
+| `brouillard`, `brouillard_couleur` | densité (0 : aucun) ; la couleur d'un pixel tend vers celle du brouillard selon `1 - exp(-densité x distance)` |
+| `halo`, `halo_rayon` | halo additif des objets émissifs (bloom simple) : l'émission est rendue seule dans une deuxième cible, floutée (gaussienne séparable à 9 prises, deux itérations, demi-résolution) et ajoutée à l'image. Intensité 0 ou aucun objet émissif : aucune passe supplémentaire |
+| `msaa` | Aucun ou MSAA x4 (cibles couleur, émission et profondeur multi-échantillonnées, résolues dans la texture de sortie) |
+| `eclairage_defaut` | sans lumière reliée : une ambiante douce et un soleil fixe. Désactivé : seules l'émission et les lumières reliées éclairent |
+| `azimut`, `elevation`, `distance`, `champ`, `cible_x/y/z`, `rotation` | caméra du nœud (orbitale), comme Relief 3D et Lidar |
+
+### Caméra
+
+Si l'entrée `camera` est reliée à un nœud **Caméra 3D** (`canaux.camera3d`), ses canaux
+(`azimut`, `elevation`, `distance`, `champ`, `cible_x`, `cible_y`, `cible_z`) remplacent les
+paramètres de caméra du nœud : plusieurs rendus reliés à la même Caméra 3D regardent la même
+scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatique comprise.
+
+### Limites
+
+- Objets opaques uniquement (pas de transparence, pas d'ombres portées, pas de réflexions).
+- 16 objets, 4 lumières par rendu.
+- Le déplacement ne recalcule pas les normales lissées.
+- MSAA : 1 ou 4 échantillons (4 est garanti par WebGPU pour les formats RGBA 8 et 16 bits flottants).
+
+## Cadence mesurée
+
+Banc : `cargo test -p projekt-engine --release mesure_cadence -- --ignored --nocapture`
+(test `#[ignore]` de `texture_rendu3d.rs`). Sortie 1920 x 1080 en RGBA 16 bits flottant, une
+lumière directionnelle, sphères de 1 024 triangles, un objet sur dix émissif, temps GPU de bout
+en bout (soumission puis attente de la fin), médiane de cinq fenêtres de 30 images après une
+demi-seconde de chauffe. Machine de développement : NVIDIA GeForce RTX 4070 Laptop (Vulkan).
+
+| Scène | Sans MSAA ni halo | MSAA x4 + halo |
+|---|---|---|
+| 1 objet, 1 instance | 0,11 ms (> 9 000 i/s) | 0,58 ms (1 700 i/s) |
+| 50 objets, 50 instances | 0,57 ms (1 750 i/s) | 1,19 ms (840 i/s) |
+| 1 objet, 1 000 instances | 0,52 ms (1 900 i/s) | 1,51 ms (660 i/s) |
+| 50 objets, 1 000 instances au total | 0,98 ms (1 000 i/s) | 1,88 ms (530 i/s) |
+
+Le coût d'un objet est un appel de dessin et un groupe de liaison ; celui du MSAA x4 et du
+halo est surtout fixe à 1080p (cibles x4, deux flous à demi-résolution, une composition).
+Tous les cas dépassent donc largement 60 images par seconde.
+
+Réserve : le GPU du poste de développement est partagé avec d'autres processus (des agents
+lancent aussi leurs tests). Les chiffres ci-dessus sont ceux des fenêtres où il était libre ;
+sous charge, les mêmes scènes ont mesuré de 10 à 30 ms par image. Refaites la mesure sur la
+machine de production avant de tabler sur une cadence précise.
+
+## Tests
+
+`texture_rendu3d.rs` vérifie, au pixel près : deux sphères à des profondeurs différentes
+s'occultent quel que soit l'ordre des entrées ; sans test de profondeur le dernier objet
+recouvre ; l'émission est visible sans lumière (et un objet sans émission est noir) ; les
+lumières directionnelle, ambiante et ponctuelle ; la caméra pilotée par un nœud Caméra 3D ;
+le halo, le MSAA, le shader de matériau (et son erreur), les textures d'émission et de
+déplacement, l'environnement et le brouillard.

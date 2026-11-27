@@ -188,7 +188,7 @@ impl Producteur for Instances {
                 });
             }
         }
-        Ok(Geometrie::avec_instances(Rc::clone(&entree.maillage), instances))
+        Ok(Geometrie::avec_instances(Rc::clone(&entree.maillage), instances).heritant_de(&entree))
     }
 
     /// Les orbites avancent avec le temps ; les autres dispositions sont fixes.
