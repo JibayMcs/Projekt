@@ -159,6 +159,106 @@ pub fn decode_status(buf: &[u8]) -> Option<Status> {
     Some(Status { connected, scene, capture, export_progress, message })
 }
 
+/// Argument OSC decode (types `i`, `f`, `s`, `h`, `d`, `b` du contrat).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Arg {
+    I(i32),
+    F(f32),
+    S(String),
+    H(i64),
+    D(f64),
+    B(Vec<u8>),
+}
+
+/// Decode un datagramme OSC (message simple) en adresse et arguments. `None` si mal forme.
+pub fn decode_message(buf: &[u8]) -> Option<(String, Vec<Arg>)> {
+    let mut pos = 0;
+    let addr = take_str(buf, &mut pos)?;
+    let tags = take_str(buf, &mut pos)?;
+    let tags = tags.strip_prefix(',')?;
+    let mut args = Vec::with_capacity(tags.len());
+    for t in tags.chars() {
+        let a = match t {
+            'i' => Arg::I(i32::from_be_bytes(take(buf, &mut pos, 4)?.try_into().ok()?)),
+            'f' => Arg::F(f32::from_bits(u32::from_be_bytes(take(buf, &mut pos, 4)?.try_into().ok()?))),
+            's' => Arg::S(take_str(buf, &mut pos)?),
+            'h' => Arg::H(i64::from_be_bytes(take(buf, &mut pos, 8)?.try_into().ok()?)),
+            'd' => Arg::D(f64::from_bits(u64::from_be_bytes(take(buf, &mut pos, 8)?.try_into().ok()?))),
+            'b' => {
+                let n = i32::from_be_bytes(take(buf, &mut pos, 4)?.try_into().ok()?);
+                let n = usize::try_from(n).ok()?;
+                let data = take(buf, &mut pos, n)?.to_vec();
+                pos = (pos + 3) / 4 * 4;
+                Arg::B(data)
+            }
+            _ => return None,
+        };
+        args.push(a);
+    }
+    Some((addr, args))
+}
+
+/// Message recu par Projekt (cote reception).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Incoming {
+    Hello { slot: u8, kind: String, version: String },
+    Event(Event),
+    /// `/projekt/audio` et autres adresses connues mais sans etat a tenir
+    Ignored,
+}
+
+/// Decode un datagramme du plugin vers Projekt. `None` pour une adresse inconnue ou un message mal forme.
+pub fn decode_incoming(buf: &[u8]) -> Option<Incoming> {
+    let (addr, a) = decode_message(buf)?;
+    let slot = |v: &Arg| match v {
+        Arg::I(n) if (1..=16).contains(n) => Some(*n as u8),
+        _ => None,
+    };
+    let int = |v: &Arg| if let Arg::I(n) = v { Some(*n) } else { None };
+    let flt = |v: &Arg| if let Arg::F(n) = v { Some(*n) } else { None };
+    let text = |v: &Arg| if let Arg::S(n) = v { Some(n.clone()) } else { None };
+    match (addr.as_str(), a.as_slice()) {
+        ("/projekt/hello", [s, k, v]) => Some(Incoming::Hello { slot: slot(s)?, kind: text(k)?, version: text(v)? }),
+        ("/projekt/note", [s, n, v, c]) => {
+            let note = int(n)?;
+            let channel = int(c)?;
+            if !(0..=127).contains(&note) || !(1..=16).contains(&channel) {
+                return None;
+            }
+            Some(Incoming::Event(Event::Note { slot: slot(s)?, note: note as u8, velocity: flt(v)?, channel: channel as u8 }))
+        }
+        ("/projekt/macro", [s, i, v]) => {
+            let index = int(i)?;
+            if !(1..=8).contains(&index) {
+                return None;
+            }
+            Some(Incoming::Event(Event::Macro { slot: slot(s)?, index: index as u8, value: flt(v)? }))
+        }
+        ("/projekt/level", [s, r, p]) => Some(Incoming::Event(Event::Level { slot: slot(s)?, rms: flt(r)?, peak: flt(p)? })),
+        ("/projekt/transport", [p, b, t, n, d]) => Some(Incoming::Event(Event::Transport {
+            playing: int(p)? != 0,
+            bpm: flt(b)?,
+            beats: flt(t)?,
+            num: int(n)?,
+            den: int(d)?,
+        })),
+        ("/projekt/control", [act, rest @ ..]) => {
+            let c = match (text(act)?.as_str(), rest) {
+                ("scene", [n]) => Control::Scene(int(n)?),
+                ("black", [v]) => Control::Black(flt(v)?),
+                ("fullscreen", [v]) => Control::Fullscreen(int(v)? != 0),
+                ("capture", [v]) => Control::Capture(int(v)? != 0),
+                ("export", [w, h, f]) => Control::Export { width: int(w)?, height: int(h)?, fps: int(f)? },
+                ("export_cancel", []) => Control::ExportCancel,
+                _ => return None,
+            };
+            Some(Incoming::Event(Event::Control(c)))
+        }
+        ("/projekt/audio", _) => Some(Incoming::Ignored),
+        _ => None,
+    }
+}
+
 /// Encode un evenement dans `out` (vide d'abord).
 pub fn encode_event(out: &mut Vec<u8>, ev: &Event) {
     out.clear();
@@ -201,6 +301,33 @@ pub fn encode_event(out: &mut Vec<u8>, ev: &Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decode_incoming_aller_retour() {
+        let mut b = Vec::new();
+        encode_hello(&mut b, 4, "master", "0.2");
+        assert_eq!(decode_incoming(&b), Some(Incoming::Hello { slot: 4, kind: "master".into(), version: "0.2".into() }));
+        for ev in [
+            Event::Note { slot: 1, note: 60, velocity: 0.5, channel: 3 },
+            Event::Macro { slot: 2, index: 8, value: 0.25 },
+            Event::Level { slot: 16, rms: 0.1, peak: 0.2 },
+            Event::Transport { playing: true, bpm: 120.0, beats: 3.5, num: 4, den: 4 },
+            Event::Control(Control::Scene(2)),
+            Event::Control(Control::Black(0.5)),
+            Event::Control(Control::Fullscreen(true)),
+            Event::Control(Control::Capture(false)),
+            Event::Control(Control::Export { width: 3840, height: 2160, fps: 60 }),
+            Event::Control(Control::ExportCancel),
+        ] {
+            encode_event(&mut b, &ev);
+            assert_eq!(decode_incoming(&b), Some(Incoming::Event(ev)));
+        }
+        encode_event(&mut b, &Event::Macro { slot: 0, index: 1, value: 0.0 });
+        assert_eq!(decode_incoming(&b), None);
+        encode_event(&mut b, &Event::Macro { slot: 1, index: 9, value: 0.0 });
+        assert_eq!(decode_incoming(&b), None);
+        assert_eq!(decode_incoming(b"/projekt/note\0\0\0"), None);
+    }
 
     fn enc(ev: Event) -> Vec<u8> {
         let mut v = Vec::new();

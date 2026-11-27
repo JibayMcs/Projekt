@@ -2115,6 +2115,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "projekt-link"
+version = "0.3.0"
+dependencies = [
+ "projekt-link-core",
+]
+
+[[package]]
+name = "projekt-link-core"
+version = "0.1.0"
+
+[[package]]
 name = "projekt-video"
 version = "0.3.0"
 dependencies = [
