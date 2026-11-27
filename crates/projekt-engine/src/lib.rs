@@ -23,7 +23,7 @@ mod operateurs {
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
@@ -138,6 +138,15 @@ pub(crate) fn creer_texture(
     TextureNoeud { texture, vue, largeur: largeur.max(1), hauteur: hauteur.max(1), format }
 }
 
+/// Texture d'un nœud évalué, en suivant les relais jusqu'à la source.
+fn texture_de(etats: &BTreeMap<NodeId, EtatNoeud>, node: NodeId) -> Option<&TextureNoeud> {
+    let etat = etats.get(&node)?;
+    match etat.source {
+        Some(s) => texture_de(etats, s),
+        None => etat.texture.as_ref().filter(|_| etat.evalue),
+    }
+}
+
 /// Moteur de rendu : possède (ou partage) un device wgpu et l'état d'évaluation.
 pub struct Engine {
     device: wgpu::Device,
@@ -214,11 +223,7 @@ impl Engine {
 
     /// Texture de sortie d'un nœud, en suivant les relais (`sortie.ecran`) jusqu'à la source.
     fn texture_noeud(&self, node: NodeId) -> Option<&TextureNoeud> {
-        let etat = self.etats.get(&node)?;
-        match etat.source {
-            Some(s) => self.texture_noeud(s),
-            None => etat.texture.as_ref(),
-        }
+        texture_de(&self.etats, node)
     }
 
     pub fn texture_view(&self, node: NodeId) -> Option<&wgpu::TextureView> {
@@ -292,11 +297,14 @@ impl Engine {
             }
         }
 
+        // Nœuds de l'ordre pas encore traités pendant cette image (voir `Contexte::texture_precedente`).
+        let mut en_attente: HashSet<NodeId> = ordre.iter().copied().collect();
         let mut rapport = EvalReport::default();
         let mut encodeur =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.image") });
 
         for id in ordre {
+            en_attente.remove(&id);
             let noeud = graph.node(id).expect("nœud de l'ordre topologique");
             let def = registry().get(&noeud.kind);
             let params = Params::new(noeud, def);
@@ -384,6 +392,8 @@ impl Engine {
                     sortie: etat.texture.as_ref(),
                     resolution_projet: projet,
                     entrees: &entrees,
+                    etats: &self.etats,
+                    en_attente: &en_attente,
                     ressources: &mut self.ressources,
                 };
                 match op.evaluer(&mut ctx) {

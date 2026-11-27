@@ -3,7 +3,7 @@
 //! [`operateur!`](crate::operateur) dans un fichier de `src/operateurs/` ; le moteur crée
 //! une instance par nœud du graphe et la garde tant que le nœud existe.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use projekt_graph::{FormatTexture, Node, NodeId, NodeKindDef, ParamValue};
@@ -238,6 +238,8 @@ pub struct Contexte<'a> {
     /// Résolution du projet.
     pub resolution_projet: [u32; 2],
     pub(crate) entrees: &'a BTreeMap<String, Entree>,
+    pub(crate) etats: &'a BTreeMap<NodeId, crate::EtatNoeud>,
+    pub(crate) en_attente: &'a HashSet<NodeId>,
     pub(crate) ressources: &'a mut Ressources,
 }
 
@@ -256,6 +258,32 @@ impl<'a> Contexte<'a> {
     /// l'entrée n'est pas reliée : pratique pour les entrées optionnelles.
     pub fn vue_ou_vide(&self, port: &str) -> wgpu::TextureView {
         self.texture(port).map_or_else(|| self.ressources.vide.clone(), |t| t.vue.clone())
+    }
+
+    /// Texture que le nœud `id` avait à la fin de l'image précédente, si `id` n'a pas encore
+    /// été évalué pendant cette image (nœud situé en aval, ou sans lien avec ce nœud). `None`
+    /// si `id` est déjà évalué (sa texture est alors celle de l'image courante), absent de
+    /// l'évaluation, ou sans image. Sert à la rétroaction : lire l'image n-1 d'un nœud aval
+    /// sans créer de cycle dans le graphe.
+    pub fn texture_precedente(&self, id: NodeId) -> Option<&TextureNoeud> {
+        if !self.en_attente(id) {
+            return None;
+        }
+        crate::texture_de(self.etats, id)
+    }
+
+    /// Vrai si `id` fait partie de l'évaluation en cours et n'a pas encore été évalué pendant
+    /// cette image (il le sera après ce nœud).
+    pub fn en_attente(&self, id: NodeId) -> bool {
+        id != self.noeud && self.en_attente.contains(&id)
+    }
+
+    /// Texture actuelle du nœud `id` s'il a déjà été évalué (image courante ou plus ancienne).
+    pub fn texture_du_noeud(&self, id: NodeId) -> Option<&TextureNoeud> {
+        if id == self.noeud {
+            return None;
+        }
+        crate::texture_de(self.etats, id)
     }
 
     /// Valeur reçue sur l'entrée `port` : premier canal du nœud amont.
