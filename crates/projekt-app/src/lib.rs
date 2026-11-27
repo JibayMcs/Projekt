@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod apercus;
+pub mod bibliotheque;
 pub mod cli;
 pub mod code;
 pub mod commentaires;

@@ -7,6 +7,7 @@
 //! Les types de nœuds sont déclarés un par fichier dans `src/noeuds/` (voir
 //! `docs/ajouter-un-noeud.md`) et collectés par [`Registry::builtin`].
 
+pub mod composant;
 mod error;
 mod graph;
 mod history;
@@ -22,6 +23,7 @@ mod noeuds {
 #[cfg(test)]
 mod tests;
 
+pub use composant::{FichierComposant, ParamExpose};
 pub use error::GraphError;
 pub use graph::{Applied, Command, CommentId, Commentaire, GenreCommentaire, Graph, Liaison, Link, Node, NodeId, PortRef};
 pub use history::History;

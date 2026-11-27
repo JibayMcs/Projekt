@@ -75,6 +75,40 @@ approximatif, flèches, Entrée ; un nœud déposé sur un lien s'y insère). Le
 affichent leurs courbes sur 5 secondes. F cadre la sélection, Accueil cadre tout ; le menu
 Aide liste les raccourcis.
 
+## Composants (sous-graphes)
+
+Comme les COMP de TouchDesigner, un nœud `composant` contient un graphe. Ses ports sont les
+nœuds `composant.entree` et `composant.sortie` qu'il contient : le nom du nœud est le nom du
+port, son paramètre `type` (Texture, Canaux, Géométrie, Valeur) son type. Ctrl+G groupe la
+sélection en composant (les liens qui traversent la sélection deviennent des ports),
+Ctrl+Maj+G dégroupe ; un double-clic sur le titre d'un composant y entre, le fil d'Ariane
+au-dessus de l'éditeur remonte. Sous un paramètre d'un nœud contenu, « Exposer sur le
+composant » le montre dans le panneau du composant (la valeur reste dans le nœud).
+
+Tout passe par des `Command` annulables (`Group`, `Ungroup`, `Reparent`, `ExposeParam`,
+`HideParam`, `RenameNode` qui renomme aussi les liens d'un port) ; `Group` et `Ungroup` sont
+enregistrés sous forme de lots de commandes primitives, rejoués à l'identique.
+`Graph::chemin` et `Graph::resoudre_chemin` adressent un nœud par chemin
+(`Composant/Sous-composant/Nœud`, `nom#id` en cas d'homonymes), pour le MCP.
+
+Le graphe reste à plat : chaque nœud porte son `parent` (absent à la racine, donc anciens
+fichiers inchangés) et les identifiants sont uniques dans le projet. Le moteur suit les liens
+à travers les ports (`Graph::entrees_effectives`) sans rien copier ; chaque instance d'un
+composant a ses propres nœuds, donc ses caches et ses états (rétroaction, vidéo). Une liaison
+de paramètre ne traverse pas la frontière d'un composant (le groupement est alors refusé).
+
+Menu Composant : enregistrer le composant sélectionné dans la bibliothèque locale (dossier
+`composants/` de la configuration, fichiers `*.projekt-comp`), l'exporter dans un fichier,
+importer depuis la bibliothèque ou un fichier (de nouveaux identifiants, un seul pas
+d'annulation ; voir `projekt_graph::FichierComposant` et `crates/projekt-app/src/bibliotheque.rs`).
+
+## Sorties
+
+Chaque nœud `sortie.ecran` a sa fenêtre (menu Sortie, ou panneau du nœud) et son écran,
+choisi par son paramètre `ecran` (0 : celui de la fenêtre). F11 bascule en plein écran les
+sorties ouvertes. Les écrans viennent de `EnumDisplayMonitors` sous Windows (l'ordre de
+winit), de `xrandr --listmonitors` sous Linux (`crates/projekt-app/src/ecrans.rs`).
+
 ## Windows
 
 La cible Windows est `x86_64-pc-windows-gnu`, compilée depuis Linux (cible rustup et

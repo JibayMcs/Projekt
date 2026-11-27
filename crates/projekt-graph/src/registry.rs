@@ -45,6 +45,10 @@ pub struct NodeKindDef {
     /// Résolution de sortie ajustée au recadrage (absent pour la plupart des nœuds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cadrage: Option<CadrageEntree>,
+    /// Nœud structurel (composant, entrée ou sortie de composant) : il organise le graphe
+    /// mais n'est jamais évalué (le moteur suit les liens à travers lui).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub structurel: bool,
 }
 
 impl NodeKindDef {
@@ -58,7 +62,14 @@ impl NodeKindDef {
             sorties: vec![],
             parametres: vec![],
             cadrage: None,
+            structurel: false,
         }
+    }
+
+    /// Marque le type comme structurel (voir [`NodeKindDef::structurel`]).
+    pub fn structurel(mut self) -> Self {
+        self.structurel = true;
+        self
     }
 
     /// La résolution de sortie suit le recadrage décrit par ces quatre paramètres.
