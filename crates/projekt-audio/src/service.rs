@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Nombre de blocs mono en attente entre le callback et le thread d'analyse.
 const BLOCS_EN_ATTENTE: usize = 64;
@@ -233,15 +233,47 @@ pub fn partage(peripherique: &str) -> Arc<EntreeAudio> {
     entree
 }
 
+/// Délai minimal entre deux énumérations des périphériques.
+const DELAI_PERIPHERIQUES: Duration = Duration::from_secs(5);
+
+/// Dernière énumération des périphériques. `liste` reste `None` tant qu'aucune n'a abouti.
+struct CachePeripheriques {
+    liste: Option<Vec<String>>,
+    maj: Option<Instant>,
+    en_cours: bool,
+}
+
+static CACHE_PERIPHERIQUES: Mutex<CachePeripheriques> =
+    Mutex::new(CachePeripheriques { liste: None, maj: None, en_cours: false });
+
 /// Périphériques proposés sur cette machine : [`SORTIE_SYSTEME`] en tête, puis (Linux) les sources
 /// monitor PulseAudio / PipeWire, puis les entrées cpal. Une liste vide n'est jamais renvoyée :
 /// la sortie système y figure toujours.
+///
+/// N'attend jamais l'énumération : renvoie la dernière liste connue (la sortie système seule
+/// avant la première), et, si elle a plus de [`DELAI_PERIPHERIQUES`], relance l'énumération dans
+/// un thread de fond, une seule à la fois. Un serveur audio qui ne répond pas ne bloque donc pas
+/// le thread d'interface.
 pub fn peripheriques() -> Vec<String> {
+    let mut cache = CACHE_PERIPHERIQUES.lock().unwrap_or_else(|e| e.into_inner());
+    if !cache.en_cours && cache.maj.is_none_or(|t| t.elapsed() >= DELAI_PERIPHERIQUES) {
+        cache.en_cours = true;
+        thread::spawn(actualiser_peripheriques);
+    }
+    cache.liste.clone().unwrap_or_else(|| composer_liste(Vec::new(), Vec::new()))
+}
+
+/// Corps du thread de fond de [`peripheriques`] : énumère puis publie la liste dans le cache.
+fn actualiser_peripheriques() {
     let entrees = match cpal::default_host().input_devices() {
         Ok(it) => it.map(|d| nom_du_peripherique(&d)).collect(),
         Err(_) => Vec::new(),
     };
-    composer_liste(moniteurs(), entrees)
+    let liste = composer_liste(moniteurs(), entrees);
+    let mut cache = CACHE_PERIPHERIQUES.lock().unwrap_or_else(|e| e.into_inner());
+    cache.liste = Some(liste);
+    cache.maj = Some(Instant::now());
+    cache.en_cours = false;
 }
 
 /// Sources monitor de PulseAudio (Linux seulement ; vide ailleurs ou si le serveur ne répond pas).
@@ -428,6 +460,20 @@ mod tests {
         };
         p.publier(&i);
         assert_eq!(p.lire(), i);
+    }
+
+    #[test]
+    fn peripheriques_repond_tout_de_suite_meme_si_l_enumeration_est_lente() {
+        // L'énumération tourne dans un thread de fond : le premier appel ne l'attend pas et
+        // propose la sortie système, même si PulseAudio ne répond pas.
+        let debut = Instant::now();
+        let liste = peripheriques();
+        assert!(debut.elapsed() < Duration::from_secs(2), "appel bloquant");
+        assert_eq!(liste.first().map(String::as_str), Some(SORTIE_SYSTEME));
+        // Deuxième appel immédiat : la liste en cache est servie, sans nouvelle énumération.
+        let debut = Instant::now();
+        assert!(!peripheriques().is_empty());
+        assert!(debut.elapsed() < Duration::from_secs(2));
     }
 
     #[test]

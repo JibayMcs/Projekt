@@ -40,8 +40,10 @@ PROJEKT_FFMPEG_SHA256=<empreinte> eval "$(bash scripts/ffmpeg-dev.sh linux)"
 
 `av_hwdevice_ctx_create` (CUDA, D3D11VA ou VAAPI) -> contexte codec avec `hw_device_ctx` et un
 callback `get_format` qui n'accepte que le format matériel voulu -> décodage de la première image
-pour valider l'accélérateur -> `av_hwframe_transfer_data` (GPU vers mémoire, NV12) -> swscale vers
-RGBA, ou NV12 compact. Si la création du périphérique, le support du codec, `get_format` ou le
+pour valider l'accélérateur -> `av_hwframe_transfer_data` (GPU vers mémoire, NV12) -> NV12 compact.
+En logiciel, les 8 bits 4:2:0 (YUV420P, YUVJ420P) sont réarrangés en NV12 (plan Y, puis U et V
+intercalés) sans conversion de couleur ; les formats larges sont empaquetés en `Yuv16` ; swscale
+ne sert qu'à la sortie RGBA, réservée aux usages CPU explicites (sonde, tests). Si la création du périphérique, le support du codec, `get_format` ou le
 premier décodage échoue, le décodeur retombe sur le logiciel (threads d'images et de tranches) et
 l'écrit dans `StreamInfo::notes` ; la sonde l'affiche (`utilisé : aucun`, `note : ...`). `Auto`
 essaie CUDA puis VAAPI sous Linux, D3D11VA puis CUDA sous Windows, puis le logiciel.
@@ -195,7 +197,8 @@ Le nœud Vidéo applique les conclusions ci-dessus :
   écrits sur le nœud (et dans le panneau Paramètres).
 - **NV12 en shader** : sortie NV12 du décodeur, deux textures (Y en R8, UV en RG8), conversion
   en RGB dans un shader (BT.709, plage limitée ou pleine selon le flux). Aucun swscale RGBA.
-  Un flux logiciel qui n'est pas en NV12 passe par un swscale YUV vers NV12 (pas de RGB).
+  Un flux logiciel 8 bits 4:2:0 est réarrangé en NV12 côté CPU (sans conversion de couleur) ;
+  les autres formats non NV12 passent par un swscale YUV vers NV12 (pas de RGB).
 - **Mode de temps** : *Libre* (horloge du nœud, lecture / pause, vitesse, boucle) ou *Calé sur
   l'horloge du projet* : la position vidéo vaut `temps * vitesse + décalage` (modulo la durée
   en boucle) et le moteur attend l'image voulue (10 s au plus). Même temps, même image, quel
@@ -241,6 +244,31 @@ PROJEKT_VIDEO_MESURE=fichier1080.mp4,fichier4k.mp4 cargo test -p projekt-engine 
   --features video --release mesure_de_cadence -- --ignored --nocapture
 ```
 
+### Logiciel 8 bits 4:2:0 en 4K : chemin natif (sans swscale)
+
+Vidéo `h264-4k60.mp4` (H.264 3840x2160, YUV420P 8 bits, 60 i/s), sonde `projekt-video-probe
+--hw aucun --sortie nv12 --images 300`, `--release`, même machine. Avant ce changement, la même
+sortie NV12 passait par swscale : 97 i/s en conversion (mesure de l'essai précédent, même banc).
+
+| Étape | Après le changement (deux passages) |
+| --- | ---: |
+| décodage seul | 291 et 315 i/s |
+| décodage + transfert (logiciel : sans effet) | 339 et 315 i/s |
+| décodage + réarrangement NV12 | 107 et 142 i/s |
+
+Le réarrangement NV12 ne coûte qu'un passage mémoire sur la chroma (environ 12 Mo par image en
+4K, sans conversion de couleur) : la cadence reste bien au-dessus de 60 i/s. Le test unitaire
+`yuv420_8_bits_4k_se_reconstitue_en_nv12_sans_changer_les_valeurs` (`projekt-video`, feature
+`ffmpeg`) vérifie, sur une image 4K synthétique, que le plan Y et les plans U et V sont
+recopiés à l'identique.
+
+Mesure du nœud complet (téléversement et shader compris) : non relancée dans cette passe. La
+commande `mesure_de_cadence` (ci-dessus) s'est arrêtée en erreur de segmentation dans le
+binaire de test : `ldd` montre `libavcodec.so.60` (FFmpeg système) au lieu du build 8.1 du
+script `ffmpeg-dev.sh`, alors que le binaire de la sonde, lié dans le même environnement, charge
+le bon build. Cause non identifiée (liaison du binaire de test, pas le décodeur : la sonde
+décode la même vidéo sans erreur) ; à relancer après correction de la liaison.
+
 ## Vidéo UHD du Soleil (NASA SDO / SVS) : formats 10 bits, ProRes, mouvement
 
 Cible : lire sans à-coups les vidéos UHD du Soleil de la NASA (souvent H.264 4K 8 bits, HEVC 4K
@@ -252,10 +280,14 @@ Cible : lire sans à-coups les vidéos UHD du Soleil de la NASA (souvent H.264 4
 
 | Source | Décodage | Ce que reçoit le nœud | Conversion en RGB |
 | --- | --- | --- | --- |
-| H.264 / HEVC 8 bits 4:2:0 | matériel (NVDEC, D3D11VA, VAAPI) ou logiciel | NV12 | shader, comme avant |
+| H.264 / HEVC 8 bits 4:2:0 | matériel (NVDEC, D3D11VA, VAAPI) ou logiciel | NV12 | shader ; en logiciel, NV12 reconstitué sans swscale |
 | HEVC Main 10 (`yuv420p10`, matériel : P010) | matériel ou logiciel | `Yuv16` (échantillons 16 bits) | shader, sans swscale |
 | ProRes 422 (`yuv422p10`), 4444 (`yuv444p12`), H.264 4:2:2 / 4:4:4 | logiciel multithread (images et tranches) | `Yuv16` | shader, sans swscale |
 | tout le reste (RGB, formats rares) | repli swscale vers NV12 | NV12 | shader |
+
+Toute demande de rendu GPU passe par ce chemin natif : `DecoderOptions::default()` demande
+`Nv12` avec `natif`. `Rgba` (swscale, conversion CPU) n'est réservé qu'aux usages CPU explicites
+(la sonde `--sortie rgba`, les tests), et le nœud vidéo le refuse.
 
 `Yuv16` : plan Y puis plan UV **entrelacé**, échantillons de 16 bits petit-boutiens. Les
 échantillons planaires (`yuv420p10`, `yuv422p10`, `yuv444p12`, 8 bits non 4:2:0...) sont

@@ -157,9 +157,10 @@ pas de canaux, est une erreur. Sans GPU, l'outil répond par une erreur claire.
 - `open_project` ouvre un fichier à la place du projet courant. Refusé si celui-ci a des modifications non
   enregistrées, pour ne jamais effacer un travail qui n'est que dans la copie de session. Après l'ouverture,
   l'éditeur est réinitialisé comme après « Ouvrir ».
-- L'enregistrement automatique (environ 3 secondes après une modification) écrit le fichier ouvert, en plus
-  de la copie de session. Un projet lancé sur un chemin qui n'existe pas (`projekt mon.projekt`) est donc
-  créé à ce chemin dès le lancement, et les modifications suivantes y sont enregistrées.
+- L'enregistrement automatique (environ 3 secondes après une modification) n'écrit que la copie de
+  session : le fichier du projet n'est jamais modifié à son insu. Le fichier est écrit par Ctrl+S, par
+  `save_project`, ou une seule fois à la création : un projet lancé sur un chemin qui n'existe pas
+  (`projekt mon.projekt`) est créé à ce chemin dès le lancement.
 
 ### État Ableton (`get_ableton`)
 
@@ -206,8 +207,8 @@ En cas d'erreur (`isError`) : `{"applique": false, "erreurs": [{"index": 1, "mes
   geste de l'utilisateur sans `force` (geste fait avant le serveur, `banc_avec`), `get_canaux`,
   `save_project` et `open_project`.
 - `cargo test -p projekt-app --lib` : la politique d'annulation de l'hôte réel (`HoteMcp`), l'ouverture
-  refusée sur un projet modifié, et la création du fichier d'un chemin inexistant au lancement, écrit par
-  l'enregistrement automatique.
+  refusée sur un projet modifié, et la création du fichier d'un chemin inexistant au lancement (une seule
+  fois), et l'enregistrement automatique, qui ne touche pas au fichier ouvert.
 - `cargo test -p projekt-app --test mcp` : l'application lance le serveur (`projekt_app::mcp::lancer`),
   un client rmcp liste les outils, ajoute deux nœuds par un lot, les annule puis les rétablit, sur
   l'hôte réel (`HoteMcp`) traité dans la boucle de test comme dans la boucle d'images. Le test du port

@@ -687,3 +687,32 @@ fn shader_glsl_p5_a_p8_et_deux_couleurs() {
     assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
 }
+
+#[cfg(test)]
+mod usages_tests {
+    use super::moteur;
+    use crate::{creer_texture, format_wgpu, usages_noeud};
+    use projekt_graph::FormatTexture;
+
+    /// Chaque format de nœud : le stockage n'est demandé que si wgpu le garantit, et la texture
+    /// créée porte exactement ces usages. La liste est exhaustive (un nouveau format oblige à
+    /// l'ajouter ici).
+    #[test]
+    fn chaque_format_de_noeud_a_les_usages_que_wgpu_accepte() {
+        let Some(e) = moteur() else { return };
+        for f in [FormatTexture::Rgba16Float, FormatTexture::Rgba8] {
+            match f {
+                FormatTexture::Rgba16Float | FormatTexture::Rgba8 => {}
+            }
+            let garanti = format_wgpu(f)
+                .guaranteed_format_features(wgpu::Features::empty())
+                .allowed_usages
+                .contains(wgpu::TextureUsages::STORAGE_BINDING);
+            let usages = usages_noeud(f);
+            assert_eq!(usages.contains(wgpu::TextureUsages::STORAGE_BINDING), garanti, "{f:?}");
+            assert!(usages.contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT), "{f:?}");
+            let t = creer_texture(e.device(), 16, 8, f, "test.usages");
+            assert_eq!(t.texture.usage(), usages, "{f:?}");
+        }
+    }
+}

@@ -241,6 +241,20 @@ impl Operateur for Datamosh {
         let p_sortie =
             ctx.pipeline("texture.datamosh.sortie", &noms_sortie, || format!("{}{SORTIE}", entete(&noms_sortie)))?;
 
+        // Toutes les créations de pipelines qui peuvent échouer passent avant la première écriture
+        // (copie, estimation, moshe, sortie) : une erreur laisse les historiques intacts, et
+        // l'image suivante lit bien l'image précédente.
+        let externe = ctx.texture("mouvement").map(|t| (t.vue.clone(), t.largeur, t.hauteur));
+        let estimation = if externe.is_none() {
+            let types_e = types_estimation();
+            let types_l = types_lissage();
+            let pe = ctx.pipeline_compute("texture.datamosh.estimer", "estimer", &types_e, || ESTIMATION.into())?;
+            let pl = ctx.pipeline_compute("texture.datamosh.lisser", "lisser", &types_l, || LISSAGE.into())?;
+            Some((pe, pl))
+        } else {
+            None
+        };
+
         // Historiques : l'image moshée et la copie de l'entrée (pour estimer le mouvement).
         let (hm, moshe_neuf) = self.etat.texture_historique(ctx.device, "moshe", l, h, f);
         let (moshe_prec, moshe_ecr) = (hm.precedente().vue.clone(), hm.ecriture().vue.clone());
@@ -257,7 +271,6 @@ impl Operateur for Datamosh {
 
         // Mouvement : entrée « mouvement » (grille de cellules de 8 pixels de la vidéo, en
         // pixels de la vidéo) ou estimation GPU (vecteurs en pixels de la sortie).
-        let externe = ctx.texture("mouvement").map(|t| (t.vue.clone(), t.largeur, t.hauteur));
         let (mouvement, echelle) = if let Some((vue, gl, gh)) = externe {
             (vue, [1.0 / (gl * 8) as f32, 1.0 / (gh * 8) as f32])
         } else {
@@ -270,14 +283,11 @@ impl Operateur for Datamosh {
             }
             let champ = self.champ.as_ref().expect("grille de mouvement");
             if !cle {
-                let types_e = types_estimation();
-                let types_l = types_lissage();
-                let pe = ctx.pipeline_compute("texture.datamosh.estimer", "estimer", &types_e, || ESTIMATION.into())?;
-                let pl = ctx.pipeline_compute("texture.datamosh.lisser", "lisser", &types_l, || LISSAGE.into())?;
+                let (pe, pl) = estimation.as_ref().expect("pipelines d'estimation");
                 encoder_estimation(
                     ctx.device,
                     &mut *ctx.encodeur,
-                    (&pe, &pl),
+                    (pe, pl),
                     &entree_ecr,
                     &entree_prec,
                     champ,
@@ -299,7 +309,7 @@ impl Operateur for Datamosh {
         let u = Uniformes::p([melange, 0.0, 0.0, 0.0]);
         ctx.dessiner(&p_sortie, &sortie_vue, &u, &[&moshe_ecr, &entree]);
 
-        // L'image écrite devient la précédente.
+        // L'image écrite devient la précédente (uniquement après une évaluation réussie).
         self.etat.texture_historique(ctx.device, "moshe", l, h, f).0.permuter();
         self.etat.texture_historique(ctx.device, "entree", l, h, f).0.permuter();
         Ok(Resultat::Image)
