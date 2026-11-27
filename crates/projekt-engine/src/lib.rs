@@ -796,7 +796,13 @@ impl Engine {
             }
         }
         if rapport.recalcules.is_empty() {
+            // Rien de recalculé : la dernière mesure GPU ne décrit plus l'image courante.
+            self.gpu.courant = false;
             return Ok(rapport);
+        }
+        if image_gpu.is_none() {
+            // Image recalculée mais non mesurée (tampons de relecture tous en vol).
+            self.gpu.courant = false;
         }
         if let (Some(m), Some(img)) = (self.mesure.as_mut(), image_gpu.as_ref()) {
             m.terminer(img, &mut encodeur);
