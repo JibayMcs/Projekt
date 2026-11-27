@@ -122,6 +122,7 @@ fn le_serveur_expose_les_outils_et_passe_par_history() {
             composant: None,
             temps: 0.0,
             projet_remplace: false,
+            reglages: None,
         };
         serveur.pont.traiter_une(&mut hote, Duration::from_millis(10));
     };

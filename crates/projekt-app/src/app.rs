@@ -1,7 +1,7 @@
 //! Interface eframe : éditeur de nœuds, panneau de paramètres, visionneuse, barre d'état,
 //! fenêtre de sortie et fichiers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
@@ -26,6 +26,7 @@ use crate::essai;
 use crate::gpu;
 use crate::liaison;
 use crate::mcp::{self, HoteMcp, Mcp};
+use crate::modes_apercu::{self, ModeApercu, ReglagesApercu, Situation};
 use crate::master::{self, Effet, Pilotage};
 use crate::projet::{Configuration, Projet, enregistrer_document, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
@@ -33,8 +34,8 @@ use crate::theme;
 use crate::vue::{self, Recherche, Vue};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
-/// Période de mise à jour des aperçus des nœuds (30 i/s) : seules les sorties projecteur et
-/// leurs dépendances sont évaluées à chaque image.
+/// Période de mise à jour des aperçus animés (30 i/s). Les sorties projecteur, et selon le mode
+/// la visionneuse, sont calculées à chaque image ; les autres aperçus à cette cadence seulement.
 const PERIODE_APERCUS: Duration = Duration::from_millis(33);
 
 pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
@@ -100,10 +101,12 @@ enum Act {
     Cadrer,
     Tout,
     Aide,
+    /// Pause de l'animation du projet (Espace).
+    BasculerPause,
 }
 
 /// Raccourcis affichés dans le menu Aide.
-const RACCOURCIS: [(&str, &str); 21] = [
+const RACCOURCIS: [(&str, &str); 22] = [
     ("Ctrl+R", "Ranger les nœuds de la sélection (ou du niveau) de gauche à droite"),
     ("Tab", "Rechercher et ajouter un nœud (flèches, Entrée)"),
     ("Clic droit", "Menu d'ajout, notes et cadres"),
@@ -121,6 +124,7 @@ const RACCOURCIS: [(&str, &str); 21] = [
     ("Ctrl+G / Ctrl+Maj+G", "Grouper la sélection en composant / dégrouper"),
     ("Double-clic sur un composant", "Entrer dans le composant (fil d'Ariane pour remonter)"),
     ("F11", "Plein écran des sorties"),
+    ("Espace", "Pause de l'animation du projet (la sortie reste affichée)"),
     ("Échap", "Fermer la recherche ou une fenêtre"),
     ("Double-clic sur un cadre ou une note", "Modifier"),
     ("Poignée en bas à droite", "Redimensionner un cadre ou une note"),
@@ -189,7 +193,6 @@ pub struct App {
     tampon_code: TamponCode,
     message: Option<(String, Instant)>,
     geste: u64,
-    debut: Instant,
     fps: f32,
     temps_rendu_ms: f32,
     dialogue: Option<Dialogue>,
@@ -236,6 +239,14 @@ pub struct App {
     profil: Option<essai::Profil>,
     /// Durée de l'éditeur de nœuds de l'image (ms), pour le profil.
     ms_editeur: f64,
+    /// Mode d'aperçu, et temps du projet (gelé pendant la pause).
+    reglages: ReglagesApercu,
+    /// Aperçus épinglés en temps réel (animés dans tous les modes sauf « Tous », qui anime déjà tout).
+    epingles: BTreeSet<NodeId>,
+    /// Nœud survolé dans l'éditeur à la dernière image (aperçu au survol).
+    survol: Option<NodeId>,
+    /// Aperçus animés de la dernière mise à jour (une nouvelle liste relance la mise à jour).
+    apercus_animes: BTreeSet<NodeId>,
 }
 
 impl App {
@@ -286,6 +297,12 @@ impl App {
         let message = (!avertissements.is_empty()).then(|| (avertissements.join(" ; "), Instant::now()));
         let moteur = Engine::new(rs.device.clone(), rs.queue.clone());
         let info = rs.adapter.get_info();
+        // Mode : variable `PROJEKT_APERCU` (session seulement), sinon la configuration, sinon « Au survol ».
+        let mode = std::env::var("PROJEKT_APERCU")
+            .ok()
+            .and_then(|v| ModeApercu::depuis_nom(&v))
+            .or_else(|| config.mode_apercu().and_then(|v| ModeApercu::depuis_nom(&v)))
+            .unwrap_or_default();
         Self {
             adaptateur: format!("{} ({:?})", info.name, info.backend),
             rs,
@@ -306,13 +323,16 @@ impl App {
             apercus_noeuds: Vec::new(),
             apercus_largeur: 0,
             apercus_tout: std::env::var("PROJEKT_APERCUS").is_ok_and(|v| v == "tout"),
+            epingles: BTreeSet::new(),
+            survol: None,
+            apercus_animes: BTreeSet::new(),
             courbes: HistoriqueCanaux::default(),
             commentaires: EtatCommentaires::default(),
             aide: false,
             tampon_code: TamponCode::default(),
             message,
             geste: 0,
-            debut: Instant::now(),
+            reglages: ReglagesApercu { mode, horloge: modes_apercu::Horloge::nouvelle(Instant::now()) },
             fps: 60.0,
             temps_rendu_ms: 0.0,
             dialogue: None,
@@ -376,14 +396,54 @@ impl App {
     }
 
     /// Nœuds évalués à chaque image : sorties projecteur et nœuds sans sortie Texture.
-    fn noeuds_rapides(&self) -> Vec<NodeId> {
-        let g = self.projet.history.graph();
-        g.nodes()
-            .filter(|n| {
-                n.kind == "sortie.ecran" || registry().get(&n.kind).is_some_and(|k| !k.sorties.iter().any(|p| p.type_ == PortType::Texture))
-            })
+    /// Le nœud produit-il une texture (donc un aperçu) ? Les nœuds valeur et canaux n'en ont pas.
+    fn produit_texture(&self, n: NodeId) -> bool {
+        self.projet
+            .history
+            .graph()
+            .node(n)
+            .is_some_and(|x| registry().get(&x.kind).is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture)))
+    }
+
+    /// Aperçu qui attend son premier calcul : nœud à texture, sans texture ni erreur.
+    fn attend_image(&self, n: NodeId) -> bool {
+        self.produit_texture(n) && self.moteur.texture(n).is_none() && self.moteur.erreur(n).is_none()
+    }
+
+    /// Mode d'aperçu choisi par l'utilisateur (barre d'outils, MCP) : mémorisé dans la configuration.
+    fn definir_mode(&mut self, mode: ModeApercu) {
+        if mode != self.reglages.mode {
+            self.reglages.mode = mode;
+            self.enregistrer_mode();
+        }
+    }
+
+    fn enregistrer_mode(&mut self) {
+        if let Err(e) = self.config.memoriser_mode_apercu(self.reglages.mode.nom()) {
+            self.signaler(e);
+        }
+    }
+
+    /// Pause de l'animation du projet (Espace) : le temps du projet est gelé, la sortie reste affichée.
+    fn basculer_pause(&mut self) {
+        self.reglages.horloge.basculer(Instant::now());
+    }
+
+    /// Nœud de l'éditeur sous le pointeur, pour l'aperçu au survol (géométrie du nœud, coordonnées du graphe).
+    fn noeud_survole(&self, ctx: &egui::Context) -> Option<NodeId> {
+        if self.onglet != Onglet::Editeur {
+            return None;
+        }
+        let p = ctx.pointer_latest_pos().filter(|p| self.rect_editeur.contains(*p))?;
+        let q = self.transform.inverse() * p;
+        let taille = vec2(sync::TAILLE_NOEUD[0], sync::TAILLE_NOEUD[1]);
+        self.projet
+            .history
+            .graph()
+            .enfants(self.niveau())
+            .filter(|n| Rect::from_min_size(pos2(n.position[0], n.position[1]), taille).contains(q))
             .map(|n| n.id)
-            .collect()
+            .last()
     }
 
     /// Nœuds dont un aperçu est visible : ceux de l'éditeur dans la zone affichée, la sélection
@@ -582,7 +642,11 @@ impl App {
                 self.moteur.set_ableton(Some(l.snapshot()));
                 l.set_status(self.pilotage.statut());
             }
-            None => self.moteur.set_ableton(None),
+            // Sans liaison, l'état reste « absent » : on ne le signale qu'à la première image où il
+            // disparaît. Sinon chaque image marquerait l'état modifié et tous les nœuds temporels
+            // seraient recalculés, même en pause.
+            None if self.moteur.ableton().is_some() => self.moteur.set_ableton(None),
+            None => {}
         }
     }
 
@@ -618,6 +682,7 @@ impl App {
         }
         self.envoyer_code(false);
         let Some(mcp) = self.mcp.as_ref() else { return 0 };
+        let mode_avant = self.reglages.mode;
         let remplace = {
             let mut hote = HoteMcp {
                 projet: &mut self.projet,
@@ -626,10 +691,14 @@ impl App {
                 composant: self.miroir.niveau(),
                 temps,
                 projet_remplace: false,
+                reglages: Some(&mut self.reglages),
             };
             let n = mcp.pont.traiter(&mut hote);
             (hote.projet_remplace, n)
         };
+        if self.reglages.mode != mode_avant {
+            self.enregistrer_mode();
+        }
         // Un projet ouvert par un agent remplace le document : même remise à zéro que « Ouvrir ».
         if remplace.0 {
             self.reinitialiser_document();
@@ -916,6 +985,7 @@ impl App {
             }
             Act::Cadrer => self.cadrer(true),
             Act::Tout => self.cadrer(false),
+            Act::BasculerPause => self.basculer_pause(),
             Act::Aide => self.aide = !self.aide,
             Act::Resolution(resolution) => {
                 if let Err(e) = appliquer(&mut self.projet.history, Command::SetResolution { resolution }, None) {
@@ -985,6 +1055,9 @@ impl App {
             }
             if i.key_pressed(Key::F11) {
                 actes.push(Act::PleinEcran);
+            }
+            if !texte && i.consume_key(Modifiers::NONE, Key::Space) {
+                actes.push(Act::BasculerPause);
             }
         });
         actes
@@ -1091,6 +1164,37 @@ impl App {
         let echelle = (zone.width() * 0.9 / w).min(zone.height() * 0.9 / h).clamp(vue::ZOOM_MIN, 1.5);
         let centre = vec2((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
         self.cible_vue = Some(TSTransform::new(zone.center().to_vec2() - centre * echelle, echelle));
+    }
+
+    /// Barre d'outils des aperçus : mode (mémorisé) et pause de l'animation du projet.
+    fn barre_apercus(&mut self, ui: &mut egui::Ui) {
+        let mut choisi = None;
+        let mut pause = false;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Aperçus").color(theme::TEXTE_DOUX));
+            for m in ModeApercu::TOUS {
+                let reponse = ui.selectable_label(self.reglages.mode == m, m.libelle()).on_hover_text(m.description());
+                if reponse.clicked() {
+                    choisi = Some(m);
+                }
+            }
+            ui.separator();
+            let en_pause = self.reglages.horloge.en_pause();
+            let libelle = if en_pause { "Reprendre" } else { "Pause" };
+            let aide = "Espace : gèle le temps du projet (nœuds temporels). La sortie reste affichée.";
+            if ui.selectable_label(en_pause, libelle).on_hover_text(aide).clicked() {
+                pause = true;
+            }
+            if en_pause {
+                ui.label(egui::RichText::new("Animation en pause").color(theme::AVERTISSEMENT));
+            }
+        });
+        if let Some(m) = choisi {
+            self.definir_mode(m);
+        }
+        if pause {
+            self.basculer_pause();
+        }
     }
 
     fn fenetre_aide(&mut self, ctx: &egui::Context) {
@@ -1395,7 +1499,7 @@ impl App {
                 ctx: ui.ctx().clone(),
                 cible: &mut self.cible_vue,
                 courbes: &self.courbes,
-                temps: self.debut.elapsed().as_secs_f32(),
+                temps: self.reglages.horloge.temps(Instant::now()),
                 surlignes: &self.selection_manuelle,
                 niveau,
                 entrer: &mut entrer,
@@ -1515,6 +1619,18 @@ impl App {
                 }
             });
         ui.add_space(4.0);
+        if self.produit_texture(n) {
+            let mut epingle = self.epingles.contains(&n);
+            let aide = "Garde cet aperçu animé dans les modes Sortie seule et Figés (Tous l'anime déjà, Au survol le suit à la souris).";
+            if ui.checkbox(&mut epingle, "Aperçu en temps réel").on_hover_text(aide).changed() {
+                if epingle {
+                    self.epingles.insert(n);
+                } else {
+                    self.epingles.remove(&n);
+                }
+            }
+            ui.add_space(4.0);
+        }
         if noeud.kind == projekt_graph::composant::KIND_COMPOSANT {
             self.panneau_composant(ui, n);
             return;
@@ -1994,7 +2110,7 @@ impl eframe::App for App {
     /// traitées : un outil répond donc même fenêtre réduite. Le serveur réveille la boucle à
     /// chaque requête (voir `mcp::lancer_avec_reveil`).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let temps = self.debut.elapsed().as_secs_f32();
+        let temps = self.reglages.horloge.temps(Instant::now());
         if self.traiter_mcp(temps) > 0 {
             ctx.request_repaint();
         }
@@ -2091,7 +2207,7 @@ impl eframe::App for App {
         // Commandes du Master, scène lue en tâche de fond, puis état Ableton pour ce tour.
         // Un seul instant par image : une lecture MCP évalue au même temps, donc ne fait pas
         // avancer les nœuds temporels (rétroaction) au-delà de l'image.
-        let temps = self.debut.elapsed().as_secs_f32();
+        let temps = self.reglages.horloge.temps(maintenant);
         self.synchroniser_ableton();
         self.recevoir_scene();
 
@@ -2110,34 +2226,55 @@ impl eframe::App for App {
         self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
         let mut evalues = 0;
-        // À chaque image : sorties projecteur (avec leurs dépendances) et nœuds sans texture
-        // (valeurs, canaux : sans coût GPU). Les aperçus du reste suivent, à cadence limitée.
+        // Ce qui est calculé à cette image (voir `modes_apercu::besoins`) : les sorties projecteur
+        // (avec leurs dépendances, que le moteur ajoute), la visionneuse et les aperçus animés par
+        // le mode, à cadence limitée. `PROJEKT_APERCUS=tout` garde l'ancien comportement.
         let ancien = self.apercus_tout;
-        let mut a_evaluer = if ancien { ids.clone() } else { self.noeuds_rapides() };
+        self.survol = self.noeud_survole(&ctx);
+        let sorties = self.noeuds_sortie();
         let visibles = if ancien { Vec::new() } else { self.noeuds_a_apercevoir() };
+        let sans_image: Vec<NodeId> = if ancien { Vec::new() } else { visibles.iter().copied().filter(|n| self.attend_image(*n)).collect() };
+        let survol = self.survol.filter(|n| self.projet.history.graph().node(*n).is_some());
+        let besoins = modes_apercu::besoins(&Situation {
+            mode: if ancien { ModeApercu::Tous } else { self.reglages.mode },
+            tous: &ids,
+            sorties: &sorties,
+            visibles: &visibles,
+            sans_image: &sans_image,
+            selection: &self.selection,
+            survol,
+            epingles: &self.epingles,
+        });
         let revision = self.projet.history.graph().revision();
         let px = vue::MINIATURE.x * self.transform.scaling * ctx.pixels_per_point();
         let largeur = (px.max(1.0).ceil() as u32).next_power_of_two();
         let apercus_dus = maintenant.duration_since(self.apercus_maj) >= PERIODE_APERCUS
             || revision != self.apercus_revision
             || largeur != self.apercus_largeur
-            || visibles != self.apercus_noeuds;
+            || visibles != self.apercus_noeuds
+            || besoins.animes != self.apercus_animes;
+        // Une seule évaluation par image : les aperçus animés s'y ajoutent à cadence limitée.
+        let mut a_evaluer: Vec<NodeId> = besoins.continu.iter().copied().collect();
         if apercus_dus {
-            a_evaluer.extend_from_slice(&visibles);
+            a_evaluer.extend(besoins.animes.iter().copied());
         }
-        // Une seule évaluation par image : les nœuds des aperçus s'y ajoutent à cadence limitée.
         match self.moteur.evaluate(self.projet.history.graph(), temps, &a_evaluer) {
             Ok(r) => evalues += r.recalcules.len(),
             Err(e) => self.signaler(e.to_string()),
         }
         if apercus_dus {
             if !ancien {
-                self.apercus.reduire(&self.moteur, &self.rs, &visibles, px);
+                // Changement de graphe ou de taille : toutes les miniatures visibles sont refaites ;
+                // sinon seules les animées (les autres gardent leur dernière image).
+                let complet = revision != self.apercus_revision || largeur != self.apercus_largeur;
+                let rafraichir: Vec<NodeId> = if complet { visibles.clone() } else { besoins.animes.iter().copied().collect() };
+                self.apercus.reduire(&self.moteur, &self.rs, &visibles, &rafraichir, px);
             }
             self.apercus_maj = maintenant;
             self.apercus_revision = revision;
             self.apercus_largeur = largeur;
             self.apercus_noeuds = visibles;
+            self.apercus_animes = besoins.animes;
         }
         if self.profil.as_ref().is_some_and(|p| p.gpu) {
             // Mesure : on attend la fin du travail GPU pour compter son coût dans l'évaluation.
@@ -2165,6 +2302,7 @@ impl eframe::App for App {
                 ui.selectable_value(&mut self.onglet, Onglet::Visionneuse, "Visionneuse");
                 ui.weak("Tab : ajouter un nœud  |  Maj+glisser : sélection  |  Ctrl+C/X/V/D  |  Ctrl+G : grouper  |  F : cadrer  |  Aide > Raccourcis");
             });
+            self.barre_apercus(ui);
             match self.onglet {
                 Onglet::Editeur => {
                     let t = Instant::now();

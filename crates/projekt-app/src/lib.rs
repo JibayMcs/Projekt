@@ -14,6 +14,7 @@ pub mod ecrans;
 pub mod essai;
 pub mod gpu;
 pub mod liaison;
+pub mod modes_apercu;
 pub mod master;
 pub mod mcp;
 pub mod presse_papiers;

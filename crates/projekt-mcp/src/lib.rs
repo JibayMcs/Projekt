@@ -69,6 +69,26 @@ pub struct ResultatHistorique {
     pub revision: u64,
 }
 
+/// Demande de réglage des aperçus (outil `set_preview_mode`). Absent : valeur inchangée.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DemandeApercu {
+    /// Nom du mode d'aperçu (`tous`, `sortie`, `survol`, `fige`).
+    pub mode: Option<String>,
+    /// Pause de l'animation du projet (`true`) ou reprise (`false`).
+    pub pause: Option<bool>,
+}
+
+/// Réglages des aperçus après la demande.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EtatApercu {
+    /// Mode courant.
+    pub mode: String,
+    /// Noms des modes acceptés.
+    pub modes: Vec<String>,
+    /// Vrai si l'animation du projet est en pause.
+    pub pause: bool,
+}
+
 /// L'application, vue du serveur. Toutes les méthodes sont appelées sur le thread qui
 /// appelle [`Pont::traiter`].
 pub trait Hote {
@@ -98,6 +118,10 @@ pub trait Hote {
     fn ableton(&mut self) -> Option<Value> {
         None
     }
+    /// Lit ou règle le mode d'aperçu et la pause (voir [`DemandeApercu`]). Par défaut, indisponible.
+    fn apercu(&mut self, _demande: DemandeApercu) -> Result<EtatApercu, String> {
+        Err("les modes d'aperçu ne sont pas disponibles dans cette instance".into())
+    }
 }
 
 /// Requête d'un outil vers l'application.
@@ -113,6 +137,7 @@ pub enum Requete {
     Enregistrer { chemin: Option<PathBuf>, ecraser: bool },
     Ouvrir { chemin: PathBuf },
     Ableton,
+    ModeApercu(DemandeApercu),
 }
 
 /// Réponse de l'application, au même format que la requête.
@@ -126,6 +151,7 @@ pub enum Reponse {
     Canaux(Result<Vec<NoeudCanaux>, String>),
     Chemin(Result<PathBuf, String>),
     Ableton(Option<Value>),
+    ModeApercu(Result<EtatApercu, String>),
 }
 
 pub(crate) struct Message {
@@ -174,6 +200,7 @@ fn repondre(hote: &mut dyn Hote, m: Message) {
         Requete::Enregistrer { chemin, ecraser } => Reponse::Chemin(hote.enregistrer(chemin, ecraser)),
         Requete::Ouvrir { chemin } => Reponse::Chemin(hote.ouvrir(chemin)),
         Requete::Ableton => Reponse::Ableton(hote.ableton()),
+        Requete::ModeApercu(d) => Reponse::ModeApercu(hote.apercu(d)),
     };
     let _ = m.reponse.send(r);
 }
