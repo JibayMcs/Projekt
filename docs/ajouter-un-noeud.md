@@ -484,3 +484,34 @@ résolution héritée ou fixée) couvrent automatiquement tout nouveau nœud.
 2. `crates/projekt-engine/src/operateurs/<famille>_<nom>.rs` : une `struct` qui implémente
    `PleinEcran` (puis `plein_ecran!`) ou `Operateur` (puis `operateur!`), avec ses tests.
 3. `cargo test -p projekt-graph -p projekt-engine` puis `sh scripts/check-rust.sh`.
+
+## Annexe : le nœud Particules (`texture.particules`)
+
+Exemple complet de nœud compute + rendu 3D avec état GPU persistant
+(`operateurs/texture_particules.rs`, définition dans `noeuds/texture_particules.rs`).
+
+- **État** : un tampon de stockage de 32 octets par particule (position, vitesse, âge, durée de
+  vie, couleur en deux `u32` demi-flottants), capacité arrondie à la puissance de deux
+  supérieure (jusqu'à 1 048 576). Un tampon à zéro ne contient que des particules mortes ; le
+  changer de palier de `nombre` le réinitialise.
+- **Passe 1 (compute, 256 threads)** : vieillissement et forces (bruit curl animé, gravité,
+  attraction, traînée, champ de vitesse lu dans l'entrée `champ`), puis naissance des
+  particules mortes : un pixel de `emission` est tiré au hasard, accepté avec la probabilité
+  `luminance^contraste` (rien sous le `seuil`), la particule prend la couleur du pixel.
+  `taux` est le nombre de naissances par seconde quand la plupart des emplacements sont
+  libres (chaque emplacement mort tente avec la probabilité `taux * dt / nombre`).
+- **Explosion** : le paramètre `explosion` déclenche une rafale de `explosion_nombre`
+  particules rapides en passant au-dessus de 0,5 ; relié à une attaque de kick
+  (`canaux.declencheur`, `ableton.notes`...), il fait exploser les zones lumineuses au coup.
+- **Passe 2 (rendu additif)** : un quad par particule vivante (`ConfigRendu3d::additif`), points
+  durs ou sprites doux, taille et fondu selon l'âge. Les particules mortes sont rejetées
+  hors écran par le vertex shader.
+- Tous les paramètres sont des `Float` ou `Int` : ils se lient à des canaux comme les autres.
+
+### Performance mesurée
+
+Mesure : `cargo test -p projekt-engine --release mesure_un_million -- --ignored --nocapture`
+(1 000 000 particules vivantes en régime établi, sprites doux de 3 pixels, texture 1920 x 1080,
+GPU NVIDIA GeForce RTX 4070 Laptop, Vulkan, moyenne sur 120 images, fin du GPU attendue) :
+**environ 1,6 ms par image** (simulation et rendu), soit largement sous le budget de 16,7 ms
+à 60 images par seconde. Le coût du rendu grandit avec la taille des sprites (remplissage).
