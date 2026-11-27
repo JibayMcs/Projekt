@@ -145,13 +145,38 @@ impl Graph {
                 (c(PARAM_LARGEUR), c(PARAM_HAUTEUR))
             }
             ModeResolution::Heritee => {
-                match self.premiere_entree_texture(id).and_then(amont) {
+                let base = match self.premiere_entree_texture(id).and_then(amont) {
                     Some(s) => (s.largeur, s.hauteur),
                     None => (pl, ph),
-                }
+                };
+                self.cadre(id, base)
             }
         };
         Some(SortieTexture { largeur, hauteur, format })
+    }
+
+    /// Valeur d'un paramètre (celle du nœud, sinon le défaut du registre).
+    fn valeur_parametre(&self, id: NodeId, param: &str) -> Option<ParamValue> {
+        let n = self.node(id)?;
+        match n.params.get(param) {
+            Some(v) => Some(v.clone()),
+            None => registry().get(&n.kind)?.parametre(param).map(|p| p.defaut.clone()),
+        }
+    }
+
+    /// Taille `base` ajustée au recadrage du nœud, s'il en a un (sinon `base` telle quelle).
+    fn cadre(&self, id: NodeId, (largeur, hauteur): (u32, u32)) -> (u32, u32) {
+        let Some(cadrage) = self.node(id).and_then(|n| registry().get(&n.kind)).and_then(|d| d.cadrage.clone()) else {
+            return (largeur, hauteur);
+        };
+        let proportion = |param: &str| match self.valeur_parametre(id, param) {
+            Some(ParamValue::Float(f)) => f,
+            Some(ParamValue::Int(i)) => i as f32,
+            _ => 0.0,
+        };
+        let l = (largeur as f32 * (1.0 - proportion(&cadrage.gauche) - proportion(&cadrage.droite)).max(0.0)).round();
+        let h = (hauteur as f32 * (1.0 - proportion(&cadrage.haut) - proportion(&cadrage.bas)).max(0.0)).round();
+        ((l as u32).clamp(1, COTE_MAX), (h as u32).clamp(1, COTE_MAX))
     }
 
     /// Comme [`Graph::resoudre_sortie_texture`] avec la résolution du projet, en résolvant
