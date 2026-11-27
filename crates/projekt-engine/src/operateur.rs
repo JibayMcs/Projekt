@@ -35,6 +35,14 @@ pub trait Operateur {
     fn info(&self) -> Option<String> {
         None
     }
+
+    /// Textures des sorties Texture autres que la principale (`sortie`), par nom de port : les
+    /// nœuds en aval reliés à ce port les reçoivent à la place de la texture de sortie. Relevées
+    /// après chaque évaluation ; l'opérateur les crée et les remplit lui-même (le moteur ne
+    /// les gère pas). Le `format` d'un [`TextureNoeud`] secondaire est indicatif.
+    fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {
+        Vec::new()
+    }
 }
 
 /// Ce qu'une évaluation a produit.

@@ -16,7 +16,7 @@ use ff::software::scaling;
 use ff::util::frame::video::Video as AvFrame;
 use ffmpeg_next as ff;
 
-use crate::{FrameFormat, HwBackend, VideoError, VideoFrame};
+use crate::{ChampMouvement, FrameFormat, HwBackend, Matrice, VideoError, VideoFrame};
 
 fn err(e: impl std::fmt::Display) -> VideoError {
     VideoError::Ffmpeg(e.to_string())
@@ -49,11 +49,24 @@ pub struct DecoderOptions {
     pub output: FrameFormat,
     /// Retomber sur le logiciel si l'accélérateur échoue (sinon l'ouverture échoue).
     pub allow_software_fallback: bool,
+    /// Avec `output = Nv12` : rendre les vidéos plus larges que du NV12 8 bits (10 bits et plus,
+    /// chroma 4:2:2 ou 4:4:4 : HEVC Main 10, ProRes...) telles quelles en [`FrameFormat::Yuv16`],
+    /// sans swscale (la conversion en RGB se fait dans un shader).
+    pub natif: bool,
+    /// Exporte les vecteurs de mouvement (`flags2 +export_mvs`, [`VideoFrame::mouvement`]).
+    /// Décodage logiciel seulement : l'accélérateur demandé est alors ignoré.
+    pub mouvement: bool,
 }
 
 impl Default for DecoderOptions {
     fn default() -> Self {
-        DecoderOptions { hw: HwBackend::Auto, output: FrameFormat::Rgba, allow_software_fallback: true }
+        DecoderOptions {
+            hw: HwBackend::Auto,
+            output: FrameFormat::Rgba,
+            allow_software_fallback: true,
+            natif: false,
+            mouvement: false,
+        }
     }
 }
 
@@ -72,6 +85,13 @@ pub struct StreamInfo {
     pub decoder_format: String,
     /// Format des images après transfert vers la mémoire système (ex. `NV12`).
     pub system_format: String,
+    /// Rotation d'affichage annoncée par le conteneur, en degrés dans le sens inverse des
+    /// aiguilles d'une montre (0, 90, 180 ou 270) : à appliquer à l'image décodée.
+    pub rotation: i32,
+    /// Rapport d'aspect d'un pixel (largeur / hauteur ; 1 pour des pixels carrés).
+    pub sar: f64,
+    /// Les vecteurs de mouvement sont exportés.
+    pub mouvement: bool,
     /// Raisons des échecs d'accélérateurs et replis éventuels.
     pub notes: Vec<String>,
 }
@@ -160,6 +180,7 @@ pub struct VideoDecoder {
     start_pts: i64,
     info: StreamInfo,
     output: FrameFormat,
+    natif: bool,
     frame: AvFrame,
     sw_frame: AvFrame,
     /// Vrai si `frame` est une image GPU (à transférer).
@@ -190,20 +211,27 @@ impl VideoDecoder {
     pub fn open(chemin: impl AsRef<Path>, opts: DecoderOptions) -> Result<Self, VideoError> {
         init_ffmpeg();
         let chemin = chemin.as_ref();
+        let mut notes = Vec::new();
         let mut candidats: Vec<HwBackend> = match opts.hw {
+            // Les vecteurs de mouvement n'existent qu'en décodage logiciel.
+            _ if opts.mouvement => {
+                if opts.hw != HwBackend::Aucun && opts.hw != HwBackend::Auto {
+                    notes.push(format!("{} ignoré : les vecteurs de mouvement exigent le décodage logiciel", opts.hw));
+                }
+                vec![HwBackend::Aucun]
+            }
             HwBackend::Auto => ordre_auto().to_vec(),
             HwBackend::Aucun => vec![HwBackend::Aucun],
             b => vec![b],
         };
-        if opts.hw == HwBackend::Auto || (opts.hw != HwBackend::Aucun && opts.allow_software_fallback) {
+        if !opts.mouvement && (opts.hw == HwBackend::Auto || (opts.hw != HwBackend::Aucun && opts.allow_software_fallback)) {
             candidats.push(HwBackend::Aucun);
         }
-        let mut notes = Vec::new();
         let n = candidats.len();
         for (i, b) in candidats.into_iter().enumerate() {
-            match Self::ouvrir_avec(chemin, b, opts.output) {
+            match Self::ouvrir_avec(chemin, b, opts) {
                 Ok(mut d) => {
-                    if !notes.is_empty() {
+                    if !notes.is_empty() && !opts.mouvement {
                         notes.push("repli sur le décodage logiciel".to_string());
                     }
                     notes.append(&mut d.info.notes);
@@ -221,13 +249,24 @@ impl VideoDecoder {
         Err(VideoError::AucunFluxVideo)
     }
 
-    fn ouvrir_avec(chemin: &Path, backend: HwBackend, output: FrameFormat) -> Result<Self, VideoError> {
+    fn ouvrir_avec(chemin: &Path, backend: HwBackend, opts: DecoderOptions) -> Result<Self, VideoError> {
+        let output = opts.output;
         let input = ff::format::input(&chemin).map_err(err)?;
-        let (stream_index, time_base, fps, params, start_pts) = {
+        let (stream_index, time_base, fps, params, start_pts, rotation, sar) = {
             let s = input.streams().best(ff::media::Type::Video).ok_or(VideoError::AucunFluxVideo)?;
             let debut = s.start_time();
             let debut = if debut == ffi::AV_NOPTS_VALUE { 0 } else { debut };
-            (s.index(), f64::from(s.time_base()), f64::from(s.avg_frame_rate()), s.parameters(), debut)
+            let mut fps = f64::from(s.avg_frame_rate());
+            if !(fps > 0.0 && fps.is_finite()) {
+                fps = f64::from(s.rate());
+            }
+            let sar = unsafe { (*s.as_ptr()).sample_aspect_ratio };
+            let sar = if sar.num > 0 && sar.den > 0 { sar.num as f64 / sar.den as f64 } else { 1.0 };
+            let rotation = s
+                .side_data()
+                .find(|d| d.kind() == ff::codec::packet::side_data::Type::DisplayMatrix)
+                .map_or(0, |d| rotation_depuis_matrice(d.data()));
+            (s.index(), f64::from(s.time_base()), fps, s.parameters(), debut, rotation, sar)
         };
         let duration = {
             let d = input.duration();
@@ -255,6 +294,9 @@ impl VideoDecoder {
                     // Logiciel : tous les coeurs (threads d'images et de tranches).
                     (*p).thread_count = 0;
                     (*p).thread_type = 3;
+                    if opts.mouvement {
+                        (*p).flags2 |= ffi::AV_CODEC_FLAG2_EXPORT_MVS as c_int;
+                    }
                 }
             }
         }
@@ -276,6 +318,9 @@ impl VideoDecoder {
             backend,
             decoder_format: String::new(),
             system_format: String::new(),
+            rotation,
+            sar,
+            mouvement: opts.mouvement && backend == HwBackend::Aucun,
             notes: Vec::new(),
         };
         let mut d = VideoDecoder {
@@ -286,6 +331,7 @@ impl VideoDecoder {
             start_pts,
             info,
             output,
+            natif: opts.natif,
             frame: AvFrame::empty(),
             sw_frame: AvFrame::empty(),
             on_gpu: false,
@@ -395,6 +441,7 @@ impl VideoDecoder {
     /// Convertit l'image courante dans le format de sortie (la rapatrie au besoin).
     pub fn convert(&mut self) -> Result<VideoFrame, VideoError> {
         self.download()?;
+        let mouvement = if self.info.mouvement { Some(Box::new(champ_mouvement(&self.frame))) } else { None };
         let src = if self.on_gpu { &self.sw_frame } else { &self.frame };
         let (w, h, src_fmt) = (src.width(), src.height(), src.format());
         if self.info.system_format.is_empty() {
@@ -402,13 +449,33 @@ impl VideoDecoder {
         }
         let dst_fmt = match self.output {
             FrameFormat::Rgba => Pixel::RGBA,
-            FrameFormat::Nv12 => Pixel::NV12,
+            FrameFormat::Nv12 | FrameFormat::Yuv16 => Pixel::NV12,
         };
         let pts = self.pts_courant();
+        let matrice = matrice_de(src);
         // Plage : les formats « yuvj » sont en plage complète d'office ; sinon l'étiquette
         // de l'image fait foi.
         let source_complete = matches!(src_fmt, Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P)
             || src.color_range() == ff::color::Range::JPEG;
+        // Vidéo large (10 bits, 4:2:2, 4:4:4) : rendue telle quelle, sans swscale.
+        if self.natif && self.output == FrameFormat::Nv12 {
+            if let Some(n) = empaqueter_natif(src) {
+                return Ok(VideoFrame {
+                    width: w,
+                    height: h,
+                    format: FrameFormat::Yuv16,
+                    pts_secondes: pts,
+                    plage_complete: source_complete,
+                    data: n.data,
+                    chroma_largeur: n.cw,
+                    chroma_hauteur: n.ch,
+                    unite: n.unite,
+                    mouvement,
+                    matrice,
+                });
+            }
+        }
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
         if src_fmt == dst_fmt {
             return Ok(VideoFrame {
                 width: w,
@@ -417,6 +484,11 @@ impl VideoDecoder {
                 pts_secondes: pts,
                 plage_complete: source_complete,
                 data: compacter(src, self.output),
+                chroma_largeur: cw,
+                chroma_hauteur: ch,
+                unite: 256.0,
+                mouvement,
+                matrice,
             });
         }
         // swscale ramène les formats « yuvj » en plage limitée ; une image étiquetée
@@ -429,7 +501,20 @@ impl VideoDecoder {
         }
         let mut dst = AvFrame::new(dst_fmt, w, h);
         self.scaler.as_mut().unwrap().0.run(src, &mut dst).map_err(err)?;
-        Ok(VideoFrame { width: w, height: h, format: self.output, pts_secondes: pts, plage_complete, data: compacter(&dst, self.output) })
+        let sortie = if self.output == FrameFormat::Yuv16 { FrameFormat::Nv12 } else { self.output };
+        Ok(VideoFrame {
+            width: w,
+            height: h,
+            format: sortie,
+            pts_secondes: pts,
+            plage_complete,
+            data: compacter(&dst, sortie),
+            chroma_largeur: cw,
+            chroma_hauteur: ch,
+            unite: 256.0,
+            mouvement,
+            matrice,
+        })
     }
 
     /// Image suivante complète (décodage, transfert, conversion). `None` en fin de fichier.
@@ -457,6 +542,135 @@ fn compacter(f: &AvFrame, format: FrameFormat) -> Vec<u8> {
             plan(0, w, h);
             plan(1, w.div_ceil(2) * 2, h.div_ceil(2));
         }
+        FrameFormat::Yuv16 => unreachable!("le format Yuv16 passe par empaqueter_natif"),
     }
     out
+}
+
+/// Matrice YUV annoncée par l'image (BT.709 par défaut, comme avant).
+fn matrice_de(f: &AvFrame) -> Matrice {
+    use ff::color::Space;
+    match f.color_space() {
+        Space::BT470BG | Space::SMPTE170M | Space::FCC | Space::SMPTE240M => Matrice::Bt601,
+        Space::BT2020NCL | Space::BT2020CL => Matrice::Bt2020,
+        _ => Matrice::Bt709,
+    }
+}
+
+/// Rotation d'affichage (degrés, sens inverse des aiguilles, 0/90/180/270) d'une matrice
+/// d'affichage ffmpeg (9 entiers de 32 bits). 0 si la donnée est invalide.
+fn rotation_depuis_matrice(octets: &[u8]) -> i32 {
+    if octets.len() < 36 {
+        return 0;
+    }
+    let mut m = [0i32; 9];
+    for (i, c) in octets.chunks_exact(4).take(9).enumerate() {
+        m[i] = i32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+    }
+    let angle = unsafe { ffi::av_display_rotation_get(m.as_ptr()) };
+    if !angle.is_finite() {
+        return 0;
+    }
+    (((angle / 90.0).round() as i32).rem_euclid(4)) * 90
+}
+
+/// Champ de mouvement de l'image décodée (nul si le décodeur n'en a pas exporté : image
+/// intra, ou format sans vecteurs).
+fn champ_mouvement(f: &AvFrame) -> ChampMouvement {
+    let mut champ = ChampMouvement::nul(f.width(), f.height());
+    unsafe {
+        let sd = ffi::av_frame_get_side_data(f.as_ptr(), ffi::AVFrameSideDataType::AV_FRAME_DATA_MOTION_VECTORS);
+        if sd.is_null() || (*sd).data.is_null() {
+            return champ;
+        }
+        let n = (*sd).size / std::mem::size_of::<ffi::AVMotionVector>();
+        let vecteurs = std::slice::from_raw_parts((*sd).data as *const ffi::AVMotionVector, n);
+        for v in vecteurs {
+            let echelle = if v.motion_scale > 0 { v.motion_scale as f32 } else { 1.0 };
+            // `src = dst + motion / echelle` : le contenu a donc bougé de `-motion` depuis une
+            // référence passée, de `+motion` depuis une référence future.
+            let signe = if v.source > 0 { 1.0 } else { -1.0 };
+            let (dx, dy) = (signe * v.motion_x as f32 / echelle, signe * v.motion_y as f32 / echelle);
+            // La position `dst` désigne le centre du bloc.
+            let (bw, bh) = (v.w as i32, v.h as i32);
+            champ.remplir(v.dst_x as i32 - bw / 2, v.dst_y as i32 - bh / 2, bw, bh, dx, dy);
+        }
+    }
+    champ
+}
+
+/// Image « large » empaquetée en `Yuv16` : plan Y puis plan UV entrelacé, 16 bits petit-boutiens.
+struct Natif {
+    data: Vec<u8>,
+    cw: u32,
+    ch: u32,
+    unite: f32,
+}
+
+/// Empaquette les formats YUV planaires de plus de 8 bits, ou de chroma autre que 4:2:0, ainsi
+/// que P010 / P016 (matériel). `None` pour tout le reste (NV12, RGB...), qui suit le chemin
+/// swscale vers NV12.
+fn empaqueter_natif(src: &AvFrame) -> Option<Natif> {
+    let fmt = src.format();
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    if matches!(fmt, Pixel::P010LE | Pixel::P016LE) {
+        // Y (16 bits) puis UV entrelacé (16 bits) : déjà dans la disposition voulue.
+        let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+        let mut data = Vec::with_capacity(w * h * 2 + cw * ch * 4);
+        for y in 0..h {
+            data.extend_from_slice(&src.data(0)[y * src.stride(0)..][..w * 2]);
+        }
+        for y in 0..ch {
+            data.extend_from_slice(&src.data(1)[y * src.stride(1)..][..cw * 4]);
+        }
+        // Valeurs alignées à gauche : 1,0 correspond à 65536.
+        return Some(Natif { data, cw: cw as u32, ch: ch as u32, unite: 65536.0 });
+    }
+    let desc = unsafe { ffi::av_pix_fmt_desc_get(ffi::AVPixelFormat::from(fmt)).as_ref()? };
+    let interdits = (ffi::AV_PIX_FMT_FLAG_BE | ffi::AV_PIX_FMT_FLAG_PAL | ffi::AV_PIX_FMT_FLAG_RGB) as u64;
+    if desc.flags & interdits != 0
+        || desc.flags & ffi::AV_PIX_FMT_FLAG_PLANAR as u64 == 0
+        || desc.nb_components < 3
+        || desc.comp[0].plane != 0
+        || desc.comp[1].plane != 1
+        || desc.comp[2].plane != 2
+        || !cfg!(target_endian = "little")
+    {
+        return None;
+    }
+    let profondeur = desc.comp[0].depth;
+    if !(8..=16).contains(&profondeur) {
+        return None;
+    }
+    let (sx, sy) = (desc.log2_chroma_w as usize, desc.log2_chroma_h as usize);
+    if profondeur == 8 && sx == 1 && sy == 1 {
+        return None; // 8 bits 4:2:0 : chemin NV12 habituel
+    }
+    let large = profondeur > 8;
+    let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));
+    let mut data = Vec::with_capacity(w * h * 2 + cw * ch * 4);
+    let (y, u, v) = (src.data(0), src.data(1), src.data(2));
+    let (sy_, su, sv) = (src.stride(0), src.stride(1), src.stride(2));
+    for r in 0..h {
+        let ligne = &y[r * sy_..];
+        if large {
+            data.extend_from_slice(&ligne[..w * 2]);
+        } else {
+            data.extend(ligne[..w].iter().flat_map(|&p| [p, 0]));
+        }
+    }
+    for r in 0..ch {
+        let (lu, lv) = (&u[r * su..], &v[r * sv..]);
+        if large {
+            for x in 0..cw {
+                data.extend_from_slice(&lu[x * 2..x * 2 + 2]);
+                data.extend_from_slice(&lv[x * 2..x * 2 + 2]);
+            }
+        } else {
+            for x in 0..cw {
+                data.extend_from_slice(&[lu[x], 0, lv[x], 0]);
+            }
+        }
+    }
+    Some(Natif { data, cw: cw as u32, ch: ch as u32, unite: (1u32 << profondeur) as f32 })
 }
