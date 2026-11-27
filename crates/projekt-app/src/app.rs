@@ -213,6 +213,8 @@ pub struct App {
     limite_cadence: crate::cadence::Limite,
     /// Limite appliquée à la surface wgpu (pour ne la reconfigurer qu'au changement).
     limite_surface: crate::cadence::Limite,
+    /// Instant de la dernière évaluation du graphe (borne de cadence, voir `ui`).
+    derniere_evaluation: Instant,
     dialogue: Option<Dialogue>,
     confirmation: Option<Remplacement>,
     recherche_menu: Recherche,
@@ -396,6 +398,7 @@ impl App {
             temps_rendu_ms: 0.0,
             limite_cadence,
             limite_surface: limite_cadence,
+            derniere_evaluation: Instant::now(),
             dialogue: None,
             confirmation: None,
             recherche_menu: Recherche::default(),
@@ -1589,7 +1592,7 @@ impl App {
             (false, _) => ui.label(RichText::new(format!("GPU n/d · sortie {sortie:3.0} i/s")).monospace().color(theme::TEXTE_DOUX)),
         };
         let reponse = reponse.on_hover_text(format!(
-            "Temps GPU réel de la dernière image mesurée (lecture différée, sans attente du GPU) et cadence réelle de la sortie : \
+            "GPU des nœuds recalculés (dernière image qui en a recalculé) plus la réduction des aperçus, hors présentation egui (lecture différée, sans attente du GPU), et cadence réelle de la sortie : \
              nouvelles images produites par seconde, distincte des {:.0} i/s de l'interface.\nMode : {}. Clic : panneau Performance.",
             self.fps,
             self.moteur.mode_mesure_gpu()
@@ -2671,15 +2674,25 @@ impl eframe::App for App {
             ctx.request_repaint_after(reste);
         }
         self.miroir.reconcilier(self.projet.history.graph());
+        // Vraie borne de cadence : tant que la période n'est pas écoulée depuis la dernière
+        // évaluation, l'interface se redessine (événements d'entrée compris) mais le graphe n'est
+        // pas réévalué, la sortie garde sa dernière image.
+        let evaluer = self
+            .limite_cadence
+            .periode()
+            .is_none_or(|p| maintenant.saturating_duration_since(self.derniere_evaluation) >= p);
+        let debut_image = maintenant;
+        let mut evalues = 0;
+        let mut ms_evaluation = 0.0;
+        if evaluer {
+        self.derniere_evaluation = maintenant;
         if self.profil.as_ref().is_some_and(|p| p.gpu) {
             // Mesure : le travail GPU de l'image précédente est terminé avant de chronométrer.
             let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
         }
         let t0 = Instant::now();
-        let debut_image = maintenant;
         self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
-        let mut evalues = 0;
         // Ce qui est calculé à cette image (voir `modes_apercu::besoins`) : les sorties projecteur
         // (avec leurs dépendances, que le moteur ajoute), la visionneuse et les aperçus animés par
         // le mode, à cadence limitée. `PROJEKT_APERCUS=tout` garde l'ancien comportement.
@@ -2722,7 +2735,7 @@ impl eframe::App for App {
                 // sinon seules les animées (les autres gardent leur dernière image).
                 let complet = revision != self.apercus_revision || largeur != self.apercus_largeur;
                 let rafraichir: Vec<NodeId> = if complet { visibles.clone() } else { besoins.animes.iter().copied().collect() };
-                self.apercus.reduire(&self.moteur, &self.rs, &visibles, &rafraichir, px);
+                self.apercus.reduire(&mut self.moteur, &self.rs, &visibles, &rafraichir, px);
             }
             self.apercus_maj = maintenant;
             self.apercus_revision = revision;
@@ -2739,7 +2752,8 @@ impl eframe::App for App {
         }
         self.courbes.garder(|n| self.projet.history.graph().node(n).is_some());
         self.temps_rendu_ms += (t0.elapsed().as_secs_f32() * 1000.0 - self.temps_rendu_ms) * 0.1;
-        let ms_evaluation = t0.elapsed().as_secs_f64() * 1000.0;
+        ms_evaluation = t0.elapsed().as_secs_f64() * 1000.0;
+        }
         let t1 = Instant::now();
         // Nouveaux nœuds du moteur (sorties) : leurs textures sont enregistrées sans attendre.
         self.apercus.mettre_a_jour(&self.moteur, self.projet.history.graph(), &self.rs);
@@ -2830,7 +2844,7 @@ impl eframe::App for App {
         // Le rendu continue à la cadence choisie, même quand l'éditeur ne bouge pas. La limite
         // compte depuis le début de l'image : une image à 60 i/s dure 1/60 s au total.
         match self.limite_cadence.periode() {
-            Some(periode) => ctx.request_repaint_after(periode.saturating_sub(maintenant.elapsed())),
+            Some(periode) => ctx.request_repaint_after(periode.saturating_sub(self.derniere_evaluation.elapsed())),
             None => ctx.request_repaint(),
         }
     }

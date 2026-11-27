@@ -81,7 +81,7 @@ pub fn panneau(ui: &mut egui::Ui, graphe: &Graph, moteur: &Engine, fps_interface
     }
     let total = moteur.gpu_image().map(|d| d.as_secs_f32() * 1000.0);
     ui.horizontal(|ui| {
-        ui.label("GPU par image :");
+        ui.label("GPU des nœuds recalculés :");
         match total {
             Some(ms) => ui.label(RichText::new(texte_ms(ms)).monospace().color(couleur_part(part_budget(ms)))),
             None => ui.weak("mesure en cours"),

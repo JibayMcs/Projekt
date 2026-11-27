@@ -27,7 +27,7 @@ fn definition() -> NodeKindDef {
         // Résolution de l'image sur laquelle le mouvement est estimé (sans effet avec l'entrée
         // « mouvement »). 1/8 : estimation plus rapide et plus grossière.
         .avec_parametre(
-            ParamDef::new("qualite_mouvement", "Qualité du mouvement", ParamValue::Int(0))
+            ParamDef::new("qualite_mouvement", "Qualité du mouvement", ParamValue::Int(1))
                 .choix(&["1/4 (fin)", "1/8 (rapide)"]),
         )
         .avec_parametre(

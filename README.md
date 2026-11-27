@@ -257,7 +257,7 @@ sans état Ableton (valeurs neutres).
   sur une machine partagée.
 
 Cadence mesurée (1080p, sortie 1920x1080, vidéo H.264 1080p générée par ffmpeg, `--release`,
-300 images après échauffement, une seule mesure sur une machine partagée) : **195 i/s**, donc
+300 images après échauffement, une seule mesure sur une machine partagée) : **195 i/s** (datamosh en mode « 1/4 (fin) », alors le défaut ; depuis, le défaut est « 1/8 (rapide) » et la mesure n'a pas été refaite), donc
 temps réel. Avant le réglage du datamosh (estimation de mouvement GPU, blocs 8 x 8, sans
 vecteurs du codec), la même mesure donnait 18 i/s : c'est le goulot de l'estimation, pas le
 reste du graphe (la source seule tourne à plus de 350 i/s).

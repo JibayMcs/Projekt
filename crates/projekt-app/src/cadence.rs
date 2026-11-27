@@ -3,8 +3,9 @@
 //!
 //! - `Illimitee` : aucune attente, présentation sans synchronisation verticale (`AutoNoVsync`).
 //!   Sert à mesurer le coût réel d'une image.
-//! - `30`, `60`, `120` : une image au plus toutes les 1/N s (attente logicielle entre deux
-//!   images), présentation synchronisée sur l'écran.
+//! - `30`, `60`, `120` : le graphe n'est réévalué qu'une fois toutes les 1/N s (l'interface peut
+//!   se redessiner plus souvent, sur un événement d'entrée : la sortie garde alors sa dernière
+//!   image), présentation synchronisée sur l'écran.
 //! - `Synchro` : une image par rafraîchissement de l'écran (`AutoVsync`), comportement par défaut.
 
 use std::time::Duration;
