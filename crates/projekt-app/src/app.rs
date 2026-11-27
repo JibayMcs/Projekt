@@ -23,6 +23,7 @@ use crate::recherche;
 use crate::ecrans::{self, Ecran};
 use crate::gpu;
 use crate::liaison;
+use crate::mcp::{self, HoteMcp, Mcp};
 use crate::master::{self, Effet, Pilotage};
 use crate::projet::{Configuration, Projet};
 use crate::sync::{self, Miroir, appliquer};
@@ -30,7 +31,7 @@ use crate::vue::{self, Recherche, Vue};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
 
-pub fn lancer(chemin: Option<PathBuf>) -> Result<(), String> {
+pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title("Projekt").with_inner_size([1400.0, 860.0]),
         renderer: eframe::Renderer::Wgpu,
@@ -42,7 +43,7 @@ pub fn lancer(chemin: Option<PathBuf>) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or("le rendu wgpu n'est pas disponible")?;
-            Ok(Box::new(App::new(rs, chemin)))
+            Ok(Box::new(App::new(rs, chemin, mcp)))
         }),
     )
     .map_err(|e| e.to_string())
@@ -185,6 +186,8 @@ pub struct App {
     /// Réception Projekt Link (`None` si le port n'a pas pu être ouvert, voir `liaison_erreur`).
     liaison: Option<LinkHandle>,
     liaison_erreur: Option<String>,
+    /// Serveur MCP intégré (`None` si désactivé ou si son port est occupé, voir le message).
+    mcp: Option<Mcp>,
     /// Commandes du Master et état de séance (fondu au noir, scène chargée, message).
     pilotage: Pilotage,
     /// Scène en cours de lecture en tâche de fond : (numéro, fichier, résultat attendu).
@@ -196,7 +199,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(rs: RenderState, chemin: Option<PathBuf>) -> Self {
+    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool) -> Self {
         let config = Configuration::standard();
         let mut avertissements = vec![];
         let projet = match chemin.map(|c| Projet::ouvrir(&c)) {
@@ -217,6 +220,17 @@ impl App {
                 avertissements.push(texte.clone());
                 (None, Some(texte))
             }
+        };
+        let mcp = if mcp_actif {
+            match mcp::lancer(projekt_mcp::port_par_defaut()) {
+                Ok(m) => Some(m),
+                Err(e) => {
+                    avertissements.push(e);
+                    None
+                }
+            }
+        } else {
+            None
         };
         let message = (!avertissements.is_empty()).then(|| (avertissements.join(" ; "), Instant::now()));
         let moteur = Engine::new(rs.device.clone(), rs.queue.clone());
@@ -257,6 +271,7 @@ impl App {
             derniere_sauvegarde: Instant::now(),
             liaison,
             liaison_erreur,
+            mcp,
             pilotage: Pilotage::default(),
             chargement_scene: None,
             fenetre_ableton: false,
@@ -438,6 +453,24 @@ impl App {
                 self.chargement_scene = Some((numero, chemin, rx));
             }
         }
+    }
+
+    /// Traite les requêtes du serveur MCP en attente, sur ce thread, avant l'évaluation de
+    /// l'image : elles passent par `History` comme un geste de l'utilisateur. Le code tapé mais
+    /// pas encore envoyé (délai de frappe) est envoyé d'abord, sans forcer l'envoi à chaque image.
+    fn traiter_mcp(&mut self) {
+        if self.mcp.is_none() {
+            return;
+        }
+        self.envoyer_code(false);
+        let Some(mcp) = self.mcp.as_ref() else { return };
+        let mut hote = HoteMcp {
+            history: &mut self.projet.history,
+            moteur: Some(&mut self.moteur),
+            composant: self.miroir.niveau(),
+            temps: self.debut.elapsed().as_secs_f32(),
+        };
+        mcp.pont.traiter(&mut hote);
     }
 
     /// Applique la scène lue en tâche de fond, dès qu'elle est prête.
@@ -1732,6 +1765,7 @@ impl eframe::App for App {
         // Commandes du Master, scène lue en tâche de fond, puis état Ableton pour ce tour.
         self.synchroniser_ableton();
         self.recevoir_scene();
+        self.traiter_mcp();
 
         // Code en attente d'envoi, puis graphe vers éditeur, évaluation et aperçus.
         self.envoyer_code(false);

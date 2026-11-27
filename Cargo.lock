@@ -2804,8 +2804,11 @@ dependencies = [
  "projekt-graph",
  "projekt-link",
  "projekt-link-core",
+ "projekt-mcp",
+ "rmcp",
  "serde",
  "serde_json",
+ "tokio",
  "wgpu",
 ]
 
