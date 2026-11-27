@@ -457,3 +457,192 @@ fn resolution_du_projet_reglable_annulable_et_enregistree() {
     v["resolution"] = serde_json::json!([0, 10]);
     assert_eq!(Graph::from_json(&v.to_string()), Err(GraphError::ResolutionInvalide([0, 10])));
 }
+
+fn lier_param(n: NodeId, p: &str, source: NodeId, canal: &str) -> Command {
+    Command::BindParam { node: n, param: p.into(), liaison: Liaison::new(source, canal) }
+}
+
+#[test]
+fn liaison_commandes_et_inverses() {
+    let mut g = Graph::new();
+    let lfo = add(&mut g, "valeur.lfo");
+    let bruit = add(&mut g, "texture.bruit");
+    aller_retour(&mut g, lier_param(bruit, "echelle", lfo, "valeur"));
+    // Reliaison : l'inverse restaure la précédente.
+    g.apply(lier_param(bruit, "echelle", lfo, "valeur")).unwrap();
+    let mut l2 = Liaison::new(lfo, "autre");
+    l2.echelle = 2.0;
+    l2.plage = Some([0.0, 5.0]);
+    aller_retour(&mut g, Command::BindParam { node: bruit, param: "echelle".into(), liaison: l2 });
+    aller_retour(&mut g, Command::UnbindParam { node: bruit, param: "echelle".into() });
+    assert_eq!(
+        g.apply(Command::UnbindParam { node: bruit, param: "graine".into() }),
+        Err(GraphError::LiaisonIntrouvable("graine".into()))
+    );
+}
+
+#[test]
+fn liaison_validations() {
+    let mut g = Graph::new();
+    let lfo = add(&mut g, "valeur.lfo");
+    let bruit = add(&mut g, "texture.bruit");
+    let shader = add(&mut g, "texture.shader");
+    // Le canal n'est pas vérifié à l'édition.
+    g.apply(lier_param(bruit, "echelle", lfo, "inexistant")).unwrap();
+    assert!(matches!(g.apply(lier_param(bruit, "inconnu", lfo, "valeur")), Err(GraphError::ParametreInconnu { .. })));
+    assert!(matches!(g.apply(lier_param(shader, "code", lfo, "valeur")), Err(GraphError::ParametreNonLiable(_))));
+    let maths = add(&mut g, "canaux.maths");
+    assert!(matches!(g.apply(lier_param(maths, "operande", maths, "valeur")), Err(GraphError::Cycle)));
+    assert!(matches!(g.apply(lier_param(bruit, "echelle", shader, "valeur")), Err(GraphError::SourceSansCanaux(_))));
+    assert!(matches!(g.apply(lier_param(bruit, "echelle", NodeId(99), "valeur")), Err(GraphError::NoeudInconnu(_))));
+    assert!(matches!(g.apply(lier_param(bruit, "echelle", lfo, " ")), Err(GraphError::CanalVide)));
+    let mut l = Liaison::new(lfo, "valeur");
+    l.echelle = f32::NAN;
+    assert_eq!(g.apply(Command::BindParam { node: bruit, param: "echelle".into(), liaison: l }), Err(GraphError::NonFinie));
+}
+
+#[test]
+fn liaison_cycle_refuse_et_ordre_d_evaluation() {
+    let mut g = Graph::new();
+    let lfo = add(&mut g, "valeur.lfo");
+    let maths = add(&mut g, "canaux.maths");
+    let bruit = add(&mut g, "texture.bruit");
+    // lfo -> maths (lien), maths -> bruit (liaison) : bruit évalué après les deux.
+    g.apply(connect(lfo, maths, "a")).unwrap();
+    g.apply(lier_param(bruit, "echelle", maths, "valeur")).unwrap();
+    let ordre = g.evaluation_order(&[bruit]).unwrap();
+    assert_eq!(ordre, vec![lfo, maths, bruit]);
+    // Une liaison qui fermerait une boucle est refusée, y compris à travers un lien.
+    assert_eq!(g.apply(lier_param(lfo, "frequence", maths, "valeur")), Err(GraphError::Cycle));
+    // Et un lien qui fermerait une boucle formée par une liaison aussi.
+    let maths2 = add(&mut g, "canaux.maths");
+    g.apply(lier_param(maths2, "operande", maths, "valeur")).unwrap();
+    assert_eq!(g.apply(connect(maths2, maths, "b")), Err(GraphError::Cycle));
+}
+
+#[test]
+fn liaison_suppression_de_la_source_et_inverse() {
+    let mut g = Graph::new();
+    let lfo = add(&mut g, "valeur.lfo");
+    let bruit = add(&mut g, "texture.bruit");
+    g.apply(lier_param(bruit, "echelle", lfo, "valeur")).unwrap();
+    aller_retour(&mut g, Command::RemoveNode { node: lfo });
+    assert!(g.node(bruit).unwrap().liaisons.contains_key("echelle"));
+    // Supprimer le nœud lié puis annuler restaure aussi sa liaison.
+    aller_retour(&mut g, Command::RemoveNode { node: bruit });
+}
+
+#[test]
+fn liaison_json_aller_retour_et_anciens_fichiers() {
+    let mut g = Graph::new();
+    let lfo = add(&mut g, "valeur.lfo");
+    let bruit = add(&mut g, "texture.bruit");
+    g.apply(lier_param(bruit, "echelle", lfo, "valeur")).unwrap();
+    let json = g.to_json();
+    assert_eq!(Graph::from_json(&json).unwrap(), g);
+    // Sans liaison, le champ n'est pas écrit : les fichiers restent compatibles.
+    g.apply(Command::UnbindParam { node: bruit, param: "echelle".into() }).unwrap();
+    assert!(!g.to_json().contains("liaisons"));
+    // Un ancien fichier (sans le champ) se charge.
+    let ancien = include_str!("../../../examples/v3/demo.projekt");
+    assert!(!ancien.contains("liaisons"));
+    Graph::from_json(ancien).unwrap();
+    // Un fichier avec une liaison cyclique est refusé.
+    let mut cyc = Graph::new();
+    let a = add(&mut cyc, "canaux.maths");
+    let b = add(&mut cyc, "canaux.maths");
+    let mut v: serde_json::Value = serde_json::from_str(&cyc.to_json()).unwrap();
+    let vers = |s: NodeId| serde_json::json!({"operande": {"source": s.0, "canal": "valeur", "echelle": 1.0, "decalage": 0.0}});
+    v["nodes"][a.0.to_string()]["liaisons"] = vers(b);
+    v["nodes"][b.0.to_string()]["liaisons"] = vers(a);
+    assert!(matches!(Graph::from_json(&v.to_string()), Err(GraphError::Cycle)));
+}
+
+#[test]
+fn liaison_via_history_avec_annulation() {
+    let mut h = History::new(Graph::new());
+    let lfo = h.apply(Command::AddNode { kind: "valeur.lfo".into(), position: [0.0; 2], nom: None }).unwrap().created.unwrap();
+    let bruit = h.apply(Command::AddNode { kind: "texture.bruit".into(), position: [0.0; 2], nom: None }).unwrap().created.unwrap();
+    let avant = h.graph().clone();
+    h.apply(lier_param(bruit, "echelle", lfo, "valeur")).unwrap();
+    assert_eq!(h.graph().node(bruit).unwrap().liaisons.len(), 1);
+    h.undo().unwrap();
+    assert_eq!(*h.graph(), avant);
+    h.redo().unwrap();
+    assert_eq!(h.graph().node(bruit).unwrap().liaisons.len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Commentaires et cadres
+// ---------------------------------------------------------------------------
+
+fn cadre(titre: &str) -> Commentaire {
+    let mut c = Commentaire::nouveau(GenreCommentaire::Cadre, [10.0, 20.0], [300.0, 200.0]);
+    c.titre = titre.into();
+    c
+}
+
+#[test]
+fn commentaires_ajout_retrait_et_inverses() {
+    let mut g = Graph::new();
+    let a = g.apply(Command::AddComment { commentaire: cadre("Entrée") }).unwrap();
+    let id = CommentId(1);
+    assert_eq!(g.commentaire(id).unwrap().titre, "Entrée");
+    assert_eq!(g.next_comment_id(), CommentId(2));
+    // Le forward porte l'identifiant : rejouable à l'identique.
+    assert!(matches!(&a.forward, Command::RestoreComment { commentaire } if commentaire.id == id));
+    // Le compteur d'identifiants n'est jamais rendu : l'annulation retire seulement le cadre.
+    let b = g.apply(Command::AddComment { commentaire: cadre("Autre") }).unwrap();
+    assert_eq!(g.commentaires().count(), 2);
+    g.apply(b.inverse).unwrap();
+    assert_eq!(g.commentaires().count(), 1);
+    assert_eq!(g.next_comment_id(), CommentId(3));
+    let mut modifie = g.commentaire(id).unwrap().clone();
+    modifie.titre = "Renommé".into();
+    modifie.position = [0.0, 0.0];
+    aller_retour(&mut g, Command::UpdateComment { commentaire: modifie });
+    aller_retour(&mut g, Command::RemoveComment { id });
+}
+
+#[test]
+fn commentaires_invalides_refuses() {
+    let mut g = Graph::new();
+    let mut c = cadre("x");
+    c.taille = [0.0, 10.0];
+    assert_eq!(g.apply(Command::AddComment { commentaire: c }).unwrap_err(), GraphError::TailleInvalide);
+    let mut c = cadre("x");
+    c.position = [f32::NAN, 0.0];
+    assert_eq!(g.apply(Command::AddComment { commentaire: c }).unwrap_err(), GraphError::NonFinie);
+    assert_eq!(g.apply(Command::RemoveComment { id: CommentId(9) }).unwrap_err(), GraphError::CommentaireInconnu(CommentId(9)));
+    let mut inconnu = cadre("x");
+    inconnu.id = CommentId(5);
+    assert!(g.apply(Command::UpdateComment { commentaire: inconnu }).is_err());
+}
+
+#[test]
+fn commentaires_serialises_et_anciens_fichiers_lisibles() {
+    let mut g = Graph::new();
+    add(&mut g, "texture.bruit");
+    // Sans commentaire, le JSON reste celui d'avant (rétrocompatible dans les deux sens).
+    let json = g.to_json();
+    assert!(!json.contains("commentaires") && !json.contains("next_comment"));
+    assert_eq!(Graph::from_json(&json).unwrap(), g);
+    g.apply(Command::AddComment { commentaire: cadre("Zone") }).unwrap();
+    let json = g.to_json();
+    assert!(json.contains("commentaires"));
+    let relu = Graph::from_json(&json).unwrap();
+    assert_eq!(relu, g);
+    assert_eq!(relu.next_comment_id(), CommentId(2));
+}
+
+#[test]
+fn commentaires_dans_un_lot_atomique() {
+    let mut g = Graph::new();
+    let avant = g.clone();
+    let lot = Command::Batch(vec![
+        Command::AddComment { commentaire: cadre("a") },
+        Command::RemoveComment { id: CommentId(42) },
+    ]);
+    assert!(g.apply(lot).is_err());
+    assert_eq!(g, avant);
+}

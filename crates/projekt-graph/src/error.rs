@@ -1,6 +1,6 @@
 //! Erreurs de validation du graphe.
 
-use crate::{NodeId, PortType};
+use crate::{CommentId, NodeId, PortType};
 
 /// Raison pour laquelle une commande ou un chargement est refusé.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -39,6 +39,22 @@ pub enum GraphError {
     CompteurIncoherent { suivant: u64, max: u64 },
     #[error("résolution invalide : {}x{} (chaque côté entre 1 et 8192)", .0[0], .0[1])]
     ResolutionInvalide([u32; 2]),
+    #[error("le paramètre « {0} » n'est pas numérique : il ne peut pas être lié à un canal")]
+    ParametreNonLiable(String),
+    #[error("le nœud {0:?} n'a pas de sortie Canaux : il ne peut pas servir de source de liaison")]
+    SourceSansCanaux(NodeId),
+    #[error("nom de canal vide")]
+    CanalVide,
+    #[error("le paramètre « {0} » n'est lié à aucun canal")]
+    LiaisonIntrouvable(String),
+    #[error("commentaire inconnu : {0:?}")]
+    CommentaireInconnu(CommentId),
+    #[error("le commentaire {0:?} existe déjà")]
+    CommentaireExistant(CommentId),
+    #[error("identifiant du commentaire {0:?} différent de sa clé dans le fichier")]
+    CommentaireIncoherent(CommentId),
+    #[error("taille de commentaire invalide (au moins 1 de chaque côté)")]
+    TailleInvalide,
     #[error("JSON invalide : {0}")]
     Json(String),
 }

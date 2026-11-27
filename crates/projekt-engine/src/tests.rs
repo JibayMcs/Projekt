@@ -304,3 +304,57 @@ fn format_rgba8_et_pool_par_resolution_et_format() {
     assert_eq!(e.textures_creees(), 3);
     assert_eq!(e.textures_libres(), 0);
 }
+
+fn lier_canal(g: &mut History, node: NodeId, param: &str, source: NodeId, canal: &str, echelle: f32, decalage: f32) {
+    let mut l = projekt_graph::Liaison::new(source, canal);
+    l.echelle = echelle;
+    l.decalage = decalage;
+    g.apply(Command::BindParam { node, param: param.into(), liaison: l }).unwrap();
+}
+
+#[test]
+fn bruit_dont_l_echelle_est_liee_a_un_lfo() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let lfo = ajouter(&mut g, "valeur.lfo");
+    param(&mut g, lfo, "frequence", ParamValue::Float(1.0));
+    let b = ajouter(&mut g, "texture.bruit");
+    param(&mut g, b, "vitesse", ParamValue::Float(0.0));
+    // Témoin : sans liaison, deux temps donnent la même image.
+    e.evaluate(g.graph(), 0.1, &[b]).unwrap();
+    let t1 = e.read_rgba8(b).unwrap();
+    e.evaluate(g.graph(), 0.35, &[b]).unwrap();
+    assert_eq!(t1, e.read_rgba8(b).unwrap());
+    // Liée : echelle = 8 + 6 * lfo, donc l'image suit le temps.
+    lier_canal(&mut g, b, "echelle", lfo, "valeur", 6.0, 8.0);
+    e.evaluate(g.graph(), 0.1, &[b]).unwrap();
+    let a = e.read_rgba8(b).unwrap();
+    let v1 = e.valeur_liee(b, "echelle").cloned();
+    e.evaluate(g.graph(), 0.35, &[b]).unwrap();
+    let c = e.read_rgba8(b).unwrap();
+    let v2 = e.valeur_liee(b, "echelle").cloned();
+    assert_ne!(a, c);
+    assert_ne!(v1, v2);
+    assert!(e.avertissement(b).is_none());
+    // Délier rend la valeur de base.
+    g.apply(Command::UnbindParam { node: b, param: "echelle".into() }).unwrap();
+    e.evaluate(g.graph(), 0.35, &[b]).unwrap();
+    assert!(e.valeur_liee(b, "echelle").is_none());
+    assert_eq!(e.read_rgba8(b).unwrap(), t1);
+}
+
+#[test]
+fn canal_absent_valeur_de_base_et_avertissement() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let lfo = ajouter(&mut g, "valeur.lfo");
+    let b = ajouter(&mut g, "texture.bruit");
+    param(&mut g, b, "vitesse", ParamValue::Float(0.0));
+    e.evaluate(g.graph(), 0.0, &[b]).unwrap();
+    let base = e.read_rgba8(b).unwrap();
+    lier_canal(&mut g, b, "echelle", lfo, "nexiste_pas", 6.0, 8.0);
+    e.evaluate(g.graph(), 0.0, &[b]).unwrap();
+    assert!(e.avertissement(b).is_some_and(|a| a.contains("nexiste_pas")));
+    assert!(e.valeur_liee(b, "echelle").is_none());
+    assert_eq!(e.read_rgba8(b).unwrap(), base);
+}

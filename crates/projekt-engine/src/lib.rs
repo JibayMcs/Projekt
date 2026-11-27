@@ -24,12 +24,12 @@ mod operateurs {
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, SortieTexture, registry};
+use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, ParamValue, SortieTexture, registry};
 
 pub use headless::{Headless, VARIABLE_BACKEND, backends, backends_depuis, creer_headless};
 pub use operateur::{
@@ -89,6 +89,10 @@ struct EtatNoeud {
     erreur: Option<String>,
     /// Texte d'information de l'opérateur (accélérateur, résolution, cadence...).
     info: Option<String>,
+    /// Avertissement non bloquant (canal d'une liaison introuvable...).
+    avertissement: Option<String>,
+    /// Valeurs courantes des paramètres liés à un canal.
+    resolus: BTreeMap<String, ParamValue>,
     duree: Option<Duration>,
 }
 
@@ -113,6 +117,8 @@ impl EtatNoeud {
             source: None,
             erreur: None,
             info: None,
+            avertissement: None,
+            resolus: BTreeMap::new(),
             duree: None,
         }
     }
@@ -141,6 +147,15 @@ pub(crate) fn creer_texture(
     });
     let vue = texture.create_view(&Default::default());
     TextureNoeud { texture, vue, largeur: largeur.max(1), hauteur: hauteur.max(1), format }
+}
+
+/// Texture d'un nœud évalué, en suivant les relais jusqu'à la source.
+fn texture_de(etats: &BTreeMap<NodeId, EtatNoeud>, node: NodeId) -> Option<&TextureNoeud> {
+    let etat = etats.get(&node)?;
+    match etat.source {
+        Some(s) => texture_de(etats, s),
+        None => etat.texture.as_ref().filter(|_| etat.evalue),
+    }
 }
 
 /// Moteur de rendu : possède (ou partage) un device wgpu et l'état d'évaluation.
@@ -239,11 +254,7 @@ impl Engine {
 
     /// Texture de sortie d'un nœud, en suivant les relais (`sortie.ecran`) jusqu'à la source.
     fn texture_noeud(&self, node: NodeId) -> Option<&TextureNoeud> {
-        let etat = self.etats.get(&node)?;
-        match etat.source {
-            Some(s) => self.texture_noeud(s),
-            None => etat.texture.as_ref(),
-        }
+        texture_de(&self.etats, node)
     }
 
     pub fn texture_view(&self, node: NodeId) -> Option<&wgpu::TextureView> {
@@ -267,6 +278,18 @@ impl Engine {
     /// Dernière erreur du nœud (compilation du shader, entrée manquante...), ou `None`.
     pub fn erreur(&self, node: NodeId) -> Option<&str> {
         self.etats.get(&node)?.erreur.as_deref()
+    }
+
+    /// Avertissement non bloquant du nœud (canal d'une liaison introuvable : le paramètre
+    /// garde alors sa valeur de base), ou `None`.
+    pub fn avertissement(&self, node: NodeId) -> Option<&str> {
+        self.etats.get(&node)?.avertissement.as_deref()
+    }
+
+    /// Valeur courante d'un paramètre lié à un canal, telle que le dernier calcul l'a utilisée
+    /// (`None` si le paramètre n'est pas lié, ou son canal absent).
+    pub fn valeur_liee(&self, node: NodeId, param: &str) -> Option<&ParamValue> {
+        self.etats.get(&node)?.resolus.get(param)
     }
 
     /// Durée CPU du dernier recalcul du nœud (encodage et soumission).
@@ -317,14 +340,43 @@ impl Engine {
             }
         }
 
+        // Nœuds de l'ordre pas encore traités pendant cette image (voir `Contexte::texture_precedente`).
+        let mut en_attente: HashSet<NodeId> = ordre.iter().copied().collect();
         let mut rapport = EvalReport::default();
         let mut encodeur =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.image") });
 
         for id in ordre {
+            en_attente.remove(&id);
             let noeud = graph.node(id).expect("nœud de l'ordre topologique");
             let def = registry().get(&noeud.kind);
-            let params = Params::new(noeud, def);
+            // Paramètres liés : valeur du canal source (échelle, décalage, plage), sinon base.
+            let mut resolus: BTreeMap<String, ParamValue> = BTreeMap::new();
+            let mut avertissements: Vec<String> = Vec::new();
+            for (param, l) in &noeud.liaisons {
+                let Some(base) = noeud.params.get(param).cloned().or_else(|| {
+                    def.and_then(|k| k.parametre(param)).map(|p| p.defaut.clone())
+                }) else {
+                    continue;
+                };
+                let canal = self
+                    .etats
+                    .get(&l.source)
+                    .and_then(|e| e.canaux.iter().find(|(n, _)| *n == l.canal))
+                    .map(|(_, v)| *v);
+                match canal {
+                    Some(v) => {
+                        let pd = def.and_then(|k| k.parametre(param));
+                        resolus.insert(param.clone(), valeur_liee(&base, l.appliquer(v), pd));
+                    }
+                    None => avertissements.push(format!(
+                        "paramètre « {param} » : canal « {} » introuvable sur le nœud {}, valeur de base utilisée",
+                        l.canal, l.source.0
+                    )),
+                }
+            }
+            let avertissement = (!avertissements.is_empty()).then(|| avertissements.join(" ; "));
+            let params = Params::new(noeud, def).avec_resolus(&resolus);
             let liens: BTreeMap<String, NodeId> = graph
                 .links()
                 .filter(|l| l.to.node == id)
@@ -336,6 +388,10 @@ impl Engine {
             let mut h = DefaultHasher::new();
             noeud.kind.hash(&mut h);
             format!("{:?}", noeud.params).hash(&mut h);
+            format!("{resolus:?}").hash(&mut h);
+            for l in noeud.liaisons.values() {
+                self.etats.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
+            }
             for (port, src) in &liens {
                 port.hash(&mut h);
                 src.hash(&mut h);
@@ -349,6 +405,8 @@ impl Engine {
                 Some(e) => e,
                 None => EtatNoeud::new(&noeud.kind, &self.device),
             };
+            etat.avertissement = avertissement;
+            etat.resolus = resolus.clone();
             let temporel = etat.operateur.as_ref().is_some_and(|op| op.temporel(&params));
             let sale = !etat.evalue || etat.signature != signature || (temporel && etat.temps != temps);
             if !sale {
@@ -405,12 +463,14 @@ impl Engine {
                     queue: &self.queue,
                     encodeur: &mut encodeur,
                     noeud: id,
-                    params,
+                    params: Params::new(noeud, def).avec_resolus(&etat.resolus),
                     temps,
                     sortie: etat.texture.as_ref(),
                     resolution_projet: projet,
                     dossier_projet: self.dossier_projet.as_deref(),
                     entrees: &entrees,
+                    etats: &self.etats,
+                    en_attente: &en_attente,
                     ressources: &mut self.ressources,
                 };
                 match op.evaluer(&mut ctx) {
@@ -516,6 +576,24 @@ impl Engine {
         drop(donnees);
         tampon.unmap();
         Ok(img)
+    }
+}
+
+/// Valeur de paramètre produite par une liaison : `x` sur toutes les composantes (sauf
+/// l'alpha d'une couleur), au type de la base, bornée par la plage du paramètre.
+fn valeur_liee(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) -> ParamValue {
+    let x = if x.is_finite() { x } else { 0.0 };
+    let x = match pd {
+        Some(p) => x.clamp(p.min.unwrap_or(f32::MIN), p.max.unwrap_or(f32::MAX)),
+        None => x,
+    };
+    match base {
+        ParamValue::Float(_) => ParamValue::Float(x),
+        ParamValue::Int(_) => ParamValue::Int(x.round() as i32),
+        ParamValue::Vec2(_) => ParamValue::Vec2([x; 2]),
+        ParamValue::Vec3(_) => ParamValue::Vec3([x; 3]),
+        ParamValue::Couleur(c) => ParamValue::Couleur([x, x, x, c[3]]),
+        autre => autre.clone(),
     }
 }
 
