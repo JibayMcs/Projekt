@@ -559,6 +559,16 @@ impl App {
                     self.editeur_code(ui, n, maintenant);
                     continue;
                 }
+                if noeud.kind == "texture.retroaction" && p.id == "cible" {
+                    let liste: Vec<(NodeId, String)> =
+                        self.projet.history.graph().nodes().filter(|x| x.id != n).map(|x| (x.id, x.nom.clone())).collect();
+                    if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
+                        && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
+                    {
+                        erreurs.push(e);
+                    }
+                    continue;
+                }
                 let liee = noeud.liaisons.contains_key(&p.id);
                 let nouveau = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner;
                 if let Some(nouveau) = nouveau
@@ -815,6 +825,29 @@ pub fn ajuster(zone: Rect, ratio: f32) -> Rect {
 fn menu_recherche(ui: &mut egui::Ui, texte: &mut String) -> Option<String> {
     ui.label("Ajouter un nœud");
     vue::menu_ajout(ui, texte, true)
+}
+
+/// Liste déroulante de nœuds pour un paramètre `Int` qui désigne un nœud (0 = aucun).
+fn selecteur_noeud(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, noeuds: &[(NodeId, String)]) -> Option<ParamValue> {
+    let actuel = match courant {
+        ParamValue::Int(v) => *v,
+        _ => 0,
+    };
+    let nom = |v: i32| match noeuds.iter().find(|(id, _)| id.0 as i64 == v as i64) {
+        _ if v == 0 => "Aucun (sa propre entrée)".to_string(),
+        Some((id, nom)) => format!("{nom} (#{})", id.0),
+        None => format!("#{v} (introuvable)"),
+    };
+    ui.label(&p.libelle);
+    let mut x = actuel;
+    egui::ComboBox::from_id_salt(("noeud", &p.id)).selected_text(nom(actuel)).width(ui.available_width() - 70.0).show_ui(ui, |ui| {
+        ui.selectable_value(&mut x, 0, nom(0));
+        for (id, n) in noeuds {
+            ui.selectable_value(&mut x, id.0 as i32, format!("{n} (#{})", id.0));
+        }
+    });
+    ui.add_space(4.0);
+    (x != actuel).then_some(ParamValue::Int(x))
 }
 
 /// Contrôle d'un paramètre ; renvoie la nouvelle valeur si l'utilisateur l'a changée.
