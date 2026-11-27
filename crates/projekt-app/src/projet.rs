@@ -52,7 +52,8 @@ impl Projet {
         g.revision() != self.revision_enregistree
             && !(g.nodes().eq(self.enregistre.nodes())
                 && g.links().eq(self.enregistre.links())
-                && g.resolution() == self.enregistre.resolution())
+                && g.resolution() == self.enregistre.resolution()
+                && g.ableton() == self.enregistre.ableton())
     }
 
     pub fn a_sauvegarder_auto(&self) -> bool {
@@ -257,6 +258,32 @@ mod tests {
         assert!(p.modifie());
         p.history.undo().unwrap();
         assert!(!p.modifie());
+    }
+
+    #[test]
+    fn les_reglages_ableton_sont_enregistres_et_les_anciens_fichiers_se_chargent() {
+        let d = dossier_temp("ableton");
+        let chemin = d.join("a.projekt");
+        // Un fichier d'avant les réglages Ableton (sans champ `ableton`) se charge tel quel.
+        let ancien = Projet::demo();
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&chemin, ancien.history.graph().to_json()).unwrap();
+        let mut p = Projet::ouvrir(&chemin).unwrap();
+        assert!(p.history.graph().ableton().est_vide());
+        assert!(!p.modifie());
+
+        let reglages = projekt_graph::Ableton {
+            scenes: vec!["intro.projekt".into(), "drop.projekt".into()],
+            noms_slots: [(1, "Kick".to_string())].into_iter().collect(),
+        };
+        p.history.apply(Command::SetAbleton { ableton: reglages.clone() }).unwrap();
+        assert!(p.modifie(), "un réglage Ableton est une modification");
+        p.enregistrer_sous(&chemin).unwrap();
+        assert!(!p.modifie());
+        let q = Projet::ouvrir(&chemin).unwrap();
+        assert_eq!(q.history.graph().ableton(), &reglages);
+        assert_eq!(q.history.graph().ableton().scene(2), Some("drop.projekt"));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

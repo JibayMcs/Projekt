@@ -13,6 +13,7 @@ pub mod courbes;
 pub mod ecrans;
 pub mod gpu;
 pub mod liaison;
+pub mod master;
 pub mod presse_papiers;
 pub mod projet;
 pub mod recherche;
