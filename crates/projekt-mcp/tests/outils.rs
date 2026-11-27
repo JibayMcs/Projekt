@@ -124,7 +124,7 @@ impl Hote for HoteMemoire {
         rapport_canaux(self.history.graph(), noeuds.as_deref(), |n| e.canaux(n).to_vec())
     }
 
-    fn enregistrer(&mut self, chemin: Option<PathBuf>) -> Result<PathBuf, String> {
+    fn enregistrer(&mut self, chemin: Option<PathBuf>, _ecraser: bool) -> Result<PathBuf, String> {
         let cible = chemin.or_else(|| self.chemin.clone()).ok_or("le projet n'a pas de fichier")?;
         std::fs::write(&cible, self.history.graph().to_json()).map_err(|e| e.to_string())?;
         self.chemin = Some(cible.clone());
@@ -168,8 +168,8 @@ impl Hote for HoteSansAbleton {
     fn canaux(&mut self, n: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String> {
         self.0.canaux(n)
     }
-    fn enregistrer(&mut self, c: Option<PathBuf>) -> Result<PathBuf, String> {
-        self.0.enregistrer(c)
+    fn enregistrer(&mut self, c: Option<PathBuf>, ecraser: bool) -> Result<PathBuf, String> {
+        self.0.enregistrer(c, ecraser)
     }
     fn ouvrir(&mut self, c: PathBuf) -> Result<PathBuf, String> {
         self.0.ouvrir(c)

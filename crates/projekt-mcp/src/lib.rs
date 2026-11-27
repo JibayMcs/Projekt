@@ -88,7 +88,8 @@ pub trait Hote {
     /// dernière image rendue les a produits (voir [`rapport_canaux`]).
     fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String>;
     /// Enregistre le projet ouvert, dans `chemin` s'il est donné. Renvoie le fichier écrit.
-    fn enregistrer(&mut self, chemin: Option<PathBuf>) -> Result<PathBuf, String>;
+    /// `ecraser` autorise à écraser un fichier existant qui n'est pas le projet ouvert.
+    fn enregistrer(&mut self, chemin: Option<PathBuf>, ecraser: bool) -> Result<PathBuf, String>;
     /// Ouvre un projet à la place du projet courant. Renvoie le fichier ouvert.
     fn ouvrir(&mut self, chemin: PathBuf) -> Result<PathBuf, String>;
     /// Instantané de l'état Ableton, si disponible.
@@ -107,7 +108,7 @@ pub enum Requete {
     Annuler { force: bool },
     Refaire { force: bool },
     Canaux { noeuds: Option<Vec<NodeId>> },
-    Enregistrer { chemin: Option<PathBuf> },
+    Enregistrer { chemin: Option<PathBuf>, ecraser: bool },
     Ouvrir { chemin: PathBuf },
     Ableton,
 }
@@ -168,7 +169,7 @@ fn repondre(hote: &mut dyn Hote, m: Message) {
         Requete::Annuler { force } => Reponse::Historique(hote.annuler(force)),
         Requete::Refaire { force } => Reponse::Historique(hote.refaire(force)),
         Requete::Canaux { noeuds } => Reponse::Canaux(hote.canaux(noeuds)),
-        Requete::Enregistrer { chemin } => Reponse::Chemin(hote.enregistrer(chemin)),
+        Requete::Enregistrer { chemin, ecraser } => Reponse::Chemin(hote.enregistrer(chemin, ecraser)),
         Requete::Ouvrir { chemin } => Reponse::Chemin(hote.ouvrir(chemin)),
         Requete::Ableton => Reponse::Ableton(hote.ableton()),
     };

@@ -118,8 +118,10 @@ pub struct CanauxParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EnregistrerParams {
-    /// Fichier où enregistrer ; absent : le fichier du projet ouvert.
+    /// Fichier `.projekt` où enregistrer ; absent : le fichier du projet ouvert.
     pub chemin: Option<String>,
+    /// Autorise à écraser un fichier existant qui n'est pas le projet ouvert (faux par défaut).
+    pub ecraser: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -300,11 +302,12 @@ impl Outils {
 
     #[tool(
         name = "save_project",
-        description = "Enregistre le projet ouvert, dans `chemin` s'il est donné (sinon dans le fichier du projet). Renvoie le fichier écrit."
+        description = "Enregistre le projet ouvert, dans `chemin` s'il est donné (sinon dans le fichier du projet). `chemin` doit se terminer par .projekt, et son dossier exister. Un fichier existant qui n'est pas le projet ouvert n'est écrasé qu'avec ecraser=true. Renvoie le fichier écrit."
     )]
     async fn save_project(&self, Parameters(p): Parameters<EnregistrerParams>) -> CallToolResult {
         let chemin = p.chemin.map(PathBuf::from);
-        match self.demander(Requete::Enregistrer { chemin }).await {
+        let ecraser = p.ecraser.unwrap_or(false);
+        match self.demander(Requete::Enregistrer { chemin, ecraser }).await {
             Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "enregistre": true, "chemin": c })),
             Ok(Reponse::Chemin(Err(m))) => texte_erreur(m),
             Ok(_) => inattendu(),
@@ -314,7 +317,7 @@ impl Outils {
 
     #[tool(
         name = "open_project",
-        description = "Ouvre un fichier .projekt à la place du projet courant. Refusé si le projet courant a des modifications non enregistrées : enregistrer d'abord (save_project)."
+        description = "Ouvre un fichier .projekt à la place du projet courant. `chemin` doit se terminer par .projekt. Refusé si le projet courant a des modifications non enregistrées : enregistrer d'abord (save_project)."
     )]
     async fn open_project(&self, Parameters(p): Parameters<OuvrirParams>) -> CallToolResult {
         match self.demander(Requete::Ouvrir { chemin: PathBuf::from(p.chemin) }).await {
