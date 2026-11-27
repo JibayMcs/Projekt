@@ -89,25 +89,26 @@ pub fn bornes(series: &[(String, Serie)]) -> (f32, f32) {
     (min - marge, max + marge)
 }
 
-/// Dessine les courbes du nœud dans une zone de `taille`, la plus récente à droite.
-pub fn dessiner(ui: &mut egui::Ui, taille: Vec2, series: &[(String, Serie)], maintenant: f32) {
+/// Dessine les courbes du nœud dans une zone de `taille`, la plus récente à droite. `ech` est
+/// l'échelle du dessin (épaisseurs et marges), celle de l'éditeur.
+pub fn dessiner(ui: &mut egui::Ui, taille: Vec2, series: &[(String, Serie)], maintenant: f32, ech: f32) {
     let (zone, _) = ui.allocate_exact_size(taille, egui::Sense::hover());
     let p = ui.painter_at(zone);
-    p.rect_filled(zone, 2.0, Color32::from_gray(18));
+    p.rect_filled(zone, 2.0 * ech, Color32::from_gray(18));
     let (min, max) = bornes(series);
     let vers_ecran = |t: f32, v: f32| -> Pos2 {
         let x = zone.right() - (maintenant - t) / FENETRE * zone.width();
-        let y = zone.bottom() - 2.0 - (v - min) / (max - min) * (zone.height() - 4.0);
+        let y = zone.bottom() - 2.0 * ech - (v - min) / (max - min) * (zone.height() - 4.0 * ech);
         pos2(x, y)
     };
     if min < 0.0 && max > 0.0 {
         let y = vers_ecran(maintenant, 0.0).y;
-        p.line_segment([pos2(zone.left(), y), pos2(zone.right(), y)], Stroke::new(1.0, Color32::from_gray(60)));
+        p.line_segment([pos2(zone.left(), y), pos2(zone.right(), y)], Stroke::new(ech, Color32::from_gray(60)));
     }
     for (i, (_, s)) in series.iter().enumerate() {
         let points: Vec<Pos2> = s.iter().map(|(t, v)| vers_ecran(*t, *v)).collect();
         if points.len() >= 2 {
-            p.add(egui::Shape::line(points, Stroke::new(1.3, COULEURS[i % COULEURS.len()])));
+            p.add(egui::Shape::line(points, Stroke::new(1.3 * ech, COULEURS[i % COULEURS.len()])));
         }
     }
     // Légende : nom et valeur courante de chaque canal.

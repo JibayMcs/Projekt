@@ -155,6 +155,33 @@ echec() {
     journal "  ECHEC : $*"
 }
 
+# Zoom de la vue (champ « zoom » du fichier de positions), vide si absent.
+zoom_courant() {
+    python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("zoom", ""))' "$positions" 2>/dev/null
+}
+
+# Zoom molette à (x, y) jusqu'à ce que le zoom de la vue atteigne la valeur donnée (à 25 % près : un cran de molette change le zoom d'un facteur d'environ 1,5).
+zoom_vers() {
+    cible=$1
+    mx=$2
+    my=$3
+    xdotool mousemove "$((mx + OX))" "$((my + OY))"
+    n=0
+    while [ "$n" -lt 60 ]; do
+        sleep 0.35
+        z=$(zoom_courant)
+        [ -n "$z" ] || { echec "zoom-vers : zoom inconnu (PROJEKT_ESSAI_POSITIONS absent ?)"; return; }
+        ok=$(awk -v z="$z" -v c="$cible" 'BEGIN { d = z / c - 1; print (d < 0.25 && d > -0.25) ? 1 : 0 }')
+        if [ "$ok" -eq 1 ]; then
+            journal "  zoom de la vue : $z (cible $cible, $n crans)"
+            return
+        fi
+        if awk -v z="$z" -v c="$cible" 'BEGIN { exit !(z < c) }'; then cran 4 1; else cran 5 1; fi
+        n=$((n + 1))
+    done
+    echec "zoom-vers : cible $cible non atteinte (zoom $z)"
+}
+
 # Zoom molette sur un nœud jusqu'au facteur donné (relatif à sa largeur au début de l'étape).
 # Facteur > 1 : zoom avant (molette vers le haut) ; facteur < 1 : zoom arrière.
 zoomer_noeud() {
@@ -202,6 +229,9 @@ jouer() {
         clic)
             set -- $arg
             xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1 ;;
+        clic-droit)
+            set -- $arg
+            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 3 ;;
         double-clic)
             set -- $arg
             xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click --repeat 2 --delay 120 1 ;;
@@ -243,6 +273,10 @@ jouer() {
             else
                 echec "$LOCALISER_ERREUR"
             fi ;;
+        zoom-vers)
+            # Syntaxe : zoom-vers ZOOM X Y
+            set -- $arg
+            zoom_vers "$1" "$2" "$3" ;;
         zoomer-noeud)
             # Syntaxe : zoomer-noeud NOM | FACTEUR
             nom=${arg% | *}

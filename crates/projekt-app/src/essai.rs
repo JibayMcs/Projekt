@@ -17,6 +17,53 @@ use serde_json::{Value, json};
 pub const VARIABLE_ACTIVATION: &str = "PROJEKT_ESSAI";
 pub const VARIABLE_POSITIONS: &str = "PROJEKT_ESSAI_POSITIONS";
 
+/// Variable qui active la mesure du coût par image (`PROJEKT_PROFIL=1`, ou `gpu`) : une ligne par
+/// seconde sur la sortie d'erreur, voir docs/essai-gui.md.
+pub const VARIABLE_PROFIL: &str = "PROJEKT_PROFIL";
+
+/// Moyennes, sur une seconde, du coût par image (millisecondes) des étapes d'une image.
+pub struct Profil {
+    /// Attendre la fin du travail GPU à chaque image (`PROJEKT_PROFIL=gpu`) pour compter son coût.
+    pub gpu: bool,
+    depuis: std::time::Instant,
+    images: u32,
+    /// Somme par étape : évaluation du moteur, aperçus, éditeur de nœuds, image entière.
+    somme: [f64; 4],
+    evalues: u64,
+}
+
+impl Profil {
+    pub fn depuis_env() -> Option<Self> {
+        let v = std::env::var(VARIABLE_PROFIL).ok();
+        matches!(v.as_deref(), Some("1" | "gpu"))
+            .then(|| Self { gpu: v.as_deref() == Some("gpu"), depuis: std::time::Instant::now(), images: 0, somme: [0.0; 4], evalues: 0 })
+    }
+
+    /// Enregistre une image : durées en millisecondes (évaluation, aperçus, éditeur, total) et
+    /// nombre de nœuds évalués.
+    pub fn image(&mut self, ms: [f64; 4], evalues: usize) {
+        self.images += 1;
+        self.evalues += evalues as u64;
+        for (s, m) in self.somme.iter_mut().zip(ms) {
+            *s += m;
+        }
+        let ecoule = self.depuis.elapsed().as_secs_f64();
+        if ecoule >= 1.0 {
+            let n = f64::from(self.images);
+            eprintln!(
+                "profil : {:.0} i/s | evaluation {:.2} ms | apercus {:.2} ms | editeur {:.2} ms | image {:.2} ms | {:.0} nœuds evalues/image",
+                n / ecoule,
+                self.somme[0] / n,
+                self.somme[1] / n,
+                self.somme[2] / n,
+                self.somme[3] / n,
+                self.evalues as f64 / n,
+            );
+            *self = Self { gpu: self.gpu, depuis: std::time::Instant::now(), images: 0, somme: [0.0; 4], evalues: 0 };
+        }
+    }
+}
+
 /// Écriture des positions des nœuds : fichier cible et dernier contenu écrit (pour ne réécrire
 /// que les changements).
 pub struct Positions {
@@ -41,14 +88,14 @@ impl Positions {
         Some(Self { chemin: chemin?, dernier: String::new() })
     }
 
-    /// Écrit la zone de l'éditeur et les en-têtes `titres` (identifiant, nom, rectangle) si
+    /// Écrit la zone de l'éditeur, le zoom de la vue et les en-têtes `titres` (identifiant, nom, rectangle) si
     /// leur contenu a changé. Écriture atomique : le scénario ne lit jamais un fichier partiel.
-    pub fn ecrire(&mut self, zone: Rect, echelle: f32, titres: &[(NodeId, String, Rect)]) -> Result<(), String> {
+    pub fn ecrire(&mut self, zone: Rect, echelle: f32, zoom: f32, titres: &[(NodeId, String, Rect)]) -> Result<(), String> {
         let noeuds: Vec<Value> = titres
             .iter()
             .map(|(id, nom, r)| json!({ "id": id.0, "nom": nom, "rect": rect_json(*r) }))
             .collect();
-        let texte = json!({ "echelle": echelle, "zone": rect_json(zone), "noeuds": noeuds }).to_string();
+        let texte = json!({ "echelle": echelle, "zoom": zoom, "zone": rect_json(zone), "noeuds": noeuds }).to_string();
         if texte == self.dernier {
             return Ok(());
         }
@@ -88,7 +135,7 @@ mod tests {
         let mut p = Positions::depuis(Some("1"), Some(chemin.clone())).unwrap();
         let zone = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
         let titres = [(NodeId(7), "Bruit de repli".to_string(), Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(90.0, 18.0)))];
-        p.ecrire(zone, 1.0, &titres).unwrap();
+        p.ecrire(zone, 1.0, 1.0, &titres).unwrap();
         let texte = std::fs::read_to_string(&chemin).unwrap();
         let json: Value = serde_json::from_str(&texte).unwrap();
         assert_eq!(json["noeuds"][0]["nom"], "Bruit de repli");
@@ -96,7 +143,7 @@ mod tests {
         assert_eq!(json["noeuds"][0]["rect"]["largeur"], 90.0);
         assert_eq!(json["zone"]["hauteur"], 600.0);
         std::fs::remove_file(&chemin).unwrap();
-        p.ecrire(zone, 1.0, &titres).unwrap();
+        p.ecrire(zone, 1.0, 1.0, &titres).unwrap();
         assert!(!chemin.exists(), "un contenu identique n'est pas réécrit");
         std::fs::remove_dir_all(&dossier).unwrap();
     }

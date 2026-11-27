@@ -11,9 +11,116 @@ use projekt_graph::{Command, Commentaire, GenreCommentaire, History, NodeId, Por
 use crate::apercus::Apercus;
 use crate::courbes::{self, HistoriqueCanaux};
 use crate::recherche::rechercher;
-use crate::sync::{self, appliquer};
+use crate::sync::{self, ECHELLE_EDITEUR, appliquer};
 
 pub const MINIATURE: egui::Vec2 = egui::vec2(168.0, 94.5);
+
+/// Nœud calculé montré par un composant : la source de sa première sortie Texture.
+pub fn apercu_de_composant(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
+    let p = g.sorties_de(c).into_iter().find(|p| p.type_ == PortType::Texture)?;
+    let s = g.port_du_composant(c, &p.nom, false)?;
+    g.source_effective(&PortRef { node: s, port: composant::PORT_SORTIE_INTERNE.into() })
+}
+
+/// Plage du zoom de l'éditeur (pixels d'écran par unité du graphe).
+pub const ZOOM_MIN: f32 = 0.2;
+pub const ZOOM_MAX: f32 = 3.0;
+/// Sensibilité du zoom à la molette (egui : 1/200 par défaut).
+pub const VITESSE_MOLETTE: f32 = 1.0 / 350.0;
+/// Vitesse du zoom animé : part du chemin parcourue par seconde (exponentielle).
+const VITESSE_ZOOM: f32 = 16.0;
+
+/// Style de l'éditeur : texte net à tous les zooms (le style est dessiné à l'échelle maximale
+/// puis la scène est réduite : voir [`ECHELLE_EDITEUR`]) et plage de zoom de l'éditeur.
+pub fn style_editeur() -> egui_snarl::ui::SnarlStyle {
+    let mut style = egui_snarl::ui::SnarlStyle::new();
+    style.crisp_magnified_text = Some(true);
+    style.min_scale = Some(ZOOM_MIN);
+    style.max_scale = Some(ZOOM_MAX);
+    style
+}
+
+/// Zoom animé : la vue demandée par la molette, le pavé tactile ou le cadrage est atteinte en
+/// douceur. Toutes les transformations sont dans le repère du graphe (graphe vers écran).
+#[derive(Default)]
+pub struct AnimationVue {
+    /// Vue à atteindre pendant une animation.
+    cible: Option<TSTransform>,
+    /// Vue donnée à l'éditeur à l'image précédente.
+    dernier: Option<TSTransform>,
+}
+
+impl AnimationVue {
+    /// Vrai pendant qu'une animation est en cours.
+    pub fn en_cours(&self) -> bool {
+        self.cible.is_some()
+    }
+
+    /// Vue à afficher cette image. `voulu` : vue calculée par l'éditeur (glisser, molette),
+    /// `imposee` : cadrage demandé par l'application, `entree_zoom` : zoom ou défilement reçu
+    /// cette image, `dt` : durée de l'image (secondes).
+    pub fn avancer(&mut self, voulu: TSTransform, imposee: Option<TSTransform>, entree_zoom: bool, dt: f32) -> TSTransform {
+        let Some(prev) = self.dernier else {
+            let v = imposee.map_or(voulu, borner);
+            self.dernier = Some(v);
+            self.cible = None;
+            return v;
+        };
+        let mut courant = voulu;
+        if let Some(i) = imposee {
+            self.cible = Some(borner(i));
+            courant = prev;
+        } else if (voulu.scaling / prev.scaling - 1.0).abs() > 1e-4 {
+            if entree_zoom {
+                // Le zoom demandé (sur la vue affichée) s'applique à la cible : plusieurs crans
+                // de molette s'additionnent au lieu de se perdre dans l'animation.
+                let z = voulu * prev.inverse();
+                let mut cible = z * self.cible.unwrap_or(prev);
+                if cible.scaling < ZOOM_MIN || cible.scaling > ZOOM_MAX {
+                    let k = cible.scaling.clamp(ZOOM_MIN, ZOOM_MAX) / cible.scaling;
+                    let pivot = z.translation / (1.0 - z.scaling);
+                    cible = TSTransform::new(pivot + (cible.translation - pivot) * k, cible.scaling * k);
+                }
+                self.cible = Some(cible);
+                courant = prev;
+            } else {
+                // Changement de vue sans geste (nouveau niveau) : pas d'animation.
+                self.cible = None;
+            }
+        } else if let Some(c) = self.cible.as_mut() {
+            // Glisser pendant l'animation : la cible suit.
+            c.translation += voulu.translation - prev.translation;
+        }
+        if let Some(c) = self.cible {
+            let alpha = 1.0 - (-VITESSE_ZOOM * dt.clamp(0.001, 0.1)).exp();
+            courant = vers(courant, c, alpha);
+            let proche = (courant.scaling / c.scaling).ln().abs() < 0.002 && (courant.translation - c.translation).length() < 0.25;
+            if proche {
+                courant = c;
+                self.cible = None;
+            }
+        }
+        self.dernier = Some(courant);
+        courant
+    }
+}
+
+fn borner(t: TSTransform) -> TSTransform {
+    TSTransform::new(t.translation, t.scaling.clamp(ZOOM_MIN, ZOOM_MAX))
+}
+
+/// Avance de la fraction `alpha` de `a` vers `b` : l'échelle de façon géométrique, autour du
+/// point de l'écran qui reste fixe (celui du curseur pendant un zoom), sinon en translation.
+fn vers(a: TSTransform, b: TSTransform, alpha: f32) -> TSTransform {
+    let r = b.scaling / a.scaling;
+    let k = r.powf(alpha);
+    if (1.0 - r).abs() > 1e-4 {
+        let pivot = (b.translation - a.translation * r) / (1.0 - r);
+        TSTransform::new(pivot + (a.translation - pivot) * k, a.scaling * k)
+    } else {
+        TSTransform::new(a.translation + (b.translation - a.translation) * alpha, a.scaling)
+    }
+}
 
 pub fn couleur_port(t: PortType) -> Color32 {
     match t {
@@ -103,7 +210,10 @@ pub struct Vue<'a> {
     pub geste: u64,
     pub message: &'a mut Option<String>,
     pub recherche: &'a mut Recherche,
+    /// Vue de l'éditeur, du repère du graphe vers l'écran (échelle = zoom affiché).
     pub transform: &'a mut TSTransform,
+    pub animation: &'a mut AnimationVue,
+    pub ctx: egui::Context,
     /// Vue à imposer à cette image (cadrer la sélection, tout cadrer).
     pub cible: &'a mut Option<TSTransform>,
     pub courbes: &'a HistoriqueCanaux,
@@ -133,10 +243,7 @@ impl Vue<'_> {
 
     /// Nœud calculé montré par un composant : la source de sa première sortie Texture.
     fn apercu_composant(&self, c: NodeId) -> Option<NodeId> {
-        let g = self.history.graph();
-        let p = g.sorties_de(c).into_iter().find(|p| p.type_ == PortType::Texture)?;
-        let s = g.port_du_composant(c, &p.nom, false)?;
-        g.source_effective(&PortRef { node: s, port: composant::PORT_SORTIE_INTERNE.into() })
+        apercu_de_composant(self.history.graph(), c)
     }
 }
 
@@ -175,9 +282,9 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         snarl: &Snarl<NodeId>,
     ) -> egui::Frame {
         if self.moteur.erreur(snarl[node]).is_some() {
-            default.stroke(Stroke::new(2.0, Color32::from_rgb(230, 60, 60))).fill(Color32::from_rgb(60, 24, 24))
+            default.stroke(Stroke::new(2.0 * ECHELLE_EDITEUR, Color32::from_rgb(230, 60, 60))).fill(Color32::from_rgb(60, 24, 24))
         } else if self.surlignes.contains(&snarl[node]) {
-            default.stroke(Stroke::new(2.0, Color32::from_rgb(110, 170, 250)))
+            default.stroke(Stroke::new(2.0 * ECHELLE_EDITEUR, Color32::from_rgb(110, 170, 250)))
         } else {
             default
         }
@@ -239,35 +346,37 @@ impl SnarlViewer<NodeId> for Vue<'_> {
             let interne = g.enfants(Some(id)).filter(|n| !composant::est_kind_port(&n.kind)).count();
             let exposes = g.parametres_exposes(id).len();
             ui.weak(format!("{interne} nœud(s), {exposes} paramètre(s) exposé(s)"));
-            if let Some(t) = self.apercu_composant(id).and_then(|s| self.apercus.id(s)) {
-                ui.add(egui::Image::new(SizedTexture::new(t, MINIATURE)));
+            if let Some(t) = self.apercu_composant(id).and_then(|s| self.apercus.id_miniature(s)) {
+                ui.add(egui::Image::new(SizedTexture::new(t, MINIATURE * ECHELLE_EDITEUR)));
             }
             return;
         }
+        let k = ECHELLE_EDITEUR;
+        let mini = MINIATURE * k;
         let courbes = self.courbes.series(id);
         if courbes.is_empty() {
             if let Some(v) = self.moteur.valeur(id) {
                 ui.monospace(format!("{v:+.3}"));
             }
         } else {
-            courbes::dessiner(ui, vec2(MINIATURE.x, 46.0), courbes, self.temps);
+            courbes::dessiner(ui, vec2(mini.x, 46.0 * k), courbes, self.temps, k);
         }
         let veut_image = self
             .kind_de(id)
             .is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture) || k.id == "sortie.ecran");
         if veut_image {
-            match self.apercus.id(id) {
+            match self.apercus.id_miniature(id) {
                 Some(t) => {
-                    ui.add(egui::Image::new(SizedTexture::new(t, MINIATURE)));
+                    ui.add(egui::Image::new(SizedTexture::new(t, mini)));
                 }
                 None => {
-                    let (r, _) = ui.allocate_exact_size(MINIATURE, egui::Sense::hover());
-                    ui.painter().rect_filled(r, 2.0, Color32::from_gray(20));
+                    let (r, _) = ui.allocate_exact_size(mini, egui::Sense::hover());
+                    ui.painter().rect_filled(r, 2.0 * k, Color32::from_gray(20));
                 }
             }
         }
         if let Some(i) = self.moteur.info(id) {
-            ui.add_sized(vec2(MINIATURE.x, 0.0), egui::Label::new(egui::RichText::new(i).weak().small()).wrap());
+            ui.add_sized(vec2(mini.x, 0.0), egui::Label::new(egui::RichText::new(i).weak().small()).wrap());
         }
         // Pastille de liaison : « param ← Source.canal » et valeur courante animée.
         if let Some(n) = self.history.graph().node(id) {
@@ -283,7 +392,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         if let Some(e) = self.moteur.erreur(id) {
             let court: String = e.lines().take(4).collect::<Vec<_>>().join("\n");
             ui.add_sized(
-                vec2(MINIATURE.x, 0.0),
+                vec2(mini.x, 0.0),
                 egui::Label::new(egui::RichText::new(court).color(Color32::from_rgb(255, 130, 130)).small()).wrap(),
             );
         }
@@ -294,6 +403,8 @@ impl SnarlViewer<NodeId> for Vue<'_> {
     }
 
     fn show_graph_menu(&mut self, pos: egui::Pos2, ui: &mut egui::Ui, _snarl: &mut Snarl<NodeId>) {
+        // Position donnée dans le repère de l'éditeur : retour au repère du graphe.
+        let pos = (pos.to_vec2() / ECHELLE_EDITEUR).to_pos2();
         ui.label("Ajouter un nœud");
         if let Some(kind) = menu_ajout(ui, self.recherche, true, self.niveau.is_some()) {
             match self.history.graph().commande_ajouter(&kind, [pos.x, pos.y], self.niveau) {
@@ -378,9 +489,95 @@ impl SnarlViewer<NodeId> for Vue<'_> {
     }
 
     fn current_transform(&mut self, to_global: &mut TSTransform, _snarl: &mut Snarl<NodeId>) {
-        if let Some(t) = self.cible.take() {
-            *to_global = t;
+        // L'éditeur travaille à l'échelle ECHELLE_EDITEUR : on lui parle dans son repère et on
+        // expose à l'application la vue du repère du graphe.
+        let k = ECHELLE_EDITEUR;
+        let voulu = TSTransform::new(to_global.translation, to_global.scaling * k);
+        let (entree_zoom, dt) = self.ctx.input(|i| (i.zoom_delta() != 1.0 || i.smooth_scroll_delta != vec2(0.0, 0.0), i.stable_dt));
+        let vue = self.animation.avancer(voulu, self.cible.take(), entree_zoom, dt);
+        *self.transform = vue;
+        *to_global = TSTransform::new(vue.translation, vue.scaling / k);
+    }
+}
+
+#[cfg(test)]
+mod tests_animation {
+    use super::*;
+
+    fn pos(t: TSTransform, p: egui::Pos2) -> egui::Pos2 {
+        t * p
+    }
+
+    #[test]
+    fn la_premiere_vue_est_acceptee_telle_quelle() {
+        let mut a = AnimationVue::default();
+        let v = TSTransform::new(vec2(10.0, 20.0), 1.0);
+        assert_eq!(a.avancer(v, None, false, 0.016), v);
+        assert!(!a.en_cours());
+    }
+
+    #[test]
+    fn un_zoom_a_la_molette_est_anime_et_garde_le_point_sous_le_curseur() {
+        let mut a = AnimationVue::default();
+        let depart = TSTransform::new(vec2(100.0, 50.0), 1.0);
+        a.avancer(depart, None, false, 0.016);
+        // Zoom x2 autour du curseur (400, 300), comme le fait la scène d'egui.
+        let curseur = egui::pos2(400.0, 300.0);
+        let sous = depart.inverse() * curseur;
+        let voulu = depart * TSTransform::from_translation(sous.to_vec2()) * TSTransform::from_scaling(2.0) * TSTransform::from_translation(-sous.to_vec2());
+        let premiere = a.avancer(voulu, None, true, 0.016);
+        assert!(a.en_cours(), "le zoom est animé");
+        assert!(premiere.scaling > 1.0 && premiere.scaling < 2.0, "la vue affichée est en chemin : {}", premiere.scaling);
+        // Le point du graphe sous le curseur reste sous le curseur pendant toute l'animation.
+        assert!((pos(premiere, sous) - curseur).length() < 0.05);
+        let mut courant = premiere;
+        for _ in 0..200 {
+            courant = a.avancer(courant, None, false, 0.016);
+            assert!((pos(courant, sous) - curseur).length() < 0.05);
         }
-        *self.transform = *to_global;
+        assert!(!a.en_cours());
+        assert!((courant.scaling - 2.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn des_crans_successifs_s_additionnent_et_le_zoom_reste_borne() {
+        let mut a = AnimationVue::default();
+        let mut vue = TSTransform::new(vec2(0.0, 0.0), 1.0);
+        a.avancer(vue, None, false, 0.016);
+        let curseur = egui::pos2(300.0, 200.0);
+        for _ in 0..30 {
+            let sous = vue.inverse() * curseur;
+            let voulu = vue * TSTransform::from_translation(sous.to_vec2()) * TSTransform::from_scaling(1.5) * TSTransform::from_translation(-sous.to_vec2());
+            vue = a.avancer(voulu, None, true, 0.016);
+            assert!(vue.scaling <= ZOOM_MAX + 1e-3);
+        }
+        for _ in 0..300 {
+            vue = a.avancer(vue, None, false, 0.016);
+        }
+        assert!((vue.scaling - ZOOM_MAX).abs() < 1e-3, "{}", vue.scaling);
+    }
+
+    #[test]
+    fn un_cadrage_impose_est_anime_vers_la_cible_bornee() {
+        let mut a = AnimationVue::default();
+        let depart = TSTransform::new(vec2(0.0, 0.0), 1.0);
+        a.avancer(depart, None, false, 0.016);
+        let cible = TSTransform::new(vec2(200.0, 100.0), 0.01);
+        let mut courant = a.avancer(depart, Some(cible), false, 0.016);
+        assert!(a.en_cours());
+        for _ in 0..400 {
+            courant = a.avancer(courant, None, false, 0.016);
+        }
+        assert!((courant.scaling - ZOOM_MIN).abs() < 1e-3);
+        assert!(!a.en_cours());
+    }
+
+    #[test]
+    fn le_glisser_n_est_pas_retarde() {
+        let mut a = AnimationVue::default();
+        let depart = TSTransform::new(vec2(0.0, 0.0), 1.0);
+        a.avancer(depart, None, false, 0.016);
+        let glisse = TSTransform::new(vec2(30.0, -10.0), 1.0);
+        assert_eq!(a.avancer(glisse, None, false, 0.016), glisse);
     }
 }
