@@ -6,3 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+projekt-graph = { path = "../projekt-graph" }
+wgpu.workspace = true
+bytemuck = { workspace = true, features = ["derive"] }
+pollster.workspace = true
+image.workspace = true
+thiserror.workspace = true
