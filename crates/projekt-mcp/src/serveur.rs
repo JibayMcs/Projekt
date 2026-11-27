@@ -59,9 +59,19 @@ impl Drop for ServeurMcp {
     }
 }
 
+/// Réveil de l'application : appelé par le serveur à chaque requête reçue, après l'avoir mise
+/// dans le [`Pont`]. Il doit réveiller la boucle de l'interface (par exemple
+/// `egui::Context::request_repaint`), qui ne tourne pas forcément : fenêtre réduite ou cachée.
+pub type Reveil = std::sync::Arc<dyn Fn() + Send + Sync>;
+
 /// Démarre le serveur sur `127.0.0.1:port` (0 : port libre au choix). Renvoie le serveur et
 /// le [`Pont`] que l'application doit traiter.
 pub fn demarrer(port: u16) -> std::io::Result<(ServeurMcp, Pont)> {
+    demarrer_avec_reveil(port, std::sync::Arc::new(|| {}))
+}
+
+/// Comme [`demarrer`], avec le réveil `reveil` appelé à chaque requête.
+pub fn demarrer_avec_reveil(port: u16, reveil: Reveil) -> std::io::Result<(ServeurMcp, Pont)> {
     let ecoute = TcpListener::bind(("127.0.0.1", port))?;
     ecoute.set_nonblocking(true)?;
     let adresse = ecoute.local_addr()?;
@@ -78,7 +88,7 @@ pub fn demarrer(port: u16) -> std::io::Result<(ServeurMcp, Pont)> {
         };
         rt.block_on(async move {
             let Ok(ecoute) = tokio::net::TcpListener::from_std(ecoute) else { return };
-            let outils = Outils::new(tx);
+            let outils = Outils::new(tx, reveil);
             let service = StreamableHttpService::new(
                 move || Ok(outils.clone()),
                 std::sync::Arc::new(LocalSessionManager::default()),

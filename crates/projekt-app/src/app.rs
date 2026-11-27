@@ -50,7 +50,7 @@ pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or("le rendu wgpu n'est pas disponible")?;
             crate::theme::appliquer(&cc.egui_ctx);
-            Ok(Box::new(App::new(rs, chemin, mcp)))
+            Ok(Box::new(App::new(rs, chemin, mcp, cc.egui_ctx.clone())))
         }),
     )
     .map_err(|e| e.to_string())
@@ -216,6 +216,9 @@ pub struct App {
     liaison_erreur: Option<String>,
     /// Serveur MCP intégré (`None` si désactivé ou si son port est occupé, voir le message).
     mcp: Option<Mcp>,
+    /// Ports (« MCP », « Projekt Link ») tenus par une autre instance de Projekt : la barre d'état
+    /// le signale tant que l'instance tourne.
+    ports_occupes: Vec<&'static str>,
     /// Commandes du Master et état de séance (fondu au noir, scène chargée, message).
     pilotage: Pilotage,
     /// Scène en cours de lecture en tâche de fond : (numéro, fichier, résultat attendu).
@@ -236,7 +239,7 @@ pub struct App {
 }
 
 impl App {
-    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool) -> Self {
+    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool, ctx: egui::Context) -> Self {
         let config = Configuration::standard();
         let mut avertissements = vec![];
         let projet = match chemin.map(|c| Projet::ouvrir_ou_creer(&c)) {
@@ -250,18 +253,29 @@ impl App {
                 p
             }
         };
+        // Ports tenus par une autre instance de Projekt : affichés en permanence dans la barre d'état.
+        let mut ports_occupes: Vec<&'static str> = vec![];
         let (liaison, liaison_erreur) = match LinkHandle::start() {
             Ok(l) => (Some(l), None),
             Err(e) => {
                 let texte = master::message_erreur_liaison(projekt_link::port_from_env(), &e);
+                if e.kind() == std::io::ErrorKind::AddrInUse {
+                    ports_occupes.push("Link");
+                    println!("{texte}");
+                }
                 avertissements.push(texte.clone());
                 (None, Some(texte))
             }
         };
+        // Le réveil passe par le contexte d'interface : une requête MCP relance la boucle même si
+        // la fenêtre est réduite ou cachée (voir `logic`).
         let mcp = if mcp_actif {
-            match mcp::lancer(projekt_mcp::port_par_defaut()) {
+            match mcp::lancer_avec_reveil(projekt_mcp::port_par_defaut(), std::sync::Arc::new(move || ctx.request_repaint())) {
                 Ok(m) => Some(m),
                 Err(e) => {
+                    if e.starts_with(mcp::PREFIXE_AUTRE_INSTANCE) {
+                        ports_occupes.push("MCP");
+                    }
                     avertissements.push(e);
                     None
                 }
@@ -317,6 +331,7 @@ impl App {
             liaison,
             liaison_erreur,
             mcp,
+            ports_occupes,
             pilotage: Pilotage::default(),
             chargement_scene: None,
             fenetre_ableton: false,
@@ -597,12 +612,12 @@ impl App {
     /// l'image : elles passent par `History` comme un geste de l'utilisateur. Le code tapé mais
     /// pas encore envoyé (délai de frappe) est envoyé d'abord, sans forcer l'envoi à chaque image.
     /// `temps` : instant de l'image en cours, le même que celui de l'évaluation de l'image.
-    fn traiter_mcp(&mut self, temps: f32) {
+    fn traiter_mcp(&mut self, temps: f32) -> usize {
         if self.mcp.is_none() {
-            return;
+            return 0;
         }
         self.envoyer_code(false);
-        let Some(mcp) = self.mcp.as_ref() else { return };
+        let Some(mcp) = self.mcp.as_ref() else { return 0 };
         let remplace = {
             let mut hote = HoteMcp {
                 projet: &mut self.projet,
@@ -612,14 +627,15 @@ impl App {
                 temps,
                 projet_remplace: false,
             };
-            mcp.pont.traiter(&mut hote);
-            hote.projet_remplace
+            let n = mcp.pont.traiter(&mut hote);
+            (hote.projet_remplace, n)
         };
         // Un projet ouvert par un agent remplace le document : même remise à zéro que « Ouvrir ».
-        if remplace {
+        if remplace.0 {
             self.reinitialiser_document();
             let _ = self.sauvegarder_auto();
         }
+        remplace.1
     }
 
     /// Applique la scène lue en tâche de fond, dès qu'elle est prête.
@@ -1287,6 +1303,11 @@ impl App {
             ui.label(egui::RichText::new(&self.adaptateur).color(theme::TEXTE_DOUX));
             ui.separator();
             self.indicateur_ableton(ui);
+            if !self.ports_occupes.is_empty() {
+                ui.separator();
+                let texte = format!("Autre instance : port {} occupé", self.ports_occupes.join(", "));
+                ui.label(egui::RichText::new(texte).color(theme::AVERTISSEMENT));
+            }
             if let Some((m, _)) = &self.message {
                 ui.separator();
                 egui::Frame::new()
@@ -1968,6 +1989,17 @@ fn choix_ecran(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, ec
 }
 
 impl eframe::App for App {
+    /// Appelée avant chaque image, et aussi quand la fenêtre est réduite ou cachée (eframe ne
+    /// peint alors pas, mais appelle `logic` à la demande). Les requêtes du serveur MCP y sont
+    /// traitées : un outil répond donc même fenêtre réduite. Le serveur réveille la boucle à
+    /// chaque requête (voir `mcp::lancer_avec_reveil`).
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let temps = self.debut.elapsed().as_secs_f32();
+        if self.traiter_mcp(temps) > 0 {
+            ctx.request_repaint();
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let maintenant = Instant::now();
@@ -2062,7 +2094,6 @@ impl eframe::App for App {
         let temps = self.debut.elapsed().as_secs_f32();
         self.synchroniser_ableton();
         self.recevoir_scene();
-        self.traiter_mcp(temps);
 
         // Code en attente d'envoi, puis graphe vers éditeur, évaluation et aperçus.
         self.envoyer_code(false);

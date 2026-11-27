@@ -39,7 +39,7 @@ fn vs(@builtin(vertex_index) i: u32) -> Sortie {
         // Point : carré de taille en pixels, décalé dans l'espace écran après la projection.
         clip = vec4<f32>(clip.xy + s * u.b.z / u.c.xy * clip.w, clip.zw);
     }
-    var rgb = textureSampleLevel(coul, smp, uv, 0.0).rgb;
+    var rgb = textureSampleLevel(coul, smp, coord_image(uv), 0.0).rgb;
     if mode == 0u {
         let lumiere = normalize(vec3<f32>(0.4, 1.0, 0.3));
         rgb = rgb * (0.3 + 0.7 * abs(dot(normale(uv), lumiere)));

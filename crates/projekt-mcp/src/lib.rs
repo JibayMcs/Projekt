@@ -22,7 +22,7 @@ use serde_json::Value;
 pub use canaux::{CanalValeur, NoeudCanaux, produit_des_canaux, rapport_canaux};
 pub use commandes::{CommandeMcp, ErreurCommande, IdCree, NoeudMcp, PortMcp, ResultatLot, appliquer_commandes};
 pub use historique::{REFUS_ANNULER, REFUS_REFAIRE, annuler_depuis_mcp, refaire_depuis_mcp};
-pub use serveur::{PORT_DEFAUT, ServeurMcp, VARIABLE_PORT, demarrer, port_depuis, port_par_defaut};
+pub use serveur::{PORT_DEFAUT, Reveil, ServeurMcp, VARIABLE_PORT, demarrer, demarrer_avec_reveil, port_depuis, port_par_defaut};
 
 /// Taille maximale (côté le plus long, en pixels) d'un snapshot quand l'appelant n'en donne pas.
 pub const TAILLE_SNAPSHOT_DEFAUT: u32 = 512;
@@ -32,6 +32,8 @@ pub const TAILLE_SNAPSHOT_MAX: u32 = 2048;
 /// Photo du graphe courant.
 #[derive(Debug, Clone)]
 pub struct EtatGraphe {
+    /// Fichier du projet ouvert (absent : projet jamais enregistré).
+    pub chemin: Option<PathBuf>,
     pub graphe: Graph,
     /// Composant ouvert dans l'éditeur (absent : racine du projet).
     pub composant_courant: Option<NodeId>,

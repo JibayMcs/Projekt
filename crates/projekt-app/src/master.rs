@@ -136,6 +136,11 @@ pub fn lire_scene(chemin: PathBuf) -> Receiver<Result<Graph, String>> {
 
 /// Message de la barre d'état quand la réception Projekt Link ne démarre pas (port occupé...).
 pub fn message_erreur_liaison(port: u16, erreur: &io::Error) -> String {
+    if erreur.kind() == io::ErrorKind::AddrInUse {
+        return format!(
+            "une autre instance de Projekt utilise déjà le port Projekt Link {port} (port occupé) ; réception Ableton désactivée. Fermez l'autre instance ou changez PROJEKT_LINK_PORT."
+        );
+    }
     format!("Projekt Link : impossible d'écouter sur le port {port} ({erreur}) ; réception Ableton désactivée. Libérez le port ou changez PROJEKT_LINK_PORT.")
 }
 

@@ -13,7 +13,7 @@ use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
     CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, Pont, RapportErreurs, ResultatHistorique,
-    ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer, png_borne, rapport_canaux,
+    ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer_avec_reveil, png_borne, rapport_canaux,
     refaire_depuis_mcp,
 };
 use serde_json::{Value, json};
@@ -79,13 +79,28 @@ pub struct Mcp {
     pub pont: Pont,
 }
 
-/// Démarre le serveur sur `127.0.0.1:port`. Un port occupé donne un message, pas une erreur fatale.
+/// Début du message d'un port MCP déjà tenu par une autre instance de Projekt.
+pub const PREFIXE_AUTRE_INSTANCE: &str = "une autre instance de Projekt utilise déjà le port MCP";
+
+/// Démarre le serveur sur `127.0.0.1:port`, sans réveil particulier (voir [`lancer_avec_reveil`]).
 pub fn lancer(port: u16) -> Result<Mcp, String> {
-    match demarrer(port) {
+    lancer_avec_reveil(port, std::sync::Arc::new(|| {}))
+}
+
+/// Démarre le serveur sur `127.0.0.1:port`. `reveil` est appelé à chaque requête pour réveiller
+/// l'interface, même réduite ou cachée. Un port occupé donne un message, pas une erreur fatale :
+/// en général une autre instance de Projekt tient déjà le port, ce que le message dit, sur la
+/// sortie standard comme dans la fenêtre (barre d'état).
+pub fn lancer_avec_reveil(port: u16, reveil: projekt_mcp::Reveil) -> Result<Mcp, String> {
+    match demarrer_avec_reveil(port, reveil) {
         Ok((serveur, pont)) => Ok(Mcp { serveur, pont }),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Err(format!(
-            "serveur MCP non démarré : 127.0.0.1:{port} est déjà occupé (PROJEKT_MCP_PORT change le port, --sans-mcp le désactive)"
-        )),
+        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+            let texte = format!(
+                "{PREFIXE_AUTRE_INSTANCE} 127.0.0.1:{port} (port occupé) : serveur MCP non démarré (PROJEKT_MCP_PORT change le port, --sans-mcp le désactive)"
+            );
+            println!("{texte}");
+            Err(texte)
+        }
         Err(e) => Err(format!("serveur MCP non démarré sur 127.0.0.1:{port} : {e}")),
     }
 }
@@ -127,6 +142,7 @@ fn sortie_par_defaut(graphe: &projekt_graph::Graph) -> Option<NodeId> {
 impl Hote for HoteMcp<'_> {
     fn graphe(&mut self) -> EtatGraphe {
         EtatGraphe {
+            chemin: self.projet.chemin.clone(),
             graphe: self.projet.history.graph().clone(),
             composant_courant: self.composant,
             peut_annuler: self.projet.history.can_undo(),

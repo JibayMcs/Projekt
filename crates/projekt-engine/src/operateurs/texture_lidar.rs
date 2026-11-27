@@ -53,7 +53,7 @@ fn vs(@builtin(vertex_index) i: u32) -> Sortie {
     if u.d.y < 0.5 {
         base = mix(u.loin.rgb, u.proche.rgb, hauteur(uv));
     } else {
-        base = textureSampleLevel(coul, smp, uv, 0.0).rgb;
+        base = textureSampleLevel(coul, smp, coord_image(uv), 0.0).rgb;
     }
     return Sortie(clip, vec4<f32>(mix(u.fond.rgb, base, fondu), 1.0));
 }

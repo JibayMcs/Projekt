@@ -328,6 +328,16 @@ impl Engine {
         self.etats.get(&node)?.erreur.as_deref()
     }
 
+    /// Nœuds sans erreur dont l'opérateur attend encore une donnée externe (première image
+    /// d'une vidéo, voir [`operateur::Operateur::pret`]).
+    pub fn en_attente_de_donnees(&self) -> Vec<NodeId> {
+        self.etats
+            .iter()
+            .filter(|(_, e)| e.erreur.is_none() && e.operateur.as_ref().is_some_and(|o| !o.pret()))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
     /// Avertissement non bloquant du nœud (canal d'une liaison introuvable : le paramètre
     /// garde alors sa valeur de base), ou `None`.
     pub fn avertissement(&self, node: NodeId) -> Option<&str> {
@@ -475,8 +485,12 @@ impl Engine {
             etat.avertissement = avertissement;
             etat.resolus = resolus.clone();
             let temporel = etat.operateur.as_ref().is_some_and(|op| op.temporel(&params));
+            // Un nœud qui attend une donnée externe (première image vidéo) est recalculé à chaque
+            // passe, même au même instant : c'est ainsi que son décodage avance.
+            let attend_donnee = etat.operateur.as_ref().is_some_and(|op| !op.pret());
             let sale = !etat.evalue
                 || etat.signature != signature
+                || attend_donnee
                 || (temporel && (etat.temps != temps || ableton_modifie));
             if !sale {
                 self.etats.insert(id, etat);

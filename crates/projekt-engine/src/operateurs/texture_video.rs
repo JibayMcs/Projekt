@@ -537,6 +537,12 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             self.info.clone()
         }
 
+        /// Prêt dès qu'une image est affichable, ou en erreur (pas d'attente possible), ou sans
+        /// fichier : tant que le décodeur n'a pas fourni sa première image, le nœud ne l'est pas.
+        fn pret(&self) -> bool {
+            self.plans.is_some() || self.lecteur.as_ref().is_none_or(|l| l.erreur().is_some())
+        }
+
         fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {
             self.mouvement.iter().map(|t| ("mouvement".to_string(), t.clone())).collect()
         }
