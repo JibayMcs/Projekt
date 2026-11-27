@@ -5,10 +5,13 @@
 //! [`Hote`]. Toute modification passe ainsi par `History` (annulable, en lots atomiques :
 //! voir [`appliquer_commandes`]).
 
+mod canaux;
 mod commandes;
+mod historique;
 mod outils;
 mod serveur;
 
+use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -16,7 +19,9 @@ use projekt_graph::{Graph, NodeId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use canaux::{CanalValeur, NoeudCanaux, produit_des_canaux, rapport_canaux};
 pub use commandes::{CommandeMcp, ErreurCommande, IdCree, NoeudMcp, PortMcp, ResultatLot, appliquer_commandes};
+pub use historique::{REFUS_ANNULER, REFUS_REFAIRE, annuler_depuis_mcp, refaire_depuis_mcp};
 pub use serveur::{PORT_DEFAUT, ServeurMcp, VARIABLE_PORT, demarrer, port_depuis, port_par_defaut};
 
 /// Taille maximale (côté le plus long, en pixels) d'un snapshot quand l'appelant n'en donne pas.
@@ -74,8 +79,18 @@ pub trait Hote {
     /// Image PNG de la texture d'un nœud, ou de la sortie si `noeud` est absent, dont le plus
     /// grand côté ne dépasse pas `taille_max`.
     fn snapshot(&mut self, noeud: Option<NodeId>, taille_max: u32) -> Result<Vec<u8>, String>;
-    fn annuler(&mut self) -> Result<ResultatHistorique, String>;
-    fn refaire(&mut self) -> Result<ResultatHistorique, String>;
+    /// Annule la dernière modification. Sans `force`, refusé si elle vient de l'utilisateur
+    /// (voir [`annuler_depuis_mcp`]).
+    fn annuler(&mut self, force: bool) -> Result<ResultatHistorique, String>;
+    /// Rétablit la dernière annulation, avec la même règle que [`Hote::annuler`].
+    fn refaire(&mut self, force: bool) -> Result<ResultatHistorique, String>;
+    /// Canaux courants des nœuds demandés (tous les nœuds Canaux si `None`), tels que la
+    /// dernière image rendue les a produits (voir [`rapport_canaux`]).
+    fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String>;
+    /// Enregistre le projet ouvert, dans `chemin` s'il est donné. Renvoie le fichier écrit.
+    fn enregistrer(&mut self, chemin: Option<PathBuf>) -> Result<PathBuf, String>;
+    /// Ouvre un projet à la place du projet courant. Renvoie le fichier ouvert.
+    fn ouvrir(&mut self, chemin: PathBuf) -> Result<PathBuf, String>;
     /// Instantané de l'état Ableton, si disponible.
     fn ableton(&mut self) -> Option<Value> {
         None
@@ -89,8 +104,11 @@ pub enum Requete {
     Appliquer(Vec<CommandeMcp>),
     Erreurs,
     Snapshot { noeud: Option<NodeId>, taille_max: u32 },
-    Annuler,
-    Refaire,
+    Annuler { force: bool },
+    Refaire { force: bool },
+    Canaux { noeuds: Option<Vec<NodeId>> },
+    Enregistrer { chemin: Option<PathBuf> },
+    Ouvrir { chemin: PathBuf },
     Ableton,
 }
 
@@ -102,6 +120,8 @@ pub enum Reponse {
     Erreurs(RapportErreurs),
     Snapshot(Result<Vec<u8>, String>),
     Historique(Result<ResultatHistorique, String>),
+    Canaux(Result<Vec<NoeudCanaux>, String>),
+    Chemin(Result<PathBuf, String>),
     Ableton(Option<Value>),
 }
 
@@ -145,8 +165,11 @@ fn repondre(hote: &mut dyn Hote, m: Message) {
         Requete::Appliquer(c) => Reponse::Appliquer(hote.appliquer(c)),
         Requete::Erreurs => Reponse::Erreurs(hote.erreurs()),
         Requete::Snapshot { noeud, taille_max } => Reponse::Snapshot(hote.snapshot(noeud, taille_max)),
-        Requete::Annuler => Reponse::Historique(hote.annuler()),
-        Requete::Refaire => Reponse::Historique(hote.refaire()),
+        Requete::Annuler { force } => Reponse::Historique(hote.annuler(force)),
+        Requete::Refaire { force } => Reponse::Historique(hote.refaire(force)),
+        Requete::Canaux { noeuds } => Reponse::Canaux(hote.canaux(noeuds)),
+        Requete::Enregistrer { chemin } => Reponse::Chemin(hote.enregistrer(chemin)),
+        Requete::Ouvrir { chemin } => Reponse::Chemin(hote.ouvrir(chemin)),
         Requete::Ableton => Reponse::Ableton(hote.ableton()),
     };
     let _ = m.reponse.send(r);

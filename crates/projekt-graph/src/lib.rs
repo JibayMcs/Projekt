@@ -26,7 +26,7 @@ mod tests;
 pub use composant::{FichierComposant, ParamExpose};
 pub use error::GraphError;
 pub use graph::{Ableton, Applied, Command, CommentId, Commentaire, GenreCommentaire, Graph, Liaison, Link, Node, NodeId, PortRef};
-pub use history::History;
+pub use history::{History, Origin};
 pub use registry::{EnregistrementNoeud, NodeKindDef, PortDef, Registry, registry};
 pub use resolution::{FormatTexture, ModeResolution, SortieTexture};
 pub use types::{ParamDef, ParamKind, ParamValue, PortType};
