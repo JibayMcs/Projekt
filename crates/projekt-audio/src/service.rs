@@ -6,6 +6,8 @@
 //! le flux audio.
 
 use crate::analyse::{Analyseur, Mesure};
+#[cfg(target_os = "linux")]
+use crate::pulse;
 use cpal::Sample as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
@@ -17,6 +19,50 @@ use std::time::Duration;
 
 /// Nombre de blocs mono en attente entre le callback et le thread d'analyse.
 const BLOCS_EN_ATTENTE: usize = 64;
+
+/// Nom de périphérique désignant le son joué par la machine : le monitor de la sortie par défaut
+/// (PulseAudio / PipeWire sous Linux), ou le loopback WASAPI de la sortie par défaut (Windows).
+pub const SORTIE_SYSTEME: &str = "sortie système";
+
+/// Source désignée par un nom de périphérique (vide : entrée par défaut du système).
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Source {
+    EntreeDefaut,
+    /// Entrée cpal, nommée comme dans [`peripheriques`].
+    Entree(String),
+    SortieSysteme,
+    /// Source monitor PulseAudio, nommée comme dans [`peripheriques`].
+    Moniteur(String),
+}
+
+/// Vrai pour un nom de source monitor PulseAudio (sortie système ou monitor d'un sink donné).
+/// Testable sur toute plateforme ; la capture n'existe que sous Linux.
+fn est_moniteur(nom: &str) -> bool {
+    nom == "@DEFAULT_MONITOR@" || nom.ends_with(".monitor")
+}
+
+fn source_de(nom: &str) -> Source {
+    if nom.is_empty() {
+        Source::EntreeDefaut
+    } else if nom == SORTIE_SYSTEME {
+        Source::SortieSysteme
+    } else if est_moniteur(nom) {
+        Source::Moniteur(nom.to_string())
+    } else {
+        Source::Entree(nom.to_string())
+    }
+}
+
+/// Liste proposée : la sortie système en tête, puis les monitors, puis les entrées cpal.
+fn composer_liste(moniteurs: Vec<String>, entrees: Vec<String>) -> Vec<String> {
+    let mut liste = vec![SORTIE_SYSTEME.to_string()];
+    for nom in moniteurs.into_iter().chain(entrees) {
+        if !liste.contains(&nom) {
+            liste.push(nom);
+        }
+    }
+    liste
+}
 
 /// Valeurs publiées, dans cet ordre : basses, médiums, aigus, niveau, puis les trois attaques.
 const NB_VALEURS: usize = 7;
@@ -187,12 +233,26 @@ pub fn partage(peripherique: &str) -> Arc<EntreeAudio> {
     entree
 }
 
-/// Noms des périphériques d'entrée disponibles sur cette machine (vide si l'hôte audio ne répond pas).
+/// Périphériques proposés sur cette machine : [`SORTIE_SYSTEME`] en tête, puis (Linux) les sources
+/// monitor PulseAudio / PipeWire, puis les entrées cpal. Une liste vide n'est jamais renvoyée :
+/// la sortie système y figure toujours.
 pub fn peripheriques() -> Vec<String> {
-    match cpal::default_host().input_devices() {
+    let entrees = match cpal::default_host().input_devices() {
         Ok(it) => it.map(|d| nom_du_peripherique(&d)).collect(),
         Err(_) => Vec::new(),
-    }
+    };
+    composer_liste(moniteurs(), entrees)
+}
+
+/// Sources monitor de PulseAudio (Linux seulement ; vide ailleurs ou si le serveur ne répond pas).
+#[cfg(target_os = "linux")]
+fn moniteurs() -> Vec<String> {
+    pulse::moniteurs().unwrap_or_default()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn moniteurs() -> Vec<String> {
+    Vec::new()
 }
 
 fn nom_du_peripherique(d: &cpal::Device) -> String {
@@ -210,7 +270,9 @@ fn executer(peripherique: &str, partage: Arc<Partage>, arret: Arc<AtomicBool>) {
             return;
         }
     };
-    if let Err(e) = flux.play() {
+    if let Some(flux) = flux.as_ref()
+        && let Err(e) = flux.play()
+    {
         partage.signaler_erreur(format!("démarrage du flux audio impossible : {e}"));
         return;
     }
@@ -231,35 +293,97 @@ fn executer(peripherique: &str, partage: Arc<Partage>, arret: Arc<AtomicBool>) {
     // `flux` est lâché ici : la capture s'arrête.
 }
 
-type Ouverture = (cpal::Stream, mpsc::Receiver<Vec<f32>>, u32);
+/// Flux cpal (absent pour une capture PulseAudio, qui a son propre thread), récepteur des blocs
+/// mono, fréquence d'échantillonnage.
+type Ouverture = (Option<cpal::Stream>, mpsc::Receiver<Vec<f32>>, u32);
 
 fn ouvrir(peripherique: &str, partage: &Arc<Partage>) -> Result<Ouverture, String> {
-    let hote = cpal::default_host();
-    let appareil = if peripherique.is_empty() {
-        hote.default_input_device()
-            .ok_or("aucune entrée audio par défaut")?
-    } else {
-        hote.input_devices()
-            .map_err(|e| format!("liste des entrées audio impossible : {e}"))?
-            .find(|d| nom_du_peripherique(d) == peripherique)
-            .ok_or_else(|| format!("périphérique d'entrée introuvable : {peripherique}"))?
-    };
+    match source_de(peripherique) {
+        Source::SortieSysteme => ouvrir_sortie_systeme(partage),
+        Source::Moniteur(nom) => ouvrir_pulse(&nom, partage),
+        Source::EntreeDefaut => {
+            let appareil = cpal::default_host()
+                .default_input_device()
+                .ok_or("aucune entrée audio par défaut")?;
+            let config = appareil
+                .default_input_config()
+                .map_err(|e| format!("configuration d'entrée : {e}"))?;
+            flux_cpal(&appareil, config, partage)
+        }
+        Source::Entree(nom) => {
+            let appareil = cpal::default_host()
+                .input_devices()
+                .map_err(|e| format!("liste des entrées audio impossible : {e}"))?
+                .find(|d| nom_du_peripherique(d) == nom)
+                .ok_or_else(|| format!("périphérique d'entrée introuvable : {nom}"))?;
+            let config = appareil
+                .default_input_config()
+                .map_err(|e| format!("configuration d'entrée : {e}"))?;
+            flux_cpal(&appareil, config, partage)
+        }
+    }
+}
+
+/// Son joué par la machine. Sous Linux : le monitor du sink par défaut (PulseAudio / PipeWire).
+#[cfg(target_os = "linux")]
+fn ouvrir_sortie_systeme(partage: &Arc<Partage>) -> Result<Ouverture, String> {
+    ouvrir_pulse(pulse::MONITEUR_SYSTEME, partage)
+}
+
+/// Son joué par la machine. Sous Windows : loopback WASAPI de la sortie par défaut, obtenu en
+/// ouvrant un flux d'entrée sur le périphérique de sortie (fait par cpal).
+#[cfg(not(target_os = "linux"))]
+fn ouvrir_sortie_systeme(partage: &Arc<Partage>) -> Result<Ouverture, String> {
+    let appareil = cpal::default_host()
+        .default_output_device()
+        .ok_or("aucune sortie audio par défaut")?;
     let config = appareil
-        .default_input_config()
-        .map_err(|e| format!("configuration d'entrée : {e}"))?;
+        .default_output_config()
+        .map_err(|e| format!("configuration de la sortie : {e}"))?;
+    flux_cpal(&appareil, config, partage)
+}
+
+/// Capture PulseAudio d'une source (sous Linux). Un thread lit le flux et alimente le canal.
+#[cfg(target_os = "linux")]
+fn ouvrir_pulse(source: &str, partage: &Arc<Partage>) -> Result<Ouverture, String> {
+    let flux = pulse::ouvrir(source)?;
+    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(BLOCS_EN_ATTENTE);
+    let p = partage.clone();
+    thread::Builder::new()
+        .name("projekt-audio-pulse".into())
+        .spawn(move || {
+            if let Err(e) = pulse::lire(flux, tx) {
+                p.signaler_erreur(e);
+            }
+        })
+        .map_err(|e| format!("thread de capture impossible : {e}"))?;
+    Ok((None, rx, pulse::FREQUENCE))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ouvrir_pulse(source: &str, _partage: &Arc<Partage>) -> Result<Ouverture, String> {
+    Err(format!("« {source} » : les sources PulseAudio n'existent que sous Linux"))
+}
+
+/// Flux cpal sur `appareil` (entrée, ou sortie pour le loopback), avec la configuration donnée.
+fn flux_cpal(
+    appareil: &cpal::Device,
+    config: cpal::SupportedStreamConfig,
+    partage: &Arc<Partage>,
+) -> Result<Ouverture, String> {
     let frequence = config.sample_rate();
     let canaux = usize::from(config.channels()).max(1);
     let format = config.sample_format();
     let config: cpal::StreamConfig = config.into();
     let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(BLOCS_EN_ATTENTE);
     let flux = match format {
-        SampleFormat::F32 => construire::<f32>(&appareil, &config, canaux, tx, partage.clone()),
-        SampleFormat::I16 => construire::<i16>(&appareil, &config, canaux, tx, partage.clone()),
-        SampleFormat::U16 => construire::<u16>(&appareil, &config, canaux, tx, partage.clone()),
-        SampleFormat::I32 => construire::<i32>(&appareil, &config, canaux, tx, partage.clone()),
+        SampleFormat::F32 => construire::<f32>(appareil, &config, canaux, tx, partage.clone()),
+        SampleFormat::I16 => construire::<i16>(appareil, &config, canaux, tx, partage.clone()),
+        SampleFormat::U16 => construire::<u16>(appareil, &config, canaux, tx, partage.clone()),
+        SampleFormat::I32 => construire::<i32>(appareil, &config, canaux, tx, partage.clone()),
         autre => Err(format!("format d'échantillon non géré : {autre:?}")),
     }?;
-    Ok((flux, rx, frequence))
+    Ok((Some(flux), rx, frequence))
 }
 
 fn construire<T>(
@@ -304,6 +428,30 @@ mod tests {
         };
         p.publier(&i);
         assert_eq!(p.lire(), i);
+    }
+
+    #[test]
+    fn nom_de_peripherique_designe_sa_source() {
+        assert_eq!(source_de(""), Source::EntreeDefaut);
+        assert_eq!(source_de(SORTIE_SYSTEME), Source::SortieSysteme);
+        assert_eq!(
+            source_de("alsa_output.pci-0000_00_1f.3.hdmi-stereo.monitor"),
+            Source::Moniteur("alsa_output.pci-0000_00_1f.3.hdmi-stereo.monitor".into())
+        );
+        assert_eq!(
+            source_de("Microphone (USB)"),
+            Source::Entree("Microphone (USB)".into())
+        );
+    }
+
+    #[test]
+    fn liste_commence_par_la_sortie_systeme_sans_doublon() {
+        let liste = composer_liste(
+            vec!["x.monitor".into(), "Micro".into()],
+            vec!["Micro".into(), "Carte".into()],
+        );
+        assert_eq!(liste, [SORTIE_SYSTEME, "x.monitor", "Micro", "Carte"]);
+        assert_eq!(composer_liste(vec![], vec![]), [SORTIE_SYSTEME]);
     }
 
     #[test]
