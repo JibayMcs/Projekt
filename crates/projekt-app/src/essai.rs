@@ -91,11 +91,26 @@ impl Positions {
     /// Écrit la zone de l'éditeur, le zoom de la vue et les en-têtes `titres` (identifiant, nom, rectangle) si
     /// leur contenu a changé. Écriture atomique : le scénario ne lit jamais un fichier partiel.
     pub fn ecrire(&mut self, zone: Rect, echelle: f32, zoom: f32, titres: &[(NodeId, String, Rect)]) -> Result<(), String> {
-        let noeuds: Vec<Value> = titres
-            .iter()
-            .map(|(id, nom, r)| json!({ "id": id.0, "nom": nom, "rect": rect_json(*r) }))
-            .collect();
-        let texte = json!({ "echelle": echelle, "zoom": zoom, "zone": rect_json(zone), "noeuds": noeuds }).to_string();
+        self.ecrire_etat(zone, echelle, zoom, titres, &Etat::default())
+    }
+
+    /// Comme [`Self::ecrire`], avec l'état de l'interface (panneau, niveau, cadres, arborescence).
+    pub fn ecrire_etat(&mut self, zone: Rect, echelle: f32, zoom: f32, titres: &[(NodeId, String, Rect)], etat: &Etat) -> Result<(), String> {
+        let liste = |l: &[(NodeId, String, Rect)]| -> Vec<Value> {
+            l.iter().map(|(id, nom, r)| json!({ "id": id.0, "nom": nom, "rect": rect_json(*r) })).collect()
+        };
+        let texte = json!({
+            "echelle": echelle,
+            "zoom": zoom,
+            "zone": rect_json(zone),
+            "noeuds": liste(titres),
+            "cadres": liste(&etat.cadres),
+            "arbre": liste(&etat.arbre),
+            "panneau": etat.panneau,
+            "niveau": etat.niveau,
+            "bouton_remonter": etat.remonter.map(rect_json),
+        })
+        .to_string();
         if texte == self.dernier {
             return Ok(());
         }
@@ -103,6 +118,17 @@ impl Positions {
         self.dernier = texte;
         Ok(())
     }
+}
+
+/// État de l'interface relevé pour les scénarios : nœud affiché dans le panneau de paramètres,
+/// niveau ouvert, cadres entiers des nœuds, lignes de l'arborescence et bouton « Remonter ».
+#[derive(Default)]
+pub struct Etat {
+    pub panneau: Option<String>,
+    pub niveau: String,
+    pub cadres: Vec<(NodeId, String, Rect)>,
+    pub arbre: Vec<(NodeId, String, Rect)>,
+    pub remonter: Option<Rect>,
 }
 
 fn rect_json(r: Rect) -> Value {

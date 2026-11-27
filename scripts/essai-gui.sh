@@ -271,6 +271,41 @@ jouer() {
                 sleep 0.5
             done
             journal "  nœud « $arg » présent" ;;
+        clic-corps|clic-arbre)
+            # Clic dans le corps (aperçu) d'un nœud de l'éditeur, ou sur sa ligne de l'arborescence.
+            mode=corps
+            [ "$cmd" = clic-arbre ] && mode=arbre
+            if lu=$(python3 -I "$racine/scripts/essai-gui/noeud.py" "$positions" "$arg" "$mode" 2>"$tmp/erreur"); then
+                set -- $lu
+                xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1
+            else
+                echec "$(cat "$tmp/erreur")"
+            fi ;;
+        clic-remonter)
+            if lu=$(python3 -I "$racine/scripts/essai-gui/noeud.py" "$positions" - remonter 2>"$tmp/erreur"); then
+                set -- $lu
+                xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1
+            else
+                echec "$(cat "$tmp/erreur")"
+            fi ;;
+        verifier-panneau|verifier-niveau)
+            # Le panneau de paramètres montre le nœud donné / l'éditeur affiche le composant donné
+            # (« Projet » pour la racine). Relevé plusieurs fois : l'interface se met à jour à l'image suivante.
+            mode=panneau
+            [ "$cmd" = verifier-niveau ] && mode=niveau
+            i=0
+            lu=""
+            while [ "$i" -lt 12 ]; do
+                lu=$(python3 -I "$racine/scripts/essai-gui/noeud.py" "$positions" - "$mode" 2>/dev/null)
+                [ "$lu" = "$arg" ] && break
+                sleep 0.4
+                i=$((i + 1))
+            done
+            if [ "$lu" = "$arg" ]; then
+                journal "  $mode : « $lu »"
+            else
+                echec "$mode : « $lu » au lieu de « $arg »"
+            fi ;;
         clic-noeud|double-clic-noeud|clic-maj-noeud)
             if localiser "$arg"; then
                 if [ "$cmd" = clic-maj-noeud ]; then

@@ -95,6 +95,13 @@ pub struct AnimationVue {
 }
 
 impl AnimationVue {
+    /// Démarre une animation : la vue affichée part de `depart` et rejoint `cible` (transition
+    /// de zoom en entrant dans un composant ou en en sortant).
+    pub fn demarrer(&mut self, depart: TSTransform, cible: TSTransform) {
+        self.dernier = Some(borner(depart));
+        self.cible = Some(borner(cible));
+    }
+
     /// Vrai pendant qu'une animation est en cours.
     pub fn en_cours(&self) -> bool {
         self.cible.is_some()
@@ -147,6 +154,11 @@ impl AnimationVue {
         self.dernier = Some(courant);
         courant
     }
+}
+
+/// `t` zoomé du facteur `k` autour du point d'écran `centre` (ce point du graphe ne bouge pas).
+pub fn zoomer_autour(t: TSTransform, centre: egui::Pos2, k: f32) -> TSTransform {
+    TSTransform::new(centre.to_vec2() - (centre.to_vec2() - t.translation) * k, t.scaling * k)
 }
 
 fn borner(t: TSTransform) -> TSTransform {
@@ -262,6 +274,10 @@ pub struct Vue<'a> {
     pub entrer: &'a mut Option<NodeId>,
     /// Aide d'essai (`PROJEKT_ESSAI=1`) : en-têtes affichés cette image, à relever. `None` hors essai.
     pub titres: Option<&'a mut Vec<(NodeId, String, Rect)>>,
+    /// Nœud sur lequel un clic vient d'avoir lieu (n'importe où : en-tête, corps, aperçu).
+    pub clique: &'a mut Option<NodeId>,
+    /// Aide d'essai : cadres entiers des nœuds affichés cette image (repère de l'écran).
+    pub cadres: Option<&'a mut Vec<(NodeId, String, Rect)>>,
 }
 
 /// Libellé d'un port : coloré du type, avec le type en infobulle.
@@ -522,9 +538,19 @@ impl SnarlViewer<NodeId> for Vue<'_> {
     fn final_node_rect(&mut self, node: SNode, rect: Rect, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         // Survol : le curseur est dans le repère de l'écran, le rectangle dans celui du calque.
         let global = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(rect, |t| t * rect);
-        if ui.ctx().input(|i| i.pointer.hover_pos()).is_some_and(|p| global.contains(p)) {
-            let id = snarl[node];
+        let id = snarl[node];
+        let curseur = ui.ctx().input(|i| i.pointer.hover_pos());
+        if curseur.is_some_and(|p| global.contains(p)) {
             ui.ctx().data_mut(|d| d.insert_temp(cle_survol(false), Some(id.0)));
+            // Un clic n'importe où sur le nœud (et pas sur une fenêtre, un menu ou un panneau flottant par-dessus).
+            let dessus = curseur.and_then(|p| ui.ctx().layer_id_at(p)).is_some_and(|l| l.order == egui::Order::Background);
+            if dessus && ui.ctx().input(|i| i.pointer.primary_clicked()) {
+                *self.clique = Some(id);
+            }
+        }
+        if let Some(cadres) = self.cadres.as_mut() {
+            let nom = self.history.graph().node(id).map(|n| n.nom.clone()).unwrap_or_default();
+            cadres.push((id, nom, global));
         }
     }
 
