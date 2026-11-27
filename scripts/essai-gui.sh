@@ -240,6 +240,21 @@ jouer() {
             xdotool mousemove "$(($3 + OX))" "$(($4 + OY))"; sleep 0.3
             xdotool mouseup 1; sleep 0.2
             xdotool keyup shift ;;
+        glisser)
+            set -- $arg
+            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))"; sleep 0.3
+            xdotool mousedown 1; sleep 0.3
+            xdotool mousemove "$(( ($1 + $3) / 2 + OX))" "$(( ($2 + $4) / 2 + OY))"; sleep 0.3
+            xdotool mousemove "$(($3 + OX))" "$(($4 + OY))"; sleep 0.4
+            xdotool mouseup 1 ;;
+        deposer)
+            # Dépôt de fichiers (chemins relatifs à la racine du dépôt, séparés par des espaces) au
+            # point où se trouve la souris : voir `Positions::depot_demande` dans essai.rs.
+            : > "$positions.depot.tmp"
+            for f in $arg; do
+                case "$f" in /*) echo "$f" ;; *) echo "$racine/$f" ;; esac >> "$positions.depot.tmp"
+            done
+            mv "$positions.depot.tmp" "$positions.depot" ;;
         double-clic)
             set -- $arg
             xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click --repeat 2 --delay 120 1 ;;

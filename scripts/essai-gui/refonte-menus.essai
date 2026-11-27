@@ -1,0 +1,35 @@
+# Refonte UX : menus contextuels (fond, nœud, fil), aide, bibliothèque et glisser vers l'éditeur.
+projet examples/v3/scene-3d-audio.projekt
+attendre 4
+clic-droit 700 200
+attendre 1
+# 01 : menu du fond
+clic 650 160
+attendre 1
+deplacer 490 345
+attendre 0.5
+clic-droit 490 345
+attendre 1
+# 03 : menu du nœud Matière chaude
+clic 650 160
+attendre 1
+deplacer 427 388
+attendre 0.7
+clic-droit 427 388
+attendre 1
+# 05 : menu du fil Anneau vers Matière chaude
+clic 650 160
+attendre 1
+touche F1
+attendre 1
+# 07 : fenêtre d'aide
+touche Escape
+touche ctrl+b
+touche s
+touche p
+touche h
+attendre 1
+# 10 : recherche « sph » dans la bibliothèque
+glisser 70 230 700 650
+attendre 2
+# 11 : la sphère est créée là où elle est lâchée

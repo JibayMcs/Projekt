@@ -60,6 +60,8 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `zoom-vers <zoom> <x> <y>` | Ctrl+molette à `x,y` jusqu'à ce que le zoom de la vue (champ `zoom` du fichier de positions) soit à 25 % de la valeur donnée. Un cran de molette change le zoom d'un facteur d'environ 1,5 : la valeur atteinte est notée au rapport |
 | `molette <x> <y> <n>` | Ctrl+molette à `x,y`, `n` crans (positif : zoom avant, négatif : arrière) |
 | `zoomer-noeud <nom> \| <facteur>` | Zoome (ou dézoome si facteur < 1) sur le nœud, à la molette, jusqu'à ce que sa largeur atteigne `facteur` fois sa largeur au début de l'étape. Limite : 40 crans |
+| `glisser <x1> <y1> <x2> <y2>` | Glisser (bouton gauche) du point 1 au point 2, par exemple d'une ligne de la bibliothèque vers l'éditeur |
+| `deposer <chemin...>` | Dépôt de fichiers (chemins relatifs à la racine du dépôt) au point où se trouve la souris : le serveur X privé ne sait pas simuler un glisser-déposer du gestionnaire de fichiers, l'application lit `<positions>.json.depot` (voir `Positions::depot_demande`) |
 | `touche <combinaison>` | Touche ou combinaison xdotool (`ctrl+a`, `Home`, `F`) |
 | `attendre-noeud <nom>` | Attend (20 s au plus) que le nœud soit relevé dans l'éditeur |
 | `verifier-noeud <nom>` | Échec si le nœud est absent de l'éditeur ou hors de sa zone visible. Sinon, note sa position et sa largeur |

@@ -154,6 +154,20 @@ impl Configuration {
         std::fs::read_to_string(self.dossier.join("apercu.txt")).ok()
     }
 
+    /// Mise en page de l'interface mémorisée (largeur des panneaux...), par défaut au premier lancement.
+    pub fn mise_en_page(&self) -> crate::mise_en_page::MiseEnPage {
+        std::fs::read_to_string(self.dossier.join("interface.txt"))
+            .map(|t| crate::mise_en_page::MiseEnPage::depuis_texte(&t))
+            .unwrap_or_default()
+    }
+
+    pub fn memoriser_mise_en_page(
+        &self,
+        m: &crate::mise_en_page::MiseEnPage,
+    ) -> Result<(), String> {
+        ecrire(&self.dossier.join("interface.txt"), &m.vers_texte())
+    }
+
     pub fn memoriser_mode_apercu(&self, nom: &str) -> Result<(), String> {
         ecrire(&self.dossier.join("apercu.txt"), nom)
     }
