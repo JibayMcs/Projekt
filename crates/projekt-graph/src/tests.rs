@@ -571,3 +571,78 @@ fn liaison_via_history_avec_annulation() {
     h.redo().unwrap();
     assert_eq!(h.graph().node(bruit).unwrap().liaisons.len(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Commentaires et cadres
+// ---------------------------------------------------------------------------
+
+fn cadre(titre: &str) -> Commentaire {
+    let mut c = Commentaire::nouveau(GenreCommentaire::Cadre, [10.0, 20.0], [300.0, 200.0]);
+    c.titre = titre.into();
+    c
+}
+
+#[test]
+fn commentaires_ajout_retrait_et_inverses() {
+    let mut g = Graph::new();
+    let a = g.apply(Command::AddComment { commentaire: cadre("Entrée") }).unwrap();
+    let id = CommentId(1);
+    assert_eq!(g.commentaire(id).unwrap().titre, "Entrée");
+    assert_eq!(g.next_comment_id(), CommentId(2));
+    // Le forward porte l'identifiant : rejouable à l'identique.
+    assert!(matches!(&a.forward, Command::RestoreComment { commentaire } if commentaire.id == id));
+    // Le compteur d'identifiants n'est jamais rendu : l'annulation retire seulement le cadre.
+    let b = g.apply(Command::AddComment { commentaire: cadre("Autre") }).unwrap();
+    assert_eq!(g.commentaires().count(), 2);
+    g.apply(b.inverse).unwrap();
+    assert_eq!(g.commentaires().count(), 1);
+    assert_eq!(g.next_comment_id(), CommentId(3));
+    let mut modifie = g.commentaire(id).unwrap().clone();
+    modifie.titre = "Renommé".into();
+    modifie.position = [0.0, 0.0];
+    aller_retour(&mut g, Command::UpdateComment { commentaire: modifie });
+    aller_retour(&mut g, Command::RemoveComment { id });
+}
+
+#[test]
+fn commentaires_invalides_refuses() {
+    let mut g = Graph::new();
+    let mut c = cadre("x");
+    c.taille = [0.0, 10.0];
+    assert_eq!(g.apply(Command::AddComment { commentaire: c }).unwrap_err(), GraphError::TailleInvalide);
+    let mut c = cadre("x");
+    c.position = [f32::NAN, 0.0];
+    assert_eq!(g.apply(Command::AddComment { commentaire: c }).unwrap_err(), GraphError::NonFinie);
+    assert_eq!(g.apply(Command::RemoveComment { id: CommentId(9) }).unwrap_err(), GraphError::CommentaireInconnu(CommentId(9)));
+    let mut inconnu = cadre("x");
+    inconnu.id = CommentId(5);
+    assert!(g.apply(Command::UpdateComment { commentaire: inconnu }).is_err());
+}
+
+#[test]
+fn commentaires_serialises_et_anciens_fichiers_lisibles() {
+    let mut g = Graph::new();
+    add(&mut g, "texture.bruit");
+    // Sans commentaire, le JSON reste celui d'avant (rétrocompatible dans les deux sens).
+    let json = g.to_json();
+    assert!(!json.contains("commentaires") && !json.contains("next_comment"));
+    assert_eq!(Graph::from_json(&json).unwrap(), g);
+    g.apply(Command::AddComment { commentaire: cadre("Zone") }).unwrap();
+    let json = g.to_json();
+    assert!(json.contains("commentaires"));
+    let relu = Graph::from_json(&json).unwrap();
+    assert_eq!(relu, g);
+    assert_eq!(relu.next_comment_id(), CommentId(2));
+}
+
+#[test]
+fn commentaires_dans_un_lot_atomique() {
+    let mut g = Graph::new();
+    let avant = g.clone();
+    let lot = Command::Batch(vec![
+        Command::AddComment { commentaire: cadre("a") },
+        Command::RemoveComment { id: CommentId(42) },
+    ]);
+    assert!(g.apply(lot).is_err());
+    assert_eq!(g, avant);
+}

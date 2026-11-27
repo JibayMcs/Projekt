@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use egui::pos2;
 use egui_snarl::{InPinId, NodeId as SNode, OutPinId, Snarl};
-use projekt_graph::{Command, Graph, History, Link, NodeId, ParamValue, registry};
+use projekt_graph::{Command, CommentId, Commentaire, GenreCommentaire, Graph, History, Link, NodeId, ParamValue, registry};
 
 /// Écart de position (en unités de graphe) en dessous duquel on ne génère pas de `MoveNode`.
 const SEUIL_DEPLACEMENT: f32 = 0.01;
@@ -187,13 +187,76 @@ pub fn regler(h: &mut History, node: NodeId, param: &str, valeur: ParamValue, ge
     appliquer(h, Command::SetParam { node, param: param.into(), value: valeur }, Some(&cle)).map(|_| ())
 }
 
-/// Reporte dans le graphe les déplacements faits dans l'éditeur.
-pub fn appliquer_deplacements(h: &mut History, miroir: &Miroir, geste: u64) -> Result<(), String> {
-    for (n, pos) in miroir.deplacements(h.graph()) {
-        let cle = format!("move:{}:{geste}", n.0);
-        appliquer(h, Command::MoveNode { node: n, position: pos }, Some(&cle))?;
+/// Reporte dans le graphe les déplacements faits dans l'éditeur : UN lot par geste (tous les
+/// nœuds déplacés ensemble forment une seule entrée d'historique). `groupe` est une sélection
+/// que l'éditeur ne déplace pas lui-même (Ctrl+A) : si l'un de ses nœuds bouge, les autres
+/// suivent du même écart.
+pub fn appliquer_deplacements(h: &mut History, miroir: &Miroir, geste: u64, groupe: &[NodeId]) -> Result<(), String> {
+    let mut deplaces = miroir.deplacements(h.graph());
+    if let Some((n, pos)) = deplaces.iter().find(|(n, _)| groupe.contains(n)).copied() {
+        let avant = h.graph().node(n).map_or(pos, |x| x.position);
+        let (dx, dy) = (pos[0] - avant[0], pos[1] - avant[1]);
+        for m in groupe {
+            if deplaces.iter().any(|(d, _)| d == m) {
+                continue;
+            }
+            if let Some(x) = h.graph().node(*m) {
+                deplaces.push((*m, [x.position[0] + dx, x.position[1] + dy]));
+            }
+        }
     }
-    Ok(())
+    let cmds: Vec<Command> = deplaces.into_iter().map(|(node, position)| Command::MoveNode { node, position }).collect();
+    appliquer(h, Command::Batch(cmds), Some(&format!("move:{geste}"))).map(|_| ())
+}
+
+/// Largeur et hauteur estimées d'un nœud (repère du graphe), pour cadrer et encadrer.
+pub const TAILLE_NOEUD: [f32; 2] = [200.0, 130.0];
+
+/// Rectangle (min, max) qui contient les nœuds donnés, d'après leur taille estimée.
+pub fn boite_noeuds(g: &Graph, ids: &[NodeId]) -> Option<([f32; 2], [f32; 2])> {
+    let mut boite: Option<([f32; 2], [f32; 2])> = None;
+    for n in ids.iter().filter_map(|i| g.node(*i)) {
+        let (a, b) = (n.position, [n.position[0] + TAILLE_NOEUD[0], n.position[1] + TAILLE_NOEUD[1]]);
+        boite = Some(match boite {
+            None => (a, b),
+            Some((m, x)) => ([m[0].min(a[0]), m[1].min(a[1])], [x[0].max(b[0]), x[1].max(b[1])]),
+        });
+    }
+    boite
+}
+
+/// Nœuds dont la position (coin haut gauche) est dans le cadre : ceux qu'il regroupe.
+pub fn noeuds_dans_cadre(g: &Graph, cadre: &Commentaire) -> Vec<NodeId> {
+    g.nodes()
+        .filter(|n| {
+            (cadre.position[0]..=cadre.position[0] + cadre.taille[0]).contains(&n.position[0])
+                && (cadre.position[1]..=cadre.position[1] + cadre.taille[1]).contains(&n.position[1])
+        })
+        .map(|n| n.id)
+        .collect()
+}
+
+/// Cadre nommé autour des nœuds donnés (marge de 30, bandeau de titre au-dessus).
+pub fn commande_encadrer(g: &Graph, ids: &[NodeId], titre: &str) -> Option<Command> {
+    let (min, max) = boite_noeuds(g, ids)?;
+    let mut c = Commentaire::nouveau(
+        GenreCommentaire::Cadre,
+        [min[0] - 30.0, min[1] - 60.0],
+        [max[0] - min[0] + 60.0, max[1] - min[1] + 90.0],
+    );
+    c.titre = titre.into();
+    Some(Command::AddComment { commentaire: c })
+}
+
+/// Déplace un cadre de `delta` avec les nœuds qu'il regroupe : un seul lot.
+pub fn commande_deplacer_cadre(g: &Graph, id: CommentId, noeuds: &[NodeId], delta: [f32; 2]) -> Option<Command> {
+    let mut c = g.commentaire(id)?.clone();
+    c.position = [c.position[0] + delta[0], c.position[1] + delta[1]];
+    let mut cmds = vec![Command::UpdateComment { commentaire: c }];
+    for n in noeuds.iter().filter_map(|n| g.node(*n)) {
+        cmds.push(Command::MoveNode { node: n.id, position: [n.position[0] + delta[0], n.position[1] + delta[1]] });
+    }
+    Some(Command::Batch(cmds))
 }
 
 #[cfg(test)]
@@ -265,7 +328,7 @@ mod tests {
         let s = mi.snarl_id(n).unwrap();
         for x in [20.0, 35.0, 50.0] {
             mi.snarl.get_node_info_mut(s).unwrap().pos = pos2(x, 7.0);
-            appliquer_deplacements(&mut h, &mi, 1).unwrap();
+            appliquer_deplacements(&mut h, &mi, 1, &[]).unwrap();
         }
         assert_eq!(h.graph().node(n).unwrap().position, [50.0, 7.0]);
         h.undo().unwrap();
@@ -319,5 +382,63 @@ mod tests {
         let rev = h.graph().revision();
         { let c = commande_vider_entree(h.graph(), b, "a"); appliquer(&mut h, c, None) }.unwrap();
         assert_eq!(h.graph().revision(), rev);
+    }
+
+    #[test]
+    fn deplacer_un_groupe_est_une_seule_entree_d_historique() {
+        let mut h = History::new(Graph::new());
+        let (a, b, c) = (ajout(&mut h, "texture.bruit", 0.0), ajout(&mut h, "texture.bruit", 100.0), ajout(&mut h, "texture.bruit", 200.0));
+        let mut mi = Miroir::nouveau();
+        mi.reconcilier(h.graph());
+        for dx in [10.0, 25.0, 40.0] {
+            for (n, x0) in [(a, 0.0), (b, 100.0)] {
+                mi.snarl.get_node_info_mut(mi.snarl_id(n).unwrap()).unwrap().pos = pos2(x0 + dx, 0.0);
+            }
+            appliquer_deplacements(&mut h, &mi, 3, &[]).unwrap();
+        }
+        assert_eq!(h.graph().node(a).unwrap().position, [40.0, 0.0]);
+        assert_eq!(h.graph().node(b).unwrap().position, [140.0, 0.0]);
+        assert_eq!(h.graph().node(c).unwrap().position, [200.0, 0.0]);
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(a).unwrap().position, [0.0, 0.0]);
+        assert_eq!(h.graph().node(b).unwrap().position, [100.0, 0.0]);
+        // Les trois ajouts restent annulables un à un : le déplacement n'en a laissé qu'une entrée.
+        h.undo().unwrap();
+        assert_eq!(h.graph().nodes().count(), 2);
+    }
+
+    #[test]
+    fn une_selection_manuelle_suit_le_noeud_deplace() {
+        let mut h = History::new(Graph::new());
+        let (a, b) = (ajout(&mut h, "texture.bruit", 0.0), ajout(&mut h, "texture.bruit", 100.0));
+        let mut mi = Miroir::nouveau();
+        mi.reconcilier(h.graph());
+        mi.snarl.get_node_info_mut(mi.snarl_id(a).unwrap()).unwrap().pos = pos2(30.0, 5.0);
+        appliquer_deplacements(&mut h, &mi, 1, &[a, b]).unwrap();
+        assert_eq!(h.graph().node(b).unwrap().position, [130.0, 5.0]);
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(b).unwrap().position, [100.0, 0.0]);
+    }
+
+    #[test]
+    fn un_cadre_regroupe_et_deplace_ses_noeuds_en_un_pas() {
+        let mut h = History::new(Graph::new());
+        let a = ajout(&mut h, "texture.bruit", 0.0);
+        let b = ajout(&mut h, "texture.bruit", 100.0);
+        let dehors = ajout(&mut h, "texture.bruit", 2000.0);
+        let c = commande_encadrer(h.graph(), &[a, b], "Sources").unwrap();
+        appliquer(&mut h, c, None).unwrap();
+        let cadre = h.graph().commentaires().next().unwrap().clone();
+        assert_eq!(cadre.titre, "Sources");
+        let dedans = noeuds_dans_cadre(h.graph(), &cadre);
+        assert_eq!(dedans, vec![a, b]);
+        let cmd = commande_deplacer_cadre(h.graph(), cadre.id, &dedans, [50.0, 10.0]).unwrap();
+        appliquer(&mut h, cmd, None).unwrap();
+        assert_eq!(h.graph().node(a).unwrap().position, [50.0, 10.0]);
+        assert_eq!(h.graph().node(dehors).unwrap().position, [2000.0, 0.0]);
+        assert_eq!(h.graph().commentaire(cadre.id).unwrap().position[0], cadre.position[0] + 50.0);
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(a).unwrap().position, [0.0, 0.0]);
+        assert_eq!(h.graph().commentaire(cadre.id).unwrap().position, cadre.position);
     }
 }

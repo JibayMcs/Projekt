@@ -13,6 +13,61 @@ use crate::{GraphError, MODEL_VERSION, registry};
 #[serde(transparent)]
 pub struct NodeId(pub u64);
 
+/// Identifiant stable d'un commentaire ou d'un cadre (croissant, jamais réutilisé).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct CommentId(pub u64);
+
+/// Nature d'une annotation de l'éditeur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GenreCommentaire {
+    /// Note de texte libre.
+    Note,
+    /// Cadre coloré nommé, qui regroupe visuellement les nœuds qu'il recouvre.
+    Cadre,
+}
+
+/// Note ou cadre posé dans l'éditeur. N'a aucun effet sur l'évaluation du graphe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Commentaire {
+    pub id: CommentId,
+    pub genre: GenreCommentaire,
+    /// Nom du cadre (vide pour une note).
+    #[serde(default)]
+    pub titre: String,
+    /// Contenu d'une note.
+    #[serde(default)]
+    pub texte: String,
+    /// Coin haut gauche, dans le repère du graphe.
+    pub position: [f32; 2],
+    /// Largeur et hauteur, dans le repère du graphe.
+    pub taille: [f32; 2],
+    /// Couleur RGBA (non prémultipliée).
+    pub couleur: [u8; 4],
+}
+
+impl Commentaire {
+    /// Nouveau commentaire (l'identifiant est attribué par le graphe à l'ajout).
+    pub fn nouveau(genre: GenreCommentaire, position: [f32; 2], taille: [f32; 2]) -> Self {
+        let (titre, couleur) = match genre {
+            GenreCommentaire::Note => (String::new(), [250, 220, 90, 255]),
+            GenreCommentaire::Cadre => ("Cadre".to_string(), [90, 150, 240, 255]),
+        };
+        Self { id: CommentId(0), genre, titre, texte: String::new(), position, taille, couleur }
+    }
+
+    fn valider(&self) -> Result<(), GraphError> {
+        if !self.position.iter().chain(&self.taille).all(|c| c.is_finite()) {
+            return Err(GraphError::NonFinie);
+        }
+        if self.taille.iter().any(|c| *c < 1.0) {
+            return Err(GraphError::TailleInvalide);
+        }
+        Ok(())
+    }
+}
+
 /// Extrémité d'un lien : un port d'un nœud.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PortRef {
@@ -105,6 +160,14 @@ pub enum Command {
     BindParam { node: NodeId, param: String, liaison: Liaison },
     /// Supprime la liaison d'un paramètre (la valeur de base reprend la main).
     UnbindParam { node: NodeId, param: String },
+    /// Ajoute une note ou un cadre (l'identifiant du commentaire donné est ignoré).
+    AddComment { commentaire: Commentaire },
+    /// Réinsère un commentaire (id conservé) : inverse de `RemoveComment` et forme
+    /// canonique de `AddComment` pour rejouer.
+    RestoreComment { commentaire: Commentaire },
+    RemoveComment { id: CommentId },
+    /// Remplace un commentaire existant (même id) : texte, couleur, position, taille.
+    UpdateComment { commentaire: Commentaire },
     /// Lot atomique : tout ou rien.
     Batch(Vec<Command>),
 }
@@ -136,6 +199,11 @@ pub struct Graph {
     /// [`RESOLUTION_HISTORIQUE`], la résolution avec laquelle ils ont été conçus.
     #[serde(default = "resolution_historique")]
     resolution: [u32; 2],
+    /// Notes et cadres de l'éditeur (absents des anciens fichiers).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    commentaires: BTreeMap<CommentId, Commentaire>,
+    #[serde(default = "un", skip_serializing_if = "est_un")]
+    next_comment: u64,
     #[serde(skip)]
     revision: u64,
 }
@@ -148,6 +216,8 @@ impl PartialEq for Graph {
             && self.nodes == o.nodes
             && self.links == o.links
             && self.resolution == o.resolution
+            && self.commentaires == o.commentaires
+            && self.next_comment == o.next_comment
     }
 }
 
@@ -168,6 +238,8 @@ impl Graph {
             nodes: BTreeMap::new(),
             links: BTreeSet::new(),
             resolution: RESOLUTION_PROJET_DEFAUT,
+            commentaires: BTreeMap::new(),
+            next_comment: 1,
             revision: 0,
         }
     }
@@ -175,6 +247,22 @@ impl Graph {
     /// Résolution du projet (largeur, hauteur).
     pub fn resolution(&self) -> [u32; 2] {
         self.resolution
+    }
+
+    /// Identifiant que recevra le prochain nœud ajouté (pour préparer un lot qui en crée
+    /// plusieurs et les relie, avec `RestoreNode`).
+    pub fn next_node_id(&self) -> NodeId {
+        NodeId(self.next_id)
+    }
+    /// Identifiant que recevra le prochain commentaire ajouté.
+    pub fn next_comment_id(&self) -> CommentId {
+        CommentId(self.next_comment)
+    }
+    pub fn commentaire(&self, id: CommentId) -> Option<&Commentaire> {
+        self.commentaires.get(&id)
+    }
+    pub fn commentaires(&self) -> impl Iterator<Item = &Commentaire> {
+        self.commentaires.values()
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
@@ -213,6 +301,17 @@ impl Graph {
             && g.next_id <= max
         {
             return Err(GraphError::CompteurIncoherent { suivant: g.next_id, max });
+        }
+        for (cle, c) in &g.commentaires {
+            if c.id != *cle {
+                return Err(GraphError::CommentaireIncoherent(*cle));
+            }
+            c.valider()?;
+        }
+        if let Some(max) = g.commentaires.keys().next_back().map(|k| k.0)
+            && g.next_comment <= max
+        {
+            return Err(GraphError::CompteurIncoherent { suivant: g.next_comment, max });
         }
         for n in g.nodes.values() {
             if n.nom.trim().is_empty() {
@@ -423,6 +522,31 @@ impl Graph {
                 let touched = self.nodes.keys().copied().collect();
                 (Command::SetResolution { resolution }, Command::SetResolution { resolution: ancienne }, touched)
             }
+            Command::AddComment { mut commentaire } => {
+                commentaire.id = CommentId(self.next_comment);
+                self.exec(Command::RestoreComment { commentaire })?.into_parts()
+            }
+            Command::RestoreComment { commentaire } => {
+                commentaire.valider()?;
+                let id = commentaire.id;
+                if self.commentaires.contains_key(&id) {
+                    return Err(GraphError::CommentaireExistant(id));
+                }
+                self.next_comment = self.next_comment.max(id.0 + 1);
+                self.commentaires.insert(id, commentaire.clone());
+                (Command::RestoreComment { commentaire }, Command::RemoveComment { id }, vec![])
+            }
+            Command::RemoveComment { id } => {
+                let c = self.commentaires.remove(&id).ok_or(GraphError::CommentaireInconnu(id))?;
+                (Command::RemoveComment { id }, Command::RestoreComment { commentaire: c }, vec![])
+            }
+            Command::UpdateComment { commentaire } => {
+                commentaire.valider()?;
+                let id = commentaire.id;
+                let ancien = self.commentaires.get_mut(&id).ok_or(GraphError::CommentaireInconnu(id))?;
+                let ancien = std::mem::replace(ancien, commentaire.clone());
+                (Command::UpdateComment { commentaire }, Command::UpdateComment { commentaire: ancien }, vec![])
+            }
             Command::Batch(cmds) => {
                 let (mut fw, mut inv, mut touched) = (vec![], vec![], vec![]);
                 for c in cmds {
@@ -546,6 +670,20 @@ impl Graph {
         }
         Ok(ordre)
     }
+}
+
+impl Applied {
+    fn into_parts(self) -> (Command, Command, Vec<NodeId>) {
+        (self.forward, self.inverse, self.touched)
+    }
+}
+
+fn un() -> u64 {
+    1
+}
+
+fn est_un(n: &u64) -> bool {
+    *n == 1
 }
 
 fn resolution_historique() -> [u32; 2] {

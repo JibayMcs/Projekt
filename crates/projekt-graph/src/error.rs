@@ -1,6 +1,6 @@
 //! Erreurs de validation du graphe.
 
-use crate::{NodeId, PortType};
+use crate::{CommentId, NodeId, PortType};
 
 /// Raison pour laquelle une commande ou un chargement est refusé.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -47,6 +47,14 @@ pub enum GraphError {
     CanalVide,
     #[error("le paramètre « {0} » n'est lié à aucun canal")]
     LiaisonIntrouvable(String),
+    #[error("commentaire inconnu : {0:?}")]
+    CommentaireInconnu(CommentId),
+    #[error("le commentaire {0:?} existe déjà")]
+    CommentaireExistant(CommentId),
+    #[error("identifiant du commentaire {0:?} différent de sa clé dans le fichier")]
+    CommentaireIncoherent(CommentId),
+    #[error("taille de commentaire invalide (au moins 1 de chaque côté)")]
+    TailleInvalide,
     #[error("JSON invalide : {0}")]
     Json(String),
 }
