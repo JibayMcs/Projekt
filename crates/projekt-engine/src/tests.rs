@@ -430,3 +430,47 @@ fn deux_instances_d_un_composant_ont_chacune_leur_etat() {
     assert_eq!(e.read_rgba8(r).unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
     assert_eq!(e.read_rgba8(r2).unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
 }
+
+// Aides des nœuds `ableton.*` : un état Ableton simulé, construit par les mêmes messages
+// OSC que ceux du plugin Projekt Link (`LinkState::apply`), sans réseau ni Live.
+
+use projekt_link::LinkSnapshot;
+use projekt_link_core::{Event, osc::Incoming};
+use std::time::{Duration, Instant};
+
+/// État Ableton simulé : les `messages` arrivent à leur instant (décalé de `t0`), et l'image
+/// est lue à `t0 + lecture`.
+pub(crate) fn ableton_simule(t0: Instant, messages: &[(Duration, Incoming)], lecture: Duration) -> LinkSnapshot {
+    let mut state = projekt_link::LinkState::default();
+    for (decalage, message) in messages {
+        state.apply(message, t0 + *decalage);
+    }
+    LinkSnapshot { state, at: t0 + lecture }
+}
+
+pub(crate) fn msg_transport(playing: bool, bpm: f32, beats: f32, num: i32, den: i32) -> Incoming {
+    Incoming::Event(Event::Transport { playing, bpm, beats, num, den })
+}
+
+/// Attaque d'une note (`velocity` 0 à 1).
+pub(crate) fn msg_note(slot: u8, note: u8, velocity: f32) -> Incoming {
+    Incoming::Event(Event::Note { slot, note, velocity, channel: 1 })
+}
+
+/// Relâchement d'une note (vélocité 0).
+pub(crate) fn msg_note_off(slot: u8, note: u8) -> Incoming {
+    msg_note(slot, note, 0.0)
+}
+
+pub(crate) fn msg_macro(slot: u8, index: u8, value: f32) -> Incoming {
+    Incoming::Event(Event::Macro { slot, index, value })
+}
+
+pub(crate) fn msg_niveau(slot: u8, rms: f32, peak: f32) -> Incoming {
+    Incoming::Event(Event::Level { slot, rms, peak })
+}
+
+/// `hello` d'un plugin Projekt Link sur un slot (présence valable 5 s).
+pub(crate) fn msg_hello(slot: u8) -> Incoming {
+    Incoming::Hello { slot, kind: "fx".into(), version: "0.1".into() }
+}
