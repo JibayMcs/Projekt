@@ -126,6 +126,14 @@ pub struct ConfigRendu3d {
     pub liaisons: Vec<TypeLiaison>,
     /// Mélange additif (couleur et alpha ajoutés à la cible) au lieu de l'écrasement.
     pub additif: bool,
+    /// Nombre d'échantillons de la cible (1 ou 4) : le pipeline doit correspondre à la passe.
+    pub echantillons: u32,
+    /// Écriture dans le tampon de profondeur (faux pour un arrière-plan).
+    pub ecriture_profondeur: bool,
+    /// Comparaison de profondeur (`Less` par défaut ; `Always` désactive l'occlusion).
+    pub comparaison: wgpu::CompareFunction,
+    /// Deuxième cible couleur de même format (location 1), par exemple l'émission du halo.
+    pub deuxieme_cible: bool,
 }
 
 impl ConfigRendu3d {
@@ -139,6 +147,10 @@ impl ConfigRendu3d {
             dispositions: Vec::new(),
             liaisons: Vec::new(),
             additif: false,
+            echantillons: 1,
+            ecriture_profondeur: true,
+            comparaison: wgpu::CompareFunction::Less,
+            deuxieme_cible: false,
         }
     }
 }
@@ -203,6 +215,20 @@ impl PipelineRendu3d {
             .zip(&attributs)
             .map(|(d, a)| Some(wgpu::VertexBufferLayout { array_stride: d.stride, step_mode: d.pas, attributes: a }))
             .collect();
+        let cible = Some(wgpu::ColorTargetState {
+            format: config.format,
+            blend: config.additif.then(|| {
+                let ajout = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                wgpu::BlendState { color: ajout, alpha: ajout }
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        });
+        let cibles: Vec<Option<wgpu::ColorTargetState>> =
+            if config.deuxieme_cible { vec![cible.clone(), cible] } else { vec![cible] };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(nom),
             layout: Some(&layout_pipeline),
@@ -215,28 +241,17 @@ impl PipelineRendu3d {
             primitive: wgpu::PrimitiveState { topology: config.topologie, cull_mode: config.culling, ..Default::default() },
             depth_stencil: config.profondeur.then(|| wgpu::DepthStencilState {
                 format: FORMAT_PROFONDEUR,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
+                depth_write_enabled: Some(config.ecriture_profondeur),
+                depth_compare: Some(config.comparaison),
                 stencil: Default::default(),
                 bias: Default::default(),
             }),
-            multisample: wgpu::MultisampleState::default(),
+            multisample: wgpu::MultisampleState { count: config.echantillons, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
-                    blend: config.additif.then(|| {
-                        let ajout = wgpu::BlendComponent {
-                            src_factor: wgpu::BlendFactor::One,
-                            dst_factor: wgpu::BlendFactor::One,
-                            operation: wgpu::BlendOperation::Add,
-                        };
-                        wgpu::BlendState { color: ajout, alpha: ajout }
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
+                targets: &cibles,
             }),
             multiview_mask: None,
             cache: None,
@@ -276,6 +291,78 @@ impl PipelineRendu3d {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        passe.set_pipeline(&self.pipeline);
+        passe.set_bind_group(0, &liaison, &[]);
+        for (i, t) in dessin.sommets.iter().enumerate() {
+            passe.set_vertex_buffer(i as u32, t.slice(..));
+        }
+        let instances = 0..dessin.nb_instances.max(1);
+        match dessin.indices {
+            Some((tampon, n)) => {
+                passe.set_index_buffer(tampon.slice(..), wgpu::IndexFormat::Uint32);
+                passe.draw_indexed(0..n, 0, instances);
+            }
+            None => passe.draw(0..dessin.nb_sommets, instances),
+        }
+    }
+}
+
+/// Passe de rendu 3D qui accueille plusieurs dessins (une scène : fond, puis un dessin par
+/// objet), avec multi-échantillonnage et une deuxième cible optionnelle.
+pub struct PasseScene<'a> {
+    /// Cible couleur ; multi-échantillonnée si `resolution` est donnée.
+    pub couleur: &'a wgpu::TextureView,
+    /// Texture à un échantillon où la cible multi-échantillonnée est résolue.
+    pub resolution: Option<&'a wgpu::TextureView>,
+    /// Deuxième cible (location 1) et sa résolution éventuelle.
+    pub deuxieme: Option<(&'a wgpu::TextureView, Option<&'a wgpu::TextureView>)>,
+    pub profondeur: &'a wgpu::TextureView,
+    /// Couleur d'effacement de la première cible ; la deuxième est effacée à transparent.
+    pub fond: [f32; 4],
+}
+
+impl<'a> PasseScene<'a> {
+    /// Ouvre la passe : effacement des cibles et de la profondeur (à 1).
+    pub fn ouvrir<'e>(&self, encodeur: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        let [r, g, b, a] = self.fond.map(f64::from);
+        let ops = |c: wgpu::Color, resolu: bool| wgpu::Operations {
+            load: wgpu::LoadOp::Clear(c),
+            // Une cible multi-échantillonnée résolue n'a pas besoin d'être conservée.
+            store: if resolu { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
+        };
+        let mut cibles = vec![Some(wgpu::RenderPassColorAttachment {
+            view: self.couleur,
+            depth_slice: None,
+            resolve_target: self.resolution,
+            ops: ops(wgpu::Color { r, g, b, a }, self.resolution.is_some()),
+        })];
+        if let Some((vue, resolution)) = self.deuxieme {
+            cibles.push(Some(wgpu::RenderPassColorAttachment {
+                view: vue,
+                depth_slice: None,
+                resolve_target: resolution,
+                ops: ops(wgpu::Color::TRANSPARENT, resolution.is_some()),
+            }));
+        }
+        encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("projekt.passe_scene"),
+            color_attachments: &cibles,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: self.profondeur,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+}
+
+impl PipelineRendu3d {
+    /// Dessine dans une passe déjà ouverte (voir [`PasseScene::ouvrir`]).
+    pub fn dessiner_dans(&self, device: &wgpu::Device, passe: &mut wgpu::RenderPass<'_>, liaisons: &[Liaison<'_>], dessin: &Dessin<'_>) {
+        let liaison = groupe(device, &self.layout, &self.types, liaisons);
         passe.set_pipeline(&self.pipeline);
         passe.set_bind_group(0, &liaison, &[]);
         for (i, t) in dessin.sommets.iter().enumerate() {

@@ -47,12 +47,17 @@ pub struct TamponProfondeur {
 
 impl TamponProfondeur {
     pub fn new(device: &wgpu::Device, largeur: u32, hauteur: u32) -> Self {
+        Self::avec_echantillons(device, largeur, hauteur, 1)
+    }
+
+    /// Profondeur multi-échantillonnée (`echantillons` : 1 ou 4), pour un rendu MSAA.
+    pub fn avec_echantillons(device: &wgpu::Device, largeur: u32, hauteur: u32, echantillons: u32) -> Self {
         let (largeur, hauteur) = (largeur.max(1), hauteur.max(1));
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("projekt.profondeur"),
             size: wgpu::Extent3d { width: largeur, height: hauteur, depth_or_array_layers: 1 },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: echantillons,
             dimension: wgpu::TextureDimension::D2,
             format: FORMAT_PROFONDEUR,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
