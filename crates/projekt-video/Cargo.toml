@@ -1,8 +1,22 @@
 [package]
 name = "projekt-video"
-description = "Décodage vidéo de Projekt (pas encore de dépendance)"
+description = "Décodage vidéo de Projekt (types toujours, décodeur ffmpeg derrière la feature `ffmpeg`)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Désactivée par défaut : `cargo build --workspace` ne demande pas ffmpeg.
+# Avec la feature, il faut les en-têtes et bibliothèques de ffmpeg (voir scripts/ffmpeg-dev.sh).
+default = []
+ffmpeg = ["dep:ffmpeg-next"]
+
 [dependencies]
+thiserror.workspace = true
+# ffmpeg-next 9.1 vise FFmpeg 8.x (build partagé BtbN n8.1).
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"], optional = true }
+
+[[bin]]
+name = "projekt-video-probe"
+path = "src/bin/projekt-video-probe.rs"
+required-features = ["ffmpeg"]
