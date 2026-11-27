@@ -56,6 +56,7 @@ cargo run -p projekt-app -- projet.projekt # lance l'éditeur sur un projet
 cargo run -p projekt-app -- --version      # affiche la version, puis quitte
 cargo run -p projekt-app -- --info         # affiche l'adaptateur GPU choisi, puis quitte
 cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png   # rendu sans fenêtre
+cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt sortie.png --snapshot-position 300
 ```
 
 `PROJEKT_BACKEND=vulkan|dx12|metal|gl` force le backend graphique, pour la fenêtre comme pour
@@ -130,6 +131,33 @@ empreinte SHA-256 épinglable par `PROJEKT_FFMPEG_SHA256`), accélérateurs essa
 ```
 bash scripts/video-probe.sh        # sonde de décodage sous Linux, puis sous Wine (SANS_WINE=1 pour sauter)
 ```
+
+## Exemples
+
+`examples/v3/` contient les projets de référence. Ils s'ouvrent dans l'éditeur, et se rendent
+sans fenêtre avec `--snapshot`.
+
+- `demo.projekt`, `retroaction.projekt`, `glsl.projekt` : les premiers essais de rendu.
+- `pendules-ableton.projekt` : les pendules de la v2 (effet orbitesPendules) recréés en nœuds,
+  pilotés par Ableton Live. Le shader est celui de `glsl.projekt`, mais ses paramètres sont liés
+  à l'état Ableton (Projekt Link) par des liaisons de paramètres :
+  - la position des pendules suit le transport : le paramètre `p1` du nœud GLSL est lié au canal
+    `beats` du nœud `ableton.transport` (la position en noires) ; à 0 les pendules sont alignés
+    et l'image est presque noire ;
+  - une note du slot 1 (nœud `ableton.notes`, mode frappe) donne une impulsion de choc sur les
+    orbites (`p3`) et un flash de luminosité sur la sortie (nœud « Flash ») ;
+  - la macro 1 du slot 1 (nœud `ableton.macros`) règle la traînée : la rétroaction garde une
+    part de l'image précédente (la macro à 0 ne garde aucune traînée, à 1 la traînée est longue).
+
+Rendu sans Live, à une position donnée du transport (arrêté, sans note) :
+
+```
+cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt pendules.png --snapshot-position 300
+```
+
+L'option `--snapshot-position <noires>` simule un transport Ableton arrêté à cette position, comme
+un Live réel le ferait : les nœuds `ableton.*` lisent cet état. Sans l'option, le rendu se fait
+sans état Ableton (valeurs neutres).
 
 ## Tests
 
