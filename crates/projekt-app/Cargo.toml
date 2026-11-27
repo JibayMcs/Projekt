@@ -10,6 +10,12 @@ license.workspace = true
 name = "projekt"
 path = "src/main.rs"
 
+[features]
+# Vidéo activée par défaut (ffmpeg du système sous Linux ; build partagé sous Windows,
+# voir scripts/build-windows.sh). `--no-default-features` pour compiler sans ffmpeg.
+default = ["video"]
+video = ["projekt-engine/video"]
+
 [dependencies]
 projekt-graph = { path = "../projekt-graph" }
 projekt-engine = { path = "../projekt-engine" }

@@ -6,6 +6,11 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# Lecture vidéo (ffmpeg système sous Linux, voir docs/video-v3.md). Sans elle, le nœud
+# texture.video existe mais signale que la vidéo n'est pas compilée.
+video = ["dep:projekt-video", "projekt-video/ffmpeg"]
+
 [dependencies]
 projekt-graph = { path = "../projekt-graph" }
 wgpu.workspace = true
@@ -15,3 +20,4 @@ pollster.workspace = true
 image.workspace = true
 thiserror.workspace = true
 inventory.workspace = true
+projekt-video = { path = "../projekt-video", optional = true }

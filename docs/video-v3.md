@@ -181,3 +181,62 @@ lente et très variable : 20 à 200 i/s).
 9. Machine sans DLL VC++ / antivirus : démarrage de l'`.exe` avec les DLL ffmpeg livrées.
 10. Mesure du transfert GPU vers mémoire avec tampons réutilisés (et mémoire épinglée), pour
     chiffrer le coût réel avant d'investir dans le zéro-copie.
+
+## Intégration dans Projekt (nœud `texture.video`)
+
+Le nœud Vidéo applique les conclusions ci-dessus :
+
+- **Fil dédié** : `projekt_video::Lecteur` ouvre et décode dans son propre fil, avec une file
+  d'images bornée (6 images). Le fil de rendu ne décode jamais : il choisit l'image à
+  afficher (`avancer_vers`) et la téléverse.
+- **Accélérateur** : `HwBackend::Auto` (Linux : NVDEC puis VAAPI puis logiciel ; Windows :
+  D3D11VA puis NVDEC puis logiciel). Le paramètre « Accélérateur » du nœud permet de forcer
+  l'un d'eux. L'accélérateur réellement utilisé, la résolution et la cadence affichée sont
+  écrits sur le nœud (et dans le panneau Paramètres).
+- **NV12 en shader** : sortie NV12 du décodeur, deux textures (Y en R8, UV en RG8), conversion
+  en RGB dans un shader (BT.709, plage limitée ou pleine selon le flux). Aucun swscale RGBA.
+  Un flux logiciel qui n'est pas en NV12 passe par un swscale YUV vers NV12 (pas de RGB).
+- **Mode de temps** : *Libre* (horloge du nœud, lecture / pause, vitesse, boucle) ou *Calé sur
+  l'horloge du projet* : la position vidéo vaut `temps * vitesse + décalage` (modulo la durée
+  en boucle) et le moteur attend l'image voulue (10 s au plus). Même temps, même image, quel
+  que soit l'historique (lecture séquentielle ou saut en arrière / en avant) : c'est ce qui
+  rend l'export hors ligne déterministe. L'image voulue est celle dont l'horodatage est le
+  plus grand parmi ceux inférieurs ou égaux à la position.
+- **Cargo** : la feature `video` de `projekt-app` (activée par défaut) lie ffmpeg. Sous Linux,
+  ce sont les en-têtes et bibliothèques du système (testé avec FFmpeg 6.1 : `ffmpeg-next` 9.1
+  compile contre 6.1 comme contre 8.1). `cargo build --no-default-features -p projekt-app`
+  compile sans ffmpeg : le nœud existe alors mais signale que la vidéo n'est pas compilée.
+- **Windows** : `bash scripts/build-windows.sh` télécharge le build partagé **LGPL**
+  (`scripts/ffmpeg-dev.sh win`), compile avec la feature `video` et copie les DLL ffmpeg
+  (`avcodec-62`, `avformat-62`, `avutil-60`, `swscale-9`, `swresample-6`, `avdevice-62`,
+  `avfilter-11`) et la licence dans `dist/windows/Projekt/`. Le script échoue si le build
+  utilisé n'est pas le LGPL ou si une DLL importée manque. Reste à faire : épingler l'empreinte
+  (`PROJEKT_FFMPEG_SHA256`) du build livré, et tester sur un vrai PC Windows (voir plus haut).
+
+### Cadences mesurées du nœud (RTX 4070 Laptop, Linux, NVDEC)
+
+Mesure : test `mesure_de_cadence` (`projekt-engine`, `--release`, nœud en mode calé, sortie
+RGBA 16 bits flottant 1920x1080, 300 images consécutives après l'ouverture, attente de la
+fin des commandes GPU comprise, pas de relecture vers le CPU). Chaque ligne couvre tout le
+chemin : décodage dans le fil, transfert GPU vers mémoire, téléversement NV12, passe de
+conversion. Une seule mesure par cellule, machine partagée : seul l'ordre de grandeur compte.
+
+| Vidéo | NVDEC (Auto) | Logiciel | Ouverture NVDEC / logiciel |
+| --- | ---: | ---: | ---: |
+| H.264 1080p 60 i/s | 666 i/s | 1167 i/s | 174 ms / 55 ms |
+| HEVC 1080p 60 i/s | 1040 i/s | 797 i/s | 109 ms / 34 ms |
+| H.264 4K 60 i/s | **153 i/s** | 257 i/s | 240 ms / 127 ms |
+
+Dans tous les cas la cadence dépasse largement 60 i/s, 4K comprise, sans swscale RGBA (la
+conversion RGBA mesurée à l'étape 0 plafonnait à 17 à 110 i/s). Comme à l'étape 0, le
+logiciel est plus rapide que NVDEC sur ce banc (contenu `testsrc2` très simple, 32 threads) :
+NVDEC reste le bon choix pour libérer le CPU et pour des contenus réels lourds. À 4K, le
+transfert GPU vers mémoire puis le téléversement (environ 12 Mo par image) deviennent le
+facteur limitant : le zéro-copie (pistes ci-dessus) reste l'étape suivante pour plusieurs flux.
+
+Reproduire :
+
+```sh
+PROJEKT_VIDEO_MESURE=fichier1080.mp4,fichier4k.mp4 cargo test -p projekt-engine \
+  --features video --release mesure_de_cadence -- --ignored --nocapture
+```

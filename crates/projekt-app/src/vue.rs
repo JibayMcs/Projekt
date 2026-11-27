@@ -219,6 +219,9 @@ impl SnarlViewer<NodeId> for Vue<'_> {
                 }
             }
         }
+        if let Some(i) = self.moteur.info(id) {
+            ui.add_sized(vec2(MINIATURE.x, 0.0), egui::Label::new(egui::RichText::new(i).weak().small()).wrap());
+        }
         // Pastille de liaison : « param ← Source.canal » et valeur courante animée.
         if let Some(n) = self.history.graph().node(id) {
             for (param, l) in &n.liaisons {

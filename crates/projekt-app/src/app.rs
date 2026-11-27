@@ -775,6 +775,9 @@ impl App {
             ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur");
             ui.monospace(e);
         }
+        if let Some(i) = self.moteur.info(n) {
+            ui.weak(i);
+        }
         if let Some(a) = self.moteur.avertissement(n) {
             ui.colored_label(Color32::from_rgb(240, 190, 80), "Avertissement");
             ui.monospace(a);
@@ -813,10 +816,17 @@ impl App {
                 }
                 let liee = noeud.liaisons.contains_key(&p.id);
                 let nouveau = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner;
-                if let Some(nouveau) = nouveau
-                    && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
-                {
-                    erreurs.push(e);
+                if let Some(mut nouveau) = nouveau {
+                    // Un chemin de fichier sous le dossier du projet est gardé en relatif.
+                    if p.id == "fichier"
+                        && let ParamValue::Texte(t) = &mut nouveau
+                        && let Some(d) = self.moteur.dossier_projet()
+                    {
+                        *t = projekt_engine::fichiers::relativiser(t, d);
+                    }
+                    if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
+                        erreurs.push(e);
+                    }
                 }
                 if liaison::est_liable(p)
                     && let Some(e) = liaison::ligne(ui, &mut self.projet.history, &self.moteur, n, p, self.geste)
@@ -1056,6 +1066,7 @@ impl eframe::App for App {
         }
         self.miroir.reconcilier(self.projet.history.graph());
         let t0 = Instant::now();
+        self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
         if let Err(e) = self.moteur.evaluate(self.projet.history.graph(), self.debut.elapsed().as_secs_f32(), &ids) {
             self.signaler(e.to_string());

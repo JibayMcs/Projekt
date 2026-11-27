@@ -85,11 +85,22 @@ pub const IMAGES_SNAPSHOT: u32 = 30;
 /// Rend le premier nœud `sortie.ecran` du projet, sans fenêtre, à l'instant `temps`, après
 /// [`IMAGES_SNAPSHOT`] images (à 30 images par seconde, la dernière à `temps`).
 pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
-    rendre_images(graphe, temps, IMAGES_SNAPSHOT)
+    rendre_depuis(graphe, temps, None)
+}
+
+/// Comme [`rendre`], avec le dossier du fichier projet (base des chemins relatifs des
+/// nœuds image et vidéo).
+pub fn rendre_depuis(graphe: &Graph, temps: f32, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
+    rendre_images_depuis(graphe, temps, IMAGES_SNAPSHOT, dossier)
 }
 
 /// Comme [`rendre`], avec `images` images évaluées (au moins une) au rythme de 30 par seconde.
 pub fn rendre_images(graphe: &Graph, temps: f32, images: u32) -> Result<image::RgbaImage, String> {
+    rendre_images_depuis(graphe, temps, images, None)
+}
+
+/// Comme [`rendre_images`], avec le dossier du fichier projet.
+pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
     let sortie = graphe
         .nodes()
         .find(|n| n.kind == "sortie.ecran")
@@ -97,6 +108,7 @@ pub fn rendre_images(graphe: &Graph, temps: f32, images: u32) -> Result<image::R
         .id;
     let h = creer_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
+    moteur.set_dossier_projet(dossier);
     let images = images.max(1);
     for k in (0..images).rev() {
         let t = temps - k as f32 / 30.0;
@@ -113,7 +125,7 @@ pub fn rendre_images(graphe: &Graph, temps: f32, images: u32) -> Result<image::R
 fn snapshot(projet: &Path, png: &Path) -> Result<(), String> {
     let texte = std::fs::read_to_string(projet).map_err(|e| format!("lecture de {} : {e}", projet.display()))?;
     let graphe = Graph::from_json(&texte).map_err(|e| format!("{} : {e}", projet.display()))?;
-    let img = rendre(&graphe, 1.0)?;
+    let img = rendre_depuis(&graphe, 1.0, projet.parent())?;
     img.save(png).map_err(|e| format!("écriture de {} : {e}", png.display()))?;
     println!("{} écrit ({}x{})", png.display(), img.width(), img.height());
     Ok(())

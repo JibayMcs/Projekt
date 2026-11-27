@@ -24,7 +24,7 @@ eval "$(bash scripts/ffmpeg-dev.sh linux)" || exit 1
 FFMPEG_LINUX="$FFMPEG_DIR"
 if [ -z "${SANS_WINE:-}" ]; then
   echo "== Préparation de ffmpeg (win)"
-  FFMPEG_WIN="$(bash scripts/ffmpeg-dev.sh win | sed -n 's/^export FFMPEG_DIR="\(.*\)"$/\1/p')"
+  FFMPEG_WIN="$(bash scripts/ffmpeg-dev.sh win-gpl | sed -n 's/^export FFMPEG_DIR="\(.*\)"$/\1/p')"
   [ -n "$FFMPEG_WIN" ] || exit 1
 fi
 

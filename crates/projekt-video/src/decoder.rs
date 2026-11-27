@@ -64,6 +64,8 @@ pub struct StreamInfo {
     pub width: u32,
     pub height: u32,
     pub fps: f64,
+    /// Durée en secondes (0 si le conteneur ne la donne pas).
+    pub duration: f64,
     /// Accélérateur réellement utilisé (`Aucun` pour le logiciel).
     pub backend: HwBackend,
     /// Format des images à la sortie du décodeur (ex. `CUDA`, `YUV420P`).
@@ -154,6 +156,8 @@ pub struct VideoDecoder {
     decoder: ff::decoder::Video,
     stream_index: usize,
     time_base: f64,
+    /// Début du flux dans sa base de temps (retranché des horodatages).
+    start_pts: i64,
     info: StreamInfo,
     output: FrameFormat,
     frame: AvFrame,
@@ -219,9 +223,15 @@ impl VideoDecoder {
 
     fn ouvrir_avec(chemin: &Path, backend: HwBackend, output: FrameFormat) -> Result<Self, VideoError> {
         let input = ff::format::input(&chemin).map_err(err)?;
-        let (stream_index, time_base, fps, params) = {
+        let (stream_index, time_base, fps, params, start_pts) = {
             let s = input.streams().best(ff::media::Type::Video).ok_or(VideoError::AucunFluxVideo)?;
-            (s.index(), f64::from(s.time_base()), f64::from(s.avg_frame_rate()), s.parameters())
+            let debut = s.start_time();
+            let debut = if debut == ffi::AV_NOPTS_VALUE { 0 } else { debut };
+            (s.index(), f64::from(s.time_base()), f64::from(s.avg_frame_rate()), s.parameters(), debut)
+        };
+        let duration = {
+            let d = input.duration();
+            if d > 0 { d as f64 / ffi::AV_TIME_BASE as f64 } else { 0.0 }
         };
         let mut ctx = ff::codec::context::Context::from_parameters(params).map_err(err)?;
         let mut hw_device: *mut ffi::AVBufferRef = ptr::null_mut();
@@ -262,6 +272,7 @@ impl VideoDecoder {
             width: decoder.width(),
             height: decoder.height(),
             fps,
+            duration,
             backend,
             decoder_format: String::new(),
             system_format: String::new(),
@@ -272,6 +283,7 @@ impl VideoDecoder {
             decoder,
             stream_index,
             time_base,
+            start_pts,
             info,
             output,
             frame: AvFrame::empty(),
@@ -360,9 +372,24 @@ impl VideoDecoder {
         Ok(())
     }
 
-    fn pts(&self) -> Option<f64> {
-        let p = unsafe { (*self.frame.as_ptr()).pts };
-        (p != ffi::AV_NOPTS_VALUE).then(|| p as f64 * self.time_base)
+    /// Horodatage de l'image courante en secondes, depuis le début du flux.
+    pub fn pts_courant(&self) -> Option<f64> {
+        let p = unsafe { (*self.frame.as_ptr()).best_effort_timestamp };
+        (p != ffi::AV_NOPTS_VALUE).then(|| (p - self.start_pts) as f64 * self.time_base)
+    }
+
+    /// Se place sur l'image clé qui précède `secondes` : les images suivantes sont celles du
+    /// décodeur depuis ce point (l'appelant écarte celles qui précèdent la cible).
+    pub fn seek(&mut self, secondes: f64) -> Result<(), VideoError> {
+        let debut_conteneur = unsafe { (*self.input.as_ptr()).start_time };
+        let debut_conteneur = if debut_conteneur == ffi::AV_NOPTS_VALUE { 0 } else { debut_conteneur };
+        let ts = (secondes.max(0.0) * ffi::AV_TIME_BASE as f64) as i64 + debut_conteneur;
+        self.input.seek(ts, ..ts).map_err(err)?;
+        self.decoder.flush();
+        self.eof_sent = false;
+        self.pending = false;
+        self.downloaded = false;
+        Ok(())
     }
 
     /// Convertit l'image courante dans le format de sortie (la rapatrie au besoin).
@@ -377,10 +404,24 @@ impl VideoDecoder {
             FrameFormat::Rgba => Pixel::RGBA,
             FrameFormat::Nv12 => Pixel::NV12,
         };
-        let pts = self.pts();
+        let pts = self.pts_courant();
+        // Plage : les formats « yuvj » sont en plage complète d'office ; sinon l'étiquette
+        // de l'image fait foi.
+        let source_complete = matches!(src_fmt, Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P)
+            || src.color_range() == ff::color::Range::JPEG;
         if src_fmt == dst_fmt {
-            return Ok(VideoFrame { width: w, height: h, format: self.output, pts_secondes: pts, data: compacter(src, self.output) });
+            return Ok(VideoFrame {
+                width: w,
+                height: h,
+                format: self.output,
+                pts_secondes: pts,
+                plage_complete: source_complete,
+                data: compacter(src, self.output),
+            });
         }
+        // swscale ramène les formats « yuvj » en plage limitée ; une image étiquetée
+        // plage complète sous un format ordinaire garde ses valeurs telles quelles.
+        let plage_complete = source_complete && !matches!(src_fmt, Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P);
         let cle = (src_fmt, w, h, dst_fmt);
         if self.scaler.as_ref().is_none_or(|(_, k)| *k != cle) {
             let s = scaling::Context::get(src_fmt, w, h, dst_fmt, w, h, scaling::Flags::BILINEAR).map_err(err)?;
@@ -388,7 +429,7 @@ impl VideoDecoder {
         }
         let mut dst = AvFrame::new(dst_fmt, w, h);
         self.scaler.as_mut().unwrap().0.run(src, &mut dst).map_err(err)?;
-        Ok(VideoFrame { width: w, height: h, format: self.output, pts_secondes: pts, data: compacter(&dst, self.output) })
+        Ok(VideoFrame { width: w, height: h, format: self.output, pts_secondes: pts, plage_complete, data: compacter(&dst, self.output) })
     }
 
     /// Image suivante complète (décodage, transfert, conversion). `None` en fin de fichier.
