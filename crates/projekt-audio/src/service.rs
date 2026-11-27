@@ -171,13 +171,17 @@ static REGISTRE: Mutex<Vec<(String, Weak<EntreeAudio>)>> = Mutex::new(Vec::new()
 pub fn partage(peripherique: &str) -> Arc<EntreeAudio> {
     let mut registre = REGISTRE.lock().unwrap_or_else(|e| e.into_inner());
     registre.retain(|(_, w)| w.strong_count() > 0);
+    // Une entrée en échec (ni ouverte ni en cours d'ouverture) n'est pas partagée : l'appelant
+    // obtient une nouvelle tentative d'ouverture.
     if let Some(entree) = registre
         .iter()
-        .find(|(n, _)| n == peripherique)
-        .and_then(|(_, w)| w.upgrade())
+        .filter(|(n, _)| n == peripherique)
+        .find_map(|(_, w)| w.upgrade())
+        .filter(|e| e.ouvert() || e.erreur().is_none())
     {
         return entree;
     }
+    registre.retain(|(n, _)| n != peripherique);
     let entree = Arc::new(EntreeAudio::demarrer(peripherique.to_string()));
     registre.push((peripherique.to_string(), Arc::downgrade(&entree)));
     entree

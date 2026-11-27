@@ -25,7 +25,7 @@ use crate::gpu;
 use crate::liaison;
 use crate::mcp::{self, HoteMcp, Mcp};
 use crate::master::{self, Effet, Pilotage};
-use crate::projet::{Configuration, Projet};
+use crate::projet::{Configuration, Projet, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
 use crate::vue::{self, Recherche, Vue};
 
@@ -149,7 +149,11 @@ struct DialogueComposant {
 pub struct App {
     rs: RenderState,
     config: Configuration,
+    /// Document édité : le projet ouvert, ou le fichier de la scène chargée par le Master.
     projet: Projet,
+    /// Projet principal (chemin, table des scènes, noms de slots, autosave) mis de côté pendant
+    /// qu'une scène est chargée ; `None` tant qu'aucune scène n'a été chargée.
+    principal: Option<Projet>,
     miroir: Miroir,
     moteur: Engine,
     apercus: Apercus,
@@ -196,6 +200,9 @@ pub struct App {
     fenetre_ableton: bool,
     /// Réglages Ableton en cours d'édition dans la fenêtre, appliqués par « Appliquer ».
     edition_ableton: Option<Ableton>,
+    /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
+    peripheriques_audio: Vec<String>,
+    peripheriques_maj: Option<Instant>,
 }
 
 impl App {
@@ -240,6 +247,7 @@ impl App {
             rs,
             config,
             projet,
+            principal: None,
             miroir: Miroir::nouveau(),
             moteur,
             apercus: Apercus::default(),
@@ -276,6 +284,35 @@ impl App {
             chargement_scene: None,
             fenetre_ableton: false,
             edition_ableton: None,
+            peripheriques_audio: Vec::new(),
+            peripheriques_maj: None,
+        }
+    }
+
+    /// Projet principal : celui de l'utilisateur, même quand une scène est chargée.
+    fn principal(&self) -> &Projet {
+        self.principal.as_ref().unwrap_or(&self.projet)
+    }
+
+    fn principal_mut(&mut self) -> &mut Projet {
+        match self.principal.as_mut() {
+            Some(p) => p,
+            None => &mut self.projet,
+        }
+    }
+
+    /// Vrai si le projet principal ou le document ouvert a des changements non enregistrés.
+    fn modifie_ouvert(&self) -> bool {
+        self.projet.modifie() || self.principal.as_ref().is_some_and(Projet::modifie)
+    }
+
+    /// Enregistrement automatique du projet principal (la scène chargée s'enregistre dans son
+    /// fichier, avec Ctrl+S).
+    fn sauvegarder_auto(&mut self) -> Result<(), String> {
+        let config = &self.config;
+        match self.principal.as_mut() {
+            Some(p) => p.sauvegarde_auto(config),
+            None => self.projet.sauvegarde_auto(config),
         }
     }
 
@@ -371,9 +408,16 @@ impl App {
         }
     }
 
-    /// Change de projet : nouveau moteur (états propres) et éditeur reconstruit.
+    /// Change de projet : le projet principal et la scène chargée sont remplacés.
     fn remplacer_projet(&mut self, projet: Projet) {
+        self.principal = None;
         self.projet = projet;
+        self.reinitialiser_document();
+        let _ = self.sauvegarder_auto();
+    }
+
+    /// Nouveau moteur (états propres) et éditeur reconstruit pour le document courant.
+    fn reinitialiser_document(&mut self) {
         self.moteur = Engine::new(self.rs.device.clone(), self.rs.queue.clone());
         self.apercus.vider(&self.rs);
         self.miroir.reinitialiser();
@@ -383,7 +427,6 @@ impl App {
         self.selection_editeur.clear();
         self.courbes = HistoriqueCanaux::default();
         self.commentaires = EtatCommentaires::default();
-        let _ = self.projet.sauvegarde_auto(&self.config);
     }
 
     /// Exécute le remplacement du projet.
@@ -404,7 +447,7 @@ impl App {
     /// modifications non enregistrées (l'enregistrement automatique n'est alors pas touché).
     fn demander_remplacement(&mut self, r: Remplacement) {
         self.envoyer_code(true);
-        if self.projet.modifie() {
+        if self.modifie_ouvert() {
             self.confirmation = Some(r);
         } else {
             self.remplacer(r);
@@ -416,9 +459,11 @@ impl App {
     fn synchroniser_ableton(&mut self) {
         let controles = self.liaison.as_ref().map(LinkHandle::drain_controls).unwrap_or_default();
         let effets: Vec<Effet> = {
-            let modifie = self.projet.modifie();
-            let dossier = self.projet.chemin.as_deref().and_then(Path::parent);
-            let table = self.projet.history.graph().ableton();
+            // Table des scènes et dossier : ceux du projet principal, même pendant une scène.
+            let modifie = self.modifie_ouvert();
+            let principal = self.principal.as_ref().unwrap_or(&self.projet);
+            let dossier = principal.chemin.as_deref().and_then(Path::parent);
+            let table = principal.history.graph().ableton();
             controles.into_iter().filter_map(|c| self.pilotage.traiter(c, table, dossier, modifie)).collect()
         };
         for e in effets {
@@ -458,7 +503,8 @@ impl App {
     /// Traite les requêtes du serveur MCP en attente, sur ce thread, avant l'évaluation de
     /// l'image : elles passent par `History` comme un geste de l'utilisateur. Le code tapé mais
     /// pas encore envoyé (délai de frappe) est envoyé d'abord, sans forcer l'envoi à chaque image.
-    fn traiter_mcp(&mut self) {
+    /// `temps` : instant de l'image en cours, le même que celui de l'évaluation de l'image.
+    fn traiter_mcp(&mut self, temps: f32) {
         if self.mcp.is_none() {
             return;
         }
@@ -468,7 +514,7 @@ impl App {
             history: &mut self.projet.history,
             moteur: Some(&mut self.moteur),
             composant: self.miroir.niveau(),
-            temps: self.debut.elapsed().as_secs_f32(),
+            temps,
         };
         mcp.pont.traiter(&mut hote);
     }
@@ -484,15 +530,19 @@ impl App {
         }
     }
 
+    /// La scène remplace le graphe affiché ; le projet principal est mis de côté (voir
+    /// [`poser_scene`]) et garde sa table des scènes, ses noms de slots et son autosave.
     fn appliquer_scene(&mut self, numero: u8, chemin: PathBuf, graphe: Graph) {
         // Un projet modifié pendant la lecture n'est pas remplacé.
-        if self.projet.modifie() {
+        if self.modifie_ouvert() {
             self.pilotage.signaler(format!("scène {numero} refusée : projet modifié, enregistrer d'abord"));
             return;
         }
         let nom = chemin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.envoyer_code(true);
-        self.remplacer_projet(Projet::depuis_graphe(graphe, Some(chemin)));
+        poser_scene(&mut self.projet, &mut self.principal, graphe, chemin);
+        self.reinitialiser_document();
+        let _ = self.sauvegarder_auto();
         self.pilotage.charge(numero, &nom);
         self.cadrer_tout = true;
     }
@@ -507,7 +557,7 @@ impl App {
                 self.liaison_erreur.clone().unwrap_or_default(),
             ),
             (Some(_), Some(snap)) => {
-                let r = master::resume(snap, self.projet.history.graph().ableton());
+                let r = master::resume(snap, self.principal().history.graph().ableton());
                 let couleur = if r.connecte { Color32::from_rgb(140, 220, 140) } else { gris };
                 (master::texte_resume(&r), couleur, "Cliquer : noms des slots et scènes du projet".to_string())
             }
@@ -525,7 +575,7 @@ impl App {
         if !self.fenetre_ableton {
             return;
         }
-        let mut edition = self.edition_ableton.take().unwrap_or_else(|| self.projet.history.graph().ableton().clone());
+        let mut edition = self.edition_ableton.take().unwrap_or_else(|| self.principal().history.graph().ableton().clone());
         edition.scenes.resize(Ableton::SCENES_MAX, String::new());
         let mut ouverte = true;
         let (mut valider, mut reinitialiser, mut charger) = (false, false, None);
@@ -569,18 +619,18 @@ impl App {
             });
         });
         if reinitialiser {
-            edition = self.projet.history.graph().ableton().clone();
+            edition = self.principal().history.graph().ableton().clone();
         }
         if valider {
             let mut reglages: Ableton = edition.clone();
             while reglages.scenes.last().is_some_and(|s| s.trim().is_empty()) {
                 reglages.scenes.pop();
             }
-            match appliquer(&mut self.projet.history, Command::SetAbleton { ableton: reglages }, None) {
+            match appliquer(&mut self.principal_mut().history, Command::SetAbleton { ableton: reglages }, None) {
                 Ok(_) => self.signaler("Réglages Ableton enregistrés dans le projet"),
                 Err(e) => self.signaler(e),
             }
-            edition = self.projet.history.graph().ableton().clone();
+            edition = self.principal().history.graph().ableton().clone();
         }
         self.edition_ableton = Some(edition);
         if !ouverte {
@@ -589,9 +639,9 @@ impl App {
         }
         if let Some(n) = charger {
             // Même chemin que la commande du Master (scène refusée si le projet est modifié).
-            let modifie = self.projet.modifie();
-            let dossier = self.projet.chemin.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-            let table = self.projet.history.graph().ableton().clone();
+            let modifie = self.modifie_ouvert();
+            let dossier = self.principal().chemin.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+            let table = self.principal().history.graph().ableton().clone();
             if let Some(e) = self.pilotage.traiter(Control::Scene(n), &table, dossier.as_deref(), modifie) {
                 self.executer_effet(e);
             }
@@ -619,7 +669,7 @@ impl App {
             match self.projet.chemin.clone() {
                 Some(c) => {
                     self.enregistrer(&c);
-                    if !self.projet.modifie() {
+                    if !self.modifie_ouvert() {
                         let r = self.confirmation.take().expect("confirmation en attente");
                         self.remplacer(r);
                     }
@@ -757,6 +807,16 @@ impl App {
 
     fn enregistrer(&mut self, chemin: &std::path::Path) {
         self.envoyer_code(true);
+        // Projet principal modifié pendant qu'une scène est chargée (table, noms de slots) :
+        // il est enregistré dans son propre fichier.
+        let principal = match self.principal.as_mut() {
+            Some(p) if p.modifie() => p.chemin.clone().map(|c| p.enregistrer_sous(&c)).unwrap_or(Ok(())),
+            _ => Ok(()),
+        };
+        if let Err(e) = principal {
+            self.signaler(e);
+            return;
+        }
         match self.projet.enregistrer_sous(chemin) {
             Ok(()) => self.signaler(format!("Enregistré : {}", chemin.display())),
             Err(e) => self.signaler(e),
@@ -774,7 +834,7 @@ impl App {
         } else {
             self.enregistrer(&chemin);
             if let Some(r) = d.puis {
-                if self.projet.modifie() {
+                if self.modifie_ouvert() {
                     // Échec de l'enregistrement (message déjà affiché) : la question est reposée.
                     self.confirmation = Some(r);
                 } else {
@@ -1245,6 +1305,10 @@ impl App {
         };
         let Some(noeud) = self.projet.history.graph().node(n).cloned() else { return };
         let Some(def) = registry().get(&noeud.kind) else { return };
+        if noeud.kind == "audio.analyse" && self.peripheriques_maj.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+            self.peripheriques_audio = projekt_audio::peripheriques();
+            self.peripheriques_maj = Some(Instant::now());
+        }
         self.champ_nom(ui, n, &noeud.nom);
         ui.weak(format!("{} ({})", def.libelle, def.id));
         if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
@@ -1331,7 +1395,11 @@ impl App {
                     continue;
                 }
                 let liee = noeud.liaisons.contains_key(&p.id);
-                let nouveau = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner;
+                let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
+                    ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
+                } else {
+                    ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner
+                };
                 if let Some(mut nouveau) = nouveau {
                     // Un chemin de fichier sous le dossier du projet est gardé en relatif.
                     if p.id == "fichier"
@@ -1763,9 +1831,12 @@ impl eframe::App for App {
         }
 
         // Commandes du Master, scène lue en tâche de fond, puis état Ableton pour ce tour.
+        // Un seul instant par image : une lecture MCP évalue au même temps, donc ne fait pas
+        // avancer les nœuds temporels (rétroaction) au-delà de l'image.
+        let temps = self.debut.elapsed().as_secs_f32();
         self.synchroniser_ableton();
         self.recevoir_scene();
-        self.traiter_mcp();
+        self.traiter_mcp(temps);
 
         // Code en attente d'envoi, puis graphe vers éditeur, évaluation et aperçus.
         self.envoyer_code(false);
@@ -1776,10 +1847,9 @@ impl eframe::App for App {
         let t0 = Instant::now();
         self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
-        if let Err(e) = self.moteur.evaluate(self.projet.history.graph(), self.debut.elapsed().as_secs_f32(), &ids) {
+        if let Err(e) = self.moteur.evaluate(self.projet.history.graph(), temps, &ids) {
             self.signaler(e.to_string());
         }
-        let temps = self.debut.elapsed().as_secs_f32();
         for &n in &ids {
             self.courbes.enregistrer(n, temps, self.moteur.canaux(n));
         }
@@ -1825,9 +1895,9 @@ impl eframe::App for App {
         self.afficher_sorties(&ctx);
 
         // Enregistrement automatique.
-        if self.projet.a_sauvegarder_auto() && self.derniere_sauvegarde.elapsed() > AUTOSAVE {
+        if self.principal().a_sauvegarder_auto() && self.derniere_sauvegarde.elapsed() > AUTOSAVE {
             self.derniere_sauvegarde = Instant::now();
-            if let Err(e) = self.projet.sauvegarde_auto(&self.config) {
+            if let Err(e) = self.sauvegarder_auto() {
                 self.signaler(e);
             }
         }
@@ -1838,7 +1908,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.envoyer_code(true);
-        let _ = self.projet.sauvegarde_auto(&self.config);
+        let _ = self.sauvegarder_auto();
     }
 }
 
@@ -1948,6 +2018,35 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
     };
     ui.add_space(4.0);
     resultat
+}
+
+/// Entrée audio de `audio.analyse` : liste des périphériques détectés, « entrée par défaut » en
+/// tête (texte vide). Un nom absent de la liste reste affiché (périphérique débranché).
+fn choix_peripherique(
+    ui: &mut egui::Ui,
+    noeud: NodeId,
+    p: &ParamDef,
+    courant: &ParamValue,
+    liste: &[String],
+) -> Option<ParamValue> {
+    let ParamValue::Texte(actuel) = courant else { return None };
+    ui.label(&p.libelle);
+    let largeur = (ui.available_width() - 70.0).max(80.0);
+    let defaut = "entrée par défaut du système";
+    let mut x = actuel.clone();
+    let texte = if x.is_empty() { defaut.to_string() } else { x.clone() };
+    let mut change = false;
+    egui::ComboBox::from_id_salt(("peripherique", noeud.0)).selected_text(texte).width(largeur).show_ui(ui, |ui| {
+        change |= ui.selectable_value(&mut x, String::new(), defaut).changed();
+        for nom in liste {
+            change |= ui.selectable_value(&mut x, nom.clone(), nom).changed();
+        }
+    });
+    if liste.is_empty() {
+        ui.weak("Aucune entrée audio détectée");
+    }
+    ui.add_space(4.0);
+    change.then_some(ParamValue::Texte(x))
 }
 
 #[cfg(test)]

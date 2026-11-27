@@ -78,6 +78,21 @@ Le trait `Hote` : `graphe`, `appliquer`, `erreurs`, `snapshot`, `annuler`, `refa
 `127.0.0.1:47811`, surchargé par `PROJEKT_MCP_PORT`. Le point d'entrée est `http://127.0.0.1:47811/mcp`.
 Le serveur n'écoute que sur la boucle locale.
 
+## En-têtes Host et Origin
+
+Protection contre le DNS rebinding, configurée explicitement dans `crates/projekt-mcp/src/serveur.rs`
+(rmcp 3.12, `StreamableHttpServerConfig`) :
+
+- `Host` : seuls `localhost`, `127.0.0.1` et `::1` (port libre) sont acceptés. Un autre nom, même
+  résolu vers 127.0.0.1, reçoit `403 Forbidden`.
+- `Origin` : s'il est présent, seules les origines `http://localhost`, `http://127.0.0.1` et
+  `http://[::1]` (tout port) sont acceptées. Un client sans navigateur (Claude Code) n'envoie pas
+  d'`Origin` et n'est pas concerné.
+
+Le test `les_hotes_et_origines_etrangers_sont_refuses` vérifie ces refus sur de vraies requêtes HTTP.
+Le défaut de rmcp était déjà de ces trois hôtes locaux, mais sans liste d'origines : la liste est
+désormais explicite et ne dépend plus de la version de rmcp.
+
 ## Outils
 
 | Outil | Rôle |

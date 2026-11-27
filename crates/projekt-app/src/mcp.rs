@@ -51,7 +51,8 @@ pub struct HoteMcp<'a> {
     pub moteur: Option<&'a mut Engine>,
     /// Composant ouvert dans l'éditeur (`None` : racine).
     pub composant: Option<NodeId>,
-    /// Temps d'évaluation (secondes), celui de l'application.
+    /// Temps de l'image en cours (secondes) : les lectures évaluent à cet instant, donc ne font
+    /// pas avancer les nœuds temporels (rétroaction) au-delà de l'image.
     pub temps: f32,
 }
 
