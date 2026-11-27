@@ -1,0 +1,318 @@
+//! Le contrat d'un opérateur : ce que le moteur lui donne ([`Contexte`]) et ce qu'il rend
+//! ([`Resultat`]). Chaque type de nœud du registre a un opérateur, déclaré par
+//! [`operateur!`](crate::operateur) dans un fichier de `src/operateurs/` ; le moteur crée
+//! une instance par nœud du graphe et la garde tant que le nœud existe.
+
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
+
+use projekt_graph::{FormatTexture, Node, NodeId, NodeKindDef, ParamValue};
+
+use crate::plein_ecran::{PipelinePleinEcran, Uniformes};
+
+/// Ce que fait un nœud à chaque recalcul. L'instance est propre au nœud : ses champs sont
+/// son état persistant d'une image à l'autre (image précédente pour la rétroaction,
+/// décodeur vidéo, pipeline compilé à partir d'un code utilisateur...).
+pub trait Operateur {
+    /// Appelée une fois, à la création de l'instance, avant la première évaluation.
+    fn preparer(&mut self, _device: &wgpu::Device) {}
+
+    /// Vrai si le résultat dépend du temps : le nœud est alors recalculé dès que le temps
+    /// change, même si ni ses paramètres ni ses entrées n'ont changé.
+    fn temporel(&self, _params: &Params<'_>) -> bool {
+        false
+    }
+
+    /// Calcule le résultat du nœud. Pour un nœud Texture, la texture de sortie (à la bonne
+    /// résolution et au bon format) est dans [`Contexte::sortie`].
+    ///
+    /// Une erreur (`Err(message)`) est portée par le nœud ([`crate::Engine::erreur`]) et
+    /// n'arrête jamais le rendu : le nœud garde sa dernière image valide.
+    fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String>;
+}
+
+/// Ce qu'une évaluation a produit.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Resultat {
+    /// La texture de sortie a été dessinée.
+    Image,
+    /// Valeur scalaire (nœuds Valeur / Canaux).
+    Valeur(f32),
+    /// Le nœud montre la texture reçue sur cette entrée, sans copie (ex. `sortie.ecran`).
+    Relais(String),
+    /// Rien n'a changé : les dépendants gardent leur résultat.
+    Inchange,
+}
+
+/// Fabrique d'opérateurs pour un type de nœud, déposée par [`operateur!`](crate::operateur).
+pub struct FabriqueOperateur {
+    /// Identifiant du type de nœud (celui du registre de `projekt-graph`).
+    pub kind: &'static str,
+    pub creer: fn() -> Box<dyn Operateur>,
+}
+
+inventory::collect!(FabriqueOperateur);
+
+/// Fabrique générique pour un opérateur qui a une valeur par défaut.
+pub fn creer_par_defaut<T: Operateur + Default + 'static>() -> Box<dyn Operateur> {
+    Box::new(T::default())
+}
+
+/// Fabrique enregistrée pour un type de nœud.
+pub fn fabrique(kind: &str) -> Option<&'static FabriqueOperateur> {
+    inventory::iter::<FabriqueOperateur>.into_iter().find(|f| f.kind == kind)
+}
+
+/// Toutes les fabriques enregistrées (sert aux tests de cohérence avec le registre).
+pub fn fabriques() -> impl Iterator<Item = &'static FabriqueOperateur> {
+    inventory::iter::<FabriqueOperateur>.into_iter()
+}
+
+/// Déclare l'opérateur d'un type de nœud, depuis n'importe quel fichier du crate (en
+/// pratique `src/operateurs/<nom>.rs`) :
+///
+/// ```ignore
+/// operateur!("texture.couleur", Couleur);            // Couleur: Operateur + Default
+/// operateur!("texture.x", fabrique = creer_x);       // fn creer_x() -> Box<dyn Operateur>
+/// ```
+#[macro_export]
+macro_rules! operateur {
+    ($kind:literal, fabrique = $creer:path) => {
+        $crate::inventory::submit! {
+            $crate::FabriqueOperateur { kind: $kind, creer: $creer }
+        }
+    };
+    ($kind:literal, $type:ty) => {
+        $crate::inventory::submit! {
+            $crate::FabriqueOperateur { kind: $kind, creer: $crate::creer_par_defaut::<$type> }
+        }
+    };
+}
+
+/// Paramètres d'un nœud, valeurs par défaut du registre comprises.
+#[derive(Clone, Copy)]
+pub struct Params<'a> {
+    noeud: &'a Node,
+    def: Option<&'a NodeKindDef>,
+}
+
+impl<'a> Params<'a> {
+    pub fn new(noeud: &'a Node, def: Option<&'a NodeKindDef>) -> Self {
+        Self { noeud, def }
+    }
+
+    /// Valeur du paramètre (celle du nœud, sinon le défaut du registre, sinon `Float(0)`).
+    pub fn valeur(&self, id: &str) -> ParamValue {
+        self.noeud.params.get(id).cloned().unwrap_or_else(|| {
+            self.def.and_then(|k| k.parametre(id)).map(|p| p.defaut.clone()).unwrap_or(ParamValue::Float(0.0))
+        })
+    }
+
+    /// Flottant (un entier est converti), 0 sinon.
+    pub fn float(&self, id: &str) -> f32 {
+        match self.valeur(id) {
+            ParamValue::Float(f) => f,
+            ParamValue::Int(i) => i as f32,
+            _ => 0.0,
+        }
+    }
+
+    /// Entier (un flottant est tronqué), 0 sinon.
+    pub fn entier(&self, id: &str) -> i32 {
+        match self.valeur(id) {
+            ParamValue::Int(i) => i,
+            ParamValue::Float(f) => f as i32,
+            _ => 0,
+        }
+    }
+
+    pub fn booleen(&self, id: &str) -> bool {
+        matches!(self.valeur(id), ParamValue::Bool(true))
+    }
+
+    pub fn vec2(&self, id: &str) -> [f32; 2] {
+        match self.valeur(id) {
+            ParamValue::Vec2(v) => v,
+            _ => [0.0; 2],
+        }
+    }
+
+    pub fn vec3(&self, id: &str) -> [f32; 3] {
+        match self.valeur(id) {
+            ParamValue::Vec3(v) => v,
+            _ => [0.0; 3],
+        }
+    }
+
+    /// Couleur RGBA linéaire, noir opaque si le paramètre n'est pas une couleur.
+    pub fn couleur(&self, id: &str) -> [f32; 4] {
+        match self.valeur(id) {
+            ParamValue::Couleur(c) => c,
+            _ => [0.0, 0.0, 0.0, 1.0],
+        }
+    }
+
+    pub fn texte(&self, id: &str) -> String {
+        match self.valeur(id) {
+            ParamValue::Texte(t) => t,
+            _ => String::new(),
+        }
+    }
+}
+
+/// Une texture : vue, taille et format.
+#[derive(Clone)]
+pub struct TextureNoeud {
+    pub texture: wgpu::Texture,
+    pub vue: wgpu::TextureView,
+    pub largeur: u32,
+    pub hauteur: u32,
+    pub format: FormatTexture,
+}
+
+/// Ce qui arrive sur une entrée reliée.
+#[derive(Clone, Default)]
+pub struct Entree {
+    /// Texture du nœud amont (entrées Texture).
+    pub texture: Option<TextureNoeud>,
+    /// Valeur du nœud amont (entrées Valeur / Canaux).
+    pub valeur: Option<f32>,
+}
+
+/// Ressources partagées par tous les opérateurs : sampler, texture vide, pipelines en cache.
+pub struct Ressources {
+    pub(crate) sampler: wgpu::Sampler,
+    pub(crate) vide: wgpu::TextureView,
+    pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<PipelinePleinEcran>, String>>,
+}
+
+impl Ressources {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("projekt.sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let vide = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("projekt.vide"),
+                size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        Self { sampler, vide, pipelines: HashMap::new() }
+    }
+}
+
+/// Format wgpu d'un format de texture de nœud.
+pub fn format_wgpu(f: FormatTexture) -> wgpu::TextureFormat {
+    match f {
+        FormatTexture::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+        FormatTexture::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+    }
+}
+
+/// Tout ce dont un opérateur dispose pour une évaluation.
+pub struct Contexte<'a> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    /// Encodeur de l'image en cours : soumis une fois tous les nœuds encodés.
+    pub encodeur: &'a mut wgpu::CommandEncoder,
+    pub noeud: NodeId,
+    pub params: Params<'a>,
+    /// Temps en secondes.
+    pub temps: f32,
+    /// Texture de sortie du nœud (nœuds Texture seulement), déjà à la résolution et au
+    /// format résolus pour ce nœud.
+    pub sortie: Option<&'a TextureNoeud>,
+    /// Résolution du projet.
+    pub resolution_projet: [u32; 2],
+    pub(crate) entrees: &'a BTreeMap<String, Entree>,
+    pub(crate) ressources: &'a mut Ressources,
+}
+
+impl<'a> Contexte<'a> {
+    /// Ce qui arrive sur l'entrée `port`, si elle est reliée.
+    pub fn entree(&self, port: &str) -> Option<&Entree> {
+        self.entrees.get(port)
+    }
+
+    /// Texture reçue sur l'entrée `port`.
+    pub fn texture(&self, port: &str) -> Option<&TextureNoeud> {
+        self.entrees.get(port)?.texture.as_ref()
+    }
+
+    /// Vue de la texture reçue sur `port`, ou une texture vide (1x1 transparente) si
+    /// l'entrée n'est pas reliée : pratique pour les entrées optionnelles.
+    pub fn vue_ou_vide(&self, port: &str) -> wgpu::TextureView {
+        self.texture(port).map_or_else(|| self.ressources.vide.clone(), |t| t.vue.clone())
+    }
+
+    /// Valeur reçue sur l'entrée `port` (nœud Valeur / Canaux en amont).
+    pub fn valeur(&self, port: &str) -> Option<f32> {
+        self.entrees.get(port)?.valeur
+    }
+
+    /// Texture de sortie ; erreur lisible si le nœud n'en a pas (pas de sortie Texture).
+    pub fn texture_sortie(&self) -> Result<&'a TextureNoeud, String> {
+        self.sortie.ok_or_else(|| "ce nœud n'a pas de sortie Texture".to_string())
+    }
+
+    /// Format wgpu de la sortie (celui à donner aux pipelines qui y dessinent).
+    pub fn format_sortie(&self) -> wgpu::TextureFormat {
+        self.sortie.map_or(wgpu::TextureFormat::Rgba16Float, |s| format_wgpu(s.format))
+    }
+
+    pub fn sampler(&self) -> &wgpu::Sampler {
+        &self.ressources.sampler
+    }
+
+    /// Pipeline plein écran mis en cache sous `cle` (pour le format de sortie du nœud) :
+    /// compilé une seule fois par format, partagé entre tous les nœuds. `source` n'est
+    /// appelée qu'à la première demande ; une erreur de compilation est mise en cache aussi.
+    pub fn pipeline(
+        &mut self,
+        cle: &str,
+        entrees: &[&str],
+        source: impl FnOnce() -> String,
+    ) -> Result<Rc<PipelinePleinEcran>, String> {
+        let format = self.format_sortie();
+        let device = self.device;
+        self.ressources
+            .pipelines
+            .entry((cle.to_string(), format))
+            .or_insert_with(|| PipelinePleinEcran::compiler(device, cle, &source(), entrees.len(), format).map(Rc::new))
+            .clone()
+    }
+
+    /// Efface `cible` avec une couleur (RGBA linéaire).
+    pub fn effacer(&mut self, cible: &wgpu::TextureView, c: [f32; 4]) {
+        let couleur = wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: c[3] as f64 };
+        crate::plein_ecran::passe(self.encodeur, cible, couleur, None);
+    }
+
+    /// Dessine un triangle plein écran dans `cible` avec `pipeline`, les uniformes donnés
+    /// (`u` en WGSL) et les textures liées dans l'ordre des entrées du pipeline. Plusieurs
+    /// appels dans la même évaluation sont possibles (opérateurs à plusieurs passes).
+    pub fn dessiner(
+        &mut self,
+        pipeline: &PipelinePleinEcran,
+        cible: &wgpu::TextureView,
+        uniformes: &Uniformes,
+        textures: &[&wgpu::TextureView],
+    ) {
+        pipeline.dessiner(self.device, self.encodeur, &self.ressources.sampler, cible, uniformes, textures);
+    }
+
+    /// Crée une texture de travail (passes intermédiaires, image précédente...), utilisable
+    /// comme cible et comme entrée de shader. À garder dans l'état de l'opérateur.
+    pub fn creer_texture(&self, largeur: u32, hauteur: u32, format: FormatTexture) -> TextureNoeud {
+        crate::creer_texture(self.device, largeur, hauteur, format, "projekt.travail")
+    }
+}

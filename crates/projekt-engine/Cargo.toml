@@ -13,3 +13,4 @@ bytemuck = { workspace = true, features = ["derive"] }
 pollster.workspace = true
 image.workspace = true
 thiserror.workspace = true
+inventory.workspace = true

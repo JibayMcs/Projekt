@@ -33,7 +33,8 @@ fn registre_interrogeable() {
         assert!(!k.libelle.is_empty());
     }
     assert_eq!(r.get("texture.bruit").unwrap().libelle, "Bruit");
-    assert_eq!(r.get("texture.shader").unwrap().parametres.len(), 5);
+    // 5 paramètres propres, puis les 4 communs aux nœuds Texture.
+    assert_eq!(r.get("texture.shader").unwrap().parametres.len(), 9);
     assert!(r.get("texture.shader").unwrap().entree("a").unwrap().optionnel);
     assert_eq!(r.get("valeur.lfo").unwrap().sorties[0].type_, PortType::Canaux);
     assert_eq!(r.par_categorie("Texture").len(), 4);
@@ -360,4 +361,98 @@ fn ordre_topologique() {
     assert_eq!(g.evaluation_order(&[mix, out]).unwrap(), vec![b1, b2, mix, sh, out]);
     assert!(g.evaluation_order(&[NodeId(500)]).is_err());
     assert!(g.evaluation_order(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn le_registre_contient_les_noeuds_du_prototype() {
+    let r = registry();
+    for id in ["texture.couleur", "texture.bruit", "texture.shader", "texture.mix", "sortie.ecran", "valeur.lfo"] {
+        assert!(r.get(id).is_some(), "{id} absent du registre");
+    }
+    // Chaque définition s'enregistre une seule fois et sous son propre identifiant.
+    assert_eq!(Registry::builtin().list().count(), r.list().count());
+}
+
+#[test]
+fn les_noeuds_texture_portent_les_parametres_communs() {
+    use crate::resolution::*;
+    for def in registry().list() {
+        let communs = [PARAM_RESOLUTION, PARAM_LARGEUR, PARAM_HAUTEUR, PARAM_FORMAT];
+        for p in communs {
+            assert_eq!(def.parametre(p).is_some(), def.produit_une_texture(), "{} / {p}", def.id);
+        }
+        // Le préfixe tex_ est réservé aux paramètres communs.
+        for p in &def.parametres {
+            assert!(!p.id.starts_with(PREFIXE_COMMUN) || communs.contains(&p.id.as_str()), "{} / {}", def.id, p.id);
+        }
+    }
+    assert!(registry().get("sortie.ecran").unwrap().parametres.is_empty());
+}
+
+fn set_int(n: NodeId, p: &str, v: i32) -> Command {
+    Command::SetParam { node: n, param: p.into(), value: ParamValue::Int(v) }
+}
+
+#[test]
+fn resolution_heritee_de_la_premiere_entree_reliee() {
+    use crate::resolution::*;
+    let mut g = Graph::new();
+    assert_eq!(g.resolution(), RESOLUTION_PROJET_DEFAUT);
+    let a = add(&mut g, "texture.couleur");
+    let b = add(&mut g, "texture.couleur");
+    let m = add(&mut g, "texture.mix");
+    let sh = add(&mut g, "texture.shader");
+    let out = add(&mut g, "sortie.ecran");
+    let taille = |g: &Graph, n| g.sortie_texture(n).map(|s| (s.largeur, s.hauteur));
+    // Sans entrée : résolution du projet.
+    assert_eq!(taille(&g, m), Some((1920, 1080)));
+    assert_eq!(g.sortie_texture(m).unwrap().format, FormatTexture::Rgba16Float);
+    assert_eq!(g.sortie_texture(out), None);
+    g.apply(set_int(a, PARAM_RESOLUTION, ModeResolution::Fixee as i32)).unwrap();
+    g.apply(set_int(a, PARAM_LARGEUR, 320)).unwrap();
+    g.apply(set_int(a, PARAM_HAUTEUR, 200)).unwrap();
+    g.apply(set_int(b, PARAM_RESOLUTION, ModeResolution::Fixee as i32)).unwrap();
+    g.apply(set_int(b, PARAM_LARGEUR, 64)).unwrap();
+    g.apply(set_int(b, PARAM_HAUTEUR, 64)).unwrap();
+    assert_eq!(taille(&g, a), Some((320, 200)));
+    // Seule b est reliée : c'est elle qui donne la résolution.
+    g.apply(connect(b, m, "b")).unwrap();
+    assert_eq!(taille(&g, m), Some((64, 64)));
+    // a, première entrée de la définition, l'emporte dès qu'elle est reliée ; et l'héritage se propage.
+    g.apply(connect(a, m, "a")).unwrap();
+    g.apply(connect(m, sh, "b")).unwrap();
+    assert_eq!(taille(&g, m), Some((320, 200)));
+    assert_eq!(taille(&g, sh), Some((320, 200)));
+    // Mode projet : ignore les entrées, suit la résolution du projet.
+    g.apply(set_int(m, PARAM_RESOLUTION, ModeResolution::Projet as i32)).unwrap();
+    assert_eq!(taille(&g, m), Some((1920, 1080)));
+    g.apply(Command::SetResolution { resolution: [800, 600] }).unwrap();
+    assert_eq!(taille(&g, m), Some((800, 600)));
+    assert_eq!(taille(&g, sh), Some((800, 600)));
+    // Format fixé par le nœud, non hérité.
+    g.apply(set_int(m, PARAM_FORMAT, FormatTexture::Rgba8 as i32)).unwrap();
+    assert_eq!(g.sortie_texture(m).unwrap().format, FormatTexture::Rgba8);
+    assert_eq!(g.sortie_texture(sh).unwrap().format, FormatTexture::Rgba16Float);
+}
+
+#[test]
+fn resolution_du_projet_reglable_annulable_et_enregistree() {
+    use crate::resolution::*;
+    let mut g = Graph::new();
+    add(&mut g, "texture.bruit");
+    aller_retour(&mut g, Command::SetResolution { resolution: [640, 480] });
+    let avant = g.clone();
+    for faux in [[0, 480], [640, COTE_MAX + 1]] {
+        assert_eq!(g.apply(Command::SetResolution { resolution: faux }), Err(GraphError::ResolutionInvalide(faux)));
+    }
+    assert_eq!(g, avant);
+    g.apply(Command::SetResolution { resolution: [640, 480] }).unwrap();
+    let json = g.to_json();
+    assert_eq!(Graph::from_json(&json).unwrap().resolution(), [640, 480]);
+    // Un fichier sans résolution (antérieur au réglage) garde la résolution historique.
+    let mut v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    v.as_object_mut().unwrap().remove("resolution");
+    assert_eq!(Graph::from_json(&v.to_string()).unwrap().resolution(), RESOLUTION_HISTORIQUE);
+    v["resolution"] = serde_json::json!([0, 10]);
+    assert_eq!(Graph::from_json(&v.to_string()), Err(GraphError::ResolutionInvalide([0, 10])));
 }

@@ -37,6 +37,8 @@ pub enum GraphError {
     IdentifiantIncoherent(NodeId),
     #[error("compteur d'identifiants {suivant} incohérent : un nœud porte déjà l'identifiant {max}")]
     CompteurIncoherent { suivant: u64, max: u64 },
+    #[error("résolution invalide : {}x{} (chaque côté entre 1 et 8192)", .0[0], .0[1])]
+    ResolutionInvalide([u32; 2]),
     #[error("JSON invalide : {0}")]
     Json(String),
 }

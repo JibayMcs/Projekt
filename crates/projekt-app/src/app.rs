@@ -8,7 +8,7 @@ use eframe::egui_wgpu::RenderState;
 use egui::{Color32, Key, Modifiers, Pos2, Rect, ViewportBuilder, ViewportId, emath::TSTransform, pos2, vec2};
 use egui_snarl::ui::{SnarlStyle, SnarlWidget};
 use projekt_engine::Engine;
-use projekt_graph::{Command, NodeId, ParamDef, ParamValue, registry};
+use projekt_graph::{Command, NodeId, ParamDef, ParamValue, registry, resolution};
 
 use crate::apercus::Apercus;
 use crate::code::TamponCode;
@@ -56,7 +56,11 @@ enum Act {
     ChoisirEcran(Option<usize>),
     ChoisirSortie(NodeId),
     Redetecter,
+    Resolution([u32; 2]),
 }
+
+/// Résolutions de projet proposées dans le menu Sortie.
+const RESOLUTIONS: [[u32; 2]; 4] = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
 
 struct Dialogue {
     ouvrir: bool,
@@ -289,6 +293,11 @@ impl App {
             Act::ChoisirEcran(e) => self.sortie.ecran = e,
             Act::ChoisirSortie(n) => self.sortie.noeud = Some(n),
             Act::Redetecter => self.sortie.ecrans = ecrans::detecter(),
+            Act::Resolution(resolution) => {
+                if let Err(e) = appliquer(&mut self.projet.history, Command::SetResolution { resolution }, None) {
+                    self.signaler(e);
+                }
+            }
         }
     }
 
@@ -412,6 +421,14 @@ impl App {
                 if ui.button("Détecter les écrans").clicked() {
                     actes.push(Act::Redetecter);
                 }
+                ui.separator();
+                let actuelle = self.projet.history.graph().resolution();
+                ui.label(format!("Résolution du projet ({}x{})", actuelle[0], actuelle[1]));
+                for r in RESOLUTIONS {
+                    if ui.radio(actuelle == r, format!("{}x{}", r[0], r[1])).clicked() && actuelle != r {
+                        actes.push(Act::Resolution(r));
+                    }
+                }
                 let sorties: Vec<_> =
                     self.projet.history.graph().nodes().filter(|n| n.kind == "sortie.ecran").map(|n| (n.id, n.nom.clone())).collect();
                 if sorties.len() > 1 {
@@ -491,7 +508,7 @@ impl App {
         ui.painter().rect_filled(zone, 0.0, Color32::BLACK);
         match self.apercus.id(n) {
             Some(t) => {
-                let (l, h) = self.moteur.resolution();
+                let (l, h) = self.moteur.taille(n).unwrap_or(self.moteur.resolution());
                 let r = ajuster(zone, l as f32 / h as f32);
                 ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
@@ -518,7 +535,19 @@ impl App {
         ui.separator();
         let maintenant = Instant::now();
         egui::ScrollArea::vertical().show(ui, |ui| {
+            let fixee = noeud.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
+                == ParamValue::Int(resolution::ModeResolution::Fixee as i32);
             for p in &def.parametres {
+                // Largeur et hauteur ne servent qu'en résolution fixée.
+                if !fixee && (p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR) {
+                    continue;
+                }
+                if p.id == resolution::PARAM_RESOLUTION {
+                    ui.separator();
+                    if let Some((l, h)) = self.moteur.taille(n) {
+                        ui.weak(format!("Texture : {l}x{h}"));
+                    }
+                }
                 let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
                 if noeud.kind == "texture.shader" && p.id == "code" {
                     self.editeur_code(ui, n, maintenant);
@@ -631,8 +660,9 @@ impl App {
         if !self.sortie.ouverte {
             return;
         }
-        let tex = self.noeud_sortie().and_then(|n| self.apercus.id(n));
-        let (l, h) = self.moteur.resolution();
+        let sortie = self.noeud_sortie();
+        let tex = sortie.and_then(|n| self.apercus.id(n));
+        let (l, h) = sortie.and_then(|n| self.moteur.taille(n)).unwrap_or(self.moteur.resolution());
         let ratio = l as f32 / h as f32;
         let plein = self.sortie.plein_ecran;
         let mut builder = ViewportBuilder::default().with_title("Projekt - Sortie").with_inner_size([960.0, 540.0]).with_fullscreen(plein);
@@ -788,6 +818,17 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
                 None => ui.add(egui::DragValue::new(&mut x).speed(0.01).suffix(suffixe)),
             };
             r.changed().then_some(ParamValue::Float(x))
+        }
+        ParamValue::Int(v) if !p.choix.is_empty() => {
+            let mut x = *v;
+            let texte = |i: i32| p.choix.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
+            let mut change = false;
+            egui::ComboBox::from_id_salt(("choix", &p.id)).selected_text(texte(x)).width(largeur).show_ui(ui, |ui| {
+                for (i, libelle) in p.choix.iter().enumerate() {
+                    change |= ui.selectable_value(&mut x, i as i32, libelle).changed();
+                }
+            });
+            change.then_some(ParamValue::Int(x))
         }
         ParamValue::Int(v) => {
             let mut x = *v;
