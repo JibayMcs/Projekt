@@ -834,8 +834,11 @@ async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
     // Un seul undo défait les deux réglages (les deux nœuds restent).
     assert_eq!(json_de(&appeler(&b, "undo", json!({})).await)["effectue"], true);
     let g = graphe(&b).await;
-    assert!(g["nodes"][c.to_string()]["params"].get("couleur").is_none(), "{g}");
-    assert!(g["nodes"][t.to_string()]["params"].get("position_x").is_none(), "{g}");
+    // Les nœuds créés portent leurs valeurs par défaut : l'annulation y revient.
+    let couleur = &g["nodes"][c.to_string()]["params"]["couleur"];
+    assert!(couleur.is_null() || *couleur == json!({"Couleur": [0.0, 0.0, 0.0, 1.0]}), "{g}");
+    let px = &g["nodes"][t.to_string()]["params"]["position_x"];
+    assert!(px.is_null() || *px == json!({"Float": 0.0}), "{g}");
     assert_eq!(nb_noeuds(&g), 2);
 
     // Une valeur de mauvais genre refuse tout le lot.
