@@ -9,6 +9,7 @@ use std::rc::Rc;
 use projekt_graph::{FormatTexture, Node, NodeId, NodeKindDef, ParamValue};
 
 use crate::compute::PipelineCompute;
+use crate::geometrie::Geometrie;
 use crate::liaisons::{Liaison, TypeLiaison};
 use crate::plein_ecran::{PipelinePleinEcran, Uniformes};
 use crate::rendu3d::{Cible3d, ConfigRendu3d, Dessin, PipelineRendu3d};
@@ -63,6 +64,9 @@ pub enum Resultat {
     Valeur(f32),
     /// Canaux nommés (nœuds Canaux) : `(nom, valeur)`, dans l'ordre de la liste.
     Canaux(Vec<(String, f32)>),
+    /// Géométrie produite (nœuds Geometrie) : elle devient la valeur du port de sortie `Geometrie`
+    /// pour les nœuds en aval. Le nœud a aussi dessiné son aperçu dans la texture de sortie.
+    Geometrie(Rc<Geometrie>),
     /// Le nœud montre la texture reçue sur cette entrée, sans copie (ex. `sortie.ecran`).
     Relais(String),
     /// Rien n'a changé : les dépendants gardent leur résultat.
@@ -134,6 +138,16 @@ impl<'a> Params<'a> {
     }
 
     /// Valeur du paramètre (celle du nœud, sinon le défaut du registre, sinon `Float(0)`).
+    /// Empreinte de tous les paramètres (valeurs du nœud et valeurs liées résolues) : change
+    /// dès qu'un paramètre change. Sert aux opérateurs qui mettent leur résultat en cache.
+    pub fn empreinte(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        format!("{:?}", self.noeud.params).hash(&mut h);
+        format!("{:?}", self.resolus).hash(&mut h);
+        h.finish()
+    }
+
     pub fn valeur(&self, id: &str) -> ParamValue {
         if let Some(v) = self.resolus.and_then(|r| r.get(id)) {
             return v.clone();
@@ -214,6 +228,8 @@ pub struct Entree {
     pub valeur: Option<f32>,
     /// Tous les canaux nommés du nœud amont (entrées Canaux).
     pub canaux: Vec<(String, f32)>,
+    /// Géométrie du nœud amont (entrées Geometrie).
+    pub geometrie: Option<Rc<Geometrie>>,
 }
 
 /// Ressources partagées par tous les opérateurs : sampler, texture vide, pipelines en cache.
@@ -324,6 +340,12 @@ impl<'a> Contexte<'a> {
             return None;
         }
         crate::texture_de(self.etats, id)
+    }
+
+    /// Géométrie reçue sur l'entrée `port` (partagée : comparer par `Rc::ptr_eq` pour savoir si
+    /// elle a changé).
+    pub fn geometrie(&self, port: &str) -> Option<&Rc<Geometrie>> {
+        self.entrees.get(port)?.geometrie.as_ref()
     }
 
     /// Valeur reçue sur l'entrée `port` : premier canal du nœud amont.

@@ -15,6 +15,7 @@ pub mod fichiers;
 mod ableton;
 mod compute;
 mod etat_gpu;
+pub mod geometrie;
 mod headless;
 mod liaisons;
 mod rendu3d;
@@ -32,6 +33,7 @@ mod tests;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, ParamValue, SortieTexture, registry};
@@ -39,6 +41,7 @@ use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, ParamValue, Sortie
 /// État Ableton de l'image (Projekt Link) : une copie figée, voir [`Engine::set_ableton`].
 pub use projekt_link::{LinkSnapshot, LinkState};
 
+pub use geometrie::{Geometrie, Instance, Maillage, Sommet};
 pub use headless::{Headless, VARIABLE_BACKEND, backends, backends_depuis, creer_headless};
 pub use operateur::{
     Contexte, Entree, FabriqueOperateur, Operateur, Params, Resultat, TextureNoeud, creer_par_defaut, fabrique,
@@ -99,6 +102,8 @@ struct EtatNoeud {
     image_valide: bool,
     /// Canaux nommés produits (un seul canal `valeur` pour `valeur.lfo`).
     canaux: Vec<(String, f32)>,
+    /// Géométrie produite (nœuds Geometrie), partagée avec les nœuds en aval.
+    geometrie: Option<Rc<Geometrie>>,
     /// Nœud dont la texture est relayée ([`Resultat::Relais`]).
     source: Option<NodeId>,
     erreur: Option<String>,
@@ -130,6 +135,7 @@ impl EtatNoeud {
             extras: BTreeMap::new(),
             image_valide: false,
             canaux: Vec::new(),
+            geometrie: None,
             source: None,
             erreur: None,
             info: None,
@@ -350,6 +356,11 @@ impl Engine {
         self.canaux(node).first().map(|(_, v)| *v)
     }
 
+    /// Géométrie produite par un nœud Geometrie (`None` s'il n'en a pas encore produit).
+    pub fn geometrie(&self, node: NodeId) -> Option<&Rc<Geometrie>> {
+        self.etats.get(&node)?.geometrie.as_ref()
+    }
+
     /// Canaux nommés d'un nœud Canaux (vide si le nœud n'en produit pas ou n'est pas évalué).
     pub fn canaux(&self, node: NodeId) -> &[(String, f32)] {
         self.etats.get(&node).map_or(&[], |e| e.canaux.as_slice())
@@ -524,6 +535,7 @@ impl Engine {
                             texture: self.texture_port(*src_id, &src.port).cloned(),
                             valeur: self.etats.get(src_id).and_then(|e| e.canaux.first()).map(|(_, v)| *v),
                             canaux: self.etats.get(src_id).map_or_else(Vec::new, |e| e.canaux.clone()),
+                            geometrie: self.etats.get(src_id).and_then(|e| e.geometrie.clone()),
                         };
                         (port.clone(), entree)
                     })
@@ -552,6 +564,10 @@ impl Engine {
                             Resultat::Image => etat.image_valide = true,
                             Resultat::Valeur(v) => etat.canaux = vec![("valeur".to_string(), v)],
                             Resultat::Canaux(c) => etat.canaux = c,
+                            Resultat::Geometrie(g) => {
+                                etat.geometrie = Some(g);
+                                etat.image_valide = true;
+                            }
                             Resultat::Relais(port) => etat.source = liens.get(&port).copied(),
                             Resultat::Inchange => change = false,
                         }
