@@ -124,6 +124,8 @@ pub struct ConfigRendu3d {
     pub culling: Option<wgpu::Face>,
     pub dispositions: Vec<DispositionSommets>,
     pub liaisons: Vec<TypeLiaison>,
+    /// Mélange additif (couleur et alpha ajoutés à la cible) au lieu de l'écrasement.
+    pub additif: bool,
 }
 
 impl ConfigRendu3d {
@@ -136,6 +138,7 @@ impl ConfigRendu3d {
             culling: None,
             dispositions: Vec::new(),
             liaisons: Vec::new(),
+            additif: false,
         }
     }
 }
@@ -224,7 +227,14 @@ impl PipelineRendu3d {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: config.format,
-                    blend: None,
+                    blend: config.additif.then(|| {
+                        let ajout = wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Add,
+                        };
+                        wgpu::BlendState { color: ajout, alpha: ajout }
+                    }),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),

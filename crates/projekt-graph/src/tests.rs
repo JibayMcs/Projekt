@@ -33,8 +33,8 @@ fn registre_interrogeable() {
         assert!(!k.libelle.is_empty());
     }
     assert_eq!(r.get("texture.bruit").unwrap().libelle, "Bruit");
-    // 5 paramètres propres, puis les 4 communs aux nœuds Texture.
-    assert_eq!(r.get("texture.shader").unwrap().parametres.len(), 9);
+    // 11 paramètres propres (code, p1 à p8, c1, c2), puis les 4 communs aux nœuds Texture.
+    assert_eq!(r.get("texture.shader").unwrap().parametres.len(), 15);
     assert!(r.get("texture.shader").unwrap().entree("a").unwrap().optionnel);
     assert_eq!(r.get("valeur.lfo").unwrap().sorties[0].type_, PortType::Canaux);
     // Au moins les quatre nœuds d'origine (la liste grandit avec chaque nouveau nœud).
