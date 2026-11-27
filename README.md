@@ -36,7 +36,12 @@ Il faut une toolchain Rust récente (édition 2024).
 ```
 cargo run -p projekt-app      # affiche la version
 cargo build --workspace       # compile le workspace
+cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png   # rendu sans fenêtre
 sh scripts/check-rust.sh      # gate : compilation et tests du workspace, puis du plugin
 ```
+
+`PROJEKT_BACKEND=vulkan|dx12|metal|gl` force le backend graphique, pour la fenêtre comme pour
+le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même chemin dans
+`projekt-engine`.
 
 Le script `scripts/test-plugin.sh` teste le cœur du plugin Projekt Link et compile son crate VST3.

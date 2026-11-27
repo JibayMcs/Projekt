@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "projekt": {
-      "command": "node",
-      "args": ["packages/mcp/src/index.ts"]
-    }
-  }
-}

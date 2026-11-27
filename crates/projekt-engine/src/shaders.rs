@@ -65,9 +65,16 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 "#;
 
 /// Préambule du nœud shader, ajouté APRÈS le code de l'utilisateur : ainsi les numéros
-/// de ligne rapportés par naga sont ceux du code saisi. Le code définit
-/// `fn image(uv: vec2<f32>, t: f32) -> vec4<f32>` et dispose de `p1`..`p4`, des textures
-/// `a` et `b`, de `smp` et de `echantillon(tex, uv)`.
+/// de ligne rapportés par naga sont ceux du code saisi.
+///
+/// Contrat du code utilisateur :
+/// - il définit `fn image(uv: vec2<f32>, t: f32) -> vec4<f32>` (`uv` a son origine en haut à
+///   gauche) ; l'ancien `fn effet(uv)` reste accepté via [`ADAPTATEUR_EFFET`] ;
+/// - `t` est le temps en secondes, c'est `u.q.x` ; le préambule le transmet à chaque image ;
+/// - `p1`..`p4` sont les paramètres du nœud (`u.p.x`..`u.p.w`), `a` et `b` les entrées,
+///   `smp` le sampler et `echantillon(tex, uv)` lit une texture ;
+/// - `u` (uniformes) est visible du code : y lire le temps par `u.q` est reconnu comme
+///   une dépendance temporelle (voir [`utilise_le_temps`]).
 pub const PREAMBULE_SHADER: &str = r#"
 var<private> p1: f32;
 var<private> p2: f32;
@@ -106,21 +113,36 @@ pub fn source_shader(code_utilisateur: &str) -> String {
     s
 }
 
-/// Vrai si le code utilise le temps `t` (hors de la signature), donc doit être
-/// recalculé à chaque image.
+/// Vrai si le code lit le temps, donc doit être recalculé à chaque image : le paramètre `t`
+/// (hors de la signature) ou `u.q` (`u.q.x` compris). Les jetons sont des mots séparés par
+/// tout caractère qui n'est ni lettre, ni chiffre, ni `_` ni `.`.
 pub fn utilise_le_temps(code: &str) -> bool {
     let sans_signature = code.replace("t: f32", "");
     let mut mot = String::new();
     let mut trouve = false;
     for c in sans_signature.chars().chain(std::iter::once(' ')) {
-        if c.is_alphanumeric() || c == '_' {
+        if c.is_alphanumeric() || c == '_' || c == '.' {
             mot.push(c);
         } else {
-            if mot == "t" {
+            if mot == "t" || mot == "u.q" || mot.starts_with("u.q.") {
                 trouve = true;
             }
             mot.clear();
         }
     }
     trouve
+}
+
+#[cfg(test)]
+mod tests_temps {
+    use super::utilise_le_temps;
+
+    #[test]
+    fn le_temps_est_detecte_par_t_ou_u_q() {
+        assert!(utilise_le_temps("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(t); }"));
+        assert!(utilise_le_temps("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(u.q.x); }"));
+        assert!(utilise_le_temps("fn image(uv: vec2<f32>, x: f32) -> vec4<f32> { return vec4<f32>(u.q); }"));
+        assert!(!utilise_le_temps("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }"));
+        assert!(!utilise_le_temps("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(u.p.x); }"));
+    }
 }

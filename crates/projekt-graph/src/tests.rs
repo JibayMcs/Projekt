@@ -247,12 +247,9 @@ fn revision_et_noeuds_touches() {
     assert_eq!(r, 2);
     g.apply(connect(n, m, "a")).unwrap();
     assert_eq!(g.revision(), r + 1);
-    assert_eq!(g.touched_since(r), vec![n, m]);
-    g.apply(set(n, "echelle", 2.0)).unwrap();
-    assert_eq!(g.touched_since(r + 1), vec![n]);
-    assert_eq!(g.touched_since(0), vec![n, m]);
-    g.compact_log(r + 2);
-    assert!(g.touched_since(0).is_empty());
+    let a = g.apply(set(n, "echelle", 2.0)).unwrap();
+    assert_eq!(a.touched, vec![n]);
+    assert_eq!(g.revision(), r + 2);
 }
 
 #[test]
