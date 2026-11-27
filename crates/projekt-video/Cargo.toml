@@ -1,0 +1,8 @@
+[package]
+name = "projekt-video"
+description = "Décodage vidéo de Projekt (pas encore de dépendance)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
