@@ -52,6 +52,28 @@ cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png   # r
 le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même chemin dans
 `projekt-engine`.
 
+## Windows
+
+La cible Windows est `x86_64-pc-windows-gnu`, compilée depuis Linux (cible rustup et
+mingw-w64 requis) :
+
+```
+bash scripts/build-windows.sh      # compile projekt.exe et assemble dist/windows/Projekt/
+```
+
+Prérequis, contenu du livrable, essais sous Wine et ce qui reste à vérifier sur un vrai PC :
+voir `docs/windows-v3.md`.
+
+## Vidéo
+
+L'essai de décodage vidéo matériel avec ffmpeg (crate `projekt-video`, feature `ffmpeg`) est
+décrit dans `docs/video-v3.md` : builds ffmpeg partagés (`scripts/ffmpeg-dev.sh`, avec
+empreinte SHA-256 épinglable par `PROJEKT_FFMPEG_SHA256`), accélérateurs essayés et résultats.
+
+```
+bash scripts/video-probe.sh        # sonde de décodage sous Linux, puis sous Wine (SANS_WINE=1 pour sauter)
+```
+
 ## Tests
 
 ```

@@ -1,7 +1,7 @@
 //! Modèle du graphe de nœuds de Projekt (Texture, Canaux, Géométrie, Valeur), sans GPU.
 //!
 //! Le graphe est une donnée sérialisable en JSON. Toute modification passe par
-//! [`Command`], appliquée par [`Graph::apply`] (ou par [`History`] pour l'annulation) :
+//! [`Command`], appliquée par [`History`] (unique API publique de modification, avec annulation) :
 //! l'éditeur de nœuds et le futur serveur MCP partagent ainsi la même validation.
 
 mod error;

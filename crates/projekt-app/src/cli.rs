@@ -39,7 +39,7 @@ Usage :
   projekt --info                             affiche l'adaptateur GPU choisi, puis quitte
   projekt --snapshot <projet> <sortie.png>   rend la sortie sans fenêtre, puis quitte
 
-Environnement : PROJEKT_BACKEND=vulkan|dx12 force le backend graphique.";
+Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.";
 
 /// Exécute la commande et renvoie le code de sortie du processus.
 pub fn lancer(args: Vec<String>) -> i32 {

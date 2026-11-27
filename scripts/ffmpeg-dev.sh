@@ -3,7 +3,7 @@
 # de BtbN dans ~/.cache/projekt/ffmpeg-dev/<linux|win>/ (hors du dépôt). Idempotent.
 # Usage : scripts/ffmpeg-dev.sh linux|win
 # Empreinte : si PROJEKT_FFMPEG_SHA256 est défini, l'archive doit avoir exactement ce SHA-256,
-# sinon le script s'arrête. Sans cette variable, le SHA-256 obtenu est affiché pour pouvoir
+# sinon le script s'arrête, à chaque exécution, y compris quand le build est déjà en cache. Sans cette variable, le SHA-256 obtenu est affiché pour pouvoir
 # l'épingler ensuite (le tag « latest » de BtbN change, donc l'empreinte peut être épinglée).
 # Affiche en sortie standard les variables à exporter (utilisable avec eval "$(...)"),
 # les messages de progression vont sur la sortie d'erreur.
@@ -20,9 +20,12 @@ case "$CIBLE" in
 esac
 
 # Vérifie l'empreinte SHA-256 de l'archive (épinglée ou seulement affichée).
+# Laisse l'empreinte calculée dans EMPREINTE.
+EMPREINTE=""
 verifier_empreinte() {
   local calcule
   calcule="$(sha256sum "$1" | cut -d' ' -f1)"
+  EMPREINTE="$calcule"
   if [ -n "${PROJEKT_FFMPEG_SHA256:-}" ]; then
     if [ "$calcule" != "$PROJEKT_FFMPEG_SHA256" ]; then
       echo "ffmpeg-dev : SHA-256 inattendu pour $(basename "$1") (attendu $PROJEKT_FFMPEG_SHA256, obtenu $calcule)" >&2
@@ -35,6 +38,25 @@ verifier_empreinte() {
 }
 
 DEST="$RACINE/$CIBLE"
+
+# Build déjà en cache : si une empreinte est épinglée, elle est contrôlée à CHAQUE exécution.
+# .pret contient « <nom de l'archive> <sha256> » ; l'archive est gardée dans le cache et
+# revérifiée si elle est présente, sinon l'empreinte notée dans .pret est comparée.
+if [ -f "$DEST/.pret" ] && [ -n "${PROJEKT_FFMPEG_SHA256:-}" ]; then
+  read -r NOM_PRET EMPREINTE_PRETE < "$DEST/.pret" || true
+  ARCHIVE_PRETE="$RACINE/${NOM_PRET:-}"
+  if [ -n "${NOM_PRET:-}" ] && [ -f "$ARCHIVE_PRETE" ]; then
+    verifier_empreinte "$ARCHIVE_PRETE"
+    EMPREINTE_PRETE="$EMPREINTE"
+    echo "$NOM_PRET $EMPREINTE_PRETE" > "$DEST/.pret"
+  fi
+  if [ "${EMPREINTE_PRETE:-}" != "$PROJEKT_FFMPEG_SHA256" ]; then
+    echo "ffmpeg-dev : le build en cache ($DEST) ne correspond pas à l'empreinte épinglée (attendu $PROJEKT_FFMPEG_SHA256, noté ${EMPREINTE_PRETE:-aucune}) ; supprimer $DEST pour le retélécharger" >&2
+    exit 1
+  fi
+  echo "ffmpeg-dev : build en cache conforme à l'empreinte épinglée" >&2
+fi
+
 if [ ! -f "$DEST/.pret" ]; then
   mkdir -p "$DEST"
   echo "ffmpeg-dev : recherche de l'archive ($CIBLE)..." >&2
@@ -56,7 +78,7 @@ if [ ! -f "$DEST/.pret" ]; then
       TMP="$(mktemp -d)"; unzip -q "$ARCHIVE" -d "$TMP"
       mv "$TMP"/*/* "$DEST/build/"; rm -rf "$TMP" ;;
   esac
-  echo "$NOM" > "$DEST/.pret"
+  echo "$NOM $EMPREINTE" > "$DEST/.pret"
 fi
 
 FFMPEG_DIR="$DEST/build"

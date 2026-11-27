@@ -356,8 +356,10 @@ impl Engine {
             if !manquantes.is_empty() {
                 let pluriel = if manquantes.len() > 1 { "s" } else { "" };
                 etat.erreur = Some(format!("entrée{pluriel} non reliée{pluriel} : {}", manquantes.join(", ")));
-                // Comme un shader en erreur : dernière image valide conservée.
-                change = etat.source.take().is_some();
+                // Comme un shader en erreur : dernière image valide conservée. Pour sortie.ecran,
+                // la dernière source est gardée, la sortie projecteur ne devient pas noire pendant
+                // qu'on rebranche un lien en live ; rien ne change donc tant que l'entrée manque.
+                change = false;
                 if noeud.kind.starts_with("texture.") && etat.texture.is_none() {
                     self.assurer_texture(&mut etat);
                     passe(&mut encodeur, etat.vue.as_ref().unwrap(), Some(wgpu::Color::TRANSPARENT), None);

@@ -61,6 +61,8 @@ enum Act {
 struct Dialogue {
     ouvrir: bool,
     chemin: String,
+    /// Action reprise après un « Enregistrer sous » réussi (lancé depuis la confirmation).
+    puis: Option<Remplacement>,
 }
 
 /// Action destructrice en attente de la décision de l'utilisateur (projet modifié).
@@ -223,9 +225,13 @@ impl App {
                     }
                 }
                 None => {
-                    // Pas encore de fichier : on laisse l'utilisateur choisir, l'action est abandonnée.
-                    self.confirmation = None;
+                    // Pas encore de fichier : « Enregistrer sous », puis l'action en attente
+                    // (Nouveau ou Ouvrir) reprend si l'enregistrement réussit.
+                    let r = self.confirmation.take();
                     self.executer(ctx, Act::EnregistrerSous);
+                    if let Some(d) = &mut self.dialogue {
+                        d.puis = r;
+                    }
                 }
             }
         } else if perdre {
@@ -248,7 +254,7 @@ impl App {
                     .clone()
                     .or_else(|| dirs::document_dir().map(|d| d.join("projet.projekt")))
                     .unwrap_or_else(|| "projet.projekt".into());
-                self.dialogue = Some(Dialogue { ouvrir: true, chemin: base.to_string_lossy().into_owned() });
+                self.dialogue = Some(Dialogue { ouvrir: true, chemin: base.to_string_lossy().into_owned(), puis: None });
             }
             Act::Enregistrer => match self.projet.chemin.clone() {
                 Some(c) => self.enregistrer(&c),
@@ -261,7 +267,7 @@ impl App {
                     .clone()
                     .or_else(|| dirs::document_dir().map(|d| d.join("projet.projekt")))
                     .unwrap_or_else(|| "projet.projekt".into());
-                self.dialogue = Some(Dialogue { ouvrir: false, chemin: base.to_string_lossy().into_owned() });
+                self.dialogue = Some(Dialogue { ouvrir: false, chemin: base.to_string_lossy().into_owned(), puis: None });
             }
             Act::Annuler => {
                 self.envoyer_code(true);
@@ -304,6 +310,14 @@ impl App {
             self.demander_remplacement(Remplacement::Ouvrir(chemin));
         } else {
             self.enregistrer(&chemin);
+            if let Some(r) = d.puis {
+                if self.projet.modifie() {
+                    // Échec de l'enregistrement (message déjà affiché) : la question est reposée.
+                    self.confirmation = Some(r);
+                } else {
+                    self.remplacer(r);
+                }
+            }
         }
     }
 
@@ -581,8 +595,8 @@ impl App {
         }
         if valider {
             self.valider_dialogue();
-        } else if annuler {
-            self.dialogue = None;
+        } else if annuler && self.dialogue.take().is_some_and(|d| d.puis.is_some()) {
+            self.signaler("Enregistrement annulé : le projet n'a pas été remplacé");
         }
     }
 
