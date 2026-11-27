@@ -28,8 +28,9 @@ une définition n'a pas d'opérateur, ou l'inverse.
   plus, pas plus que les identifiants de ports et de paramètres.
 - **Nom des fichiers** : le kind avec `_` à la place du point (`texture_flou.rs`), le même
   dans les deux crates. Lettres, chiffres et `_` seulement (le `build.rs` le vérifie).
-- **Catégorie** : `Texture`, `Canaux`, `Geometrie`, `Valeur` ou `Sortie` (le menu d'ajout
-  et la recherche s'en servent).
+- **Catégorie** : `Texture`, `Canaux`, `Geometrie`, `Valeur`, `Sortie` ou `Ableton` (le menu
+  d'ajout et la recherche s'en servent). La catégorie `Ableton` regroupe les nœuds `ableton.*`,
+  de type `Canaux`, qui lisent l'état Ableton de l'image (voir plus bas).
 - **Textes** en français (libellés, commentaires, messages d'erreur), sans tiret cadratin ni
   demi-cadratin.
 - **Préfixe `tex_` réservé** : les paramètres communs de résolution et de format le portent
@@ -195,6 +196,7 @@ Le `Contexte` donne :
 | `effacer(cible, couleur)` | efface une cible |
 | `creer_texture(l, h, format)` | texture de travail, à garder dans l'état de l'opérateur |
 | `sampler()` | sampler linéaire partagé |
+| `ableton` | état Ableton de l'image (`LinkSnapshot`, voir plus bas), `None` sans Projekt Link |
 
 Exemple réel, le plus court (`operateurs/texture_couleur.rs`) :
 
@@ -293,6 +295,25 @@ une copie de la source (cible, sinon entrée) et la rend à l'image suivante. La
 image est l'entrée. Un nœud qui n'est pas dans l'évaluation (non relié à une sortie
 demandée) est ignoré : la cible doit mener à la sortie. `--snapshot` évalue 30 images avant
 de lire le résultat, pour que ces états s'établissent (voir `examples/v3/retroaction.projekt`).
+
+### Lire l'état Ableton (nœuds `ableton.*`)
+
+`Contexte::ableton` donne l'instantané Ableton de l'image (`projekt_link::LinkSnapshot`, tiré
+du plugin Projekt Link) : `transport()`, `position()`, `beat()`, `bar()`, `pulse(relache)`,
+`slot(n)`, `note(slot, note, attaque, relache)`, `hit(...)`, `macro_value(slot, i)`,
+`level_rms(slot)`, `level_peak(slot)`, `present(slot)`. Il est optionnel : `None` en headless
+ou en test, et les nœuds rendent alors des valeurs neutres (0, `ableton.notes` note -1).
+
+L'application (ou un test) le fournit au moteur avant l'évaluation :
+
+```rust
+e.set_ableton(Some(etat));   // Option<LinkSnapshot> ; None pour revenir aux valeurs neutres
+```
+
+Un état simulé se construit avec les messages OSC du plugin, sans réseau ni Live :
+`LinkState::apply(&Incoming::Event(Event::Note { .. }), instant)` puis
+`LinkSnapshot { state, at }` (voir `ableton_simule` dans `src/tests.rs`). Les nœuds `ableton.*`
+sont temporels : un nouvel état est pris en compte même si le temps de l'évaluation ne change pas.
 
 ## 3. Les tests
 

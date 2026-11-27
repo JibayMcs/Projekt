@@ -2099,6 +2099,8 @@ dependencies = [
  "naga",
  "pollster 0.4.0",
  "projekt-graph",
+ "projekt-link",
+ "projekt-link-core",
  "projekt-video",
  "thiserror 2.0.21",
  "wgpu",
