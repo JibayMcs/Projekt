@@ -9,9 +9,9 @@ use std::time::Duration;
 use projekt_engine::Engine;
 use projekt_graph::{Command, Graph, History, NodeId, registry};
 use projekt_mcp::{
-    CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, RapportErreurs, ResultatHistorique,
-    ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer, png_borne, refaire_depuis_mcp,
-    rapport_canaux,
+    CommandeMcp, DemandeCadrage, DemandeTransport, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, Moment, NoeudCanaux,
+    RapportErreurs, ResultatHistorique, ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer,
+    png_borne, refaire_depuis_mcp, rapport_canaux,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig, ContentBlock};
@@ -26,6 +26,8 @@ struct HoteMemoire {
     info_gpu: String,
     /// Fichier du projet courant (cible de `save_project` sans chemin).
     chemin: Option<PathBuf>,
+    /// Dossier des exemples (`list_examples`, `open_example`), absent par défaut.
+    exemples: Option<PathBuf>,
 }
 
 impl HoteMemoire {
@@ -40,7 +42,7 @@ impl HoteMemoire {
             }
             Err(err) => panic!("aucun adaptateur GPU ({err}) ; définir PROJEKT_SANS_GPU=1 pour sauter le rendu"),
         };
-        Self { history: History::new(Graph::new()), engine, info_gpu, chemin: None }
+        Self { history: History::new(Graph::new()), engine, info_gpu, chemin: None, exemples: None }
     }
 
     fn evaluer(&mut self) -> Result<(), String> {
@@ -143,6 +145,33 @@ impl Hote for HoteMemoire {
     fn ableton(&mut self) -> Option<Value> {
         Some(json!({ "tempo": 120.0 }))
     }
+
+    /// Rendu à part : un moteur neuf, comme l'hôte réel, sans toucher au moteur visible.
+    fn snapshot_a(&mut self, d: DemandeCadrage) -> Result<Vec<u8>, String> {
+        let mut e = Engine::new_headless().map_err(|err| format!("rendu impossible : {err}"))?;
+        e.set_resolution(64, 36);
+        let g = self.history.graph();
+        let cible = match d.noeud {
+            Some(n) => n,
+            None => g.nodes().find(|n| n.kind == "sortie.ecran").map(|n| n.id).ok_or("aucun nœud de sortie")?,
+        };
+        let temps = match d.moment {
+            Moment::Temps(t) => t,
+            Moment::Position(p) => (p * 60.0 / 120.0) as f32,
+        };
+        e.evaluate(g, temps, &[cible]).map_err(|err| err.to_string())?;
+        let img = e.read_rgba8(cible).map_err(|err| err.to_string())?;
+        png_borne(&img, d.taille_max)
+    }
+
+    /// Le transport est un écho ici : le moteur réel (`audio.lecteur`) est testé à part.
+    fn transport(&mut self, d: DemandeTransport) -> Result<Value, String> {
+        Ok(json!({ "noeud": d.noeud.0, "action": d.action.commande(), "position": d.position }))
+    }
+
+    fn dossier_exemples(&self) -> Option<PathBuf> {
+        self.exemples.clone()
+    }
 }
 
 /// Un hôte sans Ableton (comportement par défaut du trait).
@@ -201,13 +230,18 @@ async fn banc(sans_ableton: bool) -> Banc {
 /// Comme [`banc`], avec `preparer` appliqué au graphe avant le premier appel : une modification
 /// faite ainsi a l'origine de l'utilisateur (elle n'est pas passée par le MCP).
 async fn banc_avec(sans_ableton: bool, preparer: impl FnOnce(&mut History) + Send + 'static) -> Banc {
+    banc_hote(sans_ableton, move |h| preparer(&mut h.history)).await
+}
+
+/// Comme [`banc`], avec `configurer` appliqué à l'hôte en mémoire (historique, dossier des exemples...).
+async fn banc_hote(sans_ableton: bool, configurer: impl FnOnce(&mut HoteMemoire) + Send + 'static) -> Banc {
     let (serveur, pont) = demarrer(0).expect("serveur MCP");
     let arret = Arc::new(AtomicBool::new(false));
     let (tx_gpu, rx_gpu) = std::sync::mpsc::channel();
     let a = arret.clone();
     let thread = std::thread::spawn(move || {
         let mut hote = HoteMemoire::nouveau();
-        preparer(&mut hote.history);
+        configurer(&mut hote);
         tx_gpu.send(hote.engine.is_some()).unwrap();
         let mut hote: Box<dyn Hote> = if sans_ableton { Box::new(HoteSansAbleton(hote)) } else { Box::new(hote) };
         while !a.load(Ordering::SeqCst) {
@@ -286,7 +320,9 @@ async fn liste_les_outils() {
     let noms: Vec<String> = b.client.list_all_tools().await.unwrap().into_iter().map(|t| t.name.to_string()).collect();
     for attendu in [
         "describe_capabilities", "get_graph", "apply_commands", "arrange_nodes", "create_shader", "get_errors", "snapshot", "undo",
-        "redo", "get_ableton", "get_canaux", "save_project", "open_project",
+        "redo", "get_ableton", "get_canaux", "save_project", "open_project", "describe_node", "set_params", "connect",
+        "disconnect", "group_nodes", "ungroup", "expose_param", "list_examples", "open_example", "snapshot_at", "transport",
+        "create_scene_3d",
     ] {
         assert!(noms.iter().any(|n| n == attendu), "outil manquant : {attendu} dans {noms:?}");
     }
@@ -685,4 +721,349 @@ async fn save_project_et_open_project_passent_par_le_fichier() {
     assert!(!est_erreur(&ouvert), "{ouvert:?}");
     assert_eq!(nb_noeuds(&graphe(&b).await), 1);
     let _ = std::fs::remove_dir_all(dossier);
+}
+
+/// Identifiants créés par un lot (dans l'ordre des commandes `ajouter_noeud` ou `grouper`).
+fn ids_du_lot(j: &Value) -> Vec<u64> {
+    j["ids_crees"].as_array().unwrap().iter().map(|c| c["id"].as_u64().unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describe_node_decrit_parametres_ports_et_modulation() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(
+            &b,
+            "apply_commands",
+            json!({"commandes": [
+                {"op": "ajouter_noeud", "kind": "valeur.lfo", "ref": "l"},
+                {"op": "ajouter_noeud", "kind": "geometrie.transformation", "ref": "t"},
+                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
+                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
+                {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}},
+                {"op": "lier_modulation", "noeud": "t", "param": "position_x", "source": "l", "canal": "valeur", "echelle": 2.0}
+            ]}),
+        )
+        .await,
+    );
+    let ids = ids_du_lot(&j);
+    let (l, t, c, s) = (ids[0], ids[1], ids[2], ids[3]);
+
+    let d = json_de(&appeler(&b, "describe_node", json!({"noeud": t})).await);
+    assert_eq!(d["kind"], "geometrie.transformation");
+    assert_eq!(d["libelle_type"], "Transformation 3D");
+    let px = d["parametres"].as_array().unwrap().iter().find(|p| p["id"] == "position_x").expect("position_x");
+    assert_eq!(px["min"], -1000.0);
+    assert_eq!(px["max"], 1000.0);
+    assert_eq!(px["valeur"], 0.0);
+    assert_eq!(px["modulation"]["source"], l);
+    assert_eq!(px["modulation"]["canal"], "valeur");
+    assert_eq!(px["modulation"]["echelle"], 2.0);
+    let entree = d["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == "entree").expect("entrée");
+    assert!(entree["relie"].is_null(), "entrée non reliée : {entree}");
+
+    let dc = json_de(&appeler(&b, "describe_node", json!({"noeud": c})).await);
+    let sortie = dc["sorties"].as_array().unwrap().iter().find(|p| p["nom"] == "sortie").expect("sortie");
+    assert_eq!(sortie["relie_a"], json!([format!("{s}.entree")]));
+    assert!(dc["erreur"].is_null(), "{dc}");
+
+    let ds = json_de(&appeler(&b, "describe_node", json!({"noeud": s})).await);
+    let entree_s = ds["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == "entree").expect("entrée");
+    assert_eq!(entree_s["relie"], format!("{c}.sortie"));
+
+    // Un nœud Canaux donne ses canaux, ou la raison pour laquelle il ne peut pas les lire.
+    let dl = json_de(&appeler(&b, "describe_node", json!({"noeud": l})).await);
+    assert!(dl.get("canaux").is_some() || dl.get("canaux_erreur").is_some(), "{dl}");
+    assert!(est_erreur(&appeler(&b, "describe_node", json!({"noeud": 999999})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(
+            &b,
+            "apply_commands",
+            json!({"commandes": [
+                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
+                {"op": "ajouter_noeud", "kind": "geometrie.transformation", "ref": "t"}
+            ]}),
+        )
+        .await,
+    );
+    let ids = ids_du_lot(&j);
+    let (c, t) = (ids[0], ids[1]);
+    let r = json_de(
+        &appeler(
+            &b,
+            "set_params",
+            json!({"reglages": [
+                {"noeud": c, "param": "couleur", "valeur": [0.0, 1.0, 0.0, 1.0]},
+                {"noeud": t, "param": "position_x", "valeur": 3.5}
+            ]}),
+        )
+        .await,
+    );
+    assert_eq!(r["applique"], true, "{r}");
+    let g = graphe(&b).await;
+    assert_eq!(g["nodes"][c.to_string()]["params"]["couleur"], json!({"Couleur": [0.0, 1.0, 0.0, 1.0]}));
+    assert_eq!(g["nodes"][t.to_string()]["params"]["position_x"], json!({"Float": 3.5}));
+
+    // Un seul undo défait les deux réglages (les deux nœuds restent).
+    assert_eq!(json_de(&appeler(&b, "undo", json!({})).await)["effectue"], true);
+    let g = graphe(&b).await;
+    assert!(g["nodes"][c.to_string()]["params"].get("couleur").is_none(), "{g}");
+    assert!(g["nodes"][t.to_string()]["params"].get("position_x").is_none(), "{g}");
+    assert_eq!(nb_noeuds(&g), 2);
+
+    // Une valeur de mauvais genre refuse tout le lot.
+    let refus = appeler(
+        &b,
+        "set_params",
+        json!({"reglages": [
+            {"noeud": c, "param": "couleur", "valeur": [1.0, 1.0, 1.0, 1.0]},
+            {"noeud": t, "param": "position_x", "valeur": "texte"}
+        ]}),
+    )
+    .await;
+    assert!(est_erreur(&refus));
+    assert!(graphe(&b).await["nodes"][c.to_string()]["params"].get("couleur").is_none(), "rien n'est appliqué");
+    assert!(est_erreur(&appeler(&b, "set_params", json!({"reglages": []})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_et_disconnect_avec_raccourcis_lisibles() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(
+            &b,
+            "apply_commands",
+            json!({"commandes": [
+                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
+                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"}
+            ]}),
+        )
+        .await,
+    );
+    let ids = ids_du_lot(&j);
+    let (c, s) = (ids[0], ids[1]);
+    let de = format!("{c}.sortie");
+    let vers = format!("{s}.entree");
+    let r = json_de(&appeler(&b, "connect", json!({"de": de, "vers": vers})).await);
+    assert_eq!(r["applique"], true, "{r}");
+    assert_eq!(graphe(&b).await["links"].as_array().unwrap().len(), 1);
+    // Écritures refusées : sans port, ou avec un nœud non numérique.
+    assert!(est_erreur(&appeler(&b, "connect", json!({"de": format!("{c}"), "vers": vers})).await));
+    assert!(est_erreur(&appeler(&b, "connect", json!({"de": "c.sortie", "vers": vers})).await));
+    let r = json_de(&appeler(&b, "disconnect", json!({"de": de, "vers": vers})).await);
+    assert_eq!(r["applique"], true, "{r}");
+    assert_eq!(graphe(&b).await["links"].as_array().unwrap().len(), 0);
+    // Annulable d'un undo : le lien revient.
+    appeler(&b, "undo", json!({})).await;
+    assert_eq!(graphe(&b).await["links"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn group_nodes_ungroup_et_expose_param() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"}]})).await,
+    );
+    let c = ids_du_lot(&j)[0];
+
+    let g1 = json_de(&appeler(&b, "group_nodes", json!({"noeuds": [c], "nom": "Fond"})).await);
+    assert_eq!(g1["applique"], true, "{g1}");
+    let comp = g1["composant"].as_u64().expect("identifiant du composant");
+    let g = graphe(&b).await;
+    assert_eq!(g["nodes"][comp.to_string()]["kind"], "composant");
+    assert_eq!(g["nodes"][c.to_string()]["parent"], comp);
+
+    let e = json_de(&appeler(&b, "expose_param", json!({"composant": comp, "noeud": c, "param": "couleur", "nom": "Teinte"})).await);
+    assert_eq!(e["applique"], true, "{e}");
+    let g = graphe(&b).await;
+    assert_eq!(g["nodes"][comp.to_string()]["exposes"]["Teinte"]["node"], c);
+    assert_eq!(g["nodes"][comp.to_string()]["exposes"]["Teinte"]["param"], "couleur");
+
+    let u = json_de(&appeler(&b, "ungroup", json!({"composant": comp})).await);
+    assert_eq!(u["applique"], true, "{u}");
+    let g = graphe(&b).await;
+    assert!(g["nodes"].get(comp.to_string()).is_none(), "le composant a disparu");
+    assert!(g["nodes"][c.to_string()]["parent"].is_null());
+    assert_eq!(nb_noeuds(&g), 1);
+
+    // Dégrouper s'annule : le composant revient.
+    appeler(&b, "undo", json!({})).await;
+    assert_eq!(nb_noeuds(&graphe(&b).await), 2);
+    // Un composant inconnu est refusé.
+    assert!(est_erreur(&appeler(&b, "ungroup", json!({"composant": 999999})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn list_examples_et_open_example_lisent_le_dossier_des_exemples() {
+    let dossier = std::env::temp_dir().join(format!("projekt-mcp-exemples-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dossier);
+    std::fs::create_dir_all(dossier.join("sous")).unwrap();
+    std::fs::write(dossier.join("a.projekt"), Graph::new().to_json()).unwrap();
+    std::fs::write(dossier.join("sous").join("b.projekt"), Graph::new().to_json()).unwrap();
+    std::fs::write(dossier.join("notes.txt"), "pas un projet").unwrap();
+    let racine = dossier.clone();
+    let b = banc_hote(false, move |h| h.exemples = Some(racine)).await;
+
+    let l = json_de(&appeler(&b, "list_examples", json!({})).await);
+    let noms: Vec<&str> = l["exemples"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    assert_eq!(noms, vec!["a.projekt", "sous/b.projekt"], "{l}");
+
+    let ouvert = json_de(&appeler(&b, "open_example", json!({"nom": "sous/b.projekt"})).await);
+    assert_eq!(ouvert["ouvert"], true, "{ouvert}");
+    assert_eq!(ouvert["exemple"], "sous/b.projekt");
+    // Hors du dossier, absent, ou pas un chemin relatif : refusé sans rien ouvrir.
+    for nom in ["../a.projekt", "absent.projekt", "/etc/passwd"] {
+        assert!(est_erreur(&appeler(&b, "open_example", json!({"nom": nom})).await), "{nom} doit être refusé");
+    }
+    let _ = std::fs::remove_dir_all(dossier);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn list_examples_sans_dossier_est_une_erreur() {
+    let b = banc(false).await;
+    assert!(est_erreur(&appeler(&b, "list_examples", json!({})).await));
+    assert!(est_erreur(&appeler(&b, "open_example", json!({"nom": "a.projekt"})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_at_rend_a_un_instant_sans_changer_le_graphe() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(
+            &b,
+            "apply_commands",
+            json!({"commandes": [
+                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [1.0, 0.0, 0.0, 1.0]}},
+                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
+                {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+            ]}),
+        )
+        .await,
+    );
+    let c = ids_du_lot(&j)[0];
+    // `temps` et `position` ensemble, ou un temps négatif : refusés.
+    assert!(est_erreur(&appeler(&b, "snapshot_at", json!({"temps": 1.0, "position": 4.0})).await));
+    assert!(est_erreur(&appeler(&b, "snapshot_at", json!({"temps": -1.0})).await));
+    let avant = graphe(&b).await;
+    if !b.gpu {
+        assert!(est_erreur(&appeler(&b, "snapshot_at", json!({})).await));
+        return;
+    }
+    for (args, borne) in [
+        (json!({}), 64),
+        (json!({"temps": 2.5, "taille_max": 16}), 16),
+        (json!({"position": 8.0, "noeud": c, "taille_max": 16}), 16),
+    ] {
+        let r = appeler(&b, "snapshot_at", args.clone()).await;
+        assert!(!est_erreur(&r), "{args} : {r:?}");
+        let ContentBlock::Image(img) = &r.content[0] else { panic!("image attendue : {:?}", r.content[0]) };
+        use base64::Engine as _;
+        let octets = base64::engine::general_purpose::STANDARD.decode(&img.data).unwrap();
+        let png = image::load_from_memory(&octets).unwrap().to_rgba8();
+        assert!(png.width().max(png.height()) <= borne, "{args}");
+        assert_eq!(png.get_pixel(0, 0).0, [255, 0, 0, 255]);
+    }
+    assert_eq!(graphe(&b).await, avant, "le rendu à part ne change pas le graphe");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn transport_commande_le_lecteur_audio() {
+    let b = banc(false).await;
+    // Sans Lecteur audio dans le projet : erreur claire.
+    assert!(est_erreur(&appeler(&b, "transport", json!({"action": "pause"})).await));
+    let j = json_de(
+        &appeler(
+            &b,
+            "apply_commands",
+            json!({"commandes": [
+                {"op": "ajouter_noeud", "kind": "audio.lecteur", "ref": "l"},
+                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"}
+            ]}),
+        )
+        .await,
+    );
+    let ids = ids_du_lot(&j);
+    let (l, c) = (ids[0], ids[1]);
+    // Sans `noeud`, c'est le premier Lecteur audio du projet.
+    let r = json_de(&appeler(&b, "transport", json!({"action": "pause"})).await);
+    assert_eq!(r["noeud"], l, "{r}");
+    assert_eq!(r["action"], "pause");
+    let r = json_de(&appeler(&b, "transport", json!({"action": "aller_a", "position": 2.5, "noeud": l})).await);
+    assert_eq!(r["action"], "aller_a");
+    assert_eq!(r["position"], 2.5);
+    assert_eq!(json_de(&appeler(&b, "transport", json!({"action": "lecture", "noeud": l})).await)["action"], "lecture");
+    // Refusé : aller_a sans position, action inconnue, position négative, nœud qui n'est pas un lecteur.
+    assert!(est_erreur(&appeler(&b, "transport", json!({"action": "aller_a"})).await));
+    assert!(est_erreur(&appeler(&b, "transport", json!({"action": "avance"})).await));
+    assert!(est_erreur(&appeler(&b, "transport", json!({"action": "aller_a", "position": -1.0})).await));
+    assert!(est_erreur(&appeler(&b, "transport", json!({"action": "pause", "noeud": c})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_scene_3d_cree_la_scene_en_un_lot_annulable() {
+    let b = banc(false).await;
+    let r = json_de(
+        &appeler(
+            &b,
+            "create_scene_3d",
+            json!({
+                "objets": [
+                    {"forme": "sphere", "couleur": [1.0, 0.5, 0.2], "emission": 2.0},
+                    {"forme": "cube", "position": [2.5, 0.0, 0.0], "rugosite": 0.8}
+                ],
+                "camera": {"azimut": 40.0, "distance": 6.0}
+            }),
+        )
+        .await,
+    );
+    assert_eq!(r["applique"], true, "{r}");
+    let (rendu, camera, lumiere) = (r["rendu"].as_u64().unwrap(), r["camera"].as_u64().unwrap(), r["lumiere"].as_u64().unwrap());
+    assert!(r["sortie"].is_u64());
+    let objets = r["objets"].as_array().unwrap();
+    assert_eq!(objets.len(), 2);
+    for o in objets {
+        assert!(o["forme"].is_u64() && o["transformation"].is_u64() && o["materiau"].is_u64(), "{o}");
+    }
+    // Rendu, sortie, caméra, lumière, puis trois nœuds par objet.
+    assert_eq!(nb_noeuds(&graphe(&b).await), 4 + 6);
+
+    let d = json_de(&appeler(&b, "describe_node", json!({"noeud": rendu})).await);
+    let entree = |nom: &str| d["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == nom).cloned().unwrap();
+    assert_eq!(entree("objet1")["relie"], format!("{}.sortie", objets[0]["materiau"]));
+    assert_eq!(entree("objet2")["relie"], format!("{}.sortie", objets[1]["materiau"]));
+    assert_eq!(entree("camera")["relie"], format!("{camera}.sortie"));
+    assert_eq!(entree("lumiere1")["relie"], format!("{lumiere}.sortie"));
+
+    let m = json_de(&appeler(&b, "describe_node", json!({"noeud": objets[0]["materiau"]})).await);
+    let p = |id: &str| m["parametres"].as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap();
+    assert_eq!(p("emission_intensite")["valeur"], 2.0);
+    // Valeurs f32 : comparaison à une tolérance près.
+    let couleur: Vec<f64> = p("couleur")["valeur"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    assert_eq!(couleur.len(), 4);
+    for (obtenu, attendu) in couleur.iter().zip([1.0, 0.5, 0.2, 1.0]) {
+        assert!((obtenu - attendu).abs() < 1e-6, "{couleur:?}");
+    }
+
+    // Un seul undo retire toute la scène.
+    appeler(&b, "undo", json!({})).await;
+    assert_eq!(nb_noeuds(&graphe(&b).await), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_scene_3d_refuse_les_objets_invalides_sans_rien_creer() {
+    let b = banc(false).await;
+    assert!(est_erreur(&appeler(&b, "create_scene_3d", json!({"objets": [{"forme": "pyramide"}]})).await));
+    let trop: Vec<Value> = (0..17).map(|_| json!({"forme": "cube"})).collect();
+    assert!(est_erreur(&appeler(&b, "create_scene_3d", json!({"objets": trop})).await));
+    assert!(est_erreur(&appeler(&b, "create_scene_3d", json!({"objets": [{"forme": "sphere", "couleur": [1.0]}]})).await));
+    assert_eq!(nb_noeuds(&graphe(&b).await), 0);
+    // Sans lumière : pas de nœud lumière, et le Rendu 3D n'en reçoit pas.
+    let r = json_de(&appeler(&b, "create_scene_3d", json!({"objets": [], "lumiere": false})).await);
+    assert!(r["lumiere"].is_null(), "{r}");
+    assert_eq!(nb_noeuds(&graphe(&b).await), 3, "rendu, sortie, caméra");
 }

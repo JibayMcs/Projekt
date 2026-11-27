@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use projekt_engine::{Engine, creer_headless};
-use projekt_graph::Graph;
+use projekt_graph::{Graph, NodeId};
+use projekt_mcp::Moment;
 use projekt_link::{LinkSnapshot, LinkState, TransportSnapshot};
 
 use crate::gpu;
@@ -133,7 +134,7 @@ pub fn rendre_images(graphe: &Graph, temps: f32, images: u32) -> Result<image::R
 
 /// Comme [`rendre_images`], avec le dossier du fichier projet.
 pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
-    rendre_images_avec(graphe, temps, images, dossier, None)
+    rendre_images_avec(graphe, None, temps, images, dossier, None)
 }
 
 /// Comme [`rendre`], avec le transport Ableton arrêté à la position `position` (en noires) :
@@ -142,8 +143,26 @@ pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Op
 /// Le temps du projet vaut la position converti en secondes au tempo simulé ([`BPM_SNAPSHOT`]) :
 /// les nœuds vidéo en mode calé cherchent ainsi la même position que le transport.
 pub fn rendre_a_position(graphe: &Graph, position: f64, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
-    let temps = (position * 60.0 / BPM_SNAPSHOT) as f32;
-    rendre_images_avec(graphe, temps, IMAGES_SNAPSHOT, dossier, Some(transport_arrete(position)))
+    rendre_cadrage(graphe, None, Moment::Position(position), dossier)
+}
+
+/// Rend `noeud` (ou la sortie du projet si `None`) à l'instant `moment`, comme `--snapshot` et
+/// `--snapshot-position`, dans un moteur à part : l'état visible (nœuds temporels, rétroaction,
+/// transport) n'est pas touché. Une position donne un transport Ableton arrêté, et le temps du
+/// projet s'en déduit au tempo simulé.
+pub fn rendre_cadrage(
+    graphe: &Graph,
+    noeud: Option<NodeId>,
+    moment: Moment,
+    dossier: Option<&Path>,
+) -> Result<image::RgbaImage, String> {
+    match moment {
+        Moment::Temps(t) => rendre_images_avec(graphe, noeud, t, IMAGES_SNAPSHOT, dossier, None),
+        Moment::Position(p) => {
+            let temps = (p * 60.0 / BPM_SNAPSHOT) as f32;
+            rendre_images_avec(graphe, noeud, temps, IMAGES_SNAPSHOT, dossier, Some(transport_arrete(p)))
+        }
+    }
 }
 
 /// Tempo du transport simulé par `--snapshot-position`.
@@ -169,16 +188,23 @@ fn transport_arrete(position: f64) -> LinkSnapshot {
 
 fn rendre_images_avec(
     graphe: &Graph,
+    noeud: Option<NodeId>,
     temps: f32,
     images: u32,
     dossier: Option<&Path>,
     ableton: Option<LinkSnapshot>,
 ) -> Result<image::RgbaImage, String> {
-    let sortie = graphe
-        .nodes()
-        .find(|n| n.kind == "sortie.ecran")
-        .ok_or("le projet n'a pas de nœud sortie.ecran")?
-        .id;
+    let sortie = match noeud {
+        Some(n) if graphe.node(n).is_some() => n,
+        Some(n) => return Err(format!("nœud {} introuvable", n.0)),
+        None => {
+            graphe
+                .nodes()
+                .find(|n| n.kind == "sortie.ecran")
+                .ok_or("le projet n'a pas de nœud sortie.ecran")?
+                .id
+        }
+    };
     let h = creer_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
     moteur.set_dossier_projet(dossier);

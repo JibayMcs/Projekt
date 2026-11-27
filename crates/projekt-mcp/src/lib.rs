@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use canaux::{CanalValeur, NoeudCanaux, produit_des_canaux, rapport_canaux};
-pub use commandes::{CommandeMcp, ErreurCommande, IdCree, NoeudMcp, PortMcp, ResultatLot, appliquer_commandes};
+pub use commandes::{CommandeMcp, ErreurCommande, IdCree, NoeudMcp, PortMcp, ResultatLot, appliquer_commandes, valeur_json};
 pub use historique::{REFUS_ANNULER, REFUS_REFAIRE, annuler_depuis_mcp, refaire_depuis_mcp};
 pub use serveur::{PORT_DEFAUT, Reveil, ServeurMcp, VARIABLE_PORT, demarrer, demarrer_avec_reveil, port_depuis, port_par_defaut};
 
@@ -89,6 +89,55 @@ pub struct EtatApercu {
     pub pause: bool,
 }
 
+/// Instant d'un rendu hors état visible (`snapshot_at`) : un temps du projet en secondes, ou une
+/// position du transport Ableton en noires (même conversion que `--snapshot-position`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum Moment {
+    /// Temps du projet, en secondes.
+    Temps(f32),
+    /// Position du transport, en noires (le transport simulé est arrêté à cette position).
+    Position(f64),
+}
+
+/// Demande de rendu à un instant donné (outil `snapshot_at`). Ne modifie pas l'état visible.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DemandeCadrage {
+    /// Nœud à rendre ; absent : la sortie du projet.
+    pub noeud: Option<NodeId>,
+    pub moment: Moment,
+    /// Plus grand côté de l'image (déjà borné par l'outil).
+    pub taille_max: u32,
+}
+
+/// Action du transport d'un nœud `audio.lecteur` (outil `transport`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ActionTransport {
+    Lecture,
+    Pause,
+    /// Déplace la lecture à une position, en secondes.
+    AllerA,
+}
+
+impl ActionTransport {
+    /// Nom de la commande côté moteur (`lecture`, `pause`, `aller_a`).
+    pub fn commande(self) -> &'static str {
+        match self {
+            Self::Lecture => "lecture",
+            Self::Pause => "pause",
+            Self::AllerA => "aller_a",
+        }
+    }
+}
+
+/// Demande de transport envoyée à l'application (outil `transport`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DemandeTransport {
+    pub noeud: NodeId,
+    pub action: ActionTransport,
+    /// Position en secondes, pour `AllerA`.
+    pub position: Option<f32>,
+}
+
 /// L'application, vue du serveur. Toutes les méthodes sont appelées sur le thread qui
 /// appelle [`Pont::traiter`].
 pub trait Hote {
@@ -122,6 +171,20 @@ pub trait Hote {
     fn apercu(&mut self, _demande: DemandeApercu) -> Result<EtatApercu, String> {
         Err("les modes d'aperçu ne sont pas disponibles dans cette instance".into())
     }
+    /// Image PNG d'un nœud (ou de la sortie) rendue à un instant donné, sans toucher à l'état
+    /// visible (voir [`DemandeCadrage`]). Par défaut, indisponible.
+    fn snapshot_a(&mut self, _demande: DemandeCadrage) -> Result<Vec<u8>, String> {
+        Err("le rendu à un instant donné n'est pas disponible dans cette instance".into())
+    }
+    /// Envoie une commande de transport à un nœud `audio.lecteur` (voir [`DemandeTransport`]).
+    /// Renvoie un résumé JSON. Par défaut, indisponible.
+    fn transport(&mut self, _demande: DemandeTransport) -> Result<Value, String> {
+        Err("le transport n'est pas disponible dans cette instance".into())
+    }
+    /// Dossier des projets d'exemple (`list_examples`, `open_example`), s'il existe.
+    fn dossier_exemples(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Requête d'un outil vers l'application.
@@ -138,6 +201,9 @@ pub enum Requete {
     Ouvrir { chemin: PathBuf },
     Ableton,
     ModeApercu(DemandeApercu),
+    CadrageA(DemandeCadrage),
+    Transport(DemandeTransport),
+    Exemples,
 }
 
 /// Réponse de l'application, au même format que la requête.
@@ -152,6 +218,9 @@ pub enum Reponse {
     Chemin(Result<PathBuf, String>),
     Ableton(Option<Value>),
     ModeApercu(Result<EtatApercu, String>),
+    CadrageA(Result<Vec<u8>, String>),
+    Transport(Result<Value, String>),
+    Exemples(Option<PathBuf>),
 }
 
 pub(crate) struct Message {
@@ -201,6 +270,9 @@ fn repondre(hote: &mut dyn Hote, m: Message) {
         Requete::Ouvrir { chemin } => Reponse::Chemin(hote.ouvrir(chemin)),
         Requete::Ableton => Reponse::Ableton(hote.ableton()),
         Requete::ModeApercu(d) => Reponse::ModeApercu(hote.apercu(d)),
+        Requete::CadrageA(d) => Reponse::CadrageA(hote.snapshot_a(d)),
+        Requete::Transport(d) => Reponse::Transport(hote.transport(d)),
+        Requete::Exemples => Reponse::Exemples(hote.dossier_exemples()),
     };
     let _ = m.reponse.send(r);
 }
