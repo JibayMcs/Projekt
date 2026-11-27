@@ -268,6 +268,27 @@ l'opérateur et copiez-y la sortie en fin d'évaluation
 (`ctx.encodeur.copy_texture_to_texture(...)` ; les textures de nœud et de travail ont
 l'usage `COPY_SRC`, ajoutez `COPY_DST` si vous créez la vôtre à la main).
 
+### Lire un autre nœud : la rétroaction sans cycle
+
+Le graphe interdit les cycles ; une rétroaction (`texture.retroaction`) n'en crée pas. Elle
+a une entrée normale et un paramètre `cible` (identifiant d'un nœud, choisi dans une liste
+de l'éditeur), qui n'est **pas** un lien : l'évaluation ne le voit pas comme une dépendance.
+
+Les nœuds sont évalués dans l'ordre topologique des liens. Si la cible est en aval de la
+rétroaction (chaîne classique : rétroaction, transformation, composite avec une source,
+cible = composite), elle n'est pas encore évaluée quand la rétroaction l'est, et sa texture
+contient donc encore l'image n-1. Le moteur le dit aux opérateurs :
+
+- `ctx.en_attente(id)` : le nœud `id` sera évalué plus tard pendant cette image ;
+- `ctx.texture_precedente(id)` : sa texture (image n-1), seulement dans ce cas ;
+- `ctx.texture_du_noeud(id)` : sa texture actuelle s'il est déjà évalué.
+
+Quand la cible est déjà évaluée (en amont), ou sans cible, l'opérateur garde dans son état
+une copie de la source (cible, sinon entrée) et la rend à l'image suivante. La première
+image est l'entrée. Un nœud qui n'est pas dans l'évaluation (non relié à une sortie
+demandée) est ignoré : la cible doit mener à la sortie. `--snapshot` évalue 30 images avant
+de lire le résultat, pour que ces états s'établissent (voir `examples/v3/retroaction.projekt`).
+
 ## 3. Les tests
 
 Écrivez les tests du nœud **dans le fichier de son opérateur** (aucun fichier partagé à

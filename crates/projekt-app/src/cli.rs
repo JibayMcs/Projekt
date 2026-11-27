@@ -78,8 +78,18 @@ fn info() -> Result<(), String> {
     Ok(())
 }
 
-/// Rend le premier nœud `sortie.ecran` du projet, sans fenêtre, à l'instant `temps`.
+/// Nombre d'images évaluées avant de lire le résultat d'un `--snapshot` : les nœuds à état
+/// (rétroaction) ont ainsi le temps de s'établir. La dernière image est à l'instant demandé.
+pub const IMAGES_SNAPSHOT: u32 = 30;
+
+/// Rend le premier nœud `sortie.ecran` du projet, sans fenêtre, à l'instant `temps`, après
+/// [`IMAGES_SNAPSHOT`] images (à 30 images par seconde, la dernière à `temps`).
 pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
+    rendre_images(graphe, temps, IMAGES_SNAPSHOT)
+}
+
+/// Comme [`rendre`], avec `images` images évaluées (au moins une) au rythme de 30 par seconde.
+pub fn rendre_images(graphe: &Graph, temps: f32, images: u32) -> Result<image::RgbaImage, String> {
     let sortie = graphe
         .nodes()
         .find(|n| n.kind == "sortie.ecran")
@@ -87,7 +97,11 @@ pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
         .id;
     let h = creer_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
-    moteur.evaluate(graphe, temps, &[sortie]).map_err(|e| e.to_string())?;
+    let images = images.max(1);
+    for k in (0..images).rev() {
+        let t = temps - k as f32 / 30.0;
+        moteur.evaluate(graphe, t, &[sortie]).map_err(|e| e.to_string())?;
+    }
     for n in graphe.nodes() {
         if let Some(e) = moteur.erreur(n.id) {
             return Err(format!("nœud « {} » en erreur : {e}", n.nom));
@@ -124,6 +138,21 @@ mod tests {
         assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(analyser(&a(&["--bidon"])).is_err());
         assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface(Some("x.projekt".into()))));
+    }
+
+    #[test]
+    fn l_exemple_retroaction_montre_des_trainees() {
+        let g = Graph::from_json(include_str!("../../../examples/v3/retroaction.projekt")).unwrap();
+        let (unique, trainees) = match (rendre_images(&g, 1.0, 1), rendre(&g, 1.0)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
+                eprintln!("test sauté (PROJEKT_SANS_GPU=1) : {e}");
+                return;
+            }
+            (Err(e), _) | (_, Err(e)) => panic!("rendu impossible ({e})"),
+        };
+        let allumes = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count();
+        assert!(allumes(&trainees) > 2 * allumes(&unique).max(1), "{} contre {}", allumes(&trainees), allumes(&unique));
     }
 
     #[test]

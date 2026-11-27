@@ -37,7 +37,7 @@ fn registre_interrogeable() {
     assert_eq!(r.get("texture.shader").unwrap().parametres.len(), 9);
     assert!(r.get("texture.shader").unwrap().entree("a").unwrap().optionnel);
     assert_eq!(r.get("valeur.lfo").unwrap().sorties[0].type_, PortType::Canaux);
-    assert_eq!(r.par_categorie("Texture").len(), 4);
+    assert!(r.par_categorie("Texture").len() >= 4, "au moins les quatre nœuds Texture de base");
     assert!(r.get("nimporte.quoi").is_none());
     serde_json::to_string(r).unwrap();
 }
