@@ -198,7 +198,7 @@ sans état Ableton (valeurs neutres).
   Hors composants : une caméra orbitale, un relief 3D en sphère (profondeur = luminance de la
   source, couleurs = carte de couleurs), des particules émises par les zones brillantes, et un
   datamosh qui reçoit les vecteurs de mouvement du codec (sortie « mouvement » du composant
-  Source, blocs 16 x 16, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
+  Source, une cellule de 8 x 8 pixels par vecteur, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
   l'attaque des basses déclenche les particules (explosion) et le datamosh (image figée). Ces
   canaux viennent de `audio.analyse` sur « sortie système ». La carte de couleurs suit la phase
   de la mesure du transport Ableton (`bar`) : sans Live, elle reste à sa valeur de base.

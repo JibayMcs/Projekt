@@ -41,6 +41,8 @@ struct Tampon {
     /// Nœuds mesurés par cette image (dans l'ordre des marqueurs), ou `None` si libre.
     noeuds: Option<Vec<NodeId>>,
     pret: Arc<AtomicBool>,
+    /// Vrai si `map_async` a échoué : le tampon est alors libéré à la prochaine relecture.
+    echec: Arc<AtomicBool>,
 }
 
 /// Image en cours d'encodage.
@@ -56,7 +58,14 @@ pub struct MesureGpu {
     periode_ns: f32,
     dans_encodeur: bool,
     prochain: usize,
+    /// Relectures échouées depuis la création (chaque échec libère son tampon).
+    echecs: u32,
 }
+
+/// Libellé du mode de repli : chaque marqueur est alors une passe de calcul vide.
+pub const MODE_PASSE: &str = "requêtes de passe";
+/// Libellé du mode où les marqueurs sont écrits dans l'encodeur.
+pub const MODE_ENCODEUR: &str = "requêtes dans l'encodeur";
 
 impl MesureGpu {
     /// `None` si le périphérique n'a pas `TIMESTAMP_QUERY`.
@@ -87,6 +96,7 @@ impl MesureGpu {
                 }),
                 noeuds: None,
                 pret: Arc::new(AtomicBool::new(false)),
+                echec: Arc::new(AtomicBool::new(false)),
             })
             .collect();
         Some(Self {
@@ -96,12 +106,19 @@ impl MesureGpu {
             periode_ns: queue.get_timestamp_period(),
             dans_encodeur: f.contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
             prochain: 0,
+            echecs: 0,
         })
     }
 
-    /// Mode de mesure, pour l'affichage.
+    /// Mode de mesure, pour l'affichage (voir [`MODE_PASSE`] : les durées incluent alors le coût
+    /// des passes de marqueurs).
     pub fn mode(&self) -> &'static str {
-        if self.dans_encodeur { "requêtes dans l'encodeur" } else { "requêtes de passe" }
+        if self.dans_encodeur { MODE_ENCODEUR } else { MODE_PASSE }
+    }
+
+    /// Nombre de relectures échouées (la mesure continue sur les tampons libérés).
+    pub fn echecs(&self) -> u32 {
+        self.echecs
     }
 
     fn marquer(&self, encodeur: &mut wgpu::CommandEncoder, index: u32) {
@@ -158,10 +175,13 @@ impl MesureGpu {
         let n = image.noeuds.len() as u64 + 1;
         t.noeuds = Some(image.noeuds);
         t.pret.store(false, Ordering::Release);
-        let pret = t.pret.clone();
+        t.echec.store(false, Ordering::Release);
+        let (pret, echec) = (t.pret.clone(), t.echec.clone());
         t.lecture.slice(0..n * wgpu::QUERY_SIZE as u64).map_async(wgpu::MapMode::Read, move |r| {
             if r.is_ok() {
                 pret.store(true, Ordering::Release);
+            } else {
+                echec.store(true, Ordering::Release);
             }
         });
     }
@@ -171,6 +191,13 @@ impl MesureGpu {
         let _ = device.poll(wgpu::PollType::Poll);
         let mut dernier: Option<(u64, MesuresImage)> = None;
         for t in &mut self.tampons {
+            if t.noeuds.is_some() && t.echec.swap(false, Ordering::AcqRel) {
+                // Relecture échouée : le tampon n'est pas mappé, on le libère pour les images suivantes.
+                t.noeuds = None;
+                t.pret.store(false, Ordering::Release);
+                self.echecs += 1;
+                continue;
+            }
             if t.noeuds.is_none() || !t.pret.load(Ordering::Acquire) {
                 continue;
             }

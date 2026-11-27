@@ -93,6 +93,15 @@ pub fn panneau(ui: &mut egui::Ui, graphe: &Graph, moteur: &Engine, fps_interface
         ui.weak(format!("(interface : {fps_interface:.0} i/s)"));
     });
     ui.weak(format!("Mode : {}. Budget : {:.1} ms par image à 60 i/s.", moteur.mode_mesure_gpu(), BUDGET_MS));
+    if moteur.mode_mesure_gpu() == projekt_engine::MODE_PASSE {
+        ui.weak("Mode de repli : chaque marqueur est une passe de calcul vide, son coût et les bulles de pipeline entrent dans les durées par nœud.");
+    }
+    if moteur.echecs_mesure_gpu() > 0 {
+        ui.label(
+            RichText::new(format!("Relectures GPU échouées : {} (mesure poursuivie)", moteur.echecs_mesure_gpu()))
+                .color(crate::theme::AVERTISSEMENT),
+        );
+    }
     ui.separator();
     let mut clique = None;
     let lignes = lignes(graphe, moteur);

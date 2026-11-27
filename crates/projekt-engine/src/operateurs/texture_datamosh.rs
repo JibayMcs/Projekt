@@ -499,7 +499,8 @@ impl Operateur for Datamosh {
         let fine = p.entier("qualite_mouvement") != 1;
         // Dépendance au temps : `figer` et `injection` sont des taux « par image à 60 i/s ».
         // Pour une cadence différente, on les ramène à la durée écoulée (`k` images de 60 i/s) :
-        // 1 - (1 - x)^k. Le premier passage (dt = 0) garde k = 1, comme avant.
+        // 1 - (1 - x)^k. Un dt nul n'avance jamais l'historique existant (voir le gel plus bas) :
+        // il ne reste que le premier passage, qui garde k = 1.
         let k = if ctx.dt > 0.0 { ctx.dt * 60.0 } else { 1.0 };
         let par_image = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powf(k);
         let (figer, injection) = (par_image(figer), par_image(injection));
@@ -559,6 +560,16 @@ impl Operateur for Datamosh {
         let (he, entree_neuf) = self.etat.texture_historique(ctx.device, "entree", l, h, f);
         let (entree_prec, entree_ecr) = (he.precedente().vue.clone(), he.ecriture().vue.clone());
         let cle = ctx.params.booleen("reinitialiser") || moshe_neuf || entree_neuf;
+
+        // Temps figé (dt = 0) sur un historique existant : une réévaluation au même instant (pause,
+        // aperçu) ne doit pas faire couler l'image. La sortie reprend l'image moshée déjà calculée,
+        // sans avancer ni l'historique ni l'estimation. Premier passage, réinitialisation et
+        // changement de taille restent des passes normales (`cle`).
+        if ctx.dt <= 0.0 && !cle {
+            let u = Uniformes::p([melange, 0.0, 0.0, 0.0]);
+            ctx.dessiner(&p_sortie, &sortie_vue, &u, &[&moshe_prec, &entree]);
+            return Ok(Resultat::Image);
+        }
 
         ctx.dessiner(&p_copie, &entree_ecr, &Uniformes::default(), &[&entree]);
 
@@ -723,6 +734,65 @@ mod tests {
         param(&mut g, dm, "reinitialiser", ParamValue::Bool(true));
         e.evaluate(g.graph(), 3.0, &[dm, source]).unwrap();
         assert!(proche(pixel(&e, dm, 20), pixel(&e, source, 20)));
+    }
+
+    /// Réévaluation au même instant (dt = 0) : l'image moshée ne doit pas avancer, comme les
+    /// autres nœuds temporels. Sans le gel, un mouvement constant décalerait l'image d'une passe.
+    #[test]
+    fn a_dt_nul_l_image_moshee_ne_coule_pas() {
+        let Some(mut e) = moteur() else { return };
+        let (g, source, dm) = montage(true, 1.0);
+        e.evaluate(g.graph(), 0.0, &[dm, source]).unwrap();
+        e.evaluate(g.graph(), 1.0, &[dm]).unwrap();
+        assert!(e.erreur(dm).is_none(), "{:?}", e.erreur(dm));
+        let avant = e.read_rgba8(dm).unwrap();
+        // Forcer la réévaluation du nœud sans que le temps bouge.
+        e.set_ableton(None);
+        e.evaluate(g.graph(), 1.0, &[dm]).unwrap();
+        assert!(e.erreur(dm).is_none(), "{:?}", e.erreur(dm));
+        let apres = e.read_rgba8(dm).unwrap();
+        assert!(
+            avant.as_raw().iter().zip(apres.as_raw()).all(|(a, b)| proche(*a, *b)),
+            "l'image a coulé pendant un dt nul : pixel 20 {} -> {}",
+            avant.get_pixel(20, 10).0[0],
+            apres.get_pixel(20, 10).0[0]
+        );
+    }
+
+    /// Même durée (1 s) évaluée à 30 i/s et à 60 i/s : même image persistante, à deux niveaux
+    /// près. La source est une rampe de luminance en fonction du temps ; le mouvement est estimé
+    /// nul (rampe uniforme), sans injection ni mélange avec l'image réelle : seul `figer` agit.
+    #[test]
+    fn meme_rendu_a_30_et_60_images_par_seconde() {
+        let Some(mut e) = moteur() else { return };
+        let mut resultats = Vec::new();
+        for cadence in [30u32, 60] {
+            let mut g = History::new(Graph::new());
+            let source = ajouter(&mut g, "texture.shader");
+            param(
+                &mut g,
+                source,
+                "code",
+                ParamValue::Texte(
+                    "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { let v = 0.2 * t; return vec4<f32>(v, v, v, 1.0); }"
+                        .into(),
+                ),
+            );
+            let dm = ajouter(&mut g, "texture.datamosh");
+            lier(&mut g, source, dm, "entree");
+            param(&mut g, dm, "figer", ParamValue::Float(0.1));
+            param(&mut g, dm, "injection", ParamValue::Float(0.0));
+            param(&mut g, dm, "melange", ParamValue::Float(0.0));
+            e.evaluate(g.graph(), 0.0, &[dm]).unwrap();
+            for i in 1..=cadence {
+                e.evaluate(g.graph(), i as f32 / cadence as f32, &[dm]).unwrap();
+            }
+            assert!(e.erreur(dm).is_none(), "{:?}", e.erreur(dm));
+            resultats.push(e.read_rgba8(dm).unwrap().get_pixel(20, 10).0[0]);
+        }
+        let (a, b) = (resultats[0], resultats[1]);
+        assert!(a.abs_diff(b) <= 2, "30 i/s : {a}, 60 i/s : {b}");
+        assert!(a > 20, "l'image persistante doit suivre la rampe : {a}");
     }
 
     #[test]
