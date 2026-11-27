@@ -304,3 +304,20 @@ au bruit de la machine partagée, non vérifié.
 Pause : avec le mode Tous, la pause ramène le calcul à 0 nœud par image (0,45 ms au lieu de 0,95 ms
 d'évaluation). Limite : quand une liaison Projekt Link est active, l'état Ableton est envoyé à chaque
 image et les nœuds temporels sont recalculés malgré la pause (l'état lui-même évolue).
+
+## Coût GPU réel : total et par nœud
+
+Projekt mesure le vrai temps GPU avec les requêtes de temps de wgpu (`Features::TIMESTAMP_QUERY`, et `TIMESTAMP_QUERY_INSIDE_ENCODERS` quand le GPU la propose). Les fonctionnalités sont demandées à la création du périphérique seulement si l'adaptateur les a. Avec `TIMESTAMP_QUERY` seule, les marqueurs sont des passes de calcul vides qui écrivent leur début ; sans aucune des deux, la mesure est absente et tout l'affichage le dit (`GPU n/d`), sans erreur.
+
+Principe : un marqueur de temps avant le premier nœud de l'image, puis un après chaque nœud recalculé. Le coût GPU d'un nœud est l'écart entre ses deux marqueurs. Un nœud réutilisé (inchangé) garde sa dernière mesure.
+
+**Lecture non bloquante** : les résultats sont copiés dans un anneau de 3 tampons et relus plus tard par un simple `poll` sans attente. Les valeurs affichées ont donc une ou deux images de retard (image n-2). Si les 3 tampons sont encore en vol, l'image n'est pas mesurée plutôt que d'attendre le GPU.
+
+Ce qui s'affiche :
+
+- **Barre d'état** : `GPU 1.23 ms · sortie 60 i/s`. Le premier nombre est le temps GPU de la dernière image mesurée, le second la cadence réelle de la sortie : nombre de nouvelles images produites par les nœuds `sortie.ecran` pendant la dernière seconde. Elle diffère de la cadence de l'interface (indicateur `i/s` à droite) : une sortie qui ne change pas ne produit pas d'image. Couleur selon la part du budget de 16,7 ms (60 i/s) : vert sous 10 %, orange sous 30 %, rouge au-delà. Un clic ouvre le panneau Performance.
+- **Badge de coût sur chaque nœud** : `GPU 0.42 ms`, même code de couleur. Activable dans le menu **Vue > Coût GPU sur les nœuds** (actif par défaut).
+- **Panneau Performance** (menu **Vue > Panneau Performance**) : total par image, cadence de la sortie, mode de mesure et tous les nœuds triés par coût décroissant, avec la part du budget. Un clic sur un nœud le sélectionne.
+- **MCP** : l'outil `get_performance` renvoie `disponible`, `mode`, `budget_image_ms`, `gpu_image_ms`, `cadence_sortie_ips` et `noeuds` (`noeud`, `nom`, `type`, `gpu_ms`, `part_du_budget`) triés du plus coûteux au moins coûteux.
+
+Test : `le_noeud_lourd_ressort_premier_du_cout_gpu` (projekt-engine) construit un graphe avec un shader volontairement lourd et un nœud couleur : le shader sort premier. Le test est sauté si le GPU n'a pas les requêtes de temps.

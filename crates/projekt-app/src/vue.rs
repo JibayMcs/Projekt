@@ -325,6 +325,8 @@ pub struct Vue<'a> {
     pub demandes: &'a mut Vec<Demande>,
     /// Nœuds dont l'aperçu est épinglé (pour le libellé du menu).
     pub epingles: &'a std::collections::BTreeSet<NodeId>,
+    /// Badge de coût GPU sur chaque nœud (menu Vue).
+    pub afficher_couts: bool,
 }
 
 /// Libellé d'un port : coloré du type, avec le type en infobulle.
@@ -545,6 +547,19 @@ impl Vue<'_> {
         }
         if let Some(e) = self.moteur.erreur(id) {
             bandeau_erreur(ui, mini.x, e, k);
+        }
+        if self.afficher_couts
+            && let Some(d) = self.moteur.cout_gpu(id)
+        {
+            let ms = d.as_secs_f32() * 1000.0;
+            let part = crate::performance::part_budget(ms);
+            ui.label(
+                egui::RichText::new(format!("GPU {}", crate::performance::texte_ms(ms)))
+                    .small()
+                    .monospace()
+                    .color(crate::performance::couleur_part(part)),
+            )
+            .on_hover_text(format!("Temps GPU mesuré : {:.0} % du budget d'une image à 60 i/s", part * 100.0));
         }
     }
 
