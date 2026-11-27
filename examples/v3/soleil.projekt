@@ -1,10 +1,6 @@
 {
   "version": 1,
-  "resolution": [
-    1920,
-    1080
-  ],
-  "next_id": 28,
+  "next_id": 44,
   "nodes": {
     "1": {
       "id": 1,
@@ -52,12 +48,6 @@
         "azimut": {
           "Float": 25.0
         },
-        "elevation": {
-          "Float": 18.0
-        },
-        "distance": {
-          "Float": 3.4
-        },
         "champ": {
           "Float": 40.0
         },
@@ -69,6 +59,12 @@
         },
         "cible_z": {
           "Float": 0.0
+        },
+        "distance": {
+          "Float": 3.4
+        },
+        "elevation": {
+          "Float": 18.0
         },
         "rotation": {
           "Float": 8.0
@@ -90,18 +86,18 @@
       "kind": "texture.bruit",
       "nom": "Bruit de repli",
       "position": [
-        40,
-        120
+        40.0,
+        120.0
       ],
       "params": {
         "echelle": {
           "Float": 3.0
         },
-        "vitesse": {
-          "Float": 0.4
-        },
         "graine": {
           "Int": 7
+        },
+        "vitesse": {
+          "Float": 0.4
         }
       },
       "parent": 4
@@ -115,9 +111,6 @@
         160.0
       ],
       "params": {
-        "nombre": {
-          "Int": 3
-        },
         "couleur_1": {
           "Couleur": [
             0.0,
@@ -142,6 +135,9 @@
             1.0
           ]
         },
+        "nombre": {
+          "Int": 3
+        },
         "vitesse": {
           "Float": 0.02
         }
@@ -153,33 +149,36 @@
       "kind": "texture.video",
       "nom": "Soleil (vidéo)",
       "position": [
-        40.0,
-        336.0
+        50.248535,
+        369.90625
       ],
       "params": {
+        "acceleration": {
+          "Int": 0
+        },
+        "ajustement": {
+          "Int": 0
+        },
+        "boucle": {
+          "Bool": true
+        },
         "fichier": {
           "Texte": "media/soleil.mp4"
         },
         "lecture": {
           "Bool": true
         },
-        "boucle": {
-          "Bool": true
-        },
-        "vitesse": {
-          "Float": 1.0
-        },
         "mode_temps": {
           "Int": 1
         },
-        "ajustement": {
-          "Int": 0
-        },
-        "acceleration": {
+        "tex_format": {
           "Int": 0
         },
         "vecteurs_mouvement": {
           "Bool": true
+        },
+        "vitesse": {
+          "Float": 1.0
         }
       },
       "parent": 4
@@ -222,8 +221,8 @@
       "kind": "composant.sortie",
       "nom": "mouvement",
       "position": [
-        336.0,
-        400.0
+        350.33463,
+        549.1661
       ],
       "params": {
         "type": {
@@ -247,8 +246,8 @@
       "kind": "composant.entree",
       "nom": "entree",
       "position": [
-        40,
-        120
+        40.0,
+        120.0
       ],
       "params": {
         "type": {
@@ -287,21 +286,6 @@
         180.0
       ],
       "params": {
-        "mode": {
-          "Int": 1
-        },
-        "epaisseur": {
-          "Float": 1.0
-        },
-        "seuil": {
-          "Float": 0.2
-        },
-        "niveaux": {
-          "Int": 10
-        },
-        "defilement": {
-          "Float": 0.0
-        },
         "couleur": {
           "Couleur": [
             1.0,
@@ -310,6 +294,12 @@
             1.0
           ]
         },
+        "defilement": {
+          "Float": 0.0
+        },
+        "epaisseur": {
+          "Float": 1.0
+        },
         "fond": {
           "Couleur": [
             0.0,
@@ -317,9 +307,17 @@
             0.0,
             1.0
           ]
+        },
+        "mode": {
+          "Int": 1
+        },
+        "niveaux": {
+          "Int": 10
+        },
+        "seuil": {
+          "Float": 0.2
         }
       },
-      "parent": 11,
       "liaisons": {
         "defilement": {
           "source": 13,
@@ -327,11 +325,12 @@
           "echelle": 3.0,
           "decalage": 0.0,
           "plage": [
-            -10,
-            10
+            -10.0,
+            10.0
           ]
         }
-      }
+      },
+      "parent": 11
     },
     "15": {
       "id": 15,
@@ -385,11 +384,11 @@
         "bas": {
           "Float": 0.8
         },
-        "haut": {
-          "Float": 1.0
-        },
         "douceur": {
           "Float": 0.06
+        },
+        "haut": {
+          "Float": 1.0
         },
         "inverser": {
           "Bool": false
@@ -421,9 +420,6 @@
         0.0
       ],
       "params": {
-        "nombre": {
-          "Int": 5
-        },
         "couleur_1": {
           "Couleur": [
             0.0,
@@ -467,6 +463,9 @@
         "decalage": {
           "Float": 0.0
         },
+        "nombre": {
+          "Int": 5
+        },
         "vitesse": {
           "Float": 0.0
         }
@@ -478,8 +477,8 @@
           "echelle": 1.0,
           "decalage": 0.0,
           "plage": [
-            0,
-            1
+            0.0,
+            1.0
           ]
         }
       }
@@ -493,40 +492,8 @@
         379.0
       ],
       "params": {
-        "grille_largeur": {
-          "Int": 256
-        },
-        "grille_hauteur": {
-          "Int": 256
-        },
-        "relief": {
-          "Float": 0.3
-        },
-        "taille": {
-          "Float": 2.0
-        },
-        "forme": {
-          "Int": 1
-        },
-        "mode": {
-          "Int": 0
-        },
-        "fond": {
-          "Couleur": [
-            0.0,
-            0.0,
-            0.0,
-            1.0
-          ]
-        },
         "azimut": {
           "Float": 25.0
-        },
-        "elevation": {
-          "Float": 18.0
-        },
-        "distance": {
-          "Float": 3.4
         },
         "champ": {
           "Float": 40.0
@@ -540,8 +507,40 @@
         "cible_z": {
           "Float": 0.0
         },
+        "distance": {
+          "Float": 3.4
+        },
+        "elevation": {
+          "Float": 18.0
+        },
+        "fond": {
+          "Couleur": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "forme": {
+          "Int": 1
+        },
+        "grille_hauteur": {
+          "Int": 256
+        },
+        "grille_largeur": {
+          "Int": 256
+        },
+        "mode": {
+          "Int": 0
+        },
+        "relief": {
+          "Float": 0.3
+        },
         "rotation": {
           "Float": 0.0
+        },
+        "taille": {
+          "Float": 2.0
         }
       },
       "liaisons": {
@@ -551,8 +550,8 @@
           "echelle": 0.4,
           "decalage": 0.25,
           "plage": [
-            -2,
-            2
+            -2.0,
+            2.0
           ]
         }
       }
@@ -566,17 +565,50 @@
         782.0
       ],
       "params": {
+        "bruit_echelle": {
+          "Float": 2.0
+        },
+        "bruit_force": {
+          "Float": 0.4
+        },
+        "bruit_vitesse": {
+          "Float": 0.3
+        },
+        "contraste": {
+          "Float": 2.0
+        },
+        "explosion": {
+          "Float": 0.0
+        },
+        "explosion_nombre": {
+          "Int": 60000
+        },
+        "explosion_vitesse": {
+          "Float": 0.8
+        },
+        "intensite": {
+          "Float": 0.8
+        },
         "nombre": {
           "Int": 200000
         },
-        "taux": {
-          "Float": 40000.0
+        "rendu": {
+          "Int": 1
         },
         "seuil": {
           "Float": 0.35
         },
-        "contraste": {
-          "Float": 2.0
+        "taille_debut": {
+          "Float": 3.0
+        },
+        "taille_fin": {
+          "Float": 1.0
+        },
+        "taux": {
+          "Float": 40000.0
+        },
+        "trainee": {
+          "Float": 0.5
         },
         "vie": {
           "Float": 2.5
@@ -589,39 +621,6 @@
         },
         "vitesse_alea": {
           "Float": 0.5
-        },
-        "bruit_force": {
-          "Float": 0.4
-        },
-        "bruit_echelle": {
-          "Float": 2.0
-        },
-        "bruit_vitesse": {
-          "Float": 0.3
-        },
-        "trainee": {
-          "Float": 0.5
-        },
-        "explosion": {
-          "Float": 0.0
-        },
-        "explosion_nombre": {
-          "Int": 60000
-        },
-        "explosion_vitesse": {
-          "Float": 0.8
-        },
-        "rendu": {
-          "Int": 1
-        },
-        "taille_debut": {
-          "Float": 3.0
-        },
-        "taille_fin": {
-          "Float": 1.0
-        },
-        "intensite": {
-          "Float": 0.8
         }
       },
       "liaisons": {
@@ -631,8 +630,8 @@
           "echelle": 1.0,
           "decalage": 0.0,
           "plage": [
-            0,
-            1
+            0.0,
+            1.0
           ]
         }
       }
@@ -697,29 +696,29 @@
         391.0
       ],
       "params": {
-        "figer": {
-          "Float": 0.0
-        },
-        "intensite": {
-          "Float": 1.0
-        },
         "amplification": {
           "Float": 3.0
         },
-        "taille_blocs": {
-          "Int": 1
-        },
-        "melange": {
+        "figer": {
           "Float": 0.0
         },
         "injection": {
           "Float": 0.02
         },
+        "intensite": {
+          "Float": 1.0
+        },
         "lissage": {
           "Float": 0.5
         },
+        "melange": {
+          "Float": 0.0
+        },
         "reinitialiser": {
           "Bool": false
+        },
+        "taille_blocs": {
+          "Int": 1
         }
       },
       "liaisons": {
@@ -729,8 +728,8 @@
           "echelle": 1.2,
           "decalage": 0.0,
           "plage": [
-            0,
-            1
+            0.0,
+            1.0
           ]
         }
       }
@@ -749,91 +748,41 @@
   "links": [
     {
       "from": {
-        "node": 5,
+        "node": 3,
         "port": "sortie"
       },
       "to": {
-        "node": 6,
-        "port": "entree"
+        "node": 21,
+        "port": "camera"
       }
     },
     {
       "from": {
-        "node": 6,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 8,
-        "port": "dessous"
-      }
-    },
-    {
-      "from": {
-        "node": 7,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 8,
-        "port": "dessus"
-      }
-    },
-    {
-      "from": {
-        "node": 8,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 9,
-        "port": "entree"
-      }
-    },
-    {
-      "from": {
-        "node": 7,
+        "node": 4,
         "port": "mouvement"
       },
       "to": {
-        "node": 10,
+        "node": 26,
+        "port": "mouvement"
+      }
+    },
+    {
+      "from": {
+        "node": 4,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 11,
         "port": "entree"
       }
     },
     {
       "from": {
-        "node": 12,
+        "node": 4,
         "port": "sortie"
       },
       "to": {
-        "node": 14,
-        "port": "entree"
-      }
-    },
-    {
-      "from": {
-        "node": 14,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 15,
-        "port": "entree"
-      }
-    },
-    {
-      "from": {
-        "node": 17,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 18,
-        "port": "entree"
-      }
-    },
-    {
-      "from": {
-        "node": 18,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 19,
+        "node": 16,
         "port": "entree"
       }
     },
@@ -859,26 +808,6 @@
     },
     {
       "from": {
-        "node": 20,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 21,
-        "port": "couleur"
-      }
-    },
-    {
-      "from": {
-        "node": 3,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 21,
-        "port": "camera"
-      }
-    },
-    {
-      "from": {
         "node": 4,
         "port": "sortie"
       },
@@ -889,32 +818,52 @@
     },
     {
       "from": {
-        "node": 4,
+        "node": 5,
         "port": "sortie"
       },
       "to": {
-        "node": 11,
+        "node": 6,
         "port": "entree"
       }
     },
     {
       "from": {
-        "node": 4,
+        "node": 6,
         "port": "sortie"
       },
       "to": {
-        "node": 16,
-        "port": "entree"
-      }
-    },
-    {
-      "from": {
-        "node": 21,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 23,
+        "node": 8,
         "port": "dessous"
+      }
+    },
+    {
+      "from": {
+        "node": 7,
+        "port": "mouvement"
+      },
+      "to": {
+        "node": 10,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 7,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 8,
+        "port": "dessus"
+      }
+    },
+    {
+      "from": {
+        "node": 8,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 9,
+        "port": "entree"
       }
     },
     {
@@ -929,11 +878,71 @@
     },
     {
       "from": {
-        "node": 23,
+        "node": 12,
         "port": "sortie"
       },
       "to": {
-        "node": 24,
+        "node": 14,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 14,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 15,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 16,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 25,
+        "port": "dessus"
+      }
+    },
+    {
+      "from": {
+        "node": 17,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 18,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 18,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 19,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 20,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 21,
+        "port": "couleur"
+      }
+    },
+    {
+      "from": {
+        "node": 21,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 23,
         "port": "dessous"
       }
     },
@@ -949,6 +958,16 @@
     },
     {
       "from": {
+        "node": 23,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 24,
+        "port": "dessous"
+      }
+    },
+    {
+      "from": {
         "node": 24,
         "port": "sortie"
       },
@@ -959,32 +978,12 @@
     },
     {
       "from": {
-        "node": 16,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 25,
-        "port": "dessus"
-      }
-    },
-    {
-      "from": {
         "node": 25,
         "port": "sortie"
       },
       "to": {
         "node": 26,
         "port": "entree"
-      }
-    },
-    {
-      "from": {
-        "node": 4,
-        "port": "mouvement"
-      },
-      "to": {
-        "node": 26,
-        "port": "mouvement"
       }
     },
     {
@@ -997,5 +996,9 @@
         "port": "entree"
       }
     }
+  ],
+  "resolution": [
+    1920,
+    1080
   ]
 }
