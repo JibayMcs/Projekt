@@ -6,11 +6,10 @@ La v3 est une réécriture complète en Rust natif : le rendu passe par wgpu, l'
 egui/eframe, et l'éditeur de graphe par egui-snarl. La version 2 (TypeScript/Electron) n'est
 plus développée ici ; elle reste disponible dans le tag git `v2-typescript`.
 
-La vision de la v3 est un Projekt piloté à la main et par une IA via MCP, et relié à Ableton
-Live par le plugin VST3 **Projekt Link**. Ces deux intégrations ne sont pas encore dans la v3 :
-le serveur MCP et la réception OSC de Projekt Link arrivent à l'étape 2. L'étape 0 (ce
-prototype) pose le modèle de graphe, le moteur de rendu, l'éditeur et la fenêtre de sortie ;
-l'API de commandes du graphe (avec annulation et lots atomiques) est déjà pensée pour le MCP.
+Projekt est piloté à la main et par une IA via MCP, et relié à Ableton Live par le plugin VST3
+**Projekt Link**. Le serveur MCP est intégré à l'application (voir *Serveur MCP* plus bas) : il
+démarre avec Projekt sur `127.0.0.1:47811`. Le fichier `.mcp.json` à la racine du dépôt le déclare
+pour Claude Code sous le nom `projekt-v3`.
 
 Le plugin Projekt Link existe déjà dans `plugins/projekt-link` : c'est celui qu'utilisait la v2.
 Il a son propre workspace Cargo (exclu du workspace racine) et n'est pas modifié par la v3 ;
@@ -109,6 +108,13 @@ Chaque nœud `sortie.ecran` a sa fenêtre (menu Sortie, ou panneau du nœud) et 
 choisi par son paramètre `ecran` (0 : celui de la fenêtre). F11 bascule en plein écran les
 sorties ouvertes. Les écrans viennent de `EnumDisplayMonitors` sous Windows (l'ordre de
 winit), de `xrandr --listmonitors` sous Linux (`crates/projekt-app/src/ecrans.rs`).
+
+## Serveur MCP
+
+Projekt écoute sur `127.0.0.1:47811` (`/mcp`, HTTP streamable) et laisse un agent lire le graphe,
+le modifier par lots annulables (une modification apparaît dans l'éditeur et s'annule par Ctrl+Z) et
+voir le rendu d'un nœud. `projekt --sans-mcp` ou `PROJEKT_MCP=0` le désactivent, `PROJEKT_MCP_PORT`
+change le port. Détails, outils et configuration : `docs/mcp-v3.md`.
 
 ## Windows
 

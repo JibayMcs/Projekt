@@ -1,5 +1,6 @@
 //! Ligne de commande : `--info`, `--snapshot <projet> <png> [--snapshot-position <noires>]`,
 //! sinon l'interface.
+//! `--sans-mcp` (ou PROJEKT_MCP=0) empêche le démarrage du serveur MCP intégré.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -12,7 +13,7 @@ use crate::gpu;
 
 #[derive(Debug, PartialEq)]
 pub enum Commande {
-    Interface(Option<PathBuf>),
+    Interface { projet: Option<PathBuf>, sans_mcp: bool },
     Info,
     /// `position` : position du transport Ableton simulé, en noires (absente : aucun état Ableton).
     Snapshot { projet: PathBuf, png: PathBuf, position: Option<f64> },
@@ -21,9 +22,12 @@ pub enum Commande {
 }
 
 pub fn analyser(args: &[String]) -> Result<Commande, String> {
-    let mut it = args.iter();
-    match it.next().map(String::as_str) {
-        None => Ok(Commande::Interface(None)),
+    // `--sans-mcp` vaut pour l'interface, où qu'il soit placé sur la ligne.
+    let sans_mcp = args.iter().any(|a| a == "--sans-mcp");
+    let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--sans-mcp").collect();
+    let mut it = args.into_iter();
+    match it.next() {
+        None => Ok(Commande::Interface { projet: None, sans_mcp }),
         Some("--info") => Ok(Commande::Info),
         Some("--aide" | "--help" | "-h") => Ok(Commande::Aide),
         Some("--version" | "-V") => Ok(Commande::Version),
@@ -31,7 +35,7 @@ pub fn analyser(args: &[String]) -> Result<Commande, String> {
             let (Some(p), Some(o)) = (it.next(), it.next()) else {
                 return Err(USAGE_SNAPSHOT.into());
             };
-            let position = match it.next().map(String::as_str) {
+            let position = match it.next() {
                 None => None,
                 Some("--snapshot-position") => Some(position_analysee(it.next())?),
                 Some(autre) => return Err(format!("option inconnue : {autre} (voir --aide)")),
@@ -39,14 +43,14 @@ pub fn analyser(args: &[String]) -> Result<Commande, String> {
             Ok(Commande::Snapshot { projet: p.into(), png: o.into(), position })
         }
         Some(o) if o.starts_with('-') => Err(format!("option inconnue : {o} (voir --aide)")),
-        Some(chemin) => Ok(Commande::Interface(Some(chemin.into()))),
+        Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp }),
     }
 }
 
 const USAGE_SNAPSHOT: &str = "usage : projekt --snapshot <projet.projekt> <sortie.png> [--snapshot-position <noires>]";
 
 /// Position passée à `--snapshot-position` : un nombre de noires fini et positif ou nul.
-fn position_analysee(valeur: Option<&String>) -> Result<f64, String> {
+fn position_analysee(valeur: Option<&str>) -> Result<f64, String> {
     let erreur = || "--snapshot-position attend une position en noires (nombre positif ou nul)".to_string();
     let v: f64 = valeur.ok_or_else(erreur)?.parse().map_err(|_| erreur())?;
     if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(erreur()) }
@@ -61,8 +65,10 @@ Usage :
                                              rend la sortie sans fenêtre, puis quitte ;
                                              avec --snapshot-position, le transport Ableton
                                              simulé est arrêté à cette position (en noires)
+  --sans-mcp                                 ne démarre pas le serveur MCP (127.0.0.1:47811)
 
-Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.";
+Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.
+                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.";
 
 /// Exécute la commande et renvoie le code de sortie du processus.
 pub fn lancer(args: Vec<String>) -> i32 {
@@ -84,7 +90,10 @@ pub fn lancer(args: Vec<String>) -> i32 {
         }
         Commande::Info => info(),
         Commande::Snapshot { projet, png, position } => snapshot(&projet, &png, position),
-        Commande::Interface(projet) => crate::app::lancer(projet),
+        Commande::Interface { projet, sans_mcp } => {
+            let variable = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
+            crate::app::lancer(projet, crate::mcp::demande_active(sans_mcp, variable.as_deref()))
+        }
     };
     match r {
         Ok(()) => 0,
@@ -199,7 +208,12 @@ mod tests {
 
     #[test]
     fn les_options_sont_analysees() {
-        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface(None)));
+        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface { projet: None, sans_mcp: false }));
+        assert_eq!(analyser(&a(&["--sans-mcp"])), Ok(Commande::Interface { projet: None, sans_mcp: true }));
+        assert_eq!(
+            analyser(&a(&["--sans-mcp", "x.projekt"])),
+            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: true })
+        );
         assert_eq!(analyser(&a(&["--info"])), Ok(Commande::Info));
         assert_eq!(
             analyser(&a(&["--snapshot", "p.projekt", "o.png"])),
@@ -207,7 +221,7 @@ mod tests {
         );
         assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(analyser(&a(&["--bidon"])).is_err());
-        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface(Some("x.projekt".into()))));
+        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false }));
     }
 
     #[test]
