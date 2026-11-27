@@ -515,3 +515,53 @@ pub(crate) fn msg_niveau(slot: u8, rms: f32, peak: f32) -> Incoming {
 pub(crate) fn msg_hello(slot: u8) -> Incoming {
     Incoming::Hello { slot, kind: "fx".into(), version: "0.1".into() }
 }
+
+#[test]
+fn shader_wgsl_p5_a_p8_et_deux_couleurs() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let s = ajouter(&mut g, "texture.shader");
+    param(
+        &mut g,
+        s,
+        "code",
+        ParamValue::Texte(
+            "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(p5 + p6, p7, p8, 1.0) * 0.5 + c1 * 0.25 + c2 * 0.25; }"
+                .into(),
+        ),
+    );
+    param(&mut g, s, "p5", ParamValue::Float(0.5));
+    param(&mut g, s, "p6", ParamValue::Float(0.5));
+    param(&mut g, s, "p7", ParamValue::Float(1.0));
+    param(&mut g, s, "p8", ParamValue::Float(0.0));
+    param(&mut g, s, "c1", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+    param(&mut g, s, "c2", ParamValue::Couleur([0.0, 1.0, 0.0, 1.0]));
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
+    // r = 0.5, g = 0.5 + 0.25, b = 0 + 0.25, a = 1.
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
+}
+
+#[test]
+fn shader_glsl_p5_a_p8_et_deux_couleurs() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let s = ajouter(&mut g, "texture.glsl");
+    param(
+        &mut g,
+        s,
+        "code",
+        ParamValue::Texte(
+            "vec4 image(vec2 uv, float t) { return vec4(p5 + p6, p7, p8, 1.0) * 0.5 + c1 * 0.25 + c2 * 0.25; }".into(),
+        ),
+    );
+    param(&mut g, s, "p5", ParamValue::Float(0.5));
+    param(&mut g, s, "p6", ParamValue::Float(0.5));
+    param(&mut g, s, "p7", ParamValue::Float(1.0));
+    param(&mut g, s, "p8", ParamValue::Float(0.0));
+    param(&mut g, s, "c1", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+    param(&mut g, s, "c2", ParamValue::Couleur([0.0, 1.0, 0.0, 1.0]));
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
+}

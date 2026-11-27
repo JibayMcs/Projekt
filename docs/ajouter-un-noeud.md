@@ -296,6 +296,125 @@ image est l'entrée. Un nœud qui n'est pas dans l'évaluation (non relié à un
 demandée) est ignoré : la cible doit mener à la sortie. `--snapshot` évalue 30 images avant
 de lire le résultat, pour que ces états s'établissent (voir `examples/v3/retroaction.projekt`).
 
+### Compute et 3D : passes avancées
+
+Pour les nœuds qui calculent sur le GPU (particules, simulation, nuages de points, scène 3D),
+le moteur offre trois outils en plus des passes plein écran. Tout est dans le contexte
+(`ctx.pipeline_compute`, `ctx.calculer`, `ctx.pipeline_3d`, `ctx.dessiner_3d`) ; les
+ressources d'un shader sont dans le groupe 0, au `@binding(n)` égal à la position de la
+liaison dans la liste (`TypeLiaison` à la création du pipeline, `Liaison` à chaque passe).
+
+| Liaison | WGSL |
+|---|---|
+| `Uniforme(&[u8])` | `var<uniform> x: T;` (octets copiés à chaque passe, `bytemuck::bytes_of`) |
+| `Texture` / `TextureFiltrable` | `var t: texture_2d<f32>;` (lue par `textureLoad`, ou `textureSample` si filtrable) |
+| `Echantillonneur` | `var s: sampler;` (`ctx.sampler()`) |
+| `Stockage { lecture_seule }` | `var<storage, read>` ou `var<storage, read_write> x: array<T>;` |
+| `TextureStockage(format)` | `var t: texture_storage_2d<rgba8unorm, write>;` (écriture seule) |
+
+Les textures de nœud (`ctx.sortie`, `ctx.creer_texture`) acceptent déjà `TextureStockage`,
+dans leurs formats `Rgba8` et `Rgba16Float`.
+
+**Passe compute.** Le pipeline est mis en cache par clé (une clé qui dépend d'un code
+utilisateur doit en contenir une empreinte) ; une erreur de compilation est rendue en `Err`
+et portée par le nœud, comme pour `texture.shader`.
+
+```rust
+const REMPLIR: &str = r#"
+@group(0) @binding(0) var sortie: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(1) var<uniform> u: vec4<f32>;
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let dim = textureDimensions(sortie);
+    if id.x >= dim.x || id.y >= dim.y { return; }
+    textureStore(sortie, vec2<i32>(id.xy), vec4<f32>(vec2<f32>(id.xy) / vec2<f32>(dim), u.x, 1.0));
+}
+"#;
+
+fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
+    let sortie = ctx.texture_sortie()?;
+    let pipeline = ctx.pipeline_compute(
+        "texture.exemple.remplir",
+        "main",
+        &[TypeLiaison::TextureStockage(wgpu::TextureFormat::Rgba16Float), TypeLiaison::Uniforme],
+        || REMPLIR.to_string(),
+    )?;
+    let u = [ctx.params.float("valeur"), 0.0, 0.0, 0.0];
+    ctx.calculer(
+        &pipeline,
+        &[Liaison::TextureStockage(&sortie.vue), Liaison::Uniforme(bytemuck::bytes_of(&u))],
+        [sortie.largeur.div_ceil(8), sortie.hauteur.div_ceil(8), 1],
+    );
+    Ok(Resultat::Image)
+}
+```
+
+(Le format de la `TextureStockage` du pipeline doit être celui de la texture liée : pour
+suivre `ctx.format_sortie()`, mettre le format dans la clé.) Un tampon de stockage ou une
+texture lue par un autre pipeline compute se lie de la même façon : `Liaison::Stockage(&tampon)`,
+`Liaison::Texture(&texture.vue)`. Le test `compute::tests` écrit une texture puis la relit.
+
+**État GPU persistant.** `EtatGpu`, à mettre dans les champs de l'opérateur, garde des
+ressources nommées d'une image à l'autre et les recrée (à zéro) quand leur taille change ;
+le booléen rendu dit si la ressource vient d'être créée (donc à initialiser) :
+
+```rust
+#[derive(Default)]
+struct Particules { etat: EtatGpu }
+
+// dans evaluer :
+let (tampon, neuf) = self.etat.tampon_stockage(ctx.device, "particules", n * 32);
+let (historique, _) = self.etat.texture_historique(ctx.device, "traces", l, h, sortie.format);
+// historique.precedente() : image n-1, historique.ecriture() : à écrire, puis historique.permuter().
+```
+
+`tampon_stockage` sert aussi de tampon de sommets ou d'indices (`VERTEX` et `INDEX` inclus) :
+un compute peut écrire des positions qu'une passe 3D dessine ensuite.
+
+**Rendu 3D.** `ConfigRendu3d` décrit le pipeline : format de la cible, topologie
+(`PointList`, `LineList`, `TriangleList`...), profondeur, culling, tampons de sommets /
+d'instances (`DispositionSommets`, `@location` numérotés à la suite) et liaisons. Le shader
+définit `vs` et `fs`. `Camera` fournit `vue()`, `projection()` et `vue_projection()` (matrices
+en colonnes, profondeur 0..1), et `Camera::orbite(centre, distance, azimut, elevation, fov,
+aspect)` place la caméra autour d'un point (angles et champ de vision en degrés).
+
+```rust
+const TRIANGLES: &str = r#"
+struct U { vp: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> u: U;
+struct S { @builtin(position) pos: vec4<f32>, @location(0) c: vec3<f32> };
+@vertex fn vs(@location(0) p: vec3<f32>, @location(1) c: vec3<f32>) -> S {
+    return S(u.vp * vec4<f32>(p, 1.0), c);
+}
+@fragment fn fs(in: S) -> @location(0) vec4<f32> { return vec4<f32>(in.c, 1.0); }
+"#;
+
+let mut config = ConfigRendu3d::new(ctx.format_sortie()); // triangles, profondeur active
+config.liaisons = vec![TypeLiaison::Uniforme];
+config.dispositions = vec![DispositionSommets {
+    pas: wgpu::VertexStepMode::Vertex,
+    stride: 24,
+    attributs: vec![(wgpu::VertexFormat::Float32x3, 0), (wgpu::VertexFormat::Float32x3, 12)],
+}];
+let pipeline = ctx.pipeline_3d("texture.exemple.triangles", &config, || TRIANGLES.to_string())?;
+let (prof, _) = self.etat.profondeur(ctx.device, "prof", sortie.largeur, sortie.hauteur);
+let camera = Camera::orbite([0.0; 3], 4.0, ctx.temps * 20.0, 20.0, 60.0, sortie.largeur as f32 / sortie.hauteur as f32);
+ctx.dessiner_3d(
+    &pipeline,
+    &Cible3d { couleur: &sortie.vue, profondeur: Some(&prof.vue), fond: [0.0, 0.0, 0.0, 1.0] },
+    &[Liaison::Uniforme(bytemuck::bytes_of(&camera.vue_projection()))],
+    &Dessin { sommets: &[&tampon_sommets], indices: None, nb_sommets: 3, nb_instances: 1 },
+);
+```
+
+Le test `rendu3d::tests` dessine ainsi un triangle instancié avec profondeur et caméra
+perspective. Ces nœuds sont à déclarer `temporel` s'ils animent la caméra ou la simulation.
+
+**Nœuds shader.** `texture.shader` et `texture.glsl` exposent huit paramètres `p1`..`p8` et deux
+couleurs `c1`, `c2` (vec4) au code utilisateur ; `p1`..`p4` sont inchangés, les anciens projets
+s'ouvrent donc tels quels (`p5`..`p8` valent 0, `c1` et `c2` blanc). Côté uniformes :
+`u.p` = p1..p4, `u.r` = p5..p8, `u.s` = c1, `u.t` = c2.
+
 ### Lire l'état Ableton (nœuds `ableton.*`)
 
 `Contexte::ableton` donne l'instantané Ableton de l'image (`projekt_link::LinkSnapshot`, tiré
