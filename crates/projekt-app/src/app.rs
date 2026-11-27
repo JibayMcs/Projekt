@@ -53,7 +53,12 @@ pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title("Projekt").with_inner_size([1400.0, 860.0]),
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: gpu::configuration_eframe(),
+        wgpu_options: {
+            let mut wgpu = gpu::configuration_eframe();
+            // Présentation de la surface selon la limite de cadence mémorisée (voir `cadence`).
+            wgpu.surface = Configuration::standard().limite_cadence().surface();
+            wgpu
+        },
         ..Default::default()
     };
     eframe::run_native(
@@ -204,6 +209,10 @@ pub struct App {
     geste: u64,
     fps: f32,
     temps_rendu_ms: f32,
+    /// Limite de cadence choisie (barre d'outils, mémorisée).
+    limite_cadence: crate::cadence::Limite,
+    /// Limite appliquée à la surface wgpu (pour ne la reconfigurer qu'au changement).
+    limite_surface: crate::cadence::Limite,
     dialogue: Option<Dialogue>,
     confirmation: Option<Remplacement>,
     recherche_menu: Recherche,
@@ -281,6 +290,7 @@ pub struct App {
 impl App {
     fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool, ctx: egui::Context) -> Self {
         let config = Configuration::standard();
+        let limite_cadence = config.limite_cadence();
         let mut avertissements = vec![];
         let projet = match chemin.map(|c| Projet::ouvrir_ou_creer(&c)) {
             Some(Ok(p)) => p,
@@ -384,6 +394,8 @@ impl App {
             reglages: ReglagesApercu { mode, horloge: modes_apercu::Horloge::nouvelle(Instant::now()) },
             fps: 60.0,
             temps_rendu_ms: 0.0,
+            limite_cadence,
+            limite_surface: limite_cadence,
             dialogue: None,
             confirmation: None,
             recherche_menu: Recherche::default(),
@@ -2543,9 +2555,17 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let maintenant = Instant::now();
+        // Limite de cadence changée dans la barre d'outils : présentation de la surface et mémoire.
+        if self.limite_cadence != self.limite_surface {
+            frame.set_wgpu_surface_config(self.limite_cadence.surface());
+            self.limite_surface = self.limite_cadence;
+            if let Err(e) = self.config.memoriser_limite_cadence(self.limite_cadence) {
+                self.signaler(e);
+            }
+        }
         // Zoom plus doux qu'egui par défaut (1/200) : un cran de molette vaut environ x1,5.
         if ctx.options(|o| o.input_options.scroll_zoom_speed) != vue::VITESSE_MOLETTE {
             ctx.options_mut(|o| o.input_options.scroll_zoom_speed = vue::VITESSE_MOLETTE);
@@ -2807,8 +2827,12 @@ impl eframe::App for App {
         if let Some(p) = self.profil.as_mut() {
             p.image([ms_evaluation, ms_apercus, self.ms_editeur, debut_image.elapsed().as_secs_f64() * 1000.0], evalues);
         }
-        // Le rendu continue à pleine cadence, même quand l'éditeur ne bouge pas.
-        ctx.request_repaint();
+        // Le rendu continue à la cadence choisie, même quand l'éditeur ne bouge pas. La limite
+        // compte depuis le début de l'image : une image à 60 i/s dure 1/60 s au total.
+        match self.limite_cadence.periode() {
+            Some(periode) => ctx.request_repaint_after(periode.saturating_sub(maintenant.elapsed())),
+            None => ctx.request_repaint(),
+        }
     }
 
     fn on_exit(&mut self) {

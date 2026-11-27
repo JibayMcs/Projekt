@@ -224,6 +224,8 @@ pub struct Engine {
     gpu_image: Option<Duration>,
     /// Instants des dernières images de sortie réellement nouvelles (voir [`Engine::cadence_sortie`]).
     images_sortie: std::collections::VecDeque<Instant>,
+    /// Temps de l'évaluation précédente : sert à calculer `dt` (voir [`Contexte::dt`]).
+    temps_precedent: Option<f32>,
 }
 
 impl Engine {
@@ -246,6 +248,7 @@ impl Engine {
             mesure,
             gpu_image: None,
             images_sortie: std::collections::VecDeque::new(),
+            temps_precedent: None,
         }
     }
 
@@ -479,6 +482,10 @@ impl Engine {
         let projet = self.resolution_forcee.unwrap_or(graph.resolution());
         self.resolution = projet;
         let ableton_modifie = std::mem::take(&mut self.ableton_modifie);
+        // Pas de temps : le temps écoulé depuis l'évaluation précédente, borné à une seconde
+        // (un saut de temps, ex. un retour en arrière, ne doit pas être lu comme une longue image).
+        let dt = self.temps_precedent.map_or(0.0, |t| (temps - t).clamp(0.0, 1.0));
+        self.temps_precedent = Some(temps);
 
         // Nœuds disparus du graphe (ou changés de type) : leur texture retourne au pool.
         let a_retirer: Vec<NodeId> = self
@@ -628,6 +635,7 @@ impl Engine {
                     noeud: id,
                     params: Params::new(noeud, def).avec_resolus(&etat.resolus),
                     temps,
+                    dt,
                     sortie: etat.texture.as_ref(),
                     resolution_projet: projet,
                     dossier_projet: self.dossier_projet.as_deref(),

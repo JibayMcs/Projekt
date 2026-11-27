@@ -298,6 +298,12 @@ impl Operateur for Datamosh {
             (champ.lisse.vue.clone(), [1.0 / l as f32, 1.0 / h as f32])
         };
 
+        // Dépendance au temps : `figer` et `injection` sont des taux « par image à 60 i/s ».
+        // Pour une cadence différente, on les ramène à la durée écoulée (`k` images de 60 i/s) :
+        // 1 - (1 - x)^k. Le premier passage (dt = 0) garde k = 1, comme avant.
+        let k = if ctx.dt > 0.0 { ctx.dt * 60.0 } else { 1.0 };
+        let par_image = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powf(k);
+        let (figer, injection) = (par_image(figer), par_image(injection));
         let mut u = Uniformes {
             p: [figer, intensite * amplification, 0.0, injection],
             q: [echelle[0], echelle[1], bloc as f32, if cle { 1.0 } else { 0.0 }],

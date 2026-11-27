@@ -126,4 +126,31 @@ mod tests {
         e.evaluate(g.graph(), 0.1, &[l]).unwrap();
         assert_proche(canal(&e, l, "x"), 1.0 - (-0.2 * std::f32::consts::PI).exp());
     }
+
+    /// Même durée (1 s) évaluée à 60 i/s et à 144 i/s : même valeur (le lissage dépend du
+    /// temps écoulé, pas du nombre d'images).
+    #[test]
+    fn meme_rendu_a_60_et_144_images_par_seconde() {
+        let Some(mut e) = moteur() else { return };
+        let mut resultats = Vec::new();
+        for cadence in [60u32, 144] {
+            let mut g = History::new(Graph::new());
+            let c = ajouter(&mut g, "canaux.constante");
+            param(&mut g, c, "canaux", ParamValue::Texte("x = 1".into()));
+            let l = ajouter(&mut g, "canaux.lissage");
+            param(&mut g, l, "montee", ParamValue::Float(1.0));
+            param(&mut g, l, "passe_bas", ParamValue::Float(0.5));
+            lier(&mut g, c, l, "entree");
+            // Départ à 0 : la valeur initiale est l'entrée, donc on démarre sur x = 0.
+            param(&mut g, c, "canaux", ParamValue::Texte("x = 0".into()));
+            e.evaluate(g.graph(), 0.0, &[l]).unwrap();
+            param(&mut g, c, "canaux", ParamValue::Texte("x = 1".into()));
+            for i in 1..=cadence {
+                e.evaluate(g.graph(), i as f32 / cadence as f32, &[l]).unwrap();
+            }
+            resultats.push(canal(&e, l, "x"));
+        }
+        // Tolérance d'un centième : le passe-bas est discrétisé, son erreur reste de l'ordre du pas.
+        assert!((resultats[0] - resultats[1]).abs() < 1e-2, "60 i/s : {}, 144 i/s : {}", resultats[0], resultats[1]);
+    }
 }

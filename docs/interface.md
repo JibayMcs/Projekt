@@ -17,6 +17,12 @@ De gauche à droite, chaque contrôle a une infobulle :
     en priorité). Sans choix explicite, la source est le lecteur audio si le projet en contient un.
 - **Cadence et charge** (à droite) : i/s avec une pastille verte, ambre ou rouge, et une barre qui montre le
   coût d'évaluation par rapport au budget d'une image à 60 i/s.
+- **Cadence de rendu** (barre d'outils, à côté des aperçus) : limite de la cadence du moteur et des
+  sorties. `Illimitée` (aucune attente, présentation sans synchronisation : sert à mesurer le coût
+  réel d'une image), `30`, `60`, `120 i/s` (une image au plus toutes les 1/N s) ou `Synchro écran`
+  (une image par rafraîchissement, défaut). Le choix est mémorisé dans `cadence.txt` du dossier de
+  configuration et s'applique au lancement suivant comme au changement. Le mode de présentation
+  est celui de la surface principale (egui-wgpu) : une fenêtre de sortie séparée peut garder le sien.
 
 ## Panneau de gauche : Bibliothèque et Arborescence
 
