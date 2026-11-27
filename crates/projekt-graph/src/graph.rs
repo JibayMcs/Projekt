@@ -157,8 +157,9 @@ impl Graph {
     }
 
     /// Applique une commande après validation complète ; renvoie son inverse.
-    /// En cas d'erreur, le graphe est inchangé.
-    pub fn apply(&mut self, cmd: Command) -> Result<Applied, GraphError> {
+    /// En cas d'erreur, le graphe est inchangé. Interne au crate : hors du crate, toute
+    /// modification passe par [`crate::History`], unique API publique de commandes.
+    pub(crate) fn apply(&mut self, cmd: Command) -> Result<Applied, GraphError> {
         let composite = matches!(cmd, Command::Batch(_) | Command::RestoreNode { .. });
         let sauvegarde = composite.then(|| self.clone());
         match self.exec(cmd) {
@@ -176,11 +177,6 @@ impl Graph {
                 Err(e)
             }
         }
-    }
-
-    /// Lot atomique : tout ou rien, une seule commande inverse.
-    pub fn apply_batch(&mut self, cmds: Vec<Command>) -> Result<Applied, GraphError> {
-        self.apply(Command::Batch(cmds))
     }
 
     fn exec(&mut self, cmd: Command) -> Result<Applied, GraphError> {

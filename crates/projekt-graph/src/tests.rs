@@ -144,19 +144,19 @@ fn lot_atomique_annule_en_cas_d_erreur() {
     let n = add(&mut g, "texture.bruit");
     let avant = g.clone();
     let rev = g.revision();
-    let r = g.apply_batch(vec![
+    let r = g.apply(Command::Batch(vec![
         Command::AddNode { kind: "texture.mix".into(), position: [0.0; 2], nom: None },
         set(n, "echelle", 2.0),
         set(n, "echelle", 5000.0),
-    ]);
+    ]));
     assert!(r.is_err());
     assert_eq!(g, avant);
     assert_eq!(g.revision(), rev);
     // Lot valide : un seul inverse annule tout.
-    let a = g.apply_batch(vec![
+    let a = g.apply(Command::Batch(vec![
         Command::AddNode { kind: "texture.mix".into(), position: [0.0; 2], nom: None },
         set(n, "echelle", 2.0),
-    ]).unwrap();
+    ])).unwrap();
     assert_eq!(g.revision(), rev + 1);
     assert_eq!(g.nodes().count(), 2);
     g.apply(a.inverse).unwrap();
