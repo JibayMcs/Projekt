@@ -25,7 +25,7 @@ use crate::gpu;
 use crate::liaison;
 use crate::mcp::{self, HoteMcp, Mcp};
 use crate::master::{self, Effet, Pilotage};
-use crate::projet::{Configuration, Projet, poser_scene};
+use crate::projet::{Configuration, Projet, enregistrer_document, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
 use crate::vue::{self, Recherche, Vue};
 
@@ -209,7 +209,7 @@ impl App {
     fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool) -> Self {
         let config = Configuration::standard();
         let mut avertissements = vec![];
-        let projet = match chemin.map(|c| Projet::ouvrir(&c)) {
+        let projet = match chemin.map(|c| Projet::ouvrir_ou_creer(&c)) {
             Some(Ok(p)) => p,
             ouverture => {
                 if let Some(Err(e)) = ouverture {
@@ -510,13 +510,23 @@ impl App {
         }
         self.envoyer_code(false);
         let Some(mcp) = self.mcp.as_ref() else { return };
-        let mut hote = HoteMcp {
-            history: &mut self.projet.history,
-            moteur: Some(&mut self.moteur),
-            composant: self.miroir.niveau(),
-            temps,
+        let remplace = {
+            let mut hote = HoteMcp {
+                projet: &mut self.projet,
+                principal: &mut self.principal,
+                moteur: Some(&mut self.moteur),
+                composant: self.miroir.niveau(),
+                temps,
+                projet_remplace: false,
+            };
+            mcp.pont.traiter(&mut hote);
+            hote.projet_remplace
         };
-        mcp.pont.traiter(&mut hote);
+        // Un projet ouvert par un agent remplace le document : même remise à zéro que « Ouvrir ».
+        if remplace {
+            self.reinitialiser_document();
+            let _ = self.sauvegarder_auto();
+        }
     }
 
     /// Applique la scène lue en tâche de fond, dès qu'elle est prête.
@@ -807,18 +817,9 @@ impl App {
 
     fn enregistrer(&mut self, chemin: &std::path::Path) {
         self.envoyer_code(true);
-        // Projet principal modifié pendant qu'une scène est chargée (table, noms de slots) :
-        // il est enregistré dans son propre fichier.
-        let principal = match self.principal.as_mut() {
-            Some(p) if p.modifie() => p.chemin.clone().map(|c| p.enregistrer_sous(&c)).unwrap_or(Ok(())),
-            _ => Ok(()),
-        };
-        if let Err(e) = principal {
-            self.signaler(e);
-            return;
-        }
-        match self.projet.enregistrer_sous(chemin) {
-            Ok(()) => self.signaler(format!("Enregistré : {}", chemin.display())),
+        // Le projet principal modifié pendant une scène est enregistré dans son propre fichier.
+        match enregistrer_document(&mut self.projet, &mut self.principal, Some(chemin)) {
+            Ok(c) => self.signaler(format!("Enregistré : {}", c.display())),
             Err(e) => self.signaler(e),
         }
     }

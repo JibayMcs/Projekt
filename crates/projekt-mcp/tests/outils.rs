@@ -1,15 +1,17 @@
 //! Tests d'intégration : un vrai client rmcp (HTTP streamable) appelle chaque outil d'un
 //! serveur branché sur un hôte en mémoire (graphe et History réels, rendu headless si GPU).
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use projekt_engine::Engine;
-use projekt_graph::{Graph, History, NodeId, registry};
+use projekt_graph::{Command, Graph, History, NodeId, registry};
 use projekt_mcp::{
-    CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, RapportErreurs, ResultatHistorique, ResultatLot,
-    ServeurMcp, appliquer_commandes, demarrer, png_borne,
+    CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, RapportErreurs, ResultatHistorique,
+    ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer, png_borne, refaire_depuis_mcp,
+    rapport_canaux,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig, ContentBlock};
@@ -22,6 +24,8 @@ struct HoteMemoire {
     history: History,
     engine: Option<Engine>,
     info_gpu: String,
+    /// Fichier du projet courant (cible de `save_project` sans chemin).
+    chemin: Option<PathBuf>,
 }
 
 impl HoteMemoire {
@@ -36,7 +40,7 @@ impl HoteMemoire {
             }
             Err(err) => panic!("aucun adaptateur GPU ({err}) ; définir PROJEKT_SANS_GPU=1 pour sauter le rendu"),
         };
-        Self { history: History::new(Graph::new()), engine, info_gpu }
+        Self { history: History::new(Graph::new()), engine, info_gpu, chemin: None }
     }
 
     fn evaluer(&mut self) -> Result<(), String> {
@@ -104,14 +108,35 @@ impl Hote for HoteMemoire {
         png_borne(&img, taille_max)
     }
 
-    fn annuler(&mut self) -> Result<ResultatHistorique, String> {
-        let fait = self.history.undo().map_err(|e| e.to_string())?.is_some();
+    fn annuler(&mut self, force: bool) -> Result<ResultatHistorique, String> {
+        let fait = annuler_depuis_mcp(&mut self.history, force)?;
         Ok(self.etat_historique(fait))
     }
 
-    fn refaire(&mut self) -> Result<ResultatHistorique, String> {
-        let fait = self.history.redo().map_err(|e| e.to_string())?.is_some();
+    fn refaire(&mut self, force: bool) -> Result<ResultatHistorique, String> {
+        let fait = refaire_depuis_mcp(&mut self.history, force)?;
         Ok(self.etat_historique(fait))
+    }
+
+    fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String> {
+        self.evaluer().map_err(|m| format!("canaux indisponibles : {m}"))?;
+        let e = self.engine.as_ref().unwrap();
+        rapport_canaux(self.history.graph(), noeuds.as_deref(), |n| e.canaux(n).to_vec())
+    }
+
+    fn enregistrer(&mut self, chemin: Option<PathBuf>) -> Result<PathBuf, String> {
+        let cible = chemin.or_else(|| self.chemin.clone()).ok_or("le projet n'a pas de fichier")?;
+        std::fs::write(&cible, self.history.graph().to_json()).map_err(|e| e.to_string())?;
+        self.chemin = Some(cible.clone());
+        Ok(cible)
+    }
+
+    fn ouvrir(&mut self, chemin: PathBuf) -> Result<PathBuf, String> {
+        let texte = std::fs::read_to_string(&chemin).map_err(|e| format!("lecture de {} : {e}", chemin.display()))?;
+        let g = Graph::from_json(&texte).map_err(|e| e.to_string())?;
+        self.history = History::new(g);
+        self.chemin = Some(chemin.clone());
+        Ok(chemin)
     }
 
     fn ableton(&mut self) -> Option<Value> {
@@ -134,11 +159,20 @@ impl Hote for HoteSansAbleton {
     fn snapshot(&mut self, n: Option<NodeId>, t: u32) -> Result<Vec<u8>, String> {
         self.0.snapshot(n, t)
     }
-    fn annuler(&mut self) -> Result<ResultatHistorique, String> {
-        self.0.annuler()
+    fn annuler(&mut self, force: bool) -> Result<ResultatHistorique, String> {
+        self.0.annuler(force)
     }
-    fn refaire(&mut self) -> Result<ResultatHistorique, String> {
-        self.0.refaire()
+    fn refaire(&mut self, force: bool) -> Result<ResultatHistorique, String> {
+        self.0.refaire(force)
+    }
+    fn canaux(&mut self, n: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String> {
+        self.0.canaux(n)
+    }
+    fn enregistrer(&mut self, c: Option<PathBuf>) -> Result<PathBuf, String> {
+        self.0.enregistrer(c)
+    }
+    fn ouvrir(&mut self, c: PathBuf) -> Result<PathBuf, String> {
+        self.0.ouvrir(c)
     }
 }
 
@@ -160,12 +194,19 @@ impl Drop for Banc {
 }
 
 async fn banc(sans_ableton: bool) -> Banc {
+    banc_avec(sans_ableton, |_| {}).await
+}
+
+/// Comme [`banc`], avec `preparer` appliqué au graphe avant le premier appel : une modification
+/// faite ainsi a l'origine de l'utilisateur (elle n'est pas passée par le MCP).
+async fn banc_avec(sans_ableton: bool, preparer: impl FnOnce(&mut History) + Send + 'static) -> Banc {
     let (serveur, pont) = demarrer(0).expect("serveur MCP");
     let arret = Arc::new(AtomicBool::new(false));
     let (tx_gpu, rx_gpu) = std::sync::mpsc::channel();
     let a = arret.clone();
     let thread = std::thread::spawn(move || {
-        let hote = HoteMemoire::nouveau();
+        let mut hote = HoteMemoire::nouveau();
+        preparer(&mut hote.history);
         tx_gpu.send(hote.engine.is_some()).unwrap();
         let mut hote: Box<dyn Hote> = if sans_ableton { Box::new(HoteSansAbleton(hote)) } else { Box::new(hote) };
         while !a.load(Ordering::SeqCst) {
@@ -214,7 +255,7 @@ async fn liste_les_outils() {
     let noms: Vec<String> = b.client.list_all_tools().await.unwrap().into_iter().map(|t| t.name.to_string()).collect();
     for attendu in [
         "describe_capabilities", "get_graph", "apply_commands", "create_shader", "get_errors", "snapshot", "undo",
-        "redo", "get_ableton",
+        "redo", "get_ableton", "get_canaux", "save_project", "open_project",
     ] {
         assert!(noms.iter().any(|n| n == attendu), "outil manquant : {attendu} dans {noms:?}");
     }
@@ -498,4 +539,119 @@ fn port_par_defaut_et_variable() {
     assert_eq!(projekt_mcp::port_depuis(None), 47811);
     assert_eq!(projekt_mcp::port_depuis(Some("5000")), 5000);
     assert_eq!(projekt_mcp::port_depuis(Some("pas un port")), 47811);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_refuse_un_geste_de_l_utilisateur_sans_force() {
+    let b = banc_avec(false, |h| {
+        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+    })
+    .await;
+    assert_eq!(nb_noeuds(&graphe(&b).await), 1);
+    let r = appeler(&b, "undo", json!({})).await;
+    assert!(est_erreur(&r), "{r:?}");
+    let msg = json_de(&r)["erreur"].as_str().unwrap_or_default().to_string();
+    assert!(msg.contains("utilisateur") && msg.contains("force=true"), "{msg}");
+    assert_eq!(nb_noeuds(&graphe(&b).await), 1, "rien n'a été annulé");
+    let forcee = json_de(&appeler(&b, "undo", json!({"force": true})).await);
+    assert_eq!(forcee["effectue"], true, "{forcee}");
+    assert_eq!(nb_noeuds(&graphe(&b).await), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_et_redo_annulent_une_modification_du_mcp_sans_force() {
+    let b = banc(false).await;
+    appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur"}]})).await;
+    let annule = json_de(&appeler(&b, "undo", json!({})).await);
+    assert_eq!(annule["effectue"], true, "{annule}");
+    assert_eq!(nb_noeuds(&graphe(&b).await), 0);
+    let retabli = json_de(&appeler(&b, "redo", json!({})).await);
+    assert_eq!(retabli["effectue"], true, "{retabli}");
+    assert_eq!(nb_noeuds(&graphe(&b).await), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_canaux_lit_les_noeuds_canaux_et_refuse_les_autres() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(
+            &b,
+            "apply_commands",
+            json!({"commandes": [
+                {"op": "ajouter_noeud", "kind": "valeur.lfo", "ref": "lfo", "nom": "LFO grave"},
+                {"op": "ajouter_noeud", "kind": "audio.analyse", "ref": "an", "nom": "Analyse"},
+                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"}
+            ]}),
+        )
+        .await,
+    );
+    let (lfo, analyse, couleur) = (
+        j["ids_crees"][0]["id"].as_u64().unwrap(),
+        j["ids_crees"][1]["id"].as_u64().unwrap(),
+        j["ids_crees"][2]["id"].as_u64().unwrap(),
+    );
+    if !b.gpu {
+        assert!(est_erreur(&appeler(&b, "get_canaux", json!({})).await));
+        return;
+    }
+    let r = json_de(&appeler(&b, "get_canaux", json!({})).await);
+    let noeuds = r["noeuds"].as_array().unwrap();
+    assert_eq!(noeuds.len(), 2, "seuls les nœuds Canaux sont listés : {r}");
+    let lfo_n = noeuds.iter().find(|n| n["id"] == lfo).expect("LFO listé");
+    assert_eq!(lfo_n["nom"], "LFO grave");
+    assert_eq!(lfo_n["kind"], "valeur.lfo");
+    assert_eq!(lfo_n["canaux"][0]["nom"], "valeur");
+    assert!(lfo_n["canaux"][0]["valeur"].is_number(), "{lfo_n}");
+    // audio.analyse est listé, mais n'a de canaux qu'avec une entrée audio ouverte.
+    let analyse_n = noeuds.iter().find(|n| n["id"] == analyse).expect("analyse listé");
+    assert_eq!(analyse_n["nom"], "Analyse");
+    assert!(analyse_n["canaux"].is_array());
+    let seul = json_de(&appeler(&b, "get_canaux", json!({"noeuds": [lfo]})).await);
+    assert_eq!(seul["noeuds"].as_array().unwrap().len(), 1);
+    assert!(est_erreur(&appeler(&b, "get_canaux", json!({"noeuds": [couleur]})).await));
+    assert!(est_erreur(&appeler(&b, "get_canaux", json!({"noeuds": [999999]})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn snapshot_d_un_noeud_non_relie_renvoie_une_image() {
+    let b = banc(false).await;
+    let j = json_de(
+        &appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [0.0, 1.0, 0.0, 1.0]}}]}))
+            .await,
+    );
+    let id = j["ids_crees"][0]["id"].as_u64().unwrap();
+    if !b.gpu {
+        return;
+    }
+    let r = appeler(&b, "snapshot", json!({"noeud": id, "taille_max": 16})).await;
+    assert!(!est_erreur(&r), "{r:?}");
+    let ContentBlock::Image(img) = &r.content[0] else { panic!("image attendue : {:?}", r.content[0]) };
+    use base64::Engine as _;
+    let octets = base64::engine::general_purpose::STANDARD.decode(&img.data).unwrap();
+    let png = image::load_from_memory(&octets).unwrap().to_rgba8();
+    assert_eq!(png.get_pixel(0, 0).0, [0, 255, 0, 255]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn save_project_et_open_project_passent_par_le_fichier() {
+    let dossier = std::env::temp_dir().join(format!("projekt-mcp-enregistrer-{}", std::process::id()));
+    std::fs::create_dir_all(&dossier).unwrap();
+    let fichier = dossier.join("projet.projekt");
+    let b = banc(false).await;
+    appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur"}]})).await;
+    let enregistre = json_de(&appeler(&b, "save_project", json!({"chemin": fichier.to_string_lossy()})).await);
+    assert_eq!(enregistre["enregistre"], true, "{enregistre}");
+    assert!(fichier.exists());
+    // Sans chemin : le fichier du projet courant.
+    assert!(!est_erreur(&appeler(&b, "save_project", json!({})).await));
+
+    // Ouvrir un fichier absent est une erreur ; ouvrir le fichier écrit redonne son graphe.
+    let absent = dossier.join("absent.projekt");
+    assert!(est_erreur(&appeler(&b, "open_project", json!({"chemin": absent.to_string_lossy()})).await));
+    appeler(&b, "undo", json!({"force": true})).await;
+    assert_eq!(nb_noeuds(&graphe(&b).await), 0);
+    let ouvert = appeler(&b, "open_project", json!({"chemin": fichier.to_string_lossy()})).await;
+    assert!(!est_erreur(&ouvert), "{ouvert:?}");
+    assert_eq!(nb_noeuds(&graphe(&b).await), 1);
+    let _ = std::fs::remove_dir_all(dossier);
 }

@@ -1,18 +1,24 @@
 //! Serveur MCP intégré : démarrage, et hôte qui agit sur le projet pour les outils.
 //!
 //! [`HoteMcp`] ne dépend pas de l'interface : l'application le construit à chaque image avec
-//! son `History` et son moteur, puis traite les requêtes en attente (voir `app.rs`). Toute
-//! modification passe par `History`, donc apparaît dans l'éditeur à l'image suivante et se
-//! s'annule par Ctrl+Z comme un geste de l'utilisateur.
+//! son projet et son moteur, puis traite les requêtes en attente (voir `app.rs`). Toute
+//! modification passe par `History`, donc apparaît dans l'éditeur à l'image suivante. Elle est
+//! marquée comme venant du MCP : un agent ne peut annuler qu'une modification de même origine
+//! (voir [`projekt_mcp::annuler_depuis_mcp`]).
+
+use std::path::PathBuf;
 
 use projekt_engine::Engine;
-use projekt_graph::{History, NodeId};
+use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
-    CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, Pont, RapportErreurs, ResultatHistorique,
-    ResultatLot, ServeurMcp, appliquer_commandes, demarrer, png_borne,
+    CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, Pont, RapportErreurs, ResultatHistorique,
+    ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer, png_borne, rapport_canaux,
+    refaire_depuis_mcp,
 };
 use serde_json::{Value, json};
+
+use crate::projet::{Projet, enregistrer_document};
 
 /// Variable d'environnement : `0`, `false`, `off` ou `non` désactivent le serveur MCP.
 pub const VARIABLE_ACTIVATION: &str = "PROJEKT_MCP";
@@ -43,26 +49,31 @@ pub fn lancer(port: u16) -> Result<Mcp, String> {
     }
 }
 
-/// Hôte du serveur : le projet (`History`), le moteur de rendu s'il existe, le composant
-/// affiché et l'instant d'évaluation. Sans moteur (pas de GPU), les outils de rendu répondent
-/// par une erreur claire, et les modifications et l'annulation restent disponibles.
+/// Hôte du serveur : le projet ouvert (et le projet principal quand une scène est chargée), le
+/// moteur de rendu s'il existe, le composant affiché et l'instant d'évaluation. Sans moteur (pas
+/// de GPU), les outils de rendu répondent par une erreur claire, et les modifications, l'annulation
+/// et l'enregistrement restent disponibles.
 pub struct HoteMcp<'a> {
-    pub history: &'a mut History,
+    pub projet: &'a mut Projet,
+    /// Projet principal mis de côté pendant une scène (voir `projet::poser_scene`).
+    pub principal: &'a mut Option<Projet>,
     pub moteur: Option<&'a mut Engine>,
     /// Composant ouvert dans l'éditeur (`None` : racine).
     pub composant: Option<NodeId>,
     /// Temps de l'image en cours (secondes) : les lectures évaluent à cet instant, donc ne font
     /// pas avancer les nœuds temporels (rétroaction) au-delà de l'image.
     pub temps: f32,
+    /// Mis à vrai par `ouvrir` : l'application doit réinitialiser le document affiché.
+    pub projet_remplace: bool,
 }
 
 impl HoteMcp<'_> {
     fn etat_historique(&self, effectue: bool) -> ResultatHistorique {
         ResultatHistorique {
             effectue,
-            peut_annuler: self.history.can_undo(),
-            peut_refaire: self.history.can_redo(),
-            revision: self.history.graph().revision(),
+            peut_annuler: self.projet.history.can_undo(),
+            peut_refaire: self.projet.history.can_redo(),
+            revision: self.projet.history.graph().revision(),
         }
     }
 }
@@ -75,15 +86,15 @@ fn sortie_par_defaut(graphe: &projekt_graph::Graph) -> Option<NodeId> {
 impl Hote for HoteMcp<'_> {
     fn graphe(&mut self) -> EtatGraphe {
         EtatGraphe {
-            graphe: self.history.graph().clone(),
+            graphe: self.projet.history.graph().clone(),
             composant_courant: self.composant,
-            peut_annuler: self.history.can_undo(),
-            peut_refaire: self.history.can_redo(),
+            peut_annuler: self.projet.history.can_undo(),
+            peut_refaire: self.projet.history.can_redo(),
         }
     }
 
     fn appliquer(&mut self, commandes: Vec<CommandeMcp>) -> Result<ResultatLot, Vec<ErreurCommande>> {
-        appliquer_commandes(&mut *self.history, commandes)
+        self.projet.history.with_origin(Origin::Mcp, |h| appliquer_commandes(h, commandes))
     }
 
     fn erreurs(&mut self) -> RapportErreurs {
@@ -91,13 +102,12 @@ impl Hote for HoteMcp<'_> {
             return RapportErreurs { erreurs: vec![], note: Some(SANS_GPU.into()) };
         };
         // Évaluation des nœuds comme à chaque image, pour que les erreurs soient à jour.
-        let ids: Vec<NodeId> = self.history.graph().nodes().map(|n| n.id).collect();
-        if let Err(e) = moteur.evaluate(self.history.graph(), self.temps, &ids) {
+        let graphe = self.projet.history.graph();
+        let ids: Vec<NodeId> = graphe.nodes().map(|n| n.id).collect();
+        if let Err(e) = moteur.evaluate(graphe, self.temps, &ids) {
             return RapportErreurs { erreurs: vec![], note: Some(e.to_string()) };
         }
-        let erreurs = self
-            .history
-            .graph()
+        let erreurs = graphe
             .nodes()
             .filter_map(|n| {
                 moteur.erreur(n.id).map(|m| ErreurNoeud {
@@ -111,9 +121,13 @@ impl Hote for HoteMcp<'_> {
         RapportErreurs { erreurs, note: None }
     }
 
+    /// Image d'un nœud, évaluée au temps de la dernière image. Le temps est celui de l'image, et
+    /// l'évaluation ne refait que les nœuds dont les entrées ont changé : un nœud aval qui ne mène
+    /// à aucune sortie, ou un nœud de rétroaction déjà évalué dans l'image, n'avance donc pas d'un
+    /// pas de plus.
     fn snapshot(&mut self, noeud: Option<NodeId>, taille_max: u32) -> Result<Vec<u8>, String> {
         let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
-        let graphe = self.history.graph();
+        let graphe = self.projet.history.graph();
         let cible = match noeud {
             Some(n) if graphe.node(n).is_some() => n,
             Some(n) => return Err(format!("nœud {} introuvable", n.0)),
@@ -128,14 +142,41 @@ impl Hote for HoteMcp<'_> {
         png_borne(&image, taille_max)
     }
 
-    fn annuler(&mut self) -> Result<ResultatHistorique, String> {
-        let effectue = self.history.undo().map_err(|e| e.to_string())?.is_some();
+    fn annuler(&mut self, force: bool) -> Result<ResultatHistorique, String> {
+        let effectue = annuler_depuis_mcp(&mut self.projet.history, force)?;
         Ok(self.etat_historique(effectue))
     }
 
-    fn refaire(&mut self) -> Result<ResultatHistorique, String> {
-        let effectue = self.history.redo().map_err(|e| e.to_string())?.is_some();
+    fn refaire(&mut self, force: bool) -> Result<ResultatHistorique, String> {
+        let effectue = refaire_depuis_mcp(&mut self.projet.history, force)?;
         Ok(self.etat_historique(effectue))
+    }
+
+    /// Valeurs lues dans le moteur, telles que la dernière image les a produites (aucune
+    /// évaluation : les nœuds temporels ne bougent pas).
+    fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String> {
+        let Some(moteur) = self.moteur.as_deref() else { return Err(SANS_GPU.into()) };
+        rapport_canaux(self.projet.history.graph(), noeuds.as_deref(), |n| moteur.canaux(n).to_vec())
+    }
+
+    fn enregistrer(&mut self, chemin: Option<PathBuf>) -> Result<PathBuf, String> {
+        enregistrer_document(&mut *self.projet, &mut *self.principal, chemin.as_deref())
+    }
+
+    /// Refusé si le projet courant a des modifications non enregistrées : l'ouverture ne doit
+    /// jamais effacer un travail qui n'est que dans la copie de session.
+    fn ouvrir(&mut self, chemin: PathBuf) -> Result<PathBuf, String> {
+        if self.projet.modifie() || self.principal.as_ref().is_some_and(Projet::modifie) {
+            return Err(
+                "ouverture refusée : le projet courant a des modifications non enregistrées (enregistrer d'abord avec save_project)"
+                    .into(),
+            );
+        }
+        let projet = Projet::ouvrir(&chemin)?;
+        *self.principal = None;
+        *self.projet = projet;
+        self.projet_remplace = true;
+        Ok(chemin)
     }
 
     fn ableton(&mut self) -> Option<Value> {
@@ -172,8 +213,16 @@ pub fn etat_ableton(s: &LinkSnapshot) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use projekt_graph::{Command, Graph, ParamValue};
+    use projekt_graph::{Command, Graph, History, ParamValue};
     use projekt_mcp::{NoeudMcp, PortMcp};
+
+    fn projet_vide() -> (Projet, Option<Projet>) {
+        (Projet::depuis_graphe(Graph::new(), None), None)
+    }
+
+    fn hote<'a>(p: &'a mut Projet, principal: &'a mut Option<Projet>) -> HoteMcp<'a> {
+        HoteMcp { projet: p, principal, moteur: None, composant: None, temps: 0.0, projet_remplace: false }
+    }
 
     #[test]
     fn la_demande_suit_l_option_et_la_variable() {
@@ -187,46 +236,78 @@ mod tests {
 
     #[test]
     fn un_ajout_par_lot_s_annule_par_undo() {
-        let mut history = History::new(Graph::new());
-        {
-            let mut hote = HoteMcp { history: &mut history, moteur: None, composant: None, temps: 0.0 };
-            let commandes = vec![
-                CommandeMcp::AjouterNoeud {
-                    kind: "texture.couleur".into(),
-                    position: [0.0, 0.0],
-                    nom: None,
-                    ref_: Some("c".into()),
-                    params: Default::default(),
-                },
-                CommandeMcp::AjouterNoeud {
-                    kind: "sortie.ecran".into(),
-                    position: [240.0, 0.0],
-                    nom: None,
-                    ref_: Some("s".into()),
-                    params: Default::default(),
-                },
-                CommandeMcp::Relier {
-                    de: PortMcp { noeud: NoeudMcp::Ref("c".into()), port: "sortie".into() },
-                    vers: PortMcp { noeud: NoeudMcp::Ref("s".into()), port: "entree".into() },
-                },
-            ];
-            let r = hote.appliquer(commandes).expect("lot valide");
-            assert_eq!(r.ids_crees.len(), 2);
-            assert_eq!(hote.graphe().graphe.nodes().count(), 2);
-            let annule = hote.annuler().unwrap();
-            assert!(annule.effectue && annule.peut_refaire && !annule.peut_annuler);
-            assert_eq!(hote.graphe().graphe.nodes().count(), 0, "un seul undo annule le lot entier");
-            assert!(!hote.annuler().unwrap().effectue, "rien à annuler");
-            assert!(hote.refaire().unwrap().effectue);
-            assert_eq!(hote.graphe().graphe.nodes().count(), 2);
-        }
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        let commandes = vec![
+            CommandeMcp::AjouterNoeud {
+                kind: "texture.couleur".into(),
+                position: [0.0, 0.0],
+                nom: None,
+                ref_: Some("c".into()),
+                params: Default::default(),
+            },
+            CommandeMcp::AjouterNoeud {
+                kind: "sortie.ecran".into(),
+                position: [240.0, 0.0],
+                nom: None,
+                ref_: Some("s".into()),
+                params: Default::default(),
+            },
+            CommandeMcp::Relier {
+                de: PortMcp { noeud: NoeudMcp::Ref("c".into()), port: "sortie".into() },
+                vers: PortMcp { noeud: NoeudMcp::Ref("s".into()), port: "entree".into() },
+            },
+        ];
+        let r = h.appliquer(commandes).expect("lot valide");
+        assert_eq!(r.ids_crees.len(), 2);
+        assert_eq!(h.graphe().graphe.nodes().count(), 2);
+        let annule = h.annuler(false).unwrap();
+        assert!(annule.effectue && annule.peut_refaire && !annule.peut_annuler);
+        assert_eq!(h.graphe().graphe.nodes().count(), 0, "un seul undo annule le lot entier");
+        assert!(!h.annuler(false).unwrap().effectue, "rien à annuler");
+        assert!(h.refaire(false).unwrap().effectue);
+        assert_eq!(h.graphe().graphe.nodes().count(), 2);
+    }
+
+    #[test]
+    fn annuler_refuse_un_geste_de_l_utilisateur_sauf_avec_force() {
+        let (mut p, mut principal) = projet_vide();
+        // Un déplacement fait à l'écran (origine utilisateur), puis un lot du MCP.
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        let id = p.history.graph().nodes().next().unwrap().id;
+        p.history.apply(Command::MoveNode { node: id, position: [50.0, 60.0] }).unwrap();
+        let mut h = hote(&mut p, &mut principal);
+        let refus = h.annuler(false).unwrap_err();
+        assert!(refus.contains("utilisateur") && refus.contains("force=true"), "{refus}");
+        assert_eq!(h.graphe().graphe.node(id).unwrap().position, [50.0, 60.0], "rien n'a été annulé");
+        let r = h.annuler(true).unwrap();
+        assert!(r.effectue);
+        assert_eq!(h.graphe().graphe.node(id).unwrap().position, [0.0, 0.0]);
+    }
+
+    #[test]
+    fn annuler_annule_une_modification_du_mcp_sans_force() {
+        let (mut p, mut principal) = projet_vide();
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        let mut h = hote(&mut p, &mut principal);
+        let r = h.appliquer(vec![CommandeMcp::AjouterNoeud {
+            kind: "texture.couleur".into(),
+            position: [0.0, 0.0],
+            nom: None,
+            ref_: None,
+            params: Default::default(),
+        }]);
+        assert!(r.is_ok());
+        assert_eq!(h.graphe().graphe.nodes().count(), 2);
+        assert!(h.annuler(false).unwrap().effectue, "la dernière modification vient du MCP");
+        assert_eq!(h.graphe().graphe.nodes().count(), 1, "seule la modification du MCP est annulée");
     }
 
     #[test]
     fn une_commande_invalide_n_modifie_rien() {
-        let mut history = History::new(Graph::new());
-        let mut hote = HoteMcp { history: &mut history, moteur: None, composant: None, temps: 0.0 };
-        let r = hote.appliquer(vec![CommandeMcp::AjouterNoeud {
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        let r = h.appliquer(vec![CommandeMcp::AjouterNoeud {
             kind: "n.inexistant".into(),
             position: [0.0, 0.0],
             nom: None,
@@ -234,17 +315,18 @@ mod tests {
             params: Default::default(),
         }]);
         assert!(r.is_err());
-        assert_eq!(hote.graphe().graphe.nodes().count(), 0);
-        assert!(!hote.graphe().peut_annuler);
+        assert_eq!(h.graphe().graphe.nodes().count(), 0);
+        assert!(!h.graphe().peut_annuler);
     }
 
     #[test]
     fn sans_gpu_les_outils_de_rendu_repondent_clairement() {
-        let mut history = History::new(Graph::new());
-        let mut hote = HoteMcp { history: &mut history, moteur: None, composant: None, temps: 0.0 };
-        assert!(hote.snapshot(None, 64).is_err());
-        assert!(hote.erreurs().note.is_some());
-        assert!(hote.ableton().is_none());
+        let (mut p, mut principal) = projet_vide();
+        let mut h = hote(&mut p, &mut principal);
+        assert!(h.snapshot(None, 64).is_err());
+        assert!(h.erreurs().note.is_some());
+        assert!(h.canaux(None).is_err());
+        assert!(h.ableton().is_none());
     }
 
     #[test]
@@ -252,14 +334,35 @@ mod tests {
         let mut history = History::new(Graph::new());
         history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
         let id = history.graph().nodes().next().unwrap().id;
-        let mut hote = HoteMcp { history: &mut history, moteur: None, composant: None, temps: 0.0 };
-        let r = hote.appliquer(vec![CommandeMcp::ReglerParametre {
+        let mut p = Projet::depuis_graphe(history.graph().clone(), None);
+        p.history = history;
+        let mut principal = None;
+        let mut h = hote(&mut p, &mut principal);
+        let r = h.appliquer(vec![CommandeMcp::ReglerParametre {
             noeud: NoeudMcp::Id(id.0),
             param: "couleur".into(),
             valeur: json!([0.0, 1.0, 0.0, 1.0]),
         }]);
         assert!(r.is_ok(), "{r:?}");
-        let v = hote.graphe().graphe.node(id).unwrap().params.get("couleur").cloned();
+        let v = h.graphe().graphe.node(id).unwrap().params.get("couleur").cloned();
         assert!(matches!(v, Some(ParamValue::Couleur(_))), "{v:?}");
+    }
+
+    #[test]
+    fn une_ouverture_refusee_si_le_projet_courant_est_modifie() {
+        let d = std::env::temp_dir().join(format!("projekt-mcp-ouvrir-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let fichier = d.join("autre.projekt");
+        Projet::vide().enregistrer_sous(&fichier).unwrap();
+        let (mut p, mut principal) = projet_vide();
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        let mut h = hote(&mut p, &mut principal);
+        assert!(h.ouvrir(fichier.clone()).is_err(), "modifié : refusé");
+        assert!(!h.projet_remplace);
+        h.enregistrer(Some(d.join("courant.projekt"))).unwrap();
+        assert_eq!(h.ouvrir(fichier.clone()).unwrap(), fichier);
+        assert!(h.projet_remplace);
+        assert_eq!(h.graphe().graphe.nodes().count(), 0, "le projet ouvert a remplacé le courant");
+        let _ = std::fs::remove_dir_all(d);
     }
 }

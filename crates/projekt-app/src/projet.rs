@@ -36,6 +36,18 @@ impl Projet {
         Ok(Self::depuis_graphe(g, Some(chemin.to_path_buf())))
     }
 
+    /// Ouvre `chemin`. S'il n'existe pas encore, crée le projet vide à ce chemin et l'écrit tout
+    /// de suite : le fichier ouvert en argument existe dès le lancement, et l'enregistrement
+    /// automatique l'entretient ensuite.
+    pub fn ouvrir_ou_creer(chemin: &Path) -> Result<Self, String> {
+        if chemin.exists() {
+            return Self::ouvrir(chemin);
+        }
+        let mut p = Self::vide();
+        p.enregistrer_sous(chemin)?;
+        Ok(p)
+    }
+
     pub fn enregistrer_sous(&mut self, chemin: &Path) -> Result<(), String> {
         ecrire(chemin, &self.history.graph().to_json())?;
         self.chemin = Some(chemin.to_path_buf());
@@ -60,12 +72,33 @@ impl Projet {
         self.history.graph().revision() != self.revision_auto
     }
 
+    /// Enregistrement automatique : écrit le fichier ouvert (s'il y en a un) et la copie de
+    /// session, puis retient le chemin pour la prochaine ouverture.
     pub fn sauvegarde_auto(&mut self, config: &Configuration) -> Result<(), String> {
+        if let Some(chemin) = self.chemin.clone() {
+            self.enregistrer_sous(&chemin)?;
+        }
         ecrire(&config.autosave(), &self.history.graph().to_json())?;
         config.memoriser_chemin(self.chemin.as_deref());
         self.revision_auto = self.history.graph().revision();
         Ok(())
     }
+}
+
+/// Enregistre le document courant, dans `chemin` s'il est donné, sinon dans son fichier, et le
+/// projet principal s'il a été modifié pendant qu'une scène est chargée. Renvoie le fichier écrit.
+pub fn enregistrer_document(courant: &mut Projet, principal: &mut Option<Projet>, chemin: Option<&Path>) -> Result<PathBuf, String> {
+    if let Some(p) = principal.as_mut().filter(|p| p.modifie())
+        && let Some(c) = p.chemin.clone()
+    {
+        p.enregistrer_sous(&c)?;
+    }
+    let cible = chemin
+        .map(Path::to_path_buf)
+        .or_else(|| courant.chemin.clone())
+        .ok_or("le projet n'a pas de fichier : indiquer le chemin à enregistrer")?;
+    courant.enregistrer_sous(&cible)?;
+    Ok(cible)
 }
 
 /// Charge une scène à la place du document courant. Le projet principal (chemin, table des
@@ -201,6 +234,36 @@ mod tests {
         assert!(!p.modifie());
         let q = Projet::ouvrir(&chemin).unwrap();
         assert_eq!(q.history.graph(), p.history.graph());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn un_chemin_inexistant_au_lancement_est_cree_puis_ecrit_par_l_auto_enregistrement() {
+        let d = dossier_temp("chemin-neuf");
+        let chemin = d.join("sous").join("neuf.projekt");
+        let c = Configuration::dans(d.join("config"));
+        let mut p = Projet::ouvrir_ou_creer(&chemin).unwrap();
+        assert!(chemin.exists(), "le fichier existe dès le lancement");
+        assert_eq!(p.chemin.as_deref(), Some(chemin.as_path()));
+        assert!(!p.modifie());
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        assert!(p.a_sauvegarder_auto());
+        p.sauvegarde_auto(&c).unwrap();
+        let ecrit = Projet::ouvrir(&chemin).unwrap();
+        assert_eq!(ecrit.history.graph(), p.history.graph(), "l'auto-enregistrement écrit le fichier ouvert");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn enregistrer_document_ecrit_le_chemin_donne_ou_celui_du_projet() {
+        let d = dossier_temp("enregistrer-document");
+        let mut courant = Projet::vide();
+        let mut principal = None;
+        assert!(enregistrer_document(&mut courant, &mut principal, None).is_err(), "sans fichier, un chemin est requis");
+        let a = d.join("a.projekt");
+        assert_eq!(enregistrer_document(&mut courant, &mut principal, Some(&a)).unwrap(), a);
+        assert_eq!(courant.chemin.as_deref(), Some(a.as_path()));
+        assert!(a.exists());
         let _ = std::fs::remove_dir_all(d);
     }
 

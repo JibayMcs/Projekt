@@ -1,5 +1,6 @@
 //! Les outils MCP (noms anglais, descriptions en français).
 
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -93,6 +94,31 @@ pub struct SnapshotParams {
     pub noeud: Option<u64>,
     /// Plus grand côté de l'image en pixels (512 par défaut, 2048 au plus).
     pub taille_max: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HistoriqueParams {
+    /// Annule (ou rétablit) même si la modification vient de l'utilisateur, et non du MCP.
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CanauxParams {
+    /// Identifiants des nœuds Canaux à lire ; absent : tous les nœuds Canaux du projet.
+    pub noeuds: Option<Vec<u64>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EnregistrerParams {
+    /// Fichier où enregistrer ; absent : le fichier du projet ouvert.
+    pub chemin: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OuvrirParams {
+    /// Fichier `.projekt` à ouvrir, à la place du projet courant (refusé si celui-ci a des
+    /// modifications non enregistrées).
+    pub chemin: String,
 }
 
 #[tool_router]
@@ -216,14 +242,61 @@ impl Outils {
         }
     }
 
-    #[tool(name = "undo", description = "Annule la dernière modification du graphe (un lot d'apply_commands s'annule d'un coup).")]
-    async fn undo(&self) -> CallToolResult {
-        self.historique(Requete::Annuler).await
+    #[tool(
+        name = "undo",
+        description = "Annule la dernière modification du graphe, si elle vient du MCP (un lot d'apply_commands s'annule d'un coup). Refusé si elle vient de l'utilisateur, sauf force=true."
+    )]
+    async fn undo(&self, Parameters(p): Parameters<HistoriqueParams>) -> CallToolResult {
+        self.historique(Requete::Annuler { force: p.force.unwrap_or(false) }).await
     }
 
-    #[tool(name = "redo", description = "Rétablit la dernière modification annulée.")]
-    async fn redo(&self) -> CallToolResult {
-        self.historique(Requete::Refaire).await
+    #[tool(
+        name = "redo",
+        description = "Rétablit la dernière modification annulée, si elle vient du MCP. Refusé si elle vient de l'utilisateur, sauf force=true."
+    )]
+    async fn redo(&self, Parameters(p): Parameters<HistoriqueParams>) -> CallToolResult {
+        self.historique(Requete::Refaire { force: p.force.unwrap_or(false) }).await
+    }
+
+    #[tool(
+        name = "get_canaux",
+        description = "Valeurs courantes des canaux des nœuds Canaux (audio.analyse, valeur.lfo...), telles que la dernière image rendue les a produites : nom du nœud et nom de chaque canal. Tous les nœuds Canaux si `noeuds` est absent. Utile pour régler des seuils d'analyse audio."
+    )]
+    async fn get_canaux(&self, Parameters(p): Parameters<CanauxParams>) -> CallToolResult {
+        let noeuds = p.noeuds.map(|ids| ids.into_iter().map(NodeId).collect());
+        match self.demander(Requete::Canaux { noeuds }).await {
+            Ok(Reponse::Canaux(Ok(n))) => json_ok(json!({ "noeuds": n })),
+            Ok(Reponse::Canaux(Err(m))) => texte_erreur(m),
+            Ok(_) => inattendu(),
+            Err(m) => texte_erreur(m),
+        }
+    }
+
+    #[tool(
+        name = "save_project",
+        description = "Enregistre le projet ouvert, dans `chemin` s'il est donné (sinon dans le fichier du projet). Renvoie le fichier écrit."
+    )]
+    async fn save_project(&self, Parameters(p): Parameters<EnregistrerParams>) -> CallToolResult {
+        let chemin = p.chemin.map(PathBuf::from);
+        match self.demander(Requete::Enregistrer { chemin }).await {
+            Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "enregistre": true, "chemin": c })),
+            Ok(Reponse::Chemin(Err(m))) => texte_erreur(m),
+            Ok(_) => inattendu(),
+            Err(m) => texte_erreur(m),
+        }
+    }
+
+    #[tool(
+        name = "open_project",
+        description = "Ouvre un fichier .projekt à la place du projet courant. Refusé si le projet courant a des modifications non enregistrées : enregistrer d'abord (save_project)."
+    )]
+    async fn open_project(&self, Parameters(p): Parameters<OuvrirParams>) -> CallToolResult {
+        match self.demander(Requete::Ouvrir { chemin: PathBuf::from(p.chemin) }).await {
+            Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "ouvert": true, "chemin": c })),
+            Ok(Reponse::Chemin(Err(m))) => texte_erreur(m),
+            Ok(_) => inattendu(),
+            Err(m) => texte_erreur(m),
+        }
     }
 
     #[tool(
@@ -256,7 +329,8 @@ impl ServerHandler for Outils {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
             "Serveur MCP de Projekt : lis le graphe (get_graph, describe_capabilities), modifie-le par lots \
-             atomiques (apply_commands, create_shader), vérifie (get_errors, snapshot) et annule (undo).",
+             atomiques (apply_commands, create_shader), vérifie (get_errors, snapshot, get_canaux), annule \
+             (undo, seulement ses propres modifications sauf force) et enregistre (save_project, open_project).",
         )
     }
 }
