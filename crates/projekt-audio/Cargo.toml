@@ -1,0 +1,13 @@
+[package]
+name = "projekt-audio"
+description = "Capture d'une entrée audio (cpal) et analyse hors rendu : bandes basses, médiums, aigus, niveau et attaques"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Capture : ALSA / PipeWire sous Linux, WASAPI sous Windows.
+cpal = "0.18"
+# FFT réelle (basée sur rustfft).
+realfft = "3.5"
