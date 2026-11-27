@@ -5,7 +5,7 @@
 //! se teste sur un état factice, sans GPU ni fenêtre.
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use projekt_graph::{Ableton, Graph};
@@ -76,6 +76,12 @@ impl Pilotage {
             self.message = format!("scène {numero} : aucun fichier dans la table des scènes");
             return None;
         };
+        if !chemin_relatif_valide(relatif) {
+            self.message = format!(
+                "scène {numero} refusée : « {relatif} » doit être relatif au dossier du projet (sans « .. », ni chemin absolu)"
+            );
+            return None;
+        }
         let Some(dossier) = dossier else {
             self.message = format!("scène {numero} : enregistrer le projet avant de charger une scène");
             return None;
@@ -105,6 +111,15 @@ impl Pilotage {
     pub fn statut(&self) -> StatusInfo {
         StatusInfo { scene: self.nom_scene.clone(), capture: 0, export_progress: -1.0, message: self.message.clone() }
     }
+}
+
+/// Vrai si `relatif` reste dans le dossier du projet : ni chemin absolu, ni racine, ni lettre de
+/// lecteur, ni composante « .. ». Seuls les noms et « . » sont admis.
+pub fn chemin_relatif_valide(relatif: &str) -> bool {
+    let chemin = Path::new(relatif);
+    !chemin.is_absolute()
+        && !chemin.has_root()
+        && chemin.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
 /// Lit et décode une scène en tâche de fond : le rendu n'attend pas le disque.
@@ -254,6 +269,18 @@ mod tests {
         assert!(p.message.contains("enregistrer le projet"));
         assert_eq!(p.traiter(Control::Scene(3), &table(), Some(&dossier()), true), None);
         assert!(p.message.contains("refusée"));
+    }
+
+    #[test]
+    fn une_scene_hors_du_dossier_du_projet_est_refusee() {
+        let mut p = Pilotage::default();
+        for mauvais in ["/etc/scene.projekt", "../autre/scene.projekt", "scenes/../../scene.projekt"] {
+            let table = Ableton { scenes: vec![mauvais.into()], noms_slots: Default::default() };
+            assert_eq!(p.traiter(Control::Scene(1), &table, Some(&dossier()), false), None, "{mauvais}");
+            assert!(p.message.contains("refusée") && p.message.contains("relatif"), "{}", p.message);
+        }
+        let ok = Ableton { scenes: vec!["./scenes/intro.projekt".into()], noms_slots: Default::default() };
+        assert!(p.traiter(Control::Scene(1), &ok, Some(&dossier()), false).is_some());
     }
 
     #[test]

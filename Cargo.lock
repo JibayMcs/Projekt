@@ -2800,6 +2800,7 @@ dependencies = [
  "egui",
  "egui-snarl",
  "image",
+ "projekt-audio",
  "projekt-engine",
  "projekt-graph",
  "projekt-link",

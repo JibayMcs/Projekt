@@ -20,6 +20,7 @@ video = ["projekt-engine/video"]
 projekt-graph = { path = "../projekt-graph" }
 projekt-engine = { path = "../projekt-engine" }
 projekt-link = { path = "../projekt-link" }
+projekt-audio = { path = "../projekt-audio" }
 projekt-mcp = { path = "../projekt-mcp" }
 eframe = { workspace = true, features = ["default_fonts", "x11", "wayland", "clipboard"] }
 egui.workspace = true
