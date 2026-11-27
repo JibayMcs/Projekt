@@ -8,7 +8,7 @@
 //!   image), présentation synchronisée sur l'écran.
 //! - `Synchro` : une image par rafraîchissement de l'écran (`AutoVsync`), comportement par défaut.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::SurfaceConfig;
 use eframe::wgpu::PresentMode;
@@ -62,6 +62,12 @@ impl Limite {
         }
     }
 
+    /// Vraie borne de cadence : le graphe est réévalué si la période est écoulée depuis la
+    /// dernière évaluation (toujours sans limite : `Illimitee`, `Synchro`).
+    pub fn doit_evaluer(self, maintenant: Instant, derniere_evaluation: Instant) -> bool {
+        self.periode().is_none_or(|p| maintenant.saturating_duration_since(derniere_evaluation) >= p)
+    }
+
     /// Mode de présentation de la surface principale.
     pub fn presentation(self) -> PresentMode {
         match self {
@@ -102,6 +108,25 @@ mod tests {
         let p = Limite::I60.periode().unwrap().as_secs_f64();
         assert!((p - 1.0 / 60.0).abs() < 1e-9);
         assert!(Limite::I30.periode().unwrap() > Limite::I120.periode().unwrap());
+    }
+
+    #[test]
+    fn la_borne_n_evalue_qu_une_fois_par_periode() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        // 30 i/s : période de 33,3 ms.
+        assert!(!Limite::I30.doit_evaluer(t0, t0), "juste après une évaluation");
+        assert!(!Limite::I30.doit_evaluer(ms(33), t0), "avant la fin de la période");
+        assert!(Limite::I30.doit_evaluer(ms(34), t0), "période écoulée");
+        assert!(Limite::I120.doit_evaluer(ms(9), t0));
+        assert!(!Limite::I60.doit_evaluer(ms(16), t0));
+        // Horloge en arrière (dernière évaluation dans le futur) : pas d'évaluation, pas de panique.
+        assert!(!Limite::I60.doit_evaluer(t0, ms(100)));
+        // Sans limite : toujours.
+        for l in [Limite::Illimitee, Limite::Synchro] {
+            assert!(l.doit_evaluer(t0, t0));
+            assert!(l.doit_evaluer(t0, ms(100)));
+        }
     }
 
     #[test]

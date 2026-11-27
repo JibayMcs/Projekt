@@ -1582,8 +1582,10 @@ impl App {
         let reponse = match (self.moteur.mesure_gpu_disponible(), self.moteur.gpu_image()) {
             (true, Some(d)) => {
                 let ms = d.as_secs_f32() * 1000.0;
+                // Image courante entièrement réutilisée (pause, scène statique) : valeur ancienne.
+                let ancienne = if self.moteur.gpu_image_courante() { "" } else { " (dernière mesure)" };
                 ui.label(
-                    RichText::new(format!("GPU {ms:5.2} ms · sortie {sortie:3.0} i/s"))
+                    RichText::new(format!("GPU {ms:5.2} ms{ancienne} · sortie {sortie:3.0} i/s"))
                         .monospace()
                         .color(crate::performance::couleur_part(crate::performance::part_budget(ms))),
                 )
@@ -1592,7 +1594,7 @@ impl App {
             (false, _) => ui.label(RichText::new(format!("GPU n/d · sortie {sortie:3.0} i/s")).monospace().color(theme::TEXTE_DOUX)),
         };
         let reponse = reponse.on_hover_text(format!(
-            "GPU des nœuds recalculés (dernière image qui en a recalculé) plus la réduction des aperçus, hors présentation egui (lecture différée, sans attente du GPU), et cadence réelle de la sortie : \
+            "GPU des nœuds recalculés (dernière image qui en a recalculé, « dernière mesure » si l'image courante n'a rien recalculé) plus la réduction des aperçus, hors présentation egui (lecture différée, sans attente du GPU), et cadence réelle de la sortie : \
              nouvelles images produites par seconde, distincte des {:.0} i/s de l'interface.\nMode : {}. Clic : panneau Performance.",
             self.fps,
             self.moteur.mode_mesure_gpu()
@@ -2677,10 +2679,7 @@ impl eframe::App for App {
         // Vraie borne de cadence : tant que la période n'est pas écoulée depuis la dernière
         // évaluation, l'interface se redessine (événements d'entrée compris) mais le graphe n'est
         // pas réévalué, la sortie garde sa dernière image.
-        let evaluer = self
-            .limite_cadence
-            .periode()
-            .is_none_or(|p| maintenant.saturating_duration_since(self.derniere_evaluation) >= p);
+        let evaluer = self.limite_cadence.doit_evaluer(maintenant, self.derniere_evaluation);
         let debut_image = maintenant;
         let mut evalues = 0;
         let mut ms_evaluation = 0.0;

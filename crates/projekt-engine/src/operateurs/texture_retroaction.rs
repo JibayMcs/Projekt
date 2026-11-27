@@ -6,6 +6,10 @@
 //! cible (ou si la cible est déjà évaluée), l'opérateur garde dans son état une copie de
 //! l'image source (la cible, sinon son entrée) et la rend à l'image suivante. La première
 //! image (et tant que « réinitialiser » est coché) est l'entrée.
+//!
+//! « Persistance (secondes) » > 0 : l'image précédente est atténuée (RVB multiplié par
+//! exp(-dt / persistance)), donc une traînée dure le même temps à 30 ou à 144 i/s. À 0, aucune
+//! atténuation : la persistance dépend alors des nœuds en aval et du nombre d'images.
 
 use projekt_graph::NodeId;
 
@@ -14,7 +18,8 @@ use crate::{Contexte, Operateur, Params, Resultat, TextureNoeud, Uniformes, ente
 const FRAGMENT: &str = r#"
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    return textureSampleLevel(entree, smp, in.uv, 0.0);
+    let c = textureSampleLevel(entree, smp, in.uv, 0.0);
+    return vec4<f32>(c.rgb * u.p.x, c.a);
 }
 "#;
 
@@ -35,7 +40,9 @@ impl Operateur for Retroaction {
         let sortie = ctx.texture_sortie()?;
         let pipeline =
             ctx.pipeline("texture.retroaction", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
-        let u = Uniformes::default();
+        // Copie telle quelle (état, entrée) ; image précédente atténuée selon la durée écoulée.
+        let u = Uniformes::p([1.0, 0.0, 0.0, 0.0]);
+        let attenue = Uniformes::p([attenuation(ctx.params.float("persistance"), ctx.dt), 0.0, 0.0, 0.0]);
         let reinit = ctx.params.booleen("reinitialiser");
         let cible = Some(ctx.params.entier("cible")).filter(|c| *c > 0).map(|c| NodeId(c as u64));
         let entree = ctx.vue_ou_vide("entree");
@@ -43,7 +50,10 @@ impl Operateur for Retroaction {
         // Cible en aval : sa texture porte encore l'image n-1.
         if let Some(c) = cible.filter(|c| ctx.en_attente(*c)) {
             let precedente = if reinit { None } else { ctx.texture_precedente(c).map(|t| t.vue.clone()) };
-            ctx.dessiner(&pipeline, &sortie.vue, &u, &[precedente.as_ref().unwrap_or(&entree)]);
+            match &precedente {
+                Some(p) => ctx.dessiner(&pipeline, &sortie.vue, &attenue, &[p]),
+                None => ctx.dessiner(&pipeline, &sortie.vue, &u, &[&entree]),
+            }
             return Ok(Resultat::Image);
         }
 
@@ -55,12 +65,21 @@ impl Operateur for Retroaction {
         }
         let etat = self.etat.as_ref().expect("état de la rétroaction");
         let source = cible.and_then(|c| ctx.texture_du_noeud(c)).map_or_else(|| entree.clone(), |t| t.vue.clone());
-        let n_moins_1 = if self.valide && !reinit { &etat.vue } else { &entree };
-        ctx.dessiner(&pipeline, &sortie.vue, &u, &[n_moins_1]);
+        if self.valide && !reinit {
+            ctx.dessiner(&pipeline, &sortie.vue, &attenue, &[&etat.vue]);
+        } else {
+            ctx.dessiner(&pipeline, &sortie.vue, &u, &[&entree]);
+        }
         ctx.dessiner(&pipeline, &etat.vue, &u, &[&source]);
         self.valide = true;
         Ok(Resultat::Image)
     }
+}
+
+/// Facteur appliqué à l'image précédente : exp(-dt / persistance), 1 si la persistance est nulle
+/// (comportement historique, par image) ou si le temps n'a pas avancé.
+fn attenuation(persistance: f32, dt: f32) -> f32 {
+    if persistance > 0.0 && dt > 0.0 { (-dt / persistance).exp() } else { 1.0 }
 }
 
 operateur!("texture.retroaction", Retroaction);
@@ -129,6 +148,51 @@ mod tests {
         param(&mut g, r, "reinitialiser", ParamValue::Bool(true));
         e.evaluate(g.graph(), 4.0, &[c]).unwrap();
         assert!(proche(rouge(&e, c), 0));
+    }
+
+    #[test]
+    fn l_attenuation_ne_depend_que_de_la_duree() {
+        assert_eq!(super::attenuation(0.0, 1.0 / 60.0), 1.0, "persistance nulle : par image");
+        assert_eq!(super::attenuation(0.5, 0.0), 1.0, "temps figé : rien ne s'estompe");
+        // Deux pas de 1/60 s valent un pas de 1/30 s.
+        let a60 = super::attenuation(0.5, 1.0 / 60.0).powi(2);
+        let a30 = super::attenuation(0.5, 1.0 / 30.0);
+        assert!((a60 - a30).abs() < 1e-6, "{a60} != {a30}");
+    }
+
+    /// Traînée de la chaîne classique (composite « Éclaircir », opacité 1) après une demi-seconde
+    /// de source noire, évaluée à `ips` images par seconde.
+    fn trainee_apres_une_demi_seconde(e: &mut crate::Engine, ips: u32) -> u8 {
+        let mut g = History::new(Graph::new());
+        let s = ajouter(&mut g, "texture.couleur");
+        let r = ajouter(&mut g, "texture.retroaction");
+        let c = ajouter(&mut g, "texture.composite");
+        param(&mut g, c, "mode", ParamValue::Int(7));
+        lier(&mut g, s, r, "entree");
+        lier(&mut g, r, c, "dessous");
+        lier(&mut g, s, c, "dessus");
+        param(&mut g, r, "cible", ParamValue::Int(c.0 as i32));
+        param(&mut g, r, "persistance", ParamValue::Float(0.5));
+        couleur(&mut g, s, 1.0);
+        let t0 = 100.0;
+        e.evaluate(g.graph(), t0, &[c]).unwrap();
+        couleur(&mut g, s, 0.0);
+        for i in 1..=ips / 2 {
+            e.evaluate(g.graph(), t0 + i as f32 / ips as f32, &[c]).unwrap();
+        }
+        rouge(e, c)
+    }
+
+    #[test]
+    fn la_persistance_donne_la_meme_trainee_a_30_et_60_images_par_seconde() {
+        let Some(mut e) = moteur() else { return };
+        let a30 = trainee_apres_une_demi_seconde(&mut e, 30);
+        let Some(mut e) = moteur() else { return };
+        let a60 = trainee_apres_une_demi_seconde(&mut e, 60);
+        // exp(-0,5 / 0,5) = 0,37, soit 94 sur 255.
+        assert!(a30.abs_diff(94) <= 2, "30 i/s : {a30}");
+        assert!(a60.abs_diff(94) <= 2, "60 i/s : {a60}");
+        assert!(a30.abs_diff(a60) <= 2, "30 i/s : {a30}, 60 i/s : {a60}");
     }
 
     #[test]

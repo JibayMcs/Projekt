@@ -493,9 +493,16 @@ qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'image
   secondes), `texture.particules` (dt borné à 0,1 s), `texture.datamosh` (taux `figer` et
   `injection` ramenés à la durée : `1 - (1 - x)^(dt * 60)`). Un test vérifie que
   `canaux.lissage` donne la même valeur à 60 et à 144 i/s (`meme_rendu_a_60_et_144_images_par_seconde`).
-- Limite connue : `texture.retroaction` reste un retard d'une image (la copie de la source). Son
-  effet de traînée dépend de l'opacité des nœuds en aval : pour un rendu indépendant de la
-  cadence, réglez cette opacité avec `dt` (dans un shader, ou une décroissance pilotée par `dt`).
+- Shaders utilisateurs (`texture.shader`, GLSL, WGSL) : tout ce qui s'accumule d'une image à
+  l'autre (traînée, décroissance, intégration d'une vitesse) doit employer `u.globales.w` (dt,
+  `iDt` en GLSL), jamais un pas fixe par image : `mix(a, b, 1.0 - pow(1.0 - x, dt * 60.0))` ou
+  `a * exp(-dt / duree)`. Sinon le rendu change avec la cadence (30, 60, 144 i/s).
+- `texture.retroaction` : avec « Persistance (secondes) » > 0, l'image précédente est
+  multipliée par `exp(-dt / persistance)` ; une traînée dure alors le même temps à toute
+  cadence (test `la_persistance_donne_la_meme_trainee_a_30_et_60_images_par_seconde`). Les
+  nœuds en aval ne doivent plus atténuer par image (composite « Éclaircir » ou « Addition »
+  à opacité 1, pas de `texture.niveaux` dans la boucle). À 0 (défaut, anciens projets), aucune
+  atténuation : la traînée dépend de l'opacité des nœuds en aval, donc du nombre d'images.
 
 ## 3. Les tests
 

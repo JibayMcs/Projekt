@@ -1262,20 +1262,9 @@
         },
         "reinitialiser": {
           "Bool": false
-        }
-      }
-    },
-    "53": {
-      "id": 53,
-      "kind": "texture.niveaux",
-      "nom": "Atténuation des traînées",
-      "position": [
-        2140.0,
-        40.0
-      ],
-      "params": {
-        "luminosite": {
-          "Float": -0.05
+        },
+        "persistance": {
+          "Float": 0.12
         }
       }
     },
@@ -1740,16 +1729,6 @@
     },
     {
       "from": {
-        "node": 52,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 53,
-        "port": "entree"
-      }
-    },
-    {
-      "from": {
         "node": 51,
         "port": "sortie"
       },
@@ -1760,22 +1739,22 @@
     },
     {
       "from": {
-        "node": 53,
-        "port": "sortie"
-      },
-      "to": {
-        "node": 54,
-        "port": "dessus"
-      }
-    },
-    {
-      "from": {
         "node": 54,
         "port": "sortie"
       },
       "to": {
         "node": 55,
         "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 52,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 54,
+        "port": "dessus"
       }
     }
   ],
