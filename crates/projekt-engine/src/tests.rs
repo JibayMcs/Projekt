@@ -431,6 +431,47 @@ fn deux_instances_d_un_composant_ont_chacune_leur_etat() {
     assert_eq!(e.read_rgba8(r2).unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
 }
 
+/// Exemple `pendules-ableton.projekt` : la position du transport Ableton fait bouger les
+/// pendules (à 0 ils sont alignés, image presque noire), et une note du slot 1 produit un flash.
+#[test]
+fn pendules_ableton_suivent_la_position_et_flashent() {
+    use std::time::{Duration, Instant};
+    let Some(mut e) = moteur() else { return };
+    let g = Graph::from_json(include_str!("../../../examples/v3/pendules-ableton.projekt")).unwrap();
+    let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().id;
+    let t0 = Instant::now();
+    // Image après 30 images évaluées, transport arrêté à `beats` plus les `messages` reçus.
+    let rendre = |e: &mut crate::Engine, beats: f32, messages: &[(Duration, projekt_link_core::osc::Incoming)]| {
+        let mut recus = vec![(Duration::ZERO, msg_transport(false, 120.0, beats, 4, 4))];
+        recus.extend_from_slice(messages);
+        e.set_ableton(Some(ableton_simule(t0, &recus, Duration::ZERO)));
+        for k in (0..30).rev() {
+            e.evaluate(&g, -(k as f32) / 30.0, &[sortie]).unwrap();
+        }
+        e.read_rgba8(sortie).unwrap()
+    };
+    let luminosite = |img: &image::RgbaImage| {
+        let total: f64 = img.pixels().map(|p| p.0[..3].iter().map(|c| *c as f64).sum::<f64>()).sum();
+        total / (3.0 * img.pixels().count() as f64)
+    };
+
+    let zero = rendre(&mut e, 0.0, &[]);
+    let p100 = rendre(&mut e, 100.0, &[]);
+    let p101 = rendre(&mut e, 101.0, &[]);
+    assert!(luminosite(&zero) < 2.0, "à la position 0, image presque noire ({})", luminosite(&zero));
+    assert!(luminosite(&p100) > 10.0, "à la position 100, image non noire ({})", luminosite(&p100));
+    assert!(p100.pixels().zip(p101.pixels()).any(|(a, b)| a != b), "l'image ne change pas avec la position");
+
+    // Une note du slot 1 (mode frappe) fait flasher la sortie.
+    let frappe = rendre(&mut e, 100.0, &[(Duration::ZERO, msg_note(1, 60, 1.0))]);
+    assert!(
+        luminosite(&frappe) > luminosite(&p100) + 20.0,
+        "la note ne fait pas flasher : {} contre {}",
+        luminosite(&frappe),
+        luminosite(&p100)
+    );
+}
+
 // Aides des nœuds `ableton.*` : un état Ableton simulé, construit par les mêmes messages
 // OSC que ceux du plugin Projekt Link (`LinkState::apply`), sans réseau ni Live.
 
