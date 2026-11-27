@@ -23,7 +23,7 @@ mod noeuds {
 mod tests;
 
 pub use error::GraphError;
-pub use graph::{Applied, Command, Graph, Link, Node, NodeId, PortRef};
+pub use graph::{Applied, Command, Graph, Liaison, Link, Node, NodeId, PortRef};
 pub use history::History;
 pub use registry::{EnregistrementNoeud, NodeKindDef, PortDef, Registry, registry};
 pub use resolution::{FormatTexture, ModeResolution, SortieTexture};

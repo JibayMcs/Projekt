@@ -96,15 +96,25 @@ macro_rules! operateur {
 pub struct Params<'a> {
     noeud: &'a Node,
     def: Option<&'a NodeKindDef>,
+    /// Valeurs des paramètres liés à un canal, résolues pour cette évaluation.
+    resolus: Option<&'a BTreeMap<String, ParamValue>>,
 }
 
 impl<'a> Params<'a> {
     pub fn new(noeud: &'a Node, def: Option<&'a NodeKindDef>) -> Self {
-        Self { noeud, def }
+        Self { noeud, def, resolus: None }
+    }
+
+    /// Mêmes paramètres, les paramètres liés à un canal prenant leur valeur résolue.
+    pub fn avec_resolus(self, resolus: &'a BTreeMap<String, ParamValue>) -> Self {
+        Self { resolus: Some(resolus), ..self }
     }
 
     /// Valeur du paramètre (celle du nœud, sinon le défaut du registre, sinon `Float(0)`).
     pub fn valeur(&self, id: &str) -> ParamValue {
+        if let Some(v) = self.resolus.and_then(|r| r.get(id)) {
+            return v.clone();
+        }
         self.noeud.params.get(id).cloned().unwrap_or_else(|| {
             self.def.and_then(|k| k.parametre(id)).map(|p| p.defaut.clone()).unwrap_or(ParamValue::Float(0.0))
         })

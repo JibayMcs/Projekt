@@ -39,6 +39,14 @@ pub enum GraphError {
     CompteurIncoherent { suivant: u64, max: u64 },
     #[error("résolution invalide : {}x{} (chaque côté entre 1 et 8192)", .0[0], .0[1])]
     ResolutionInvalide([u32; 2]),
+    #[error("le paramètre « {0} » n'est pas numérique : il ne peut pas être lié à un canal")]
+    ParametreNonLiable(String),
+    #[error("le nœud {0:?} n'a pas de sortie Canaux : il ne peut pas servir de source de liaison")]
+    SourceSansCanaux(NodeId),
+    #[error("nom de canal vide")]
+    CanalVide,
+    #[error("le paramètre « {0} » n'est lié à aucun canal")]
+    LiaisonIntrouvable(String),
     #[error("JSON invalide : {0}")]
     Json(String),
 }

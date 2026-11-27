@@ -14,6 +14,7 @@ use crate::apercus::Apercus;
 use crate::code::TamponCode;
 use crate::ecrans::{self, Ecran};
 use crate::gpu;
+use crate::liaison;
 use crate::projet::{Configuration, Projet};
 use crate::sync::{self, Miroir, appliquer};
 use crate::vue::{self, Vue};
@@ -532,8 +533,13 @@ impl App {
             ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur");
             ui.monospace(e);
         }
+        if let Some(a) = self.moteur.avertissement(n) {
+            ui.colored_label(Color32::from_rgb(240, 190, 80), "Avertissement");
+            ui.monospace(a);
+        }
         ui.separator();
         let maintenant = Instant::now();
+        let mut erreurs: Vec<String> = Vec::new();
         egui::ScrollArea::vertical().show(ui, |ui| {
             let fixee = noeud.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ModeResolution::Fixee as i32);
@@ -559,17 +565,27 @@ impl App {
                     if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
                         && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
                     {
-                        self.signaler(e);
+                        erreurs.push(e);
                     }
                     continue;
                 }
-                if let Some(nouveau) = widget_param(ui, p, &courant)
+                let liee = noeud.liaisons.contains_key(&p.id);
+                let nouveau = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner;
+                if let Some(nouveau) = nouveau
                     && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
                 {
-                    self.signaler(e);
+                    erreurs.push(e);
+                }
+                if liaison::est_liable(p)
+                    && let Some(e) = liaison::ligne(ui, &mut self.projet.history, &self.moteur, n, p, self.geste)
+                {
+                    erreurs.push(e);
                 }
             }
         });
+        for e in erreurs {
+            self.signaler(e);
+        }
     }
 
     fn editeur_code(&mut self, ui: &mut egui::Ui, n: NodeId, maintenant: Instant) {

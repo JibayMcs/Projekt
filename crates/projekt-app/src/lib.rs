@@ -9,6 +9,7 @@ pub mod cli;
 pub mod code;
 pub mod ecrans;
 pub mod gpu;
+pub mod liaison;
 pub mod projet;
 pub mod sync;
 pub mod vue;
