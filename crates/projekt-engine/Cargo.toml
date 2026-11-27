@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 projekt-graph = { path = "../projekt-graph" }
 wgpu.workspace = true
+naga = { workspace = true, features = ["glsl-in", "wgsl-out"] }
 bytemuck = { workspace = true, features = ["derive"] }
 pollster.workspace = true
 image.workspace = true
