@@ -87,6 +87,22 @@ impl PipelinePleinEcran {
         nb_textures: usize,
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
+        Self::compiler_avec(device, nom, source, source, "fs", nb_textures, format)
+    }
+
+    /// Comme [`compiler`](Self::compiler), avec deux sources : `source_sommets` fournit `vs`
+    /// (en général [`entete`] seul), `source_fragment` le point d'entrée `entree_fragment`.
+    /// Sert quand le fragment vient d'un autre langage traduit en WGSL (voir `texture.glsl`).
+    /// Les deux sources doivent déclarer les mêmes liaisons pour le fragment.
+    pub fn compiler_avec(
+        device: &wgpu::Device,
+        nom: &str,
+        source_sommets: &str,
+        source_fragment: &str,
+        entree_fragment: &str,
+        nb_textures: usize,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
         let garde = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let entree = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -121,15 +137,22 @@ impl PipelinePleinEcran {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        let module_sommets = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some(nom),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(source_sommets.into()),
         });
+        let module_fragment = (source_fragment != source_sommets).then(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(nom),
+                source: wgpu::ShaderSource::Wgsl(source_fragment.into()),
+            })
+        });
+        let module_fragment = module_fragment.as_ref().unwrap_or(&module_sommets);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(nom),
             layout: Some(&layout_pipeline),
             vertex: wgpu::VertexState {
-                module: &module,
+                module: &module_sommets,
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -138,8 +161,8 @@ impl PipelinePleinEcran {
             depth_stencil: None,
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
+                module: module_fragment,
+                entry_point: Some(entree_fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format, blend: None, write_mask: wgpu::ColorWrites::ALL })],
             }),

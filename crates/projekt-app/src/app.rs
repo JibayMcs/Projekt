@@ -549,8 +549,8 @@ impl App {
                     }
                 }
                 let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
-                if noeud.kind == "texture.shader" && p.id == "code" {
-                    self.editeur_code(ui, n, maintenant);
+                if matches!(noeud.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
+                    self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
                     continue;
                 }
                 if noeud.kind == "texture.retroaction" && p.id == "cible" {
@@ -572,9 +572,13 @@ impl App {
         });
     }
 
-    fn editeur_code(&mut self, ui: &mut egui::Ui, n: NodeId, maintenant: Instant) {
+    fn editeur_code(&mut self, ui: &mut egui::Ui, n: NodeId, maintenant: Instant, glsl: bool) {
         self.tampon_code.synchroniser(&mut self.projet.history, n, maintenant);
-        ui.label("Code WGSL : fn image(uv: vec2<f32>, t: f32) -> vec4<f32>, paramètres p1 à p4, textures a et b");
+        if glsl {
+            ui.label("Code GLSL 450 : vec4 image(vec2 uv, float t), p1 à p4, iTime, iResolution, iChannel0 et iChannel1");
+        } else {
+            ui.label("Code WGSL : fn image(uv: vec2<f32>, t: f32) -> vec4<f32>, paramètres p1 à p4, textures a et b");
+        }
         let r = egui::ScrollArea::vertical()
             .id_salt("code")
             .max_height((ui.available_height() - 140.0).max(160.0))
