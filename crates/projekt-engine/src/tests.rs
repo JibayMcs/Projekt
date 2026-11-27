@@ -160,6 +160,48 @@ fn nœud_inchange_non_recalcule_et_textures_reutilisees() {
 }
 
 #[test]
+fn dt_propre_a_chaque_noeud_temporel() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    // `a` est évalué à chaque image (sortie), `b` une image sur deux (aperçu animé).
+    let a = ajouter(&mut g, "texture.bruit");
+    let b = ajouter(&mut g, "texture.bruit");
+    param(&mut g, a, "vitesse", ParamValue::Float(1.0));
+    param(&mut g, b, "vitesse", ParamValue::Float(1.0));
+    let image = 1.0 / 60.0;
+    for i in 0..=6 {
+        let t = i as f32 * image;
+        e.evaluate(g.graph(), t, &[a]).unwrap();
+        if i % 2 == 0 {
+            e.evaluate(g.graph(), t, &[b]).unwrap();
+        }
+        if i > 0 {
+            assert!((e.dt(a).unwrap() - image).abs() < 1e-5, "dt de a : {:?}", e.dt(a));
+        }
+        if i > 0 && i % 2 == 0 {
+            assert!((e.dt(b).unwrap() - 2.0 * image).abs() < 1e-5, "dt de b : {:?}", e.dt(b));
+        }
+    }
+    // Premier calcul : pas de temps nul.
+    let c = ajouter(&mut g, "texture.bruit");
+    param(&mut g, c, "vitesse", ParamValue::Float(1.0));
+    e.evaluate(g.graph(), 1.0, &[c]).unwrap();
+    assert_eq!(e.dt(c), Some(0.0));
+}
+
+#[test]
+fn image_entierement_reutilisee_sans_soumission() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let c = ajouter(&mut g, "texture.couleur");
+    e.evaluate(g.graph(), 0.0, &[c]).unwrap();
+    // Rien à recalculer : l'évaluation ne fait rien et le résultat reste lisible.
+    let r = e.evaluate(g.graph(), 0.0, &[c]).unwrap();
+    assert!(r.recalcules.is_empty());
+    assert_eq!(e.read_rgba8(c).unwrap().dimensions(), (64, 36));
+}
+
+#[test]
 fn lfo_evalue() {
     let Some(mut e) = moteur() else { return };
     let mut g = History::new(Graph::new());

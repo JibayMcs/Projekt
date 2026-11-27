@@ -131,7 +131,7 @@ Le moteur place avant `FRAGMENT` un en-tête (`projekt_engine::entete`) qui déc
 
 - `u` : les uniformes, quatre `vec4<f32>` : `u.p`, `u.q`, `u.r` (libres, remplis par
   `uniformes()`) et `u.globales` = (temps en secondes, largeur, hauteur, dt), rempli par le
-  moteur ; `dt` est la durée de l'image en secondes (voir « Pas de temps (dt) » ci-dessous) ;
+  moteur ; `dt` est le temps écoulé depuis le calcul précédent du nœud, en secondes (voir « Pas de temps (dt) » ci-dessous) ;
 - `smp` : un sampler linéaire ;
 - une `texture_2d<f32>` par nom de `ENTREES`, **nommée comme le port** (`a`, `b`, `entree`...) ;
 - `SortieSommet { pos, uv }` (origine de `uv` en haut à gauche) et le sommet `vs`.
@@ -187,7 +187,7 @@ Le `Contexte` donne :
 |---|---|
 | `device`, `queue`, `encodeur` | wgpu ; l'encodeur est soumis une fois tous les nœuds encodés |
 | `params` | `float`, `entier`, `booleen`, `vec2`, `vec3`, `couleur`, `texte`, `valeur` (défaut du registre si absent) |
-| `temps`, `dt`, `noeud`, `resolution_projet` | temps en secondes, pas de temps (secondes depuis l'évaluation précédente), identifiant du nœud, résolution du projet |
+| `temps`, `dt`, `noeud`, `resolution_projet` | temps en secondes, pas de temps (secondes depuis le calcul précédent du nœud), identifiant du nœud, résolution du projet |
 | `texture_sortie()` / `sortie` | texture de sortie (`TextureNoeud` : `texture`, `vue`, `largeur`, `hauteur`, `format`) |
 | `format_sortie()` | format wgpu de la sortie, à donner aux pipelines |
 | `texture(port)`, `vue_ou_vide(port)`, `valeur(port)`, `entree(port)` | ce qui arrive sur les entrées |
@@ -483,8 +483,10 @@ Le moteur évalue une fois par image affichée, à la cadence de l'interface (60
 effet qui avance « d'un pas par image » change donc de rendu selon la cadence. Règle : un effet
 qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'images.
 
-- `ctx.dt` (Rust) et `u.globales.w` (WGSL) = secondes écoulées depuis l'évaluation précédente,
-  bornées à 1 s (un retour en arrière du temps donne 0). Première évaluation : 0.
+- `ctx.dt` (Rust) et `u.globales.w` (WGSL) = secondes écoulées depuis le calcul précédent du
+  nœud, bornées à 1 s (un retour en arrière du temps donne 0). Premier calcul : 0. Le pas est
+  propre à chaque nœud : un nœud évalué moins souvent (aperçu animé à 30 i/s) reçoit le temps
+  écoulé depuis son propre dernier calcul et avance à la même vitesse qu'en sortie.
 - En GLSL, `iDt` est défini comme `u.globales.w`.
 - Dans un shader utilisateur, une décroissance par image à 60 i/s devient
   `decroissance = pow(d, dt * 60.0)` : `d` est le facteur voulu pour une image à 60 i/s, et
