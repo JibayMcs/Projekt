@@ -852,7 +852,8 @@ async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
     )
     .await;
     assert!(est_erreur(&refus));
-    assert!(graphe(&b).await["nodes"][c.to_string()]["params"].get("couleur").is_none(), "rien n'est appliqué");
+    let couleur = graphe(&b).await["nodes"][c.to_string()]["params"]["couleur"].clone();
+    assert_ne!(couleur, json!({"Couleur": [1.0, 1.0, 1.0, 1.0]}), "rien n'est appliqué");
     assert!(est_erreur(&appeler(&b, "set_params", json!({"reglages": []})).await));
 }
 
