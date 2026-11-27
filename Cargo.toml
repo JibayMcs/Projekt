@@ -25,3 +25,5 @@ pollster = "0.4"
 bytemuck = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 dirs = "6"
+# Enregistrement distribué des nœuds et des opérateurs (un fichier par nœud, sans liste centrale).
+inventory = "0.3"

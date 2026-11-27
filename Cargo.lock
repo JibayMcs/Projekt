@@ -1124,6 +1124,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "inventory"
+version = "0.3.25"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6928282826c822ad91bf1c9a1cb90a30ba1c26770749929b4656cd6be829cd7c"
+dependencies = [
+ "rustversion",
+]
+
+[[package]]
 name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2061,6 +2070,7 @@ version = "0.3.0"
 dependencies = [
  "bytemuck",
  "image",
+ "inventory",
  "pollster 0.4.0",
  "projekt-graph",
  "thiserror 2.0.21",
@@ -2071,6 +2081,7 @@ dependencies = [
 name = "projekt-graph"
 version = "0.3.0"
 dependencies = [
+ "inventory",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

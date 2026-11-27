@@ -25,6 +25,16 @@ Le workspace Cargo racine regroupe les crates de `crates/` :
 - `projekt-video` : décodage vidéo (`thiserror` ; `ffmpeg-next` en option, derrière la feature `ffmpeg`).
 - `projekt-app` : le binaire `projekt`, l'application.
 
+Chaque type de nœud tient en deux fichiers, sans liste centrale à modifier : sa définition
+dans `crates/projekt-graph/src/noeuds/` et son opérateur dans
+`crates/projekt-engine/src/operateurs/`, enregistrés automatiquement (crate `inventory`).
+Le moteur ne contient aucun nom de nœud. Mode d'emploi et exemples : `docs/ajouter-un-noeud.md`.
+
+Chaque nœud Texture a sa résolution (héritée de sa première entrée, celle du projet, ou
+fixée) et son format (`Rgba16Float` par défaut, ou `Rgba8`). La résolution du projet se
+règle dans le menu Sortie (1920x1080 pour un nouveau projet ; les fichiers enregistrés
+avant ce réglage gardent 1280x720).
+
 Les versions des dépendances communes sont fixées une fois dans `[workspace.dependencies]`
 du `Cargo.toml` racine ; chaque crate les reprend avec `dep.workspace = true`.
 

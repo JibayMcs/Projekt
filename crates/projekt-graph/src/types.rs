@@ -75,6 +75,10 @@ pub struct ParamDef {
     pub min: Option<f32>,
     pub max: Option<f32>,
     pub unite: Option<String>,
+    /// Libellés des valeurs d'un paramètre `Int` à choix (valeur 0, 1, 2...) : l'interface
+    /// affiche alors une liste déroulante.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choix: Vec<String>,
 }
 
 impl ParamDef {
@@ -87,7 +91,16 @@ impl ParamDef {
             min: None,
             max: None,
             unite: None,
+            choix: vec![],
         }
+    }
+
+    /// Paramètre `Int` à choix : valeur entre 0 et `libelles.len() - 1`, plage comprise.
+    pub fn choix(mut self, libelles: &[&str]) -> Self {
+        self.choix = libelles.iter().map(|l| l.to_string()).collect();
+        self.min = Some(0.0);
+        self.max = Some(libelles.len().saturating_sub(1) as f32);
+        self
     }
 
     pub fn plage(mut self, min: f32, max: f32) -> Self {

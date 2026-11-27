@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::resolution::{RESOLUTION_HISTORIQUE, RESOLUTION_PROJET_DEFAUT, resolution_valide};
 use crate::types::ParamValue;
 use crate::{GraphError, MODEL_VERSION, registry};
 
@@ -47,6 +48,8 @@ pub enum Command {
     SetParam { node: NodeId, param: String, value: ParamValue },
     MoveNode { node: NodeId, position: [f32; 2] },
     RenameNode { node: NodeId, nom: String },
+    /// Change la résolution du projet (largeur, hauteur), entre 1 et `resolution::COTE_MAX`.
+    SetResolution { resolution: [u32; 2] },
     /// Réinsère un nœud (id conservé) avec ses liens : inverse de `RemoveNode` et
     /// forme canonique de `AddNode` pour rejouer (redo) avec le même identifiant.
     RestoreNode { node: Node, links: Vec<Link> },
@@ -76,6 +79,11 @@ pub struct Graph {
     next_id: u64,
     nodes: BTreeMap<NodeId, Node>,
     links: BTreeSet<Link>,
+    /// Résolution du projet : celle des nœuds Texture en mode « Projet », et des nœuds en
+    /// mode « Héritée » sans entrée reliée. Absente des anciens fichiers : elle vaut alors
+    /// [`RESOLUTION_HISTORIQUE`], la résolution avec laquelle ils ont été conçus.
+    #[serde(default = "resolution_historique")]
+    resolution: [u32; 2],
     #[serde(skip)]
     revision: u64,
 }
@@ -83,7 +91,11 @@ pub struct Graph {
 impl PartialEq for Graph {
     /// Égalité sur les données (la révision et le journal sont de l'état d'exécution).
     fn eq(&self, o: &Self) -> bool {
-        self.version == o.version && self.next_id == o.next_id && self.nodes == o.nodes && self.links == o.links
+        self.version == o.version
+            && self.next_id == o.next_id
+            && self.nodes == o.nodes
+            && self.links == o.links
+            && self.resolution == o.resolution
     }
 }
 
@@ -98,7 +110,19 @@ impl Default for Graph {
 
 impl Graph {
     pub fn new() -> Self {
-        Self { version: MODEL_VERSION, next_id: 1, nodes: BTreeMap::new(), links: BTreeSet::new(), revision: 0 }
+        Self {
+            version: MODEL_VERSION,
+            next_id: 1,
+            nodes: BTreeMap::new(),
+            links: BTreeSet::new(),
+            resolution: RESOLUTION_PROJET_DEFAUT,
+            revision: 0,
+        }
+    }
+
+    /// Résolution du projet (largeur, hauteur).
+    pub fn resolution(&self) -> [u32; 2] {
+        self.resolution
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
@@ -124,6 +148,9 @@ impl Graph {
         let mut g: Graph = serde_json::from_str(json).map_err(|e| GraphError::Json(e.to_string()))?;
         if g.version == 0 || g.version > MODEL_VERSION {
             return Err(GraphError::VersionNonSupportee(g.version));
+        }
+        if !resolution_valide(g.resolution) {
+            return Err(GraphError::ResolutionInvalide(g.resolution));
         }
         for (cle, n) in &g.nodes {
             if n.id != *cle {
@@ -281,6 +308,15 @@ impl Graph {
                 let ancien = std::mem::replace(&mut n.nom, nom.clone());
                 (Command::RenameNode { node, nom }, Command::RenameNode { node, nom: ancien }, vec![node])
             }
+            Command::SetResolution { resolution } => {
+                if !resolution_valide(resolution) {
+                    return Err(GraphError::ResolutionInvalide(resolution));
+                }
+                let ancienne = std::mem::replace(&mut self.resolution, resolution);
+                // Tous les nœuds peuvent dépendre de la résolution du projet.
+                let touched = self.nodes.keys().copied().collect();
+                (Command::SetResolution { resolution }, Command::SetResolution { resolution: ancienne }, touched)
+            }
             Command::Batch(cmds) => {
                 let (mut fw, mut inv, mut touched) = (vec![], vec![], vec![]);
                 for c in cmds {
@@ -364,6 +400,10 @@ impl Graph {
         }
         Ok(ordre)
     }
+}
+
+fn resolution_historique() -> [u32; 2] {
+    RESOLUTION_HISTORIQUE
 }
 
 fn pref(p: &(NodeId, String)) -> PortRef {
