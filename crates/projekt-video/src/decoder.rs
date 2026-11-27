@@ -45,13 +45,18 @@ pub enum DecodeStage {
 #[derive(Clone, Copy, Debug)]
 pub struct DecoderOptions {
     pub hw: HwBackend,
-    /// Format des images rendues par [`VideoDecoder::next_frame`].
+    /// Format des images rendues par [`VideoDecoder::next_frame`]. `Nv12` (avec `natif`) est le
+    /// chemin de rendu GPU : aucune conversion de couleur côté CPU, quel que soit le format source
+    /// (8 bits 4:2:0 reconstitué en NV12, formats larges en [`FrameFormat::Yuv16`]). `Rgba`
+    /// est réservé aux usages CPU explicites (sonde, tests) : c'est le seul cas où swscale convertit.
     pub output: FrameFormat,
     /// Retomber sur le logiciel si l'accélérateur échoue (sinon l'ouverture échoue).
     pub allow_software_fallback: bool,
     /// Avec `output = Nv12` : rendre les vidéos plus larges que du NV12 8 bits (10 bits et plus,
     /// chroma 4:2:2 ou 4:4:4 : HEVC Main 10, ProRes...) telles quelles en [`FrameFormat::Yuv16`],
-    /// sans swscale (la conversion en RGB se fait dans un shader).
+    /// et les 8 bits 4:2:0 (YUV420P, YUVJ420P) en NV12 reconstitué par simple réarrangement des
+    /// octets de chroma. Dans les deux cas, sans swscale : la conversion en RGB se fait dans un
+    /// shader.
     pub natif: bool,
     /// Exporte les vecteurs de mouvement (`flags2 +export_mvs`, [`VideoFrame::mouvement`]).
     /// Décodage logiciel seulement : l'accélérateur demandé est alors ignoré.
@@ -62,9 +67,9 @@ impl Default for DecoderOptions {
     fn default() -> Self {
         DecoderOptions {
             hw: HwBackend::Auto,
-            output: FrameFormat::Rgba,
+            output: FrameFormat::Nv12,
             allow_software_fallback: true,
-            natif: false,
+            natif: true,
             mouvement: false,
         }
     }
@@ -457,8 +462,26 @@ impl VideoDecoder {
         // de l'image fait foi.
         let source_complete = matches!(src_fmt, Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P | Pixel::YUVJ440P)
             || src.color_range() == ff::color::Range::JPEG;
-        // Vidéo large (10 bits, 4:2:2, 4:4:4) : rendue telle quelle, sans swscale.
-        if self.natif && self.output == FrameFormat::Nv12 {
+        // Rendu GPU (`natif`) : aucune conversion de couleur côté CPU. Vidéo large (10 bits,
+        // 4:2:2, 4:4:4) rendue telle quelle ; 8 bits 4:2:0 réarrangé en NV12 ; le reste suit
+        // swscale.
+        if self.natif && matches!(self.output, FrameFormat::Nv12 | FrameFormat::Yuv16) {
+            if matches!(src_fmt, Pixel::YUV420P | Pixel::YUVJ420P) {
+                let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+                return Ok(VideoFrame {
+                    width: w,
+                    height: h,
+                    format: FrameFormat::Nv12,
+                    pts_secondes: pts,
+                    plage_complete: source_complete,
+                    data: nv12_depuis_yuv420(src),
+                    chroma_largeur: cw,
+                    chroma_hauteur: ch,
+                    unite: 256.0,
+                    mouvement,
+                    matrice,
+                });
+            }
             if let Some(n) = empaqueter_natif(src) {
                 return Ok(VideoFrame {
                     width: w,
@@ -524,6 +547,27 @@ impl VideoDecoder {
         }
         self.convert().map(Some)
     }
+}
+
+/// Reconstitue du NV12 (plan Y, puis UV entrelacé) à partir d'une image YUV 4:2:0 planaire 8 bits.
+/// Aucune conversion de couleur : les octets de chroma sont seulement intercalés.
+fn nv12_depuis_yuv420(src: &AvFrame) -> Vec<u8> {
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let (cw, ch) = (w.div_ceil(2), h.div_ceil(2));
+    let mut out = vec![0u8; w * h + cw * 2 * ch];
+    let (plan_y, plan_uv) = out.split_at_mut(w * h);
+    for (r, ligne) in plan_y.chunks_exact_mut(w).enumerate() {
+        ligne.copy_from_slice(&src.data(0)[r * src.stride(0)..][..w]);
+    }
+    for (r, ligne) in plan_uv.chunks_exact_mut(cw * 2).enumerate() {
+        let lu = &src.data(1)[r * src.stride(1)..][..cw];
+        let lv = &src.data(2)[r * src.stride(2)..][..cw];
+        for ((d, u), v) in ligne.chunks_exact_mut(2).zip(lu).zip(lv) {
+            d[0] = *u;
+            d[1] = *v;
+        }
+    }
+    out
 }
 
 /// Copie les plans d'une image ffmpeg en un tampon sans remplissage de lignes.
@@ -644,7 +688,7 @@ fn empaqueter_natif(src: &AvFrame) -> Option<Natif> {
     }
     let (sx, sy) = (desc.log2_chroma_w as usize, desc.log2_chroma_h as usize);
     if profondeur == 8 && sx == 1 && sy == 1 {
-        return None; // 8 bits 4:2:0 : chemin NV12 habituel
+        return None; // 8 bits 4:2:0 : réarrangé en NV12 (`nv12_depuis_yuv420`)
     }
     let large = profondeur > 8;
     let (cw, ch) = (w.div_ceil(1 << sx), h.div_ceil(1 << sy));
@@ -673,4 +717,45 @@ fn empaqueter_natif(src: &AvFrame) -> Option<Natif> {
         }
     }
     Some(Natif { data, cw: cw as u32, ch: ch as u32, unite: (1u32 << profondeur) as f32 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Image YUV 4:2:0 8 bits en 4K (3840x2160) avec des valeurs distinctes par plan.
+    fn yuv420_4k() -> AvFrame {
+        let (w, h) = (3840usize, 2160usize);
+        let mut src = AvFrame::new(Pixel::YUV420P, w as u32, h as u32);
+        for p in 0..3 {
+            let (lw, lh) = if p == 0 { (w, h) } else { (w / 2, h / 2) };
+            let stride = src.stride(p);
+            let plan = src.data_mut(p);
+            for y in 0..lh {
+                for x in 0..lw {
+                    plan[y * stride + x] = ((x * 7 + y * 3 + p * 50) % 256) as u8;
+                }
+            }
+        }
+        src
+    }
+
+    #[test]
+    fn yuv420_8_bits_4k_se_reconstitue_en_nv12_sans_changer_les_valeurs() {
+        let src = yuv420_4k();
+        let (w, h) = (src.width() as usize, src.height() as usize);
+        let nv = nv12_depuis_yuv420(&src);
+        assert_eq!(nv.len(), FrameFormat::Nv12.taille(w as u32, h as u32));
+        for y in 0..h {
+            assert_eq!(&nv[y * w..(y + 1) * w], &src.data(0)[y * src.stride(0)..][..w], "plan Y, ligne {y}");
+        }
+        let uv = &nv[w * h..];
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                let i = y * w + 2 * x;
+                assert_eq!(uv[i], src.data(1)[y * src.stride(1) + x], "U {x},{y}");
+                assert_eq!(uv[i + 1], src.data(2)[y * src.stride(2) + x], "V {x},{y}");
+            }
+        }
+    }
 }

@@ -72,12 +72,10 @@ impl Projet {
         self.history.graph().revision() != self.revision_auto
     }
 
-    /// Enregistrement automatique : écrit le fichier ouvert (s'il y en a un) et la copie de
-    /// session, puis retient le chemin pour la prochaine ouverture.
+    /// Enregistrement automatique : écrit seulement la copie de session (jamais le fichier de
+    /// l'utilisateur, qui n'est écrit que par Ctrl+S, `save_project` ou la création initiale),
+    /// puis retient le chemin pour la prochaine ouverture.
     pub fn sauvegarde_auto(&mut self, config: &Configuration) -> Result<(), String> {
-        if let Some(chemin) = self.chemin.clone() {
-            self.enregistrer_sous(&chemin)?;
-        }
         ecrire(&config.autosave(), &self.history.graph().to_json())?;
         config.memoriser_chemin(self.chemin.as_deref());
         self.revision_auto = self.history.graph().revision();
@@ -238,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn un_chemin_inexistant_au_lancement_est_cree_puis_ecrit_par_l_auto_enregistrement() {
+    fn un_chemin_inexistant_au_lancement_est_cree_une_fois_sans_ecriture_auto() {
         let d = dossier_temp("chemin-neuf");
         let chemin = d.join("sous").join("neuf.projekt");
         let c = Configuration::dans(d.join("config"));
@@ -246,11 +244,44 @@ mod tests {
         assert!(chemin.exists(), "le fichier existe dès le lancement");
         assert_eq!(p.chemin.as_deref(), Some(chemin.as_path()));
         assert!(!p.modifie());
+        let cree = std::fs::read_to_string(&chemin).unwrap();
         p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
         assert!(p.a_sauvegarder_auto());
         p.sauvegarde_auto(&c).unwrap();
-        let ecrit = Projet::ouvrir(&chemin).unwrap();
-        assert_eq!(ecrit.history.graph(), p.history.graph(), "l'auto-enregistrement écrit le fichier ouvert");
+        assert_eq!(std::fs::read_to_string(&chemin).unwrap(), cree, "l'auto-enregistrement ne touche pas le fichier de l'utilisateur");
+        assert!(c.autosave().exists(), "la copie de session est écrite");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn l_auto_enregistrement_ne_modifie_jamais_le_fichier_ouvert() {
+        let d = dossier_temp("auto-fichier-ouvert");
+        std::fs::create_dir_all(&d).unwrap();
+        let chemin = d.join("a.projekt");
+        let original = Projet::demo().history.graph().to_json();
+        std::fs::write(&chemin, &original).unwrap();
+        let c = Configuration::dans(d.join("config"));
+        let mut p = Projet::ouvrir(&chemin).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        p.sauvegarde_auto(&c).unwrap();
+        assert_eq!(std::fs::read_to_string(&chemin).unwrap(), original, "le fichier de l'utilisateur est intact");
+        assert!(p.modifie(), "la modification reste non enregistrée");
+        let (session, _) = c.charger_session();
+        assert_eq!(session.history.graph(), p.history.graph(), "la session garde la modification");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn ctrl_s_et_save_project_ecrivent_le_fichier_ouvert() {
+        let d = dossier_temp("ctrl-s");
+        std::fs::create_dir_all(&d).unwrap();
+        let chemin = d.join("a.projekt");
+        std::fs::write(&chemin, "ancien contenu").unwrap();
+        let mut courant = Projet::depuis_graphe(Projet::demo().history.graph().clone(), Some(chemin.clone()));
+        courant.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        let mut principal = None;
+        enregistrer_document(&mut courant, &mut principal, None).unwrap();
+        assert_eq!(Projet::ouvrir(&chemin).unwrap().history.graph(), courant.history.graph());
         let _ = std::fs::remove_dir_all(d);
     }
 

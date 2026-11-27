@@ -143,6 +143,18 @@ impl EtatNoeud {
 /// Clé du pool de textures : résolution et format.
 type ClePool = (u32, u32, FormatTexture);
 
+/// Usages d'une texture de nœud : lecture par shader, cible de rendu, copie. `STORAGE_BINDING`
+/// n'est ajouté que si wgpu garantit l'écriture par stockage pour ce format (table
+/// `guaranteed_format_features`, valable sur tout appareil) : sinon la création échouerait.
+pub(crate) fn usages_noeud(format: FormatTexture) -> wgpu::TextureUsages {
+    let base = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+    let stockage = format_wgpu(format)
+        .guaranteed_format_features(wgpu::Features::empty())
+        .allowed_usages
+        .contains(wgpu::TextureUsages::STORAGE_BINDING);
+    if stockage { base | wgpu::TextureUsages::STORAGE_BINDING } else { base }
+}
+
 /// Crée une texture de nœud (cible de rendu, lisible par les shaders et copiable).
 pub(crate) fn creer_texture(
     device: &wgpu::Device,
@@ -158,10 +170,7 @@ pub(crate) fn creer_texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: format_wgpu(format),
-        usage: wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::STORAGE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+        usage: usages_noeud(format),
         view_formats: &[],
     });
     let vue = texture.create_view(&Default::default());
