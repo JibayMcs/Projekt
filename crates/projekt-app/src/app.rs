@@ -203,8 +203,12 @@ pub struct App {
     dialogue_composant: Option<DialogueComposant>,
     /// Nom en cours de saisie dans le panneau (nœud, texte), appliqué à la perte du focus.
     renommage: Option<(NodeId, String)>,
-    /// Tout cadrer dès que l'éditeur est affiché (après un changement de niveau).
+    /// Tout cadrer dès que l'éditeur est affiché (au lancement, après un changement de niveau).
     cadrer_tout: bool,
+    /// Cadrage automatique en cours : zone d'éditeur utilisée et images restantes. Tant que la
+    /// mise en page de la fenêtre se stabilise (panneaux posés après la première image), un
+    /// changement de zone relance le cadrage ; une action de l'utilisateur l'arrête.
+    cadrage_auto: Option<(egui::Rect, u32)>,
     derniere_sauvegarde: Instant,
     adaptateur: String,
     /// Réception Projekt Link (`None` si le port n'a pas pu être ouvert, voir `liaison_erreur`).
@@ -307,7 +311,8 @@ impl App {
             ecrans: ecrans::detecter(),
             dialogue_composant: None,
             renommage: None,
-            cadrer_tout: false,
+            cadrer_tout: true,
+            cadrage_auto: None,
             derniere_sauvegarde: Instant::now(),
             liaison,
             liaison_erreur,
@@ -1389,6 +1394,20 @@ impl App {
         if self.cadrer_tout && self.rect_editeur.width() > 10.0 {
             self.cadrer_tout = false;
             self.cadrer(false);
+            self.cadrage_auto = Some((self.rect_editeur, 30));
+        } else if let Some((zone, reste)) = self.cadrage_auto {
+            let action = ui.ctx().input(|i| {
+                i.pointer.any_down() || i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0 || !i.keys_down.is_empty()
+            });
+            if action || reste == 0 {
+                self.cadrage_auto = None;
+            } else {
+                if zone != self.rect_editeur {
+                    self.cadrer(false);
+                }
+                self.cadrage_auto = Some((self.rect_editeur, reste - 1));
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(c) = entrer {
             self.aller_au_niveau(Some(c));
