@@ -49,7 +49,7 @@ EXE="$CIBLE_CARGO/$TARGET/release/projekt.exe"
 IMPORTS=$(x86_64-w64-mingw32-objdump -p "$EXE" | sed -n 's/^[[:space:]]*DLL Name: //p' | sort -u)
 echo "DLL importees par projekt.exe :"
 echo "$IMPORTS" | sed 's/^/  /'
-BAD=$(echo "$IMPORTS" | grep -viE '^(kernel32|user32|gdi32|advapi32|ntdll|ws2_32|msvcrt|ucrtbase|api-ms-win-[a-z0-9-]+|bcrypt|bcryptprimitives|userenv|shell32|shlwapi|shcore|ole32|oleaut32|combase|imm32|winmm|dwmapi|uxtheme|dxgi|d3d12|d3d11|dwrite|opengl32|comdlg32|version|setupapi|cfgmgr32|crypt32|secur32|iphlpapi|rpcrt4|synchronization|psapi|powrprof|hid|msimg32|usp10|wininet|winhttp|av[a-z]+-[0-9]+|sw[a-z]+-[0-9]+)\.dll$' || true)
+BAD=$(echo "$IMPORTS" | grep -viE '^(kernel32|user32|gdi32|advapi32|ntdll|ws2_32|msvcrt|ucrtbase|api-ms-win-[a-z0-9-]+|bcrypt|bcryptprimitives|userenv|shell32|shlwapi|shcore|ole32|oleaut32|combase|imm32|winmm|dwmapi|uxtheme|dxgi|d3d12|d3d11|dwrite|opengl32|comdlg32|version|setupapi|cfgmgr32|mmdevapi|propsys|crypt32|secur32|iphlpapi|rpcrt4|synchronization|psapi|powrprof|hid|msimg32|usp10|wininet|winhttp|av[a-z]+-[0-9]+|sw[a-z]+-[0-9]+)\.dll$' || true)
 if [ -n "$BAD" ]; then
   echo "ERREUR : DLL non systeme importees :" >&2
   echo "$BAD" >&2
