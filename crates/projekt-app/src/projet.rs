@@ -149,6 +149,15 @@ impl Configuration {
         self.dossier.join("chemin.txt")
     }
 
+    /// Mode d'aperçu mémorisé (nom brut du fichier, à valider par l'appelant).
+    pub fn mode_apercu(&self) -> Option<String> {
+        std::fs::read_to_string(self.dossier.join("apercu.txt")).ok()
+    }
+
+    pub fn memoriser_mode_apercu(&self, nom: &str) -> Result<(), String> {
+        ecrire(&self.dossier.join("apercu.txt"), nom)
+    }
+
     fn memoriser_chemin(&self, chemin: Option<&Path>) {
         let f = self.fichier_chemin();
         match chemin {

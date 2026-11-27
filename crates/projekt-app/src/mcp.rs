@@ -12,12 +12,13 @@ use projekt_engine::Engine;
 use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
-    CommandeMcp, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, Pont, RapportErreurs, ResultatHistorique,
-    ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer_avec_reveil, png_borne, rapport_canaux,
-    refaire_depuis_mcp,
+    CommandeMcp, DemandeApercu, EtatApercu, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, Pont, RapportErreurs,
+    ResultatHistorique, ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer_avec_reveil, png_borne,
+    rapport_canaux, refaire_depuis_mcp,
 };
 use serde_json::{Value, json};
 
+use crate::modes_apercu::{ModeApercu, ReglagesApercu};
 use crate::projet::{Projet, enregistrer_document};
 
 /// Variable d'environnement : `0`, `false`, `off` ou `non` désactivent le serveur MCP.
@@ -121,6 +122,9 @@ pub struct HoteMcp<'a> {
     pub temps: f32,
     /// Mis à vrai par `ouvrir` : l'application doit réinitialiser le document affiché.
     pub projet_remplace: bool,
+    /// Réglages des aperçus (mode, pause), absents hors de l'application (tests) : l'outil
+    /// `set_preview_mode` répond alors par une erreur.
+    pub reglages: Option<&'a mut ReglagesApercu>,
 }
 
 impl HoteMcp<'_> {
@@ -182,6 +186,24 @@ impl Hote for HoteMcp<'_> {
     /// l'évaluation ne refait que les nœuds dont les entrées ont changé : un nœud aval qui ne mène
     /// à aucune sortie, ou un nœud de rétroaction déjà évalué dans l'image, n'avance donc pas d'un
     /// pas de plus.
+    fn apercu(&mut self, demande: DemandeApercu) -> Result<EtatApercu, String> {
+        let Some(reglages) = self.reglages.as_deref_mut() else {
+            return Err("les modes d'aperçu ne sont pas disponibles dans cette instance".into());
+        };
+        if let Some(nom) = demande.mode {
+            reglages.mode = ModeApercu::depuis_nom(&nom)
+                .ok_or_else(|| format!("mode d'aperçu inconnu « {nom} » (valeurs : {})", ModeApercu::noms()))?;
+        }
+        if let Some(pause) = demande.pause {
+            reglages.horloge.fixer_pause(pause, std::time::Instant::now());
+        }
+        Ok(EtatApercu {
+            mode: reglages.mode.nom().into(),
+            modes: ModeApercu::TOUS.iter().map(|m| m.nom().into()).collect(),
+            pause: reglages.horloge.en_pause(),
+        })
+    }
+
     fn snapshot(&mut self, noeud: Option<NodeId>, taille_max: u32) -> Result<Vec<u8>, String> {
         let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
         let graphe = self.projet.history.graph();
@@ -289,7 +311,7 @@ mod tests {
     }
 
     fn hote<'a>(p: &'a mut Projet, principal: &'a mut Option<Projet>) -> HoteMcp<'a> {
-        HoteMcp { projet: p, principal, moteur: None, composant: None, temps: 0.0, projet_remplace: false }
+        HoteMcp { projet: p, principal, moteur: None, composant: None, temps: 0.0, projet_remplace: false, reglages: None }
     }
 
     #[test]

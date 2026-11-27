@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::commandes::{CommandeMcp, NoeudMcp};
 use crate::serveur::Reveil;
-use crate::{Message, Reponse, Requete, TAILLE_SNAPSHOT_DEFAUT, TAILLE_SNAPSHOT_MAX};
+use crate::{DemandeApercu, Message, Reponse, Requete, TAILLE_SNAPSHOT_DEFAUT, TAILLE_SNAPSHOT_MAX};
 
 /// Délai laissé à l'application pour répondre (elle traite le canal à chaque image).
 const DELAI_REPONSE: Duration = Duration::from_secs(20);
@@ -133,6 +133,16 @@ pub struct OuvrirParams {
     /// Fichier `.projekt` à ouvrir, à la place du projet courant (refusé si celui-ci a des
     /// modifications non enregistrées).
     pub chemin: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPreviewModeParams {
+    /// Mode d'aperçu : `tous` (tous les nœuds en temps réel), `sortie` (sorties et visionneuse
+    /// seules, miniatures figées), `survol` (miniature animée au survol ou à la sélection),
+    /// `fige` (aperçus figés, seules les sorties tournent). Absent : mode inchangé.
+    pub mode: Option<String>,
+    /// Met l'animation du projet en pause (`true`) ou la reprend (`false`). Absent : inchangé.
+    pub pause: Option<bool>,
 }
 
 #[tool_router]
@@ -329,6 +339,20 @@ impl Outils {
         match self.demander(Requete::Ouvrir { chemin: PathBuf::from(p.chemin) }).await {
             Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "ouvert": true, "chemin": c, "pid": std::process::id() })),
             Ok(Reponse::Chemin(Err(m))) => texte_erreur(m),
+            Ok(_) => inattendu(),
+            Err(m) => texte_erreur(m),
+        }
+    }
+
+    #[tool(
+        name = "set_preview_mode",
+        description = "Règle le mode d'aperçu des nœuds (tous, sortie, survol, fige) et la pause de l'animation du projet. Sans paramètre, renvoie le réglage courant. Le mode est mémorisé dans la configuration de Projekt. La pause gèle le temps du projet : la sortie reste affichée."
+    )]
+    async fn set_preview_mode(&self, Parameters(p): Parameters<SetPreviewModeParams>) -> CallToolResult {
+        let demande = DemandeApercu { mode: p.mode, pause: p.pause };
+        match self.demander(Requete::ModeApercu(demande)).await {
+            Ok(Reponse::ModeApercu(Ok(e))) => json_ok(json!(e)),
+            Ok(Reponse::ModeApercu(Err(m))) => texte_erreur(m),
             Ok(_) => inattendu(),
             Err(m) => texte_erreur(m),
         }

@@ -1,0 +1,27 @@
+# Modes d'aperçu et pause (voir docs/essai-gui.md, « Modes d'aperçu »). Barre d'outils à y = 73 :
+# « Tous en temps réel » x=130, « Sortie seule » x=245, « Figés » x=400, « Au survol » x=333, « Pause » x=471.
+projet examples/v3/soleil.projekt
+attendre 3
+clic 130 73
+attendre 2
+# 01 : Tous en temps réel (tout calculé, toutes les miniatures animées)
+clic 130 73
+attendre 2
+clic 245 73
+attendre 2
+# 02 : Sortie seule (miniatures figées, sorties rendues)
+clic 245 73
+attendre 2
+clic 400 73
+attendre 2
+# 03 : Figés
+clic 400 73
+attendre 2
+clic 333 73
+attendre 2
+# 04 : Au survol (sans survol ni sélection : miniatures figées)
+clic 471 73
+attendre 3
+# 05 : pause (le temps du projet est gelé, la sortie reste affichée)
+clic 471 73
+attendre 2

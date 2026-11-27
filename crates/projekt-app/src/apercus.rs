@@ -194,10 +194,12 @@ impl Apercus {
 
     /// Réduit les textures des `noeuds` (affichés en miniature de `px` pixels d'écran de large)
     /// vers des textures de taille adaptée. Une seule soumission GPU, aucune lecture CPU.
-    /// Un nœud dont la source est déjà assez petite n'a pas de miniature réduite.
+    /// Seules les miniatures de `rafraichir` sont recalculées (les autres gardent leur dernière
+    /// image, sauf si elles n'existent pas encore). Un nœud dont la source est déjà assez petite
+    /// n'a pas de miniature réduite.
     /// Les miniatures des nœuds absents de `noeuds` (hors de vue) sont libérées : à leur
     /// réapparition, elles sont recréées depuis le contenu courant.
-    pub fn reduire(&mut self, moteur: &Engine, rs: &RenderState, noeuds: &[NodeId], px: f32) {
+    pub fn reduire(&mut self, moteur: &Engine, rs: &RenderState, noeuds: &[NodeId], rafraichir: &[NodeId], px: f32) {
         let device = &rs.device;
         let reducteur = self.reducteur.get_or_insert_with(|| Reducteur::new(device));
         let mut encodeur = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.miniatures") });
@@ -218,6 +220,11 @@ impl Apercus {
                 continue;
             };
             let hauteur = ((largeur as f32 * sh as f32 / sl as f32).round() as u32).max(1);
+            let a_jour = !rafraichir.contains(&n)
+                && self.minis.get(&n).is_some_and(|m| m.cible.width() == largeur && m.cible.height() == hauteur && m.source == *source);
+            if a_jour {
+                continue;
+            }
             let a_creer = self.minis.get(&n).is_none_or(|m| m.cible.width() != largeur || m.cible.height() != hauteur);
             if a_creer {
                 let cible = device.create_texture(&wgpu::TextureDescriptor {

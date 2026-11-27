@@ -232,3 +232,73 @@ catégorie et de type de port, visuels egui, tailles de police). Scénarios de c
 `scripts/essai-gui/apparence-{soleil,demo,pendules-ableton}.essai` (vue cadrée puis zoom 1),
 `apparence-panneau.essai` (panneau d'un nœud modulé) et `apparence-composant.essai` (fil
 d'Ariane, nœud en erreur). Captures avant / après dans `docs/captures/apparence/`.
+
+## Modes d'aperçu et pause de l'animation
+
+La barre sous les onglets règle le mode d'aperçu des nœuds ; le choix est mémorisé dans la
+configuration (`apercu.txt` dans le dossier de configuration de Projekt). Par défaut : « Au survol ».
+
+| Mode | Calculé à chaque image | Aperçus animés (cadence 30 i/s) |
+| --- | --- | --- |
+| Tous en temps réel (`tous`) | tous les nœuds | tous les aperçus visibles |
+| Sortie seule (`sortie`) | sorties (et leurs dépendances), visionneuse | sorties, nœuds épinglés |
+| Au survol (`survol`) | sorties | sorties, nœud survolé, sélection, épinglés |
+| Figés (`fige`) | sorties | sorties, épinglés |
+
+- Un aperçu non animé garde sa dernière image. Un aperçu sans image encore (premier affichage) est
+  calculé une fois.
+- Épingle : la case « Aperçu en temps réel » du panneau de paramètres garde un nœud animé dans les
+  modes Sortie seule et Figés (session seulement, non sauvegardée).
+- Pause (bouton « Pause » ou Espace) : le temps du projet est gelé ; les nœuds temporels ne changent
+  plus et la sortie reste affichée. Le temps repart là où il s'était arrêté à la reprise.
+- Variable `PROJEKT_APERCU=tous|sortie|survol|fige` : mode de la session, sans rien mémoriser.
+- MCP : outil `set_preview_mode` (`mode`, `pause`, les deux facultatifs ; sans paramètre, il lit le réglage).
+
+Le moteur ne calcule que la fermeture des nœuds demandés (`Engine::evaluate`) : un nœud qui ne tire
+aucune sortie, n'est pas visionné et n'est pas animé n'est pas calculé.
+
+### Captures
+
+`scripts/essai-gui/modes-apercu.essai` (soleil, un clic par mode, puis pause). Captures dans
+`docs/essai-gui/modes-apercu/` : `tous.png`, `sortie.png`, `fige.png`, `survol.png`, `pause.png`, et
+`barre-outils.png` (les cinq états de la barre, recadrés).
+
+### Mesure du coût par image
+
+Mesure avec `PROJEKT_PROFIL=1` (médiane des images après les deux premières secondes), scénario sans
+interaction de 12 s, Xvfb, machine partagée (mesures bruitées, les écarts de quelques dixièmes de
+ms ne sont pas significatifs).
+
+`examples/v3/soleil.projekt` (deux passages par mode) :
+
+| Mode | Évaluation (ms CPU) | Image (ms CPU) | Nœuds recalculés/image |
+| --- | --- | --- | --- |
+| Tous | 0,93 à 0,96 | 1,44 à 1,48 | 18 |
+| Sortie seule | 0,84 à 0,90 | 1,41 à 1,45 | 18 |
+| Au survol (rien survolé) | 0,78 à 0,94 | 1,27 à 1,49 | 18 |
+| Figés | 0,76 à 0,83 | 1,23 à 1,34 | 18 |
+| Ancien (`PROJEKT_APERCUS=tout`) | 0,68 à 0,80 | 1,19 à 1,35 | 18 |
+| Pause (mode Tous) | 0,43 à 0,55 | 0,92 à 1,06 | 0 |
+
+Lecture : dans `soleil.projekt` la sortie projecteur tire les 18 nœuds Texture, donc les modes ne
+retirent rien au calcul : l'écart est dans le bruit. Le gain porte sur les graphes avec des branches
+hors des sorties.
+
+`scripts/essai-gui/branches.projekt` (soleil plus 12 nœuds Bruit hors sorties), `PROJEKT_PROFIL=gpu`
+(le coût GPU est compté dans l'évaluation), un passage par mode :
+
+| Mode | Évaluation GPU compris (ms) | Image (ms) | Nœuds recalculés/image |
+| --- | --- | --- | --- |
+| Tous | 97,8 | 98,6 | 30 |
+| Sortie seule | 79,4 | 80,4 | 18 |
+| Figés | 62,5 | 63,8 | 18 |
+| Ancien (`PROJEKT_APERCUS=tout`) | 65,0 | 66,4 | 30 |
+
+Lecture : Sortie seule et Figés ne calculent plus les 12 branches (18 au lieu de 30) : environ 20 %
+de coût en moins en Sortie seule, environ 35 % en Figés, par rapport à Tous. Le mode Tous n'est pas
+plus lent que l'ancien comportement sur ce scénario, en revanche : l'écart Tous/ancien est attribué
+au bruit de la machine partagée, non vérifié.
+
+Pause : avec le mode Tous, la pause ramène le calcul à 0 nœud par image (0,45 ms au lieu de 0,95 ms
+d'évaluation). Limite : quand une liaison Projekt Link est active, l'état Ableton est envoyé à chaque
+image et les nœuds temporels sont recalculés malgré la pause (l'état lui-même évolue).
