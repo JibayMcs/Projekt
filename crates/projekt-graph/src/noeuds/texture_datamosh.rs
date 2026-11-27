@@ -24,8 +24,14 @@ fn definition() -> NodeKindDef {
         .avec_parametre(
             ParamDef::new("taille_blocs", "Taille des blocs", ParamValue::Int(0)).choix(&["8 x 8", "16 x 16"]),
         )
+        // Résolution de l'image sur laquelle le mouvement est estimé (sans effet avec l'entrée
+        // « mouvement »). 1/8 : estimation plus rapide et plus grossière.
         .avec_parametre(
-            ParamDef::new("melange", "Mélange avec l'image réelle (0 à 1)", ParamValue::Float(0.0)).plage(0.0, 1.0),
+            ParamDef::new("qualite_mouvement", "Qualité du mouvement", ParamValue::Int(0))
+                .choix(&["1/4 (fin)", "1/8 (rapide)"]),
+        )
+        .avec_parametre(
+            ParamDef::new("melange","Mélange avec l'image réelle (0 à 1)", ParamValue::Float(0.0)).plage(0.0, 1.0),
         )
         .avec_parametre(
             ParamDef::new("injection", "Injection de blocs de l'image courante (probabilité)", ParamValue::Float(0.0))
