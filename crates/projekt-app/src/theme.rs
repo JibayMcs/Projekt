@@ -59,7 +59,7 @@ pub fn categorie(kind: &str, categorie: &str) -> &'static str {
         "Audio"
     } else if kind.starts_with("ableton.") || categorie == "Ableton" {
         "Ableton"
-    } else if categorie == "Canaux" {
+    } else if categorie == "Canaux" || categorie == "Valeur" {
         "Canaux"
     } else {
         "Texture"
@@ -78,6 +78,18 @@ pub fn couleur_categorie(categorie: &str) -> Color32 {
         // Texture et inconnu.
         _ => Color32::from_rgb(196, 112, 36),
     }
+}
+
+/// Titre de section d'un panneau : petites capitales discrètes, filet dessous.
+pub fn titre_section(ui: &mut egui::Ui, texte: &str) {
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(texte.to_uppercase())
+            .size(11.5)
+            .strong()
+            .color(TEXTE_DOUX),
+    );
+    ui.add_space(1.0);
 }
 
 /// Taille d'une icône : celle du texte courant (suit le zoom de l'éditeur).
@@ -176,9 +188,12 @@ pub fn appliquer(ctx: &egui::Context) {
             (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
         ]
         .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        s.spacing.button_padding = egui::vec2(8.0, 3.0);
-        s.spacing.interact_size.y = 22.0;
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(9.0, 3.0);
+        s.spacing.interact_size.y = 24.0;
+        s.spacing.indent = 16.0;
+        s.spacing.menu_spacing = 2.0;
+        s.interaction.tooltip_delay = 0.35;
         s.spacing.slider_width = 160.0;
         s.spacing.slider_rail_height = 6.0;
         s.spacing.combo_width = 140.0;

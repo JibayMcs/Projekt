@@ -217,36 +217,79 @@ pub fn menu_ajout(ui: &mut egui::Ui, recherche: &mut Recherche, focus: bool, dan
     let clavier = bas || haut;
     let par_categorie = recherche.texte.trim().is_empty();
     let mut choix = None;
-    egui::ScrollArea::vertical().max_height(300.0).show(ui, |ui| {
-        let mut categorie_courante = "";
-        for (i, def) in trouves.iter().enumerate() {
-            if par_categorie && def.categorie != categorie_courante {
-                categorie_courante = &def.categorie;
-                ui.weak(&def.categorie);
-            }
-            let choisi = i == recherche.index;
-            let rep = ui.horizontal(|ui| {
-                let rep = ui.selectable_label(choisi, &def.libelle);
-                if !par_categorie {
-                    ui.weak(&def.categorie);
+    egui::ScrollArea::vertical()
+        .max_height(300.0)
+        .show(ui, |ui| {
+            let mut categorie_courante = "";
+            for (i, def) in trouves.iter().enumerate() {
+                let couleur = theme::couleur_categorie(theme::categorie(&def.id, &def.categorie));
+                if par_categorie && def.categorie != categorie_courante {
+                    categorie_courante = &def.categorie;
+                    ui.label(
+                        egui::RichText::new(&def.categorie)
+                            .small()
+                            .strong()
+                            .color(couleur),
+                    );
                 }
-                rep
-            });
-            if choisi && clavier {
-                rep.inner.scroll_to_me(None);
+                let choisi = i == recherche.index;
+                let rep = ui.horizontal(|ui| {
+                    let (pastille, _) =
+                        ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
+                    ui.painter().circle_filled(pastille.center(), 3.5, couleur);
+                    let rep = ui.selectable_label(choisi, &def.libelle);
+                    if !par_categorie {
+                        ui.label(
+                            egui::RichText::new(&def.categorie)
+                                .small()
+                                .color(theme::TEXTE_DOUX),
+                        );
+                    }
+                    rep
+                });
+                if choisi && clavier {
+                    rep.inner.scroll_to_me(None);
+                }
+                if rep.inner.clicked() {
+                    choix = Some(def.id.clone());
+                }
             }
-            if rep.inner.clicked() {
-                choix = Some(def.id.clone());
+            if trouves.is_empty() {
+                ui.weak("Aucun nœud ne correspond.");
             }
-        }
-        if trouves.is_empty() {
-            ui.weak("Aucun nœud ne correspond.");
-        }
-    });
+        });
     if choix.is_none() && entree {
         choix = trouves.get(recherche.index).map(|d| d.id.clone());
     }
     choix
+}
+
+/// Action demandée par un menu contextuel de l'éditeur, exécutée par l'application (elle seule
+/// connaît la sélection, le presse-papiers et les fenêtres).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Demande {
+    /// Le nœud du menu devient la sélection s'il n'en faisait pas partie (avant copier, couper...).
+    Selectionner(NodeId),
+    Copier,
+    Couper,
+    Dupliquer,
+    Grouper,
+    Epingler(NodeId),
+    Cadrer(NodeId),
+    BasculerSortie(NodeId),
+    PleinEcranSortie(NodeId),
+    LecteurLecture(NodeId),
+    LecteurDebut(NodeId),
+    Coller,
+    ToutSelectionner,
+    Ranger,
+    ToutCadrer,
+    /// Clic droit sur un fil : menu du fil, ouvert au point `pos` (écran).
+    Fil {
+        de: (NodeId, String),
+        vers: (NodeId, String),
+        pos: egui::Pos2,
+    },
 }
 
 /// Données et sorties de l'affichage d'une image de l'éditeur.
@@ -278,6 +321,10 @@ pub struct Vue<'a> {
     pub clique: &'a mut Option<NodeId>,
     /// Aide d'essai : cadres entiers des nœuds affichés cette image (repère de l'écran).
     pub cadres: Option<&'a mut Vec<(NodeId, String, Rect)>>,
+    /// Actions demandées par les menus contextuels (nœud, fil, fond).
+    pub demandes: &'a mut Vec<Demande>,
+    /// Nœuds dont l'aperçu est épinglé (pour le libellé du menu).
+    pub epingles: &'a std::collections::BTreeSet<NodeId>,
 }
 
 /// Libellé d'un port : coloré du type, avec le type en infobulle.
@@ -299,6 +346,42 @@ fn texte_fixe(ui: &mut egui::Ui, largeur: f32, texte: egui::RichText) {
         ui.set_width(largeur);
         ui.add(egui::Label::new(texte).wrap());
     });
+}
+
+/// Barre de progression et temps d'un Lecteur audio : « 0:12 / 3:45 », l'état en couleur.
+fn barre_lecteur(ui: &mut egui::Ui, largeur: f32, position: f32, duree: f32, joue: bool, k: f32) {
+    let (zone, _) = ui.allocate_exact_size(vec2(largeur, 16.0 * k), egui::Sense::hover());
+    let p = ui.painter();
+    let couleur = theme::couleur_categorie("Audio");
+    let piste = egui::Rect::from_min_size(
+        zone.left_center() + vec2(0.0, -2.0 * k),
+        vec2(largeur, 4.0 * k),
+    );
+    p.rect_filled(piste, 2.0 * k, theme::FOND_CREUX);
+    let part = if duree > 0.0 {
+        (position / duree).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let rempli = egui::Rect::from_min_size(piste.min, vec2(largeur * part, piste.height()));
+    p.rect_filled(
+        rempli,
+        2.0 * k,
+        if joue {
+            couleur
+        } else {
+            couleur.gamma_multiply(0.55)
+        },
+    );
+    p.circle_filled(
+        egui::pos2(piste.min.x + largeur * part, piste.center().y),
+        4.0 * k,
+        if joue {
+            theme::TEXTE_ENTETE
+        } else {
+            theme::TEXTE_DOUX
+        },
+    );
 }
 
 /// Aperçu d'une texture dans un cadre de la taille de la miniature : l'image garde ses
@@ -409,6 +492,42 @@ impl Vue<'_> {
         if veut_image {
             let aspect = self.moteur.taille(id).map(|(l, h)| h as f32 / l.max(1) as f32);
             cadre_apercu(ui, self.apercus.id_miniature(id), aspect, mini, k);
+        }
+        let kind = self.kind_de(id);
+        if kind.is_some_and(|d| d.id == "audio.lecteur") {
+            let canal = |nom: &str| {
+                self.moteur
+                    .canaux(id)
+                    .iter()
+                    .find(|(n, _)| n == nom)
+                    .map_or(0.0, |(_, v)| *v)
+            };
+            barre_lecteur(
+                ui,
+                mini.x,
+                canal("position"),
+                canal("duree"),
+                canal("playing") > 0.5,
+                k,
+            );
+            let (pos, dur) = (canal("position"), canal("duree"));
+            let temps = |s: f32| format!("{}:{:02}", (s as u32) / 60, (s as u32) % 60);
+            texte_fixe(
+                ui,
+                mini.x,
+                egui::RichText::new(format!(
+                    "{} {} / {}",
+                    if canal("playing") > 0.5 {
+                        "Lecture"
+                    } else {
+                        "Pause"
+                    },
+                    temps(pos),
+                    temps(dur)
+                ))
+                .small()
+                .color(theme::TEXTE_DOUX),
+            );
         }
         if let Some(i) = self.moteur.info(id) {
             texte_fixe(ui, mini.x, egui::RichText::new(i).small().color(theme::TEXTE_DOUX));
@@ -616,11 +735,46 @@ impl SnarlViewer<NodeId> for Vue<'_> {
             ui.close();
         }
         ui.separator();
-        for (texte, genre, taille) in [("Ajouter une note", GenreCommentaire::Note, [220.0, 120.0]), ("Ajouter un cadre", GenreCommentaire::Cadre, [420.0, 280.0])] {
-            if ui.button(texte).clicked() {
+        for (texte, genre, taille) in [
+            ("Ajouter une note", GenreCommentaire::Note, [220.0, 120.0]),
+            ("Ajouter un cadre", GenreCommentaire::Cadre, [420.0, 280.0]),
+        ] {
+            if ui
+                .button(texte)
+                .on_hover_text("Annotation libre dans l'éditeur (double-clic pour la modifier)")
+                .clicked()
+            {
                 let mut commentaire = Commentaire::nouveau(genre, [pos.x, pos.y], taille);
                 commentaire.parent = self.niveau;
                 self.essayer(Command::AddComment { commentaire });
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (texte, aide, d) in [
+            (
+                "Coller  (Ctrl+V)",
+                "Colle les nœuds du presse-papiers",
+                Demande::Coller,
+            ),
+            (
+                "Tout sélectionner  (Ctrl+A)",
+                "Sélectionne tous les nœuds du niveau",
+                Demande::ToutSelectionner,
+            ),
+            (
+                "Ranger les nœuds  (Ctrl+R)",
+                "Range de gauche à droite",
+                Demande::Ranger,
+            ),
+            (
+                "Tout cadrer  (Accueil)",
+                "Ajuste la vue à tous les nœuds",
+                Demande::ToutCadrer,
+            ),
+        ] {
+            if ui.button(texte).on_hover_text(aide).clicked() {
+                self.demandes.push(d);
                 ui.close();
             }
         }
@@ -632,24 +786,152 @@ impl SnarlViewer<NodeId> for Vue<'_> {
 
     fn show_node_menu(&mut self, node: SNode, _i: &[InPin], _o: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         let id = snarl[node];
+        let kind = self
+            .history
+            .graph()
+            .node(id)
+            .map(|n| n.kind.clone())
+            .unwrap_or_default();
+        let a_texture = registry()
+            .get(&kind)
+            .is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture));
+        let item = |ui: &mut egui::Ui,
+                    texte: &str,
+                    aide: &str,
+                    demandes: &mut Vec<Demande>,
+                    d: Vec<Demande>| {
+            if ui.button(texte).on_hover_text(aide).clicked() {
+                demandes.extend(d);
+                ui.close();
+            }
+        };
         if self.history.graph().est_composant(id) {
-            if ui.button("Entrer dans le composant").clicked() {
+            if ui
+                .button("Entrer dans le composant")
+                .on_hover_text("Double-clic sur le titre")
+                .clicked()
+            {
                 *self.entrer = Some(id);
                 ui.close();
             }
-            if ui.button("Dégrouper  (Ctrl+Maj+G)").clicked() {
+            if ui
+                .button("Dégrouper  (Ctrl+Maj+G)")
+                .on_hover_text("Remplace le composant par son contenu")
+                .clicked()
+            {
                 self.essayer(Command::Ungroup { composant: id });
                 ui.close();
             }
             ui.separator();
         }
-        if ui.button("Supprimer").clicked() {
-            self.essayer(Command::RemoveNode { node: id });
+        if kind == "sortie.ecran" {
+            item(
+                ui,
+                "Ouvrir / fermer la fenêtre",
+                "Fenêtre de sortie projecteur",
+                self.demandes,
+                vec![Demande::BasculerSortie(id)],
+            );
+            item(
+                ui,
+                "Plein écran  (F11)",
+                "Affiche la sortie en plein écran",
+                self.demandes,
+                vec![Demande::PleinEcranSortie(id)],
+            );
+            ui.separator();
+        }
+        if kind == "audio.lecteur" {
+            item(
+                ui,
+                "Lecture / pause",
+                "Lance ou suspend le fichier audio",
+                self.demandes,
+                vec![Demande::LecteurLecture(id)],
+            );
+            item(
+                ui,
+                "Revenir au début",
+                "Position 0 du fichier",
+                self.demandes,
+                vec![Demande::LecteurDebut(id)],
+            );
+            ui.separator();
+        }
+        item(
+            ui,
+            "Copier  (Ctrl+C)",
+            "Copie les nœuds sélectionnés",
+            self.demandes,
+            vec![Demande::Selectionner(id), Demande::Copier],
+        );
+        item(
+            ui,
+            "Couper  (Ctrl+X)",
+            "Copie puis supprime",
+            self.demandes,
+            vec![Demande::Selectionner(id), Demande::Couper],
+        );
+        item(
+            ui,
+            "Dupliquer  (Ctrl+D)",
+            "Copie décalée, liens internes conservés",
+            self.demandes,
+            vec![Demande::Selectionner(id), Demande::Dupliquer],
+        );
+        item(
+            ui,
+            "Grouper en composant  (Ctrl+G)",
+            "Regroupe la sélection en un composant réutilisable",
+            self.demandes,
+            vec![Demande::Selectionner(id), Demande::Grouper],
+        );
+        ui.separator();
+        if a_texture {
+            let epingle = self.epingles.contains(&id);
+            item(
+                ui,
+                if epingle {
+                    "Libérer l'aperçu"
+                } else {
+                    "Épingler l'aperçu"
+                },
+                "Un aperçu épinglé reste animé dans tous les modes d'aperçu",
+                self.demandes,
+                vec![Demande::Epingler(id)],
+            );
+        }
+        item(
+            ui,
+            "Cadrer sur ce nœud  (F)",
+            "Centre la vue sur le nœud",
+            self.demandes,
+            vec![Demande::Cadrer(id)],
+        );
+        if ui
+            .button("Délier toutes les entrées")
+            .on_hover_text("Retire les fils qui arrivent sur ce nœud")
+            .clicked()
+        {
+            let liens: Vec<_> = self
+                .history
+                .graph()
+                .links()
+                .filter(|l| l.to.node == id)
+                .cloned()
+                .collect();
+            self.essayer(Command::Batch(
+                liens.iter().map(sync::commande_delier).collect(),
+            ));
             ui.close();
         }
-        if ui.button("Délier toutes les entrées").clicked() {
-            let liens: Vec<_> = self.history.graph().links().filter(|l| l.to.node == id).cloned().collect();
-            self.essayer(Command::Batch(liens.iter().map(sync::commande_delier).collect()));
+        ui.separator();
+        if ui
+            .button(egui::RichText::new("Supprimer  (Suppr)").color(theme::ERREUR_TEXTE))
+            .on_hover_text("Supprime le nœud et ses fils")
+            .clicked()
+        {
+            self.essayer(Command::RemoveNode { node: id });
             ui.close();
         }
     }
@@ -670,7 +952,25 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let (Some(po), Some(pi)) = (sync::nom_sortie(g, a, from.id.output), sync::nom_entree(g, b, to.id.input)) else {
             return;
         };
-        self.essayer(Command::Disconnect { from: (a, po), to: (b, pi) });
+        // Clic droit sur un fil : egui-snarl le délie aussitôt ; on ouvre à la place le menu du fil.
+        let (clic_droit, pos) = self.ctx.input(|i| {
+            (
+                i.pointer.button_clicked(egui::PointerButton::Secondary),
+                i.pointer.interact_pos(),
+            )
+        });
+        if clic_droit && let Some(pos) = pos {
+            self.demandes.push(Demande::Fil {
+                de: (a, po),
+                vers: (b, pi),
+                pos,
+            });
+            return;
+        }
+        self.essayer(Command::Disconnect {
+            from: (a, po),
+            to: (b, pi),
+        });
     }
 
     fn drop_inputs(&mut self, pin: &InPin, snarl: &mut Snarl<NodeId>) {

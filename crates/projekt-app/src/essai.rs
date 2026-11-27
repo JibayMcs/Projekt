@@ -88,6 +88,23 @@ impl Positions {
         Some(Self { chemin: chemin?, dernier: String::new() })
     }
 
+    /// Dépôt de fichiers demandé par un scénario (le serveur X privé ne sait pas simuler un
+    /// glisser-déposer venu du gestionnaire de fichiers) : le scénario écrit les chemins, un par
+    /// ligne, dans `<fichier de positions>.depot`. Le fichier est lu puis supprimé.
+    pub fn depot_demande(&self) -> Vec<PathBuf> {
+        let fichier = self.chemin.with_extension("json.depot");
+        let Ok(texte) = std::fs::read_to_string(&fichier) else {
+            return vec![];
+        };
+        let _ = std::fs::remove_file(&fichier);
+        texte
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(PathBuf::from)
+            .collect()
+    }
+
     /// Écrit la zone de l'éditeur, le zoom de la vue et les en-têtes `titres` (identifiant, nom, rectangle) si
     /// leur contenu a changé. Écriture atomique : le scénario ne lit jamais un fichier partiel.
     pub fn ecrire(&mut self, zone: Rect, echelle: f32, zoom: f32, titres: &[(NodeId, String, Rect)]) -> Result<(), String> {
@@ -151,6 +168,27 @@ mod tests {
         assert!(Positions::depuis(Some("0"), Some("p.json".into())).is_none());
         assert!(Positions::depuis(Some("1"), None).is_none());
         assert!(Positions::depuis(Some("1"), Some("p.json".into())).is_some());
+    }
+
+    #[test]
+    fn le_depot_demande_est_lu_puis_supprime() {
+        let dossier =
+            std::env::temp_dir().join(format!("projekt-essai-depot-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let chemin = dossier.join("positions.json");
+        let p = Positions::depuis(Some("1"), Some(chemin.clone())).unwrap();
+        assert!(p.depot_demande().is_empty());
+        std::fs::write(
+            dossier.join("positions.json.depot"),
+            "/a/b.mp3\n\n /c/d.png \n",
+        )
+        .unwrap();
+        assert_eq!(
+            p.depot_demande(),
+            vec![PathBuf::from("/a/b.mp3"), PathBuf::from("/c/d.png")]
+        );
+        assert!(p.depot_demande().is_empty());
+        std::fs::remove_dir_all(&dossier).unwrap();
     }
 
     #[test]
