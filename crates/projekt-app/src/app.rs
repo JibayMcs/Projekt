@@ -2,14 +2,16 @@
 //! fenêtre de sortie et fichiers.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::RenderState;
 use egui::{Color32, Key, Modifiers, Pos2, Rect, ViewportBuilder, ViewportId, emath::TSTransform, pos2, vec2};
 use egui_snarl::ui::{SnarlStyle, SnarlWidget};
 use projekt_engine::Engine;
-use projekt_graph::{Command, GenreCommentaire, NodeId, ParamDef, ParamValue, registry, resolution};
+use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, registry, resolution};
+use projekt_link::{Control, LinkHandle, SLOTS};
 
 use crate::apercus::Apercus;
 use crate::bibliotheque;
@@ -21,6 +23,7 @@ use crate::recherche;
 use crate::ecrans::{self, Ecran};
 use crate::gpu;
 use crate::liaison;
+use crate::master::{self, Effet, Pilotage};
 use crate::projet::{Configuration, Projet};
 use crate::sync::{self, Miroir, appliquer};
 use crate::vue::{self, Recherche, Vue};
@@ -179,6 +182,17 @@ pub struct App {
     cadrer_tout: bool,
     derniere_sauvegarde: Instant,
     adaptateur: String,
+    /// Réception Projekt Link (`None` si le port n'a pas pu être ouvert, voir `liaison_erreur`).
+    liaison: Option<LinkHandle>,
+    liaison_erreur: Option<String>,
+    /// Commandes du Master et état de séance (fondu au noir, scène chargée, message).
+    pilotage: Pilotage,
+    /// Scène en cours de lecture en tâche de fond : (numéro, fichier, résultat attendu).
+    chargement_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
+    /// Fenêtre « Ableton » (slots et scènes) ouverte.
+    fenetre_ableton: bool,
+    /// Réglages Ableton en cours d'édition dans la fenêtre, appliqués par « Appliquer ».
+    edition_ableton: Option<Ableton>,
 }
 
 impl App {
@@ -194,6 +208,14 @@ impl App {
                 let (p, avertissement) = config.charger_session();
                 avertissements.extend(avertissement);
                 p
+            }
+        };
+        let (liaison, liaison_erreur) = match LinkHandle::start() {
+            Ok(l) => (Some(l), None),
+            Err(e) => {
+                let texte = master::message_erreur_liaison(projekt_link::port_from_env(), &e);
+                avertissements.push(texte.clone());
+                (None, Some(texte))
             }
         };
         let message = (!avertissements.is_empty()).then(|| (avertissements.join(" ; "), Instant::now()));
@@ -233,6 +255,12 @@ impl App {
             renommage: None,
             cadrer_tout: false,
             derniere_sauvegarde: Instant::now(),
+            liaison,
+            liaison_erreur,
+            pilotage: Pilotage::default(),
+            chargement_scene: None,
+            fenetre_ableton: false,
+            edition_ableton: None,
         }
     }
 
@@ -365,6 +393,175 @@ impl App {
             self.confirmation = Some(r);
         } else {
             self.remplacer(r);
+        }
+    }
+
+    /// Reçoit les commandes du Master, les exécute, annonce l'état et fournit l'instantané
+    /// Ableton du moteur (à chaque image).
+    fn synchroniser_ableton(&mut self) {
+        let controles = self.liaison.as_ref().map(LinkHandle::drain_controls).unwrap_or_default();
+        let effets: Vec<Effet> = {
+            let modifie = self.projet.modifie();
+            let dossier = self.projet.chemin.as_deref().and_then(Path::parent);
+            let table = self.projet.history.graph().ableton();
+            controles.into_iter().filter_map(|c| self.pilotage.traiter(c, table, dossier, modifie)).collect()
+        };
+        for e in effets {
+            self.executer_effet(e);
+        }
+        match &self.liaison {
+            Some(l) => {
+                self.moteur.set_ableton(Some(l.snapshot()));
+                l.set_status(self.pilotage.statut());
+            }
+            None => self.moteur.set_ableton(None),
+        }
+    }
+
+    /// Exécute un effet d'une commande du Master ou de la fenêtre Ableton.
+    fn executer_effet(&mut self, e: Effet) {
+        match e {
+            Effet::PleinEcran(on) => {
+                let noeuds = self.noeuds_sortie();
+                if noeuds.is_empty() {
+                    self.pilotage.signaler("plein écran : le projet n'a pas de sortie");
+                    return;
+                }
+                for n in noeuds {
+                    let f = if on { FenetreSortie { ouverte: true, plein_ecran: true } } else { FenetreSortie::default() };
+                    self.sorties.insert(n, f);
+                }
+            }
+            Effet::Scene { numero, chemin } => {
+                // La lecture se fait en tâche de fond : le rendu continue pendant ce temps.
+                let rx = master::lire_scene(chemin.clone());
+                self.chargement_scene = Some((numero, chemin, rx));
+            }
+        }
+    }
+
+    /// Applique la scène lue en tâche de fond, dès qu'elle est prête.
+    fn recevoir_scene(&mut self) {
+        let Some((numero, chemin, rx)) = self.chargement_scene.take() else { return };
+        match rx.try_recv() {
+            Ok(Ok(graphe)) => self.appliquer_scene(numero, chemin, graphe),
+            Ok(Err(e)) => self.pilotage.signaler(format!("scène {numero} : {e}")),
+            Err(TryRecvError::Empty) => self.chargement_scene = Some((numero, chemin, rx)),
+            Err(TryRecvError::Disconnected) => self.pilotage.signaler(format!("scène {numero} : chargement interrompu")),
+        }
+    }
+
+    fn appliquer_scene(&mut self, numero: u8, chemin: PathBuf, graphe: Graph) {
+        // Un projet modifié pendant la lecture n'est pas remplacé.
+        if self.projet.modifie() {
+            self.pilotage.signaler(format!("scène {numero} refusée : projet modifié, enregistrer d'abord"));
+            return;
+        }
+        let nom = chemin.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        self.envoyer_code(true);
+        self.remplacer_projet(Projet::depuis_graphe(graphe, Some(chemin)));
+        self.pilotage.charge(numero, &nom);
+        self.cadrer_tout = true;
+    }
+
+    /// Indicateur Ableton de la barre d'état ; un clic ouvre la fenêtre des slots et des scènes.
+    fn indicateur_ableton(&mut self, ui: &mut egui::Ui) {
+        let gris = Color32::GRAY;
+        let (texte, couleur, survol) = match (&self.liaison, self.moteur.ableton()) {
+            (None, _) => (
+                "Ableton : réception indisponible".to_string(),
+                Color32::from_rgb(230, 120, 120),
+                self.liaison_erreur.clone().unwrap_or_default(),
+            ),
+            (Some(_), Some(snap)) => {
+                let r = master::resume(snap, self.projet.history.graph().ableton());
+                let couleur = if r.connecte { Color32::from_rgb(140, 220, 140) } else { gris };
+                (master::texte_resume(&r), couleur, "Cliquer : noms des slots et scènes du projet".to_string())
+            }
+            (Some(_), None) => ("Ableton : en attente de Projekt Link".to_string(), gris, String::new()),
+        };
+        let reponse = ui.selectable_label(self.fenetre_ableton, egui::RichText::new(texte).color(couleur));
+        let reponse = if survol.is_empty() { reponse } else { reponse.on_hover_text(survol) };
+        if reponse.clicked() {
+            self.fenetre_ableton = !self.fenetre_ableton;
+        }
+    }
+
+    /// Fenêtre « Ableton » : noms des slots et table des scènes, enregistrés dans le projet.
+    fn afficher_fenetre_ableton(&mut self, ctx: &egui::Context) {
+        if !self.fenetre_ableton {
+            return;
+        }
+        let mut edition = self.edition_ableton.take().unwrap_or_else(|| self.projet.history.graph().ableton().clone());
+        edition.scenes.resize(Ableton::SCENES_MAX, String::new());
+        let mut ouverte = true;
+        let (mut valider, mut reinitialiser, mut charger) = (false, false, None);
+        egui::Window::new("Ableton").open(&mut ouverte).default_width(440.0).resizable(true).show(ctx, |ui| {
+            ui.strong("Noms des slots");
+            egui::Grid::new("noms_slots").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
+                for s in 1..=SLOTS as u8 {
+                    ui.label(format!("Slot {s}"));
+                    let mut nom = edition.noms_slots.get(&s).cloned().unwrap_or_default();
+                    if ui.add(egui::TextEdit::singleline(&mut nom).desired_width(280.0)).changed() {
+                        if nom.trim().is_empty() {
+                            edition.noms_slots.remove(&s);
+                        } else {
+                            edition.noms_slots.insert(s, nom);
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+            ui.separator();
+            ui.strong("Scènes (fichiers .projekt, relatifs au dossier du projet)");
+            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                egui::Grid::new("scenes").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
+                    for (i, chemin) in edition.scenes.iter_mut().enumerate() {
+                        let n = i as i32 + 1;
+                        ui.label(format!("Scène {n}"));
+                        let chargeable = !chemin.trim().is_empty();
+                        ui.add(egui::TextEdit::singleline(chemin).desired_width(280.0).hint_text("aucune"));
+                        if ui.add_enabled(chargeable, egui::Button::new("Charger")).clicked() {
+                            charger = Some(n);
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.separator();
+            ui.horizontal(|ui| {
+                valider |= ui.button("Appliquer").clicked();
+                reinitialiser |= ui.button("Réinitialiser").clicked();
+                ui.weak("Annulable (Ctrl+Z)");
+            });
+        });
+        if reinitialiser {
+            edition = self.projet.history.graph().ableton().clone();
+        }
+        if valider {
+            let mut reglages: Ableton = edition.clone();
+            while reglages.scenes.last().is_some_and(|s| s.trim().is_empty()) {
+                reglages.scenes.pop();
+            }
+            match appliquer(&mut self.projet.history, Command::SetAbleton { ableton: reglages }, None) {
+                Ok(_) => self.signaler("Réglages Ableton enregistrés dans le projet"),
+                Err(e) => self.signaler(e),
+            }
+            edition = self.projet.history.graph().ableton().clone();
+        }
+        self.edition_ableton = Some(edition);
+        if !ouverte {
+            self.fenetre_ableton = false;
+            self.edition_ableton = None;
+        }
+        if let Some(n) = charger {
+            // Même chemin que la commande du Master (scène refusée si le projet est modifié).
+            let modifie = self.projet.modifie();
+            let dossier = self.projet.chemin.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+            let table = self.projet.history.graph().ableton().clone();
+            if let Some(e) = self.pilotage.traiter(Control::Scene(n), &table, dossier.as_deref(), modifie) {
+                self.executer_effet(e);
+            }
         }
     }
 
@@ -874,7 +1071,7 @@ impl App {
         actes
     }
 
-    fn barre_etat(&self, ui: &mut egui::Ui) {
+    fn barre_etat(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let g = self.projet.history.graph();
             ui.monospace(format!("{:5.1} i/s", self.fps));
@@ -886,6 +1083,8 @@ impl App {
             ui.label(format!("{} nœuds, {} liens", g.nodes().count(), g.links().count()));
             ui.separator();
             ui.label(&self.adaptateur);
+            ui.separator();
+            self.indicateur_ableton(ui);
             if let Some((m, _)) = &self.message {
                 ui.separator();
                 ui.colored_label(Color32::from_rgb(240, 200, 120), m);
@@ -1382,6 +1581,7 @@ impl App {
     /// Une fenêtre par nœud de sortie ouvert, chacune en plein écran sur l'écran choisi
     /// par son paramètre `ecran` (indice de `available_monitors()` de winit).
     fn afficher_sorties(&mut self, ctx: &egui::Context) {
+        let noir = self.pilotage.noir;
         let noeuds = self.noeuds_sortie();
         self.sorties.retain(|n, _| noeuds.contains(n));
         for n in noeuds {
@@ -1408,6 +1608,10 @@ impl App {
                     if let Some(t) = tex {
                         let r = ajuster(zone, ratio);
                         ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                    }
+                    // Fondu au noir du Master : un voile noir opaque par-dessus l'image.
+                    if noir > 0.0 {
+                        ui.painter().rect_filled(zone, 0.0, Color32::from_black_alpha((noir * 255.0).round() as u8));
                     }
                 });
             });
@@ -1525,6 +1729,10 @@ impl eframe::App for App {
             }
         }
 
+        // Commandes du Master, scène lue en tâche de fond, puis état Ableton pour ce tour.
+        self.synchroniser_ableton();
+        self.recevoir_scene();
+
         // Code en attente d'envoi, puis graphe vers éditeur, évaluation et aperçus.
         self.envoyer_code(false);
         if let Some(reste) = self.tampon_code.reste(maintenant) {
@@ -1572,6 +1780,7 @@ impl eframe::App for App {
             self.signaler(e);
         }
         self.fenetre_aide(&ctx);
+        self.afficher_fenetre_ableton(&ctx);
         self.recherche_tab(&ctx);
         self.fenetre_dialogue(&ctx);
         self.fenetre_confirmation(&ctx);

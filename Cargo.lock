@@ -2084,6 +2084,8 @@ dependencies = [
  "image",
  "projekt-engine",
  "projekt-graph",
+ "projekt-link",
+ "projekt-link-core",
  "serde",
  "serde_json",
  "wgpu",
