@@ -96,7 +96,7 @@ impl Instantane {
         ]
     }
 
-    fn depuis_mesure(m: &Mesure) -> Self {
+    pub(crate) fn depuis_mesure(m: &Mesure) -> Self {
         Self {
             basses: m.bandes[0],
             mediums: m.bandes[1],

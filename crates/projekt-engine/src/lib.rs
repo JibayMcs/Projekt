@@ -375,6 +375,13 @@ impl Engine {
         self.ableton_modifie = true;
     }
 
+    /// Envoie une commande à l'opérateur d'un nœud déjà évalué (`lecture`, `pause`, `aller_a`
+    /// pour `audio.lecteur`, avec la valeur en secondes). C'est l'API de l'interface et du MCP.
+    pub fn commande(&mut self, node: NodeId, nom: &str, valeur: f32) -> Result<(), String> {
+        let op = self.etats.get_mut(&node).and_then(|e| e.operateur.as_mut());
+        op.ok_or_else(|| "nœud non évalué ou sans opérateur".to_string())?.commande(nom, valeur)
+    }
+
     /// Dernier état Ableton fourni, s'il y en a un.
     pub fn ableton(&self) -> Option<&LinkSnapshot> {
         self.ableton.as_ref()

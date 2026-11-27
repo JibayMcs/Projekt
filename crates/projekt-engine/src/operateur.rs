@@ -43,6 +43,12 @@ pub trait Operateur {
     /// nœuds en aval reliés à ce port les reçoivent à la place de la texture de sortie. Relevées
     /// après chaque évaluation ; l'opérateur les crée et les remplit lui-même (le moteur ne
     /// les gère pas). Le `format` d'un [`TextureNoeud`] secondaire est indicatif.
+    /// Commande envoyée au nœud depuis l'extérieur (interface, MCP), hors paramètres : par
+    /// exemple `lecture`, `pause` ou `aller_a` pour `audio.lecteur`. Par défaut, aucune.
+    fn commande(&mut self, nom: &str, _valeur: f32) -> Result<(), String> {
+        Err(format!("ce nœud n'a pas de commande « {nom} »"))
+    }
+
     fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {
         Vec::new()
     }
