@@ -20,6 +20,7 @@ pub mod presse_papiers;
 pub mod projet;
 pub mod recherche;
 pub mod sync;
+pub mod theme;
 pub mod vue;
 
 /// Version de Projekt, lue depuis le workspace.

@@ -2,7 +2,7 @@
 //! `Command` appliquée par l'`History` : le viewer ne touche jamais au graphe directement
 //! (ni au `Snarl`, qui est resynchronisé depuis le graphe à l'image suivante).
 
-use egui::{Color32, Rect, Stroke, emath::TSTransform, load::SizedTexture, vec2};
+use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
 use egui_snarl::ui::{PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
@@ -12,6 +12,9 @@ use crate::apercus::Apercus;
 use crate::courbes::{self, HistoriqueCanaux};
 use crate::recherche::rechercher;
 use crate::sync::{self, ECHELLE_EDITEUR, appliquer};
+use crate::theme;
+
+pub use crate::theme::couleur_port;
 
 pub const MINIATURE: egui::Vec2 = egui::vec2(168.0, 94.5);
 
@@ -31,13 +34,54 @@ pub const VITESSE_MOLETTE: f32 = 1.0 / 350.0;
 const VITESSE_ZOOM: f32 = 16.0;
 
 /// Style de l'éditeur : texte net à tous les zooms (le style est dessiné à l'échelle maximale
-/// puis la scène est réduite : voir [`ECHELLE_EDITEUR`]) et plage de zoom de l'éditeur.
+/// puis la scène est réduite : voir [`ECHELLE_EDITEUR`]), plage de zoom, et apparence (cartes aux
+/// coins arrondis avec ombre, ports sur le bord, fils courbes, grille discrète). Les valeurs sont
+/// données à l'échelle 1 : egui-snarl les agrandit lui-même.
 pub fn style_editeur() -> egui_snarl::ui::SnarlStyle {
+    use egui::{CornerRadius, Margin, Shadow};
+    use egui_snarl::ui::{BackgroundPattern, Grid, NodeLayout, PinPlacement, SelectionStyle, WireStyle};
     let mut style = egui_snarl::ui::SnarlStyle::new();
     style.crisp_magnified_text = Some(true);
     style.min_scale = Some(ZOOM_MIN);
     style.max_scale = Some(ZOOM_MAX);
+    // Empilé : l'entête, les entrées, le corps (aperçu) puis les sorties. Étroit : la largeur du
+    // nœud est celle de son contenu, et les nœuds ne se chevauchent plus.
+    style.node_layout = Some(NodeLayout::sandwich());
+    style.pin_placement = Some(PinPlacement::Edge);
+    style.pin_size = Some(11.0);
+    style.pin_stroke = Some(Stroke::new(1.5, theme::FOND_NOEUD));
+    style.wire_width = Some(2.4);
+    style.wire_style = Some(WireStyle::Bezier3);
+    style.wire_smoothness = Some(1.0);
+    style.header_drag_space = Some(vec2(0.0, 0.0));
+    style.collapsible = Some(false);
+    style.node_frame = Some(
+        egui::Frame::new()
+            .inner_margin(Margin::symmetric(7, 6))
+            .fill(theme::FOND_NOEUD)
+            .stroke(Stroke::new(1.0, theme::BORD_NOEUD))
+            .corner_radius(CornerRadius::same(9))
+            .shadow(Shadow { offset: [0, 4], blur: 10, spread: 0, color: Color32::from_black_alpha(120) }),
+    );
+    style.header_frame = Some(
+        egui::Frame::new().inner_margin(Margin::symmetric(8, 3)).corner_radius(CornerRadius::same(6)).fill(theme::couleur_categorie("Texture")),
+    );
+    style.select_style = Some(SelectionStyle {
+        margin: Margin::same(3),
+        rounding: CornerRadius::same(12),
+        fill: Color32::from_rgba_unmultiplied(96, 156, 245, 22),
+        stroke: Stroke::new(2.0, theme::ACCENT),
+    });
+    style.bg_frame = Some(egui::Frame::new().fill(theme::FOND_EDITEUR));
+    style.bg_pattern = Some(BackgroundPattern::Grid(Grid::new(vec2(40.0, 40.0), 0.0)));
+    style.bg_pattern_stroke = Some(Stroke::new(1.0, theme::GRILLE));
     style
+}
+
+/// Identifiant mémoire (egui) du nœud survolé : celui de l'image précédente, lu pour dessiner le
+/// contour de survol, et celui de l'image en cours.
+fn cle_survol(precedent: bool) -> egui::Id {
+    egui::Id::unique(if precedent { "projekt-survol-precedent" } else { "projekt-survol-courant" })
 }
 
 /// Zoom animé : la vue demandée par la molette, le pavé tactile ou le cadrage est atteinte en
@@ -119,15 +163,6 @@ fn vers(a: TSTransform, b: TSTransform, alpha: f32) -> TSTransform {
         TSTransform::new(pivot + (a.translation - pivot) * k, a.scaling * k)
     } else {
         TSTransform::new(a.translation + (b.translation - a.translation) * alpha, a.scaling)
-    }
-}
-
-pub fn couleur_port(t: PortType) -> Color32 {
-    match t {
-        PortType::Texture => Color32::from_rgb(235, 150, 50),
-        PortType::Canaux => Color32::from_rgb(90, 200, 120),
-        PortType::Geometrie => Color32::from_rgb(90, 150, 240),
-        PortType::Valeur => Color32::from_rgb(190, 190, 200),
     }
 }
 
@@ -229,6 +264,93 @@ pub struct Vue<'a> {
     pub titres: Option<&'a mut Vec<(NodeId, String, Rect)>>,
 }
 
+/// Libellé d'un port : coloré du type, avec le type en infobulle.
+fn etiquette_port(ui: &mut egui::Ui, nom: &str, type_: PortType, entree: bool) {
+    let texte = egui::RichText::new(nom).color(theme::TEXTE);
+    let _ = entree;
+    ui.add(egui::Label::new(texte).sense(egui::Sense::hover())).on_hover_text(format!("{} ({})", nom, theme::nom_type(type_)));
+}
+
+/// Aspect d'un port : disque plein de la couleur du type, fil de la même couleur.
+fn info_port(type_: PortType) -> PinInfo {
+    let c = theme::couleur_port(type_);
+    PinInfo::circle().with_fill(c).with_wire_color(c).with_stroke(Stroke::new(1.5 * ECHELLE_EDITEUR, theme::FOND_NOEUD))
+}
+
+/// Texte à la largeur `largeur`, à la ligne si besoin.
+fn texte_fixe(ui: &mut egui::Ui, largeur: f32, texte: egui::RichText) {
+    ui.allocate_ui_with_layout(vec2(largeur, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(largeur);
+        ui.add(egui::Label::new(texte).wrap());
+    });
+}
+
+/// Aperçu d'une texture dans un cadre de la taille de la miniature : l'image garde ses
+/// proportions (`aspect` = hauteur / largeur) et le reste du cadre est sombre.
+fn cadre_apercu(ui: &mut egui::Ui, texture: Option<egui::TextureId>, aspect: Option<f32>, taille: egui::Vec2, k: f32) {
+    let (cadre, _) = ui.allocate_exact_size(taille, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(cadre, 4.0 * k, theme::FOND_CREUX);
+    if let Some(t) = texture {
+        let interieur = cadre.shrink(2.0 * k);
+        let aspect = aspect.filter(|a| a.is_finite() && *a > 0.0).unwrap_or(interieur.height() / interieur.width());
+        let (mut l, mut h) = (interieur.width(), interieur.width() * aspect);
+        if h > interieur.height() {
+            h = interieur.height();
+            l = h / aspect;
+        }
+        let image = Rect::from_center_size(interieur.center(), vec2(l, h));
+        p.image(t, image, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+    }
+    p.rect_stroke(cadre, 4.0 * k, Stroke::new(k, theme::BORD_NOEUD), egui::StrokeKind::Inside);
+}
+
+/// Pastille d'un paramètre lié à un canal : la source et la valeur courante.
+fn pastille_modulation(ui: &mut egui::Ui, largeur: f32, texte: &str, valeur: &str, k: f32) {
+    egui::Frame::new()
+        .fill(theme::MODULATION.gamma_multiply(0.14))
+        .stroke(Stroke::new(k, theme::MODULATION.gamma_multiply(0.55)))
+        .corner_radius(egui::CornerRadius::same((4.0 * k) as u8))
+        .inner_margin(egui::Margin::symmetric((5.0 * k) as i8, (2.0 * k) as i8))
+        .show(ui, |ui| {
+            let interieur = largeur - 10.0 * k - 2.0 * k;
+            ui.set_width(interieur);
+            ui.horizontal(|ui| {
+                theme::icone_modulation(ui, theme::MODULATION);
+                let police = egui::TextStyle::Monospace.resolve(ui.style());
+                let l_valeur = if valeur.is_empty() {
+                    0.0
+                } else {
+                    ui.fonts_mut(|f| f.layout_no_wrap(valeur.to_string(), police, theme::TEXTE).size().x) + ui.spacing().item_spacing.x
+                };
+                // Une seule ligne : la source (coupée au besoin, entière en infobulle) puis la valeur.
+                let l_texte = (ui.available_width() - l_valeur).max(10.0);
+                ui.allocate_ui_with_layout(vec2(l_texte, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(l_texte);
+                    ui.add(egui::Label::new(egui::RichText::new(texte).small().color(theme::MODULATION)).truncate()).on_hover_text(texte);
+                });
+                if !valeur.is_empty() {
+                    ui.label(egui::RichText::new(valeur).monospace().color(theme::TEXTE));
+                }
+            });
+        });
+}
+
+/// Bandeau rouge d'un nœud en erreur : début du message (le détail est en infobulle).
+fn bandeau_erreur(ui: &mut egui::Ui, largeur: f32, erreur: &str, k: f32) {
+    let court: String = erreur.lines().take(3).collect::<Vec<_>>().join("\n");
+    egui::Frame::new()
+        .fill(theme::ERREUR.gamma_multiply(0.22))
+        .stroke(Stroke::new(k, theme::ERREUR))
+        .corner_radius(egui::CornerRadius::same((4.0 * k) as u8))
+        .inner_margin(egui::Margin::symmetric((5.0 * k) as i8, (3.0 * k) as i8))
+        .show(ui, |ui| {
+            ui.set_width(largeur - 10.0 * k - 2.0 * k);
+            ui.label(egui::RichText::new("Erreur").strong().small().color(theme::ERREUR_TEXTE));
+            ui.add(egui::Label::new(egui::RichText::new(court).small().color(theme::ERREUR_TEXTE)).wrap());
+        });
+}
+
 impl Vue<'_> {
     fn essayer(&mut self, cmd: Command) {
         if let Err(e) = appliquer(self.history, cmd, None) {
@@ -239,6 +361,56 @@ impl Vue<'_> {
     fn kind_de(&self, n: NodeId) -> Option<&'static projekt_graph::NodeKindDef> {
         let kind = &self.history.graph().node(n)?.kind;
         registry().get(kind)
+    }
+
+    /// Contenu du corps d'un nœud (aperçu, courbes, modulations, erreur), empilé.
+    fn corps(&mut self, id: NodeId, ui: &mut egui::Ui) {
+        let k = ECHELLE_EDITEUR;
+        let mini = MINIATURE * k;
+        // Contenu à largeur fixe : le nœud ne dépend plus de la longueur d'un texte.
+        ui.set_width(mini.x);
+        if self.history.graph().est_composant(id) {
+            let g = self.history.graph();
+            let interne = g.enfants(Some(id)).filter(|n| !composant::est_kind_port(&n.kind)).count();
+            let exposes = g.parametres_exposes(id).len();
+            texte_fixe(ui, mini.x, egui::RichText::new(format!("{interne} nœud(s), {exposes} paramètre(s) exposé(s)")).small().color(theme::TEXTE_DOUX));
+            let tex = self.apercu_composant(id).and_then(|s| self.apercus.id_miniature(s));
+            let aspect = self.apercu_composant(id).and_then(|s| self.moteur.taille(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
+            cadre_apercu(ui, tex, aspect, mini, k);
+            return;
+        }
+        let courbes = self.courbes.series(id);
+        if courbes.is_empty() {
+            if let Some(v) = self.moteur.valeur(id) {
+                ui.monospace(theme::format_valeur(v));
+            }
+        } else {
+            courbes::dessiner(ui, vec2(mini.x, 46.0 * k), courbes, self.temps, k);
+        }
+        let veut_image = self
+            .kind_de(id)
+            .is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture) || k.id == "sortie.ecran");
+        if veut_image {
+            let aspect = self.moteur.taille(id).map(|(l, h)| h as f32 / l.max(1) as f32);
+            cadre_apercu(ui, self.apercus.id_miniature(id), aspect, mini, k);
+        }
+        if let Some(i) = self.moteur.info(id) {
+            texte_fixe(ui, mini.x, egui::RichText::new(i).small().color(theme::TEXTE_DOUX));
+        }
+        // Pastille de modulation : « param <- Source.canal » et valeur courante animée.
+        if let Some(n) = self.history.graph().node(id) {
+            for (param, l) in &n.liaisons {
+                let valeur = self.moteur.valeur_liee(id, param).map(crate::liaison::texte_valeur).unwrap_or_default();
+                let texte = crate::liaison::resume(self.history.graph(), param, l);
+                pastille_modulation(ui, mini.x, &texte, &valeur, k);
+            }
+        }
+        if let Some(e) = self.moteur.avertissement(id) {
+            texte_fixe(ui, mini.x, egui::RichText::new(format!("Avertissement : {e}")).small().color(theme::AVERTISSEMENT));
+        }
+        if let Some(e) = self.moteur.erreur(id) {
+            bandeau_erreur(ui, mini.x, e, k);
+        }
     }
 
     /// Nœud calculé montré par un composant : la source de sa première sortie Texture.
@@ -257,17 +429,41 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let est_composant = self.history.graph().est_composant(id);
         let titre = self.title(&id);
         let nom_essai = self.titres.is_some().then(|| titre.clone());
-        let texte = if est_composant { egui::RichText::new(format!("▣ {titre}")).strong() } else { egui::RichText::new(titre) };
-        let r = ui.add(egui::Label::new(texte).sense(egui::Sense::click()));
+        // L'entête occupe toute la largeur du nœud (largeur connue de l'image précédente).
+        let largeur = ui.available_width();
+        if largeur.is_finite() && largeur > 0.0 && largeur < 4000.0 {
+            ui.set_min_width(largeur);
+        }
+        if est_composant {
+            theme::icone_composant(ui, theme::TEXTE_ENTETE);
+        }
+        let texte = if est_composant {
+            egui::RichText::new(titre).strong().color(theme::TEXTE_ENTETE)
+        } else {
+            egui::RichText::new(titre).color(theme::TEXTE_ENTETE)
+        };
+        // Titre sur une ligne ; un titre très long est coupé plutôt que d'élargir le nœud.
+        let maximum = MINIATURE.x * ECHELLE_EDITEUR * 1.4;
+        let r = ui.scope(|ui| {
+            ui.set_max_width(maximum);
+            ui.add(egui::Label::new(texte).sense(egui::Sense::hover()).truncate())
+        });
+        let r = r.inner;
         if let (Some(titres), Some(nom)) = (self.titres.as_mut(), nom_essai) {
             // Le rectangle de la réponse est dans le repère du calque du nœud (zoom et cadrage de
             // l'éditeur) : on le ramène au repère de l'écran, comme les positions de la souris.
             let ecran = ui.ctx().layer_transform_to_global(r.layer_id).map_or(r.rect, |t| t * r.rect);
             titres.push((id, nom, ecran));
         }
+        let r = match self.moteur.erreur(id) {
+            Some(e) => r.on_hover_text(egui::RichText::new(format!("Erreur : {e}")).color(theme::ERREUR_TEXTE)),
+            None => r,
+        };
         if est_composant {
+            // Le titre ne capte pas les clics (sinon Maj+clic ne sélectionnerait pas le nœud) :
+            // le double-clic est lu sur la souris.
             let r = r.on_hover_text("Double-clic : entrer dans le composant");
-            if r.double_clicked() {
+            if r.hovered() && ui.ctx().input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) {
                 *self.entrer = Some(id);
             }
         }
@@ -281,10 +477,15 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         _outputs: &[OutPin],
         snarl: &Snarl<NodeId>,
     ) -> egui::Frame {
-        if self.moteur.erreur(snarl[node]).is_some() {
-            default.stroke(Stroke::new(2.0 * ECHELLE_EDITEUR, Color32::from_rgb(230, 60, 60))).fill(Color32::from_rgb(60, 24, 24))
-        } else if self.surlignes.contains(&snarl[node]) {
-            default.stroke(Stroke::new(2.0 * ECHELLE_EDITEUR, Color32::from_rgb(110, 170, 250)))
+        let id = snarl[node];
+        let k = ECHELLE_EDITEUR;
+        let survole = self.ctx.data(|d| d.get_temp::<Option<u64>>(cle_survol(true))).flatten() == Some(id.0);
+        if self.moteur.erreur(id).is_some() {
+            default.stroke(Stroke::new(2.0 * k, theme::ERREUR)).fill(theme::ERREUR_FOND)
+        } else if self.surlignes.contains(&id) {
+            default.stroke(Stroke::new(2.0 * k, theme::ACCENT))
+        } else if survole {
+            default.stroke(Stroke::new(1.5 * k, theme::ACCENT.gamma_multiply(0.75)))
         } else {
             default
         }
@@ -298,7 +499,33 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         _outputs: &[OutPin],
         snarl: &Snarl<NodeId>,
     ) -> egui::Frame {
-        if self.moteur.erreur(snarl[node]).is_some() { default.fill(Color32::from_rgb(140, 36, 36)) } else { default }
+        let id = snarl[node];
+        if self.moteur.erreur(id).is_some() {
+            return default.fill(theme::ERREUR);
+        }
+        let categorie = self.kind_de(id).map_or("Texture", |d| theme::categorie(&d.id, &d.categorie));
+        default.fill(theme::couleur_categorie(categorie))
+    }
+
+    fn has_on_hover_popup(&mut self, node: &NodeId) -> bool {
+        self.moteur.erreur(*node).is_some()
+    }
+
+    fn show_on_hover_popup(&mut self, node: SNode, _i: &[InPin], _o: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
+        if let Some(e) = self.moteur.erreur(snarl[node]) {
+            ui.set_max_width(420.0);
+            ui.label(egui::RichText::new("Ce nœud est en erreur").strong().color(theme::ERREUR_TEXTE));
+            ui.add(egui::Label::new(egui::RichText::new(e).monospace()).wrap());
+        }
+    }
+
+    fn final_node_rect(&mut self, node: SNode, rect: Rect, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
+        // Survol : le curseur est dans le repère de l'écran, le rectangle dans celui du calque.
+        let global = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(rect, |t| t * rect);
+        if ui.ctx().input(|i| i.pointer.hover_pos()).is_some_and(|p| global.contains(p)) {
+            let id = snarl[node];
+            ui.ctx().data_mut(|d| d.insert_temp(cle_survol(false), Some(id.0)));
+        }
     }
 
     fn inputs(&mut self, node: &NodeId) -> usize {
@@ -313,8 +540,9 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let def = self.history.graph().entrees_de(snarl[pin.id.node]).into_iter().nth(pin.id.input);
         match def {
             Some(p) => {
-                ui.label(&p.nom);
-                PinInfo::circle().with_fill(couleur_port(p.type_)).with_wire_color(couleur_port(p.type_))
+                let nom = if p.optionnel { format!("{} (opt.)", p.nom) } else { p.nom.clone() };
+                etiquette_port(ui, &nom, p.type_, true);
+                info_port(p.type_)
             }
             None => PinInfo::circle(),
         }
@@ -324,8 +552,8 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let def = self.history.graph().sorties_de(snarl[pin.id.node]).into_iter().nth(pin.id.output);
         match def {
             Some(p) => {
-                ui.label(&p.nom);
-                PinInfo::circle().with_fill(couleur_port(p.type_)).with_wire_color(couleur_port(p.type_))
+                etiquette_port(ui, &p.nom, p.type_, false);
+                info_port(p.type_)
             }
             None => PinInfo::circle(),
         }
@@ -340,62 +568,9 @@ impl SnarlViewer<NodeId> for Vue<'_> {
     }
 
     fn show_body(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
+        // Le corps est posé de gauche à droite par egui-snarl : on empile son contenu.
         let id = snarl[node];
-        if self.history.graph().est_composant(id) {
-            let g = self.history.graph();
-            let interne = g.enfants(Some(id)).filter(|n| !composant::est_kind_port(&n.kind)).count();
-            let exposes = g.parametres_exposes(id).len();
-            ui.weak(format!("{interne} nœud(s), {exposes} paramètre(s) exposé(s)"));
-            if let Some(t) = self.apercu_composant(id).and_then(|s| self.apercus.id_miniature(s)) {
-                ui.add(egui::Image::new(SizedTexture::new(t, MINIATURE * ECHELLE_EDITEUR)));
-            }
-            return;
-        }
-        let k = ECHELLE_EDITEUR;
-        let mini = MINIATURE * k;
-        let courbes = self.courbes.series(id);
-        if courbes.is_empty() {
-            if let Some(v) = self.moteur.valeur(id) {
-                ui.monospace(format!("{v:+.3}"));
-            }
-        } else {
-            courbes::dessiner(ui, vec2(mini.x, 46.0 * k), courbes, self.temps, k);
-        }
-        let veut_image = self
-            .kind_de(id)
-            .is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture) || k.id == "sortie.ecran");
-        if veut_image {
-            match self.apercus.id_miniature(id) {
-                Some(t) => {
-                    ui.add(egui::Image::new(SizedTexture::new(t, mini)));
-                }
-                None => {
-                    let (r, _) = ui.allocate_exact_size(mini, egui::Sense::hover());
-                    ui.painter().rect_filled(r, 2.0 * k, Color32::from_gray(20));
-                }
-            }
-        }
-        if let Some(i) = self.moteur.info(id) {
-            ui.add_sized(vec2(mini.x, 0.0), egui::Label::new(egui::RichText::new(i).weak().small()).wrap());
-        }
-        // Pastille de liaison : « param ← Source.canal » et valeur courante animée.
-        if let Some(n) = self.history.graph().node(id) {
-            for (param, l) in &n.liaisons {
-                let valeur = self.moteur.valeur_liee(id, param).map(crate::liaison::texte_valeur).unwrap_or_default();
-                let texte = format!("⛓ {}  {valeur}", crate::liaison::resume(self.history.graph(), param, l));
-                ui.label(egui::RichText::new(texte).small().color(Color32::from_rgb(90, 200, 120)));
-            }
-        }
-        if let Some(e) = self.moteur.avertissement(id) {
-            ui.label(egui::RichText::new(e).small().color(Color32::from_rgb(240, 190, 80)));
-        }
-        if let Some(e) = self.moteur.erreur(id) {
-            let court: String = e.lines().take(4).collect::<Vec<_>>().join("\n");
-            ui.add_sized(
-                vec2(mini.x, 0.0),
-                egui::Label::new(egui::RichText::new(court).color(Color32::from_rgb(255, 130, 130)).small()).wrap(),
-            );
-        }
+        ui.vertical(|ui| self.corps(id, ui));
     }
 
     fn has_graph_menu(&mut self, _pos: egui::Pos2, _snarl: &mut Snarl<NodeId>) -> bool {
@@ -492,6 +667,13 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         // L'éditeur travaille à l'échelle ECHELLE_EDITEUR : on lui parle dans son repère et on
         // expose à l'application la vue du repère du graphe.
         let k = ECHELLE_EDITEUR;
+        // Survol : l'image qui s'achève devient « précédente » (lue pour le contour), la
+        // suivante repart de zéro ; les nœuds survolés la renseignent dans `final_node_rect`.
+        self.ctx.data_mut(|d| {
+            let courant = d.get_temp::<Option<u64>>(cle_survol(false)).flatten();
+            d.insert_temp(cle_survol(true), courant);
+            d.insert_temp::<Option<u64>>(cle_survol(false), None);
+        });
         let voulu = TSTransform::new(to_global.translation, to_global.scaling * k);
         let (entree_zoom, dt) = self.ctx.input(|i| (i.zoom_delta() != 1.0 || i.smooth_scroll_delta != vec2(0.0, 0.0), i.stable_dt));
         let vue = self.animation.avancer(voulu, self.cible.take(), entree_zoom, dt);

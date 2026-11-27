@@ -237,8 +237,8 @@
       "kind": "composant",
       "nom": "Lignes de niveau",
       "position": [
-        300,
-        0
+        260,
+        300
       ],
       "params": {}
     },
@@ -353,8 +353,8 @@
       "kind": "composant",
       "nom": "Disque solaire",
       "position": [
-        600,
-        0
+        800,
+        380
       ],
       "params": {}
     },
