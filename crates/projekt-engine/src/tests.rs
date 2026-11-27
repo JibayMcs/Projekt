@@ -716,3 +716,37 @@ mod usages_tests {
         }
     }
 }
+
+#[test]
+fn le_noeud_lourd_ressort_premier_du_cout_gpu() {
+    let Some(mut e) = moteur() else { return };
+    if !e.mesure_gpu_disponible() {
+        eprintln!("test sauté : requêtes de temps GPU indisponibles");
+        return;
+    }
+    e.set_resolution(512, 288);
+    let mut g = History::new(Graph::new());
+    let leger = ajouter(&mut g, "texture.couleur");
+    let lourd = ajouter(&mut g, "texture.shader");
+    let sortie = ajouter(&mut g, "sortie.ecran");
+    lier(&mut g, lourd, sortie, "entree");
+    let code = |n: u32| {
+        format!(
+            "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {{ var a = uv.x; for (var i = 0u; i < 40000u; i = i + 1u) {{ a = sin(a * 1.0001 + uv.y) + cos(a); }} return vec4<f32>(a * 0.0 + {}.0 / 1000.0, 0.0, 0.0, 1.0); }}",
+            n % 1000
+        )
+    };
+    for i in 0..60u32 {
+        param(&mut g, lourd, "code", ParamValue::Texte(code(i)));
+        param(&mut g, leger, "couleur", ParamValue::Couleur([i as f32 / 60.0, 0.0, 0.0, 1.0]));
+        e.evaluate(g.graph(), 0.0, &[leger, sortie]).unwrap();
+        let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+    e.evaluate(g.graph(), 0.0, &[leger, sortie]).unwrap();
+    let couts = e.couts_gpu();
+    assert!(e.gpu_image().is_some(), "aucune mesure d'image relue");
+    assert!(couts.len() >= 2, "coûts : {couts:?}");
+    assert_eq!(couts[0].0, lourd, "le nœud lourd doit être premier : {couts:?}");
+    assert!(couts[0].1 > e.cout_gpu(leger).unwrap(), "{couts:?}");
+    assert!(e.cadence_sortie() > 0.0);
+}

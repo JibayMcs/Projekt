@@ -7,7 +7,7 @@
 //! - `vec4 image(vec2 uv, float t)` (`uv` a son origine en haut à gauche, `t` le temps en
 //!   secondes), ou style Shadertoy `void mainImage(out vec4 fragColor, in vec2 fragCoord)`
 //!   (`fragCoord` en pixels, origine en bas à gauche) ;
-//! - alias : `p1`..`p8` (paramètres du nœud), `c1` et `c2` (ses deux couleurs, vec4), `iTime`, `iResolution` (vec3), `iChannel0`
+//! - alias : `p1`..`p8` (paramètres du nœud), `c1` et `c2` (ses deux couleurs, vec4), `iTime`, `iResolution` (vec3), `iDt` (secondes depuis l'image précédente), `iChannel0`
 //!   et `iChannel1` (les entrées `a` et `b`, à utiliser avec `texture(iChannel0, uv)`) ;
 //! - `texture(sampler2D(a, smp), uv)` reste possible pour écrire l'accès explicitement.
 
@@ -43,6 +43,7 @@ layout(location = 0) out vec4 couleur_ecran;
 #define c2 (u.t)
 #define iTime (u.globales.x)
 #define iResolution vec3(u.globales.y, u.globales.z, 1.0)
+#define iDt (u.globales.w)
 #define iChannel0 sampler2D(a, smp)
 #define iChannel1 sampler2D(b, smp)
 ";
@@ -167,7 +168,7 @@ impl Operateur for Glsl {
             r: [p("p5"), p("p6"), p("p7"), p("p8")],
             s: ctx.params.couleur("c1"),
             t: ctx.params.couleur("c2"),
-            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0],
+            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, ctx.dt],
             ..Default::default()
         };
         let (va, vb) = (ctx.vue_ou_vide("a"), ctx.vue_ou_vide("b"));

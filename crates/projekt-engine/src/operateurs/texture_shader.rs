@@ -131,7 +131,7 @@ impl Operateur for Shader {
             r: [p("p5"), p("p6"), p("p7"), p("p8")],
             s: ctx.params.couleur("c1"),
             t: ctx.params.couleur("c2"),
-            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0],
+            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, ctx.dt],
             ..Default::default()
         };
         let (va, vb) = (ctx.vue_ou_vide("a"), ctx.vue_ou_vide("b"));

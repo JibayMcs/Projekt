@@ -294,6 +294,11 @@ impl Hote for HoteMcp<'_> {
         Ok(json!({ "noeud": demande.noeud.0, "action": commande, "position": demande.position }))
     }
 
+    fn performance(&mut self) -> Result<Value, String> {
+        let Some(moteur) = self.moteur.as_deref() else { return Err(SANS_GPU.into()) };
+        Ok(crate::performance::rapport(self.projet.history.graph(), moteur))
+    }
+
     fn dossier_exemples(&self) -> Option<PathBuf> {
         dossier_exemples_par_defaut()
     }
