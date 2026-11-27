@@ -1,0 +1,6 @@
+# Zoome fort (x3) sur le nœud « Soleil en relief 3D », à la molette, centré sur le nœud.
+projet examples/v3/soleil.projekt
+attendre 3
+verifier-noeud Soleil en relief 3D
+zoomer-noeud Soleil en relief 3D | 3
+verifier-noeud Soleil en relief 3D

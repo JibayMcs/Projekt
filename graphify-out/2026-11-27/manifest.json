@@ -1,1195 +1,1195 @@
 {
   "Cargo.toml": {
-    "mtime": 1795796562.3675508,
-    "seen": 1795797355.0864007,
+    "mtime": 1795797468.5621784,
+    "seen": 1795797980.9802966,
     "ast_hash": "721849bd97135dcd50929f2ee76014e0",
     "semantic_hash": ""
   },
   "crates/projekt-app/Cargo.toml": {
-    "mtime": 1795796562.368378,
-    "seen": 1795797355.086404,
+    "mtime": 1795797468.564149,
+    "seen": 1795797980.9802997,
     "ast_hash": "bd41ebe03345b19b53b31cd77ba2f70a",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/apercus.rs": {
-    "mtime": 1795796562.3684316,
-    "seen": 1795797355.0864062,
+    "mtime": 1795797468.5642238,
+    "seen": 1795797980.9803016,
     "ast_hash": "465b923d1e5404b0d063ea917f23746e",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/app.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864074,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803026,
     "ast_hash": "8fe7381411684567dec38d3dff9e8571",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/cli.rs": {
-    "mtime": 1795796773.475792,
-    "seen": 1795797355.0864108,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803054,
     "ast_hash": "f2d616ca3186341a2a196df51b10981b",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/code.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.086412,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803064,
     "ast_hash": "8f6a2712b2c004950c6d1b92225d9424",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/ecrans.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864162,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803092,
     "ast_hash": "e0669d0545a9b58a878a9bd2d579bd07",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/gpu.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864174,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.98031,
     "ast_hash": "96d4f19cf528207875596d5aa8a7e6d9",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/lib.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864198,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.980312,
     "ast_hash": "564f8566b648babc73b0a935b6fcfcdb",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/main.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.086421,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.980313,
     "ast_hash": "d4be697140fc9547e6ba091cbe5f1ef9",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/projet.rs": {
-    "mtime": 1795796562.369111,
-    "seen": 1795797355.086426,
-    "ast_hash": "81b1ad22750efd26a78dc1586ca33f63",
+    "mtime": 1795797503.6301777,
+    "seen": 1795797980.9803176,
+    "ast_hash": "66eb539e3112af7765bd1d3c068d9fa8",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/sync.rs": {
-    "mtime": 1795796562.369111,
-    "seen": 1795797355.0864284,
+    "mtime": 1795797468.5651784,
+    "seen": 1795797980.9803195,
     "ast_hash": "bebb325db51a11521f590a23ccb02e79",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/vue.rs": {
-    "mtime": 1795796562.369111,
-    "seen": 1795797355.0864294,
+    "mtime": 1795797468.5651784,
+    "seen": 1795797980.9803205,
     "ast_hash": "15beba6a201248593cdf6b7222286689",
     "semantic_hash": ""
   },
   "crates/projekt-engine/Cargo.toml": {
-    "mtime": 1795796562.3707495,
-    "seen": 1795797355.0864375,
+    "mtime": 1795797468.5671904,
+    "seen": 1795797980.9803276,
     "ast_hash": "fbf26d1c2c090546bfc6d114ab1a69bc",
     "semantic_hash": ""
   },
   "crates/projekt-engine/build.rs": {
-    "mtime": 1795796562.3710797,
-    "seen": 1795797355.0864384,
+    "mtime": 1795797468.5675652,
+    "seen": 1795797980.9803286,
     "ast_hash": "8b0586c13ea122cacfd77a813e8d85c7",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/headless.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864446,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.9803326,
     "ast_hash": "7042ef9aae49b88b5293553fa8d683a0",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/lib.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864468,
-    "ast_hash": "a386d68f8ca91b14ed2bbf1ecfa79c90",
+    "mtime": 1795797879.4189465,
+    "seen": 1795797980.980334,
+    "ast_hash": "2286a5f1234f648bf534840d01e20587",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateur.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864477,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.9803345,
     "ast_hash": "f469012362fc7d5357e159f8f229658c",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_bruit.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864549,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803405,
     "ast_hash": "0ef065c73a2e5607c120dfe56be35865",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_constante.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.086457,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803424,
     "ast_hash": "fc9b63a124cba025d407982336f1fd44",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_declencheur.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864582,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803433,
     "ast_hash": "5a752c43b034da2fb465ab301402fa21",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_horloge.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864592,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.980344,
     "ast_hash": "5608a001c123385ae035d04d85c77568",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_lissage.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.08646,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803448,
     "ast_hash": "266ecdf9d2915923e8c6c2210827bf1c",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_maths.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.086461,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803455,
     "ast_hash": "df89b3172636f68b4261c80d739633f1",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/sortie_ecran.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864632,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803472,
     "ast_hash": "2dd6440df871738c89591210f64bba38",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_bruit.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864642,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803479,
     "ast_hash": "a6b8cb80fe2cda47ce8853cdbd53375b",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_composite.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864668,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803498,
     "ast_hash": "67415880ea9ecc24a20dc1648bfe6cf3",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_couleur.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864687,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.9803512,
     "ast_hash": "8e738af49fe624cb9648f76f585cc0b7",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_degrade.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864737,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.9803543,
     "ast_hash": "2ccc93b5eae1c197fa576d08ea9697f6",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_flou.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.086476,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.9803555,
     "ast_hash": "53925c6ee956f95d5db9cfd119a0da46",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_glsl.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864768,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.9803565,
     "ast_hash": "8e0bbcb8fb0730ad80f71bfcf7792ef5",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_mix.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864825,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803607,
     "ast_hash": "0ad453985abd4651bd2e5df14542d1b1",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_niveaux.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864835,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803615,
     "ast_hash": "4af879b91383284e34485a3a21f4860f",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_recadrage.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864854,
+    "mtime": 1795797468.5711787,
+    "seen": 1795797980.9803627,
     "ast_hash": "37e34afcc2710bb895e3f1576e15e9d5",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_retroaction.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864873,
+    "mtime": 1795797468.5711787,
+    "seen": 1795797980.980364,
     "ast_hash": "c6450cae0f62c497bf0332bbada45d52",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_seuil.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864882,
+    "mtime": 1795797468.5711787,
+    "seen": 1795797980.9803648,
     "ast_hash": "89ef800c78741f9755b31fb4abb0067b",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_shader.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864892,
+    "mtime": 1795797468.5711787,
+    "seen": 1795797980.9803655,
     "ast_hash": "20fc3a4c80fc5557f838977ffb8cc710",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_transformation.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.08649,
+    "mtime": 1795797468.5711787,
+    "seen": 1795797980.9803662,
     "ast_hash": "9302a6697e179985bd5849c08fa5ed06",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/valeur_lfo.rs": {
-    "mtime": 1795796562.3741112,
-    "seen": 1795797355.0864928,
+    "mtime": 1795797468.5721786,
+    "seen": 1795797980.9803684,
     "ast_hash": "afce575c8e01871286e2dda56c41c8ae",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/plein_ecran.rs": {
-    "mtime": 1795796562.3741112,
-    "seen": 1795797355.0864937,
+    "mtime": 1795797468.5721786,
+    "seen": 1795797980.980369,
     "ast_hash": "c25da3810c9d0cdbaf8811fdcb091e19",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/tests.rs": {
-    "mtime": 1795796987.9906573,
-    "seen": 1795797355.0864956,
-    "ast_hash": "6fd0822a0e52b4a996451e3ae7a06dc8",
+    "mtime": 1795797714.8441534,
+    "seen": 1795797980.9803705,
+    "ast_hash": "ff91dfc998a7f6f6b6705316d94ee56a",
     "semantic_hash": ""
   },
   "crates/projekt-graph/Cargo.toml": {
-    "mtime": 1795796562.3741112,
-    "seen": 1795797355.0864968,
+    "mtime": 1795797468.5731785,
+    "seen": 1795797980.9803715,
     "ast_hash": "d475c912e56ef17cfa3d72384b2ff32a",
     "semantic_hash": ""
   },
   "crates/projekt-graph/build.rs": {
-    "mtime": 1795796562.3756633,
-    "seen": 1795797355.0864975,
+    "mtime": 1795797468.5731785,
+    "seen": 1795797980.9803722,
     "ast_hash": "07ed861f52bc12b3589acdb73d1fc018",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/error.rs": {
-    "mtime": 1795796562.3759756,
-    "seen": 1795797355.0864997,
+    "mtime": 1795797468.5746686,
+    "seen": 1795797980.9803739,
     "ast_hash": "48a71a40bf1964d9fa42e91bf9fdcec8",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/graph.rs": {
-    "mtime": 1795796562.3759756,
-    "seen": 1795797355.0865006,
+    "mtime": 1795797468.5746686,
+    "seen": 1795797980.9803746,
     "ast_hash": "4712e35aa5657a1c38ee889c93d62ea5",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/history.rs": {
-    "mtime": 1795796562.3759756,
-    "seen": 1795797355.0865016,
+    "mtime": 1795797468.5746686,
+    "seen": 1795797980.9803753,
     "ast_hash": "61870fe1caa913a7d6ce5a52e04e4456",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/lib.rs": {
-    "mtime": 1795796562.3759756,
-    "seen": 1795797355.0865023,
+    "mtime": 1795797468.5746686,
+    "seen": 1795797980.980376,
     "ast_hash": "6b92d8fcb109d552ac265daef02d70cd",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_bruit.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865092,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.980381,
     "ast_hash": "ba7a459b55491e401b780b4f62255fd6",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_constante.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865111,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803827,
     "ast_hash": "0f744fa450fdbf954603bd6d89b04010",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_declencheur.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086512,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803834,
     "ast_hash": "3155683c8658b31831d0d3621ed9d266",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_horloge.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865128,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.980384,
     "ast_hash": "2f701fd374398ee1c9cbc30a428f1d4f",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_lissage.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865138,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803848,
     "ast_hash": "8697a7d30ef54bff3031a5a041937358",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_maths.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086515,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803855,
     "ast_hash": "16b90700e1742504bda84567574a745b",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/sortie_ecran.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865185,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803886,
     "ast_hash": "494e2eee2255ca5a658a3d1064adfebf",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_bruit.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865192,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803894,
     "ast_hash": "ffbe2578db926d3be8846f8ff0114217",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_composite.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865214,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803913,
     "ast_hash": "ef7afef01edbf5960541afb61d410a28",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_couleur.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086523,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803925,
     "ast_hash": "bb61d387417536661eb238d2fdd6c4af",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_degrade.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865264,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803948,
     "ast_hash": "eb93791eeb0df1ebc25b04f5b349b5d1",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_flou.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865283,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9803963,
     "ast_hash": "39e66875e8497fc2ab8f468268ad6268",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_glsl.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865293,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.980397,
     "ast_hash": "a7ad9588c1fc8df9342d9258f3a04095",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_mix.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865355,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804015,
     "ast_hash": "8d39f5b392e169e53463a0ab037fdec3",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_niveaux.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865362,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804022,
     "ast_hash": "d90884b178ba19b074af3a709a753202",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_recadrage.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086538,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804034,
     "ast_hash": "b0ba2795c46904833d321969f4798e3b",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_retroaction.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.08654,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.980405,
     "ast_hash": "f631ca2b56b32c7e7b1d41b884fe6601",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_seuil.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086541,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804058,
     "ast_hash": "f27035a1a828dc7388fb3004be100b2e",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_shader.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086542,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804065,
     "ast_hash": "96bc7dd33f817a449f6c55667eb37222",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_transformation.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865428,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.9804072,
     "ast_hash": "563d104b288d966232e98e4f6c6519b3",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/valeur_lfo.rs": {
-    "mtime": 1795796562.3771112,
-    "seen": 1795797355.086545,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.9804091,
     "ast_hash": "cabcc0573c90012d1b44c6d0ed481359",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/registry.rs": {
-    "mtime": 1795796562.3771112,
-    "seen": 1795797355.0865457,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.9804096,
     "ast_hash": "c2ad74ab475f7ed6d0403e6ed0e674f0",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/resolution.rs": {
-    "mtime": 1795796562.3771112,
-    "seen": 1795797355.086547,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.9804103,
     "ast_hash": "ac2470fe47a436e42aeab8d6cc10a60c",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/tests.rs": {
-    "mtime": 1795796562.3771112,
-    "seen": 1795797355.0865476,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.980411,
     "ast_hash": "009a5bacbf7449fec0fabd09acb23350",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/types.rs": {
-    "mtime": 1795796562.3771112,
-    "seen": 1795797355.0865488,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.9804115,
     "ast_hash": "cb8b8a1d644168ca7a55178ab5c74092",
     "semantic_hash": ""
   },
   "crates/projekt-video/Cargo.toml": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.0865629,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804223,
     "ast_hash": "3fff7cf6b555a6394e21dffc794192e5",
     "semantic_hash": ""
   },
   "crates/projekt-video/src/bin/projekt-video-probe.rs": {
-    "mtime": 1795796562.379236,
-    "seen": 1795797355.0865638,
+    "mtime": 1795797468.5805593,
+    "seen": 1795797980.9804232,
     "ast_hash": "2352b46f8cb8f057f7ac662d4cb298e9",
     "semantic_hash": ""
   },
   "crates/projekt-video/src/decoder.rs": {
-    "mtime": 1795796562.379236,
-    "seen": 1795797355.0865648,
-    "ast_hash": "6ae56bbeb4431f8c3e33fe69f76e2938",
+    "mtime": 1795797607.5911467,
+    "seen": 1795797980.980424,
+    "ast_hash": "07f80034690a814f19ae03adb4ba27fd",
     "semantic_hash": ""
   },
   "crates/projekt-video/src/lib.rs": {
-    "mtime": 1795796562.379236,
-    "seen": 1795797355.0865667,
+    "mtime": 1795797468.5805593,
+    "seen": 1795797980.9804251,
     "ast_hash": "037c9760b0426605f5c7e841baba2dbd",
     "semantic_hash": ""
   },
   "examples/coin/cube-vivant.projekt.json": {
-    "mtime": 1795796562.3803964,
-    "seen": 1795797355.0865686,
+    "mtime": 1795797468.5837977,
+    "seen": 1795797980.9804268,
     "ast_hash": "22f611f3692f5e04e8a3048120ee6f4e",
     "semantic_hash": ""
   },
   "examples/coin/scene.projekt.json": {
-    "mtime": 1795796562.3803964,
-    "seen": 1795797355.0865695,
+    "mtime": 1795797468.5837977,
+    "seen": 1795797980.9804275,
     "ast_hash": "6b1eef04d1528e3f09c5a82445987b28",
     "semantic_hash": ""
   },
   "examples/demo/scene.projekt.json": {
-    "mtime": 1795796562.3805377,
-    "seen": 1795797355.0865705,
+    "mtime": 1795797468.5842392,
+    "seen": 1795797980.980428,
     "ast_hash": "a8374aa33cd7f861325ff0e36bedb57b",
     "semantic_hash": ""
   },
   "examples/effets/aurore.json": {
-    "mtime": 1795796562.3805377,
-    "seen": 1795797355.0865715,
+    "mtime": 1795797468.5842392,
+    "seen": 1795797980.9804287,
     "ast_hash": "3da7ebeafe6ee8f4c9943633e55146d4",
     "semantic_hash": ""
   },
   "examples/effets/cubeInverse.json": {
-    "mtime": 1795796562.3806715,
-    "seen": 1795797355.0865722,
+    "mtime": 1795797468.5846186,
+    "seen": 1795797980.9804296,
     "ast_hash": "b42e9980888821f0591ce30a2e137dd5",
     "semantic_hash": ""
   },
   "examples/effets/cubeVivant.json": {
-    "mtime": 1795796562.3806715,
-    "seen": 1795797355.0865734,
+    "mtime": 1795797468.5846186,
+    "seen": 1795797980.9804304,
     "ast_hash": "e6e98ce93c5b9a93547ee8504bf34d43",
     "semantic_hash": ""
   },
   "examples/effets/orbitesPendules.json": {
-    "mtime": 1795796562.3806715,
-    "seen": 1795797355.086574,
+    "mtime": 1795797468.5846186,
+    "seen": 1795797980.9804308,
     "ast_hash": "4c358cec152d259e1db0d7d789e2ef96",
     "semantic_hash": ""
   },
   "examples/pendules/scene.projekt.json": {
-    "mtime": 1795796562.3808532,
-    "seen": 1795797355.086575,
+    "mtime": 1795797468.5851557,
+    "seen": 1795797980.9804316,
     "ast_hash": "3f2e52503f1a9d12fcb07562a4a87823",
     "semantic_hash": ""
   },
   "plugins/projekt-link/Cargo.toml": {
-    "mtime": 1795796562.4039366,
-    "seen": 1795797355.0865762,
+    "mtime": 1795797468.6752524,
+    "seen": 1795797980.9804323,
     "ast_hash": "557888d7b3e4749699c1634b386b28e8",
     "semantic_hash": ""
   },
   "plugins/projekt-link/build-windows.sh": {
-    "mtime": 1795796562.4039366,
-    "seen": 1795797355.086577,
+    "mtime": 1795797468.6752524,
+    "seen": 1795797980.9804332,
     "ast_hash": "4e5abdb8560f7255a5ee379084703dab",
     "semantic_hash": ""
   },
   "plugins/projekt-link/plugin/Cargo.toml": {
-    "mtime": 1795796562.4042099,
-    "seen": 1795797355.086578,
+    "mtime": 1795797468.6761265,
+    "seen": 1795797980.980434,
     "ast_hash": "f359993adcf11188e00f9386e1756588",
     "semantic_hash": ""
   },
   "plugins/projekt-link/plugin/src/lib.rs": {
-    "mtime": 1795796562.4042099,
-    "seen": 1795797355.0865788,
+    "mtime": 1795797468.6761265,
+    "seen": 1795797980.9804347,
     "ast_hash": "ceb184dbdd75c23cb5fa3792ce4b77d2",
     "semantic_hash": ""
   },
   "plugins/projekt-link/plugin/src/master_ui.rs": {
-    "mtime": 1795796562.4042928,
-    "seen": 1795797355.0865798,
+    "mtime": 1795797468.676389,
+    "seen": 1795797980.9804354,
     "ast_hash": "02658e0efa5881490fe086daf5c70646",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/emitter.rs": {
-    "mtime": 1795796562.4042928,
-    "seen": 1795797355.0865805,
+    "mtime": 1795797468.676389,
+    "seen": 1795797980.9804363,
     "ast_hash": "cc36641c3b143b2b11bab3d2d9b37e2e",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/launch.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865815,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.9804368,
     "ast_hash": "71b57f59ddff3da2b602918e58fb66cf",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/lib.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865824,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.9804375,
     "ast_hash": "f76506cf2c037b670bc7d68058c62fb3",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/master.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865836,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.9804382,
     "ast_hash": "6ebf8bbf67176c92545fbcdc45b7a7bf",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/osc.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865843,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.980439,
     "ast_hash": "875bc0c8dd1aac1470f70fe290f16f0e",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/queue.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865853,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.98044,
     "ast_hash": "b34ee190c085ab6dd0e510ae8015ec27",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/sender.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865865,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.9804406,
     "ast_hash": "7f85aec270066827e735a556557e31a2",
     "semantic_hash": ""
   },
   "plugins/projekt-link/src/status.rs": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865872,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.9804413,
     "ast_hash": "66e7c029631d01fc51a57ece20273956",
     "semantic_hash": ""
   },
   "scripts/build-windows.sh": {
-    "mtime": 1795796562.404417,
-    "seen": 1795797355.0865881,
+    "mtime": 1795797468.6767638,
+    "seen": 1795797980.980442,
     "ast_hash": "25fa09a12213a535fa12739ed668a9e0",
     "semantic_hash": ""
   },
   "scripts/check-rust.sh": {
-    "mtime": 1795796562.4056523,
-    "seen": 1795797355.0865893,
+    "mtime": 1795797468.6777163,
+    "seen": 1795797980.9804432,
     "ast_hash": "1b0e9a60da4c20120cc6da4fa2a83a69",
     "semantic_hash": ""
   },
   "scripts/ffmpeg-dev.sh": {
-    "mtime": 1795796562.4056523,
-    "seen": 1795797355.0865905,
+    "mtime": 1795797468.6777163,
+    "seen": 1795797980.9804442,
     "ast_hash": "2b3e79e37e3f6640e73efcc0844cb9ac",
     "semantic_hash": ""
   },
   "scripts/test-plugin.sh": {
-    "mtime": 1795796562.4056523,
-    "seen": 1795797355.0865917,
+    "mtime": 1795797468.6777163,
+    "seen": 1795797980.980445,
     "ast_hash": "3834fc9f4e17eaee9b4af5f2119feae9",
     "semantic_hash": ""
   },
   "scripts/video-probe.sh": {
-    "mtime": 1795796562.4056523,
-    "seen": 1795797355.0865924,
+    "mtime": 1795797468.6777163,
+    "seen": 1795797980.9804456,
     "ast_hash": "fd9628d2b797ddea5240212516ea696f",
     "semantic_hash": ""
   },
   "README.md": {
-    "mtime": 1795797327.7691796,
-    "seen": 1795797355.0865936,
+    "mtime": 1795797468.5631783,
+    "seen": 1795797980.9804466,
     "ast_hash": "16f86f3c86aecd3ebe4328b0693d63dc",
     "semantic_hash": ""
   },
   "docs/ajouter-un-noeud.md": {
-    "mtime": 1795796562.379236,
-    "seen": 1795797355.0865943,
+    "mtime": 1795797468.581179,
+    "seen": 1795797980.9804473,
     "ast_hash": "5acd9d23556a79f6d2689ff4bec8e0ed",
     "semantic_hash": ""
   },
   "docs/projekt-link.md": {
-    "mtime": 1795796562.379762,
-    "seen": 1795797355.0865977,
+    "mtime": 1795797468.581179,
+    "seen": 1795797980.9804494,
     "ast_hash": "84197c408a57cb35b9c296ff1b01b1ac",
     "semantic_hash": ""
   },
   "docs/video-v3.md": {
-    "mtime": 1795796562.379762,
-    "seen": 1795797355.0865984,
-    "ast_hash": "2a5fa89eb2fa0808f03355f4169259cc",
+    "mtime": 1795797921.824772,
+    "seen": 1795797980.9804504,
+    "ast_hash": "25d993136af4fd71fae25112ab07776c",
     "semantic_hash": ""
   },
   "docs/windows-v3.md": {
-    "mtime": 1795796562.379762,
-    "seen": 1795797355.0865996,
+    "mtime": 1795797468.5821788,
+    "seen": 1795797980.980451,
     "ast_hash": "5d513234a4510cfe8d1876cb8e101ad8",
     "semantic_hash": ""
   },
   "plugins/projekt-link/README.md": {
-    "mtime": 1795796562.4039366,
-    "seen": 1795797355.0866015,
+    "mtime": 1795797468.6752524,
+    "seen": 1795797980.9804523,
     "ast_hash": "4f28a8dd51b06fbdae46c945dc0030d2",
     "semantic_hash": ""
   },
   "examples/coin/apercu.png": {
-    "mtime": 1795796562.3800993,
-    "seen": 1795797355.0866022,
+    "mtime": 1795797468.5830786,
+    "seen": 1795797980.980453,
     "ast_hash": "06fd2a0ee12d6fef81a1fc376f6eb8fa",
     "semantic_hash": ""
   },
   "examples/coin/mask.png": {
-    "mtime": 1795796562.3803964,
-    "seen": 1795797355.0866032,
+    "mtime": 1795797468.5837977,
+    "seen": 1795797980.980454,
     "ast_hash": "c7d4d381917d623e115e59619bb73427",
     "semantic_hash": ""
   },
   "examples/coin/print.png": {
-    "mtime": 1795796562.3803964,
-    "seen": 1795797355.0866044,
+    "mtime": 1795797468.5837977,
+    "seen": 1795797980.9804547,
     "ast_hash": "2004865007e2c20e624cc6c06cc899a8",
     "semantic_hash": ""
   },
   "examples/demo/mask.png": {
-    "mtime": 1795796562.3803964,
-    "seen": 1795797355.0866053,
+    "mtime": 1795797468.5837977,
+    "seen": 1795797980.9804554,
     "ast_hash": "de13c62cbcc059bdaf777dc3493e9ca1",
     "semantic_hash": ""
   },
   "examples/demo/print.png": {
-    "mtime": 1795796562.3805377,
-    "seen": 1795797355.0866063,
+    "mtime": 1795797468.5842392,
+    "seen": 1795797980.980456,
     "ast_hash": "e2b9519b02aaaac0d51cdbfc9dcbea2d",
     "semantic_hash": ""
   },
   "examples/pendules/mask.png": {
-    "mtime": 1795796562.3806715,
-    "seen": 1795797355.0866075,
+    "mtime": 1795797468.5846186,
+    "seen": 1795797980.980457,
     "ast_hash": "c7d4d381917d623e115e59619bb73427",
     "semantic_hash": ""
   },
   "examples/pendules/print.png": {
-    "mtime": 1795796562.3808532,
-    "seen": 1795797355.0866084,
+    "mtime": 1795797468.5851557,
+    "seen": 1795797980.9804575,
     "ast_hash": "56047d582a82928b11ef450718f24df1",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/bibliotheque.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864089,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803042,
     "ast_hash": "c387cb05609f8617c7b1206d5621dfbe",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/commentaires.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864134,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803073,
     "ast_hash": "476a19b3dfd8355dce6d8dcfb6477eac",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/courbes.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864148,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803083,
     "ast_hash": "7cd74b4bcaa4bcdac9c2d09fd0f14db1",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/liaison.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864186,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803112,
     "ast_hash": "e70a048d8752abf9f8c80a3fe99612a3",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/presse_papiers.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864248,
+    "mtime": 1795797468.5651784,
+    "seen": 1795797980.9803166,
     "ast_hash": "338df187fa027136946fd7a9902c5474",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/recherche.rs": {
-    "mtime": 1795796562.369111,
-    "seen": 1795797355.0864275,
+    "mtime": 1795797468.5651784,
+    "seen": 1795797980.9803188,
     "ast_hash": "500d5f28554fd076c40806c2d2db1624",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/ableton.rs": {
-    "mtime": 1795796562.3710797,
-    "seen": 1795797355.0864398,
+    "mtime": 1795797468.5675652,
+    "seen": 1795797980.9803293,
     "ast_hash": "261d0333d07fdf842573dd2045c9f78e",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/fichiers.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864434,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.9803317,
     "ast_hash": "a10cd328d498ee220d6c1045a9a956f2",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/ableton_macros.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864487,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.9803357,
     "ast_hash": "5bf3eac3f1b29201d6d0e6e9d08de237",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/ableton_niveau.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864496,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803364,
     "ast_hash": "c0a1f5f3edfcde2b2ba8cd3bc5250fcc",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/ableton_notes.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864506,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803371,
     "ast_hash": "c8ba4f0aaa42beb21786bae41b8ce270",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/ableton_presence.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864518,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.980338,
     "ast_hash": "8b4092f4a993d60e653eb78d6a0fbb58",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/ableton_transport.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.086453,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.980339,
     "ast_hash": "f77310cd3878a1c7a5385b4adb1fe27d",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_image.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864778,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803572,
     "ast_hash": "602aadc403b3e63a50d69730c1de4a5a",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_video.rs": {
-    "mtime": 1795796562.3741112,
-    "seen": 1795797355.086491,
+    "mtime": 1795797468.5721786,
+    "seen": 1795797980.9803672,
     "ast_hash": "0c98d32054ee24ca5917580c5826e495",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/composant.rs": {
-    "mtime": 1795796562.3756633,
-    "seen": 1795797355.0864985,
+    "mtime": 1795797468.5731785,
+    "seen": 1795797980.980373,
     "ast_hash": "f3e0a842d2a4fd86321f8707e35d0072",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/ableton_macros.rs": {
-    "mtime": 1795796562.3759756,
-    "seen": 1795797355.0865035,
+    "mtime": 1795797468.5746686,
+    "seen": 1795797980.9803767,
     "ast_hash": "b4f5dddc2b00c2db0e4eed470027db8c",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/ableton_niveau.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865045,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803774,
     "ast_hash": "6995f732e2737edf582428accdc4d711",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/ableton_notes.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865054,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803784,
     "ast_hash": "a9ef627801922d6b7fdea3960a573d42",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/ableton_presence.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865066,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803789,
     "ast_hash": "7ffe17d1d4874f3dcc010a39538ecf4e",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/ableton_transport.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865076,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803796,
     "ast_hash": "ab4c7013587a8c9f926972f935b2617e",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/composant.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865157,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803865,
     "ast_hash": "94eb8b2d8e1f8220b083408fc28fe291",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/composant_entree.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865164,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.980387,
     "ast_hash": "d66658061758def5178ea22e35e9b773",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/composant_sortie.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865176,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.980388,
     "ast_hash": "143250384872380ebaf3f41a10d90fb2",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_image.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865304,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.980398,
     "ast_hash": "1c51451c2c60e9c87496fe2bcc7fb3d8",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_video.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865438,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.980408,
     "ast_hash": "b3dc54bb4dca9424180d80755a530981",
     "semantic_hash": ""
   },
   "crates/projekt-link/Cargo.toml": {
-    "mtime": 1795796562.3771112,
-    "seen": 1795797355.08655,
+    "mtime": 1795797468.5771787,
+    "seen": 1795797980.9804125,
     "ast_hash": "29d8f470cf2e4bce6d6eddf330175c12",
     "semantic_hash": ""
   },
   "crates/projekt-link/src/bin/projekt-link-sim.rs": {
-    "mtime": 1795796562.3783195,
-    "seen": 1795797355.086551,
+    "mtime": 1795797468.5788677,
+    "seen": 1795797980.9804132,
     "ast_hash": "96a31fa80947a12d484e6227664c763f",
     "semantic_hash": ""
   },
   "crates/projekt-link/src/lib.rs": {
-    "mtime": 1795796562.3783195,
-    "seen": 1795797355.086552,
+    "mtime": 1795797468.5788677,
+    "seen": 1795797980.980414,
     "ast_hash": "5a662295da0df0f03549287bc408bc65",
     "semantic_hash": ""
   },
   "crates/projekt-link/src/server.rs": {
-    "mtime": 1795796562.3783195,
-    "seen": 1795797355.0865529,
+    "mtime": 1795797468.5788677,
+    "seen": 1795797980.9804146,
     "ast_hash": "126c8fc5bc717895719f9db49f762d16",
     "semantic_hash": ""
   },
   "crates/projekt-link/src/state.rs": {
-    "mtime": 1795796562.3783195,
-    "seen": 1795797355.0865538,
+    "mtime": 1795797468.5788677,
+    "seen": 1795797980.9804156,
     "ast_hash": "c889c9bfb86f0f0fb13d3532790f2c79",
     "semantic_hash": ""
   },
   "crates/projekt-video/src/lecteur.rs": {
-    "mtime": 1795796562.379236,
-    "seen": 1795797355.0865657,
+    "mtime": 1795797468.5805593,
+    "seen": 1795797980.9804246,
     "ast_hash": "5fa1bbdb323ce6dd59c5534dbb4108a4",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/master.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864222,
+    "mtime": 1795797468.564299,
+    "seen": 1795797980.9803147,
     "ast_hash": "2cd750704bf0c70a85ef28ec048a84e1",
     "semantic_hash": ""
   },
   ".mcp.json": {
-    "mtime": 1795796562.3675508,
-    "seen": 1795797355.0863938,
+    "mtime": 1795797468.5621784,
+    "seen": 1795797980.9802914,
     "ast_hash": "3c2488b71578b31d119fdaf21d1bb607",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/mcp.rs": {
-    "mtime": 1795796562.3684835,
-    "seen": 1795797355.0864236,
+    "mtime": 1795797468.5651784,
+    "seen": 1795797980.9803157,
     "ast_hash": "d6062a008e35d4c9960cfe342e227bf0",
     "semantic_hash": ""
   },
   "crates/projekt-app/tests/mcp.rs": {
-    "mtime": 1795796562.369111,
-    "seen": 1795797355.0864305,
+    "mtime": 1795797468.5651784,
+    "seen": 1795797980.9803216,
     "ast_hash": "1713c4b2911cf17e9bc8307bad08bf96",
     "semantic_hash": ""
   },
   "crates/projekt-audio/Cargo.toml": {
-    "mtime": 1795796562.369111,
-    "seen": 1795797355.0864315,
+    "mtime": 1795797468.5661783,
+    "seen": 1795797980.9803224,
     "ast_hash": "a7d7a610a4090d30d7203efa74235720",
     "semantic_hash": ""
   },
   "crates/projekt-audio/src/analyse.rs": {
-    "mtime": 1795796562.3706214,
-    "seen": 1795797355.0864325,
+    "mtime": 1795797468.5670369,
+    "seen": 1795797980.9803233,
     "ast_hash": "50e5b8fa06d64e730d87c802ca474666",
     "semantic_hash": ""
   },
   "crates/projekt-audio/src/lib.rs": {
-    "mtime": 1795796562.3707495,
-    "seen": 1795797355.0864336,
+    "mtime": 1795797468.5671904,
+    "seen": 1795797980.980324,
     "ast_hash": "c38c6ca61225e247f54a9b933d6c5c2a",
     "semantic_hash": ""
   },
   "crates/projekt-audio/src/service.rs": {
-    "mtime": 1795796562.3707495,
-    "seen": 1795797355.086436,
-    "ast_hash": "38b909f1e9e8e8a4efb885b26c5a9a5f",
+    "mtime": 1795797646.0842485,
+    "seen": 1795797980.9803267,
+    "ast_hash": "22487b2be8d9cda08a16d17f8887f418",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/audio_analyse.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.086454,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803398,
     "ast_hash": "1d40bb460b50441b361f84a616a5fc83",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/audio_analyse.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865083,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803805,
     "ast_hash": "3d2f3eedc9e0eade999f304cecb13604",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/Cargo.toml": {
-    "mtime": 1795796562.3783195,
-    "seen": 1795797355.0865548,
+    "mtime": 1795797468.5788677,
+    "seen": 1795797980.9804163,
     "ast_hash": "6a91b8d79b6dd330e83bafd9cfbcc061",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/commandes.rs": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.086557,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804177,
     "ast_hash": "0581b3ad1547151ad100230783faff2b",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/lib.rs": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.086559,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804192,
     "ast_hash": "273c0706e03226f36db0066c29fa520a",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/outils.rs": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.08656,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804199,
     "ast_hash": "8907ad6cd75f64dd08cb22e6e66588a7",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/serveur.rs": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.086561,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804208,
     "ast_hash": "aa94f30c6ce2d24818b6ae5789669bb6",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/tests/outils.rs": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.0865617,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804213,
     "ast_hash": "997ef93c70557f7ac8cdcaf77db3f842",
     "semantic_hash": ""
   },
   "docs/mcp-v3.md": {
-    "mtime": 1795796562.379762,
-    "seen": 1795797355.0865963,
-    "ast_hash": "ca0af080015a1a5d97e4351994da714a",
+    "mtime": 1795797912.4495862,
+    "seen": 1795797980.9804487,
+    "ast_hash": "eabe715e8571e85468c04986702d2225",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/canaux.rs": {
-    "mtime": 1795796562.3785818,
-    "seen": 1795797355.0865562,
+    "mtime": 1795797468.5794442,
+    "seen": 1795797980.980417,
     "ast_hash": "0d86d2ff059a2a46487107b28d837e76",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/historique.rs": {
-    "mtime": 1795796562.378626,
-    "seen": 1795797355.086558,
+    "mtime": 1795797468.579536,
+    "seen": 1795797980.9804184,
     "ast_hash": "ae4dc961e0ad6284e737a57418ab3186",
     "semantic_hash": ""
   },
   "crates/projekt-audio/src/pulse.rs": {
-    "mtime": 1795796562.3707495,
-    "seen": 1795797355.086435,
+    "mtime": 1795797468.5671904,
+    "seen": 1795797980.9803255,
     "ast_hash": "5efe6b0097d31134e03f4e0f49a95b68",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/compute.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864413,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.98033,
     "ast_hash": "a976d76cc05905dbb6978f974c769ca3",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/etat_gpu.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864422,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.9803307,
     "ast_hash": "3fac59f01313353cf007a187bdcab469",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/liaisons.rs": {
-    "mtime": 1795796562.3711896,
-    "seen": 1795797355.0864456,
+    "mtime": 1795797468.5676937,
+    "seen": 1795797980.9803333,
     "ast_hash": "fe20ecb88b2871f6ddfb447c0c38b1db",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/rendu3d.rs": {
-    "mtime": 1795796562.3741112,
-    "seen": 1795797355.0864947,
+    "mtime": 1795797468.5721786,
+    "seen": 1795797980.9803698,
     "ast_hash": "5eaa1f22b1732660afb294c2d0bbdcc9",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_camera3d.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.086456,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803414,
     "ast_hash": "3c493bef577a8a06a9316fd8f8eb9c80",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/scene_3d.rs": {
-    "mtime": 1795796562.3720543,
-    "seen": 1795797355.0864623,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803464,
     "ast_hash": "47e2116d9484e6c3f8419edf147e7085",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_deplacement.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864747,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.980355,
     "ast_hash": "1500f14a525c24c67df263f2932e8ef8",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_lidar.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864806,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803593,
     "ast_hash": "8c4e69f149b0ca86e66645ae002bba29",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_relief3d.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864863,
+    "mtime": 1795797468.5711787,
+    "seen": 1795797980.9803636,
     "ast_hash": "0d3ffc95eb49536c21b462e4b925cd68",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_camera3d.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865102,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803817,
     "ast_hash": "b6a103baca196bb80b5bcaa88dc227fd",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_deplacement.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865273,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9803956,
     "ast_hash": "e19bef1f0fc0de82a91bbe1d60536d4c",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_lidar.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865333,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9803998,
     "ast_hash": "30b46026f509b68116c861be3c4f80a5",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_relief3d.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086539,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804041,
     "ast_hash": "bf173033a779e3e39d21d23bfb82277d",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_carte_couleurs.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864656,
+    "mtime": 1795797468.5686462,
+    "seen": 1795797980.9803488,
     "ast_hash": "48967388676ece414f90dddd9585f906",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_contours.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864675,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.9803505,
     "ast_hash": "9827029d71b99c604f981d27a7c05fe2",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_decalage_chromatique.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864725,
+    "mtime": 1795797468.5691786,
+    "seen": 1795797980.9803534,
     "ast_hash": "019d353c702c3440fe87ee8f021f2a67",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_incrustation_couleur.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.086479,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803576,
     "ast_hash": "68bb8cf72759740c5911270b23b97de7",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_incrustation_luminance.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864797,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803584,
     "ast_hash": "55a23f3634eb49d872475bd9af1746c3",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_masque.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864816,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.98036,
     "ast_hash": "1b1df4550ed495d01e27bb7bd6995d7d",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_particules.rs": {
-    "mtime": 1795796562.3731112,
-    "seen": 1795797355.0864842,
+    "mtime": 1795797468.5701785,
+    "seen": 1795797980.9803622,
     "ast_hash": "db71b4b2c0098a7a7a86fcfaedde0f63",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_carte_couleurs.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865204,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.98039,
     "ast_hash": "c1571063f1b3331d8c26c247d669b0a0",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_contours.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086522,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803917,
     "ast_hash": "889f44ffa6bcf3c37acb965778d99c2a",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_decalage_chromatique.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865254,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.980394,
     "ast_hash": "3943c3e73a06940329ec245697c99f70",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_incrustation_couleur.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865316,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9803984,
     "ast_hash": "f586fddef8e807e137fb2c819633b312",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_incrustation_luminance.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865324,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9803991,
     "ast_hash": "29c0bc52d074c28aa3c8331c745cce7a",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_masque.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865345,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804006,
     "ast_hash": "bd08469be13bc4ebfb418e8199b7a8d0",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_particules.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.086537,
+    "mtime": 1795797468.5761788,
+    "seen": 1795797980.9804027,
     "ast_hash": "aa939870de632d34ae6b7ca02c2f3b6d",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/texture_datamosh.rs": {
-    "mtime": 1795796562.372111,
-    "seen": 1795797355.0864706,
-    "ast_hash": "19421ed7e53846fdd37267e6228bacc2",
+    "mtime": 1795797671.843229,
+    "seen": 1795797980.9803524,
+    "ast_hash": "32152d923eb38f7196aa91aa3be5da1e",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/texture_datamosh.rs": {
-    "mtime": 1795796562.376389,
-    "seen": 1795797355.0865242,
+    "mtime": 1795797468.5754583,
+    "seen": 1795797980.9803932,
     "ast_hash": "ceaf2c185f17cdf4a27c868dcf70e832",
     "semantic_hash": ""
   },
   "crates/projekt-video/tests/formats.rs": {
-    "mtime": 1795796562.379236,
-    "seen": 1795797355.0865674,
+    "mtime": 1795797468.5805593,
+    "seen": 1795797980.980426,
     "ast_hash": "d0091c77d716a23234fb070b824c58b1",
     "semantic_hash": ""
   },
   "docs/datamosh.md": {
-    "mtime": 1795796562.379762,
-    "seen": 1795797355.0865953,
+    "mtime": 1795797468.581179,
+    "seen": 1795797980.980448,
     "ast_hash": "55c89b6b5a5bf058775b53f0665125db",
     "semantic_hash": ""
   },
   "examples/v3/media/LISEZMOI.md": {
-    "mtime": 1795796562.380928,
-    "seen": 1795797355.0866005,
+    "mtime": 1795797468.585369,
+    "seen": 1795797980.9804518,
     "ast_hash": "2b9840d7d49f57ed6cf8c94714cec085",
     "semantic_hash": ""
   }

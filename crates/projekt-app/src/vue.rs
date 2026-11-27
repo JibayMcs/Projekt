@@ -2,7 +2,7 @@
 //! `Command` appliquée par l'`History` : le viewer ne touche jamais au graphe directement
 //! (ni au `Snarl`, qui est resynchronisé depuis le graphe à l'image suivante).
 
-use egui::{Color32, Stroke, emath::TSTransform, load::SizedTexture, vec2};
+use egui::{Color32, Rect, Stroke, emath::TSTransform, load::SizedTexture, vec2};
 use egui_snarl::ui::{PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
@@ -115,6 +115,8 @@ pub struct Vue<'a> {
     pub niveau: Option<NodeId>,
     /// Composant dans lequel entrer (double-clic sur son titre, menu du nœud).
     pub entrer: &'a mut Option<NodeId>,
+    /// Aide d'essai (`PROJEKT_ESSAI=1`) : en-têtes affichés cette image, à relever. `None` hors essai.
+    pub titres: Option<&'a mut Vec<(NodeId, String, Rect)>>,
 }
 
 impl Vue<'_> {
@@ -147,8 +149,15 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let id = snarl[node];
         let est_composant = self.history.graph().est_composant(id);
         let titre = self.title(&id);
+        let nom_essai = self.titres.is_some().then(|| titre.clone());
         let texte = if est_composant { egui::RichText::new(format!("▣ {titre}")).strong() } else { egui::RichText::new(titre) };
         let r = ui.add(egui::Label::new(texte).sense(egui::Sense::click()));
+        if let (Some(titres), Some(nom)) = (self.titres.as_mut(), nom_essai) {
+            // Le rectangle de la réponse est dans le repère du calque du nœud (zoom et cadrage de
+            // l'éditeur) : on le ramène au repère de l'écran, comme les positions de la souris.
+            let ecran = ui.ctx().layer_transform_to_global(r.layer_id).map_or(r.rect, |t| t * r.rect);
+            titres.push((id, nom, ecran));
+        }
         if est_composant {
             let r = r.on_hover_text("Double-clic : entrer dans le composant");
             if r.double_clicked() {

@@ -11,6 +11,7 @@ pub mod code;
 pub mod commentaires;
 pub mod courbes;
 pub mod ecrans;
+pub mod essai;
 pub mod gpu;
 pub mod liaison;
 pub mod master;

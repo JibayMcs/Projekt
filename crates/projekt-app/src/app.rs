@@ -21,6 +21,7 @@ use crate::courbes::HistoriqueCanaux;
 use crate::presse_papiers::{self, Presse};
 use crate::recherche;
 use crate::ecrans::{self, Ecran};
+use crate::essai;
 use crate::gpu;
 use crate::liaison;
 use crate::mcp::{self, HoteMcp, Mcp};
@@ -203,6 +204,8 @@ pub struct App {
     /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
     peripheriques_audio: Vec<String>,
     peripheriques_maj: Option<Instant>,
+    /// Aides d'essai (`PROJEKT_ESSAI=1`) : positions des en-têtes écrites pour le banc visuel.
+    essai: Option<essai::Positions>,
 }
 
 impl App {
@@ -286,6 +289,7 @@ impl App {
             edition_ableton: None,
             peripheriques_audio: Vec::new(),
             peripheriques_maj: None,
+            essai: essai::Positions::depuis_env(),
         }
     }
 
@@ -1223,6 +1227,7 @@ impl App {
         // SnarlWidget peut être infini (contenu), ce qui cassait le cadrage à l'entrée d'un
         // composant (translation infinie, éditeur noir).
         let zone_editeur = ui.available_rect_before_wrap();
+        let mut titres = self.essai.as_ref().map(|_| Vec::new());
         {
             let mut vue = Vue {
                 history: &mut self.projet.history,
@@ -1238,10 +1243,16 @@ impl App {
                 surlignes: &self.selection_manuelle,
                 niveau,
                 entrer: &mut entrer,
+                titres: titres.as_mut(),
             };
             SnarlWidget::new().id(id).style(SnarlStyle::new()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
         self.rect_editeur = zone_editeur;
+        if let (Some(essai), Some(titres)) = (self.essai.as_mut(), titres.as_ref())
+            && let Err(e) = essai.ecrire(zone_editeur, ui.ctx().pixels_per_point(), titres)
+        {
+            eprintln!("aide d'essai : {e}");
+        }
         if let Some(m) = message {
             self.signaler(m);
         }
