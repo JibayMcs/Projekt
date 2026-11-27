@@ -59,8 +59,12 @@ Master et l'évaluation de l'image. Toute modification passe par `History`, l'un
 modification de `projekt-graph` : `projekt_mcp::appliquer_commandes` valide le lot à blanc sur une
 copie, puis l'applique en **une seule entrée d'historique**.
 
-Le trait `Hote` : `graphe`, `appliquer`, `erreurs`, `snapshot`, `annuler`, `refaire`, et `ableton`
-(optionnel). `png_borne` encode et réduit une image pour `snapshot`.
+Le trait `Hote` : `graphe`, `appliquer`, `erreurs`, `snapshot`, `annuler`, `refaire`, `canaux`,
+`enregistrer`, `ouvrir`, et `ableton` (optionnel). `png_borne` encode et réduit une image pour `snapshot`.
+
+L'hôte de l'application (`HoteMcp`) tient le projet ouvert (`Projet`, avec son historique) et le projet
+principal quand une scène est chargée. Une ouverture par un agent (`open_project`) remplace le document
+affiché : l'application le réinitialise après le traitement des requêtes de l'image.
 
 ## Modifications et annulation
 
@@ -68,6 +72,14 @@ Le trait `Hote` : `graphe`, `appliquer`, `erreurs`, `snapshot`, `annuler`, `refa
   resynchronise sur le graphe, comme après un geste de l'utilisateur.
 - Elle s'annule avec **Ctrl+Z** dans Projekt, et `undo` la défait aussi. Un lot de `apply_commands`
   est une seule étape : un seul Ctrl+Z (ou `undo`) annule tout le lot.
+- **Origine des modifications.** Chaque entrée de l'historique (`projekt_graph::History`) porte son
+  origine : `Origin::User` (geste à l'écran, raccourcis) ou `Origin::Mcp` (lot d'un outil MCP). Les
+  modifications du MCP passent par `History::with_origin(Origin::Mcp, ...)`. Une entrée fusionnée
+  d'un geste utilisateur et d'un lot du MCP est de l'origine `Mcp`, par prudence.
+- **Annulation par l'agent.** `undo` (et `redo`) n'agissent que si la dernière entrée vient du MCP.
+  Sinon ils refusent avec un message clair : la modification est un geste de l'utilisateur, à annuler
+  avec Ctrl+Z (ou Ctrl+Maj+Z). `force=true` annule (rétablit) quand même. Ce garde-fou est dans
+  `projekt_mcp::annuler_depuis_mcp` et `refaire_depuis_mcp`.
 - Un lot invalide n'est pas appliqué du tout (les erreurs sont listées par commande).
 - Le code d'un shader tapé dans l'éditeur mais pas encore envoyé (délai de frappe) est envoyé avant
   le traitement des requêtes. Si l'agent modifie le même code dans le même instant, la version
@@ -103,18 +115,51 @@ désormais explicite et ne dépend plus de la version de rmcp.
 | `create_shader` | Crée un nœud shader WGSL (`texture.shader`) ou GLSL (`texture.glsl`) avec son code ; renvoie son id et l'erreur de compilation éventuelle. |
 | `get_errors` | Erreurs par nœud (évalue le graphe d'abord). |
 | `snapshot` | Image PNG d'un nœud (`noeud`) ou de la sortie, en contenu image MCP ; `taille_max` borne le plus grand côté (512 par défaut, 2048 au plus). |
-| `undo` / `redo` | Annule / rétablit la dernière modification. |
+| `get_canaux` | Valeurs courantes des canaux des nœuds Canaux (`noeuds` optionnel : tous par défaut). |
+| `undo` / `redo` | Annule / rétablit la dernière modification du MCP. `force` (faux par défaut) permet de passer outre le refus sur un geste de l'utilisateur. |
+| `save_project` | Enregistre le projet ouvert, dans `chemin` s'il est donné, sinon dans son fichier. |
+| `open_project` | Ouvre un fichier `.projekt` à la place du projet courant (refusé si celui-ci a des modifications non enregistrées). |
 | `get_ableton` | Instantané de l'état Ableton (Projekt Link) s'il est disponible : `{"disponible": false}` sinon. |
 
 ### Rendu (`snapshot`)
 
 L'image est rendue par le moteur de l'application, avec le même temps que l'affichage : c'est le rendu
 réel, pas une approximation. Le nœud demandé est évalué à l'instant courant avant d'être lu. Une
-évaluation avance d'une image les nœuds à état (rétroaction) : un `snapshot` ou un `get_errors` les
-fait donc progresser d'un pas, comme une image de plus à l'écran.
+lectures (`snapshot`, `get_errors`, `get_canaux`) évaluent au temps de la dernière image. Une évaluation
+à ce même temps ne refait que les nœuds dont les entrées ont changé : un nœud qui ne mène à aucune sortie
+(ou un nœud de rétroaction déjà évalué dans l'image) n'avance donc pas d'un pas de plus. Un nœud tout juste
+ajouté est évalué à la demande, avec ses amonts.
 
 Sans adaptateur GPU, `snapshot` et `get_errors` renvoient une erreur claire ; les modifications et
 l'annulation restent disponibles.
+
+### Canaux (`get_canaux`)
+
+Les valeurs viennent du moteur, telles que la dernière image rendue les a produites : aucune évaluation
+n'est lancée, les nœuds temporels ne bougent pas. Chaque nœud donne son nom et son type, et chaque canal
+son nom et sa valeur :
+
+```json
+{"noeuds": [
+  {"id": 4, "nom": "LFO grave", "kind": "valeur.lfo", "canaux": [{"nom": "valeur", "valeur": 0.42}]},
+  {"id": 7, "nom": "Analyse", "kind": "audio.analyse", "canaux": [{"nom": "basses", "valeur": 0.1}]}
+]}
+```
+
+`audio.analyse` ne fournit ses canaux qu'avec une entrée audio ouverte : sans entrée, le nœud est listé
+avec `canaux` vide. `noeuds` demande des nœuds précis : un identifiant inconnu, ou d'un nœud qui ne produit
+pas de canaux, est une erreur. Sans GPU, l'outil répond par une erreur claire.
+
+### Enregistrement et ouverture (`save_project`, `open_project`)
+
+- `save_project` écrit le projet ouvert (ou la scène chargée) dans son fichier, ou dans `chemin` s'il est
+  donné (il devient alors le fichier du projet). Le projet principal modifié pendant une scène est enregistré aussi.
+- `open_project` ouvre un fichier à la place du projet courant. Refusé si celui-ci a des modifications non
+  enregistrées, pour ne jamais effacer un travail qui n'est que dans la copie de session. Après l'ouverture,
+  l'éditeur est réinitialisé comme après « Ouvrir ».
+- L'enregistrement automatique (environ 3 secondes après une modification) écrit le fichier ouvert, en plus
+  de la copie de session. Un projet lancé sur un chemin qui n'existe pas (`projekt mon.projekt`) est donc
+  créé à ce chemin dès le lancement, et les modifications suivantes y sont enregistrées.
 
 ### État Ableton (`get_ableton`)
 
@@ -157,7 +202,12 @@ En cas d'erreur (`isError`) : `{"applique": false, "erreurs": [{"index": 1, "mes
 ## Tests
 
 - `cargo test -p projekt-mcp` : un vrai client rmcp appelle chaque outil d'un serveur branché sur un
-  hôte en mémoire (graphe et `History` réels, rendu headless si GPU).
+  hôte en mémoire (graphe et `History` réels, rendu headless si GPU). Couvre l'annulation qui refuse un
+  geste de l'utilisateur sans `force` (geste fait avant le serveur, `banc_avec`), `get_canaux`,
+  `save_project` et `open_project`.
+- `cargo test -p projekt-app --lib` : la politique d'annulation de l'hôte réel (`HoteMcp`), l'ouverture
+  refusée sur un projet modifié, et la création du fichier d'un chemin inexistant au lancement, écrit par
+  l'enregistrement automatique.
 - `cargo test -p projekt-app --test mcp` : l'application lance le serveur (`projekt_app::mcp::lancer`),
   un client rmcp liste les outils, ajoute deux nœuds par un lot, les annule puis les rétablit, sur
   l'hôte réel (`HoteMcp`) traité dans la boucle de test comme dans la boucle d'images. Le test du port

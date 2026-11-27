@@ -18,9 +18,9 @@
     "semantic_hash": ""
   },
   "crates/projekt-app/src/app.rs": {
-    "mtime": 1795795372.9822333,
-    "seen": 1795795647.0413141,
-    "ast_hash": "961d16657ad599a69fd3dd7817caf475",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2029374,
+    "ast_hash": "8fe7381411684567dec38d3dff9e8571",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/cli.rs": {
@@ -60,9 +60,9 @@
     "semantic_hash": ""
   },
   "crates/projekt-app/src/projet.rs": {
-    "mtime": 1795795372.983497,
-    "seen": 1795795647.0413241,
-    "ast_hash": "d4055883accfaba605e7e5854ce8b98f",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2031307,
+    "ast_hash": "81b1ad22750efd26a78dc1586ca33f63",
     "semantic_hash": ""
   },
   "crates/projekt-app/src/sync.rs": {
@@ -270,15 +270,15 @@
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/history.rs": {
-    "mtime": 1795795372.9915063,
-    "seen": 1795795647.0413675,
-    "ast_hash": "f7a798042e042f8e73e56523b140ee57",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2032092,
+    "ast_hash": "61870fe1caa913a7d6ce5a52e04e4456",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/lib.rs": {
-    "mtime": 1795795372.9915063,
-    "seen": 1795795647.041368,
-    "ast_hash": "a15b6a137391ab331ace53d866482aa7",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2032106,
+    "ast_hash": "6b92d8fcb109d552ac265daef02d70cd",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/noeuds/canaux_bruit.rs": {
@@ -420,9 +420,9 @@
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/tests.rs": {
-    "mtime": 1795795372.9934971,
-    "seen": 1795795647.041393,
-    "ast_hash": "feb6fbc10e42e55f96be7039913e7683",
+    "mtime": 1795795732.4938803,
+    "seen": 1795795737.2032564,
+    "ast_hash": "009a5bacbf7449fec0fabd09acb23350",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/types.rs": {
@@ -894,15 +894,15 @@
     "semantic_hash": ""
   },
   "crates/projekt-app/src/mcp.rs": {
-    "mtime": 1795795372.9824967,
-    "seen": 1795795647.0413227,
-    "ast_hash": "eee9bff3c185c6eda1f343373998cde6",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2031274,
+    "ast_hash": "d6062a008e35d4c9960cfe342e227bf0",
     "semantic_hash": ""
   },
   "crates/projekt-app/tests/mcp.rs": {
-    "mtime": 1795795372.983497,
-    "seen": 1795795647.0413265,
-    "ast_hash": "2798d9368f1d62bedee2821894ff14f9",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.203136,
+    "ast_hash": "1713c4b2911cf17e9bc8307bad08bf96",
     "semantic_hash": ""
   },
   "crates/projekt-audio/Cargo.toml": {
@@ -954,15 +954,15 @@
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/lib.rs": {
-    "mtime": 1795795372.9949489,
-    "seen": 1795795647.0413983,
-    "ast_hash": "bec533b8d5d52d3bfad45e6e313fbaf8",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2032719,
+    "ast_hash": "273c0706e03226f36db0066c29fa520a",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/outils.rs": {
-    "mtime": 1795795372.9949489,
-    "seen": 1795795647.041399,
-    "ast_hash": "10213e0ba857b5a095743bd6e36d410b",
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2032735,
+    "ast_hash": "8907ad6cd75f64dd08cb22e6e66588a7",
     "semantic_hash": ""
   },
   "crates/projekt-mcp/src/serveur.rs": {
@@ -972,15 +972,15 @@
     "semantic_hash": ""
   },
   "crates/projekt-mcp/tests/outils.rs": {
-    "mtime": 1795795372.9949489,
-    "seen": 1795795647.0414004,
-    "ast_hash": "a2b4e907af3ad718e77f6f8918b57613",
+    "mtime": 1795795699.821454,
+    "seen": 1795795737.2032757,
+    "ast_hash": "997ef93c70557f7ac8cdcaf77db3f842",
     "semantic_hash": ""
   },
   "docs/mcp-v3.md": {
-    "mtime": 1795795372.9955645,
-    "seen": 1795795647.0414207,
-    "ast_hash": "d263f46efd80d999789f4352f72741c0",
+    "mtime": 1795795699.821454,
+    "seen": 1795795737.203315,
+    "ast_hash": "ca0af080015a1a5d97e4351994da714a",
     "semantic_hash": ""
   },
   "crates/projekt-audio/src/pulse.rs": {
@@ -1083,6 +1083,18 @@
     "mtime": 1795795524.2841349,
     "seen": 1795795647.041386,
     "ast_hash": "bd08469be13bc4ebfb418e8199b7a8d0",
+    "semantic_hash": ""
+  },
+  "crates/projekt-mcp/src/canaux.rs": {
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.2032676,
+    "ast_hash": "0d86d2ff059a2a46487107b28d837e76",
+    "semantic_hash": ""
+  },
+  "crates/projekt-mcp/src/historique.rs": {
+    "mtime": 1795795699.820454,
+    "seen": 1795795737.203271,
+    "ast_hash": "ae4dc961e0ad6284e737a57418ab3186",
     "semantic_hash": ""
   }
 }
