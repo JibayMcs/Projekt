@@ -118,6 +118,8 @@ struct EtatNoeud {
     /// Valeurs courantes des paramètres liés à un canal.
     resolus: BTreeMap<String, ParamValue>,
     duree: Option<Duration>,
+    /// Pas de temps (`Contexte::dt`) transmis au dernier calcul.
+    dt: f32,
     /// Dernier temps GPU mesuré du nœud, au dernier recalcul mesuré (requêtes de temps), voir
     /// [`Engine::cout_gpu`]. Effacé quand le nœud n'est plus évalué.
     gpu: Option<Duration>,
@@ -149,6 +151,7 @@ impl EtatNoeud {
             avertissement: None,
             resolus: BTreeMap::new(),
             duree: None,
+            dt: 0.0,
             gpu: None,
         }
     }
@@ -225,8 +228,6 @@ pub struct Engine {
     gpu: TempsGpu,
     /// Instants des dernières images de sortie réellement nouvelles (voir [`Engine::cadence_sortie`]).
     images_sortie: std::collections::VecDeque<Instant>,
-    /// Temps de l'évaluation précédente : sert à calculer `dt` (voir [`Contexte::dt`]).
-    temps_precedent: Option<f32>,
 }
 
 /// Dernières mesures GPU relues. Les nœuds et la réduction des aperçus sont mesurés sur des
@@ -284,7 +285,6 @@ impl Engine {
             mesure,
             gpu: TempsGpu::default(),
             images_sortie: std::collections::VecDeque::new(),
-            temps_precedent: None,
         }
     }
 
@@ -415,6 +415,12 @@ impl Engine {
     /// Durée CPU du dernier recalcul du nœud (encodage et soumission).
     pub fn temps_calcul(&self, node: NodeId) -> Option<Duration> {
         self.etats.get(&node)?.duree
+    }
+
+    /// Pas de temps transmis au dernier calcul du nœud : le temps écoulé depuis son calcul
+    /// précédent (voir [`Contexte::dt`]).
+    pub fn dt(&self, node: NodeId) -> Option<f32> {
+        self.etats.get(&node).map(|e| e.dt)
     }
 
     /// Vrai si les temps GPU sont mesurés (le périphérique a `TIMESTAMP_QUERY`).
@@ -566,10 +572,6 @@ impl Engine {
         let projet = self.resolution_forcee.unwrap_or(graph.resolution());
         self.resolution = projet;
         let ableton_modifie = std::mem::take(&mut self.ableton_modifie);
-        // Pas de temps : le temps écoulé depuis l'évaluation précédente, borné à une seconde
-        // (un saut de temps, ex. un retour en arrière, ne doit pas être lu comme une longue image).
-        let dt = self.temps_precedent.map_or(0.0, |t| (temps - t).clamp(0.0, 1.0));
-        self.temps_precedent = Some(temps);
 
         // Nœuds disparus du graphe (ou changés de type) : leur texture retourne au pool.
         let a_retirer: Vec<NodeId> = self
@@ -592,7 +594,10 @@ impl Engine {
         let mut encodeur =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.image") });
         self.relever_gpu();
-        let mut image_gpu = self.mesure.as_mut().and_then(|m| m.commencer(&mut encodeur));
+        // Mesure GPU commencée au premier nœud recalculé seulement : une image entièrement
+        // réutilisée ne pose aucun marqueur et ne soumet rien.
+        let mut image_gpu = None;
+        let mut mesure_commencee = false;
 
         for id in ordre {
             en_attente.remove(&id);
@@ -667,6 +672,16 @@ impl Engine {
                 continue;
             }
 
+            if !mesure_commencee {
+                mesure_commencee = true;
+                image_gpu = self.mesure.as_mut().and_then(|m| m.commencer(&mut encodeur));
+            }
+            // Pas de temps propre au nœud : le temps écoulé depuis son dernier calcul (et non
+            // depuis la dernière évaluation globale), pour qu'un nœud évalué moins souvent (aperçu
+            // animé) avance à la même vitesse qu'en sortie. Borné à une seconde : un saut de
+            // temps (retour en arrière, nœud longtemps non évalué) n'est pas lu comme une longue image.
+            let dt = if etat.evalue { (temps - etat.temps).clamp(0.0, 1.0) } else { 0.0 };
+            etat.dt = dt;
             let debut = Instant::now();
             // Texture de sortie à la résolution et au format résolus (recyclée si elle change).
             if let Some(s) = spec
@@ -779,6 +794,9 @@ impl Engine {
             while self.images_sortie.front().is_some_and(|t| maintenant.duration_since(*t) > Duration::from_secs(2)) {
                 self.images_sortie.pop_front();
             }
+        }
+        if rapport.recalcules.is_empty() {
+            return Ok(rapport);
         }
         if let (Some(m), Some(img)) = (self.mesure.as_mut(), image_gpu.as_ref()) {
             m.terminer(img, &mut encodeur);

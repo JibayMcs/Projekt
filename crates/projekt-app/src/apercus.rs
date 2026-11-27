@@ -20,6 +20,9 @@ use projekt_graph::{Graph, NodeId};
 const FORMAT_MINIATURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Largeur minimale d'une miniature réduite (pixels).
 const LARGEUR_MIN: u32 = 32;
+/// Nombre d'appels de réduction après lequel une étape intermédiaire inutilisée
+/// est libérée du pool.
+const AGE_MAX_POOL: u64 = 120;
 /// Échantillons maximaux par axe d'une étape. Une étape ne réduit jamais de plus de deux par axe
 /// (voir [`etapes_reduction`]) : deux échantillons par axe couvrent exactement la boîte.
 const ECHANTILLONS_MAX: u32 = 2;
@@ -126,7 +129,56 @@ struct Miniature {
     /// Texture du moteur dont elle est issue (change si le moteur la recrée).
     source: wgpu::Texture,
     cible: wgpu::Texture,
+    vue_cible: wgpu::TextureView,
+    /// Liaison de la première étape (lecture de la texture du moteur), réutilisée tant que la
+    /// source et la taille de la première étape ne changent pas.
+    liaison: Option<LiaisonSource>,
     id: TextureId,
+}
+
+/// Liaison (tampon uniforme et bind group) de la première étape d'une pyramide.
+struct LiaisonSource {
+    source: wgpu::Texture,
+    sortie: (u32, u32),
+    groupe: wgpu::BindGroup,
+}
+
+/// Étape intermédiaire d'une pyramide, partagée entre les nœuds (les passes d'un même encodeur
+/// s'exécutent dans l'ordre : une étape de même taille peut servir à plusieurs miniatures).
+struct Intermediaire {
+    vue: wgpu::TextureView,
+    /// Liaisons lisant cette étape, par taille de l'étape suivante (tampon uniforme compris).
+    liaisons: HashMap<(u32, u32), wgpu::BindGroup>,
+    /// Numéro de la dernière réduction qui l'a utilisée (voir [`AGE_MAX_POOL`]).
+    utilise: u64,
+}
+
+/// Pool des étapes intermédiaires, par taille : ni texture, ni tampon, ni bind group recréés
+/// à chaque rafraîchissement des aperçus animés.
+#[derive(Default)]
+struct PoolReduction {
+    etapes: HashMap<(u32, u32), Intermediaire>,
+    /// Numéro de la réduction courante.
+    appel: u64,
+}
+
+impl PoolReduction {
+    /// Vue de l'étape intermédiaire de taille `taille` (créée au premier besoin).
+    fn etape(&mut self, device: &wgpu::Device, taille: (u32, u32)) -> &mut Intermediaire {
+        let appel = self.appel;
+        let e = self.etapes.entry(taille).or_insert_with(|| {
+            let t = texture_miniature(device, taille.0, taille.1);
+            Intermediaire { vue: t.create_view(&wgpu::TextureViewDescriptor::default()), liaisons: HashMap::new(), utilise: appel }
+        });
+        e.utilise = appel;
+        e
+    }
+
+    /// Libère les étapes inutilisées depuis [`AGE_MAX_POOL`] réductions.
+    fn elaguer(&mut self) {
+        let appel = self.appel;
+        self.etapes.retain(|_, e| appel.saturating_sub(e.utilise) <= AGE_MAX_POOL);
+    }
 }
 
 /// Texture d'une miniature (ou d'une étape intermédiaire) de `largeur` × `hauteur` pixels.
@@ -143,24 +195,36 @@ fn texture_miniature(device: &wgpu::Device, largeur: u32, hauteur: u32) -> wgpu:
     })
 }
 
-/// Encode la pyramide de réductions de `source` (vue `vue`) vers `cible` : une passe par étape
-/// (voir [`etapes_reduction`]). Les étapes intermédiaires sont des textures transitoires, gardées
-/// en vie par le graphe de commandes tant qu'il n'est pas soumis.
+/// Encode la pyramide de réductions de `source` (vue `vue`) vers la miniature `m` : une passe
+/// par étape (voir [`etapes_reduction`]). Les étapes intermédiaires, leurs tampons et leurs
+/// liaisons viennent du `pool` ; la liaison de la première étape est gardée dans la miniature.
 fn encoder_pyramide(
     device: &wgpu::Device,
     r: &Reducteur,
+    pool: &mut PoolReduction,
     encodeur: &mut wgpu::CommandEncoder,
     source: &wgpu::Texture,
     vue: &wgpu::TextureView,
-    cible: &wgpu::Texture,
+    m: &mut Miniature,
 ) {
-    let etapes = etapes_reduction((source.width(), source.height()), (cible.width(), cible.height()));
+    let taille_source = (source.width(), source.height());
+    let etapes = etapes_reduction(taille_source, (m.cible.width(), m.cible.height()));
     let derniere = etapes.len() - 1;
-    let mut entree = (source.clone(), vue.clone());
+    let mut entree = taille_source;
     for (i, (w, h)) in etapes.into_iter().enumerate() {
-        let sortie = if i == derniere { cible.clone() } else { texture_miniature(device, w, h) };
-        let vue_sortie = sortie.create_view(&wgpu::TextureViewDescriptor::default());
-        let liaison = lier(device, r, (entree.0.width(), entree.0.height()), &entree.1, (w, h));
+        let liaison = if i == 0 {
+            let valide = m.liaison.as_ref().is_some_and(|l| l.source == *source && l.sortie == (w, h));
+            if !valide {
+                let groupe = lier(device, r, taille_source, vue, (w, h));
+                m.liaison = Some(LiaisonSource { source: source.clone(), sortie: (w, h), groupe });
+            }
+            m.liaison.as_ref().map(|l| l.groupe.clone()).expect("liaison de la première étape")
+        } else {
+            let e = pool.etape(device, entree);
+            let vue_entree = e.vue.clone();
+            e.liaisons.entry((w, h)).or_insert_with(|| lier(device, r, entree, &vue_entree, (w, h))).clone()
+        };
+        let vue_sortie = if i == derniere { m.vue_cible.clone() } else { pool.etape(device, (w, h)).vue.clone() };
         {
             let mut p = encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("projekt.miniature"),
@@ -179,7 +243,7 @@ fn encoder_pyramide(
             p.set_bind_group(0, &liaison, &[]);
             p.draw(0..3, 0..1);
         }
-        entree = (sortie, vue_sortie);
+        entree = (w, h);
     }
 }
 
@@ -218,6 +282,7 @@ pub struct Apercus {
     cache: HashMap<NodeId, (wgpu::Texture, TextureId)>,
     minis: HashMap<NodeId, Miniature>,
     reducteur: Option<Reducteur>,
+    pool: PoolReduction,
 }
 
 /// Nœuds des `minis` qui ne sont pas dans `visibles` : leurs miniatures sont à libérer.
@@ -303,6 +368,7 @@ impl Apercus {
     pub fn reduire(&mut self, moteur: &mut Engine, rs: &RenderState, noeuds: &[NodeId], rafraichir: &[NodeId], px: f32) {
         let device = &rs.device;
         let reducteur = self.reducteur.get_or_insert_with(|| Reducteur::new(device));
+        self.pool.appel += 1;
         let mut encodeur = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.miniatures") });
         let mut image_gpu = moteur.commencer_mesure_apercus(&mut encodeur);
         let mut renderer = rs.renderer.write();
@@ -338,16 +404,17 @@ impl Apercus {
                     }
                     None => renderer.register_native_texture(device, &vue_cible, wgpu::FilterMode::Linear),
                 };
-                self.minis.insert(n, Miniature { source: source.clone(), cible, id });
+                self.minis.insert(n, Miniature { source: source.clone(), cible, vue_cible, liaison: None, id });
             }
             let Some(m) = self.minis.get_mut(&n) else { continue };
             m.source = source.clone();
-            encoder_pyramide(device, reducteur, &mut encodeur, source, vue, &m.cible);
+            encoder_pyramide(device, reducteur, &mut self.pool, &mut encodeur, source, vue, m);
             passes += 1;
         }
         if passes == 0 {
             return;
         }
+        self.pool.elaguer();
         if let Some(image) = image_gpu.as_ref() {
             moteur.terminer_mesure_apercus(image, &mut encodeur);
         }

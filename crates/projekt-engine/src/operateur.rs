@@ -289,8 +289,9 @@ pub struct Contexte<'a> {
     pub params: Params<'a>,
     /// Temps en secondes.
     pub temps: f32,
-    /// Durée écoulée depuis l'évaluation précédente, en secondes (0 à la première, ou si le
-    /// temps n'a pas bougé). Exposée aux shaders dans `u.globales.w`. Voir `docs/ajouter-un-noeud.md`.
+    /// Durée écoulée depuis le calcul précédent de ce nœud, en secondes (0 au premier calcul,
+    /// ou si le temps n'a pas bougé ; bornée à une seconde). Propre au nœud : un nœud évalué
+    /// une image sur deux (aperçu animé) reçoit le temps écoulé depuis son propre dernier calcul. Exposée aux shaders dans `u.globales.w`. Voir `docs/ajouter-un-noeud.md`.
     pub dt: f32,
     /// Texture de sortie du nœud (nœuds Texture seulement), déjà à la résolution et au
     /// format résolus pour ce nœud.
