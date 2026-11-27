@@ -472,6 +472,128 @@ fn pendules_ableton_suivent_la_position_et_flashent() {
     );
 }
 
+/// Projet `soleil.projekt` : vidéo du Soleil (`media/soleil.mp4`), contours, relief 3D, particules,
+/// datamosh, incrustation, réactif à l'audio et à Ableton.
+const SOLEIL: &str = include_str!("../../../examples/v3/soleil.projekt");
+
+/// Moyenne de luminance (0 à 255) de l'image, canaux RGB.
+fn luminance_moyenne(img: &image::RgbaImage) -> f64 {
+    let total: f64 = img.pixels().map(|p| p.0[..3].iter().map(|c| *c as f64).sum::<f64>()).sum();
+    total / (3.0 * img.pixels().count() as f64)
+}
+
+/// Rendu du projet Soleil après 30 images évaluées, la dernière à t = 1 s (mode calé).
+fn rendre_soleil(e: &mut crate::Engine, g: &Graph) -> image::RgbaImage {
+    let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().id;
+    for k in (0..30).rev() {
+        e.evaluate(g, 1.0 - k as f32 / 30.0, &[sortie]).unwrap();
+    }
+    e.read_rgba8(sortie).unwrap()
+}
+
+/// Erreurs des nœuds du projet, hors `audio.analyse` (qui dépend du périphérique de la machine)
+/// et hors les noms `tolerees`.
+fn erreurs_soleil(e: &crate::Engine, g: &Graph, tolerees: &[&str]) -> Vec<String> {
+    g.nodes()
+        .filter(|n| n.kind != "audio.analyse" && !tolerees.contains(&n.nom.as_str()))
+        .filter_map(|n| e.erreur(n.id).map(|m| format!("« {} » : {m}", n.nom)))
+        .collect()
+}
+
+/// Dossier vide, propre au test, où ranger le média du projet.
+fn dossier_soleil(nom: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("projekt-soleil-{nom}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// `media/soleil.mp4` de remplacement, généré par ffmpeg : disque lumineux sur fond sombre et grain.
+/// Renvoie `false` si ffmpeg est absent (le test est alors sauté).
+#[cfg(feature = "video")]
+fn soleil_genere(dossier: &std::path::Path, taille: &str, secondes: u32) -> bool {
+    std::fs::create_dir_all(dossier.join("media")).unwrap();
+    std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!(
+            "nullsrc=s={taille}:r=25,geq=lum='min(255,255*exp(-((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2))/(2*(H/4)*(H/4)))+30*random(1))':cb=128:cr=170"
+        ))
+        .args(["-t", &secondes.to_string(), "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(dossier.join("media").join("soleil.mp4"))
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Sans `media/soleil.mp4`, seul le nœud vidéo signale l'erreur et le repli orangé (bruit
+/// animé et carte de couleurs, sous la vidéo) donne une image non noire.
+#[test]
+fn soleil_sans_video_rend_le_repli() {
+    let Some(mut e) = moteur() else { return };
+    let dossier = dossier_soleil("sans-video");
+    e.set_dossier_projet(Some(&dossier));
+    let g = Graph::from_json(SOLEIL).unwrap();
+    let img = rendre_soleil(&mut e, &g);
+    let video = g.nodes().find(|n| n.kind == "texture.video").unwrap();
+    assert!(e.erreur(video.id).is_some(), "la vidéo absente doit être signalée sur son nœud");
+    let inattendues = erreurs_soleil(&e, &g, &[video.nom.as_str()]);
+    assert!(inattendues.is_empty(), "erreurs de nœud inattendues : {inattendues:?}");
+    let moyenne = luminance_moyenne(&img);
+    assert!(moyenne > 3.0, "repli noir : luminance moyenne {moyenne:.1}");
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
+/// Avec une vidéo du Soleil (générée), le projet se rend sans aucune erreur de nœud.
+#[cfg(feature = "video")]
+#[test]
+fn soleil_rend_avec_la_video() {
+    let Some(mut e) = moteur() else { return };
+    let dossier = dossier_soleil("avec-video");
+    if !soleil_genere(&dossier, "640x360", 2) {
+        eprintln!("test sauté : ffmpeg indisponible");
+        return;
+    }
+    e.set_dossier_projet(Some(&dossier));
+    let g = Graph::from_json(SOLEIL).unwrap();
+    let img = rendre_soleil(&mut e, &g);
+    let erreurs = erreurs_soleil(&e, &g, &[]);
+    assert!(erreurs.is_empty(), "erreurs de nœud : {erreurs:?}");
+    let moyenne = luminance_moyenne(&img);
+    assert!(moyenne > 3.0, "image noire : luminance moyenne {moyenne:.1}");
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
+/// Cadence du projet Soleil en 1080p, avec une vidéo 1080p générée. Ignorée par défaut :
+/// `cargo test -p projekt-engine --release mesure_de_cadence_soleil -- --ignored --nocapture`.
+/// La relecture finale de l'image attend la fin des commandes GPU, comme dans la mesure du nœud vidéo.
+#[cfg(feature = "video")]
+#[test]
+#[ignore]
+fn mesure_de_cadence_soleil_1080p() {
+    let Some(mut e) = moteur() else { return };
+    e.set_resolution(1920, 1080);
+    let dossier = dossier_soleil("cadence");
+    if !soleil_genere(&dossier, "1920x1080", 4) {
+        eprintln!("mesure sautée : ffmpeg indisponible");
+        return;
+    }
+    e.set_dossier_projet(Some(&dossier));
+    let g = Graph::from_json(SOLEIL).unwrap();
+    let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().id;
+    // Échauffement : ouverture de la vidéo, remplissage des états (rétroaction, particules).
+    for k in 0..30 {
+        e.evaluate(&g, k as f32 / 60.0, &[sortie]).unwrap();
+    }
+    let images = 300;
+    let debut = std::time::Instant::now();
+    for k in 0..images {
+        e.evaluate(&g, (30 + k) as f32 / 60.0, &[sortie]).unwrap();
+    }
+    let _ = e.read_rgba8(sortie).unwrap();
+    let secondes = debut.elapsed().as_secs_f64();
+    eprintln!("soleil 1080p : {images} images en {secondes:.2} s, {:.1} i/s", images as f64 / secondes);
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
 // Aides des nœuds `ableton.*` : un état Ableton simulé, construit par les mêmes messages
 // OSC que ceux du plugin Projekt Link (`LinkState::apply`), sans réseau ni Live.
 

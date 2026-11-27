@@ -420,9 +420,9 @@
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/tests.rs": {
-    "mtime": 1795795658.6484487,
-    "seen": 1795796073.8516405,
-    "ast_hash": "feb6fbc10e42e55f96be7039913e7683",
+    "mtime": 1795796143.4187136,
+    "seen": 1795796150.10206,
+    "ast_hash": "009a5bacbf7449fec0fabd09acb23350",
     "semantic_hash": ""
   },
   "crates/projekt-graph/src/types.rs": {
@@ -618,9 +618,9 @@
     "semantic_hash": ""
   },
   "docs/ajouter-un-noeud.md": {
-    "mtime": 1795795658.6504757,
-    "seen": 1795796073.8516726,
-    "ast_hash": "ba15a248afa4ae4b9cecd024cfb2a3d1",
+    "mtime": 1795796143.4187136,
+    "seen": 1795796150.1021376,
+    "ast_hash": "5acd9d23556a79f6d2689ff4bec8e0ed",
     "semantic_hash": ""
   },
   "docs/projekt-link.md": {
@@ -1020,9 +1020,9 @@
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/rendu3d.rs": {
-    "mtime": 1795795658.6462586,
-    "seen": 1795796073.8516085,
-    "ast_hash": "e9110ab6e652c483e26057a714370543",
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019702,
+    "ast_hash": "5eaa1f22b1732660afb294c2d0bbdcc9",
     "semantic_hash": ""
   },
   "crates/projekt-engine/src/operateurs/canaux_camera3d.rs": {
@@ -1077,6 +1077,90 @@
     "mtime": 1795796052.8930225,
     "seen": 1795796073.8516347,
     "ast_hash": "bf173033a779e3e39d21d23bfb82277d",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_carte_couleurs.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019192,
+    "ast_hash": "48967388676ece414f90dddd9585f906",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_contours.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.101924,
+    "ast_hash": "9827029d71b99c604f981d27a7c05fe2",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_decalage_chromatique.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019275,
+    "ast_hash": "019d353c702c3440fe87ee8f021f2a67",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_incrustation_couleur.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019378,
+    "ast_hash": "68bb8cf72759740c5911270b23b97de7",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_incrustation_luminance.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019394,
+    "ast_hash": "55a23f3634eb49d872475bd9af1746c3",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_masque.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019428,
+    "ast_hash": "1b1df4550ed495d01e27bb7bd6995d7d",
+    "semantic_hash": ""
+  },
+  "crates/projekt-engine/src/operateurs/texture_particules.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1019473,
+    "ast_hash": "db71b4b2c0098a7a7a86fcfaedde0f63",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_carte_couleurs.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1020167,
+    "ast_hash": "c1571063f1b3331d8c26c247d669b0a0",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_contours.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.10202,
+    "ast_hash": "889f44ffa6bcf3c37acb965778d99c2a",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_decalage_chromatique.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1020231,
+    "ast_hash": "3943c3e73a06940329ec245697c99f70",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_incrustation_couleur.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.102033,
+    "ast_hash": "f586fddef8e807e137fb2c819633b312",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_incrustation_luminance.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.102034,
+    "ast_hash": "29c0bc52d074c28aa3c8331c745cce7a",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_masque.rs": {
+    "mtime": 1795796143.4177136,
+    "seen": 1795796150.1020372,
+    "ast_hash": "bd08469be13bc4ebfb418e8199b7a8d0",
+    "semantic_hash": ""
+  },
+  "crates/projekt-graph/src/noeuds/texture_particules.rs": {
+    "mtime": 1795796143.4187136,
+    "seen": 1795796150.102042,
+    "ast_hash": "aa939870de632d34ae6b7ca02c2f3b6d",
     "semantic_hash": ""
   }
 }
