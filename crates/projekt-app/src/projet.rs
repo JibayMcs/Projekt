@@ -10,6 +10,8 @@ pub const DEMO: &str = include_str!("../../../examples/v3/demo.projekt");
 pub struct Projet {
     pub history: History,
     pub chemin: Option<PathBuf>,
+    /// Graphe tel qu'enregistré (ou ouvert) : référence de [`Projet::modifie`].
+    enregistre: Graph,
     revision_enregistree: u64,
     revision_auto: u64,
 }
@@ -17,7 +19,7 @@ pub struct Projet {
 impl Projet {
     pub fn depuis_graphe(graphe: Graph, chemin: Option<PathBuf>) -> Self {
         let r = graphe.revision();
-        Self { history: History::new(graphe), chemin, revision_enregistree: r, revision_auto: r }
+        Self { enregistre: graphe.clone(), history: History::new(graphe), chemin, revision_enregistree: r, revision_auto: r }
     }
 
     pub fn vide() -> Self {
@@ -37,13 +39,18 @@ impl Projet {
     pub fn enregistrer_sous(&mut self, chemin: &Path) -> Result<(), String> {
         ecrire(chemin, &self.history.graph().to_json())?;
         self.chemin = Some(chemin.to_path_buf());
-        self.revision_enregistree = self.history.graph().revision();
+        self.enregistre = self.history.graph().clone();
+        self.revision_enregistree = self.enregistre.revision();
         Ok(())
     }
 
-    /// Modifié depuis le dernier enregistrement ?
+    /// Modifié depuis le dernier enregistrement ? Comparé sur le contenu (nœuds et liens) :
+    /// annuler jusqu'à l'état enregistré rend un projet non modifié. La révision ne sert
+    /// que de raccourci (même révision, même contenu).
     pub fn modifie(&self) -> bool {
-        self.history.graph().revision() != self.revision_enregistree
+        let g = self.history.graph();
+        g.revision() != self.revision_enregistree
+            && !(g.nodes().eq(self.enregistre.nodes()) && g.links().eq(self.enregistre.links()))
     }
 
     pub fn a_sauvegarder_auto(&self) -> bool {
@@ -103,14 +110,36 @@ impl Configuration {
     }
 
     /// Recharge l'enregistrement automatique ; à défaut (premier lancement), l'exemple.
-    pub fn charger_session(&self) -> Projet {
-        if let Ok(texte) = std::fs::read_to_string(self.autosave())
-            && let Ok(g) = Graph::from_json(&texte)
-        {
-            let chemin = std::fs::read_to_string(self.fichier_chemin()).ok().map(PathBuf::from);
-            return Projet::depuis_graphe(g, chemin);
-        }
-        Projet::demo()
+    /// Un enregistrement illisible (format d'une autre version, fichier abîmé) n'est pas
+    /// écrasé : il est renommé en `autosave.invalide-<horodatage>.projekt`, l'exemple est
+    /// chargé, et le message renvoyé est à afficher dans la barre d'état.
+    pub fn charger_session(&self) -> (Projet, Option<String>) {
+        let autosave = self.autosave();
+        let erreur = match std::fs::read_to_string(&autosave) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Projet::demo(), None),
+            Err(e) => e.to_string(),
+            Ok(texte) => match Graph::from_json(&texte) {
+                Ok(g) => {
+                    let chemin = std::fs::read_to_string(self.fichier_chemin()).ok().map(PathBuf::from);
+                    return (Projet::depuis_graphe(g, chemin), None);
+                }
+                Err(e) => e.to_string(),
+            },
+        };
+        let horodatage = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let copie = self.dossier.join(format!("autosave.invalide-{horodatage}.projekt"));
+        let message = match std::fs::rename(&autosave, &copie) {
+            Ok(()) => format!(
+                "session précédente illisible ({erreur}) : mise de côté dans {}, exemple chargé",
+                copie.display()
+            ),
+            Err(e) => format!(
+                "session précédente illisible ({erreur}) et impossible à mettre de côté ({e}) : exemple chargé"
+            ),
+        };
+        (Projet::demo(), Some(message))
     }
 }
 
@@ -155,14 +184,58 @@ mod tests {
     fn la_session_est_rechargee_et_la_demo_sert_au_premier_lancement() {
         let d = dossier_temp("session");
         let c = Configuration::dans(d.clone());
-        let mut p = c.charger_session();
+        let (mut p, avertissement) = c.charger_session();
+        assert!(avertissement.is_none());
         assert!(p.chemin.is_none());
         let id = p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
         assert!(p.a_sauvegarder_auto());
         p.sauvegarde_auto(&c).unwrap();
         assert!(!p.a_sauvegarder_auto());
-        let q = c.charger_session();
+        let (q, avertissement) = c.charger_session();
+        assert!(avertissement.is_none());
         assert!(q.history.graph().node(id.created.unwrap()).is_some());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn une_session_illisible_est_mise_de_cote_et_signalee() {
+        let d = dossier_temp("session-illisible");
+        std::fs::create_dir_all(&d).unwrap();
+        let c = Configuration::dans(d.clone());
+        std::fs::write(c.autosave(), "{ format d'une autre version").unwrap();
+        let (p, avertissement) = c.charger_session();
+        assert!(avertissement.unwrap().contains("illisible"));
+        assert_eq!(p.history.graph(), Projet::demo().history.graph());
+        assert!(!c.autosave().exists());
+        let copies: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("autosave.invalide-"))
+            .collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(std::fs::read_to_string(d.join(&copies[0])).unwrap(), "{ format d'une autre version");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn annuler_jusqu_a_l_etat_enregistre_rend_non_modifie() {
+        let d = dossier_temp("modifie");
+        let chemin = d.join("a.projekt");
+        let mut p = Projet::demo();
+        p.enregistrer_sous(&chemin).unwrap();
+        assert!(!p.modifie());
+        let n = p.history.graph().nodes().find(|n| n.kind == "texture.mix").unwrap().id;
+        p.history.apply(Command::SetParam { node: n, param: "facteur".into(), value: ParamValue::Float(0.25) }).unwrap();
+        assert!(p.modifie());
+        p.history.undo().unwrap();
+        assert!(!p.modifie());
+        // Un ajout annulé laisse le compteur d'identifiants avancé, mais le contenu est le même.
+        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        assert!(p.modifie());
+        p.history.undo().unwrap();
+        assert!(!p.modifie());
+        p.history.redo().unwrap();
+        assert!(p.modifie());
         let _ = std::fs::remove_dir_all(d);
     }
 

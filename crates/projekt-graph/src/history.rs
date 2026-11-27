@@ -44,17 +44,11 @@ impl History {
     pub fn graph(&self) -> &Graph {
         &self.graph
     }
-    pub fn into_graph(self) -> Graph {
-        self.graph
-    }
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty() || self.group.as_ref().is_some_and(|g| !g.is_empty())
     }
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
-    }
-    pub fn group_open(&self) -> bool {
-        self.group.is_some()
     }
 
     /// Applique une commande et l'enregistre. Dans un groupe ouvert, les commandes
@@ -103,6 +97,8 @@ impl History {
 
     pub fn undo(&mut self) -> Result<Option<Applied>, GraphError> {
         self.end_group();
+        // La fusion ne vaut qu'avec la commande précédente : après un undo, plus de fusion.
+        self.merge_open = false;
         let Some(e) = self.undo.pop() else { return Ok(None) };
         match self.graph.apply(e.inverse.clone()) {
             Ok(a) => {
@@ -118,6 +114,7 @@ impl History {
 
     pub fn redo(&mut self) -> Result<Option<Applied>, GraphError> {
         self.end_group();
+        self.merge_open = false;
         let Some(e) = self.redo.pop() else { return Ok(None) };
         match self.graph.apply(e.forward.clone()) {
             Ok(a) => {

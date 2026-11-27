@@ -106,14 +106,19 @@ pub struct App {
 impl App {
     fn new(rs: RenderState, chemin: Option<PathBuf>) -> Self {
         let config = Configuration::standard();
-        let mut message = None;
-        let projet = match chemin {
-            Some(c) => Projet::ouvrir(&c).unwrap_or_else(|e| {
-                message = Some((e, Instant::now()));
-                config.charger_session()
-            }),
-            None => config.charger_session(),
+        let mut avertissements = vec![];
+        let projet = match chemin.map(|c| Projet::ouvrir(&c)) {
+            Some(Ok(p)) => p,
+            ouverture => {
+                if let Some(Err(e)) = ouverture {
+                    avertissements.push(e);
+                }
+                let (p, avertissement) = config.charger_session();
+                avertissements.extend(avertissement);
+                p
+            }
         };
+        let message = (!avertissements.is_empty()).then(|| (avertissements.join(" ; "), Instant::now()));
         let moteur = Engine::new(rs.device.clone(), rs.queue.clone());
         let info = rs.adapter.get_info();
         Self {

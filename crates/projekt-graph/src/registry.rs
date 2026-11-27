@@ -78,6 +78,8 @@ impl Registry {
         self.kinds.values()
     }
 
+    /// Types d'une catégorie (sert aux tests du registre).
+    #[cfg(test)]
     pub fn par_categorie(&self, categorie: &str) -> Vec<&NodeKindDef> {
         self.list().filter(|k| k.categorie == categorie).collect()
     }
@@ -114,7 +116,7 @@ impl Registry {
             "code",
             "Code WGSL",
             ParamValue::Texte(
-                "fn effet(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }".into(),
+                "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }".into(),
             ),
         )];
         for i in 1..=4 {

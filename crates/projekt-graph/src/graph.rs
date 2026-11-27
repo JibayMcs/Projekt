@@ -136,6 +136,9 @@ impl Graph {
             return Err(GraphError::CompteurIncoherent { suivant: g.next_id, max });
         }
         for n in g.nodes.values() {
+            if n.nom.trim().is_empty() {
+                return Err(GraphError::NomVide);
+            }
             let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
             for (k, v) in &n.params {
                 let pd = def
@@ -205,6 +208,9 @@ impl Graph {
                 let id = node.id;
                 if self.nodes.contains_key(&id) {
                     return Err(GraphError::NoeudExistant(id));
+                }
+                if node.nom.trim().is_empty() {
+                    return Err(GraphError::NomVide);
                 }
                 let def = registry().get(&node.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(node.kind.clone()))?;
                 check_pos(node.position)?;

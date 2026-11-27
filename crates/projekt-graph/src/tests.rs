@@ -221,6 +221,26 @@ fn regroupement_des_gestes() {
 }
 
 #[test]
+fn pas_de_fusion_apres_undo_ou_redo() {
+    let mut h = History::new(Graph::new());
+    let n = h.apply(Command::AddNode { kind: "texture.bruit".into(), position: [0.0; 2], nom: None }).unwrap().created.unwrap();
+    let echelle = |h: &History| h.graph().node(n).unwrap().params["echelle"].clone();
+    h.apply_with_key(set(n, "echelle", 1.0), "k").unwrap();
+    h.apply_with_key(set(n, "echelle", 2.0), "j").unwrap();
+    h.undo().unwrap();
+    assert_eq!(echelle(&h), ParamValue::Float(1.0));
+    // Même clé que l'entrée devenue la dernière : une nouvelle entrée, pas une fusion.
+    h.apply_with_key(set(n, "echelle", 3.0), "k").unwrap();
+    h.undo().unwrap();
+    assert_eq!(echelle(&h), ParamValue::Float(1.0));
+    // Idem après un redo.
+    h.redo().unwrap();
+    h.apply_with_key(set(n, "echelle", 5.0), "k").unwrap();
+    h.undo().unwrap();
+    assert_eq!(echelle(&h), ParamValue::Float(3.0));
+}
+
+#[test]
 fn lot_dans_historique_une_entree() {
     let mut h = History::new(Graph::new());
     h.apply_batch(vec![
@@ -290,6 +310,30 @@ fn chargement_refuse_un_compteur_ou_un_identifiant_incoherent() {
     assert_eq!(Graph::from_json(&faux), Err(GraphError::IdentifiantIncoherent(NodeId(2))));
     // Le fichier sain se recharge.
     assert!(Graph::from_json(&json).is_ok());
+}
+
+#[test]
+fn nom_vide_refuse_au_chargement_et_a_la_restauration() {
+    let mut g = Graph::new();
+    let n = add(&mut g, "texture.bruit");
+    let json = g.to_json();
+    let faux = json.replacen("\"nom\": \"Bruit\"", "\"nom\": \"  \"", 1);
+    assert_ne!(faux, json);
+    assert_eq!(Graph::from_json(&faux), Err(GraphError::NomVide));
+    let mut noeud = g.node(n).unwrap().clone();
+    g.apply(Command::RemoveNode { node: n }).unwrap();
+    let avant = g.clone();
+    noeud.nom = String::new();
+    assert_eq!(g.apply(Command::RestoreNode { node: noeud, links: vec![] }), Err(GraphError::NomVide));
+    assert_eq!(g, avant);
+}
+
+#[test]
+fn shader_par_defaut_au_contrat_image() {
+    let k = registry().get("texture.shader").unwrap();
+    let ParamValue::Texte(code) = &k.parametre("code").unwrap().defaut else { panic!("code non textuel") };
+    assert!(code.contains("fn image(uv: vec2<f32>, t: f32)"));
+    assert!(!code.contains("fn effet"));
 }
 
 #[test]

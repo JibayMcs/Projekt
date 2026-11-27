@@ -3,6 +3,7 @@ name = "projekt-video"
 description = "Décodage vidéo de Projekt (types toujours, décodeur ffmpeg derrière la feature `ffmpeg`)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [features]

@@ -69,7 +69,8 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 ///
 /// Contrat du code utilisateur :
 /// - il définit `fn image(uv: vec2<f32>, t: f32) -> vec4<f32>` (`uv` a son origine en haut à
-///   gauche) ; l'ancien `fn effet(uv)` reste accepté via [`ADAPTATEUR_EFFET`] ;
+///   gauche), comme le code par défaut du registre ; l'ancien `fn effet(uv)` reste accepté
+///   via [`ADAPTATEUR_EFFET`] ;
 /// - `t` est le temps en secondes, c'est `u.q.x` ; le préambule le transmet à chaque image ;
 /// - `p1`..`p4` sont les paramètres du nœud (`u.p.x`..`u.p.w`), `a` et `b` les entrées,
 ///   `smp` le sampler et `echantillon(tex, uv)` lit une texture ;
@@ -95,7 +96,8 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Adaptateur pour l'ancien code par défaut du registre (`fn effet(uv)`).
+/// Compatibilité : les projets enregistrés avant le contrat `fn image(uv, t)` portent encore
+/// l'ancien code par défaut du registre (`fn effet(uv)`) ; cet adaptateur le relaie.
 pub const ADAPTATEUR_EFFET: &str = r#"
 fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return effet(uv); }
 "#;

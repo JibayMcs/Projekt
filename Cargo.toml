@@ -9,6 +9,8 @@ exclude = ["plugins"]
 edition = "2024"
 license = "MIT"
 version = "0.3.0"
+# Chaînes de `let` (`if let … && let …`) : stables depuis Rust 1.88 avec l'édition 2024.
+rust-version = "1.88"
 
 # Versions communes à toutes les crates : une crate la reprend par `dep.workspace = true`.
 [workspace.dependencies]
@@ -22,3 +24,4 @@ thiserror = "2"
 pollster = "0.4"
 bytemuck = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+dirs = "6"

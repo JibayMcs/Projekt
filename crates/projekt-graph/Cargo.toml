@@ -3,6 +3,7 @@ name = "projekt-graph"
 description = "Modèle du graphe de nœuds de Projekt (sans GPU)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

@@ -2050,11 +2050,8 @@ dependencies = [
  "egui",
  "egui-snarl",
  "image",
- "pollster 0.4.0",
  "projekt-engine",
  "projekt-graph",
- "serde",
- "serde_json",
  "wgpu",
 ]
 
