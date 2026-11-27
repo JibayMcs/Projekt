@@ -10,6 +10,7 @@ use eframe::egui_wgpu::RenderState;
 use egui::{Color32, Key, Modifiers, Pos2, Rect, ViewportBuilder, ViewportId, emath::TSTransform, pos2, vec2};
 use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
+use projekt_graph::rangement;
 use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
@@ -80,6 +81,8 @@ enum Act {
     Redetecter,
     Grouper,
     Degrouper,
+    /// Range la sélection, ou le niveau affiché si rien n'est sélectionné (Ctrl+R).
+    Ranger,
     /// Affiche un composant (`None` : la racine).
     Niveau(Option<NodeId>),
     ExporterComposant(NodeId),
@@ -100,7 +103,8 @@ enum Act {
 }
 
 /// Raccourcis affichés dans le menu Aide.
-const RACCOURCIS: [(&str, &str); 20] = [
+const RACCOURCIS: [(&str, &str); 21] = [
+    ("Ctrl+R", "Ranger les nœuds de la sélection (ou du niveau) de gauche à droite"),
     ("Tab", "Rechercher et ajouter un nœud (flèches, Entrée)"),
     ("Clic droit", "Menu d'ajout, notes et cadres"),
     ("Clic, Maj+clic", "Sélectionner, ajouter à la sélection"),
@@ -434,6 +438,21 @@ impl App {
                 self.selection = self.selection_manuelle.clone();
             }
             Err(e) => self.signaler(e),
+        }
+    }
+
+    /// Range les nœuds de la sélection (ou tout le niveau affiché) de gauche à droite selon le
+    /// flux. Un seul lot de déplacements : un seul pas d'annulation.
+    fn ranger(&mut self) {
+        let niveau = self.niveau();
+        let selection = self.noeuds_selectionnes();
+        let cmd = if selection.is_empty() {
+            rangement::ranger(self.projet.history.graph(), niveau, None)
+        } else {
+            rangement::ranger(self.projet.history.graph(), niveau, Some(&selection))
+        };
+        if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
+            self.signaler(e);
         }
     }
 
@@ -843,6 +862,7 @@ impl App {
             Act::Redetecter => self.ecrans = ecrans::detecter(),
             Act::Grouper => self.grouper(),
             Act::Degrouper => self.degrouper(),
+            Act::Ranger => self.ranger(),
             Act::Niveau(n) => self.aller_au_niveau(n),
             Act::ExporterComposant(c) => {
                 let nom = self.projet.history.graph().node(c).map(|n| n.nom.clone()).unwrap_or_default();
@@ -1116,6 +1136,7 @@ impl App {
                     ("Coller  (Ctrl+V)", Act::Coller, true),
                     ("Dupliquer  (Ctrl+D)", Act::Dupliquer, a_selection),
                     ("Tout sélectionner  (Ctrl+A)", Act::ToutSelectionner, true),
+                    ("Ranger les nœuds  (Ctrl+R)", Act::Ranger, true),
                     ("Encadrer la sélection", Act::Encadrer, a_selection),
                     ("Ajouter une note", Act::AjouterCommentaire(GenreCommentaire::Note), true),
                     ("Ajouter un cadre", Act::AjouterCommentaire(GenreCommentaire::Cadre), true),
@@ -1969,7 +1990,7 @@ impl eframe::App for App {
                 if grouper {
                     actes.push(Act::Grouper);
                 }
-                let (copier, couper, colle, dupliquer, tout, cadrer, accueil, echap) = ctx.input_mut(|i| {
+                let (copier, couper, colle, dupliquer, tout, cadrer, accueil, echap, ranger) = ctx.input_mut(|i| {
                     let colle = i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None });
                     (
                         i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
@@ -1980,8 +2001,12 @@ impl eframe::App for App {
                         i.consume_key(Modifiers::NONE, Key::F),
                         i.consume_key(Modifiers::NONE, Key::Home),
                         i.key_pressed(Key::Escape),
+                        i.consume_key(Modifiers::COMMAND, Key::R),
                     )
                 });
+                if ranger && !ctx.egui_wants_keyboard_input() {
+                    actes.push(Act::Ranger);
+                }
                 if copier {
                     actes.push(Act::Copier);
                 }

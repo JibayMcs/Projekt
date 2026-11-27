@@ -12,6 +12,7 @@ mod error;
 mod graph;
 mod history;
 mod registry;
+pub mod rangement;
 pub mod resolution;
 mod types;
 

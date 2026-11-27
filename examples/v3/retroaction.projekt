@@ -7,8 +7,8 @@
       "kind": "texture.bruit",
       "nom": "Bruit",
       "position": [
-        0,
-        0
+        0.0,
+        24.0
       ],
       "params": {
         "echelle": {
@@ -27,8 +27,8 @@
       "kind": "texture.shader",
       "nom": "Disque de bruit en orbite",
       "position": [
-        260,
-        0
+        296.0,
+        0.0
       ],
       "params": {
         "code": {
@@ -53,8 +53,8 @@
       "kind": "texture.retroaction",
       "nom": "Rétroaction",
       "position": [
-        260,
-        200
+        592.0,
+        12.0
       ],
       "params": {
         "cible": {
@@ -70,8 +70,8 @@
       "kind": "texture.shader",
       "nom": "Atténuation et rotation",
       "position": [
-        520,
-        200
+        888.0,
+        0.0
       ],
       "params": {
         "code": {
@@ -96,8 +96,8 @@
       "kind": "texture.composite",
       "nom": "Composite",
       "position": [
-        780,
-        100
+        1184.0,
+        0.0
       ],
       "params": {
         "mode": {
@@ -113,8 +113,8 @@
       "kind": "sortie.ecran",
       "nom": "Sortie",
       "position": [
-        1040,
-        100
+        1480.0,
+        24.0
       ],
       "params": {}
     }

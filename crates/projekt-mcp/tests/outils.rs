@@ -254,7 +254,7 @@ async fn liste_les_outils() {
     let b = banc(false).await;
     let noms: Vec<String> = b.client.list_all_tools().await.unwrap().into_iter().map(|t| t.name.to_string()).collect();
     for attendu in [
-        "describe_capabilities", "get_graph", "apply_commands", "create_shader", "get_errors", "snapshot", "undo",
+        "describe_capabilities", "get_graph", "apply_commands", "arrange_nodes", "create_shader", "get_errors", "snapshot", "undo",
         "redo", "get_ableton", "get_canaux", "save_project", "open_project",
     ] {
         assert!(noms.iter().any(|n| n == attendu), "outil manquant : {attendu} dans {noms:?}");

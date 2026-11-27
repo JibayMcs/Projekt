@@ -13,7 +13,7 @@ use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::commandes::CommandeMcp;
+use crate::commandes::{CommandeMcp, NoeudMcp};
 use crate::{Message, Reponse, Requete, TAILLE_SNAPSHOT_DEFAUT, TAILLE_SNAPSHOT_MAX};
 
 /// Délai laissé à l'application pour répondre (elle traite le canal à chaque image).
@@ -65,8 +65,16 @@ fn inattendu() -> CallToolResult {
 pub struct ApplyCommandsParams {
     /// Lot de commandes, appliquées ensemble ou pas du tout. Chaque commande a un champ `op`
     /// : ajouter_noeud, supprimer_noeud, relier, delier, regler_parametre, lier_modulation,
-    /// delier_modulation, deplacer_noeud, renommer_noeud.
+    /// delier_modulation, deplacer_noeud, renommer_noeud, ranger_noeuds.
     pub commandes: Vec<CommandeMcp>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ArrangeNodesParams {
+    /// Composant dont les nœuds sont rangés (absent : la racine du projet).
+    pub composant: Option<u64>,
+    /// Nœuds à ranger, dans ce niveau (absent : tous les nœuds du niveau).
+    pub noeuds: Option<Vec<u64>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -141,7 +149,8 @@ impl Outils {
                 "lier_modulation": {"noeud": "id ou ref", "param": "id", "source": "id ou ref d'un noeud Canaux", "canal": "nom", "echelle": 1.0, "decalage": 0.0, "plage": "[min, max] optionnel"},
                 "delier_modulation": {"noeud": "id ou ref", "param": "id"},
                 "deplacer_noeud": {"noeud": "id ou ref", "position": "[x, y]"},
-                "renommer_noeud": {"noeud": "id ou ref", "nom": "texte"}
+                "renommer_noeud": {"noeud": "id ou ref", "nom": "texte"},
+                "ranger_noeuds": {"composant": "id d'un composant, optionnel (racine si absent)", "noeuds": "ids optionnels (tout le niveau si absent)"}
             }
         }))
     }
@@ -158,6 +167,23 @@ impl Outils {
                 "peut_refaire": e.peut_refaire,
                 "graphe": e.graphe,
             })),
+            Ok(_) => inattendu(),
+            Err(m) => texte_erreur(m),
+        }
+    }
+
+    #[tool(
+        name = "arrange_nodes",
+        description = "Range les nœuds d'un composant (ou de la racine) de gauche à droite selon le flux : colonnes par profondeur, ordre qui limite les croisements, espacement selon la taille des nœuds. Sans `noeuds`, range tout le niveau. Un seul lot, annulable d'un seul undo."
+    )]
+    async fn arrange_nodes(&self, Parameters(p): Parameters<ArrangeNodesParams>) -> CallToolResult {
+        let commande = CommandeMcp::RangerNoeuds {
+            composant: p.composant.map(NoeudMcp::Id),
+            noeuds: p.noeuds.map(|v| v.into_iter().map(NoeudMcp::Id).collect()),
+        };
+        match self.demander(Requete::Appliquer(vec![commande])).await {
+            Ok(Reponse::Appliquer(Ok(r))) => json_ok(json!({ "applique": true, "revision": r.revision })),
+            Ok(Reponse::Appliquer(Err(e))) => json_erreur(json!({ "applique": false, "erreurs": e })),
             Ok(_) => inattendu(),
             Err(m) => texte_erreur(m),
         }
