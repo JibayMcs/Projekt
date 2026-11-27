@@ -7,8 +7,9 @@ fn definition() -> NodeKindDef {
         .avec_sortie("sortie", PortType::Canaux)
         .avec_parametre(ParamDef::new(
             "device",
-            "Périphérique (vide = entrée par défaut)",
-            ParamValue::Texte(String::new()),
+            "Périphérique (sortie système = son joué par la machine ; vide = entrée par défaut)",
+            // Même nom que `projekt_audio::SORTIE_SYSTEME` (ce crate ne dépend pas de projekt-audio).
+            ParamValue::Texte("sortie système".into()),
         ))
         .avec_parametre(ParamDef::new("gain", "Gain", ParamValue::Float(1.0)).plage(0.0, 8.0))
         .avec_parametre(

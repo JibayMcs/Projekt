@@ -13,7 +13,11 @@
 
 pub mod fichiers;
 mod ableton;
+mod compute;
+mod etat_gpu;
 mod headless;
+mod liaisons;
+mod rendu3d;
 mod operateur;
 mod plein_ecran;
 
@@ -45,6 +49,11 @@ pub use plein_ecran::{OperateurPleinEcran, PipelinePleinEcran, PleinEcran, Unifo
 /// Réexporté pour [`operateur!`] : les crates qui déclarent des opérateurs n'en dépendent pas.
 #[doc(hidden)]
 pub use inventory;
+
+pub use compute::PipelineCompute;
+pub use etat_gpu::{EtatGpu, FORMAT_PROFONDEUR, TamponProfondeur, TextureHistorique};
+pub use liaisons::{Liaison, TypeLiaison};
+pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PipelineRendu3d, identite, multiplier};
 
 use operateur::Ressources;
 
@@ -146,7 +155,10 @@ pub(crate) fn creer_texture(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: format_wgpu(format),
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::STORAGE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
         view_formats: &[],
     });
     let vue = texture.create_view(&Default::default());

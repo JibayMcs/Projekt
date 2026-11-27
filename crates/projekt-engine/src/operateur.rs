@@ -8,7 +8,10 @@ use std::rc::Rc;
 
 use projekt_graph::{FormatTexture, Node, NodeId, NodeKindDef, ParamValue};
 
+use crate::compute::PipelineCompute;
+use crate::liaisons::{Liaison, TypeLiaison};
 use crate::plein_ecran::{PipelinePleinEcran, Uniformes};
+use crate::rendu3d::{Cible3d, ConfigRendu3d, Dessin, PipelineRendu3d};
 
 /// Ce que fait un nœud à chaque recalcul. L'instance est propre au nœud : ses champs sont
 /// son état persistant d'une image à l'autre (image précédente pour la rétroaction,
@@ -204,6 +207,8 @@ pub struct Ressources {
     pub(crate) sampler: wgpu::Sampler,
     pub(crate) vide: wgpu::TextureView,
     pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<PipelinePleinEcran>, String>>,
+    pipelines_compute: HashMap<String, Result<Rc<PipelineCompute>, String>>,
+    pipelines_3d: HashMap<(String, wgpu::TextureFormat), Result<Rc<PipelineRendu3d>, String>>,
 }
 
 impl Ressources {
@@ -226,7 +231,7 @@ impl Ressources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, vide, pipelines: HashMap::new() }
+        Self { sampler, vide, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new() }
     }
 }
 
@@ -371,6 +376,56 @@ impl<'a> Contexte<'a> {
         textures: &[&wgpu::TextureView],
     ) {
         pipeline.dessiner(self.device, self.encodeur, &self.ressources.sampler, cible, uniformes, textures);
+    }
+
+    /// Pipeline compute mis en cache sous `cle` : compilé à la première demande (`source` n'est
+    /// appelée que alors), partagé entre les nœuds, erreur de compilation comprise. Les
+    /// ressources sont dans le groupe 0, au binding égal à leur position dans `types`.
+    /// Une clé qui dépend du code utilisateur doit en contenir une empreinte.
+    pub fn pipeline_compute(
+        &mut self,
+        cle: &str,
+        entree: &str,
+        types: &[TypeLiaison],
+        source: impl FnOnce() -> String,
+    ) -> Result<Rc<PipelineCompute>, String> {
+        let device = self.device;
+        self.ressources
+            .pipelines_compute
+            .entry(cle.to_string())
+            .or_insert_with(|| PipelineCompute::compiler(device, cle, &source(), entree, types).map(Rc::new))
+            .clone()
+    }
+
+    /// Encode une passe compute de `groupes` groupes de travail.
+    pub fn calculer(&mut self, pipeline: &PipelineCompute, liaisons: &[Liaison<'_>], groupes: [u32; 3]) {
+        pipeline.executer(self.device, self.encodeur, liaisons, groupes);
+    }
+
+    /// Pipeline de rendu 3D mis en cache sous `cle` (et le format de `config`).
+    pub fn pipeline_3d(
+        &mut self,
+        cle: &str,
+        config: &ConfigRendu3d,
+        source: impl FnOnce() -> String,
+    ) -> Result<Rc<PipelineRendu3d>, String> {
+        let device = self.device;
+        self.ressources
+            .pipelines_3d
+            .entry((cle.to_string(), config.format))
+            .or_insert_with(|| PipelineRendu3d::compiler(device, cle, &source(), config).map(Rc::new))
+            .clone()
+    }
+
+    /// Encode une passe de rendu 3D (voir [`PipelineRendu3d::dessiner`]).
+    pub fn dessiner_3d(
+        &mut self,
+        pipeline: &PipelineRendu3d,
+        cible: &Cible3d<'_>,
+        liaisons: &[Liaison<'_>],
+        dessin: &Dessin<'_>,
+    ) {
+        pipeline.dessiner(self.device, self.encodeur, cible, liaisons, dessin);
     }
 
     /// Crée une texture de travail (passes intermédiaires, image précédente...), utilisable

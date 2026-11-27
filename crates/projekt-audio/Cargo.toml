@@ -11,3 +11,9 @@ license.workspace = true
 cpal = "0.18"
 # FFT réelle (basée sur rustfft).
 realfft = "3.5"
+
+# Sous Linux : sources « monitor » de PulseAudio / PipeWire (liste et capture de la sortie système,
+# sans pactl). Exige les en-têtes système libpulse-dev à la compilation.
+[target.'cfg(target_os = "linux")'.dependencies]
+libpulse-binding = "2.28"
+libpulse-simple-binding = "2.28"

@@ -7,7 +7,7 @@
 //! - `vec4 image(vec2 uv, float t)` (`uv` a son origine en haut à gauche, `t` le temps en
 //!   secondes), ou style Shadertoy `void mainImage(out vec4 fragColor, in vec2 fragCoord)`
 //!   (`fragCoord` en pixels, origine en bas à gauche) ;
-//! - alias : `p1`..`p4` (paramètres du nœud), `iTime`, `iResolution` (vec3), `iChannel0`
+//! - alias : `p1`..`p8` (paramètres du nœud), `c1` et `c2` (ses deux couleurs, vec4), `iTime`, `iResolution` (vec3), `iChannel0`
 //!   et `iChannel1` (les entrées `a` et `b`, à utiliser avec `texture(iChannel0, uv)`) ;
 //! - `texture(sampler2D(a, smp), uv)` reste possible pour écrire l'accès explicitement.
 
@@ -25,7 +25,7 @@ const ENTREES: &[&str] = &["a", "b"];
 /// rapportés : la ligne 1 du code saisi est celle qui suit cet en-tête.
 const PREAMBULE: &str = "\
 #version 450
-layout(set = 0, binding = 0) uniform Uniformes { vec4 p; vec4 q; vec4 r; vec4 globales; vec4 s; } u;
+layout(set = 0, binding = 0) uniform Uniformes { vec4 p; vec4 q; vec4 r; vec4 globales; vec4 s; vec4 t; } u;
 layout(set = 0, binding = 1) uniform sampler smp;
 layout(set = 0, binding = 2) uniform texture2D a;
 layout(set = 0, binding = 3) uniform texture2D b;
@@ -35,6 +35,12 @@ layout(location = 0) out vec4 couleur_ecran;
 #define p2 (u.p.y)
 #define p3 (u.p.z)
 #define p4 (u.p.w)
+#define p5 (u.r.x)
+#define p6 (u.r.y)
+#define p7 (u.r.z)
+#define p8 (u.r.w)
+#define c1 (u.s)
+#define c2 (u.t)
 #define iTime (u.globales.x)
 #define iResolution vec3(u.globales.y, u.globales.z, 1.0)
 #define iChannel0 sampler2D(a, smp)
@@ -158,6 +164,9 @@ impl Operateur for Glsl {
         let p = |n: &str| ctx.params.float(n);
         let u = Uniformes {
             p: [p("p1"), p("p2"), p("p3"), p("p4")],
+            r: [p("p5"), p("p6"), p("p7"), p("p8")],
+            s: ctx.params.couleur("c1"),
+            t: ctx.params.couleur("c2"),
             globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0],
             ..Default::default()
         };
