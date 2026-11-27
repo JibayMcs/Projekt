@@ -4,11 +4,13 @@
 # hardlink : dossiers repris en liens physiques (vendor, public/build…)
 # env      : variables d'environnement des agents, des gates et de setup
 # Variables : {worktree}, {slug}, {task_id}, {root} (aussi IDEUH_WORKTREE, IDEUH_SLUG…).
-# Exemple d'isolation : [worktree.env] DB_DATABASE = "app_wt_{slug}"
+# Exemple d'isolation : [worktree.env]
+RUSTC_WRAPPER = "sccache" DB_DATABASE = "app_wt_{slug}"
 [worktree]
 setup = ""
 copy = []
-hardlink = ["node_modules"]
+hardlink = []
 timeout = 1800
 
 [worktree.env]
+RUSTC_WRAPPER = "sccache"
