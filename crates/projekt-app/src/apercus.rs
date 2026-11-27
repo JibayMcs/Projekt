@@ -2,10 +2,12 @@
 //! fenêtre de sortie). La texture d'un nœud est stable tant qu'il n'est pas recréé : on ne la
 //! ré-enregistre que si le moteur en a changé.
 //!
-//! Les miniatures de l'éditeur ne montrent pas la texture pleine résolution : une passe de
-//! réduction (filtre en boîte, sur le GPU, sans lecture vers le CPU) la ramène à une taille
-//! adaptée au zoom (puissance de deux, au moins 1 pixel de texture par pixel d'écran), ce qui
-//! garde l'aperçu net et sans scintillement à tous les zooms et allège l'échantillonnage.
+//! Les miniatures de l'éditeur ne montrent pas la texture pleine résolution : une pyramide de
+//! réductions (sur le GPU, sans lecture vers le CPU) la ramène à une taille adaptée au zoom
+//! (puissance de deux, au moins 1 pixel de texture par pixel d'écran), ce qui garde l'aperçu net
+//! et sans scintillement à tous les zooms et allège l'échantillonnage. Chaque étape divise la
+//! précédente par deux (filtre en boîte 2×2, exact) sauf la dernière, qui va à la taille cible :
+//! la moyenne couvre ainsi toute la surface des pixels sources, même pour une source 4K.
 
 use std::collections::HashMap;
 
@@ -18,8 +20,9 @@ use projekt_graph::{Graph, NodeId};
 const FORMAT_MINIATURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Largeur minimale d'une miniature réduite (pixels).
 const LARGEUR_MIN: u32 = 32;
-/// Échantillons maximaux par axe de la réduction.
-const ECHANTILLONS_MAX: u32 = 8;
+/// Échantillons maximaux par axe d'une étape. Une étape ne réduit jamais de plus de deux par axe
+/// (voir [`etapes_reduction`]) : deux échantillons par axe couvrent exactement la boîte.
+const ECHANTILLONS_MAX: u32 = 2;
 
 const SHADER: &str = r#"
 struct Reduction { pas: vec2<f32>, n: vec2<f32>, };
@@ -124,7 +127,90 @@ struct Miniature {
     source: wgpu::Texture,
     cible: wgpu::Texture,
     id: TextureId,
-    liaison: wgpu::BindGroup,
+}
+
+/// Texture d'une miniature (ou d'une étape intermédiaire) de `largeur` × `hauteur` pixels.
+fn texture_miniature(device: &wgpu::Device, largeur: u32, hauteur: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("projekt.miniature"),
+        size: wgpu::Extent3d { width: largeur, height: hauteur, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT_MINIATURE,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+/// Encode la pyramide de réductions de `source` (vue `vue`) vers `cible` : une passe par étape
+/// (voir [`etapes_reduction`]). Les étapes intermédiaires sont des textures transitoires, gardées
+/// en vie par le graphe de commandes tant qu'il n'est pas soumis.
+fn encoder_pyramide(
+    device: &wgpu::Device,
+    r: &Reducteur,
+    encodeur: &mut wgpu::CommandEncoder,
+    source: &wgpu::Texture,
+    vue: &wgpu::TextureView,
+    cible: &wgpu::Texture,
+) {
+    let etapes = etapes_reduction((source.width(), source.height()), (cible.width(), cible.height()));
+    let derniere = etapes.len() - 1;
+    let mut entree = (source.clone(), vue.clone());
+    for (i, (w, h)) in etapes.into_iter().enumerate() {
+        let sortie = if i == derniere { cible.clone() } else { texture_miniature(device, w, h) };
+        let vue_sortie = sortie.create_view(&wgpu::TextureViewDescriptor::default());
+        let liaison = lier(device, r, (entree.0.width(), entree.0.height()), &entree.1, (w, h));
+        {
+            let mut p = encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("projekt.miniature"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &vue_sortie,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            p.set_pipeline(&r.pipeline);
+            p.set_bind_group(0, &liaison, &[]);
+            p.draw(0..3, 0..1);
+        }
+        entree = (sortie, vue_sortie);
+    }
+}
+
+/// Liaison d'une étape : source de `source` (taille `(sl, sh)`) vers une cible de `(largeur, hauteur)`.
+fn lier(
+    device: &wgpu::Device,
+    r: &Reducteur,
+    (sl, sh): (u32, u32),
+    vue: &wgpu::TextureView,
+    (largeur, hauteur): (u32, u32),
+) -> wgpu::BindGroup {
+    use wgpu::util::DeviceExt;
+    let n = |s: u32, c: u32| (s as f32 / c as f32).ceil().clamp(1.0, ECHANTILLONS_MAX as f32);
+    let params = Reduction {
+        pas: [1.0 / largeur as f32, 1.0 / hauteur as f32],
+        n: [n(sl, largeur), n(sh, hauteur)],
+    };
+    let tampon = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("projekt.miniature"),
+        contents: bytemuck::bytes_of(&params),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("projekt.miniature"),
+        layout: &r.layout,
+        entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: tampon.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&r.sampler) },
+            wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(vue) },
+        ],
+    })
 }
 
 #[derive(Default)]
@@ -137,6 +223,21 @@ pub struct Apercus {
 /// Nœuds des `minis` qui ne sont pas dans `visibles` : leurs miniatures sont à libérer.
 fn hors_de_vue(minis: impl Iterator<Item = NodeId>, visibles: &[NodeId]) -> Vec<NodeId> {
     minis.filter(|n| !visibles.contains(n)).collect()
+}
+
+/// Tailles des étapes d'une réduction de `source` vers `cible` (en pixels, `(largeur, hauteur)`),
+/// la cible comprise et la source exclue. Tant que la cible tient deux fois dans la taille
+/// courante, on divise par deux (demi-réduction exacte en 2×2) ; la dernière étape va à la cible,
+/// avec un facteur strictement inférieur à deux.
+pub fn etapes_reduction(source: (u32, u32), cible: (u32, u32)) -> Vec<(u32, u32)> {
+    let (mut w, mut h) = source;
+    let mut etapes = Vec::new();
+    while w >= 2 * cible.0 && h >= 2 * cible.1 {
+        (w, h) = (w / 2, h / 2);
+        etapes.push((w, h));
+    }
+    etapes.push(cible);
+    etapes
 }
 
 /// Largeur de la miniature réduite pour un affichage de `px` pixels d'écran sur une source de
@@ -227,16 +328,7 @@ impl Apercus {
             }
             let a_creer = self.minis.get(&n).is_none_or(|m| m.cible.width() != largeur || m.cible.height() != hauteur);
             if a_creer {
-                let cible = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("projekt.miniature"),
-                    size: wgpu::Extent3d { width: largeur, height: hauteur, depth_or_array_layers: 1 },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: FORMAT_MINIATURE,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                });
+                let cible = texture_miniature(device, largeur, hauteur);
                 let vue_cible = cible.create_view(&wgpu::TextureViewDescriptor::default());
                 let id = match self.minis.get(&n) {
                     Some(m) => {
@@ -245,67 +337,16 @@ impl Apercus {
                     }
                     None => renderer.register_native_texture(device, &vue_cible, wgpu::FilterMode::Linear),
                 };
-                let liaison = Self::lier(device, reducteur, source, vue, largeur, hauteur);
-                self.minis.insert(n, Miniature { source: source.clone(), cible, id, liaison });
-            } else if let Some(m) = self.minis.get_mut(&n)
-                && m.source != *source
-            {
-                m.liaison = Self::lier(device, reducteur, source, vue, m.cible.width(), m.cible.height());
-                m.source = source.clone();
+                self.minis.insert(n, Miniature { source: source.clone(), cible, id });
             }
-            let Some(m) = self.minis.get(&n) else { continue };
-            let vue_cible = m.cible.create_view(&wgpu::TextureViewDescriptor::default());
-            let mut p = encodeur.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("projekt.miniature"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &vue_cible,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            p.set_pipeline(&reducteur.pipeline);
-            p.set_bind_group(0, &m.liaison, &[]);
-            p.draw(0..3, 0..1);
+            let Some(m) = self.minis.get_mut(&n) else { continue };
+            m.source = source.clone();
+            encoder_pyramide(device, reducteur, &mut encodeur, source, vue, &m.cible);
             passes += 1;
         }
         if passes > 0 {
             rs.queue.submit(Some(encodeur.finish()));
         }
-    }
-
-    fn lier(
-        device: &wgpu::Device,
-        r: &Reducteur,
-        source: &wgpu::Texture,
-        vue: &wgpu::TextureView,
-        largeur: u32,
-        hauteur: u32,
-    ) -> wgpu::BindGroup {
-        use wgpu::util::DeviceExt;
-        let n = |s: u32, c: u32| (s as f32 / c as f32).ceil().clamp(1.0, ECHANTILLONS_MAX as f32);
-        let params = Reduction {
-            pas: [1.0 / largeur as f32, 1.0 / hauteur as f32],
-            n: [n(source.width(), largeur), n(source.height(), hauteur)],
-        };
-        let tampon = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("projekt.miniature"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("projekt.miniature"),
-            layout: &r.layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: tampon.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&r.sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(vue) },
-            ],
-        })
     }
 
     pub fn vider(&mut self, rs: &RenderState) {
@@ -332,6 +373,22 @@ mod tests {
         // Source déjà petite : pas de réduction.
         assert_eq!(largeur_miniature(168.0, 256), None);
         assert_eq!(largeur_miniature(10.0, 1920), Some(LARGEUR_MIN));
+    }
+
+    #[test]
+    fn la_reduction_passe_par_des_demi_reductions() {
+        // 1920x1080 vers 256x144 : deux demi-réductions exactes, puis l'étape finale (facteur 1,875).
+        assert_eq!(etapes_reduction((1920, 1080), (256, 144)), vec![(960, 540), (480, 270), (256, 144)]);
+        // 4K vers 128 px : la source n'est jamais réduite de plus de deux par étape.
+        let etapes = etapes_reduction((3840, 2160), (128, 72));
+        assert_eq!(etapes.last(), Some(&(128, 72)));
+        let mut precedente = (3840, 2160);
+        for (w, h) in &etapes {
+            assert!(precedente.0 < 2 * w + 2 && precedente.1 < 2 * h + 2, "étape trop grande : {precedente:?} vers {w}x{h}");
+            precedente = (*w, *h);
+        }
+        // Une cible déjà atteinte en une étape ne demande aucune demi-réduction.
+        assert_eq!(etapes_reduction((300, 200), (256, 171)), vec![(256, 171)]);
     }
 
     #[test]

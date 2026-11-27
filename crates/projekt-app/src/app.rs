@@ -496,28 +496,9 @@ impl App {
     /// Nœuds dont un aperçu est visible : ceux de l'éditeur dans la zone affichée, la sélection
     /// (panneau, visionneuse) et la source de l'aperçu des composants affichés.
     fn noeuds_a_apercevoir(&self) -> Vec<NodeId> {
-        let g = self.projet.history.graph();
-        let niveau = self.niveau();
-        let mut v: Vec<NodeId> = self.selection.iter().copied().filter(|n| g.node(*n).is_some()).collect();
-        if self.onglet == Onglet::Editeur {
-            let zone = self.rect_editeur;
-            let vue = (zone.is_positive() && zone.is_finite())
-                .then(|| (self.transform.inverse() * zone).expand(sync::TAILLE_NOEUD[0]));
-            for n in g.enfants(niveau) {
-                let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::TAILLE_NOEUD[0] + 80.0, sync::TAILLE_NOEUD[1] + 160.0));
-                if vue.is_none_or(|z| z.intersects(rect)) {
-                    v.push(n.id);
-                    if g.est_composant(n.id)
-                        && let Some(s) = vue::apercu_de_composant(g, n.id)
-                    {
-                        v.push(s);
-                    }
-                }
-            }
-        }
-        v.sort_unstable();
-        v.dedup();
-        v
+        let zone = self.rect_editeur;
+        let vue = (zone.is_positive() && zone.is_finite()).then(|| (self.transform.inverse() * zone).expand(sync::TAILLE_NOEUD[0]));
+        choisir_apercus(self.projet.history.graph(), self.niveau(), &self.selection, self.onglet == Onglet::Editeur, vue)
     }
 
     /// Tous les nœuds de sortie du projet (composants compris), par identifiant.
@@ -564,8 +545,7 @@ impl App {
     /// Sort du composant ouvert (bouton « Remonter », Retour arrière, Échap) : le composant quitté
     /// reste sélectionné.
     fn remonter(&mut self) {
-        let Some(c) = self.niveau() else { return };
-        let parent = self.projet.history.graph().parent_de(c);
+        let Some((parent, c)) = cible_remonter(self.projet.history.graph(), self.niveau()) else { return };
         self.aller_au_niveau(parent);
         self.selection_manuelle = vec![c];
         self.selection = vec![c];
@@ -573,10 +553,7 @@ impl App {
 
     /// Va au nœud `n` (ouvre son niveau si besoin), le sélectionne et le cadre.
     fn aller_au_noeud(&mut self, n: NodeId) {
-        let g = self.projet.history.graph();
-        let Some(noeud) = g.node(n) else { return };
-        let parent = noeud.parent;
-        let change = parent != self.niveau();
+        let Some((parent, change)) = cible_aller_au_noeud(self.projet.history.graph(), self.niveau(), n) else { return };
         self.aller_au_niveau(parent);
         self.selection_manuelle = vec![n];
         self.selection = vec![n];
@@ -2785,6 +2762,49 @@ impl eframe::App for App {
 }
 
 /// Rectangle de rapport `ratio` centré dans `zone` (bandes noires, sans déformation).
+/// Nœuds dont un aperçu est visible : la sélection (sans les identifiants inconnus), puis, si
+/// l'éditeur est affiché, les nœuds du niveau `niveau` qui touchent `vue` (`None` : tous), avec
+/// l'aperçu de la sortie de chaque composant visible. Sans doublon, par identifiant.
+pub fn choisir_apercus(
+    g: &Graph,
+    niveau: Option<NodeId>,
+    selection: &[NodeId],
+    editeur_affiche: bool,
+    vue: Option<Rect>,
+) -> Vec<NodeId> {
+    let mut v: Vec<NodeId> = selection.iter().copied().filter(|n| g.node(*n).is_some()).collect();
+    if editeur_affiche {
+        for n in g.enfants(niveau) {
+            let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::TAILLE_NOEUD[0] + 80.0, sync::TAILLE_NOEUD[1] + 160.0));
+            if vue.is_none_or(|z| z.intersects(rect)) {
+                v.push(n.id);
+                if g.est_composant(n.id)
+                    && let Some(s) = vue::apercu_de_composant(g, n.id)
+                {
+                    v.push(s);
+                }
+            }
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Cible de « Remonter » depuis le niveau `niveau` : le niveau parent du composant ouvert, et ce
+/// composant, à sélectionner en quittant. `None` à la racine (rien à remonter).
+pub fn cible_remonter(g: &Graph, niveau: Option<NodeId>) -> Option<(Option<NodeId>, NodeId)> {
+    let c = niveau?;
+    Some((g.parent_de(c), c))
+}
+
+/// Cible de « Aller au nœud `n` » depuis le niveau `niveau` : le niveau qui contient `n`, et s'il
+/// faut changer de niveau (sinon on cadre seulement). `None` si `n` n'existe pas.
+pub fn cible_aller_au_noeud(g: &Graph, niveau: Option<NodeId>, n: NodeId) -> Option<(Option<NodeId>, bool)> {
+    let parent = g.node(n)?.parent;
+    Some((parent, parent != niveau))
+}
+
 pub fn ajuster(zone: Rect, ratio: f32) -> Rect {
     if zone.width() <= 0.0 || zone.height() <= 0.0 || ratio <= 0.0 {
         return zone;
@@ -3022,6 +3042,50 @@ fn choix_peripherique(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use projekt_graph::History;
+
+    fn ajouter_couleur(h: &mut History, x: f32) -> NodeId {
+        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [x, 0.0], nom: None }).unwrap().created.unwrap()
+    }
+
+    #[test]
+    fn les_apercus_visibles_suivent_la_vue_et_la_selection() {
+        let mut h = History::new(Graph::new());
+        let a = ajouter_couleur(&mut h, 0.0);
+        let b = ajouter_couleur(&mut h, 5000.0);
+        let g = h.graph();
+        let vue = Rect::from_min_size(pos2(-100.0, -100.0), vec2(1000.0, 1000.0));
+        // Éditeur affiché : le nœud dans la vue, et la sélection même hors vue.
+        assert_eq!(choisir_apercus(&g, None, &[b], true, Some(vue)), vec![a, b]);
+        // Éditeur non affiché : seulement la sélection.
+        assert_eq!(choisir_apercus(&g, None, &[b], false, Some(vue)), vec![b]);
+        // Pas de zone connue : tous les nœuds du niveau.
+        assert_eq!(choisir_apercus(&g, None, &[], true, None), vec![a, b]);
+        // Identifiant inconnu ignoré, doublons retirés.
+        assert_eq!(choisir_apercus(&g, None, &[NodeId(9999), a, a], false, None), vec![a]);
+    }
+
+    #[test]
+    fn remonter_et_aller_au_noeud_visent_le_bon_niveau() {
+        let mut h = History::new(Graph::new());
+        let a = ajouter_couleur(&mut h, 0.0);
+        let b = ajouter_couleur(&mut h, 300.0);
+        h.apply(Command::Group { nodes: vec![a, b], nom: None }).unwrap();
+        let g = h.graph();
+        let c = g.nodes().find(|n| g.est_composant(n.id)).map(|n| n.id).expect("composant");
+        assert_eq!(g.parent_de(a), Some(c));
+        // Remonter depuis le composant : retour à la racine, composant quitté à sélectionner.
+        assert_eq!(cible_remonter(&g, Some(c)), Some((None, c)));
+        assert_eq!(cible_remonter(&g, None), None);
+        // Aller à un nœud du composant depuis la racine : changement de niveau.
+        assert_eq!(cible_aller_au_noeud(&g, None, a), Some((Some(c), true)));
+        // Déjà dans le niveau du nœud : pas de changement, on cadre seulement.
+        assert_eq!(cible_aller_au_noeud(&g, Some(c), b), Some((Some(c), false)));
+        // Aller au composant lui-même depuis la racine : le niveau racine, sans changement.
+        assert_eq!(cible_aller_au_noeud(&g, None, c), Some((None, false)));
+        // Nœud inconnu : rien à faire.
+        assert_eq!(cible_aller_au_noeud(&g, None, NodeId(9999)), None);
+    }
 
     #[test]
     fn l_image_est_ajustee_sans_deformation() {

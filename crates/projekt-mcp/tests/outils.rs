@@ -9,7 +9,7 @@ use std::time::Duration;
 use projekt_engine::Engine;
 use projekt_graph::{Command, Graph, History, NodeId, registry};
 use projekt_mcp::{
-    CommandeMcp, DemandeCadrage, DemandeTransport, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, Moment, NoeudCanaux,
+    CommandeMcp, DemandeApercu, DemandeCadrage, DemandeTransport, EtatApercu, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, Moment, NoeudCanaux,
     RapportErreurs, ResultatHistorique, ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer,
     png_borne, refaire_depuis_mcp, rapport_canaux,
 };
@@ -28,7 +28,12 @@ struct HoteMemoire {
     chemin: Option<PathBuf>,
     /// Dossier des exemples (`list_examples`, `open_example`), absent par défaut.
     exemples: Option<PathBuf>,
+    /// Mode d'aperçu et pause simulés (`set_preview_mode`).
+    apercu: EtatApercu,
 }
+
+/// Modes d'aperçu acceptés par l'hôte réel (projekt-app), dans l'ordre de la barre d'outils.
+const MODES_APERCU: [&str; 4] = ["tous", "sortie", "survol", "fige"];
 
 impl HoteMemoire {
     fn nouveau() -> Self {
@@ -42,7 +47,8 @@ impl HoteMemoire {
             }
             Err(err) => panic!("aucun adaptateur GPU ({err}) ; définir PROJEKT_SANS_GPU=1 pour sauter le rendu"),
         };
-        Self { history: History::new(Graph::new()), engine, info_gpu, chemin: None, exemples: None }
+        let apercu = EtatApercu { mode: "survol".into(), modes: MODES_APERCU.iter().map(|m| m.to_string()).collect(), pause: false };
+        Self { history: History::new(Graph::new()), engine, info_gpu, chemin: None, exemples: None, apercu }
     }
 
     fn evaluer(&mut self) -> Result<(), String> {
@@ -171,6 +177,22 @@ impl Hote for HoteMemoire {
 
     fn dossier_exemples(&self) -> Option<PathBuf> {
         self.exemples.clone()
+    }
+
+    /// Même règle que l'hôte réel : un mode inconnu est refusé et rien ne change.
+    fn apercu(&mut self, d: DemandeApercu) -> Result<EtatApercu, String> {
+        let mut prochain = self.apercu.clone();
+        if let Some(nom) = d.mode {
+            if !MODES_APERCU.contains(&nom.as_str()) {
+                return Err(format!("mode d'aperçu inconnu « {nom} » (valeurs : {})", MODES_APERCU.join(", ")));
+            }
+            prochain.mode = nom;
+        }
+        if let Some(pause) = d.pause {
+            prochain.pause = pause;
+        }
+        self.apercu = prochain.clone();
+        Ok(prochain)
     }
 }
 
@@ -322,7 +344,7 @@ async fn liste_les_outils() {
         "describe_capabilities", "get_graph", "apply_commands", "arrange_nodes", "create_shader", "get_errors", "snapshot", "undo",
         "redo", "get_ableton", "get_canaux", "save_project", "open_project", "describe_node", "set_params", "connect",
         "disconnect", "group_nodes", "ungroup", "expose_param", "list_examples", "open_example", "snapshot_at", "transport",
-        "create_scene_3d",
+        "create_scene_3d", "set_preview_mode",
     ] {
         assert!(noms.iter().any(|n| n == attendu), "outil manquant : {attendu} dans {noms:?}");
     }
@@ -1066,4 +1088,97 @@ async fn create_scene_3d_refuse_les_objets_invalides_sans_rien_creer() {
     let r = json_de(&appeler(&b, "create_scene_3d", json!({"objets": [], "lumiere": false})).await);
     assert!(r["lumiere"].is_null(), "{r}");
     assert_eq!(nb_noeuds(&graphe(&b).await), 3, "rendu, sortie, caméra");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_preview_mode_regle_chaque_mode_et_la_pause() {
+    let b = banc(false).await;
+    let r = json_de(&appeler(&b, "set_preview_mode", json!({})).await);
+    assert_eq!(r["mode"], "survol");
+    assert_eq!(r["modes"], json!(["tous", "sortie", "survol", "fige"]));
+    assert_eq!(r["pause"], false);
+
+    for mode in ["tous", "sortie", "survol", "fige"] {
+        let r = json_de(&appeler(&b, "set_preview_mode", json!({"mode": mode})).await);
+        assert_eq!(r["mode"], mode);
+        assert_eq!(r["pause"], false, "régler le mode ne touche pas à la pause");
+    }
+
+    let r = json_de(&appeler(&b, "set_preview_mode", json!({"pause": true})).await);
+    assert_eq!(r["pause"], true);
+    assert_eq!(r["mode"], "fige", "la pause seule laisse le mode inchangé");
+
+    let r = json_de(&appeler(&b, "set_preview_mode", json!({"mode": "sortie"})).await);
+    assert_eq!(r["mode"], "sortie");
+    assert_eq!(r["pause"], true, "le mode seul laisse la pause inchangée");
+
+    let r = json_de(&appeler(&b, "set_preview_mode", json!({"pause": false})).await);
+    assert_eq!(r["pause"], false);
+
+    // Un mode inconnu est refusé, avec les valeurs acceptées, et rien ne change.
+    let e = appeler(&b, "set_preview_mode", json!({"mode": "inconnu"})).await;
+    assert!(est_erreur(&e));
+    let ContentBlock::Text(t) = &e.content[0] else { panic!("texte attendu") };
+    assert!(t.text.contains("inconnu") && t.text.contains("survol"), "message : {}", t.text);
+    let r = json_de(&appeler(&b, "set_preview_mode", json!({})).await);
+    assert_eq!(r["mode"], "sortie");
+    assert_eq!(r["pause"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn arrange_nodes_range_sans_chevauchement_et_s_annule_en_un_pas() {
+    let b = banc(false).await;
+    // Trois nœuds au même endroit (position par défaut) : le rangement doit les séparer.
+    appeler(
+        &b,
+        "apply_commands",
+        json!({"commandes": [
+            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
+            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "d"},
+            {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
+            {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+        ]}),
+    )
+    .await;
+    let avant = graphe(&b).await;
+    let positions = |g: &Value| -> Vec<Value> { g["nodes"].as_object().unwrap().values().map(|n| n["position"].clone()).collect() };
+
+    let r = json_de(&appeler(&b, "arrange_nodes", json!({})).await);
+    assert_eq!(r["applique"], true);
+
+    let apres = graphe(&b).await;
+    assert_ne!(positions(&apres), positions(&avant), "le rangement doit déplacer des nœuds");
+    let g = projekt_graph::Graph::from_json(&apres.to_string()).expect("graphe relisible");
+
+    // Aucune boîte de nœud ne chevauche une autre.
+    let boites: Vec<([f32; 2], [f32; 2])> = g
+        .nodes()
+        .map(|n| {
+            let t = projekt_graph::rangement::taille_estimee(&g, n.id);
+            (n.position, [n.position[0] + t[0], n.position[1] + t[1]])
+        })
+        .collect();
+    for (i, a) in boites.iter().enumerate() {
+        for autre in &boites[i + 1..] {
+            let chevauche = a.0[0] < autre.1[0] && autre.0[0] < a.1[0] && a.0[1] < autre.1[1] && autre.0[1] < a.1[1];
+            assert!(!chevauche, "nœuds qui se chevauchent : {a:?} et {autre:?}");
+        }
+    }
+
+    // Le flux va de gauche à droite : la sortie est à droite de toutes les sources.
+    let x_sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().position[0];
+    for n in g.nodes().filter(|n| n.kind == "texture.couleur") {
+        assert!(n.position[0] < x_sortie, "source {:?} à droite de la sortie", n.position);
+    }
+
+    // Un seul undo annule tout le rangement : les positions reviennent, les nœuds restent.
+    let u = json_de(&appeler(&b, "undo", json!({})).await);
+    assert_eq!(u["effectue"], true);
+    let annule = graphe(&b).await;
+    assert_eq!(positions(&annule), positions(&avant));
+    assert_eq!(nb_noeuds(&annule), 3);
+
+    // Le second undo annule le lot de création : le rangement n'avait compté que pour un pas.
+    appeler(&b, "undo", json!({})).await;
+    assert_eq!(nb_noeuds(&graphe(&b).await), 0);
 }
