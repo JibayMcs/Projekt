@@ -33,6 +33,12 @@ pub trait Operateur {
     /// n'arrête jamais le rendu : le nœud garde sa dernière image valide.
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String>;
 
+    /// Faux tant que le nœud attend une donnée externe pour produire son image (première image
+    /// d'une vidéo pas encore décodée). Le rendu hors ligne (`--snapshot`) attend qu'il soit prêt.
+    fn pret(&self) -> bool {
+        true
+    }
+
     /// Texte d'information affiché sur le nœud, relevé après chaque évaluation (par exemple
     /// l'accélérateur, la résolution et la cadence d'une vidéo).
     fn info(&self) -> Option<String> {

@@ -14,6 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::commandes::{CommandeMcp, NoeudMcp};
+use crate::serveur::Reveil;
 use crate::{Message, Reponse, Requete, TAILLE_SNAPSHOT_DEFAUT, TAILLE_SNAPSHOT_MAX};
 
 /// Délai laissé à l'application pour répondre (elle traite le canal à chaque image).
@@ -22,12 +23,13 @@ const DELAI_REPONSE: Duration = Duration::from_secs(20);
 #[derive(Clone)]
 pub struct Outils {
     tx: Sender<Message>,
+    reveil: Reveil,
     tool_router: ToolRouter<Self>,
 }
 
 impl Outils {
-    pub fn new(tx: Sender<Message>) -> Self {
-        Self { tx, tool_router: Self::tool_router() }
+    pub fn new(tx: Sender<Message>, reveil: Reveil) -> Self {
+        Self { tx, reveil, tool_router: Self::tool_router() }
     }
 
     async fn demander(&self, requete: Requete) -> Result<Reponse, String> {
@@ -35,6 +37,8 @@ impl Outils {
         self.tx
             .send(Message { requete, reponse })
             .map_err(|_| "l'application Projekt n'écoute plus".to_string())?;
+        // L'interface ne traite le pont que quand elle tourne : on la réveille, même réduite.
+        (self.reveil)();
         match tokio::time::timeout(DELAI_REPONSE, rx).await {
             Ok(Ok(r)) => Ok(r),
             Ok(Err(_)) => Err("l'application a abandonné la requête".to_string()),
@@ -164,6 +168,8 @@ impl Outils {
     async fn get_graph(&self) -> CallToolResult {
         match self.demander(Requete::Graphe).await {
             Ok(Reponse::Graphe(e)) => json_ok(json!({
+                "projet": e.chemin,
+                "pid": std::process::id(),
                 "composant_courant": e.composant_courant.map(|c| c.0),
                 "peut_annuler": e.peut_annuler,
                 "peut_refaire": e.peut_refaire,
@@ -308,7 +314,7 @@ impl Outils {
         let chemin = p.chemin.map(PathBuf::from);
         let ecraser = p.ecraser.unwrap_or(false);
         match self.demander(Requete::Enregistrer { chemin, ecraser }).await {
-            Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "enregistre": true, "chemin": c })),
+            Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "enregistre": true, "chemin": c, "pid": std::process::id() })),
             Ok(Reponse::Chemin(Err(m))) => texte_erreur(m),
             Ok(_) => inattendu(),
             Err(m) => texte_erreur(m),
@@ -321,7 +327,7 @@ impl Outils {
     )]
     async fn open_project(&self, Parameters(p): Parameters<OuvrirParams>) -> CallToolResult {
         match self.demander(Requete::Ouvrir { chemin: PathBuf::from(p.chemin) }).await {
-            Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "ouvert": true, "chemin": c })),
+            Ok(Reponse::Chemin(Ok(c))) => json_ok(json!({ "ouvert": true, "chemin": c, "pid": std::process::id() })),
             Ok(Reponse::Chemin(Err(m))) => texte_erreur(m),
             Ok(_) => inattendu(),
             Err(m) => texte_erreur(m),

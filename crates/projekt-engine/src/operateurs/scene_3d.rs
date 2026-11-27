@@ -47,9 +47,21 @@ fn luminance(c: vec4<f32>) -> f32 {
     return dot(c.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
+/// Coordonnée d'image pour le point uv de la surface. Sur la sphère, la longitude fait le tour
+/// de l'image : une image non bouclée (vidéo, bruit) aurait un bord gauche et un bord droit
+/// différents, d'où une couture verticale. On lit donc l'image en miroir triangulaire
+/// (0 → 1 → 0 sur un tour) : la coordonnée vaut 0 en uv.x = 0 comme en uv.x = 1, et la
+/// densité de texels reste constante. Le plan garde l'image telle quelle.
+fn coord_image(uv: vec2<f32>) -> vec2<f32> {
+    if u.b.x < 0.5 {
+        return uv;
+    }
+    return vec2<f32>(1.0 - abs(2.0 * uv.x - 1.0), uv.y);
+}
+
 /// Hauteur relative (0 à 1) de la surface au point uv.
 fn hauteur(uv: vec2<f32>) -> f32 {
-    return luminance(textureSampleLevel(prof, smp, uv, 0.0));
+    return luminance(textureSampleLevel(prof, smp, coord_image(uv), 0.0));
 }
 
 /// Point de la surface pour la coordonnée uv (origine en haut à gauche de l'image). Le plan

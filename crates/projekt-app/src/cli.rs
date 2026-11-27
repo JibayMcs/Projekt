@@ -3,7 +3,7 @@
 //! `--sans-mcp` (ou PROJEKT_MCP=0) empêche le démarrage du serveur MCP intégré.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use projekt_engine::{Engine, creer_headless};
 use projekt_graph::Graph;
@@ -138,9 +138,19 @@ pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Op
 
 /// Comme [`rendre`], avec le transport Ableton arrêté à la position `position` (en noires) :
 /// les nœuds `ableton.*` lisent cet état simulé, comme pendant une session Live.
+///
+/// Le temps du projet vaut la position converti en secondes au tempo simulé ([`BPM_SNAPSHOT`]) :
+/// les nœuds vidéo en mode calé cherchent ainsi la même position que le transport.
 pub fn rendre_a_position(graphe: &Graph, position: f64, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
-    rendre_images_avec(graphe, 1.0, IMAGES_SNAPSHOT, dossier, Some(transport_arrete(position)))
+    let temps = (position * 60.0 / BPM_SNAPSHOT) as f32;
+    rendre_images_avec(graphe, temps, IMAGES_SNAPSHOT, dossier, Some(transport_arrete(position)))
 }
+
+/// Tempo du transport simulé par `--snapshot-position`.
+const BPM_SNAPSHOT: f64 = 120.0;
+
+/// Délai maximal d'attente de la première image d'une vidéo avant un `--snapshot`.
+pub const DELAI_PREMIERE_IMAGE: Duration = Duration::from_secs(10);
 
 /// État Ableton simulé : transport arrêté à `position` (noires), donc sans extrapolation, et
 /// aucune note ni macro. Un rendu à une position donnée est ainsi déterministe.
@@ -148,7 +158,7 @@ fn transport_arrete(position: f64) -> LinkSnapshot {
     let mut state = LinkState::default();
     state.transport = TransportSnapshot {
         playing: false,
-        bpm: 120.0,
+        bpm: BPM_SNAPSHOT as f32,
         beats: position,
         num: 4,
         den: 4,
@@ -177,6 +187,31 @@ fn rendre_images_avec(
     for k in (0..images).rev() {
         let t = temps - k as f32 / 30.0;
         moteur.evaluate(graphe, t, &[sortie]).map_err(|e| e.to_string())?;
+    }
+    // Une vidéo décode dans son propre fil : tant que sa première image n'est pas arrivée, le
+    // rendu serait noir. On réévalue au même instant jusqu'à ce qu'elle soit prête, avec un
+    // délai maximal.
+    let debut = Instant::now();
+    loop {
+        let attente: Vec<String> = moteur
+            .en_attente_de_donnees()
+            .into_iter()
+            .filter_map(|id| graphe.nodes().find(|n| n.id == id).map(|n| n.nom.clone()))
+            .collect();
+        if attente.is_empty() {
+            break;
+        }
+        if debut.elapsed() >= DELAI_PREMIERE_IMAGE {
+            for nom in &attente {
+                eprintln!(
+                    "avertissement : nœud « {nom} » : première image non décodée après {} s, le rendu peut être noir",
+                    DELAI_PREMIERE_IMAGE.as_secs()
+                );
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+        moteur.evaluate(graphe, temps, &[sortie]).map_err(|e| e.to_string())?;
     }
     // Un nœud en erreur (fichier vidéo absent, entrée audio fermée...) ne bloque pas le rendu :
     // le moteur garde sa dernière image (ou une image transparente) et le nœud reste signalé
@@ -266,6 +301,41 @@ mod tests {
         };
         let allumes = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count();
         assert!(allumes(&trainees) > 2 * allumes(&unique).max(1), "{} contre {}", allumes(&trainees), allumes(&unique));
+    }
+
+    /// Un projet vidéo se rend sans fenêtre : le `--snapshot` attend la première image du décodeur
+    /// (au lieu de rendre noir), en mode libre comme en mode calé.
+    #[test]
+    fn un_snapshot_de_video_rend_la_video() {
+        let dossier = std::env::temp_dir().join(format!("projekt-snapshot-video-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let mp4 = dossier.join("mire.mp4");
+        let ffmpeg = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25"])
+            .args(["-t", "2", "-c:v", "mpeg4", "-pix_fmt", "yuv420p"])
+            .arg(&mp4)
+            .status();
+        if !ffmpeg.is_ok_and(|s| s.success()) {
+            eprintln!("test sauté : ffmpeg indisponible");
+            return;
+        }
+        for mode in [0, 1] {
+            let json = format!(
+                r#"{{"version":1,"next_id":3,"nodes":{{"1":{{"id":1,"kind":"texture.video","nom":"Vidéo","position":[0.0,0.0],"params":{{"fichier":{{"Texte":"{}"}},"mode_temps":{{"Int":{mode}}},"lecture":{{"Bool":true}}}}}},"2":{{"id":2,"kind":"sortie.ecran","nom":"Sortie","position":[300.0,0.0],"params":{{}}}}}},"links":[{{"from":{{"node":1,"port":"sortie"}},"to":{{"node":2,"port":"entree"}}}}],"resolution":[320,180]}}"#,
+                mp4.display()
+            );
+            let g = Graph::from_json(&json).unwrap();
+            let img = match rendre_depuis(&g, 1.0, None) {
+                Ok(img) => img,
+                Err(e) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
+                    eprintln!("test sauté (PROJEKT_SANS_GPU=1) : {e}");
+                    return;
+                }
+                Err(e) => panic!("rendu impossible ({e}) ; définir PROJEKT_SANS_GPU=1 pour sauter ce test"),
+            };
+            assert!(img.pixels().any(|p| p.0[..3] != [0, 0, 0]), "mode {mode} : image noire");
+        }
+        let _ = std::fs::remove_dir_all(&dossier);
     }
 
     #[test]

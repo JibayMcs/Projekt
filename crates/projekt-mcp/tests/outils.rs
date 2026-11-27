@@ -62,6 +62,7 @@ impl HoteMemoire {
 impl Hote for HoteMemoire {
     fn graphe(&mut self) -> EtatGraphe {
         EtatGraphe {
+            chemin: self.chemin.clone(),
             graphe: self.history.graph().clone(),
             composant_courant: None,
             peut_annuler: self.history.can_undo(),
@@ -237,6 +238,36 @@ fn json_de(r: &CallToolResult) -> Value {
 
 fn est_erreur(r: &CallToolResult) -> bool {
     r.is_error == Some(true)
+}
+
+/// Le reveil est appelé à chaque requête (il réveille l'interface, même réduite), et `get_graph`
+/// renvoie le fichier du projet et l'identifiant du processus, pour qu'un client sache à quelle
+/// instance il parle.
+#[tokio::test(flavor = "multi_thread")]
+async fn le_reveil_est_appele_et_get_graph_dit_projet_et_processus() {
+    let reveils = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let compte = reveils.clone();
+    let reveil: projekt_mcp::Reveil = Arc::new(move || {
+        compte.fetch_add(1, Ordering::SeqCst);
+    });
+    let (serveur, pont) = projekt_mcp::demarrer_avec_reveil(0, reveil).expect("serveur MCP");
+    let arret = Arc::new(AtomicBool::new(false));
+    let a = arret.clone();
+    let thread = std::thread::spawn(move || {
+        let mut hote = HoteMemoire::nouveau();
+        hote.chemin = Some(PathBuf::from("/tmp/essai.projekt"));
+        while !a.load(Ordering::SeqCst) {
+            pont.traiter_une(&mut hote, Duration::from_millis(20));
+        }
+    });
+    let transport =
+        StreamableHttpClientTransport::from_config(StreamableHttpClientTransportConfig::with_uri(serveur.url()));
+    let client = ClientConfig::default().serve(transport).await.expect("client MCP");
+    let b = Banc { client, _serveur: serveur, arret, thread: Some(thread), gpu: true };
+    let r = json_de(&appeler(&b, "get_graph", json!({})).await);
+    assert_eq!(r["projet"], json!("/tmp/essai.projekt"));
+    assert_eq!(r["pid"], json!(std::process::id()));
+    assert!(reveils.load(Ordering::SeqCst) >= 1, "le réveil n'a pas été appelé");
 }
 
 async fn graphe(b: &Banc) -> Value {
