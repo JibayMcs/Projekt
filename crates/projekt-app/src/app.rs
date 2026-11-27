@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::RenderState;
 use egui::{Color32, Key, Modifiers, Pos2, Rect, ViewportBuilder, ViewportId, emath::TSTransform, pos2, vec2};
-use egui_snarl::ui::{SnarlStyle, SnarlWidget};
+use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
-use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, registry, resolution};
+use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 use crate::apercus::Apercus;
@@ -31,6 +31,9 @@ use crate::sync::{self, Miroir, appliquer};
 use crate::vue::{self, Recherche, Vue};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
+/// Période de mise à jour des aperçus des nœuds (30 i/s) : seules les sorties projecteur et
+/// leurs dépendances sont évaluées à chaque image.
+const PERIODE_APERCUS: Duration = Duration::from_millis(33);
 
 pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -164,6 +167,16 @@ pub struct App {
     selection_manuelle: Vec<NodeId>,
     selection_editeur: Vec<NodeId>,
     cible_vue: Option<TSTransform>,
+    animation_vue: vue::AnimationVue,
+    /// Aperçus des nœuds hors sortie : instant, révision du graphe, nœuds et largeur de
+    /// miniature de la dernière mise à jour (ils ne sont recalculés qu'à cadence limitée).
+    apercus_maj: Instant,
+    apercus_revision: u64,
+    apercus_noeuds: Vec<NodeId>,
+    apercus_largeur: u32,
+    /// `PROJEKT_APERCUS=tout` : ancien comportement (tout évalué à chaque image, textures pleine
+    /// résolution), pour comparer les mesures de `PROJEKT_PROFIL=1`.
+    apercus_tout: bool,
     courbes: HistoriqueCanaux,
     commentaires: EtatCommentaires,
     aide: bool,
@@ -206,6 +219,10 @@ pub struct App {
     peripheriques_maj: Option<Instant>,
     /// Aides d'essai (`PROJEKT_ESSAI=1`) : positions des en-têtes écrites pour le banc visuel.
     essai: Option<essai::Positions>,
+    /// Mesure du coût par image (`PROJEKT_PROFIL=1`) : évaluation, aperçus, éditeur, image.
+    profil: Option<essai::Profil>,
+    /// Durée de l'éditeur de nœuds de l'image (ms), pour le profil.
+    ms_editeur: f64,
 }
 
 impl App {
@@ -259,6 +276,12 @@ impl App {
             selection_manuelle: vec![],
             selection_editeur: vec![],
             cible_vue: None,
+            animation_vue: vue::AnimationVue::default(),
+            apercus_maj: Instant::now(),
+            apercus_revision: u64::MAX,
+            apercus_noeuds: Vec::new(),
+            apercus_largeur: 0,
+            apercus_tout: std::env::var("PROJEKT_APERCUS").is_ok_and(|v| v == "tout"),
             courbes: HistoriqueCanaux::default(),
             commentaires: EtatCommentaires::default(),
             aide: false,
@@ -290,6 +313,8 @@ impl App {
             peripheriques_audio: Vec::new(),
             peripheriques_maj: None,
             essai: essai::Positions::depuis_env(),
+            profil: essai::Profil::depuis_env(),
+            ms_editeur: 0.0,
         }
     }
 
@@ -322,6 +347,44 @@ impl App {
 
     fn signaler(&mut self, texte: impl Into<String>) {
         self.message = Some((texte.into(), Instant::now()));
+    }
+
+    /// Nœuds évalués à chaque image : sorties projecteur et nœuds sans sortie Texture.
+    fn noeuds_rapides(&self) -> Vec<NodeId> {
+        let g = self.projet.history.graph();
+        g.nodes()
+            .filter(|n| {
+                n.kind == "sortie.ecran" || registry().get(&n.kind).is_some_and(|k| !k.sorties.iter().any(|p| p.type_ == PortType::Texture))
+            })
+            .map(|n| n.id)
+            .collect()
+    }
+
+    /// Nœuds dont un aperçu est visible : ceux de l'éditeur dans la zone affichée, la sélection
+    /// (panneau, visionneuse) et la source de l'aperçu des composants affichés.
+    fn noeuds_a_apercevoir(&self) -> Vec<NodeId> {
+        let g = self.projet.history.graph();
+        let niveau = self.niveau();
+        let mut v: Vec<NodeId> = self.selection.iter().copied().filter(|n| g.node(*n).is_some()).collect();
+        if self.onglet == Onglet::Editeur {
+            let zone = self.rect_editeur;
+            let vue = (zone.is_positive() && zone.is_finite())
+                .then(|| (self.transform.inverse() * zone).expand(sync::TAILLE_NOEUD[0]));
+            for n in g.enfants(niveau) {
+                let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::TAILLE_NOEUD[0] + 80.0, sync::TAILLE_NOEUD[1] + 160.0));
+                if vue.is_none_or(|z| z.intersects(rect)) {
+                    v.push(n.id);
+                    if g.est_composant(n.id)
+                        && let Some(s) = vue::apercu_de_composant(g, n.id)
+                    {
+                        v.push(s);
+                    }
+                }
+            }
+        }
+        v.sort_unstable();
+        v.dedup();
+        v
     }
 
     /// Tous les nœuds de sortie du projet (composants compris), par identifiant.
@@ -982,7 +1045,7 @@ impl App {
             return;
         }
         let (w, h) = ((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
-        let echelle = (zone.width() * 0.9 / w).min(zone.height() * 0.9 / h).clamp(0.1, 1.5);
+        let echelle = (zone.width() * 0.9 / w).min(zone.height() * 0.9 / h).clamp(vue::ZOOM_MIN, 1.5);
         let centre = vec2((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
         self.cible_vue = Some(TSTransform::new(zone.center().to_vec2() - centre * echelle, echelle));
     }
@@ -1237,6 +1300,8 @@ impl App {
                 message: &mut message,
                 recherche: &mut self.recherche_menu,
                 transform: &mut self.transform,
+                animation: &mut self.animation_vue,
+                ctx: ui.ctx().clone(),
                 cible: &mut self.cible_vue,
                 courbes: &self.courbes,
                 temps: self.debut.elapsed().as_secs_f32(),
@@ -1245,11 +1310,11 @@ impl App {
                 entrer: &mut entrer,
                 titres: titres.as_mut(),
             };
-            SnarlWidget::new().id(id).style(SnarlStyle::new()).show(&mut self.miroir.snarl, &mut vue, ui)
+            SnarlWidget::new().id(id).style(vue::style_editeur()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
         self.rect_editeur = zone_editeur;
         if let (Some(essai), Some(titres)) = (self.essai.as_mut(), titres.as_ref())
-            && let Err(e) = essai.ecrire(zone_editeur, ui.ctx().pixels_per_point(), titres)
+            && let Err(e) = essai.ecrire(zone_editeur, ui.ctx().pixels_per_point(), self.transform.scaling, titres)
         {
             eprintln!("aide d'essai : {e}");
         }
@@ -1769,6 +1834,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let maintenant = Instant::now();
+        // Zoom plus doux qu'egui par défaut (1/200) : un cran de molette vaut environ x1,5.
+        if ctx.options(|o| o.input_options.scroll_zoom_speed) != vue::VITESSE_MOLETTE {
+            ctx.options_mut(|o| o.input_options.scroll_zoom_speed = vue::VITESSE_MOLETTE);
+        }
 
         // Un geste (curseur, glisser) dure tant que le bouton de la souris reste enfoncé.
         if !ctx.input(|i| i.pointer.any_down()) {
@@ -1860,18 +1929,59 @@ impl eframe::App for App {
             ctx.request_repaint_after(reste);
         }
         self.miroir.reconcilier(self.projet.history.graph());
+        if self.profil.as_ref().is_some_and(|p| p.gpu) {
+            // Mesure : le travail GPU de l'image précédente est terminé avant de chronométrer.
+            let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
+        }
         let t0 = Instant::now();
+        let debut_image = maintenant;
         self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
-        if let Err(e) = self.moteur.evaluate(self.projet.history.graph(), temps, &ids) {
-            self.signaler(e.to_string());
+        let mut evalues = 0;
+        // À chaque image : sorties projecteur (avec leurs dépendances) et nœuds sans texture
+        // (valeurs, canaux : sans coût GPU). Les aperçus du reste suivent, à cadence limitée.
+        let ancien = self.apercus_tout;
+        let mut a_evaluer = if ancien { ids.clone() } else { self.noeuds_rapides() };
+        let visibles = if ancien { Vec::new() } else { self.noeuds_a_apercevoir() };
+        let revision = self.projet.history.graph().revision();
+        let px = vue::MINIATURE.x * self.transform.scaling * ctx.pixels_per_point();
+        let largeur = (px.max(1.0).ceil() as u32).next_power_of_two();
+        let apercus_dus = maintenant.duration_since(self.apercus_maj) >= PERIODE_APERCUS
+            || revision != self.apercus_revision
+            || largeur != self.apercus_largeur
+            || visibles != self.apercus_noeuds;
+        if apercus_dus {
+            a_evaluer.extend_from_slice(&visibles);
+        }
+        // Une seule évaluation par image : les nœuds des aperçus s'y ajoutent à cadence limitée.
+        match self.moteur.evaluate(self.projet.history.graph(), temps, &a_evaluer) {
+            Ok(r) => evalues += r.recalcules.len(),
+            Err(e) => self.signaler(e.to_string()),
+        }
+        if apercus_dus {
+            if !ancien {
+                self.apercus.reduire(&self.moteur, &self.rs, &visibles, px);
+            }
+            self.apercus_maj = maintenant;
+            self.apercus_revision = revision;
+            self.apercus_largeur = largeur;
+            self.apercus_noeuds = visibles;
+        }
+        if self.profil.as_ref().is_some_and(|p| p.gpu) {
+            // Mesure : on attend la fin du travail GPU pour compter son coût dans l'évaluation.
+            let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
         }
         for &n in &ids {
             self.courbes.enregistrer(n, temps, self.moteur.canaux(n));
         }
         self.courbes.garder(|n| self.projet.history.graph().node(n).is_some());
         self.temps_rendu_ms += (t0.elapsed().as_secs_f32() * 1000.0 - self.temps_rendu_ms) * 0.1;
+        let ms_evaluation = t0.elapsed().as_secs_f64() * 1000.0;
+        let t1 = Instant::now();
+        // Nouveaux nœuds du moteur (sorties) : leurs textures sont enregistrées sans attendre.
         self.apercus.mettre_a_jour(&self.moteur, self.projet.history.graph(), &self.rs);
+        let ms_apercus = t1.elapsed().as_secs_f64() * 1000.0;
+        self.ms_editeur = 0.0;
 
         // Interface.
         egui::Panel::top("menu").show(ui, |ui| actes.extend(self.menu(ui)));
@@ -1884,7 +1994,11 @@ impl eframe::App for App {
                 ui.weak("Tab : ajouter un nœud  |  Maj+glisser : sélection  |  Ctrl+C/X/V/D  |  Ctrl+G : grouper  |  F : cadrer  |  Aide > Raccourcis");
             });
             match self.onglet {
-                Onglet::Editeur => self.editeur(ui),
+                Onglet::Editeur => {
+                    let t = Instant::now();
+                    self.editeur(ui);
+                    self.ms_editeur = t.elapsed().as_secs_f64() * 1000.0;
+                }
                 Onglet::Visionneuse => self.visionneuse(ui),
             }
         });
@@ -1918,6 +2032,9 @@ impl eframe::App for App {
             }
         }
 
+        if let Some(p) = self.profil.as_mut() {
+            p.image([ms_evaluation, ms_apercus, self.ms_editeur, debut_image.elapsed().as_secs_f64() * 1000.0], evalues);
+        }
         // Le rendu continue à pleine cadence, même quand l'éditeur ne bouge pas.
         ctx.request_repaint();
     }

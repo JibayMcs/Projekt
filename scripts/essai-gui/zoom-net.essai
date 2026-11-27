@@ -1,0 +1,13 @@
+# Netteté du texte des nœuds à zoom 0,5, 1 et 3 (captures), puis cadrage F.
+projet examples/v3/soleil.projekt
+attendre 3
+touche Home
+attendre 1
+zoom-vers 0.5 700 400
+attendre 1
+zoom-vers 1 700 400
+attendre 1
+zoom-vers 3 700 400
+attendre 1
+touche Home
+attendre 1
