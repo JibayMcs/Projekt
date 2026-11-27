@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use projekt_graph::{Command, Graph, Link, Node, NodeId, ParamValue, PortRef};
+use projekt_graph::{Command, Graph, Link, Node, NodeId, PortRef, composant};
 use serde::{Deserialize, Serialize};
 
 /// Marqueur du format, pour reconnaître notre JSON parmi n'importe quel texte copié.
@@ -36,10 +36,16 @@ impl Presse {
         (p.format == MARQUEUR && !p.noeuds.is_empty()).then_some(p)
     }
 
-    /// Coin haut gauche de l'ensemble des nœuds copiés.
+    /// Nœuds copiés de premier niveau (ceux dont le composant n'est pas copié avec eux).
+    fn premier_niveau(&self) -> impl Iterator<Item = &Node> {
+        self.noeuds.iter().filter(|n| n.parent.is_none_or(|p| !self.noeuds.iter().any(|x| x.id == p)))
+    }
+
+    /// Coin haut gauche de l'ensemble des nœuds copiés (de premier niveau : le contenu d'un
+    /// composant copié a son propre repère).
     pub fn coin(&self) -> [f32; 2] {
         let mut m = [f32::MAX, f32::MAX];
-        for n in &self.noeuds {
+        for n in self.premier_niveau() {
             m[0] = m[0].min(n.position[0]);
             m[1] = m[1].min(n.position[1]);
         }
@@ -47,9 +53,14 @@ impl Presse {
     }
 }
 
-/// Copie les nœuds donnés (ceux qui n'existent pas sont ignorés) et les liens entre eux.
+/// Copie les nœuds donnés (ceux qui n'existent pas sont ignorés), le contenu des composants
+/// copiés, et les liens entre eux.
 pub fn copier(g: &Graph, ids: &[NodeId]) -> Option<Presse> {
-    let noeuds: Vec<Node> = g.nodes().filter(|n| ids.contains(&n.id)).cloned().collect();
+    let noeuds: Vec<Node> = g
+        .nodes()
+        .filter(|n| ids.contains(&n.id) || ids.iter().any(|c| g.est_descendant(n.id, *c)))
+        .cloned()
+        .collect();
     if noeuds.is_empty() {
         return None;
     }
@@ -61,37 +72,83 @@ pub fn copier(g: &Graph, ids: &[NodeId]) -> Option<Presse> {
     Some(Presse { format: MARQUEUR.into(), noeuds, liens })
 }
 
-/// Lot qui colle la copie avec de nouveaux identifiants, son coin haut gauche en `ancre`.
-/// Renvoie aussi les identifiants créés (dans l'ordre des nœuds copiés).
+/// Comme [`commande_coller_dans`], à la racine du projet.
+pub fn commande_coller(g: &Graph, presse: &Presse, ancre: [f32; 2]) -> Option<(Command, Vec<NodeId>)> {
+    commande_coller_dans(g, presse, ancre, None)
+}
+
+/// Lot qui colle la copie avec de nouveaux identifiants dans le composant `niveau` (racine
+/// si `None`), son coin haut gauche en `ancre`. Renvoie aussi les identifiants créés de
+/// premier niveau (dans l'ordre des nœuds copiés).
 ///
 /// Les liaisons de paramètres vers un nœud copié sont reprises vers sa copie ; celles vers un
-/// nœud resté en dehors le sont si ce nœud existe encore dans `g`, et abandonnées sinon.
-pub fn commande_coller(g: &Graph, presse: &Presse, ancre: [f32; 2]) -> Option<(Command, Vec<NodeId>)> {
+/// nœud resté en dehors le sont si ce nœud existe encore dans `g` au même niveau, et
+/// abandonnées sinon. Une entrée ou une sortie de composant collée reçoit un nom libre ; à la
+/// racine, elle est ignorée (avec ses liens).
+pub fn commande_coller_dans(g: &Graph, presse: &Presse, ancre: [f32; 2], niveau: Option<NodeId>) -> Option<(Command, Vec<NodeId>)> {
     if presse.noeuds.is_empty() || !ancre.iter().all(|c| c.is_finite()) {
         return None;
     }
+    let premiers: Vec<NodeId> = presse.premier_niveau().map(|n| n.id).collect();
+    let ignores: Vec<NodeId> = presse
+        .noeuds
+        .iter()
+        .filter(|n| niveau.is_none() && premiers.contains(&n.id) && composant::est_kind_port(&n.kind))
+        .map(|n| n.id)
+        .collect();
+    let gardes: Vec<&Node> = presse.noeuds.iter().filter(|n| !ignores.contains(&n.id)).collect();
+    if gardes.is_empty() {
+        return None;
+    }
     let depart = g.next_node_id().0;
-    let nouveaux: BTreeMap<NodeId, NodeId> =
-        presse.noeuds.iter().enumerate().map(|(i, n)| (n.id, NodeId(depart + i as u64))).collect();
+    let nouveaux: BTreeMap<NodeId, NodeId> = gardes.iter().enumerate().map(|(i, n)| (n.id, NodeId(depart + i as u64))).collect();
     let coin = presse.coin();
+    // Composants avant leur contenu.
+    let profondeur = |n: &Node| {
+        let (mut p, mut courant) = (0, n.parent);
+        while let Some(c) = courant.filter(|c| nouveaux.contains_key(c)) {
+            p += 1;
+            courant = presse.noeuds.iter().find(|x| x.id == c).and_then(|x| x.parent);
+            if p > presse.noeuds.len() {
+                break;
+            }
+        }
+        p
+    };
+    let mut ordonnes = gardes.clone();
+    ordonnes.sort_by_key(|n| profondeur(n));
+    let mut noms_ports: Vec<(String, String)> = vec![];
     let mut cmds = vec![];
     let mut liaisons = vec![];
-    for n in &presse.noeuds {
+    for n in ordonnes {
         let id = nouveaux[&n.id];
         let mut copie = n.clone();
         copie.id = id;
-        copie.position = [n.position[0] - coin[0] + ancre[0], n.position[1] - coin[1] + ancre[1]];
+        if premiers.contains(&n.id) {
+            copie.parent = niveau;
+            copie.position = [n.position[0] - coin[0] + ancre[0], n.position[1] - coin[1] + ancre[1]];
+            if composant::est_kind_port(&n.kind) {
+                let mut nom = g.nom_de_port_libre(niveau, &n.kind, &n.nom);
+                while noms_ports.contains(&(n.kind.clone(), nom.clone())) {
+                    nom.push('_');
+                }
+                noms_ports.push((n.kind.clone(), nom.clone()));
+                copie.nom = nom;
+            }
+        } else {
+            copie.parent = n.parent.and_then(|p| nouveaux.get(&p).copied());
+        }
         // Un paramètre qui désigne un nœud (rétroaction) suit la copie quand sa cible est copiée.
-        if n.kind == "texture.retroaction"
-            && let Some(ParamValue::Int(v)) = copie.params.get_mut("cible")
-            && let Some(nv) = nouveaux.get(&NodeId(*v as u64)).filter(|_| *v > 0)
-        {
-            *v = nv.0 as i32;
+        composant::remapper_references(&mut copie, &nouveaux);
+        for e in copie.exposes.values_mut() {
+            if let Some(nv) = nouveaux.get(&e.node) {
+                e.node = *nv;
+            }
         }
         for (param, mut l) in std::mem::take(&mut copie.liaisons) {
             if let Some(nv) = nouveaux.get(&l.source) {
                 l.source = *nv;
-            } else if g.node(l.source).is_none() {
+            } else if g.node(l.source).is_none_or(|s| s.parent != copie.parent) {
                 continue;
             }
             liaisons.push(Command::BindParam { node: id, param, liaison: l });
@@ -103,14 +160,16 @@ pub fn commande_coller(g: &Graph, presse: &Presse, ancre: [f32; 2]) -> Option<(C
         cmds.push(Command::Connect { from: (*de, l.from.port.clone()), to: (*vers, l.to.port.clone()) });
     }
     cmds.extend(liaisons);
-    Some((Command::Batch(cmds), nouveaux.into_values().collect()))
+    let crees = premiers.iter().filter_map(|p| nouveaux.get(p).copied()).collect();
+    Some((Command::Batch(cmds), crees))
 }
 
 /// Duplique des nœuds sur place, décalés de `decalage` (copie + collage sans presse-papiers).
 pub fn commande_dupliquer(g: &Graph, ids: &[NodeId], decalage: [f32; 2]) -> Option<(Command, Vec<NodeId>)> {
     let presse = copier(g, ids)?;
     let coin = presse.coin();
-    commande_coller(g, &presse, [coin[0] + decalage[0], coin[1] + decalage[1]])
+    let niveau = ids.first().and_then(|n| g.parent_de(*n));
+    commande_coller_dans(g, &presse, [coin[0] + decalage[0], coin[1] + decalage[1]], niveau)
 }
 
 /// Fait un `Link` à partir de deux extrémités (aide pour les tests et l'insertion).
@@ -123,7 +182,7 @@ pub fn lien(de: (NodeId, &str), vers: (NodeId, &str)) -> Link {
 
 #[cfg(test)]
 mod tests {
-    use projekt_graph::{History, Liaison};
+    use projekt_graph::{History, Liaison, ParamValue};
 
     use super::*;
     use crate::sync::{appliquer, commande_relier};
@@ -226,6 +285,41 @@ mod tests {
         assert_eq!(h.graph().node(crees[0]).unwrap().liaisons["echelle"].source, c);
         h.undo().unwrap();
         assert_eq!(h.graph().nodes().count(), 4);
+    }
+
+    #[test]
+    fn copier_un_composant_emporte_son_contenu_et_coller_dans_un_composant() {
+        let (mut h, [b1, b2, m, s]) = exemple();
+        let comp = appliquer(&mut h, Command::Group { nodes: vec![b2, m], nom: None }, None).unwrap().unwrap();
+        let presse = copier(h.graph(), &[comp]).unwrap();
+        // Le composant, son contenu (bruit, mix) et ses ports (une entrée, une sortie).
+        assert_eq!(presse.noeuds.len(), 5);
+        let (cmd, crees) = commande_coller(h.graph(), &presse, [0.0, 800.0]).unwrap();
+        appliquer(&mut h, cmd, None).unwrap();
+        assert_eq!(crees.len(), 1);
+        let copie = crees[0];
+        let g = h.graph();
+        assert!(g.est_composant(copie));
+        assert_eq!(g.node(copie).unwrap().position, [0.0, 800.0]);
+        assert_eq!(g.entrees_de(copie), g.entrees_de(comp));
+        assert_eq!(g.enfants(Some(copie)).count(), 4);
+        // Relié comme l'original, la copie alimente la sortie par son propre mix.
+        let entree = g.entrees_de(copie)[0].nom.clone();
+        appliquer(&mut h, Command::Connect { from: (b1, "sortie".into()), to: (copie, entree) }, None).unwrap();
+        let c = commande_relier(h.graph(), (copie, "sortie"), (s, "entree"));
+        appliquer(&mut h, c, None).unwrap();
+        let mix2 = h.graph().enfants(Some(copie)).find(|n| n.kind == "texture.mix").unwrap().id;
+        assert_eq!(h.graph().entrees_effectives(s)["entree"], mix2);
+        // Coller un nœud de la racine dans le composant : il y est créé.
+        let presse = copier(h.graph(), &[b1]).unwrap();
+        let (cmd, crees) = commande_coller_dans(h.graph(), &presse, [0.0, 0.0], Some(comp)).unwrap();
+        appliquer(&mut h, cmd, None).unwrap();
+        assert_eq!(h.graph().parent_de(crees[0]), Some(comp));
+        // Dupliquer un port dans son composant : nom libre.
+        let port = h.graph().port_du_composant(comp, "sortie", false).unwrap();
+        let (cmd, crees) = commande_dupliquer(h.graph(), &[port], [0.0, 50.0]).unwrap();
+        appliquer(&mut h, cmd, None).unwrap();
+        assert_eq!(h.graph().node(crees[0]).unwrap().nom, "sortie2");
     }
 
     #[test]

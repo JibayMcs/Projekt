@@ -91,6 +91,11 @@ impl Configuration {
         Self { dossier }
     }
 
+    /// Bibliothèque locale de composants (fichiers `*.projekt-comp`).
+    pub fn composants(&self) -> PathBuf {
+        self.dossier.join("composants")
+    }
+
     pub fn autosave(&self) -> PathBuf {
         self.dossier.join("autosave.projekt")
     }

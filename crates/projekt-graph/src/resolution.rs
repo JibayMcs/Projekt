@@ -119,7 +119,7 @@ impl Graph {
     pub fn premiere_entree_texture(&self, id: NodeId) -> Option<NodeId> {
         let def = registry().get(&self.node(id)?.kind)?;
         def.entrees.iter().filter(|p| p.type_ == PortType::Texture).find_map(|p| {
-            self.links().find(|l| l.to.node == id && l.to.port == p.nom).map(|l| l.from.node)
+            self.source_effective(&crate::PortRef { node: id, port: p.nom.clone() })
         })
     }
 

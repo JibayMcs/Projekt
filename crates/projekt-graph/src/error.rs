@@ -55,6 +55,32 @@ pub enum GraphError {
     CommentaireIncoherent(CommentId),
     #[error("taille de commentaire invalide (au moins 1 de chaque côté)")]
     TailleInvalide,
+    #[error("chemin introuvable : {0}")]
+    CheminIntrouvable(String),
+    #[error("chemin ambigu : plusieurs nœuds s'appellent « {0} » (écrire nom#id)")]
+    CheminAmbigu(String),
+    #[error("le nœud {0:?} n'est pas un composant")]
+    PasUnComposant(NodeId),
+    #[error("parent invalide pour le nœud {0:?} (un composant ne peut pas se contenir)")]
+    ParentInvalide(NodeId),
+    #[error("une entrée ou une sortie de composant doit être dans un composant")]
+    PortHorsComposant,
+    #[error("le composant a déjà un port « {0} »")]
+    PortExistant(String),
+    #[error("aucun nœud sélectionné")]
+    SelectionVide,
+    #[error("les entrées et sorties d'un composant ne peuvent pas être groupées ni déplacées")]
+    PortNonGroupable,
+    #[error("les nœuds ne sont pas au même niveau")]
+    NiveauxDifferents,
+    #[error("une liaison de paramètre traverserait la frontière du composant")]
+    LiaisonTraversante,
+    #[error("un lien traverserait la frontière du composant")]
+    LienTraversant,
+    #[error("ce paramètre est déjà exposé sur le composant")]
+    ParametreDejaExpose,
+    #[error("aucun paramètre exposé « {0} »")]
+    ExpositionIntrouvable(String),
     #[error("JSON invalide : {0}")]
     Json(String),
 }

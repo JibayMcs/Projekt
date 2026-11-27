@@ -13,9 +13,11 @@ pub fn est_liable(p: &ParamDef) -> bool {
     p.choix.is_empty() && matches!(p.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Couleur)
 }
 
-/// Nœuds du graphe qui produisent des canaux (sources possibles d'une liaison).
-pub fn sources(g: &Graph) -> Vec<(NodeId, String)> {
-    g.nodes()
+/// Nœuds du graphe qui produisent des canaux (sources possibles d'une liaison), au niveau
+/// du nœud `cible` (une liaison ne traverse pas la frontière d'un composant).
+pub fn sources(g: &Graph, cible: NodeId) -> Vec<(NodeId, String)> {
+    let niveau = g.parent_de(cible);
+    g.enfants(niveau)
         .filter(|n| registry().get(&n.kind).is_some_and(|k| k.sorties.iter().any(|s| s.type_ == PortType::Canaux)))
         .map(|n| (n.id, n.nom.clone()))
         .collect()
@@ -46,7 +48,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
     let Some(mut l) = existante else {
         ui.horizontal(|ui| {
             ui.menu_button("⛓ Lier à un canal", |ui| {
-                let sources = sources(h.graph());
+                let sources = sources(h.graph(), n);
                 if sources.is_empty() {
                     ui.weak("Aucun nœud Canaux dans le graphe.");
                 }
@@ -88,7 +90,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
             }
         });
         // Nœud source et canal.
-        let sources = sources(g);
+        let sources = sources(g, n);
         let nom_source = |id: NodeId| g.node(id).map_or_else(|| "?".to_string(), |x| x.nom.clone());
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt(("liaison-source", n.0, &p.id))

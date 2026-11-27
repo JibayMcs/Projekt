@@ -73,9 +73,15 @@ fn distance_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 }
 
 /// Lien le plus proche du point `p` (repère du graphe) à moins de `tolerance`, d'après la
-/// position estimée de ses extrémités.
+/// position estimée de ses extrémités. Seuls les liens de la racine sont considérés.
 pub fn lien_sous_point(g: &Graph, p: [f32; 2], tolerance: f32) -> Option<Link> {
+    lien_sous_point_dans(g, p, tolerance, None)
+}
+
+/// Comme [`lien_sous_point`], parmi les liens du composant `niveau` (racine si `None`).
+pub fn lien_sous_point_dans(g: &Graph, p: [f32; 2], tolerance: f32, niveau: Option<projekt_graph::NodeId>) -> Option<Link> {
     g.links()
+        .filter(|l| g.parent_de(l.from.node) == niveau)
         .filter_map(|l| {
             let a = g.node(l.from.node)?.position;
             let b = g.node(l.to.node)?.position;
@@ -91,7 +97,7 @@ pub fn lien_sous_point(g: &Graph, p: [f32; 2], tolerance: f32) -> Option<Link> {
 /// n'a pas de port compatible ; le graphe refuse le lot s'il crée un cycle.
 pub fn commande_inserer_sur_lien(g: &Graph, kind: &str, position: [f32; 2], l: &Link) -> Option<(Command, NodeId)> {
     let def = registry().get(kind)?;
-    let type_ = g.node(l.from.node).and_then(|n| registry().get(&n.kind))?.sortie(&l.from.port)?.type_;
+    let type_ = g.sorties_de(l.from.node).into_iter().find(|p| p.nom == l.from.port)?.type_;
     let entree = def.entrees.iter().find(|p| p.type_ == type_)?;
     let sortie = def.sorties.iter().find(|p| p.type_ == type_)?;
     let id = g.next_node_id();
@@ -102,6 +108,9 @@ pub fn commande_inserer_sur_lien(g: &Graph, kind: &str, position: [f32; 2], l: &
         position,
         params: def.parametres.iter().map(|p| (p.id.clone(), p.defaut.clone())).collect(),
         liaisons: Default::default(),
+        // Inséré au niveau du lien (dans le composant ouvert, le cas échéant).
+        parent: g.parent_de(l.from.node),
+        exposes: Default::default(),
     };
     let de = (l.from.node, l.from.port.clone());
     let vers = (l.to.node, l.to.port.clone());

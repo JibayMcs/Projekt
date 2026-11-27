@@ -204,7 +204,8 @@ fn entree_obligatoire_non_reliee_signalee_a_l_evaluation() {
 #[test]
 fn chaque_noeud_du_registre_a_un_operateur_et_inversement() {
     use std::collections::BTreeSet;
-    let kinds: BTreeSet<&str> = projekt_graph::registry().list().map(|k| k.id.as_str()).collect();
+    // Les nœuds structurels (composants et leurs ports) ne sont jamais évalués.
+    let kinds: BTreeSet<&str> = projekt_graph::registry().list().filter(|k| !k.structurel).map(|k| k.id.as_str()).collect();
     let mut ops = BTreeSet::new();
     for f in crate::fabriques() {
         assert!(ops.insert(f.kind), "opérateur « {} » déclaré deux fois", f.kind);
@@ -357,4 +358,75 @@ fn canal_absent_valeur_de_base_et_avertissement() {
     assert!(e.avertissement(b).is_some_and(|a| a.contains("nexiste_pas")));
     assert!(e.valeur_liee(b, "echelle").is_none());
     assert_eq!(e.read_rgba8(b).unwrap(), base);
+}
+
+/// Graphe de test : couleur -> flou -> rétroaction -> mix.a ; bruit -> mix.b ; mix -> sortie.
+fn graphe_a_grouper() -> (History, [NodeId; 6]) {
+    let mut g = History::new(Graph::new());
+    let c = ajouter(&mut g, "texture.couleur");
+    param(&mut g, c, "couleur", ParamValue::Couleur([0.9, 0.2, 0.1, 1.0]));
+    let f = ajouter(&mut g, "texture.flou");
+    let r = ajouter(&mut g, "texture.retroaction");
+    let b = ajouter(&mut g, "texture.bruit");
+    let m = ajouter(&mut g, "texture.mix");
+    let s = ajouter(&mut g, "sortie.ecran");
+    lier(&mut g, c, f, "entree");
+    lier(&mut g, f, r, "entree");
+    lier(&mut g, r, m, "a");
+    lier(&mut g, b, m, "b");
+    lier(&mut g, m, s, "entree");
+    (g, [c, f, r, b, m, s])
+}
+
+#[test]
+fn le_rendu_est_identique_avant_et_apres_groupement() {
+    let Some(mut e) = moteur() else { return };
+    let (mut g, [c, f, r, _, m, s]) = graphe_a_grouper();
+    let rendre = |e: &mut Engine, g: &Graph| {
+        for i in 0..3 {
+            e.evaluate(g, i as f32 * 0.1, &[s]).unwrap();
+        }
+        e.read_rgba8(s).unwrap()
+    };
+    let avant = rendre(&mut e, g.graph());
+    // Groupement du milieu, puis d'un composant imbriqué : même image, sans erreur.
+    let comp = g.apply(Command::Group { nodes: vec![f, r, m], nom: None }).unwrap().created.unwrap();
+    g.apply(Command::Group { nodes: vec![f], nom: Some("Sous".into()) }).unwrap();
+    let mut e2 = moteur().unwrap();
+    let apres = rendre(&mut e2, g.graph());
+    assert_eq!(avant, apres);
+    for n in [c, f, r, m, s] {
+        assert!(e2.erreur(n).is_none(), "{n:?} : {:?}", e2.erreur(n));
+    }
+    // Le même moteur, réévalué après groupement : rien n'est recalculé (caches par nœud gardés).
+    let rapport = e.evaluate(g.graph(), 0.2, &[s]).unwrap();
+    assert!(!rapport.recalcules.contains(&f) && !rapport.recalcules.contains(&m), "{rapport:?}");
+    assert_eq!(e.read_rgba8(s).unwrap(), avant);
+    // Le composant lui-même n'est jamais évalué.
+    assert!(!rapport.recalcules.contains(&comp) && !rapport.reutilises.contains(&comp));
+}
+
+#[test]
+fn deux_instances_d_un_composant_ont_chacune_leur_etat() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let c1 = ajouter(&mut g, "texture.couleur");
+    param(&mut g, c1, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
+    let c2 = ajouter(&mut g, "texture.couleur");
+    param(&mut g, c2, "couleur", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+    let r = ajouter(&mut g, "texture.retroaction");
+    lier(&mut g, c1, r, "entree");
+    let comp = g.apply(Command::Group { nodes: vec![r], nom: None }).unwrap().created.unwrap();
+    // Seconde instance, importée depuis le fichier du composant et reliée à l'autre couleur.
+    let fichier = g.graph().exporter_composant(comp).unwrap();
+    let (cmd, copie) = fichier.commande_importer(g.graph(), [0.0, 300.0], None).unwrap();
+    g.apply(cmd).unwrap();
+    let entree = g.graph().entrees_de(copie)[0].nom.clone();
+    g.apply(Command::Connect { from: (c2, "sortie".into()), to: (copie, entree) }).unwrap();
+    let r2 = g.graph().enfants(Some(copie)).find(|n| n.kind == "texture.retroaction").unwrap().id;
+    for i in 0..3 {
+        e.evaluate(g.graph(), i as f32, &[r, r2]).unwrap();
+    }
+    assert_eq!(e.read_rgba8(r).unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
+    assert_eq!(e.read_rgba8(r2).unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
 }

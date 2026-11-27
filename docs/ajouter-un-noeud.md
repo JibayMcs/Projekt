@@ -71,6 +71,9 @@ Ce qu'offre `NodeKindDef` :
 Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Couleur` (RGBA linéaire),
 `Texte`.
 
+`.structurel()` est réservé aux nœuds qui organisent le graphe sans calcul (composant,
+entrée et sortie de composant) : ils n'ont pas d'opérateur et ne sont jamais évalués.
+
 ### Résolution et format : rien à faire
 
 Tout nœud qui a une sortie Texture reçoit automatiquement, à l'enregistrement, quatre

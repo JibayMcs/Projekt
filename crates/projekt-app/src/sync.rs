@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use egui::pos2;
 use egui_snarl::{InPinId, NodeId as SNode, OutPinId, Snarl};
-use projekt_graph::{Command, CommentId, Commentaire, GenreCommentaire, Graph, History, Link, NodeId, ParamValue, registry};
+use projekt_graph::{Command, CommentId, Commentaire, GenreCommentaire, Graph, History, Link, NodeId, ParamValue};
 
 /// Écart de position (en unités de graphe) en dessous duquel on ne génère pas de `MoveNode`.
 const SEUIL_DEPLACEMENT: f32 = 0.01;
@@ -23,6 +23,8 @@ pub struct Miroir {
     /// Identifiant du graphe (changement de projet) : force une reconstruction.
     pub generation: u64,
     generation_vue: u64,
+    /// Composant affiché (`None` : la racine du projet). Seuls ses nœuds sont dans le Snarl.
+    niveau: Option<NodeId>,
 }
 
 impl Miroir {
@@ -33,6 +35,19 @@ impl Miroir {
     /// Demande une reconstruction complète au prochain passage (nouveau projet ouvert).
     pub fn reinitialiser(&mut self) {
         self.generation += 1;
+    }
+
+    /// Composant affiché (`None` : racine).
+    pub fn niveau(&self) -> Option<NodeId> {
+        self.niveau
+    }
+
+    /// Affiche le composant `niveau` (`None` : la racine) : reconstruction au prochain passage.
+    pub fn set_niveau(&mut self, niveau: Option<NodeId>) {
+        if self.niveau != niveau {
+            self.niveau = niveau;
+            self.generation += 1;
+        }
     }
 
     pub fn snarl_id(&self, n: NodeId) -> Option<SNode> {
@@ -51,14 +66,24 @@ impl Miroir {
             return;
         }
         self.revision = Some(graphe.revision());
+        // Composant affiché disparu (annulation, suppression) : retour au plus proche ancêtre.
+        if let Some(c) = self.niveau
+            && !graphe.est_composant(c)
+        {
+            self.niveau = None;
+            self.snarl = Snarl::new();
+            self.ids.clear();
+        }
+        let niveau = self.niveau;
 
-        let a_retirer: Vec<NodeId> = self.ids.keys().filter(|n| graphe.node(**n).is_none()).copied().collect();
+        let a_retirer: Vec<NodeId> =
+            self.ids.keys().filter(|n| graphe.node(**n).is_none_or(|x| x.parent != niveau)).copied().collect();
         for n in a_retirer {
             if let Some(s) = self.ids.remove(&n) {
                 self.snarl.remove_node(s);
             }
         }
-        for n in graphe.nodes() {
+        for n in graphe.enfants(niveau) {
             let pos = pos2(n.position[0], n.position[1]);
             match self.ids.get(&n.id) {
                 Some(s) => {
@@ -113,21 +138,19 @@ impl Miroir {
 }
 
 pub fn index_sortie(g: &Graph, n: NodeId, port: &str) -> Option<usize> {
-    let kind = &g.node(n)?.kind;
-    registry().get(kind)?.sorties.iter().position(|p| p.nom == port)
+    g.sorties_de(n).iter().position(|p| p.nom == port)
 }
 
 pub fn index_entree(g: &Graph, n: NodeId, port: &str) -> Option<usize> {
-    let kind = &g.node(n)?.kind;
-    registry().get(kind)?.entrees.iter().position(|p| p.nom == port)
+    g.entrees_de(n).iter().position(|p| p.nom == port)
 }
 
 pub fn nom_sortie(g: &Graph, n: NodeId, index: usize) -> Option<String> {
-    registry().get(&g.node(n)?.kind)?.sorties.get(index).map(|p| p.nom.clone())
+    g.sorties_de(n).get(index).map(|p| p.nom.clone())
 }
 
 pub fn nom_entree(g: &Graph, n: NodeId, index: usize) -> Option<String> {
-    registry().get(&g.node(n)?.kind)?.entrees.get(index).map(|p| p.nom.clone())
+    g.entrees_de(n).get(index).map(|p| p.nom.clone())
 }
 
 // ---------------------------------------------------------------------------
@@ -227,7 +250,7 @@ pub fn boite_noeuds(g: &Graph, ids: &[NodeId]) -> Option<([f32; 2], [f32; 2])> {
 
 /// Nœuds dont la position (coin haut gauche) est dans le cadre : ceux qu'il regroupe.
 pub fn noeuds_dans_cadre(g: &Graph, cadre: &Commentaire) -> Vec<NodeId> {
-    g.nodes()
+    g.enfants(cadre.parent)
         .filter(|n| {
             (cadre.position[0]..=cadre.position[0] + cadre.taille[0]).contains(&n.position[0])
                 && (cadre.position[1]..=cadre.position[1] + cadre.taille[1]).contains(&n.position[1])
@@ -245,6 +268,7 @@ pub fn commande_encadrer(g: &Graph, ids: &[NodeId], titre: &str) -> Option<Comma
         [max[0] - min[0] + 60.0, max[1] - min[1] + 90.0],
     );
     c.titre = titre.into();
+    c.parent = ids.first().and_then(|n| g.parent_de(*n));
     Some(Command::AddComment { commentaire: c })
 }
 
@@ -290,6 +314,33 @@ mod tests {
         h.redo().unwrap();
         mi.reconcilier(h.graph());
         assert_eq!(mi.snarl.node_ids().count(), 2);
+    }
+
+    #[test]
+    fn le_miroir_n_affiche_que_le_composant_ouvert() {
+        let mut h = History::new(Graph::new());
+        let b = ajout(&mut h, "texture.bruit", 0.0);
+        let m = ajout(&mut h, "texture.mix", 200.0);
+        let s = ajout(&mut h, "sortie.ecran", 400.0);
+        { let c = commande_relier(h.graph(), (b, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (m, "sortie"), (s, "entree")); appliquer(&mut h, c, None) }.unwrap();
+        let comp = appliquer(&mut h, Command::Group { nodes: vec![m], nom: None }, None).unwrap().unwrap();
+        let mut mi = Miroir::nouveau();
+        mi.reconcilier(h.graph());
+        // Racine : bruit, composant, sortie ; les liens passent par les ports du composant.
+        assert_eq!(mi.snarl.node_ids().count(), 3);
+        assert_eq!(mi.snarl.wires().count(), 2);
+        // Dans le composant : mix et ses deux ports, deux liens internes.
+        mi.set_niveau(Some(comp));
+        mi.reconcilier(h.graph());
+        assert_eq!(mi.snarl.node_ids().count(), 3);
+        assert_eq!(mi.snarl.wires().count(), 2);
+        assert!(mi.snarl_id(m).is_some() && mi.snarl_id(b).is_none());
+        // Le composant disparaît (annulation) : retour à la racine.
+        h.undo().unwrap();
+        mi.reconcilier(h.graph());
+        assert_eq!(mi.niveau(), None);
+        assert_eq!(mi.snarl.node_ids().count(), 3);
     }
 
     #[test]

@@ -57,10 +57,20 @@ enum Action {
 
 /// Affiche les commentaires du graphe dans la zone de l'éditeur et applique les gestes.
 /// Renvoie les messages d'erreur à signaler.
-pub fn afficher(ctx: &egui::Context, zone: Rect, to_global: TSTransform, h: &mut History, etat: &mut EtatCommentaires, geste: u64) -> Vec<String> {
+/// Seuls ceux du composant affiché (`niveau`, `None` : racine) sont montrés.
+#[allow(clippy::too_many_arguments)]
+pub fn afficher(
+    ctx: &egui::Context,
+    zone: Rect,
+    to_global: TSTransform,
+    h: &mut History,
+    etat: &mut EtatCommentaires,
+    geste: u64,
+    niveau: Option<projekt_graph::NodeId>,
+) -> Vec<String> {
     let echelle = to_global.scaling;
     let mut actions: Vec<Action> = vec![];
-    let commentaires: Vec<Commentaire> = h.graph().commentaires().cloned().collect();
+    let commentaires: Vec<Commentaire> = h.graph().commentaires().filter(|c| c.parent == niveau).cloned().collect();
     for c in &commentaires {
         let r = to_global * Rect::from_min_size(pos2(c.position[0], c.position[1]), vec2(c.taille[0], c.taille[1]));
         if !r.intersects(zone) {

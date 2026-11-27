@@ -387,7 +387,9 @@ fn les_noeuds_texture_portent_les_parametres_communs() {
             assert!(!p.id.starts_with(PREFIXE_COMMUN) || communs.contains(&p.id.as_str()), "{} / {}", def.id, p.id);
         }
     }
-    assert!(registry().get("sortie.ecran").unwrap().parametres.is_empty());
+    // La sortie relaie son entrée : pas de paramètre de texture, seulement l'écran choisi.
+    let ids: Vec<&str> = registry().get("sortie.ecran").unwrap().parametres.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, vec!["ecran"]);
 }
 
 fn set_int(n: NodeId, p: &str, v: i32) -> Command {

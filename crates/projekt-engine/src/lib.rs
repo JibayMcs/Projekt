@@ -377,11 +377,8 @@ impl Engine {
             }
             let avertissement = (!avertissements.is_empty()).then(|| avertissements.join(" ; "));
             let params = Params::new(noeud, def).avec_resolus(&resolus);
-            let liens: BTreeMap<String, NodeId> = graph
-                .links()
-                .filter(|l| l.to.node == id)
-                .map(|l| (l.to.port.clone(), l.from.node))
-                .collect();
+            // Entrées du graphe aplati : les ports de composant traversés, sans copie.
+            let liens: BTreeMap<String, NodeId> = graph.entrees_effectives(id);
             let spec = graph.resoudre_sortie_texture(id, projet, |a| self.etats.get(&a).and_then(|e| e.spec));
 
             // Signature : type, paramètres, liens entrants, version de chaque amont, sortie.
