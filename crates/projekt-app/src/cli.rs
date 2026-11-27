@@ -1,0 +1,136 @@
+//! Ligne de commande : `--info`, `--snapshot <projet> <png>`, sinon l'interface.
+
+use std::path::{Path, PathBuf};
+
+use projekt_engine::Engine;
+use projekt_graph::Graph;
+
+use crate::gpu;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Commande {
+    Interface(Option<PathBuf>),
+    Info,
+    Snapshot { projet: PathBuf, png: PathBuf },
+    Aide,
+    Version,
+}
+
+pub fn analyser(args: &[String]) -> Result<Commande, String> {
+    let mut it = args.iter();
+    match it.next().map(String::as_str) {
+        None => Ok(Commande::Interface(None)),
+        Some("--info") => Ok(Commande::Info),
+        Some("--aide" | "--help" | "-h") => Ok(Commande::Aide),
+        Some("--version" | "-V") => Ok(Commande::Version),
+        Some("--snapshot") => match (it.next(), it.next()) {
+            (Some(p), Some(o)) => Ok(Commande::Snapshot { projet: p.into(), png: o.into() }),
+            _ => Err("usage : projekt --snapshot <projet.projekt> <sortie.png>".into()),
+        },
+        Some(o) if o.starts_with('-') => Err(format!("option inconnue : {o} (voir --aide)")),
+        Some(chemin) => Ok(Commande::Interface(Some(chemin.into()))),
+    }
+}
+
+const AIDE: &str = "Projekt, création visuelle temps réel
+
+Usage :
+  projekt [projet.projekt]                   ouvre l'interface
+  projekt --info                             affiche l'adaptateur GPU choisi, puis quitte
+  projekt --snapshot <projet> <sortie.png>   rend la sortie sans fenêtre, puis quitte
+
+Environnement : PROJEKT_BACKEND=vulkan|dx12 force le backend graphique.";
+
+/// Exécute la commande et renvoie le code de sortie du processus.
+pub fn lancer(args: Vec<String>) -> i32 {
+    let cmd = match analyser(&args) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            return 2;
+        }
+    };
+    let r = match cmd {
+        Commande::Aide => {
+            println!("{AIDE}");
+            Ok(())
+        }
+        Commande::Version => {
+            println!("Projekt {}", crate::version());
+            Ok(())
+        }
+        Commande::Info => info(),
+        Commande::Snapshot { projet, png } => snapshot(&projet, &png),
+        Commande::Interface(projet) => crate::app::lancer(projet),
+    };
+    match r {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("erreur : {e}");
+            1
+        }
+    }
+}
+
+fn info() -> Result<(), String> {
+    let h = gpu::creer_headless()?;
+    println!("{}", gpu::description(&h.info));
+    Ok(())
+}
+
+/// Rend le premier nœud `sortie.ecran` du projet, sans fenêtre, à l'instant `temps`.
+pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
+    let sortie = graphe
+        .nodes()
+        .find(|n| n.kind == "sortie.ecran")
+        .ok_or("le projet n'a pas de nœud sortie.ecran")?
+        .id;
+    let h = gpu::creer_headless()?;
+    let mut moteur = Engine::new(h.device, h.queue);
+    moteur.evaluate(graphe, temps, &[sortie]).map_err(|e| e.to_string())?;
+    for n in graphe.nodes() {
+        if let Some(e) = moteur.erreur(n.id) {
+            return Err(format!("nœud « {} » en erreur : {e}", n.nom));
+        }
+    }
+    moteur.read_rgba8(sortie).map_err(|e| e.to_string())
+}
+
+fn snapshot(projet: &Path, png: &Path) -> Result<(), String> {
+    let texte = std::fs::read_to_string(projet).map_err(|e| format!("lecture de {} : {e}", projet.display()))?;
+    let graphe = Graph::from_json(&texte).map_err(|e| format!("{} : {e}", projet.display()))?;
+    let img = rendre(&graphe, 1.0)?;
+    img.save(png).map_err(|e| format!("écriture de {} : {e}", png.display()))?;
+    println!("{} écrit ({}x{})", png.display(), img.width(), img.height());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn les_options_sont_analysees() {
+        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface(None)));
+        assert_eq!(analyser(&a(&["--info"])), Ok(Commande::Info));
+        assert_eq!(
+            analyser(&a(&["--snapshot", "p.projekt", "o.png"])),
+            Ok(Commande::Snapshot { projet: "p.projekt".into(), png: "o.png".into() })
+        );
+        assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
+        assert!(analyser(&a(&["--bidon"])).is_err());
+        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface(Some("x.projekt".into()))));
+    }
+
+    #[test]
+    fn la_demo_se_rend_sans_fenetre() {
+        let g = Graph::from_json(crate::projet::DEMO).unwrap();
+        let img = rendre(&g, 1.0).unwrap();
+        assert_eq!((img.width(), img.height()), (1280, 720));
+        assert!(img.pixels().any(|p| p.0[..3] != [0, 0, 0]));
+    }
+}

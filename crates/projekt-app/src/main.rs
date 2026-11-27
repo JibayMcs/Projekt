@@ -1,5 +1,5 @@
-//! Point d'entrée de Projekt v3 : affiche la version.
+//! Point d'entrée de Projekt v3 : interface, `--info` et `--snapshot`.
 
 fn main() {
-    println!("Projekt {}", env!("CARGO_PKG_VERSION"));
+    std::process::exit(projekt_app::cli::lancer(std::env::args().skip(1).collect()));
 }
