@@ -237,6 +237,10 @@ pub struct App {
     chargement_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
     /// Fenêtre « Ableton » (slots et scènes) ouverte.
     fenetre_ableton: bool,
+    /// Fenêtre « Performance » (coût GPU par nœud) ouverte.
+    fenetre_performance: bool,
+    /// Badge de coût GPU sur chaque nœud (menu Vue).
+    afficher_couts: bool,
     /// Réglages Ableton en cours d'édition dans la fenêtre, appliqués par « Appliquer ».
     edition_ableton: Option<Ableton>,
     /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
@@ -400,6 +404,8 @@ impl App {
             pilotage: Pilotage::default(),
             chargement_scene: None,
             fenetre_ableton: false,
+            fenetre_performance: false,
+            afficher_couts: true,
             edition_ableton: None,
             peripheriques_audio: Vec::new(),
             peripheriques_maj: None,
@@ -834,6 +840,22 @@ impl App {
         let reponse = if survol.is_empty() { reponse } else { reponse.on_hover_text(survol) };
         if reponse.clicked() {
             self.fenetre_ableton = !self.fenetre_ableton;
+        }
+    }
+
+    /// Fenêtre « Performance » : temps GPU par image, cadence de la sortie, nœuds par coût.
+    fn afficher_fenetre_performance(&mut self, ctx: &egui::Context) {
+        if !self.fenetre_performance {
+            return;
+        }
+        let mut ouverte = true;
+        let mut cible = None;
+        egui::Window::new("Performance").open(&mut ouverte).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
+            cible = crate::performance::panneau(ui, self.projet.history.graph(), &self.moteur, self.fps);
+        });
+        self.fenetre_performance = ouverte;
+        if let Some(n) = cible {
+            self.selection = std::iter::once(n).collect();
         }
     }
 
@@ -1368,6 +1390,10 @@ impl App {
                         ui.close();
                     }
                 }
+                ui.checkbox(&mut self.afficher_couts, "Coût GPU sur les nœuds")
+                    .on_hover_text("Petit badge de temps GPU mesuré sur chaque nœud, coloré selon sa part du budget d'une image");
+                ui.checkbox(&mut self.fenetre_performance, "Panneau Performance")
+                    .on_hover_text("Temps GPU par image et par nœud, trié par coût");
                 ui.separator();
                 for (t, a) in [("Cadrer la sélection  (F)", Act::Cadrer), ("Tout cadrer  (Accueil)", Act::Tout)] {
                     if ui.button(t).clicked() {
@@ -1511,6 +1537,8 @@ impl App {
                 "Carte graphique et API utilisées pour le rendu",
             );
             ui.separator();
+            self.indicateur_gpu(ui);
+            ui.separator();
             if self.source_effective() == SourceTransport::Audio {
                 tip(
                     ui.label(RichText::new("Transport : lecteur audio").color(theme::TEXTE_DOUX)),
@@ -1531,6 +1559,32 @@ impl App {
                 );
             }
         });
+    }
+
+    /// Temps GPU par image et cadence réelle de la sortie (distincte de celle de l'interface).
+    fn indicateur_gpu(&mut self, ui: &mut egui::Ui) {
+        let sortie = self.moteur.cadence_sortie();
+        let reponse = match (self.moteur.mesure_gpu_disponible(), self.moteur.gpu_image()) {
+            (true, Some(d)) => {
+                let ms = d.as_secs_f32() * 1000.0;
+                ui.label(
+                    RichText::new(format!("GPU {ms:5.2} ms · sortie {sortie:3.0} i/s"))
+                        .monospace()
+                        .color(crate::performance::couleur_part(crate::performance::part_budget(ms))),
+                )
+            }
+            (true, None) => ui.label(RichText::new("GPU … · sortie").monospace().color(theme::TEXTE_DOUX)),
+            (false, _) => ui.label(RichText::new(format!("GPU n/d · sortie {sortie:3.0} i/s")).monospace().color(theme::TEXTE_DOUX)),
+        };
+        let reponse = reponse.on_hover_text(format!(
+            "Temps GPU réel de la dernière image mesurée (lecture différée, sans attente du GPU) et cadence réelle de la sortie : \
+             nouvelles images produites par seconde, distincte des {:.0} i/s de l'interface.\nMode : {}. Clic : panneau Performance.",
+            self.fps,
+            self.moteur.mode_mesure_gpu()
+        ));
+        if reponse.interact(egui::Sense::click()).clicked() {
+            self.fenetre_performance = !self.fenetre_performance;
+        }
     }
 
     /// Panneau « Arborescence » : l'arbre du projet (composants et nœuds), avec recherche. Un clic
@@ -1669,6 +1723,7 @@ impl App {
                 cadres: cadres.as_mut(),
                 demandes: &mut demandes,
                 epingles: &self.epingles,
+                afficher_couts: self.afficher_couts,
             };
             SnarlWidget::new().id(id).style(vue::style_editeur()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
@@ -2728,6 +2783,7 @@ impl eframe::App for App {
         }
         self.memoriser_mise_en_page(&ctx);
         self.afficher_fenetre_ableton(&ctx);
+        self.afficher_fenetre_performance(&ctx);
         self.recherche_tab(&ctx);
         self.fenetre_dialogue(&ctx);
         self.fenetre_confirmation(&ctx);

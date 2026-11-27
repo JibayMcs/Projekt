@@ -21,6 +21,7 @@ pub mod master;
 pub mod mcp;
 pub mod mise_en_page;
 pub mod modes_apercu;
+pub mod performance;
 pub mod presse_papiers;
 pub mod projet;
 pub mod recherche;

@@ -181,6 +181,10 @@ pub trait Hote {
     fn transport(&mut self, _demande: DemandeTransport) -> Result<Value, String> {
         Err("le transport n'est pas disponible dans cette instance".into())
     }
+    /// Temps GPU mesuré par image et par nœud (outil `get_performance`). Par défaut, indisponible.
+    fn performance(&mut self) -> Result<Value, String> {
+        Err("la mesure de performance n'est pas disponible dans cette instance".into())
+    }
     /// Dossier des projets d'exemple (`list_examples`, `open_example`), s'il existe.
     fn dossier_exemples(&self) -> Option<PathBuf> {
         None
@@ -204,6 +208,7 @@ pub enum Requete {
     CadrageA(DemandeCadrage),
     Transport(DemandeTransport),
     Exemples,
+    Performance,
 }
 
 /// Réponse de l'application, au même format que la requête.
@@ -221,6 +226,7 @@ pub enum Reponse {
     CadrageA(Result<Vec<u8>, String>),
     Transport(Result<Value, String>),
     Exemples(Option<PathBuf>),
+    Performance(Result<Value, String>),
 }
 
 pub(crate) struct Message {
@@ -273,6 +279,7 @@ fn repondre(hote: &mut dyn Hote, m: Message) {
         Requete::CadrageA(d) => Reponse::CadrageA(hote.snapshot_a(d)),
         Requete::Transport(d) => Reponse::Transport(hote.transport(d)),
         Requete::Exemples => Reponse::Exemples(hote.dossier_exemples()),
+        Requete::Performance => Reponse::Performance(hote.performance()),
     };
     let _ = m.reponse.send(r);
 }

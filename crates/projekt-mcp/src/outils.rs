@@ -502,6 +502,19 @@ impl Outils {
     }
 
     #[tool(
+        name = "get_performance",
+        description = "Coût GPU réel mesuré avec les requêtes de temps de wgpu : temps GPU de l'image (ms), cadence réelle de la sortie (images par seconde, distincte de celle de l'interface) et, par nœud, temps GPU (ms) et part de l'image, triés du plus coûteux au moins coûteux. La lecture est différée d'une ou deux images. `disponible: false` si le GPU n'a pas les requêtes de temps."
+    )]
+    async fn get_performance(&self) -> CallToolResult {
+        match self.demander(Requete::Performance).await {
+            Ok(Reponse::Performance(Ok(v))) => json_ok(v),
+            Ok(Reponse::Performance(Err(m))) => texte_erreur(m),
+            Ok(_) => inattendu(),
+            Err(m) => texte_erreur(m),
+        }
+    }
+
+    #[tool(
         name = "describe_node",
         description = "Décrit un nœud : type, nom, composant parent ; chaque paramètre avec sa valeur, sa valeur par défaut, ses bornes, son unité, ses choix et sa modulation (liaison à un canal) ; les entrées et sorties avec leurs liens (`identifiant.port`) ; l'erreur éventuelle du nœud ; et, pour un nœud Canaux, les valeurs courantes de ses canaux. Exemple : {\"noeud\": 4}."
     )]

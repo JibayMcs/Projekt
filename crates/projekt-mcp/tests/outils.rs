@@ -344,7 +344,7 @@ async fn liste_les_outils() {
         "describe_capabilities", "get_graph", "apply_commands", "arrange_nodes", "create_shader", "get_errors", "snapshot", "undo",
         "redo", "get_ableton", "get_canaux", "save_project", "open_project", "describe_node", "set_params", "connect",
         "disconnect", "group_nodes", "ungroup", "expose_param", "list_examples", "open_example", "snapshot_at", "transport",
-        "create_scene_3d", "set_preview_mode",
+        "create_scene_3d", "set_preview_mode", "get_performance",
     ] {
         assert!(noms.iter().any(|n| n == attendu), "outil manquant : {attendu} dans {noms:?}");
     }

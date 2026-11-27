@@ -17,6 +17,7 @@ mod compute;
 mod etat_gpu;
 pub mod geometrie;
 mod headless;
+mod mesure_gpu;
 mod liaisons;
 pub mod materiau;
 mod rendu3d;
@@ -61,6 +62,7 @@ pub use liaisons::{Liaison, TypeLiaison};
 pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PasseScene, PipelineRendu3d, identite, multiplier};
 
 use operateur::Ressources;
+pub use mesure_gpu::{MesureGpu, MesuresImage, fonctionnalites_mesure};
 
 /// Erreur du moteur (le rendu d'un shader invalide n'en est pas une : voir [`Engine::erreur`]).
 #[derive(Debug, thiserror::Error)]
@@ -116,6 +118,8 @@ struct EtatNoeud {
     /// Valeurs courantes des paramètres liés à un canal.
     resolus: BTreeMap<String, ParamValue>,
     duree: Option<Duration>,
+    /// Dernier temps GPU mesuré du nœud (requêtes de temps), voir [`Engine::cout_gpu`].
+    gpu: Option<Duration>,
 }
 
 impl EtatNoeud {
@@ -144,6 +148,7 @@ impl EtatNoeud {
             avertissement: None,
             resolus: BTreeMap::new(),
             duree: None,
+            gpu: None,
         }
     }
 }
@@ -213,12 +218,19 @@ pub struct Engine {
     /// Vrai depuis le dernier [`Engine::set_ableton`] : les nœuds temporels sont recalculés même
     /// si le temps n'a pas changé.
     ableton_modifie: bool,
+    /// Requêtes de temps GPU (`None` : le périphérique n'a pas `TIMESTAMP_QUERY`).
+    mesure: Option<MesureGpu>,
+    /// Temps GPU de la dernière image dont la mesure a été relue.
+    gpu_image: Option<Duration>,
+    /// Instants des dernières images de sortie réellement nouvelles (voir [`Engine::cadence_sortie`]).
+    images_sortie: std::collections::VecDeque<Instant>,
 }
 
 impl Engine {
     /// Moteur sur un device et une queue fournis par l'appelant (partagés avec l'interface).
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let ressources = Ressources::new(&device);
+        let mesure = MesureGpu::new(&device, &queue);
         Self {
             device,
             queue,
@@ -231,6 +243,9 @@ impl Engine {
             dossier_projet: None,
             ableton: None,
             ableton_modifie: false,
+            mesure,
+            gpu_image: None,
+            images_sortie: std::collections::VecDeque::new(),
         }
     }
 
@@ -363,6 +378,54 @@ impl Engine {
         self.etats.get(&node)?.duree
     }
 
+    /// Vrai si les temps GPU sont mesurés (le périphérique a `TIMESTAMP_QUERY`).
+    pub fn mesure_gpu_disponible(&self) -> bool {
+        self.mesure.is_some()
+    }
+
+    /// Description du mode de mesure GPU (pour l'interface et le MCP).
+    pub fn mode_mesure_gpu(&self) -> &'static str {
+        self.mesure.as_ref().map_or("indisponible (requêtes de temps non gérées par le GPU)", MesureGpu::mode)
+    }
+
+    /// Temps GPU de la dernière image mesurée (lecture différée de une à deux images).
+    pub fn gpu_image(&self) -> Option<Duration> {
+        self.gpu_image
+    }
+
+    /// Cadence réelle de la sortie (images par seconde) : nombre de nouvelles images produites par
+    /// les nœuds `sortie.ecran` pendant la dernière seconde. Distincte de la cadence de l'interface :
+    /// une sortie qui ne change pas ne produit pas de nouvelle image.
+    pub fn cadence_sortie(&self) -> f32 {
+        let maintenant = Instant::now();
+        self.images_sortie.iter().filter(|t| maintenant.duration_since(**t) < Duration::from_secs(1)).count() as f32
+    }
+
+    /// Dernier temps GPU mesuré d'un nœud (mis à jour à chaque recalcul du nœud).
+    pub fn cout_gpu(&self, node: NodeId) -> Option<Duration> {
+        self.etats.get(&node)?.gpu
+    }
+
+    /// Coûts GPU mesurés de tous les nœuds, du plus lourd au plus léger.
+    pub fn couts_gpu(&self) -> Vec<(NodeId, Duration)> {
+        let mut v: Vec<(NodeId, Duration)> = self.etats.iter().filter_map(|(id, e)| Some((*id, e.gpu?))).collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+        v
+    }
+
+    /// Relit sans attendre les mesures GPU terminées et les range dans les états des nœuds.
+    pub fn relever_gpu(&mut self) {
+        let Some(mesure) = self.mesure.as_mut() else { return };
+        if let Some(m) = mesure.relever(&self.device) {
+            self.gpu_image = Some(m.total);
+            for (id, d) in m.noeuds {
+                if let Some(e) = self.etats.get_mut(&id) {
+                    e.gpu = Some(d);
+                }
+            }
+        }
+    }
+
     /// Valeur scalaire d'un nœud Valeur (ex. `valeur.lfo`) : premier canal du nœud.
     pub fn valeur(&self, node: NodeId) -> Option<f32> {
         self.canaux(node).first().map(|(_, v)| *v)
@@ -437,6 +500,8 @@ impl Engine {
         let mut rapport = EvalReport::default();
         let mut encodeur =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.image") });
+        self.relever_gpu();
+        let mut image_gpu = self.mesure.as_mut().and_then(|m| m.commencer(&mut encodeur));
 
         for id in ordre {
             en_attente.remove(&id);
@@ -610,10 +675,26 @@ impl Engine {
             etat.signature = signature;
             etat.temps = temps;
             etat.duree = Some(debut.elapsed());
+            if let (Some(m), Some(img)) = (self.mesure.as_ref(), image_gpu.as_mut()) {
+                m.noeud_termine(img, &mut encodeur, id);
+            }
             self.etats.insert(id, etat);
             rapport.recalcules.push(id);
         }
+        if rapport.recalcules.iter().any(|id| self.etats.get(id).is_some_and(|e| e.kind == "sortie.ecran")) {
+            let maintenant = Instant::now();
+            self.images_sortie.push_back(maintenant);
+            while self.images_sortie.front().is_some_and(|t| maintenant.duration_since(*t) > Duration::from_secs(2)) {
+                self.images_sortie.pop_front();
+            }
+        }
+        if let (Some(m), Some(img)) = (self.mesure.as_mut(), image_gpu.as_ref()) {
+            m.terminer(img, &mut encodeur);
+        }
         self.queue.submit(Some(encodeur.finish()));
+        if let (Some(m), Some(img)) = (self.mesure.as_mut(), image_gpu) {
+            m.apres_soumission(img);
+        }
         Ok(rapport)
     }
 
