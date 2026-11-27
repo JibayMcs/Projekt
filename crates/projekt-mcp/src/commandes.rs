@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use projekt_graph::{Command, History, Liaison, NodeId, ParamKind, ParamValue, registry};
+use projekt_graph::{Command, History, Liaison, Origin, NodeId, ParamKind, ParamValue, registry};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -194,7 +194,9 @@ pub fn appliquer_commandes(h: &mut History, commandes: Vec<CommandeMcp>) -> Resu
         return Err(erreurs);
     }
     if !lot.is_empty() {
-        h.apply_batch(lot).map_err(|e| vec![err(0, e.to_string())])?;
+        // Un lot du MCP est toujours d'origine MCP, que l'hôte l'enveloppe ou non dans
+        // `with_origin` : c'est ce qui permet à `undo` (MCP) de refuser un geste de l'utilisateur.
+        h.with_origin(Origin::Mcp, |h| h.apply_batch(lot)).map_err(|e| vec![err(0, e.to_string())])?;
     }
     Ok(ResultatLot { ids_crees, revision: h.graph().revision() })
 }
