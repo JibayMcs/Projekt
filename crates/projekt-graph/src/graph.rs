@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::resolution::{RESOLUTION_HISTORIQUE, RESOLUTION_PROJET_DEFAUT, resolution_valide};
-use crate::types::ParamValue;
+use crate::types::{ParamKind, ParamValue};
 use crate::{GraphError, MODEL_VERSION, registry};
 
 /// Identifiant stable d'un nœud (croissant, jamais réutilisé).
@@ -27,6 +27,50 @@ pub struct Link {
     pub to: PortRef,
 }
 
+/// Liaison d'un paramètre numérique à un canal d'un nœud Canaux : la valeur du paramètre
+/// devient `canal * echelle + decalage`, bornée par `plage` si elle est donnée. Une liaison
+/// est une dépendance d'évaluation (le nœud source est évalué avant le nœud lié).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Liaison {
+    /// Nœud source (qui doit avoir une sortie Canaux).
+    pub source: NodeId,
+    /// Nom du canal lu sur le nœud source (vérifié à l'évaluation seulement).
+    pub canal: String,
+    pub echelle: f32,
+    pub decalage: f32,
+    /// Bornes `[min, max]` appliquées après échelle et décalage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plage: Option<[f32; 2]>,
+}
+
+impl Liaison {
+    pub fn new(source: NodeId, canal: &str) -> Self {
+        Self { source, canal: canal.into(), echelle: 1.0, decalage: 0.0, plage: None }
+    }
+
+    /// Valeur du paramètre pour la valeur `v` du canal.
+    pub fn appliquer(&self, v: f32) -> f32 {
+        let x = v * self.echelle + self.decalage;
+        match self.plage {
+            Some([min, max]) => x.clamp(min.min(max), min.max(max)),
+            None => x,
+        }
+    }
+
+    fn valider(&self) -> Result<(), GraphError> {
+        let finis = self.echelle.is_finite()
+            && self.decalage.is_finite()
+            && self.plage.is_none_or(|p| p.iter().all(|c| c.is_finite()));
+        if !finis {
+            return Err(GraphError::NonFinie);
+        }
+        if self.canal.trim().is_empty() {
+            return Err(GraphError::CanalVide);
+        }
+        Ok(())
+    }
+}
+
 /// Un nœud du graphe.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
@@ -36,6 +80,9 @@ pub struct Node {
     /// Position dans l'éditeur.
     pub position: [f32; 2],
     pub params: BTreeMap<String, ParamValue>,
+    /// Paramètres liés à un canal (absent des anciens fichiers).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub liaisons: BTreeMap<String, Liaison>,
 }
 
 /// Seule voie de modification du graphe.
@@ -53,6 +100,11 @@ pub enum Command {
     /// Réinsère un nœud (id conservé) avec ses liens : inverse de `RemoveNode` et
     /// forme canonique de `AddNode` pour rejouer (redo) avec le même identifiant.
     RestoreNode { node: Node, links: Vec<Link> },
+    /// Lie (ou relie) un paramètre numérique à un canal d'un nœud Canaux. L'existence du
+    /// canal n'est vérifiée qu'à l'évaluation.
+    BindParam { node: NodeId, param: String, liaison: Liaison },
+    /// Supprime la liaison d'un paramètre (la valeur de base reprend la main).
+    UnbindParam { node: NodeId, param: String },
     /// Lot atomique : tout ou rien.
     Batch(Vec<Command>),
 }
@@ -180,6 +232,17 @@ impl Graph {
             g.check_link(&l.from, &l.to)?;
             g.links.insert(l);
         }
+        // Les liaisons aussi, une à une (types, source, cycle).
+        let mut liaisons = vec![];
+        for n in g.nodes.values_mut() {
+            for (p, l) in std::mem::take(&mut n.liaisons) {
+                liaisons.push((n.id, p, l));
+            }
+        }
+        for (id, p, l) in liaisons {
+            g.check_liaison(id, &p, &l)?;
+            g.nodes.get_mut(&id).expect("nœud").liaisons.insert(p, l);
+        }
         Ok(g)
     }
 
@@ -222,7 +285,7 @@ impl Graph {
                 }
                 self.next_id += 1;
                 let params = def.parametres.iter().map(|p| (p.id.clone(), p.defaut.clone())).collect();
-                let node = Node { id, kind, nom, position, params };
+                let node = Node { id, kind, nom, position, params, liaisons: BTreeMap::new() };
                 self.nodes.insert(id, node.clone());
                 created = Some(id);
                 (Command::RestoreNode { node, links: vec![] }, Command::RemoveNode { node: id }, vec![id])
@@ -244,13 +307,20 @@ impl Graph {
                     pd.valider(v)?;
                 }
                 self.next_id = self.next_id.max(id.0 + 1);
-                self.nodes.insert(id, node.clone());
+                let mut sans_liaisons = node.clone();
+                sans_liaisons.liaisons.clear();
+                self.nodes.insert(id, sans_liaisons);
                 let mut touched = vec![id];
                 for l in &links {
                     self.check_link(&l.from, &l.to)?;
                     self.links.insert(l.clone());
                     touched.push(l.from.node);
                     touched.push(l.to.node);
+                }
+                for (p, l) in &node.liaisons {
+                    self.check_liaison(id, p, l)?;
+                    self.nodes.get_mut(&id).expect("nœud").liaisons.insert(p.clone(), l.clone());
+                    touched.push(l.source);
                 }
                 (Command::RestoreNode { node, links }, Command::RemoveNode { node: id }, touched)
             }
@@ -264,7 +334,26 @@ impl Graph {
                     touched.push(l.from.node);
                     touched.push(l.to.node);
                 }
-                (Command::RemoveNode { node }, Command::RestoreNode { node: n, links: liens }, touched)
+                // Les liaisons d'autres nœuds vers celui-ci disparaissent avec lui.
+                let mut orphelines = vec![];
+                for autre in self.nodes.values_mut() {
+                    let sources: Vec<String> =
+                        autre.liaisons.iter().filter(|(_, l)| l.source == node).map(|(p, _)| p.clone()).collect();
+                    for p in sources {
+                        let l = autre.liaisons.remove(&p).expect("liaison");
+                        orphelines.push(Command::BindParam { node: autre.id, param: p, liaison: l });
+                        touched.push(autre.id);
+                    }
+                }
+                let restaure = Command::RestoreNode { node: n, links: liens };
+                let inverse = if orphelines.is_empty() {
+                    restaure
+                } else {
+                    let mut v = vec![restaure];
+                    v.extend(orphelines);
+                    Command::Batch(v)
+                };
+                (Command::RemoveNode { node }, inverse, touched)
             }
             Command::Connect { from, to } => {
                 self.check_link(&pref(&from), &pref(&to))?;
@@ -293,6 +382,23 @@ impl Graph {
                     Command::SetParam { node, param, value: ancien },
                     vec![node],
                 )
+            }
+            Command::BindParam { node, param, liaison } => {
+                self.check_liaison(node, &param, &liaison)?;
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
+                let ancienne = n.liaisons.insert(param.clone(), liaison.clone());
+                let inverse = match ancienne {
+                    Some(l) => Command::BindParam { node, param: param.clone(), liaison: l },
+                    None => Command::UnbindParam { node, param: param.clone() },
+                };
+                let touched = vec![node, liaison.source];
+                (Command::BindParam { node, param, liaison }, inverse, touched)
+            }
+            Command::UnbindParam { node, param } => {
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
+                let l = n.liaisons.remove(&param).ok_or_else(|| GraphError::LiaisonIntrouvable(param.clone()))?;
+                let touched = vec![node, l.source];
+                (Command::UnbindParam { node, param: param.clone() }, Command::BindParam { node, param, liaison: l }, touched)
             }
             Command::MoveNode { node, position } => {
                 check_pos(position)?;
@@ -351,6 +457,46 @@ impl Graph {
         Ok(())
     }
 
+    /// Valide la liaison du paramètre `param` de `node` : nœud et paramètre existants,
+    /// paramètre numérique, source avec une sortie Canaux, pas de cycle.
+    fn check_liaison(&self, node: NodeId, param: &str, l: &Liaison) -> Result<(), GraphError> {
+        l.valider()?;
+        let n = self.nodes.get(&node).ok_or(GraphError::NoeudInconnu(node))?;
+        let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+        let pd = def
+            .parametre(param)
+            .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: param.to_string() })?;
+        if !matches!(pd.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Couleur) {
+            return Err(GraphError::ParametreNonLiable(param.to_string()));
+        }
+        let src = self.nodes.get(&l.source).ok_or(GraphError::NoeudInconnu(l.source))?;
+        let sdef = registry().get(&src.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(src.kind.clone()))?;
+        if !sdef.sorties.iter().any(|s| s.type_ == crate::PortType::Canaux) {
+            return Err(GraphError::SourceSansCanaux(l.source));
+        }
+        // La liaison ajoute l'arête source -> node : cycle si node atteint déjà source.
+        if l.source == node || self.atteint(node, l.source) {
+            return Err(GraphError::Cycle);
+        }
+        Ok(())
+    }
+
+    /// Nœuds dont `n` dépend : sources de ses liens entrants et de ses liaisons de paramètres.
+    fn amont(&self, n: NodeId) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = self.links.iter().filter(|l| l.to.node == n).map(|l| l.from.node).collect();
+        if let Some(noeud) = self.nodes.get(&n) {
+            v.extend(noeud.liaisons.values().map(|l| l.source));
+        }
+        v
+    }
+
+    /// Nœuds qui dépendent de `n` : cibles de ses liens sortants et nœuds liés à lui.
+    fn aval(&self, n: NodeId) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = self.links.iter().filter(|l| l.from.node == n).map(|l| l.to.node).collect();
+        v.extend(self.nodes.values().filter(|x| x.liaisons.values().any(|l| l.source == n)).map(|x| x.id));
+        v
+    }
+
     fn port_def(&self, p: &PortRef, sortie: bool) -> Result<crate::PortType, GraphError> {
         let n = self.nodes.get(&p.node).ok_or(GraphError::NoeudInconnu(p.node))?;
         let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
@@ -367,7 +513,7 @@ impl Graph {
                 return true;
             }
             if vus.insert(n) {
-                pile.extend(self.links.iter().filter(|l| l.from.node == n).map(|l| l.to.node));
+                pile.extend(self.aval(n));
             }
         }
         false
@@ -386,7 +532,7 @@ impl Graph {
                 None => {}
             }
             etat.insert(n, 0);
-            let amont: Vec<NodeId> = g.links.iter().filter(|l| l.to.node == n).map(|l| l.from.node).collect();
+            let amont = g.amont(n);
             for a in amont {
                 visite(g, a, etat, ordre)?;
             }

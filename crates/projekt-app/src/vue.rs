@@ -145,6 +145,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         self.kind_de(*node).is_some_and(|k| {
             k.sorties.iter().any(|p| p.type_ == PortType::Texture) || k.id == "sortie.ecran" || k.id == "valeur.lfo"
         }) || self.moteur.erreur(*node).is_some()
+            || self.history.graph().node(*node).is_some_and(|n| !n.liaisons.is_empty())
     }
 
     fn show_body(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
@@ -165,6 +166,17 @@ impl SnarlViewer<NodeId> for Vue<'_> {
                     ui.painter().rect_filled(r, 2.0, Color32::from_gray(20));
                 }
             }
+        }
+        // Pastille de liaison : « param ← Source.canal » et valeur courante animée.
+        if let Some(n) = self.history.graph().node(id) {
+            for (param, l) in &n.liaisons {
+                let valeur = self.moteur.valeur_liee(id, param).map(crate::liaison::texte_valeur).unwrap_or_default();
+                let texte = format!("⛓ {}  {valeur}", crate::liaison::resume(self.history.graph(), param, l));
+                ui.label(egui::RichText::new(texte).small().color(Color32::from_rgb(90, 200, 120)));
+            }
+        }
+        if let Some(e) = self.moteur.avertissement(id) {
+            ui.label(egui::RichText::new(e).small().color(Color32::from_rgb(240, 190, 80)));
         }
         if let Some(e) = self.moteur.erreur(id) {
             let court: String = e.lines().take(4).collect::<Vec<_>>().join("\n");
