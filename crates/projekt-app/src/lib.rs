@@ -1,0 +1,27 @@
+//! Application Projekt v3 : éditeur de nœuds egui, aperçus wgpu et fenêtre de sortie.
+//!
+//! La logique sans fenêtre (synchronisation éditeur vers commandes, projet, code) est
+//! testable seule ; [`app`] contient l'interface eframe.
+
+pub mod app;
+pub mod apercus;
+pub mod cli;
+pub mod code;
+pub mod ecrans;
+pub mod gpu;
+pub mod projet;
+pub mod sync;
+pub mod vue;
+
+/// Version de Projekt, lue depuis le workspace.
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn la_version_est_renseignee() {
+        assert!(!super::version().is_empty());
+    }
+}

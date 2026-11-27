@@ -1,0 +1,21 @@
+[package]
+name = "projekt-app"
+description = "Application Projekt v3 (binaire projekt)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "projekt"
+path = "src/main.rs"
+
+[dependencies]
+projekt-graph = { path = "../projekt-graph" }
+projekt-engine = { path = "../projekt-engine" }
+eframe = { workspace = true, features = ["default_fonts", "x11", "wayland", "clipboard"] }
+egui.workspace = true
+egui-snarl.workspace = true
+wgpu.workspace = true
+image.workspace = true
+dirs.workspace = true

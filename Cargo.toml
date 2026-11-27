@@ -1,0 +1,27 @@
+# Workspace Cargo de Projekt v3. Le plugin Projekt Link (plugins/projekt-link) a son
+# propre workspace, il est donc exclu ici.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["plugins"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+version = "0.3.0"
+# Chaînes de `let` (`if let … && let …`) : stables depuis Rust 1.88 avec l'édition 2024.
+rust-version = "1.88"
+
+# Versions communes à toutes les crates : une crate la reprend par `dep.workspace = true`.
+[workspace.dependencies]
+wgpu = "30"
+egui = "0.37"
+eframe = { version = "0.37", default-features = false, features = ["wgpu"] }
+egui-snarl = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+pollster = "0.4"
+bytemuck = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+dirs = "6"

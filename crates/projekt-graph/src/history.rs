@@ -1,0 +1,150 @@
+//! Historique d'annulation : undo, redo, gestes continus regroupés, lots atomiques.
+
+use crate::{Applied, Command, Graph, GraphError, NodeId};
+
+#[derive(Debug, Clone, PartialEq)]
+enum GestureKey {
+    Param(NodeId, String),
+    Move(NodeId),
+    Custom(String),
+}
+
+/// Clé de regroupement automatique des gestes continus (dans un groupe ouvert).
+fn auto_key(cmd: &Command) -> Option<GestureKey> {
+    match cmd {
+        Command::SetParam { node, param, .. } => Some(GestureKey::Param(*node, param.clone())),
+        Command::MoveNode { node, .. } => Some(GestureKey::Move(*node)),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Entry {
+    forward: Command,
+    inverse: Command,
+    key: Option<GestureKey>,
+}
+
+/// Possède le graphe : toute modification passe par ici pour être annulable.
+#[derive(Debug, Clone)]
+pub struct History {
+    graph: Graph,
+    undo: Vec<Entry>,
+    redo: Vec<Entry>,
+    group: Option<Vec<Entry>>,
+    /// Vrai juste après une commande à clé explicite : la suivante peut fusionner.
+    merge_open: bool,
+}
+
+impl History {
+    pub fn new(graph: Graph) -> Self {
+        Self { graph, undo: vec![], redo: vec![], group: None, merge_open: false }
+    }
+
+    pub fn graph(&self) -> &Graph {
+        &self.graph
+    }
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty() || self.group.as_ref().is_some_and(|g| !g.is_empty())
+    }
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Applique une commande et l'enregistre. Dans un groupe ouvert, les commandes
+    /// successives `SetParam`/`MoveNode` sur le même nœud (et paramètre) fusionnent.
+    pub fn apply(&mut self, cmd: Command) -> Result<Applied, GraphError> {
+        self.enregistre(cmd, None)
+    }
+
+    /// Comme `apply`, avec une clé de regroupement : les commandes successives de
+    /// même clé forment une seule entrée d'historique (jusqu'à toute autre action).
+    pub fn apply_with_key(&mut self, cmd: Command, key: &str) -> Result<Applied, GraphError> {
+        self.enregistre(cmd, Some(GestureKey::Custom(key.to_string())))
+    }
+
+    /// Lot atomique en une seule entrée d'historique (usage du MCP).
+    pub fn apply_batch(&mut self, cmds: Vec<Command>) -> Result<Applied, GraphError> {
+        self.apply(Command::Batch(cmds))
+    }
+
+    /// Ouvre une transaction : tout ce qui suit jusqu'à `end_group` sera annulé d'un coup.
+    pub fn begin_group(&mut self) {
+        if self.group.is_none() {
+            self.merge_open = false;
+            self.group = Some(vec![]);
+        }
+    }
+
+    /// Ferme la transaction et la range en une entrée d'historique.
+    pub fn end_group(&mut self) {
+        let Some(mut g) = self.group.take() else { return };
+        self.merge_open = false;
+        match g.len() {
+            0 => {}
+            1 => {
+                let mut e = g.remove(0);
+                e.key = None;
+                self.undo.push(e);
+            }
+            _ => {
+                let forward = Command::Batch(g.iter().map(|e| e.forward.clone()).collect());
+                let inverse = Command::Batch(g.iter().rev().map(|e| e.inverse.clone()).collect());
+                self.undo.push(Entry { forward, inverse, key: None });
+            }
+        }
+    }
+
+    pub fn undo(&mut self) -> Result<Option<Applied>, GraphError> {
+        self.end_group();
+        // La fusion ne vaut qu'avec la commande précédente : après un undo, plus de fusion.
+        self.merge_open = false;
+        let Some(e) = self.undo.pop() else { return Ok(None) };
+        match self.graph.apply(e.inverse.clone()) {
+            Ok(a) => {
+                self.redo.push(e);
+                Ok(Some(a))
+            }
+            Err(err) => {
+                self.undo.push(e);
+                Err(err)
+            }
+        }
+    }
+
+    pub fn redo(&mut self) -> Result<Option<Applied>, GraphError> {
+        self.end_group();
+        self.merge_open = false;
+        let Some(e) = self.redo.pop() else { return Ok(None) };
+        match self.graph.apply(e.forward.clone()) {
+            Ok(a) => {
+                self.undo.push(Entry { key: None, ..e });
+                Ok(Some(a))
+            }
+            Err(err) => {
+                self.redo.push(e);
+                Err(err)
+            }
+        }
+    }
+
+    fn enregistre(&mut self, cmd: Command, explicite: Option<GestureKey>) -> Result<Applied, GraphError> {
+        let a = self.graph.apply(cmd)?;
+        self.redo.clear();
+        let key = explicite.or_else(|| if self.group.is_some() { auto_key(&a.forward) } else { None });
+        let entry = Entry { forward: a.forward.clone(), inverse: a.inverse.clone(), key: key.clone() };
+        if let Some(g) = &mut self.group {
+            match g.last_mut() {
+                Some(d) if key.is_some() && d.key == key => d.forward = entry.forward,
+                _ => g.push(entry),
+            }
+        } else {
+            match self.undo.last_mut() {
+                Some(d) if self.merge_open && key.is_some() && d.key == key => d.forward = entry.forward,
+                _ => self.undo.push(entry),
+            }
+            self.merge_open = key.is_some();
+        }
+        Ok(a)
+    }
+}

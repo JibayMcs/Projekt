@@ -1,0 +1,375 @@
+//! Le graphe, ses commandes et leur application validée.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::types::ParamValue;
+use crate::{GraphError, MODEL_VERSION, registry};
+
+/// Identifiant stable d'un nœud (croissant, jamais réutilisé).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NodeId(pub u64);
+
+/// Extrémité d'un lien : un port d'un nœud.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PortRef {
+    pub node: NodeId,
+    pub port: String,
+}
+
+/// Lien d'une sortie (`from`) vers une entrée (`to`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Link {
+    pub from: PortRef,
+    pub to: PortRef,
+}
+
+/// Un nœud du graphe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Node {
+    pub id: NodeId,
+    pub kind: String,
+    pub nom: String,
+    /// Position dans l'éditeur.
+    pub position: [f32; 2],
+    pub params: BTreeMap<String, ParamValue>,
+}
+
+/// Seule voie de modification du graphe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum Command {
+    AddNode { kind: String, position: [f32; 2], nom: Option<String> },
+    RemoveNode { node: NodeId },
+    Connect { from: (NodeId, String), to: (NodeId, String) },
+    Disconnect { from: (NodeId, String), to: (NodeId, String) },
+    SetParam { node: NodeId, param: String, value: ParamValue },
+    MoveNode { node: NodeId, position: [f32; 2] },
+    RenameNode { node: NodeId, nom: String },
+    /// Réinsère un nœud (id conservé) avec ses liens : inverse de `RemoveNode` et
+    /// forme canonique de `AddNode` pour rejouer (redo) avec le même identifiant.
+    RestoreNode { node: Node, links: Vec<Link> },
+    /// Lot atomique : tout ou rien.
+    Batch(Vec<Command>),
+}
+
+/// Résultat d'une commande appliquée.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Applied {
+    /// Commande qui annule exactement celle-ci.
+    pub inverse: Command,
+    /// Forme rejouable à l'identique (les `AddNode` y portent leur id).
+    pub forward: Command,
+    /// Nœud créé par un `AddNode` (le dernier du lot, le cas échéant).
+    pub created: Option<NodeId>,
+    /// Nœuds touchés (modifiés, ajoutés, supprimés ou dont un lien a changé).
+    pub touched: Vec<NodeId>,
+    /// Révision du graphe après la commande.
+    pub revision: u64,
+}
+
+/// Le graphe de nœuds : une donnée sérialisable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Graph {
+    pub version: u32,
+    next_id: u64,
+    nodes: BTreeMap<NodeId, Node>,
+    links: BTreeSet<Link>,
+    #[serde(skip)]
+    revision: u64,
+}
+
+impl PartialEq for Graph {
+    /// Égalité sur les données (la révision et le journal sont de l'état d'exécution).
+    fn eq(&self, o: &Self) -> bool {
+        self.version == o.version && self.next_id == o.next_id && self.nodes == o.nodes && self.links == o.links
+    }
+}
+
+impl Default for Graph {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// Rétroaction : pas de cycle pour l'instant. Plus tard, un nœud de rétroaction explicite
+// (lecture de l'image précédente) pourra fermer une boucle ; `Connect` l'exemptera alors.
+
+impl Graph {
+    pub fn new() -> Self {
+        Self { version: MODEL_VERSION, next_id: 1, nodes: BTreeMap::new(), links: BTreeSet::new(), revision: 0 }
+    }
+
+    pub fn node(&self, id: NodeId) -> Option<&Node> {
+        self.nodes.get(&id)
+    }
+    pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+        self.nodes.values()
+    }
+    pub fn links(&self) -> impl Iterator<Item = &Link> {
+        self.links.iter()
+    }
+    /// Numéro de révision, incrémenté à chaque commande qui réussit.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("graphe sérialisable")
+    }
+
+    /// Recharge un graphe et vérifie sa cohérence.
+    pub fn from_json(json: &str) -> Result<Self, GraphError> {
+        let mut g: Graph = serde_json::from_str(json).map_err(|e| GraphError::Json(e.to_string()))?;
+        if g.version == 0 || g.version > MODEL_VERSION {
+            return Err(GraphError::VersionNonSupportee(g.version));
+        }
+        for (cle, n) in &g.nodes {
+            if n.id != *cle {
+                return Err(GraphError::IdentifiantIncoherent(*cle));
+            }
+        }
+        if let Some(max) = g.nodes.keys().next_back().map(|k| k.0)
+            && g.next_id <= max
+        {
+            return Err(GraphError::CompteurIncoherent { suivant: g.next_id, max });
+        }
+        for n in g.nodes.values() {
+            if n.nom.trim().is_empty() {
+                return Err(GraphError::NomVide);
+            }
+            let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+            for (k, v) in &n.params {
+                let pd = def
+                    .parametre(k)
+                    .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: k.clone() })?;
+                pd.valider(v)?;
+            }
+        }
+        // Les liens sont revalidés un à un contre ceux déjà acceptés.
+        let a_valider = std::mem::take(&mut g.links);
+        for l in a_valider {
+            g.check_link(&l.from, &l.to)?;
+            g.links.insert(l);
+        }
+        Ok(g)
+    }
+
+    /// Applique une commande après validation complète ; renvoie son inverse.
+    /// En cas d'erreur, le graphe est inchangé. Interne au crate : hors du crate, toute
+    /// modification passe par [`crate::History`], unique API publique de commandes.
+    pub(crate) fn apply(&mut self, cmd: Command) -> Result<Applied, GraphError> {
+        let composite = matches!(cmd, Command::Batch(_) | Command::RestoreNode { .. });
+        let sauvegarde = composite.then(|| self.clone());
+        match self.exec(cmd) {
+            Ok(mut a) => {
+                a.touched.sort();
+                a.touched.dedup();
+                self.revision += 1;
+                a.revision = self.revision;
+                Ok(a)
+            }
+            Err(e) => {
+                if let Some(s) = sauvegarde {
+                    *self = s;
+                }
+                Err(e)
+            }
+        }
+    }
+
+    fn exec(&mut self, cmd: Command) -> Result<Applied, GraphError> {
+        let mut created = None;
+        let (forward, inverse, touched) = match cmd {
+            Command::AddNode { kind, position, nom } => {
+                check_pos(position)?;
+                let def = registry().get(&kind).ok_or_else(|| GraphError::TypeNoeudInconnu(kind.clone()))?;
+                let nom = nom.unwrap_or_else(|| def.libelle.clone());
+                if nom.trim().is_empty() {
+                    return Err(GraphError::NomVide);
+                }
+                let id = NodeId(self.next_id);
+                if self.nodes.contains_key(&id) {
+                    return Err(GraphError::NoeudExistant(id));
+                }
+                self.next_id += 1;
+                let params = def.parametres.iter().map(|p| (p.id.clone(), p.defaut.clone())).collect();
+                let node = Node { id, kind, nom, position, params };
+                self.nodes.insert(id, node.clone());
+                created = Some(id);
+                (Command::RestoreNode { node, links: vec![] }, Command::RemoveNode { node: id }, vec![id])
+            }
+            Command::RestoreNode { node, links } => {
+                let id = node.id;
+                if self.nodes.contains_key(&id) {
+                    return Err(GraphError::NoeudExistant(id));
+                }
+                if node.nom.trim().is_empty() {
+                    return Err(GraphError::NomVide);
+                }
+                let def = registry().get(&node.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(node.kind.clone()))?;
+                check_pos(node.position)?;
+                for (k, v) in &node.params {
+                    let pd = def
+                        .parametre(k)
+                        .ok_or_else(|| GraphError::ParametreInconnu { kind: node.kind.clone(), param: k.clone() })?;
+                    pd.valider(v)?;
+                }
+                self.next_id = self.next_id.max(id.0 + 1);
+                self.nodes.insert(id, node.clone());
+                let mut touched = vec![id];
+                for l in &links {
+                    self.check_link(&l.from, &l.to)?;
+                    self.links.insert(l.clone());
+                    touched.push(l.from.node);
+                    touched.push(l.to.node);
+                }
+                (Command::RestoreNode { node, links }, Command::RemoveNode { node: id }, touched)
+            }
+            Command::RemoveNode { node } => {
+                let n = self.nodes.remove(&node).ok_or(GraphError::NoeudInconnu(node))?;
+                let liens: Vec<Link> =
+                    self.links.iter().filter(|l| l.from.node == node || l.to.node == node).cloned().collect();
+                let mut touched = vec![node];
+                for l in &liens {
+                    self.links.remove(l);
+                    touched.push(l.from.node);
+                    touched.push(l.to.node);
+                }
+                (Command::RemoveNode { node }, Command::RestoreNode { node: n, links: liens }, touched)
+            }
+            Command::Connect { from, to } => {
+                self.check_link(&pref(&from), &pref(&to))?;
+                self.links.insert(Link { from: pref(&from), to: pref(&to) });
+                let t = vec![from.0, to.0];
+                (Command::Connect { from: from.clone(), to: to.clone() }, Command::Disconnect { from, to }, t)
+            }
+            Command::Disconnect { from, to } => {
+                let l = Link { from: pref(&from), to: pref(&to) };
+                if !self.links.remove(&l) {
+                    return Err(GraphError::LienIntrouvable);
+                }
+                let t = vec![from.0, to.0];
+                (Command::Disconnect { from: from.clone(), to: to.clone() }, Command::Connect { from, to }, t)
+            }
+            Command::SetParam { node, param, value } => {
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
+                let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+                let pd = def
+                    .parametre(&param)
+                    .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: param.clone() })?;
+                pd.valider(&value)?;
+                let ancien = n.params.insert(param.clone(), value.clone()).unwrap_or_else(|| pd.defaut.clone());
+                (
+                    Command::SetParam { node, param: param.clone(), value },
+                    Command::SetParam { node, param, value: ancien },
+                    vec![node],
+                )
+            }
+            Command::MoveNode { node, position } => {
+                check_pos(position)?;
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
+                let ancienne = std::mem::replace(&mut n.position, position);
+                (Command::MoveNode { node, position }, Command::MoveNode { node, position: ancienne }, vec![node])
+            }
+            Command::RenameNode { node, nom } => {
+                if nom.trim().is_empty() {
+                    return Err(GraphError::NomVide);
+                }
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
+                let ancien = std::mem::replace(&mut n.nom, nom.clone());
+                (Command::RenameNode { node, nom }, Command::RenameNode { node, nom: ancien }, vec![node])
+            }
+            Command::Batch(cmds) => {
+                let (mut fw, mut inv, mut touched) = (vec![], vec![], vec![]);
+                for c in cmds {
+                    let a = self.exec(c)?;
+                    fw.push(a.forward);
+                    inv.push(a.inverse);
+                    touched.extend(a.touched);
+                    if a.created.is_some() {
+                        created = a.created;
+                    }
+                }
+                inv.reverse();
+                (Command::Batch(fw), Command::Batch(inv), touched)
+            }
+        };
+        Ok(Applied { inverse, forward, created, touched, revision: self.revision })
+    }
+
+    /// Valide un lien : ports existants, sens, types, entrée libre, pas de cycle.
+    fn check_link(&self, from: &PortRef, to: &PortRef) -> Result<(), GraphError> {
+        let sortie = self.port_def(from, true)?;
+        let entree = self.port_def(to, false)?;
+        if sortie != entree {
+            return Err(GraphError::TypesIncompatibles { de: sortie, vers: entree });
+        }
+        if self.links.iter().any(|l| l.to == *to) {
+            return Err(GraphError::EntreeOccupee { node: to.node, port: to.port.clone() });
+        }
+        if from.node == to.node || self.atteint(to.node, from.node) {
+            return Err(GraphError::Cycle);
+        }
+        Ok(())
+    }
+
+    fn port_def(&self, p: &PortRef, sortie: bool) -> Result<crate::PortType, GraphError> {
+        let n = self.nodes.get(&p.node).ok_or(GraphError::NoeudInconnu(p.node))?;
+        let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+        let d = if sortie { def.sortie(&p.port) } else { def.entree(&p.port) };
+        d.map(|d| d.type_).ok_or_else(|| GraphError::PortInconnu { node: p.node, port: p.port.clone() })
+    }
+
+    /// Vrai si `cible` est atteignable depuis `depart` en suivant les liens vers l'aval.
+    fn atteint(&self, depart: NodeId, cible: NodeId) -> bool {
+        let mut vus = BTreeSet::new();
+        let mut pile = vec![depart];
+        while let Some(n) = pile.pop() {
+            if n == cible {
+                return true;
+            }
+            if vus.insert(n) {
+                pile.extend(self.links.iter().filter(|l| l.from.node == n).map(|l| l.to.node));
+            }
+        }
+        false
+    }
+
+    /// Ordre topologique (amont d'abord) des nœuds nécessaires aux nœuds de sortie donnés.
+    pub fn evaluation_order(&self, sorties: &[NodeId]) -> Result<Vec<NodeId>, GraphError> {
+        // 0 = en cours, 1 = terminé
+        fn visite(g: &Graph, n: NodeId, etat: &mut BTreeMap<NodeId, u8>, ordre: &mut Vec<NodeId>) -> Result<(), GraphError> {
+            if !g.nodes.contains_key(&n) {
+                return Err(GraphError::NoeudInconnu(n));
+            }
+            match etat.get(&n) {
+                Some(1) => return Ok(()),
+                Some(_) => return Err(GraphError::Cycle),
+                None => {}
+            }
+            etat.insert(n, 0);
+            let amont: Vec<NodeId> = g.links.iter().filter(|l| l.to.node == n).map(|l| l.from.node).collect();
+            for a in amont {
+                visite(g, a, etat, ordre)?;
+            }
+            etat.insert(n, 1);
+            ordre.push(n);
+            Ok(())
+        }
+        let (mut etat, mut ordre) = (BTreeMap::new(), vec![]);
+        for &s in sorties {
+            visite(self, s, &mut etat, &mut ordre)?;
+        }
+        Ok(ordre)
+    }
+}
+
+fn pref(p: &(NodeId, String)) -> PortRef {
+    PortRef { node: p.0, port: p.1.clone() }
+}
+
+fn check_pos(p: [f32; 2]) -> Result<(), GraphError> {
+    if p.iter().all(|c| c.is_finite()) { Ok(()) } else { Err(GraphError::NonFinie) }
+}
