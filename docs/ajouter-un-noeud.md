@@ -415,6 +415,49 @@ couleurs `c1`, `c2` (vec4) au code utilisateur ; `p1`..`p4` sont inchangés, les
 s'ouvrent donc tels quels (`p5`..`p8` valent 0, `c1` et `c2` blanc). Côté uniformes :
 `u.p` = p1..p4, `u.r` = p5..p8, `u.s` = c1, `u.t` = c2.
 
+### Nœuds Géométrie (port `Geometrie`)
+
+Un port `Geometrie` porte une `Geometrie` (`crates/projekt-engine/src/geometrie.rs`) : un
+`Maillage` partagé par `Rc` (sommets position / normale / uv sur 32 octets, indices `u32`,
+texture éventuelle) et une liste d'`Instance` (matrice 4x4 en colonnes et couleur, 80 octets).
+Les tampons GPU (sommets, indices, arêtes, instances, texture) sont créés à la première demande
+et réutilisés par tous les nœuds qui dessinent la même géométrie : une Transformation 3D ou des
+Instances ne copient jamais les sommets. Repère main droite, Y vers le haut, faces avant
+anti-horaires, origine des `uv` en haut à gauche, couture dédoublée (pas de saut d'`uv`).
+
+| Nœud | Rôle |
+|---|---|
+| `geometrie.sphere`, `plan`, `cube`, `tore`, `cylindre` | primitives (subdivisions réglables) |
+| `geometrie.transformation` | position, rotation (degrés, X puis Y puis Z), échelle ; tous les paramètres sont des `Float` modulables |
+| `geometrie.instances` | copies sur une grille, un cercle, une sphère, au hasard, ou en orbites (rayon, pas de rayon, vitesse, loi de Képler, inclinaison par copie, mouvement pendule) |
+| `geometrie.fusion` | réunit jusqu'à 4 géométries en un maillage (instances cuites, couleurs perdues) |
+| `geometrie.import_gltf` | `.gltf` / `.glb` : scène par défaut cuite, primitives triangulaires, facteur et texture de couleur de base, rechargé à chaud |
+
+Ces nœuds ont une sortie `sortie` (Geometrie) et une sortie `apercu` (Texture, 256 x 256 en
+8 bits par défaut, réglable par les paramètres `tex_*`) : l'éditeur montre l'aperçu sur le nœud
+comme pour un nœud Texture. Le paramètre `apercu_mode` choisit ombré ou fil de fer ; la caméra
+tourne et se cadre sur la sphère englobante de toutes les instances.
+
+**Ajouter un nœud Géométrie** : en plus des deux fichiers habituels, la définition appelle
+`avec_apercu(nouveau("geometrie.x", "Nom"))` (`noeuds/geometrie_commun.rs`) et l'opérateur
+n'implémente que `Producteur` (`operateurs/geometrie_commun.rs`) :
+
+```rust
+#[derive(Default)]
+struct Mon;
+impl Producteur for Mon {
+    const ENTREES: &'static [&'static str] = &["entree"];   // ports Geometrie, comparés par Rc::ptr_eq
+    fn produire(&mut self, ctx: &Contexte<'_>) -> Result<Geometrie, String> { /* ctx.geometrie("entree") */ }
+    fn cle(&self, ctx: &Contexte<'_>) -> u64 { 0 }          // force le recalcul (temps, date de fichier...)
+}
+operateur!("geometrie.x", NoeudGeometrie<Mon>);
+```
+
+`NoeudGeometrie` ne recalcule la géométrie que si les paramètres (`Params::empreinte`), les
+entrées ou `cle` ont changé, et rend alors `Resultat::Geometrie` (les nœuds en aval sont
+recalculés) ; sinon il ne fait que redessiner l'aperçu en rotation (`Resultat::Inchange`).
+Les tests lisent la géométrie avec `Engine::geometrie(noeud)` et l'aperçu avec `read_rgba8`.
+
 ### Lire l'état Ableton (nœuds `ableton.*`)
 
 `Contexte::ableton` donne l'instantané Ableton de l'image (`projekt_link::LinkSnapshot`, tiré

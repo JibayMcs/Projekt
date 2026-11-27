@@ -53,7 +53,7 @@ pub fn categorie(kind: &str, categorie: &str) -> &'static str {
         "Composant"
     } else if kind == "sortie.ecran" || categorie == "Sortie" {
         "Sortie"
-    } else if kind.contains("3d") || kind.contains("lidar") {
+    } else if kind.contains("3d") || kind.contains("lidar") || kind.starts_with("geometrie.") {
         "3D"
     } else if kind.starts_with("audio.") {
         "Audio"
@@ -256,6 +256,7 @@ mod tests {
         assert_eq!(categorie("texture.bruit", "Texture"), "Texture");
         assert_eq!(categorie("canaux.camera3d", "Canaux"), "3D");
         assert_eq!(categorie("texture.relief3d", "Texture"), "3D");
+        assert_eq!(categorie("geometrie.sphere", "Geometrie"), "3D");
         assert_eq!(categorie("audio.analyse", "Canaux"), "Audio");
         assert_eq!(categorie("ableton.notes", "Ableton"), "Ableton");
         assert_eq!(categorie("composant", "Composant"), "Composant");
