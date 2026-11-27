@@ -1219,7 +1219,11 @@ impl App {
         let mut message = None;
         let mut entrer = None;
         let niveau = self.niveau();
-        let reponse = {
+        // Zone de l'éditeur à l'écran, prise AVANT le widget : le `rect` de la réponse de
+        // SnarlWidget peut être infini (contenu), ce qui cassait le cadrage à l'entrée d'un
+        // composant (translation infinie, éditeur noir).
+        let zone_editeur = ui.available_rect_before_wrap();
+        {
             let mut vue = Vue {
                 history: &mut self.projet.history,
                 moteur: &self.moteur,
@@ -1237,7 +1241,7 @@ impl App {
             };
             SnarlWidget::new().id(id).style(SnarlStyle::new()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
-        self.rect_editeur = reponse.rect;
+        self.rect_editeur = zone_editeur;
         if let Some(m) = message {
             self.signaler(m);
         }
