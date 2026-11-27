@@ -7,6 +7,7 @@
 //! sale. Un shader invalide n'arrête jamais le rendu : l'erreur est portée par le nœud,
 //! qui garde sa dernière image valide.
 
+mod headless;
 mod shaders;
 
 #[cfg(test)]
@@ -17,6 +18,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
 use projekt_graph::{Graph, GraphError, NodeId, ParamValue, registry};
+
+pub use headless::{Headless, VARIABLE_BACKEND, backends, backends_depuis, creer_headless};
 
 /// Format des textures des nœuds.
 pub const FORMAT_TEXTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -178,20 +181,11 @@ impl Engine {
         }
     }
 
-    /// Moteur autonome avec son propre adaptateur (tests, export hors ligne).
+    /// Moteur autonome avec son propre adaptateur (tests, export hors ligne), créé par
+    /// [`creer_headless`] : même backend que la CLI (`PROJEKT_BACKEND`).
     pub fn new_headless() -> Result<Self, EngineError> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(|e| EngineError::Adaptateur(e.to_string()))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("projekt.headless"),
-            ..Default::default()
-        }))
-        .map_err(|e| EngineError::Peripherique(e.to_string()))?;
-        Ok(Self::new(device, queue))
+        let h = creer_headless()?;
+        Ok(Self::new(h.device, h.queue))
     }
 
     pub fn device(&self) -> &wgpu::Device {

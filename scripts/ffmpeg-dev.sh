@@ -2,6 +2,9 @@
 # Télécharge et décompresse un build partagé (shared, avec include/ et lib/) de ffmpeg
 # de BtbN dans ~/.cache/projekt/ffmpeg-dev/<linux|win>/ (hors du dépôt). Idempotent.
 # Usage : scripts/ffmpeg-dev.sh linux|win
+# Empreinte : si PROJEKT_FFMPEG_SHA256 est défini, l'archive doit avoir exactement ce SHA-256,
+# sinon le script s'arrête. Sans cette variable, le SHA-256 obtenu est affiché pour pouvoir
+# l'épingler ensuite (le tag « latest » de BtbN change, donc l'empreinte peut être épinglée).
 # Affiche en sortie standard les variables à exporter (utilisable avec eval "$(...)"),
 # les messages de progression vont sur la sortie d'erreur.
 set -euo pipefail
@@ -16,6 +19,21 @@ case "$CIBLE" in
   *) echo "usage : $0 linux|win" >&2; exit 2 ;;
 esac
 
+# Vérifie l'empreinte SHA-256 de l'archive (épinglée ou seulement affichée).
+verifier_empreinte() {
+  local calcule
+  calcule="$(sha256sum "$1" | cut -d' ' -f1)"
+  if [ -n "${PROJEKT_FFMPEG_SHA256:-}" ]; then
+    if [ "$calcule" != "$PROJEKT_FFMPEG_SHA256" ]; then
+      echo "ffmpeg-dev : SHA-256 inattendu pour $(basename "$1") (attendu $PROJEKT_FFMPEG_SHA256, obtenu $calcule)" >&2
+      exit 1
+    fi
+    echo "ffmpeg-dev : SHA-256 vérifié ($calcule)" >&2
+  else
+    echo "ffmpeg-dev : SHA-256 de $(basename "$1") : $calcule (pour l'épingler : PROJEKT_FFMPEG_SHA256=$calcule)" >&2
+  fi
+}
+
 DEST="$RACINE/$CIBLE"
 if [ ! -f "$DEST/.pret" ]; then
   mkdir -p "$DEST"
@@ -28,6 +46,7 @@ if [ ! -f "$DEST/.pret" ]; then
     curl -fL -sS -o "$ARCHIVE.part" "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$NOM" >&2
     mv "$ARCHIVE.part" "$ARCHIVE"
   fi
+  verifier_empreinte "$ARCHIVE"
   echo "ffmpeg-dev : décompression" >&2
   rm -rf "$DEST/build"
   mkdir -p "$DEST/build"

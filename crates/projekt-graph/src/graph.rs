@@ -78,8 +78,6 @@ pub struct Graph {
     links: BTreeSet<Link>,
     #[serde(skip)]
     revision: u64,
-    #[serde(skip)]
-    log: Vec<(u64, Vec<NodeId>)>,
 }
 
 impl PartialEq for Graph {
@@ -100,7 +98,7 @@ impl Default for Graph {
 
 impl Graph {
     pub fn new() -> Self {
-        Self { version: MODEL_VERSION, next_id: 1, nodes: BTreeMap::new(), links: BTreeSet::new(), revision: 0, log: vec![] }
+        Self { version: MODEL_VERSION, next_id: 1, nodes: BTreeMap::new(), links: BTreeSet::new(), revision: 0 }
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
@@ -115,19 +113,6 @@ impl Graph {
     /// Numéro de révision, incrémenté à chaque commande qui réussit.
     pub fn revision(&self) -> u64 {
         self.revision
-    }
-
-    /// Nœuds touchés depuis la révision donnée (exclue), triés. Le moteur en déduit
-    /// ce qu'il recalcule (ces nœuds et leurs dépendants).
-    pub fn touched_since(&self, revision: u64) -> Vec<NodeId> {
-        let set: BTreeSet<NodeId> =
-            self.log.iter().filter(|(r, _)| *r > revision).flat_map(|(_, v)| v.iter().copied()).collect();
-        set.into_iter().collect()
-    }
-
-    /// Oublie le journal des révisions jusqu'à `revision` incluse.
-    pub fn compact_log(&mut self, revision: u64) {
-        self.log.retain(|(r, _)| *r > revision);
     }
 
     pub fn to_json(&self) -> String {
@@ -167,7 +152,6 @@ impl Graph {
                 a.touched.sort();
                 a.touched.dedup();
                 self.revision += 1;
-                self.log.push((self.revision, a.touched.clone()));
                 a.revision = self.revision;
                 Ok(a)
             }

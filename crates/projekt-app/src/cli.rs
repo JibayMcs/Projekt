@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use projekt_engine::Engine;
+use projekt_engine::{Engine, creer_headless};
 use projekt_graph::Graph;
 
 use crate::gpu;
@@ -73,7 +73,7 @@ pub fn lancer(args: Vec<String>) -> i32 {
 }
 
 fn info() -> Result<(), String> {
-    let h = gpu::creer_headless()?;
+    let h = creer_headless().map_err(|e| e.to_string())?;
     println!("{}", gpu::description(&h.info));
     Ok(())
 }
@@ -85,7 +85,7 @@ pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
         .find(|n| n.kind == "sortie.ecran")
         .ok_or("le projet n'a pas de nœud sortie.ecran")?
         .id;
-    let h = gpu::creer_headless()?;
+    let h = creer_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
     moteur.evaluate(graphe, temps, &[sortie]).map_err(|e| e.to_string())?;
     for n in graphe.nodes() {

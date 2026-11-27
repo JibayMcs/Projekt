@@ -21,6 +21,21 @@ eval "$(bash scripts/ffmpeg-dev.sh linux)"
 cargo build --release -p projekt-video --features ffmpeg --bin projekt-video-probe
 ```
 
+### Provenance de l'archive (risque accepté)
+
+`scripts/ffmpeg-dev.sh` télécharge l'archive du tag `latest` de BtbN, un tag mutable : le contenu
+change sans changer de nom de tag. Sans précaution, un binaire différent peut être utilisé sans
+que personne ne le remarque. Le script calcule donc le SHA-256 de l'archive et l'affiche. Pour
+épingler un build précis, il suffit de définir `PROJEKT_FFMPEG_SHA256` : le script refuse alors
+toute archive dont l'empreinte diffère, y compris une archive déjà présente dans le cache.
+Le téléchargement lui-même n'est pas signé, et l'empreinte n'a de valeur que si elle a été
+relevée sur une archive de confiance. Avant toute livraison, il faut épingler l'empreinte de la
+version retenue, ou accepter explicitement ce risque.
+
+```sh
+PROJEKT_FFMPEG_SHA256=<empreinte> eval "$(bash scripts/ffmpeg-dev.sh linux)"
+```
+
 ### Chaîne de décodage
 
 `av_hwdevice_ctx_create` (CUDA, D3D11VA ou VAAPI) -> contexte codec avec `hw_device_ctx` et un
