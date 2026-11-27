@@ -1,24 +1,24 @@
 # Graph Report - noeuds-deplacement-camera-3d-relief-et-l  (2026-11-27)
 
 ## Corpus Check
-- 173 files · ~126,742 words
+- 187 files · ~133,081 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 11 file(s) not represented in the graph (top: (none) 4, .projekt 4, .toml 2)
 
 ## Summary
-- 2551 nodes · 5882 edges · 125 communities (104 shown, 21 thin omitted)
-- Extraction: 95% EXTRACTED · 5% INFERRED · 0% AMBIGUOUS · INFERRED: 309 edges (avg confidence: 0.85)
+- 2644 nodes · 6145 edges · 167 communities (117 shown, 50 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 390 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `dc847f13`
+- Built from commit: `6330f014`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - moteur
 - Vue
-- .new
+- app.rs
 - StatusShared
 - tests/outils.rs
 - Uniformes
@@ -34,19 +34,19 @@
 - Engine
 - graph.rs
 - resolution.rs
-- operateurs/texture_video.rs
+- Video
 - sender.rs
 - GraphError
 - plugin/src/lib.rs
 - Contexte<'a>
 - VideoDecoder
 - ParamValue
-- queue.rs
+- HoteMcp
 - operateurs/texture_glsl.rs
 - Emitter
 - HwBackend
 - ProjektLinkMaster
-- Command
+- FichierComposant
 - src/outils.rs
 - Décodage vidéo matériel de Projekt v3 : essai
 - ProjektLinkNotes
@@ -54,7 +54,7 @@
 - TextureNoeud
 - operateur.rs
 - state.rs
-- FrameFormat
+- projekt-video-probe.rs
 - decoder.rs
 - 2. L'opérateur (projekt-engine)
 - plugins/projekt-link/src/lib.rs
@@ -63,7 +63,7 @@
 - master_ui.rs
 - analyse.rs
 - AudioIOLayout
-- projekt-engine/src/lib.rs
+- headless.rs
 - projekt-app/src/master.rs
 - NodeKindDef
 - App
@@ -83,27 +83,28 @@
 - ffmpeg-dev.sh
 - video-probe.sh
 - Contexte
-- TamponCode
+- super
 - repondre
 - src/mcp.rs
 - projekt-link-core
 - check-rust.sh
 - test-plugin.sh
-- Lecteur
+- lecteur.rs
 - Ring<T>
 - server.rs
 - operateurs/texture_composite.rs
-- History
-- super
+- Command
+- rendu3d.rs
 - TypeLiaison
 - projekt-link/src/master.rs
 - Params<'a>
-- NoeudCanaux
-- operateurs/texture_image.rs
+- serde
+- operateurs/texture_video.rs
 - ajouter_parametres_camera
 - operateurs/audio_analyse.rs
 - Projekt Link (plugin VST3)
 - Bruit
+- .niveau
 - service.rs
 - operateurs/canaux_maths.rs
 - launch.rs
@@ -112,42 +113,85 @@
 - operateurs/canaux_lissage.rs
 - Partage
 - Version 2 : pilotage, capture et export du clip
-- HoteMemoire
-- Recadrage
+- HoteSansAbleton
+- Lecteur
 - afficher
-- serveur.rs
+- History
 - Serveur MCP de Projekt (v3)
 - decode_message
 - pulse.rs
-- operateurs/canaux_horloge.rs
+- CommentId
 - rendre
-- Seuil
-- .new
+- operateurs/texture_particules.rs
+- Registry
 - .mcp.json
-- projekt-link-sim.rs
-- Bruit
+- bibliotheque.rs
+- operateurs/texture_flou.rs
 - gpu.rs
 - Commande
+- FrameFormat
+- registry.rs
 - Flou
-- AnalyseAudio
+- .resoudre_sortie_texture
+- Contours
 - .evaluer
 - ouvrir
 - ParamKind
-- Instantane
-- png_borne
+- operateurs/texture_retroaction.rs
+- operateurs/ableton_niveau.rs
+- HoteMemoire
+- Composite
 - crate
+- DecalageChromatique
+- Deplacement
+- Masque
+- ModeResolution
+- Remplacement
+- Particules
+- Onglet
+- noeuds/audio_analyse.rs
+- noeuds/sortie_ecran.rs
+- noeuds/ableton_macros.rs
+- noeuds/ableton_niveau.rs
+- noeuds/ableton_notes.rs
+- noeuds/ableton_presence.rs
+- noeuds/ableton_transport.rs
+- noeuds/canaux_bruit.rs
+- noeuds/canaux_constante.rs
+- noeuds/canaux_horloge.rs
+- noeuds/canaux_lissage.rs
+- noeuds/canaux_maths.rs
+- composant_entree.rs
+- composant_sortie.rs
+- noeuds/texture_composite.rs
+- noeuds/texture_contours.rs
+- noeuds/texture_degrade.rs
+- noeuds/texture_deplacement.rs
+- noeuds/texture_glsl.rs
+- noeuds/texture_image.rs
+- noeuds/texture_incrustation_couleur.rs
+- noeuds/texture_masque.rs
+- noeuds/texture_mix.rs
+- noeuds/texture_niveaux.rs
+- noeuds/texture_recadrage.rs
+- noeuds/texture_retroaction.rs
+- noeuds/texture_seuil.rs
+- noeuds/texture_shader.rs
+- noeuds/texture_transformation.rs
+- noeuds/texture_video.rs
+- noeuds/valeur_lfo.rs
 
 ## God Nodes (most connected - your core abstractions)
-1. `NodeId` - 220 edges
-2. `App` - 83 edges
-3. `moteur()` - 82 edges
-4. `GraphError` - 72 edges
-5. `ajouter()` - 71 edges
-6. `param()` - 70 edges
-7. `Command` - 67 edges
-8. `Engine` - 64 edges
-9. `NodeKindDef` - 62 edges
-10. `History` - 61 edges
+1. `NodeId` - 230 edges
+2. `moteur()` - 103 edges
+3. `ajouter()` - 94 edges
+4. `param()` - 92 edges
+5. `App` - 83 edges
+6. `GraphError` - 72 edges
+7. `History` - 70 edges
+8. `NodeKindDef` - 69 edges
+9. `Command` - 67 edges
+10. `Engine` - 65 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `l_indicateur_montre_le_tempo_les_slots_et_les_notes()` --calls--> `encode_event()`  [INFERRED]
@@ -165,47 +209,47 @@
 - 2-file cycle: `crates/projekt-engine/src/headless.rs -> crates/projekt-engine/src/lib.rs -> crates/projekt-engine/src/headless.rs`
 - 2-file cycle: `crates/projekt-engine/src/operateur.rs -> crates/projekt-engine/src/plein_ecran.rs -> crates/projekt-engine/src/operateur.rs`
 
-## Communities (125 total, 21 thin omitted)
+## Communities (167 total, 50 thin omitted)
 
 ### Community 0 - "moteur"
-Cohesion: 0.13
-Nodes (51): sans_etat_ableton_valeurs_neutres(), sans_etat_ableton_absent(), sans_peripherique_l_erreur_est_signalee_et_reessayee(), la_rotation_automatique_anime_l_azimut(), ligne_invalide_signalee(), plusieurs_canaux_nommes(), l_opacite_melange_le_dessus(), degrade_lineaire_de_rouge_a_bleu() (+43 more)
+Cohesion: 0.11
+Nodes (57): sans_etat_ableton_valeurs_neutres(), sans_etat_ableton_absent(), sans_peripherique_l_erreur_est_signalee_et_reessayee(), la_rotation_automatique_anime_l_azimut(), ligne_invalide_signalee(), plusieurs_canaux_nommes(), l_opacite_melange_le_dessus(), bord_detecte_et_fond_ailleurs() (+49 more)
 
 ### Community 1 - "Vue"
 Cohesion: 0.06
 Nodes (16): Apercus, bornes(), c(), COULEURS, dessiner(), FENETRE, HistoriqueCanaux, l_historique_ne_garde_que_quelques_secondes() (+8 more)
 
-### Community 2 - ".new"
-Cohesion: 0.29
-Nodes (5): choix_ecran(), choix_peripherique(), lancer(), selecteur_noeud(), widget_param()
+### Community 2 - "app.rs"
+Cohesion: 0.17
+Nodes (10): AUTOSAVE, choix_ecran(), choix_peripherique(), DialogueComposant, FenetreSortie, lancer(), RACCOURCIS, RESOLUTIONS (+2 more)
 
 ### Community 3 - "StatusShared"
-Cohesion: 0.17
-Nodes (6): connecte_moins_de_5_s(), CONNECTED_TIMEOUT, Inner, st(), StatusShared, StatusSnapshot
+Cohesion: 0.18
+Nodes (7): Status, connecte_moins_de_5_s(), CONNECTED_TIMEOUT, Inner, st(), StatusShared, StatusSnapshot
 
 ### Community 4 - "tests/outils.rs"
-Cohesion: 0.08
-Nodes (30): appeler(), le_serveur_expose_les_outils_et_passe_par_history(), scenario(), appeler(), apply_commands_cree_relie_et_regle(), apply_commands_est_atomique(), Banc, banc_avec() (+22 more)
+Cohesion: 0.05
+Nodes (39): appeler(), le_serveur_expose_les_outils_et_passe_par_history(), scenario(), demarrer(), HOTES_AUTORISES, les_hotes_et_origines_etrangers_sont_refuses(), ORIGINES_AUTORISEES, PORT_DEFAUT (+31 more)
 
 ### Community 5 - "Uniformes"
-Cohesion: 0.07
-Nodes (18): Composite, .ENTREES, .FRAGMENT, Degrade, .FRAGMENT, Deplacement, .ENTREES, .FRAGMENT (+10 more)
+Cohesion: 0.06
+Nodes (21): Degrade, .FRAGMENT, IncrustationCouleur, .ENTREES, .FRAGMENT, IncrustationLuminance, .ENTREES, .FRAGMENT (+13 more)
 
 ### Community 6 - "Operateur"
-Cohesion: 0.06
-Nodes (17): Operateur, Resultat, Canaux, Image, Inchange, Relais, Valeur, dominante() (+9 more)
+Cohesion: 0.05
+Nodes (21): creer_par_defaut(), Operateur, Resultat, Canaux, Image, Inchange, Relais, Valeur (+13 more)
 
 ### Community 7 - "osc.rs"
 Cohesion: 0.13
-Nodes (28): main(), audio(), ctl(), decode_incoming(), decode_incoming_aller_retour(), enc(), encode_audio(), encode_control() (+20 more)
+Nodes (27): main(), audio(), ctl(), decode_incoming(), decode_incoming_aller_retour(), enc(), encode_audio(), encode_control() (+19 more)
 
 ### Community 8 - "cli.rs"
 Cohesion: 0.18
 Nodes (11): AIDE, analyser(), IMAGES_SNAPSHOT, info(), l_exemple_pendules_ableton_rend_a_une_position_non_nulle(), lancer(), position_analysee(), rendre_a_position() (+3 more)
 
 ### Community 9 - "projet.rs"
-Cohesion: 0.07
-Nodes (33): enregistrer_dans(), Entree, exporter(), lire(), lister(), nom_de_fichier(), un_composant_enregistre_dans_la_bibliotheque_se_reimporte(), annuler_jusqu_a_l_etat_enregistre_rend_non_modifie() (+25 more)
+Cohesion: 0.11
+Nodes (21): annuler_jusqu_a_l_etat_enregistre_rend_non_modifie(), Configuration, DEMO, deux_chargements_de_scene_gardent_le_projet_principal(), dossier_temp(), ecrire(), enregistrer_document(), enregistrer_document_ecrit_le_chemin_donne_ou_celui_du_projet() (+13 more)
 
 ### Community 10 - "projekt-graph/src/tests.rs"
 Cohesion: 0.11
@@ -216,35 +260,35 @@ Cohesion: 0.22
 Nodes (9): avancer(), Declencheur, niveau(), Phase, Attaque, Impulsion, Maintien, Relache (+1 more)
 
 ### Community 12 - "emitter.rs"
-Cohesion: 0.17
-Nodes (19): controls(), drain(), Frame, MACRO_RESYNC_SECONDS, MACRO_THRESHOLD, macros_of(), macros_seuil_et_resynchro(), master_pas_de_commande_sur_notes() (+11 more)
+Cohesion: 0.16
+Nodes (17): controls(), drain(), Frame, MACRO_RESYNC_SECONDS, MACRO_THRESHOLD, macros_of(), macros_seuil_et_resynchro(), master_pas_de_commande_sur_notes() (+9 more)
 
 ### Community 13 - "plein_ecran.rs"
-Cohesion: 0.15
-Nodes (4): plein_ecran!, OperateurPleinEcran, passe(), PipelinePleinEcran
+Cohesion: 0.18
+Nodes (3): plein_ecran!, OperateurPleinEcran, passe()
 
 ### Community 14 - "Projekt Link - protocole Ableton (ou tout DAW) vers Projekt"
 Cohesion: 0.22
 Nodes (7): Côté Projekt, Deux plugins dans le même binaire, Identification, Messages, Projekt Link - protocole Ableton (ou tout DAW) vers Projekt, Transport réseau, Version 3 : côté Projekt (crate `projekt-link`)
 
 ### Community 15 - "Engine"
-Cohesion: 0.09
-Nodes (3): Engine, canal(), rouge()
+Cohesion: 0.07
+Nodes (15): creer_texture(), Engine, EngineError, Adaptateur, Graphe, Lecture, PasDeTexture, Peripherique (+7 more)
 
 ### Community 16 - "graph.rs"
-Cohesion: 0.07
-Nodes (22): Edition, EtatCommentaires, Ableton, .SCENES_MAX, check_pos(), Batch, Commentaire, CommentId (+14 more)
+Cohesion: 0.09
+Nodes (14): Ableton, .SCENES_MAX, check_pos(), Graph, la_scene_n_est_l_entree_n_moins_un(), les_reglages_font_l_aller_retour_json(), Liaison, Link (+6 more)
 
 ### Community 17 - "resolution.rs"
-Cohesion: 0.10
-Nodes (14): MODEL_VERSION, COTE_MAX, ModeResolution, Fixee, Heritee, Projet, PARAM_FORMAT, PARAM_HAUTEUR (+6 more)
+Cohesion: 0.13
+Nodes (10): MODEL_VERSION, COTE_MAX, PARAM_FORMAT, PARAM_HAUTEUR, PARAM_LARGEUR, PARAM_RESOLUTION, parametres_communs(), PREFIXE_COMMUN (+2 more)
 
-### Community 18 - "operateurs/texture_video.rs"
-Cohesion: 0.12
-Nodes (15): accelerateur(), ATTENTE_CALE, Cadence, Dessin, dossier(), FRAGMENT, image_a(), la_mire_est_decodee_et_convertie_en_rgb() (+7 more)
+### Community 18 - "Video"
+Cohesion: 0.22
+Nodes (5): accelerateur(), Cadence, Dessin, Planes, Video
 
 ### Community 19 - "sender.rs"
-Cohesion: 0.15
+Cohesion: 0.13
 Nodes (10): bouclage_udp(), HELLO_PERIOD, Kind, Fx, Master, Notes, POLL, recv() (+2 more)
 
 ### Community 20 - "GraphError"
@@ -256,44 +300,40 @@ Cohesion: 0.19
 Nodes (4): Link, LinkParams, macro_param(), MasterParams
 
 ### Community 22 - "Contexte<'a>"
-Cohesion: 0.12
-Nodes (4): Contexte<'a>, format_wgpu(), Ressources, source()
+Cohesion: 0.10
+Nodes (5): Contexte<'a>, Entree, format_wgpu(), Ressources, PipelinePleinEcran
 
 ### Community 23 - "VideoDecoder"
-Cohesion: 0.16
-Nodes (9): compacter(), err(), StreamInfo, VideoDecoder, VideoError, AcceleraterInconnu, AccelerateurIndisponible, AucunFluxVideo (+1 more)
+Cohesion: 0.18
+Nodes (8): err(), hw_params(), VideoDecoder, VideoError, AcceleraterInconnu, AccelerateurIndisponible, AucunFluxVideo, Ffmpeg
 
 ### Community 24 - "ParamValue"
-Cohesion: 0.11
-Nodes (14): est_liable(), ligne(), sources(), texte_valeur(), parametre_type(), ParamDef, ParamValue, Bool (+6 more)
+Cohesion: 0.09
+Nodes (16): est_liable(), ligne(), sources(), texte_valeur(), parametre_type(), definition(), flottant(), ParamDef (+8 more)
 
-### Community 25 - "queue.rs"
-Cohesion: 0.24
-Nodes (7): channel(), Consumer, Consumer<T>, entre_threads(), Producer, Producer<T>, Ring
+### Community 25 - "HoteMcp"
+Cohesion: 0.17
+Nodes (7): etat_ableton(), HoteMcp, annuler_depuis_mcp(), refaire_depuis_mcp(), REFUS_ANNULER, REFUS_REFAIRE, ResultatHistorique
 
 ### Community 26 - "operateurs/texture_glsl.rs"
 Cohesion: 0.13
 Nodes (11): code_valide_se_traduit_en_wgsl(), ENTREES, erreur_rapportee_a_la_ligne_du_code(), erreurs_naga(), FIN_IMAGE, FIN_MAIN_IMAGE, fonction_absente_signalee(), Glsl (+3 more)
 
 ### Community 27 - "Emitter"
-Cohesion: 0.17
-Nodes (10): audio_blocs_de_512_et_positions(), audio_debordement_compte_sans_bloquer(), audio_part_si_status_capture_arme_meme_parametre_faux(), audio_rien_si_non_arme_et_saut_de_lecture(), AudioPush, Emitter, setup_master(), to_i16() (+2 more)
+Cohesion: 0.11
+Nodes (19): audio_blocs_de_512_et_positions(), audio_debordement_compte_sans_bloquer(), audio_part_si_status_capture_arme_meme_parametre_faux(), audio_rien_si_non_arme_et_saut_de_lecture(), AudioPush, Emitter, note_poussee(), setup() (+11 more)
 
 ### Community 28 - "HwBackend"
-Cohesion: 0.15
-Nodes (6): HwBackend, Aucun, Auto, Cuda, D3d11va, Vaapi
+Cohesion: 0.14
+Nodes (8): nom_accelerateur(), ordre_auto(), HwBackend, Aucun, Auto, Cuda, D3d11va, Vaapi
 
 ### Community 29 - "ProjektLinkMaster"
 Cohesion: 0.13
 Nodes (9): MasterHandle, ProjektLinkMaster, .EMAIL, .NAME, .SAMPLE_ACCURATE_AUTOMATION, .URL, .VENDOR, .VERSION (+1 more)
 
-### Community 30 - "Command"
-Cohesion: 0.06
-Nodes (26): commande_supprimer(), deconnecter(), FichierComposant, remapper_references(), Command, AddComment, AddNode, BindParam (+18 more)
-
 ### Community 31 - "src/outils.rs"
-Cohesion: 0.09
-Nodes (26): Requete, Ableton, Annuler, Appliquer, Canaux, Enregistrer, Erreurs, Graphe (+18 more)
+Cohesion: 0.13
+Nodes (15): CanauxParams, CreateShaderParams, DELAI_REPONSE, EnregistrerParams, HistoriqueParams, inattendu(), json_erreur(), json_ok() (+7 more)
 
 ### Community 32 - "Décodage vidéo matériel de Projekt v3 : essai"
 Cohesion: 0.13
@@ -309,38 +349,38 @@ Nodes (11): ProjektLinkFx, .EMAIL, .MIDI_INPUT, .NAME, .SAMPLE_ACCURATE_AUTOMATI
 
 ### Community 35 - "TextureNoeud"
 Cohesion: 0.13
-Nodes (13): EtatGpu, FORMAT_PROFONDEUR, les_ressources_sont_recreees_au_changement_de_taille(), TamponProfondeur, TextureHistorique, creer_texture(), EtatNoeud, texture_de() (+5 more)
+Nodes (9): EtatGpu, FORMAT_PROFONDEUR, les_ressources_sont_recreees_au_changement_de_taille(), TamponProfondeur, TextureHistorique, TextureNoeud, FormatTexture, Rgba16Float (+1 more)
 
 ### Community 36 - "operateur.rs"
 Cohesion: 0.28
-Nodes (5): Entree, fabrique(), FabriqueOperateur, fabriques(), operateur!
+Nodes (4): fabrique(), FabriqueOperateur, fabriques(), operateur!
 
 ### Community 37 - "state.rs"
 Cohesion: 0.08
 Nodes (22): Attack, beat_bar_pulse(), decay(), enveloppe_hit(), enveloppe_note(), extrapolation_du_transport(), frac(), HeldNote (+14 more)
 
-### Community 38 - "FrameFormat"
-Cohesion: 0.18
-Nodes (11): Args, lire_args(), main(), passe(), DecodeStage, Convert, Decode, Transfer (+3 more)
+### Community 38 - "projekt-video-probe.rs"
+Cohesion: 0.24
+Nodes (8): Args, lire_args(), main(), passe(), DecodeStage, Convert, Decode, Transfer
 
 ### Community 39 - "decoder.rs"
-Cohesion: 0.12
-Nodes (7): choisir_format(), codec_supporte(), creer_peripherique(), DecoderOptions, hw_params(), init_ffmpeg(), ordre_auto()
+Cohesion: 0.13
+Nodes (4): choisir_format(), codec_supporte(), creer_peripherique(), init_ffmpeg()
 
 ### Community 40 - "2. L'opérateur (projekt-engine)"
-Cohesion: 0.14
-Nodes (13): 1. La définition (projekt-graph), 2. L'opérateur (projekt-engine), 3. Les tests, Ajouter un nœud, Cas courant : une passe plein écran, Cas général : implémenter `Operateur`, Compute et 3D : passes avancées, Conventions (+5 more)
+Cohesion: 0.12
+Nodes (15): 1. La définition (projekt-graph), 2. L'opérateur (projekt-engine), 3. Les tests, Ajouter un nœud, Annexe : le nœud Particules (`texture.particules`), Cas courant : une passe plein écran, Cas général : implémenter `Operateur`, Compute et 3D : passes avancées (+7 more)
 
 ### Community 41 - "plugins/projekt-link/src/lib.rs"
 Cohesion: 0.09
 Nodes (22): AUDIO_BLOCK_FRAMES, AUDIO_BLOCK_MAX_FRAMES, AUDIO_QUEUE_BLOCKS, Control, Black, Capture, Export, ExportCancel (+14 more)
 
 ### Community 43 - "Act"
-Cohesion: 0.07
+Cohesion: 0.08
 Nodes (31): Act, Aide, AjouterCommentaire, Annuler, BasculerSortie, Cadrer, ChoisirEcran, Coller (+23 more)
 
 ### Community 44 - "operateurs/texture_shader.rs"
-Cohesion: 0.16
+Cohesion: 0.15
 Nodes (7): ADAPTATEUR_EFFET, ENTREES, PREAMBULE_SHADER, Shader, source_shader(), utilise_le_temps(), entete()
 
 ### Community 45 - "master_ui.rs"
@@ -355,44 +395,40 @@ Nodes (23): ALPHA_FLUX, Analyseur, BANDES_HZ, COMPRESSION_LOG, debut_de_sinus_gr
 Cohesion: 0.31
 Nodes (3): .AUDIO_IO_LAYOUTS, .AUDIO_IO_LAYOUTS, .AUDIO_IO_LAYOUTS
 
-### Community 48 - "projekt-engine/src/lib.rs"
-Cohesion: 0.12
-Nodes (14): backends(), backends_depuis(), creer_headless(), Headless, VARIABLE_BACKEND, EngineError, Adaptateur, Graphe (+6 more)
+### Community 48 - "headless.rs"
+Cohesion: 0.27
+Nodes (5): backends(), backends_depuis(), creer_headless(), Headless, VARIABLE_BACKEND
 
 ### Community 49 - "projekt-app/src/master.rs"
-Cohesion: 0.09
+Cohesion: 0.08
 Nodes (21): resume(), chemin_relatif_valide(), dossier(), Effet, PleinEcran, Scene, l_indicateur_montre_le_tempo_les_slots_et_les_notes(), la_scene_vient_de_la_table_relative_au_projet() (+13 more)
 
 ### Community 50 - "NodeKindDef"
-Cohesion: 0.03
-Nodes (37): definition(), definition(), definition(), definition(), definition(), definition(), definition(), definition() (+29 more)
-
-### Community 51 - "App"
-Cohesion: 0.10
-Nodes (15): App, AUTOSAVE, Dialogue, DialogueComposant, FenetreSortie, g_ajout(), menu_recherche(), Onglet (+7 more)
+Cohesion: 0.11
+Nodes (9): definition(), definition(), definition(), definition(), definition(), definition(), definition(), definition() (+1 more)
 
 ### Community 52 - "Projekt v3 sous Windows"
 Cohesion: 0.22
 Nodes (8): Arborescence livrée, Choix de la cible, Compiler, Dépendances du .exe, Essais sous Wine, Modifications du code, Projekt v3 sous Windows, Reste à tester sur un vrai PC Windows
 
 ### Community 53 - "NodeId"
-Cohesion: 0.14
-Nodes (7): est_kind_port(), Graph, ParamExpose, un_composant_exporte_puis_importe_est_une_copie_independante(), Node, NodeId, Graph
+Cohesion: 0.18
+Nodes (6): est_kind_port(), Graph, ParamExpose, un_composant_exporte_puis_importe_est_une_copie_independante(), Node, NodeId
 
 ### Community 54 - "Incoming"
 Cohesion: 0.14
 Nodes (27): assert_proche(), canal(), enveloppe_monte_tient_et_redescend(), filtre_de_note_et_de_slot(), frappe_decroit_meme_si_la_note_est_tenue(), montage(), sans_etat_ableton_valeurs_neutres(), presence_expire_apres_cinq_secondes() (+19 more)
 
 ### Community 55 - "Params"
-Cohesion: 0.12
-Nodes (9): slot(), Params, Macros, Niveau, Presence, EtatCanal, lag_montee_descente(), Lissage (+1 more)
+Cohesion: 0.09
+Nodes (12): slot(), Params, Macros, Niveau, dominante(), Notes, Presence, Bruit (+4 more)
 
 ### Community 56 - "src/composant.rs"
 Cohesion: 0.09
-Nodes (29): ajout(), contenu(), entier_du_type(), exemple(), exposer_et_masquer_un_parametre_s_annulent(), EXTENSION, FORMAT_FICHIER, grouper_puis_degrouper_rend_le_graphe_identique() (+21 more)
+Nodes (30): ajout(), contenu(), deconnecter(), entier_du_type(), exemple(), exposer_et_masquer_un_parametre_s_annulent(), EXTENSION, FORMAT_FICHIER (+22 more)
 
 ### Community 57 - "CommandeMcp"
-Cohesion: 0.13
+Cohesion: 0.12
 Nodes (25): appliquer_commandes(), CommandeMcp, AjouterNoeud, Delier, DelierModulation, DeplacerNoeud, LierModulation, ReglerParametre (+17 more)
 
 ### Community 58 - "Projekt v3"
@@ -404,12 +440,12 @@ Cohesion: 0.21
 Nodes (16): ajout(), coller_dans_un_autre_graphe_conserve_les_parametres(), coller_est_un_seul_pas_d_annulation_avec_de_nouveaux_identifiants(), commande_coller(), commande_coller_dans(), commande_dupliquer(), copier(), copier_un_composant_emporte_son_contenu_et_coller_dans_un_composant() (+8 more)
 
 ### Community 60 - "projekt-mcp/src/lib.rs"
-Cohesion: 0.19
-Nodes (8): canal(), ErreurNoeud, Message, Pont, RapportErreurs, TAILLE_SNAPSHOT_DEFAUT, TAILLE_SNAPSHOT_MAX, demarrer()
+Cohesion: 0.11
+Nodes (18): canal(), ErreurNoeud, Message, Pont, RapportErreurs, Requete, Ableton, Annuler (+10 more)
 
 ### Community 61 - "sync.rs"
 Cohesion: 0.07
-Nodes (45): ajout(), commande_inserer_sur_lien(), distance_segment(), HAUTEUR_PORT, ids(), inserer_sur_un_lien_est_un_seul_pas(), LARGEUR_NOEUD, le_filtre_porte_sur_l_identifiant_et_la_categorie() (+37 more)
+Nodes (46): ajout(), commande_inserer_sur_lien(), distance_segment(), HAUTEUR_PORT, ids(), inserer_sur_un_lien_est_un_seul_pas(), LARGEUR_NOEUD, le_filtre_porte_sur_l_identifiant_et_la_categorie() (+38 more)
 
 ### Community 62 - "projekt-link/build-windows.sh"
 Cohesion: 0.50
@@ -424,47 +460,47 @@ Cohesion: 0.53
 Nodes (6): projekt-app, projekt-audio, projekt-engine, projekt-graph, projekt-mcp, projekt-video
 
 ### Community 69 - "Contexte"
-Cohesion: 0.16
-Nodes (9): Contexte, Constante, parser_canaux(), calculer(), Maths, camera(), CHAMPS, EN_TETE (+1 more)
+Cohesion: 0.13
+Nodes (9): Contexte, camera(), CHAMPS, EN_TETE, grille(), SortieEcran, Seuil, .ENTREES (+1 more)
 
-### Community 70 - "TamponCode"
-Cohesion: 0.31
-Nodes (3): DELAI, la_frappe_est_envoyee_apres_le_delai_en_une_entree(), TamponCode
+### Community 70 - "super"
+Cohesion: 0.12
+Nodes (8): DELAI, la_frappe_est_envoyee_apres_le_delai_en_une_entree(), TamponCode, Ajustement, Etirer, Remplir, ToutMontrer, WGSL_AJUSTEMENT
 
 ### Community 71 - "repondre"
-Cohesion: 0.16
+Cohesion: 0.17
 Nodes (11): Hote, repondre(), Reponse, Ableton, Appliquer, Canaux, Chemin, Erreurs (+3 more)
 
 ### Community 72 - "src/mcp.rs"
-Cohesion: 0.15
-Nodes (15): annuler_annule_une_modification_du_mcp_sans_force(), annuler_refuse_un_geste_de_l_utilisateur_sauf_avec_force(), etat_ableton(), hote(), HoteMcp, la_valeur_d_un_parametre_passe_par_history(), lancer(), Mcp (+7 more)
+Cohesion: 0.22
+Nodes (13): annuler_annule_une_modification_du_mcp_sans_force(), annuler_refuse_un_geste_de_l_utilisateur_sauf_avec_force(), hote(), la_valeur_d_un_parametre_passe_par_history(), lancer(), Mcp, projet_vide(), SANS_GPU (+5 more)
 
 ### Community 73 - "projekt-link-core"
 Cohesion: 0.67
 Nodes (3): projekt-link, projekt-link-core, projekt_link
 
-### Community 76 - "Lecteur"
-Cohesion: 0.09
-Nodes (18): CAPACITE_FILE, Commande, Chercher, Envoi, Arret, Interrompu, Ok, envoyer() (+10 more)
+### Community 76 - "lecteur.rs"
+Cohesion: 0.14
+Nodes (16): CAPACITE_FILE, Commande, Chercher, Envoi, Arret, Interrompu, Ok, envoyer() (+8 more)
 
 ### Community 78 - "server.rs"
 Cohesion: 0.14
-Nodes (11): handle(), LinkHandle, lock(), MAX_CONTROLS, pas_de_reponse_hors_master(), receive(), reception_de_tous_les_messages(), reponse_status_au_master() (+3 more)
+Nodes (10): handle(), LinkHandle, lock(), MAX_CONTROLS, pas_de_reponse_hors_master(), receive(), reception_de_tous_les_messages(), Shared (+2 more)
 
 ### Community 79 - "operateurs/texture_composite.rs"
 Cohesion: 0.47
 Nodes (5): chaque_mode_donne_la_couleur_attendue(), DESSOUS, DESSUS, octet(), reference()
 
-### Community 80 - "History"
-Cohesion: 0.13
-Nodes (12): Applied, auto_key(), Entry, GestureKey, Custom, Liaison, Move, Param (+4 more)
+### Community 80 - "Command"
+Cohesion: 0.06
+Nodes (34): Applied, Command, AddComment, AddNode, Batch, BindParam, Connect, Disconnect (+26 more)
 
-### Community 81 - "super"
-Cohesion: 0.07
+### Community 81 - "rendu3d.rs"
+Cohesion: 0.08
 Nodes (16): tampon(), Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, identite(), la_camera_projette_le_centre_au_milieu_de_l_ecran() (+8 more)
 
 ### Community 82 - "TypeLiaison"
-Cohesion: 0.08
+Cohesion: 0.07
 Nodes (19): PipelineCompute, un_compute_ecrit_une_texture_puis_un_autre_la_relit(), disposition(), groupe(), Liaison, Echantillonneur, Stockage, Texture (+11 more)
 
 ### Community 83 - "projekt-link/src/master.rs"
@@ -475,17 +511,21 @@ Nodes (8): bouclage_control_audio_et_status(), DEFAULT_EXPORT, Inner, lancement_
 Cohesion: 0.22
 Nodes (3): ajuster(), l_image_est_ajustee_sans_deformation(), Params<'a>
 
-### Community 85 - "NoeudCanaux"
-Cohesion: 0.39
+### Community 85 - "serde"
+Cohesion: 0.33
 Nodes (4): CanalValeur, NoeudCanaux, produit_des_canaux(), rapport_canaux()
 
-### Community 86 - "operateurs/texture_image.rs"
-Cohesion: 0.15
-Nodes (15): assert_proche(), canal(), huit_macros_du_slot_choisi(), assert_proche(), canal(), rms_et_crete_du_slot(), sans_etat_ableton_valeurs_neutres(), ajustements_de_l_image() (+7 more)
+### Community 86 - "operateurs/texture_video.rs"
+Cohesion: 0.12
+Nodes (19): ajustements_de_l_image(), chemin_relatif_au_projet_et_formats(), CONTROLE, dossier(), FRAGMENT, motif(), png_lu_au_pixel_pres(), rechargement_a_chaud() (+11 more)
 
 ### Community 87 - "ajouter_parametres_camera"
 Cohesion: 0.32
 Nodes (4): ajouter_parametres_camera(), definition(), definition(), definition()
+
+### Community 88 - "operateurs/audio_analyse.rs"
+Cohesion: 0.22
+Nodes (4): AnalyseAudio, CONTINUS, DELAI_NOUVEL_ESSAI, nouvel_essai_du()
 
 ### Community 89 - "Projekt Link (plugin VST3)"
 Cohesion: 0.22
@@ -516,59 +556,75 @@ Cohesion: 0.57
 Nodes (5): assert_proche(), canal(), lag_de_descente_distinct_de_la_montee(), lag_de_montee_suit_la_constante_de_temps(), passe_bas_premier_ordre()
 
 ### Community 98 - "Partage"
-Cohesion: 0.18
-Nodes (6): construire(), EntreeAudio, executer(), Partage, peripherique_inconnu_signale_une_erreur_et_rend_zeros(), REGISTRE
+Cohesion: 0.14
+Nodes (8): construire(), EntreeAudio, executer(), Instantane, Partage, partage_publie_et_lit_sans_verrou(), peripherique_inconnu_signale_une_erreur_et_rend_zeros(), REGISTRE
 
 ### Community 99 - "Version 2 : pilotage, capture et export du clip"
 Cohesion: 0.29
 Nodes (7): Capture, Export hors ligne, Messages plugin vers Projekt, Messages Projekt vers plugin, Nouveaux types OSC, Troisième plugin : Projekt Link Master, Version 2 : pilotage, capture et export du clip
 
-### Community 100 - "HoteMemoire"
-Cohesion: 0.10
-Nodes (8): annuler_depuis_mcp(), refaire_depuis_mcp(), REFUS_ANNULER, REFUS_REFAIRE, EtatGraphe, ResultatHistorique, HoteMemoire, HoteSansAbleton
-
-### Community 101 - "Recadrage"
-Cohesion: 0.40
-Nodes (3): Recadrage, .ENTREES, .FRAGMENT
+### Community 101 - "Lecteur"
+Cohesion: 0.16
+Nodes (3): StreamInfo, Lecteur, VideoFrame
 
 ### Community 102 - "afficher"
 Cohesion: 0.09
 Nodes (25): Action, Debut, Deplacer, Editer, Fin, Redimensionner, Supprimer, afficher() (+17 more)
 
-### Community 103 - "serveur.rs"
-Cohesion: 0.13
-Nodes (8): HOTES_AUTORISES, les_hotes_et_origines_etrangers_sont_refuses(), ORIGINES_AUTORISEES, PORT_DEFAUT, port_depuis(), port_par_defaut(), ServeurMcp, VARIABLE_PORT
+### Community 103 - "History"
+Cohesion: 0.24
+Nodes (7): decalage_anime_change_l_image(), deux_couleurs(), FRAGMENT, gradient_sur_la_luminance(), gris(), posterisation_en_deux_niveaux(), History
 
 ### Community 104 - "Serveur MCP de Projekt (v3)"
 Cohesion: 0.13
 Nodes (14): Architecture, Canaux (`get_canaux`), Commandes de `apply_commands`, Configuration de Claude Code, En-têtes Host et Origin, Enregistrement et ouverture (`save_project`, `open_project`), Lancement, Modifications et annulation (+6 more)
 
 ### Community 105 - "decode_message"
-Cohesion: 0.31
-Nodes (11): Arg, B, D, F, H, I, S, decode_message() (+3 more)
+Cohesion: 0.27
+Nodes (12): reponse_status_au_master(), Arg, B, D, F, H, I, S (+4 more)
 
 ### Community 106 - "pulse.rs"
 Cohesion: 0.13
 Nodes (8): CANAUX, FRAMES_PAR_BLOC, FREQUENCE, iterer(), lire(), MONITEUR_SYSTEME, moniteurs(), ouvrir()
 
-### Community 107 - "operateurs/canaux_horloge.rs"
-Cohesion: 0.80
-Nodes (4): assert_proche(), canal(), signature_6_8_et_retour_a_zero(), tempo_et_signature_4_4()
+### Community 107 - "CommentId"
+Cohesion: 0.23
+Nodes (7): Edition, EtatCommentaires, Commentaire, CommentId, GenreCommentaire, Cadre, Note
 
 ### Community 108 - "rendre"
 Cohesion: 0.47
 Nodes (7): l_exemple_retroaction_montre_des_trainees(), la_demo_se_rend_sans_fenetre(), rendre(), rendre_depuis(), rendre_images(), rendre_images_avec(), rendre_images_depuis()
 
-### Community 109 - "Seuil"
-Cohesion: 0.40
-Nodes (3): Seuil, .ENTREES, .FRAGMENT
+### Community 109 - "operateurs/texture_particules.rs"
+Cohesion: 0.26
+Nodes (12): COMMUN, emission_depuis_une_texture_blanche_remplit(), emission_depuis_une_texture_noire_n_emet_rien(), l_etat_persiste_d_une_image_a_l_autre(), l_explosion_emet_une_rafale(), lier_emission(), lumineux(), mesure_un_million_de_particules_en_1080p() (+4 more)
+
+### Community 112 - "bibliotheque.rs"
+Cohesion: 0.44
+Nodes (7): enregistrer_dans(), Entree, exporter(), lire(), lister(), nom_de_fichier(), un_composant_enregistre_dans_la_bibliotheque_se_reimporte()
+
+### Community 113 - "operateurs/texture_flou.rs"
+Cohesion: 0.31
+Nodes (7): ECHANTILLONS, FRAGMENT, le_flou_directionnel_suit_l_angle(), point(), rouge(), un_point_s_etale_dans_les_deux_directions(), un_rayon_nul_ne_change_rien()
 
 ### Community 115 - "Commande"
 Cohesion: 0.33
 Nodes (6): Commande, Aide, Info, Interface, Snapshot, Version
 
+### Community 116 - "FrameFormat"
+Cohesion: 0.25
+Nodes (5): compacter(), DecoderOptions, FrameFormat, Nv12, Rgba
+
+### Community 117 - "registry.rs"
+Cohesion: 0.25
+Nodes (4): CadrageEntree, EnregistrementNoeud, definir_noeud!, PortDef
+
+### Community 120 - "Contours"
+Cohesion: 0.33
+Nodes (3): Contours, .ENTREES, .FRAGMENT
+
 ### Community 121 - ".evaluer"
-Cohesion: 0.20
+Cohesion: 0.22
 Nodes (4): OperateurPleinEcran<T>, PleinEcran, .ENTREES, .FRAGMENT
 
 ### Community 122 - "ouvrir"
@@ -579,29 +635,69 @@ Nodes (5): flux_cpal(), nom_du_peripherique(), ouvrir(), ouvrir_pulse(), ouvrir_
 Cohesion: 0.25
 Nodes (8): ParamKind, Bool, Couleur, Float, Int, Texte, Vec2, Vec3
 
+### Community 124 - "operateurs/texture_retroaction.rs"
+Cohesion: 0.53
+Nodes (5): couleur(), FRAGMENT, la_chaine_classique_produit_des_trainees(), sans_cible_l_image_n_vaut_l_entree_de_n_moins_1(), une_cible_inconnue_se_comporte_comme_sans_cible()
+
+### Community 125 - "operateurs/ableton_niveau.rs"
+Cohesion: 0.80
+Nodes (4): assert_proche(), canal(), rms_et_crete_du_slot(), sans_etat_ableton_valeurs_neutres()
+
+### Community 126 - "HoteMemoire"
+Cohesion: 0.18
+Nodes (3): sortie_par_defaut(), png_borne(), HoteMemoire
+
+### Community 127 - "Composite"
+Cohesion: 0.40
+Nodes (3): Composite, .ENTREES, .FRAGMENT
+
 ### Community 128 - "crate"
 Cohesion: 0.10
-Nodes (13): amplitude_nulle_donne_zero_et_graine_change_le_bruit(), borne_deterministe_et_variable(), canal(), ECHANTILLONS, FRAGMENT, rouge(), CORPS, points() (+5 more)
+Nodes (17): assert_proche(), canal(), huit_macros_du_slot_choisi(), amplitude_nulle_donne_zero_et_graine_change_le_bruit(), borne_deterministe_et_variable(), canal(), assert_proche(), canal() (+9 more)
+
+### Community 129 - "DecalageChromatique"
+Cohesion: 0.40
+Nodes (3): DecalageChromatique, .ENTREES, .FRAGMENT
+
+### Community 130 - "Deplacement"
+Cohesion: 0.40
+Nodes (3): Deplacement, .ENTREES, .FRAGMENT
+
+### Community 131 - "Masque"
+Cohesion: 0.40
+Nodes (3): Masque, .ENTREES, .FRAGMENT
+
+### Community 132 - "ModeResolution"
+Cohesion: 0.40
+Nodes (4): ModeResolution, Fixee, Heritee, Projet
+
+### Community 133 - "Remplacement"
+Cohesion: 0.50
+Nodes (4): Dialogue, Remplacement, Nouveau, Ouvrir
+
+### Community 135 - "Onglet"
+Cohesion: 0.67
+Nodes (3): Onglet, Editeur, Visionneuse
 
 ## Knowledge Gaps
-- **459 isolated node(s):** `projekt-v3`, `AUTOSAVE`, `Editeur`, `Visionneuse`, `Nouveau` (+454 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 776 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **21 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **475 isolated node(s):** `projekt-v3`, `AUTOSAVE`, `Editeur`, `Visionneuse`, `Nouveau` (+470 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 798 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **50 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `NodeId` connect `NodeId` to `crate`, `Vue`, `.new`, `moteur`, `projet.rs`, `projekt-graph/src/tests.rs`, `Engine`, `graph.rs`, `operateurs/texture_video.rs`, `GraphError`, `Contexte<'a>`, `ParamValue`, `Command`, `src/outils.rs`, `TextureNoeud`, `Act`, `projekt-engine/src/lib.rs`, `App`, `Incoming`, `Params`, `src/composant.rs`, `CommandeMcp`, `presse_papiers.rs`, `sync.rs`, `Contexte`, `TamponCode`, `repondre`, `src/mcp.rs`, `History`, `NoeudCanaux`, `operateurs/texture_image.rs`, `.ui`, `operateurs/canaux_maths.rs`, `operateurs/canaux_declencheur.rs`, `operateurs/canaux_lissage.rs`, `HoteMemoire`, `afficher`, `operateurs/canaux_horloge.rs`, `png_borne`?**
-  _High betweenness centrality (0.209) - this node is a cross-community bridge._
-- **Are the 64 inferred relationships involving `moteur()` (e.g. with `un_compute_ecrit_une_texture_puis_un_autre_la_relit()` and `les_ressources_sont_recreees_au_changement_de_taille()`) actually correct?**
-  _`moteur()` has 64 INFERRED edges - model-reasoned connections that need verification._
+- **Why does `NodeId` connect `NodeId` to `crate`, `Vue`, `app.rs`, `moteur`, `Operateur`, `projekt-graph/src/tests.rs`, `Engine`, `graph.rs`, `GraphError`, `Contexte<'a>`, `ParamValue`, `HoteMcp`, `FichierComposant`, `Act`, `App`, `Incoming`, `src/composant.rs`, `CommandeMcp`, `presse_papiers.rs`, `projekt-mcp/src/lib.rs`, `sync.rs`, `Contexte`, `super`, `repondre`, `Command`, `serde`, `operateurs/texture_video.rs`, `.niveau`, `operateurs/canaux_maths.rs`, `operateurs/canaux_declencheur.rs`, `operateurs/canaux_lissage.rs`, `HoteSansAbleton`, `afficher`, `History`, `CommentId`, `operateurs/texture_particules.rs`, `bibliotheque.rs`, `operateurs/texture_flou.rs`, `.resoudre_sortie_texture`, `operateurs/texture_retroaction.rs`, `operateurs/ableton_niveau.rs`, `HoteMemoire`?**
+  _High betweenness centrality (0.212) - this node is a cross-community bridge._
+- **Are the 85 inferred relationships involving `moteur()` (e.g. with `un_compute_ecrit_une_texture_puis_un_autre_la_relit()` and `les_ressources_sont_recreees_au_changement_de_taille()`) actually correct?**
+  _`moteur()` has 85 INFERRED edges - model-reasoned connections that need verification._
 - **What connects `projekt-v3`, `AUTOSAVE`, `Editeur` to the rest of the system?**
-  _459 weakly-connected nodes found - possible documentation gaps or missing edges._
+  _475 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `moteur` be split into smaller, more focused modules?**
-  _Cohesion score 0.1264849755415793 - nodes in this community are weakly interconnected._
-- **Why does `Contexte` connect `Contexte` to `Uniformes`, `Operateur`, `Phase`, `operateurs/texture_video.rs`, `Contexte<'a>`, `operateurs/texture_glsl.rs`, `TextureNoeud`, `operateur.rs`, `state.rs`, `operateurs/texture_shader.rs`, `NodeId`, `Params`, `Bruit`, `Image`, `Recadrage`, `Seuil`, `.new`, `Bruit`, `Flou`, `AnalyseAudio`, `.evaluer`?**
-  _High betweenness centrality (0.085) - this node is a cross-community bridge._
+  _Cohesion score 0.10863095238095238 - nodes in this community are weakly interconnected._
+- **Why does `Contexte` connect `Contexte` to `DecalageChromatique`, `Deplacement`, `Masque`, `Uniformes`, `Operateur`, `Particules`, `Phase`, `Engine`, `Video`, `Contexte<'a>`, `TextureNoeud`, `operateur.rs`, `state.rs`, `operateurs/texture_shader.rs`, `NodeId`, `Params`, `operateurs/audio_analyse.rs`, `Bruit`, `Image`, `Flou`, `Contours`, `.evaluer`, `Composite`?**
+  _High betweenness centrality (0.063) - this node is a cross-community bridge._
+- **Are the 76 inferred relationships involving `ajouter()` (e.g. with `huit_macros_du_slot_choisi()` and `sans_etat_ableton_valeurs_neutres()`) actually correct?**
+  _`ajouter()` has 76 INFERRED edges - model-reasoned connections that need verification._
 - **Should `Vue` be split into smaller, more focused modules?**
   _Cohesion score 0.0636523266022827 - nodes in this community are weakly interconnected._
-- **Why does `Engine` connect `Engine` to `crate`, `Vue`, `moteur`, `tests/outils.rs`, `operateurs/texture_video.rs`, `Contexte<'a>`, `ParamValue`, `TextureNoeud`, `state.rs`, `projekt-engine/src/lib.rs`, `App`, `NodeId`, `Incoming`, `src/mcp.rs`, `operateurs/texture_image.rs`, `operateurs/canaux_maths.rs`, `operateurs/canaux_declencheur.rs`, `operateurs/canaux_lissage.rs`, `HoteMemoire`, `operateurs/canaux_horloge.rs`?**
-  _High betweenness centrality (0.044) - this node is a cross-community bridge._

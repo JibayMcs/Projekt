@@ -165,6 +165,43 @@ L'option `--snapshot-position <noires>` simule un transport Ableton arrêté à 
 un Live réel le ferait : les nœuds `ableton.*` lisent cet état. Sans l'option, le rendu se fait
 sans état Ableton (valeurs neutres).
 
+- `soleil.projekt` : un clip sur la vidéo du Soleil (`examples/v3/media/soleil.mp4`, à télécharger
+  comme indiqué dans `examples/v3/media/LISEZMOI.md`). Le graphe reste lisible grâce à trois
+  composants (sous-graphes) :
+  - « Source (Soleil ou repli) » : la vidéo sur un bruit animé orangé. Sans fichier vidéo, le nœud
+    vidéo signale l'erreur, sa sortie reste transparente et le repli orangé s'affiche seul.
+  - « Lignes de niveau » : contours en lignes de niveau sur la granulation de la source, avec sa
+    propre analyse audio (médiums) qui fait défiler les lignes.
+  - « Disque solaire » : incrustation par luminance qui isole le disque, mélangé à 30 % au rendu.
+
+  Hors composants : une caméra orbitale, un relief 3D en sphère (profondeur = luminance de la
+  source, couleurs = carte de couleurs), des particules émises par les zones brillantes, et un
+  datamosh qui reçoit les vecteurs de mouvement du codec (sortie « mouvement » du composant
+  Source, blocs 16 x 16, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
+  l'attaque des basses déclenche les particules (explosion) et le datamosh (image figée). Ces
+  canaux viennent de `audio.analyse` sur « sortie système ». La carte de couleurs suit la phase
+  de la mesure du transport Ableton (`bar`) : sans Live, elle reste à sa valeur de base.
+
+  Le nœud vidéo est en mode « Calé sur l'horloge du projet » : il attend l'image voulue, donc un
+  rendu hors ligne est déterministe. Pour le rendre sans fenêtre :
+
+  ```
+  cargo run -p projekt-app -- --snapshot examples/v3/soleil.projekt soleil.png
+  ```
+
+  `--snapshot` signale désormais un nœud en erreur sur stderr (avertissement) et rend quand même
+  l'image, au lieu d'échouer : c'est ce qui permet de rendre le repli sans vidéo.
+
+Cadence mesurée (1080p, sortie 1920x1080, vidéo H.264 1080p générée par ffmpeg, `--release`,
+300 images après échauffement, une seule mesure sur une machine partagée) : **195 i/s**, donc
+temps réel. Avant le réglage du datamosh (estimation de mouvement GPU, blocs 8 x 8, sans
+vecteurs du codec), la même mesure donnait 18 i/s : c'est le goulot de l'estimation, pas le
+reste du graphe (la source seule tourne à plus de 350 i/s).
+
+```
+cargo test -p projekt-engine --release --features video mesure_de_cadence_soleil -- --ignored --nocapture
+```
+
 ## Tests
 
 ```

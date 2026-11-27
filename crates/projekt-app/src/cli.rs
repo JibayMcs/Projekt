@@ -178,9 +178,12 @@ fn rendre_images_avec(
         let t = temps - k as f32 / 30.0;
         moteur.evaluate(graphe, t, &[sortie]).map_err(|e| e.to_string())?;
     }
+    // Un nœud en erreur (fichier vidéo absent, entrée audio fermée...) ne bloque pas le rendu :
+    // le moteur garde sa dernière image (ou une image transparente) et le nœud reste signalé
+    // sur stderr, comme sur son panneau. Un projet peut ainsi se rendre avec un repli.
     for n in graphe.nodes() {
         if let Some(e) = moteur.erreur(n.id) {
-            return Err(format!("nœud « {} » en erreur : {e}", n.nom));
+            eprintln!("avertissement : nœud « {} » en erreur : {e}", n.nom);
         }
     }
     moteur.read_rgba8(sortie).map_err(|e| e.to_string())
