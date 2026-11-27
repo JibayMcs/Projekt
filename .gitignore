@@ -1,6 +1,3 @@
-node_modules/
-out/
-dist/
+/target
 *.log
 .DS_Store
-release/

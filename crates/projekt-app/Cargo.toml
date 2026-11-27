@@ -1,0 +1,12 @@
+[package]
+name = "projekt-app"
+description = "Application Projekt v3 (binaire projekt)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "projekt"
+path = "src/main.rs"
+
+[dependencies]
