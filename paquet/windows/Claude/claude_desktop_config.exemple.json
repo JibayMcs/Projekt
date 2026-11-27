@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "projekt": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "mcp-remote", "http://127.0.0.1:47811/mcp"]
+    }
+  }
+}

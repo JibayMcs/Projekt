@@ -42,6 +42,16 @@ que Claude Code s'y connecte. Pour un autre port, changer `url` ou utiliser
 `claude mcp add --transport http projekt-v3 http://127.0.0.1:<port>/mcp` (configuration utilisateur,
 hors du dépôt).
 
+## Configuration de Claude Desktop
+
+Claude Desktop ne lance que des serveurs en ligne de commande : on passe par le pont `mcp-remote`
+(Node.js). Guide complet, script d'installation pour Windows et skill `projekt-vj` :
+`paquet/windows/Claude/` (assemblés dans l'archive par `scripts/paquet-windows.sh`).
+
+```json
+{"mcpServers": {"projekt": {"command": "cmd", "args": ["/c", "npx", "-y", "mcp-remote", "http://127.0.0.1:47811/mcp"]}}}
+```
+
 ## Architecture
 
 Le serveur **ne touche jamais le graphe**. Chaque outil envoie une `Requete` par un canal ; le thread
