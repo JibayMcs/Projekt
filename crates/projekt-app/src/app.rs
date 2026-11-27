@@ -28,6 +28,7 @@ use crate::mcp::{self, HoteMcp, Mcp};
 use crate::master::{self, Effet, Pilotage};
 use crate::projet::{Configuration, Projet, enregistrer_document, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
+use crate::theme;
 use crate::vue::{self, Recherche, Vue};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
@@ -47,6 +48,7 @@ pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or("le rendu wgpu n'est pas disponible")?;
+            crate::theme::appliquer(&cc.egui_ctx);
             Ok(Box::new(App::new(rs, chemin, mcp)))
         }),
     )
@@ -1235,46 +1237,88 @@ impl App {
     fn barre_etat(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let g = self.projet.history.graph();
-            ui.monospace(format!("{:5.1} i/s", self.fps));
+            // Cadence : verte au-dessus de 50 i/s, ambre jusqu'à 25, rouge en dessous.
+            let couleur_fps = if self.fps >= 50.0 {
+                theme::OK
+            } else if self.fps >= 25.0 {
+                theme::AVERTISSEMENT
+            } else {
+                theme::ERREUR_TEXTE
+            };
+            let (pastille, _) = ui.allocate_exact_size(egui::vec2(9.0, 9.0), egui::Sense::hover());
+            ui.painter().circle_filled(pastille.center(), 4.0, couleur_fps);
+            ui.label(egui::RichText::new(format!("{:4.0} i/s", self.fps)).monospace().color(couleur_fps));
             ui.separator();
-            ui.monospace(format!("rendu {:5.2} ms", self.temps_rendu_ms));
+            ui.label(egui::RichText::new("Rendu").color(theme::TEXTE_DOUX));
+            ui.label(egui::RichText::new(format!("{:5.2} ms", self.temps_rendu_ms)).monospace());
             ui.separator();
-            ui.monospace(format!("révision {}", g.revision()));
+            ui.label(egui::RichText::new("Révision").color(theme::TEXTE_DOUX));
+            ui.label(egui::RichText::new(format!("{}", g.revision())).monospace());
             ui.separator();
-            ui.label(format!("{} nœuds, {} liens", g.nodes().count(), g.links().count()));
+            ui.label(format!("{} nœuds", g.nodes().count()));
+            ui.label(egui::RichText::new(format!("{} liens", g.links().count())).color(theme::TEXTE_DOUX));
             ui.separator();
-            ui.label(&self.adaptateur);
+            ui.label(egui::RichText::new(&self.adaptateur).color(theme::TEXTE_DOUX));
             ui.separator();
             self.indicateur_ableton(ui);
             if let Some((m, _)) = &self.message {
                 ui.separator();
-                ui.colored_label(Color32::from_rgb(240, 200, 120), m);
+                egui::Frame::new()
+                    .fill(theme::AVERTISSEMENT.gamma_multiply(0.16))
+                    .stroke(egui::Stroke::new(1.0, theme::AVERTISSEMENT.gamma_multiply(0.7)))
+                    .corner_radius(egui::CornerRadius::same(5))
+                    .inner_margin(egui::Margin::symmetric(8, 1))
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(m).color(theme::AVERTISSEMENT));
+                    });
             }
         });
     }
 
-    /// Fil d'Ariane : Projet › Composant › Sous-composant ; un clic remonte à ce niveau.
+    /// Fil d'Ariane : Projet › Composant › Sous-composant ; un clic remonte à ce niveau. Toujours
+    /// affiché, dans une barre à part, le niveau courant en pastille d'accent.
     fn fil_ariane(&mut self, ui: &mut egui::Ui) {
-        let Some(courant) = self.niveau() else { return };
+        let courant = self.niveau();
         let g = self.projet.history.graph();
         let mut aller = None;
-        ui.horizontal(|ui| {
-            if ui.button("▲").on_hover_text("Remonter au niveau parent").clicked() {
-                aller = Some(g.parent_de(courant));
-            }
-            if ui.link("Projet").clicked() {
-                aller = Some(None);
-            }
-            for c in g.ancetres(Some(courant)) {
-                ui.label("›");
-                let nom = g.node(c).map(|n| n.nom.clone()).unwrap_or_default();
-                if c == courant {
-                    ui.label(egui::RichText::new(nom).strong());
-                } else if ui.link(nom).clicked() {
-                    aller = Some(Some(c));
-                }
-            }
-        });
+        egui::Frame::new()
+            .fill(theme::FOND_CREUX)
+            .stroke(egui::Stroke::new(1.0, theme::BORD))
+            .corner_radius(egui::CornerRadius::same(6))
+            .inner_margin(egui::Margin::symmetric(8, 3))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    if let Some(c) = courant
+                        && ui.button("Parent").on_hover_text("Remonter au niveau parent").clicked()
+                    {
+                        aller = Some(g.parent_de(c));
+                    }
+                    let pastille = |ui: &mut egui::Ui, texte: &str| {
+                        egui::Frame::new()
+                            .fill(theme::ACCENT.gamma_multiply(0.22))
+                            .stroke(egui::Stroke::new(1.0, theme::ACCENT.gamma_multiply(0.8)))
+                            .corner_radius(egui::CornerRadius::same(5))
+                            .inner_margin(egui::Margin::symmetric(8, 1))
+                            .show(ui, |ui| ui.label(egui::RichText::new(texte).strong().color(theme::TEXTE)));
+                    };
+                    if courant.is_none() {
+                        pastille(ui, "Projet");
+                    } else if ui.link(egui::RichText::new("Projet").strong()).on_hover_text("Revenir à la racine du projet").clicked() {
+                        aller = Some(None);
+                    }
+                    for c in g.ancetres(courant) {
+                        ui.label(egui::RichText::new("›").color(theme::TEXTE_DOUX));
+                        let nom = g.node(c).map(|n| n.nom.clone()).unwrap_or_default();
+                        if Some(c) == courant {
+                            pastille(ui, &nom);
+                        } else if ui.link(egui::RichText::new(nom).strong()).clicked() {
+                            aller = Some(Some(c));
+                        }
+                    }
+                });
+            });
+        ui.add_space(2.0);
         if let Some(n) = aller {
             self.aller_au_niveau(n);
         }
@@ -1390,25 +1434,60 @@ impl App {
             self.peripheriques_audio = projekt_audio::peripheriques();
             self.peripheriques_maj = Some(Instant::now());
         }
-        self.champ_nom(ui, n, &noeud.nom);
-        ui.weak(format!("{} ({})", def.libelle, def.id));
-        if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
-            ui.weak(format!("Chemin : {chemin}"));
-        }
+        let categorie = theme::categorie(&def.id, &def.categorie);
+        let couleur = theme::couleur_categorie(categorie);
+        egui::Frame::new()
+            .fill(couleur.gamma_multiply(0.22))
+            .stroke(egui::Stroke::new(1.0, couleur.gamma_multiply(0.7)))
+            .corner_radius(egui::CornerRadius::same(7))
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (pastille, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().rect_filled(pastille, 3.0, couleur);
+                    ui.label(egui::RichText::new(categorie).strong().color(theme::TEXTE));
+                    ui.label(egui::RichText::new(format!("{} ({})", def.libelle, def.id)).small().color(theme::TEXTE_DOUX));
+                });
+                self.champ_nom(ui, n, &noeud.nom);
+                if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
+                    ui.label(egui::RichText::new(format!("Chemin : {chemin}")).small().color(theme::TEXTE_DOUX));
+                }
+            });
+        ui.add_space(4.0);
         if noeud.kind == projekt_graph::composant::KIND_COMPOSANT {
             self.panneau_composant(ui, n);
             return;
         }
         if let Some(e) = self.moteur.erreur(n) {
-            ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur");
-            ui.monospace(e);
+            diagnostic(ui, "Erreur", e, theme::ERREUR, theme::ERREUR_TEXTE);
         }
         if let Some(i) = self.moteur.info(n) {
             ui.weak(i);
         }
         if let Some(a) = self.moteur.avertissement(n) {
-            ui.colored_label(Color32::from_rgb(240, 190, 80), "Avertissement");
-            ui.monospace(a);
+            diagnostic(ui, "Avertissement", a, theme::AVERTISSEMENT, theme::AVERTISSEMENT);
+        }
+        // Modulations : paramètres liés à un canal, récapitulés en tête de panneau.
+        if !noeud.liaisons.is_empty() {
+            let g = self.projet.history.graph();
+            egui::CollapsingHeader::new(egui::RichText::new(format!("Modulations ({})", noeud.liaisons.len())).strong().color(theme::MODULATION))
+                .id_salt(("modulations", n.0))
+                .default_open(true)
+                .show(ui, |ui| {
+                    for (param, l) in &noeud.liaisons {
+                        let libelle = def.parametre(param).map_or(param.as_str(), |p| p.libelle.as_str());
+                        ui.horizontal(|ui| {
+                            theme::icone_modulation(ui, theme::MODULATION);
+                            ui.label(egui::RichText::new(libelle).strong());
+                            ui.label(egui::RichText::new(format!("<- {}", liaison::source_canal(g, l))).color(theme::MODULATION));
+                            if let Some(v) = self.moteur.valeur_liee(n, param) {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.monospace(liaison::texte_valeur(v));
+                                });
+                            }
+                        });
+                    }
+                });
         }
         ui.separator();
         let maintenant = Instant::now();
@@ -1424,96 +1503,114 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let fixee = noeud.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ModeResolution::Fixee as i32);
-            for p in &def.parametres {
-                // Largeur et hauteur ne servent qu'en résolution fixée.
-                if !fixee && (p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR) {
+            for groupe in GROUPES {
+                let params: Vec<&ParamDef> = def
+                    .parametres
+                    .iter()
+                    .filter(|p| groupe_de(&noeud.kind, p) == groupe)
+                    // Largeur et hauteur ne servent qu'en résolution fixée.
+                    .filter(|p| fixee || (p.id != resolution::PARAM_LARGEUR && p.id != resolution::PARAM_HAUTEUR))
+                    .collect();
+                if params.is_empty() {
                     continue;
                 }
-                if p.id == resolution::PARAM_RESOLUTION {
-                    ui.separator();
-                    if let Some((l, h)) = self.moteur.taille(n) {
-                        ui.weak(format!("Texture : {l}x{h}"));
+                egui::CollapsingHeader::new(egui::RichText::new(groupe).strong())
+                    .id_salt(("groupe", n.0, groupe))
+                    .default_open(groupe != "Résolution")
+                    .show(ui, |ui| {
+                for p in params {
+                    // Largeur et hauteur ne servent qu'en résolution fixée.
+                    if !fixee && (p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR) {
+                        continue;
+                    }
+                    if p.id == resolution::PARAM_RESOLUTION {
+                        ui.separator();
+                        if let Some((l, h)) = self.moteur.taille(n) {
+                            ui.weak(format!("Texture : {l}x{h}"));
+                        }
+                    }
+                    let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    if matches!(noeud.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
+                        self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
+                        continue;
+                    }
+                    if noeud.kind == "sortie.ecran" && p.id == "ecran" {
+                        ui.label(&p.libelle);
+                        if let Some(i) = choix_ecran(ui, ("ecran-panneau", n.0), &self.ecrans, self.ecran_de(n)) {
+                            actes_sortie.push(Act::ChoisirEcran(n, i));
+                        }
+                        let f = self.sorties.get(&n).copied().unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            let mut ouverte = f.ouverte;
+                            if ui.checkbox(&mut ouverte, "Fenêtre de sortie").changed() {
+                                actes_sortie.push(Act::BasculerSortie(n));
+                            }
+                            let mut plein = f.plein_ecran;
+                            if ui.checkbox(&mut plein, "Plein écran").changed() {
+                                actes_sortie.push(Act::PleinEcranSortie(n));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        continue;
+                    }
+                    if noeud.kind == "texture.retroaction" && p.id == "cible" {
+                        let liste: Vec<(NodeId, String)> = self
+                            .projet
+                            .history
+                            .graph()
+                            .nodes()
+                            .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structurel))
+                            .map(|x| (x.id, self.projet.history.graph().chemin(x.id).unwrap_or_else(|| x.nom.clone())))
+                            .collect();
+                        if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
+                            && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
+                        {
+                            erreurs.push(e);
+                        }
+                        continue;
+                    }
+                    let liee = noeud.liaisons.contains_key(&p.id);
+                let module = noeud.liaisons.get(&p.id).map(|l| liaison::source_canal(self.projet.history.graph(), l));
+                    let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
+                        ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
+                    } else {
+                        ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, module.as_deref())).inner
+                    };
+                    if let Some(mut nouveau) = nouveau {
+                        // Un chemin de fichier sous le dossier du projet est gardé en relatif.
+                        if p.id == "fichier"
+                            && let ParamValue::Texte(t) = &mut nouveau
+                            && let Some(d) = self.moteur.dossier_projet()
+                        {
+                            *t = projekt_engine::fichiers::relativiser(t, d);
+                        }
+                        if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
+                            erreurs.push(e);
+                        }
+                    }
+                    if liaison::est_liable(p)
+                        && let Some(e) = liaison::ligne(ui, &mut self.projet.history, &self.moteur, n, p, self.geste)
+                    {
+                        erreurs.push(e);
+                    }
+                    if let Some(c) = parent {
+                        match exposes.get(&p.id) {
+                            Some(nom) => {
+                                if ui.small_button(format!("Exposé sur le composant ({nom}) : masquer")).clicked() {
+                                    expositions.push(Command::HideParam { composant: c, nom: nom.clone() });
+                                }
+                            }
+                            None => {
+                                if ui.small_button("Exposer sur le composant").clicked() {
+                                    let nom = format!("{} {}", noeud.nom, p.libelle);
+                                    expositions.push(Command::ExposeParam { composant: c, node: n, param: p.id.clone(), nom: Some(nom) });
+                                }
+                            }
+                        }
+                        ui.add_space(4.0);
                     }
                 }
-                let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
-                if matches!(noeud.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
-                    self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
-                    continue;
-                }
-                if noeud.kind == "sortie.ecran" && p.id == "ecran" {
-                    ui.label(&p.libelle);
-                    if let Some(i) = choix_ecran(ui, ("ecran-panneau", n.0), &self.ecrans, self.ecran_de(n)) {
-                        actes_sortie.push(Act::ChoisirEcran(n, i));
-                    }
-                    let f = self.sorties.get(&n).copied().unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        let mut ouverte = f.ouverte;
-                        if ui.checkbox(&mut ouverte, "Fenêtre de sortie").changed() {
-                            actes_sortie.push(Act::BasculerSortie(n));
-                        }
-                        let mut plein = f.plein_ecran;
-                        if ui.checkbox(&mut plein, "Plein écran").changed() {
-                            actes_sortie.push(Act::PleinEcranSortie(n));
-                        }
                     });
-                    ui.add_space(4.0);
-                    continue;
-                }
-                if noeud.kind == "texture.retroaction" && p.id == "cible" {
-                    let liste: Vec<(NodeId, String)> = self
-                        .projet
-                        .history
-                        .graph()
-                        .nodes()
-                        .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structurel))
-                        .map(|x| (x.id, self.projet.history.graph().chemin(x.id).unwrap_or_else(|| x.nom.clone())))
-                        .collect();
-                    if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
-                        && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
-                    {
-                        erreurs.push(e);
-                    }
-                    continue;
-                }
-                let liee = noeud.liaisons.contains_key(&p.id);
-                let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
-                    ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
-                } else {
-                    ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner
-                };
-                if let Some(mut nouveau) = nouveau {
-                    // Un chemin de fichier sous le dossier du projet est gardé en relatif.
-                    if p.id == "fichier"
-                        && let ParamValue::Texte(t) = &mut nouveau
-                        && let Some(d) = self.moteur.dossier_projet()
-                    {
-                        *t = projekt_engine::fichiers::relativiser(t, d);
-                    }
-                    if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
-                        erreurs.push(e);
-                    }
-                }
-                if liaison::est_liable(p)
-                    && let Some(e) = liaison::ligne(ui, &mut self.projet.history, &self.moteur, n, p, self.geste)
-                {
-                    erreurs.push(e);
-                }
-                if let Some(c) = parent {
-                    match exposes.get(&p.id) {
-                        Some(nom) => {
-                            if ui.small_button(format!("Exposé sur le composant ({nom}) : masquer")).clicked() {
-                                expositions.push(Command::HideParam { composant: c, nom: nom.clone() });
-                            }
-                        }
-                        None => {
-                            if ui.small_button("Exposer sur le composant").clicked() {
-                                let nom = format!("{} {}", noeud.nom, p.libelle);
-                                expositions.push(Command::ExposeParam { composant: c, node: n, param: p.id.clone(), nom: Some(nom) });
-                            }
-                        }
-                    }
-                    ui.add_space(4.0);
-                }
             }
         });
         for cmd in expositions {
@@ -1583,7 +1680,7 @@ impl App {
                 let mut affiche = pd.clone();
                 affiche.libelle = nom.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
-                    if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant)).inner
+                    if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant, lie.then_some("canal"))).inner
                         && let Err(e) = sync::regler(&mut self.projet.history, *node, &pd.id, v, self.geste)
                     {
                         erreurs.push(e);
@@ -2086,12 +2183,74 @@ fn selecteur_noeud(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, noeuds
     (x != actuel).then_some(ParamValue::Int(x))
 }
 
-/// Contrôle d'un paramètre ; renvoie la nouvelle valeur si l'utilisateur l'a changée.
-fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option<ParamValue> {
+/// Groupes repliables du panneau de paramètres, dans l'ordre d'affichage.
+const GROUPES: [&str; 3] = ["Paramètres", "Résolution", "Code"];
+
+/// Groupe d'un paramètre : la résolution et le code (shader) ont le leur.
+fn groupe_de(kind: &str, p: &ParamDef) -> &'static str {
+    if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR {
+        "Résolution"
+    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl") {
+        "Code"
+    } else {
+        "Paramètres"
+    }
+}
+
+/// Encadré d'erreur ou d'avertissement du panneau : titre coloré et message à la ligne.
+fn diagnostic(ui: &mut egui::Ui, titre: &str, message: &str, couleur: Color32, texte: Color32) {
+    egui::Frame::new()
+        .fill(couleur.gamma_multiply(0.16))
+        .stroke(egui::Stroke::new(1.0, couleur.gamma_multiply(0.8)))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(titre).strong().color(texte));
+            ui.add(egui::Label::new(egui::RichText::new(message).monospace().color(texte)).wrap());
+        });
+}
+
+/// Libellé d'un paramètre. S'il est modulé (lié à un canal), l'icône de modulation et la source
+/// sont affichées sur la même ligne, en vert.
+fn libelle_param(ui: &mut egui::Ui, libelle: &str, module: Option<&str>) {
+    match module {
+        Some(source) => {
+            ui.horizontal(|ui| {
+                theme::icone_modulation(ui, theme::MODULATION);
+                ui.label(egui::RichText::new(libelle).color(theme::MODULATION).strong());
+                ui.label(egui::RichText::new(format!("<- {source}")).small().color(theme::MODULATION));
+            });
+        }
+        None => {
+            ui.label(egui::RichText::new(libelle).color(theme::TEXTE));
+        }
+    }
+}
+
+/// Champs numériques de même largeur sur toute la ligne (Vec2, Vec3).
+fn champs_numeriques(ui: &mut egui::Ui, valeurs: &mut [f32]) -> bool {
+    let n = valeurs.len() as f32;
+    let largeur = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(40.0);
+    ui.horizontal(|ui| {
+        valeurs
+            .iter_mut()
+            .map(|c| ui.add_sized([largeur, ui.spacing().interact_size.y], egui::DragValue::new(c).speed(0.01)).changed())
+            .fold(false, |a, b| a | b)
+    })
+    .inner
+}
+
+/// Contrôle d'un paramètre (libellé au-dessus, curseur ou champ sur toute la largeur du panneau).
+/// `module` : source du canal si le paramètre est modulé.
+fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: Option<&str>) -> Option<ParamValue> {
     let suffixe = p.unite.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
     let plage = p.min.zip(p.max);
-    ui.label(&p.libelle);
-    let largeur = (ui.available_width() - 70.0).max(80.0);
+    if !matches!(courant, ParamValue::Bool(_)) {
+        libelle_param(ui, &p.libelle, module);
+    }
+    // Curseur large : la place restante moins le champ de valeur.
+    let largeur = (ui.available_width() - 78.0).max(80.0);
     let resultat = match courant {
         ParamValue::Float(v) => {
             let mut x = *v;
@@ -2100,7 +2259,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
                     ui.spacing_mut().slider_width = largeur;
                     ui.add(egui::Slider::new(&mut x, a..=b).suffix(suffixe))
                 }
-                None => ui.add(egui::DragValue::new(&mut x).speed(0.01).suffix(suffixe)),
+                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).speed(0.01).suffix(suffixe)),
             };
             r.changed().then_some(ParamValue::Float(x))
         }
@@ -2108,7 +2267,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
             let mut x = *v;
             let texte = |i: i32| p.choix.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
             let mut change = false;
-            egui::ComboBox::from_id_salt(("choix", &p.id)).selected_text(texte(x)).width(largeur).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("choix", &p.id)).selected_text(texte(x)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                 for (i, libelle) in p.choix.iter().enumerate() {
                     change |= ui.selectable_value(&mut x, i as i32, libelle).changed();
                 }
@@ -2122,23 +2281,25 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
                     ui.spacing_mut().slider_width = largeur;
                     ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).suffix(suffixe))
                 }
-                None => ui.add(egui::DragValue::new(&mut x).suffix(suffixe)),
+                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).suffix(suffixe)),
             };
             r.changed().then_some(ParamValue::Int(x))
         }
         ParamValue::Bool(v) => {
             let mut x = *v;
-            ui.checkbox(&mut x, &p.libelle).changed().then_some(ParamValue::Bool(x))
+            let texte = match module {
+                Some(source) => format!("{}  (<- {source})", p.libelle),
+                None => p.libelle.clone(),
+            };
+            ui.checkbox(&mut x, texte).changed().then_some(ParamValue::Bool(x))
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            let c = ui.horizontal(|ui| x.iter_mut().map(|c| ui.add(egui::DragValue::new(c).speed(0.01)).changed()).fold(false, |a, b| a | b)).inner;
-            c.then_some(ParamValue::Vec2(x))
+            champs_numeriques(ui, &mut x).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            let c = ui.horizontal(|ui| x.iter_mut().map(|c| ui.add(egui::DragValue::new(c).speed(0.01)).changed()).fold(false, |a, b| a | b)).inner;
-            c.then_some(ParamValue::Vec3(x))
+            champs_numeriques(ui, &mut x).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Couleur(v) => {
             let mut x = *v;

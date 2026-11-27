@@ -54,6 +54,8 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `deplacer <x> <y>` | Déplace la souris (coordonnées dans la fenêtre, en pixels) |
 | `clic <x> <y>` / `double-clic <x> <y>` | Clic gauche, simple ou double |
 | `clic-noeud <nom>` / `double-clic-noeud <nom>` | Idem, au centre de l'en-tête du nœud |
+| `clic-maj-noeud <nom>` | Maj+clic au centre de l'en-tête du nœud : le sélectionne (un clic simple ne sélectionne pas, c'est Maj+clic ou Maj+glisser dans l'éditeur) |
+| `glisser-maj <x1> <y1> <x2> <y2>` | Maj+glisser du point 1 au point 2 : sélection par rectangle (les nœuds touchés sont sélectionnés) |
 | `clic-droit <x> <y>` | Clic droit (menu d'ajout de l'éditeur) |
 | `zoom-vers <zoom> <x> <y>` | Ctrl+molette à `x,y` jusqu'à ce que le zoom de la vue (champ `zoom` du fichier de positions) soit à 25 % de la valeur donnée. Un cran de molette change le zoom d'un facteur d'environ 1,5 : la valeur atteinte est notée au rapport |
 | `molette <x> <y> <n>` | Ctrl+molette à `x,y`, `n` crans (positif : zoom avant, négatif : arrière) |
@@ -222,3 +224,11 @@ Lecture :
   est le calcul GPU de la chaîne de sortie, à pleine cadence par exigence (sortie projecteur), et,
   côté CPU du moteur, le calcul de la signature de chaque nœud à chaque image
   (`format!("{:?}", params)` dans `Engine::evaluate`, hors du périmètre de cette tâche).
+
+## Apparence de l'éditeur (palette, catégories, ports)
+
+La palette et les réglages visuels sont définis dans `crates/projekt-app/src/theme.rs` (couleurs de
+catégorie et de type de port, visuels egui, tailles de police). Scénarios de capture :
+`scripts/essai-gui/apparence-{soleil,demo,pendules-ableton}.essai` (vue cadrée puis zoom 1),
+`apparence-panneau.essai` (panneau d'un nœud modulé) et `apparence-composant.essai` (fil
+d'Ariane, nœud en erreur). Captures avant / après dans `docs/captures/apparence/`.

@@ -232,6 +232,14 @@ jouer() {
         clic-droit)
             set -- $arg
             xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 3 ;;
+        glisser-maj)
+            set -- $arg
+            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))"; sleep 0.3
+            xdotool keydown shift; sleep 0.2
+            xdotool mousedown 1; sleep 0.2
+            xdotool mousemove "$(($3 + OX))" "$(($4 + OY))"; sleep 0.3
+            xdotool mouseup 1; sleep 0.2
+            xdotool keyup shift ;;
         double-clic)
             set -- $arg
             xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click --repeat 2 --delay 120 1 ;;
@@ -263,9 +271,11 @@ jouer() {
                 sleep 0.5
             done
             journal "  nœud « $arg » présent" ;;
-        clic-noeud|double-clic-noeud)
+        clic-noeud|double-clic-noeud|clic-maj-noeud)
             if localiser "$arg"; then
-                if [ "$cmd" = double-clic-noeud ]; then
+                if [ "$cmd" = clic-maj-noeud ]; then
+                    xdotool mousemove "$lx" "$ly"; sleep 0.4; xdotool keydown shift; sleep 0.2; xdotool click 1; sleep 0.2; xdotool keyup shift
+                elif [ "$cmd" = double-clic-noeud ]; then
                     xdotool mousemove "$lx" "$ly" click --repeat 2 --delay 120 1
                 else
                     xdotool mousemove "$lx" "$ly" click 1

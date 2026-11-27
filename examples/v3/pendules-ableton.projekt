@@ -91,7 +91,7 @@
       "nom": "Noir",
       "position": [
         0,
-        200
+        300
       ],
       "params": {
         "couleur": {

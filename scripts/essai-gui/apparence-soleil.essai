@@ -1,0 +1,7 @@
+# Capture de l'apparence de l'éditeur sur soleil (avant / après la refonte visuelle).
+projet examples/v3/soleil.projekt
+attendre 4
+touche Home
+attendre 2
+zoom-vers 1 300 300
+attendre 1

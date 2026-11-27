@@ -26,19 +26,24 @@ pub fn sources(g: &Graph, cible: NodeId) -> Vec<(NodeId, String)> {
 /// Texte de la valeur courante d'un paramètre lié.
 pub fn texte_valeur(v: &ParamValue) -> String {
     match v {
-        ParamValue::Float(x) => format!("{x:+.3}"),
+        ParamValue::Float(x) => crate::theme::format_valeur(*x),
         ParamValue::Int(x) => format!("{x}"),
-        ParamValue::Vec2(x) => format!("{:+.3}", x[0]),
-        ParamValue::Vec3(x) => format!("{:+.3}", x[0]),
-        ParamValue::Couleur(x) => format!("{:+.3}", x[0]),
+        ParamValue::Vec2(x) => crate::theme::format_valeur(x[0]),
+        ParamValue::Vec3(x) => crate::theme::format_valeur(x[0]),
+        ParamValue::Couleur(x) => crate::theme::format_valeur(x[0]),
         _ => String::new(),
     }
 }
 
-/// Résumé d'une liaison pour la pastille du graphe : « param ← Source.canal ».
+/// Résumé d'une liaison pour la pastille du graphe : « param <- Source.canal ».
 pub fn resume(g: &Graph, param: &str, l: &Liaison) -> String {
     let source = g.node(l.source).map_or("?", |n| n.nom.as_str());
-    format!("{param} ← {source}.{}", l.canal)
+    format!("{param} <- {source}.{}", l.canal)
+}
+
+/// Source d'une liaison : « Source.canal ».
+pub fn source_canal(g: &Graph, l: &Liaison) -> String {
+    format!("{}.{}", g.node(l.source).map_or("?", |n| n.nom.as_str()), l.canal)
 }
 
 /// Ligne de liaison sous le contrôle d'un paramètre. Renvoie un message d'erreur éventuel.
@@ -47,7 +52,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
     let existante = h.graph().node(n).and_then(|x| x.liaisons.get(&p.id)).cloned();
     let Some(mut l) = existante else {
         ui.horizontal(|ui| {
-            ui.menu_button("⛓ Lier à un canal", |ui| {
+            ui.menu_button("Lier à un canal", |ui| {
                 let sources = sources(h.graph(), n);
                 if sources.is_empty() {
                     ui.weak("Aucun nœud Canaux dans le graphe.");
@@ -80,7 +85,8 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
     let mut delier = false;
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("⛓").color(Color32::from_rgb(90, 200, 120)));
+            crate::theme::icone_modulation(ui, crate::theme::MODULATION);
+            ui.label(RichText::new("Modulé").strong().color(crate::theme::MODULATION));
             match moteur.valeur_liee(n, &p.id) {
                 Some(v) => ui.monospace(texte_valeur(v)),
                 None => ui.weak("valeur de base"),
