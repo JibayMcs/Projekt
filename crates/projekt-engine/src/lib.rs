@@ -62,7 +62,7 @@ pub use liaisons::{Liaison, TypeLiaison};
 pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PasseScene, PipelineRendu3d, identite, multiplier};
 
 use operateur::Ressources;
-pub use mesure_gpu::{MesureGpu, MesuresImage, fonctionnalites_mesure};
+pub use mesure_gpu::{MODE_PASSE, MesureGpu, MesuresImage, fonctionnalites_mesure};
 
 /// Erreur du moteur (le rendu d'un shader invalide n'en est pas une : voir [`Engine::erreur`]).
 #[derive(Debug, thiserror::Error)]
@@ -118,7 +118,8 @@ struct EtatNoeud {
     /// Valeurs courantes des paramètres liés à un canal.
     resolus: BTreeMap<String, ParamValue>,
     duree: Option<Duration>,
-    /// Dernier temps GPU mesuré du nœud (requêtes de temps), voir [`Engine::cout_gpu`].
+    /// Dernier temps GPU mesuré du nœud, au dernier recalcul mesuré (requêtes de temps), voir
+    /// [`Engine::cout_gpu`]. Effacé quand le nœud n'est plus évalué.
     gpu: Option<Duration>,
 }
 
@@ -391,6 +392,11 @@ impl Engine {
         self.mesure.as_ref().map_or("indisponible (requêtes de temps non gérées par le GPU)", MesureGpu::mode)
     }
 
+    /// Relectures GPU échouées depuis le lancement (la mesure continue sur les tampons libérés).
+    pub fn echecs_mesure_gpu(&self) -> u32 {
+        self.mesure.as_ref().map_or(0, MesureGpu::echecs)
+    }
+
     /// Temps GPU de la dernière image mesurée (lecture différée de une à deux images).
     pub fn gpu_image(&self) -> Option<Duration> {
         self.gpu_image
@@ -404,7 +410,8 @@ impl Engine {
         self.images_sortie.iter().filter(|t| maintenant.duration_since(**t) < Duration::from_secs(1)).count() as f32
     }
 
-    /// Dernier temps GPU mesuré d'un nœud (mis à jour à chaque recalcul du nœud).
+    /// Dernier temps GPU mesuré d'un nœud (mis à jour à chaque recalcul mesuré du nœud ; effacé
+    /// quand le nœud n'est plus évalué).
     pub fn cout_gpu(&self, node: NodeId) -> Option<Duration> {
         self.etats.get(&node)?.gpu
     }
@@ -479,6 +486,13 @@ impl Engine {
     /// Évalue les nœuds nécessaires aux `sorties` pour l'instant `temps` (secondes).
     pub fn evaluate(&mut self, graph: &Graph, temps: f32, sorties: &[NodeId]) -> Result<EvalReport, EngineError> {
         let ordre = graph.evaluation_order(sorties)?;
+        // Un nœud qui n'est plus évalué n'a plus de coût GPU courant : son dernier coût est effacé.
+        let evalues: HashSet<NodeId> = ordre.iter().copied().collect();
+        for (id, e) in self.etats.iter_mut() {
+            if !evalues.contains(id) {
+                e.gpu = None;
+            }
+        }
         let projet = self.resolution_forcee.unwrap_or(graph.resolution());
         self.resolution = projet;
         let ableton_modifie = std::mem::take(&mut self.ableton_modifie);

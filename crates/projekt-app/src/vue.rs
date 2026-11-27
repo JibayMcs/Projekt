@@ -559,7 +559,10 @@ impl Vue<'_> {
                     .monospace()
                     .color(crate::performance::couleur_part(part)),
             )
-            .on_hover_text(format!("Temps GPU mesuré : {:.0} % du budget d'une image à 60 i/s", part * 100.0));
+            .on_hover_text(format!(
+                "Temps GPU mesuré au dernier recalcul du nœud : {:.0} % du budget d'une image à 60 i/s",
+                part * 100.0
+            ));
         }
     }
 
