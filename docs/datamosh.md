@@ -31,18 +31,23 @@ l'image et lue en filtrage linéaire ; l'échelle vient de la taille de la grill
 résolution de la vidéo et celle du nœud peuvent différer.
 
 **Sans l'entrée `mouvement`**, le mouvement est estimé sur GPU (le nœud marche donc aussi sur
-du génératif) en deux passes compute :
+du génératif), en pyramide, sur des versions réduites de l'image (luminance, moyenne de blocs) :
 
-1. **appariement de blocs** : pour chaque bloc de 8x8 ou 16x16 pixels, recherche du
-   déplacement `d` (rayon 8 pixels, 12 pour les blocs de 16) qui minimise la somme des
-   différences de luminance entre le bloc de l'image courante et le bloc décalé de l'image
-   précédente (64 échantillons par bloc, légère préférence pour les petits déplacements, donc
+1. **recherche grossière**, au 1/8 : pour chaque cellule de la grille (8 ou 16 pixels selon
+   `taille_blocs`), bloc de 4 x 4 pixels réduits centré sur la cellule ; recherche exhaustive
+   du déplacement `d` dans ±16 pixels de sortie qui minimise la différence de luminance avec le
+   bloc décalé de l'image précédente (légère préférence pour les petits déplacements, donc
    mouvement nul sur les zones plates) ;
-2. **lissage** : moyenne 3x3 des vecteurs voisins, dosée par `lissage`.
+2. **affinage**, au 1/4 : ±1 pixel réduit autour du résultat grossier doublé. Le réglage
+   `qualite_mouvement` « 1/8 (rapide) » saute cette passe : les vecteurs sont alors au pas de
+   8 pixels au lieu de 4 ;
+3. **lissage** : moyenne 3x3 des vecteurs voisins, dosée par `lissage`.
 
-Les vecteurs estimés sont en pixels de la sortie, au pixel entier près (la grille lissée est
-ensuite interpolée linéairement). L'estimation ne capte que des déplacements jusqu'au rayon
-de recherche par image : pour de grands mouvements, préférer les vecteurs du codec.
+Les vecteurs estimés sont en pixels de la sortie (multiples de 4 pixels en 1/4, de 8 pixels en
+1/8 ; la grille lissée est ensuite interpolée linéairement). L'estimation ne capte que des
+déplacements de ±16 pixels de sortie par image, et un motif périodique à une période inférieure
+à ce rayon peut être apparié à tort : pour de grands mouvements, préférer les vecteurs du codec.
+Quand `figer` vaut 0, rien n'est estimé : la sortie est l'entrée.
 
 ## Paramètres (tous modulables)
 
@@ -55,6 +60,7 @@ de recherche par image : pour de grands mouvements, préférer les vecteurs du c
 | `melange` | 0 à 1 (0) | part de l'image réelle ajoutée à la sortie, sans toucher à l'image accumulée |
 | `injection` | 0 à 1 (0) | probabilité, par bloc et par image, de remplacer le bloc moshé par le bloc de l'image courante (rendu glitch par macroblocs ; tirage déterministe selon le temps) |
 | `lissage` | 0 à 1 (0,5) | lissage du mouvement estimé (sans effet avec l'entrée `mouvement`) |
+| `qualite_mouvement` | 1/4 (fin) / 1/8 (rapide) (1/4) | résolution de l'estimation GPU : « 1/8 » saute l'affinage, donc vecteurs au pas de 8 pixels et estimation plus rapide (sans effet avec l'entrée `mouvement`) |
 | `reinitialiser` | booléen | tant que vrai, l'image courante est réinjectée (image clé) : à piloter par une impulsion |
 
 ## Recette : vidéo du Soleil + datamosh piloté par le kick
@@ -88,5 +94,28 @@ laisser l'entrée `mouvement` vide, et jouer sur `taille_blocs` et `lissage`.
 - `figer` à 1 et mouvement constant : l'image accumulée se déplace d'un pixel par image ;
 - `reinitialiser` réinjecte l'image clé ;
 - sans entrée `mouvement` : le nœud fonctionne, et une image fixe ne coule pas ;
-- l'estimation GPU retrouve des translations connues (bruit décalé de (3,-2), (-5,4), (7,5)
-  et (0,0), blocs de 8 et de 16 pixels).
+- l'estimation GPU retrouve des translations connues (motif lisse décalé de (8,-8), (-16,8),
+  (3,-2), (8,8) et (0,0), blocs de 8 et de 16 pixels, modes 1/4 et 1/8) : exactes pour les
+  multiples de 8 pixels, à 8 pixels près sinon ; le test vérifie les cellules intérieures
+  (marge de 32 pixels) et sans lissage, pour mesurer l'appariement brut.
+
+Le banc `banc_estimation_1080p` (ignoré par défaut) mesure le temps GPU :
+`cargo test -p projekt-engine banc_estimation_1080p -- --ignored --nocapture`.
+
+## Performance de l'estimation
+
+Mesure par requêtes de temps GPU (horodatages encadrant 100 passages d'estimation 1080p, bloc
+8, après un passage d'échauffement), sur RTX 4070 Laptop, pilote 595.99.02 :
+
+| Estimation (1080p, bloc 8) | Médiane | Moyenne |
+|---|---|---|
+| Avant : recherche exhaustive sur pleine résolution (rayon 8, 289 positions par bloc) | 47,8 ms | 47,9 ms |
+| Après, « 1/4 (fin) » (défaut) | 0,98 ms | 1,12 ms |
+| Après, « 1/8 (rapide) » | 0,54 ms | 0,59 ms |
+
+La médiane est la valeur de référence : la machine est partagée, et la moyenne est tirée vers le
+haut par quelques passages plus lents (maximum 2,5 ms). Le mode 1/4 tient donc l'objectif
+« moins de 1 ms » de justesse en médiane. La mesure « avant » a été faite avec le même banc sur
+l'ancien shader (HEAD), sans être conservée dans le dépôt.
+
+Quand `figer` vaut 0, l'estimation n'est pas exécutée du tout (la copie de l'entrée suffit).
