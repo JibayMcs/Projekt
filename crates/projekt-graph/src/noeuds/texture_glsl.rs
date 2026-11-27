@@ -14,8 +14,11 @@ fn definition() -> NodeKindDef {
                 "vec4 image(vec2 uv, float t) { return vec4(uv, 0.0, 1.0); }".into(),
             ),
         ));
-    for i in 1..=4 {
+    for i in 1..=8 {
         def = def.avec_parametre(ParamDef::new(&format!("p{i}"), &format!("Paramètre {i}"), ParamValue::Float(0.0)));
+    }
+    for (i, nom) in [(1, "Couleur 1"), (2, "Couleur 2")] {
+        def = def.avec_parametre(ParamDef::new(&format!("c{i}"), nom, ParamValue::Couleur([1.0, 1.0, 1.0, 1.0])));
     }
     def
 }
