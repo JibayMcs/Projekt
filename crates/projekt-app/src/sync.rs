@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use egui::pos2;
 use egui_snarl::{InPinId, NodeId as SNode, OutPinId, Snarl};
-use projekt_graph::{Command, Graph, History, Link, NodeId, ParamValue, PortRef, registry};
+use projekt_graph::{Command, Graph, History, Link, NodeId, ParamValue, registry};
 
 /// Écart de position (en unités de graphe) en dessous duquel on ne génère pas de `MoveNode`.
 const SEUIL_DEPLACEMENT: f32 = 0.01;
@@ -166,15 +166,6 @@ pub fn commande_vider_sortie(g: &Graph, n: NodeId, port: &str) -> Command {
 /// Supprime un ensemble de nœuds en une seule entrée d'historique.
 pub fn commande_supprimer(noeuds: &[NodeId]) -> Command {
     Command::Batch(noeuds.iter().map(|n| Command::RemoveNode { node: *n }).collect())
-}
-
-/// Liens (de, vers) d'un nœud, pour l'affichage.
-pub fn liens_de<'a>(g: &'a Graph, n: NodeId) -> impl Iterator<Item = &'a Link> {
-    g.links().filter(move |l| l.from.node == n || l.to.node == n)
-}
-
-pub fn port_ref(n: NodeId, port: &str) -> PortRef {
-    PortRef { node: n, port: port.into() }
 }
 
 /// Applique une commande ; une commande vide ne laisse pas d'entrée d'historique.

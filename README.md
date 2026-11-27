@@ -1,15 +1,20 @@
 # Projekt v3
 
 Projekt est un logiciel de création visuelle temps réel, à la manière de TouchDesigner :
-un graphe de nœuds typés (Texture, Canaux, Géométrie, Valeur) que l'on construit à la main,
-et que l'on peut aussi piloter par une IA via MCP. La v3 est une réécriture complète en Rust
-natif : le rendu passe par wgpu, l'interface par egui/eframe, et l'éditeur de graphe par
-egui-snarl. La version 2 (TypeScript/Electron) n'est plus développée ici ; elle reste
-disponible dans le tag git `v2-typescript`.
+un graphe de nœuds typés (Texture, Canaux, Géométrie, Valeur) que l'on construit à la main.
+La v3 est une réécriture complète en Rust natif : le rendu passe par wgpu, l'interface par
+egui/eframe, et l'éditeur de graphe par egui-snarl. La version 2 (TypeScript/Electron) n'est
+plus développée ici ; elle reste disponible dans le tag git `v2-typescript`.
 
-Le plugin VST3 **Projekt Link** (`plugins/projekt-link`) relie Projekt à Ableton Live. Il a son
-propre workspace Cargo (exclu du workspace racine) et n'est pas modifié par la v3 ; voir
-`docs/projekt-link.md`.
+La vision de la v3 est un Projekt piloté à la main et par une IA via MCP, et relié à Ableton
+Live par le plugin VST3 **Projekt Link**. Ces deux intégrations ne sont pas encore dans la v3 :
+le serveur MCP et la réception OSC de Projekt Link arrivent à l'étape 2. L'étape 0 (ce
+prototype) pose le modèle de graphe, le moteur de rendu, l'éditeur et la fenêtre de sortie ;
+l'API de commandes du graphe (avec annulation et lots atomiques) est déjà pensée pour le MCP.
+
+Le plugin Projekt Link existe déjà dans `plugins/projekt-link` : c'est celui qu'utilisait la v2.
+Il a son propre workspace Cargo (exclu du workspace racine) et n'est pas modifié par la v3 ;
+voir `docs/projekt-link.md`.
 
 ## Organisation
 
@@ -31,17 +36,34 @@ Les exemples de la v2 restent dans `examples/` comme référence pour porter les
 
 ## Compiler
 
-Il faut une toolchain Rust récente (édition 2024).
+Il faut Rust stable 1.88 ou plus récent (édition 2024, chaînes de `let`) ; la version minimale
+est fixée par `rust-version` dans `[workspace.package]`.
 
 ```
-cargo run -p projekt-app      # affiche la version
-cargo build --workspace       # compile le workspace
+cargo build --workspace                    # compile le workspace
+cargo run -p projekt-app                   # lance l'éditeur (rouvre la dernière session)
+cargo run -p projekt-app -- projet.projekt # lance l'éditeur sur un projet
+cargo run -p projekt-app -- --version      # affiche la version, puis quitte
+cargo run -p projekt-app -- --info         # affiche l'adaptateur GPU choisi, puis quitte
 cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png   # rendu sans fenêtre
-sh scripts/check-rust.sh      # gate : compilation et tests du workspace, puis du plugin
 ```
 
 `PROJEKT_BACKEND=vulkan|dx12|metal|gl` force le backend graphique, pour la fenêtre comme pour
 le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même chemin dans
 `projekt-engine`.
 
+## Tests
+
+```
+sh scripts/check-rust.sh      # gate : compilation et tests du workspace, puis du plugin
+```
+
 Le script `scripts/test-plugin.sh` teste le cœur du plugin Projekt Link et compile son crate VST3.
+
+Les tests de rendu (`projekt-engine`, et le rendu sans fenêtre de `projekt-app`) demandent un
+adaptateur GPU : sans GPU, ils échouent en le disant. Sur une machine sans GPU, définir
+`PROJEKT_SANS_GPU=1` pour les sauter explicitement :
+
+```
+PROJEKT_SANS_GPU=1 sh scripts/check-rust.sh
+```

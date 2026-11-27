@@ -27,9 +27,6 @@ pub const FORMAT_TEXTURE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float
 /// Résolution par défaut des textures.
 pub const RESOLUTION_DEFAUT: (u32, u32) = (1280, 720);
 
-/// Nom du moteur de rendu.
-pub const ENGINE_NAME: &str = "projekt-engine";
-
 /// Erreur du moteur (le rendu d'un shader invalide n'en est pas une : voir [`Engine::erreur`]).
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
@@ -188,10 +185,6 @@ impl Engine {
         Ok(Self::new(h.device, h.queue))
     }
 
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
-    }
-
     pub fn queue(&self) -> &wgpu::Queue {
         &self.queue
     }
@@ -250,11 +243,6 @@ impl Engine {
     /// Valeur scalaire d'un nœud Valeur (ex. `valeur.lfo`).
     pub fn valeur(&self, node: NodeId) -> Option<f32> {
         self.etats.get(&node)?.valeur
-    }
-
-    /// Nombre de nouveaux résultats produits par le nœud depuis le début.
-    pub fn version(&self, node: NodeId) -> u64 {
-        self.etats.get(&node).map_or(0, |e| e.version)
     }
 
     fn prendre_texture(&mut self) -> wgpu::Texture {
@@ -350,96 +338,124 @@ impl Engine {
                     .unwrap_or_else(|| moteur.vide.clone())
             };
 
+            // Entrées obligatoires sans lien : tolérées à l'édition, signalées ici sur le nœud.
+            let manquantes: Vec<&str> = registry()
+                .get(&noeud.kind)
+                .map(|k| {
+                    k.entrees
+                        .iter()
+                        .filter(|p| !p.optionnel && !entrees.contains_key(&p.nom))
+                        .map(|p| p.nom.as_str())
+                        .collect()
+                })
+                .unwrap_or_default();
+
             let mut etat = self.etats.remove(&id).unwrap_or_default();
             etat.kind = noeud.kind.clone();
             let mut change = true;
-            match noeud.kind.as_str() {
-                "texture.couleur" => {
-                    let c = match param("couleur") {
-                        ParamValue::Couleur(c) => c,
-                        _ => [0.0, 0.0, 0.0, 1.0],
-                    };
+            if !manquantes.is_empty() {
+                let pluriel = if manquantes.len() > 1 { "s" } else { "" };
+                etat.erreur = Some(format!("entrée{pluriel} non reliée{pluriel} : {}", manquantes.join(", ")));
+                // Comme un shader en erreur : dernière image valide conservée.
+                change = etat.source.take().is_some();
+                if noeud.kind.starts_with("texture.") && etat.texture.is_none() {
                     self.assurer_texture(&mut etat);
-                    passe(
-                        &mut encodeur,
-                        etat.vue.as_ref().unwrap(),
-                        Some(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: c[3] as f64 }),
-                        None,
-                    );
+                    passe(&mut encodeur, etat.vue.as_ref().unwrap(), Some(wgpu::Color::TRANSPARENT), None);
+                    change = true;
                 }
-                "texture.bruit" => {
-                    let uni = Uniformes {
-                        p: [
-                            float(&param("echelle")),
-                            temps * float(&param("vitesse")),
-                            entier(&param("graine")) as f32,
-                            0.0,
-                        ],
-                        q: [temps, 0.0, 0.0, 0.0],
-                    };
-                    let pipeline = self.pipe_bruit.clone();
-                    let vide = self.vide.clone();
-                    self.dessiner(&mut etat, &mut encodeur, &pipeline, uni, &vide, &vide);
+            } else {
+                // Le shader gère lui-même son erreur de compilation (voir plus bas).
+                if noeud.kind != "texture.shader" {
+                    etat.erreur = None;
                 }
-                "texture.mix" => {
-                    let uni = Uniformes { p: [float(&param("facteur")), 0.0, 0.0, 0.0], q: [temps, 0.0, 0.0, 0.0] };
-                    let (va, vb) = (vue_entree(self, "a"), vue_entree(self, "b"));
-                    let pipeline = self.pipe_mix.clone();
-                    self.dessiner(&mut etat, &mut encodeur, &pipeline, uni, &va, &vb);
-                }
-                "texture.shader" => {
-                    let code = match param("code") {
-                        ParamValue::Texte(c) => c,
-                        _ => String::new(),
-                    };
-                    if etat.code_tente.as_deref() != Some(code.as_str()) {
-                        etat.code_tente = Some(code.clone());
-                        match self.compiler_shader(&code) {
-                            Ok(pipeline) => {
-                                etat.shader = Some(ShaderCompile { pipeline });
-                                etat.erreur = None;
-                            }
-                            Err(message) => etat.erreur = Some(message),
-                        }
+                match noeud.kind.as_str() {
+                    "texture.couleur" => {
+                        let c = match param("couleur") {
+                            ParamValue::Couleur(c) => c,
+                            _ => [0.0, 0.0, 0.0, 1.0],
+                        };
+                        self.assurer_texture(&mut etat);
+                        passe(
+                            &mut encodeur,
+                            etat.vue.as_ref().unwrap(),
+                            Some(wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: c[3] as f64 }),
+                            None,
+                        );
                     }
-                    // Code en erreur : dernière image valide conservée, rien n'est redessiné.
-                    if etat.erreur.is_none() && etat.shader.is_some() {
-                        let p = |n: &str| float(&param(n));
-                        let uni = Uniformes { p: [p("p1"), p("p2"), p("p3"), p("p4")], q: [temps, 0.0, 0.0, 0.0] };
+                    "texture.bruit" => {
+                        let uni = Uniformes {
+                            p: [
+                                float(&param("echelle")),
+                                temps * float(&param("vitesse")),
+                                entier(&param("graine")) as f32,
+                                0.0,
+                            ],
+                            q: [temps, 0.0, 0.0, 0.0],
+                        };
+                        let pipeline = self.pipe_bruit.clone();
+                        let vide = self.vide.clone();
+                        self.dessiner(&mut etat, &mut encodeur, &pipeline, uni, &vide, &vide);
+                    }
+                    "texture.mix" => {
+                        let uni = Uniformes { p: [float(&param("facteur")), 0.0, 0.0, 0.0], q: [temps, 0.0, 0.0, 0.0] };
                         let (va, vb) = (vue_entree(self, "a"), vue_entree(self, "b"));
-                        let pipeline = etat.shader.as_ref().unwrap().pipeline.clone();
+                        let pipeline = self.pipe_mix.clone();
                         self.dessiner(&mut etat, &mut encodeur, &pipeline, uni, &va, &vb);
-                    } else {
-                        // Les dépendants gardent leur résultat, sauf s'il n'y a encore aucune image.
-                        change = etat.texture.is_none();
-                        if change {
-                            self.assurer_texture(&mut etat);
-                            passe(&mut encodeur, etat.vue.as_ref().unwrap(), Some(wgpu::Color::TRANSPARENT), None);
-                        }
                     }
-                }
-                "valeur.lfo" => {
-                    let forme = entier(&param("forme"));
-                    let (f, amp) = (float(&param("frequence")), float(&param("amplitude")));
-                    let phase = (temps * f).rem_euclid(1.0);
-                    let brut = match forme {
-                        1 => 1.0 - 4.0 * (phase - 0.5).abs(),
-                        2 => {
-                            if phase < 0.5 {
-                                1.0
-                            } else {
-                                -1.0
+                    "texture.shader" => {
+                        let code = match param("code") {
+                            ParamValue::Texte(c) => c,
+                            _ => String::new(),
+                        };
+                        if etat.code_tente.as_deref() != Some(code.as_str()) {
+                            etat.code_tente = Some(code.clone());
+                            match self.compiler_shader(&code) {
+                                Ok(pipeline) => {
+                                    etat.shader = Some(ShaderCompile { pipeline });
+                                    etat.erreur = None;
+                                }
+                                Err(message) => etat.erreur = Some(message),
                             }
                         }
-                        3 => 2.0 * phase - 1.0,
-                        _ => (phase * std::f32::consts::TAU).sin(),
-                    };
-                    etat.valeur = Some(brut * amp);
+                        // Code en erreur : dernière image valide conservée, rien n'est redessiné.
+                        if etat.erreur.is_none() && etat.shader.is_some() {
+                            let p = |n: &str| float(&param(n));
+                            let uni = Uniformes { p: [p("p1"), p("p2"), p("p3"), p("p4")], q: [temps, 0.0, 0.0, 0.0] };
+                            let (va, vb) = (vue_entree(self, "a"), vue_entree(self, "b"));
+                            let pipeline = etat.shader.as_ref().unwrap().pipeline.clone();
+                            self.dessiner(&mut etat, &mut encodeur, &pipeline, uni, &va, &vb);
+                        } else {
+                            // Les dépendants gardent leur résultat, sauf s'il n'y a encore aucune image.
+                            change = etat.texture.is_none();
+                            if change {
+                                self.assurer_texture(&mut etat);
+                                passe(&mut encodeur, etat.vue.as_ref().unwrap(), Some(wgpu::Color::TRANSPARENT), None);
+                            }
+                        }
+                    }
+                    "valeur.lfo" => {
+                        let forme = entier(&param("forme"));
+                        let (f, amp) = (float(&param("frequence")), float(&param("amplitude")));
+                        let phase = (temps * f).rem_euclid(1.0);
+                        let brut = match forme {
+                            1 => 1.0 - 4.0 * (phase - 0.5).abs(),
+                            2 => {
+                                if phase < 0.5 {
+                                    1.0
+                                } else {
+                                    -1.0
+                                }
+                            }
+                            3 => 2.0 * phase - 1.0,
+                            _ => (phase * std::f32::consts::TAU).sin(),
+                        };
+                        etat.valeur = Some(brut * amp);
+                    }
+                    "sortie.ecran" => {
+                        etat.source = entrees.get("entree").copied();
+                    }
+                    _ => change = false,
                 }
-                "sortie.ecran" => {
-                    etat.source = entrees.get("entree").copied();
-                }
-                _ => change = false,
             }
             if change {
                 etat.version += 1;

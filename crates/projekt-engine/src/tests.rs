@@ -178,3 +178,31 @@ fn lfo_evalue() {
     e.evaluate(&g, 0.25, &[l]).unwrap();
     assert!((e.valeur(l).unwrap() - 1.0).abs() < 1e-5);
 }
+
+#[test]
+fn entree_obligatoire_non_reliee_signalee_a_l_evaluation() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = Graph::new();
+    let a = ajouter(&mut g, "texture.couleur");
+    param(&mut g, a, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
+    let m = ajouter(&mut g, "texture.mix");
+    let s = ajouter(&mut g, "sortie.ecran");
+    // L'édition accepte le graphe incomplet ; l'évaluation signale l'erreur sur les nœuds.
+    e.evaluate(&g, 0.0, &[m, s]).unwrap();
+    assert_eq!(e.erreur(m), Some("entrées non reliées : a, b"));
+    assert_eq!(e.erreur(s), Some("entrée non reliée : entree"));
+    assert!(e.texture(s).is_none());
+    lier(&mut g, a, m, "a");
+    e.evaluate(&g, 0.0, &[m]).unwrap();
+    assert_eq!(e.erreur(m), Some("entrée non reliée : b"));
+    lier(&mut g, a, m, "b");
+    lier(&mut g, m, s, "entree");
+    e.evaluate(&g, 0.0, &[s]).unwrap();
+    assert!(e.erreur(m).is_none());
+    assert!(e.erreur(s).is_none());
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
+    // Le shader a des entrées optionnelles : pas d'erreur sans lien.
+    let sh = ajouter(&mut g, "texture.shader");
+    e.evaluate(&g, 0.0, &[sh]).unwrap();
+    assert!(e.erreur(sh).is_none());
+}
