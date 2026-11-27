@@ -60,7 +60,7 @@ Quand `figer` vaut 0, rien n'est estimé : la sortie est l'entrée.
 | `melange` | 0 à 1 (0) | part de l'image réelle ajoutée à la sortie, sans toucher à l'image accumulée |
 | `injection` | 0 à 1 (0) | probabilité, par bloc et par image, de remplacer le bloc moshé par le bloc de l'image courante (rendu glitch par macroblocs ; tirage déterministe selon le temps) |
 | `lissage` | 0 à 1 (0,5) | lissage du mouvement estimé (sans effet avec l'entrée `mouvement`) |
-| `qualite_mouvement` | 1/4 (fin) / 1/8 (rapide) (1/4) | résolution de l'estimation GPU : « 1/8 » saute l'affinage, donc vecteurs au pas de 8 pixels et estimation plus rapide (sans effet avec l'entrée `mouvement`) |
+| `qualite_mouvement` | 1/4 (fin) / 1/8 (rapide) (1/8) | résolution de l'estimation GPU : « 1/8 » (défaut) saute l'affinage et n'alloue pas les images au 1/4, donc vecteurs au pas de 8 pixels et estimation plus rapide (sans effet avec l'entrée `mouvement`) |
 | `reinitialiser` | booléen | tant que vrai, l'image courante est réinjectée (image clé) : à piloter par une impulsion |
 
 ## Recette : vidéo du Soleil + datamosh piloté par le kick
@@ -110,8 +110,8 @@ Mesure par requêtes de temps GPU (horodatages encadrant 100 passages d'estimati
 | Estimation (1080p, bloc 8) | Médiane | Moyenne |
 |---|---|---|
 | Avant : recherche exhaustive sur pleine résolution (rayon 8, 289 positions par bloc) | 47,8 ms | 47,9 ms |
-| Après, « 1/4 (fin) » (défaut) | 0,98 ms | 1,12 ms |
-| Après, « 1/8 (rapide) » | 0,54 ms | 0,59 ms |
+| Après, « 1/4 (fin) » | 0,98 ms | 1,12 ms |
+| Après, « 1/8 (rapide) » (défaut) | 0,54 ms | 0,59 ms |
 
 La médiane est la valeur de référence : la machine est partagée, et la moyenne est tirée vers le
 haut par quelques passages plus lents (maximum 2,5 ms). Le mode 1/4 tient donc l'objectif

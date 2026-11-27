@@ -256,14 +256,14 @@ struct Paire {
     precedente: TextureNoeud,
 }
 
-/// Images réduites : au 1/8 (recherche grossière) et au 1/4 (affinage).
+/// Images réduites : au 1/8 (recherche grossière) et, en mode fin seulement, au 1/4 (affinage).
 struct Reduites {
     huitieme: Paire,
-    quart: Paire,
+    quart: Option<Paire>,
 }
 
 impl Reduites {
-    fn nouvelles(device: &wgpu::Device, l: u32, h: u32) -> Self {
+    fn nouvelles(device: &wgpu::Device, l: u32, h: u32, fine: bool) -> Self {
         let paire = |d: u32| Paire {
             courante: crate::creer_texture(
                 device,
@@ -282,17 +282,24 @@ impl Reduites {
         };
         Self {
             huitieme: paire(8),
-            quart: paire(4),
+            quart: fine.then(|| paire(4)),
         }
     }
 
-    fn adaptees(&self, l: u32, h: u32) -> bool {
+    /// Les images au 1/4 ne sont allouées qu'en mode fin : un mode rapide les garde absentes, et
+    /// le passage au mode fin recrée l'ensemble.
+    fn adaptees(&self, l: u32, h: u32, fine: bool) -> bool {
+        (!fine || self.quart.is_some()) && self.dimensions_ok(l, h)
+    }
+
+    fn dimensions_ok(&self, l: u32, h: u32) -> bool {
         (
             self.huitieme.courante.largeur,
             self.huitieme.courante.hauteur,
         ) == (l.div_ceil(8), h.div_ceil(8))
-            && (self.quart.courante.largeur, self.quart.courante.hauteur)
-                == (l.div_ceil(4), h.div_ceil(4))
+            && self.quart.as_ref().is_none_or(|q| {
+                (q.courante.largeur, q.courante.hauteur) == (l.div_ceil(4), h.div_ceil(4))
+            })
     }
 }
 
@@ -410,13 +417,13 @@ fn encoder_estimation(
     );
 
     // Niveau fin : au 1/4, autour du grossier doublé (ou le grossier seul, en mode rapide).
-    let (c_fin, p_fin) = if fine {
+    let (c_fin, p_fin) = if let (true, Some(quart)) = (fine, reduites.quart.as_ref()) {
         reduire(
             device,
             encodeur,
             &pipelines.reduction,
             courante,
-            &reduites.quart.courante,
+            &quart.courante,
             4,
         );
         reduire(
@@ -424,10 +431,10 @@ fn encoder_estimation(
             encodeur,
             &pipelines.reduction,
             precedente,
-            &reduites.quart.precedente,
+            &quart.precedente,
             4,
         );
-        (&reduites.quart.courante.vue, &reduites.quart.precedente.vue)
+        (&quart.courante.vue, &quart.precedente.vue)
     } else {
         (
             &reduites.huitieme.courante.vue,
@@ -502,8 +509,7 @@ impl Operateur for Datamosh {
         // 1 - (1 - x)^k. Un dt nul n'avance jamais l'historique existant (voir le gel plus bas) :
         // il ne reste que le premier passage, qui garde k = 1.
         let k = if ctx.dt > 0.0 { ctx.dt * 60.0 } else { 1.0 };
-        let par_image = |x: f32| 1.0 - (1.0 - x.clamp(0.0, 1.0)).powf(k);
-        let (figer, injection) = (par_image(figer), par_image(injection));
+        let (figer, injection) = (par_image(figer, k), par_image(injection, k));
 
         let p_copie = ctx.pipeline("texture.datamosh.copie", &["entree"], || {
             format!("{}{COPIE}", entete(&["entree"]))
@@ -585,8 +591,8 @@ impl Operateur for Datamosh {
                 if !self.champ.as_ref().is_some_and(|c| c.adapte(l, h, bloc)) {
                     self.champ = Some(Champ::nouveau(ctx.device, l, h, bloc));
                 }
-                if !self.reduites.as_ref().is_some_and(|r| r.adaptees(l, h)) {
-                    self.reduites = Some(Reduites::nouvelles(ctx.device, l, h));
+                if !self.reduites.as_ref().is_some_and(|r| r.adaptees(l, h, fine)) {
+                    self.reduites = Some(Reduites::nouvelles(ctx.device, l, h, fine));
                 }
                 let champ = self.champ.as_ref().expect("grille de mouvement");
                 let reduites = self.reduites.as_ref().expect("images réduites");
@@ -641,6 +647,11 @@ impl Operateur for Datamosh {
             .permuter();
         Ok(Resultat::Image)
     }
+}
+
+/// Taux « par image à 60 i/s » ramené à `k` images de 60 i/s : 1 - (1 - x)^k.
+fn par_image(x: f32, k: f32) -> f32 {
+    1.0 - (1.0 - x.clamp(0.0, 1.0)).powf(k)
 }
 
 operateur!("texture.datamosh", Datamosh);
@@ -793,6 +804,75 @@ mod tests {
         let (a, b) = (resultats[0], resultats[1]);
         assert!(a.abs_diff(b) <= 2, "30 i/s : {a}, 60 i/s : {b}");
         assert!(a > 20, "l'image persistante doit suivre la rampe : {a}");
+    }
+
+    #[test]
+    fn les_taux_par_image_se_composent_d_une_cadence_a_l_autre() {
+        for x in [0.05f32, 0.3, 0.9] {
+            // Deux images de 1/120 s valent une image de 1/60 s, deux images de 1/60 s valent 1/30 s.
+            let demi = par_image(x, 0.5);
+            assert!(((1.0 - demi) * (1.0 - demi) - (1.0 - x)).abs() < 1e-5, "{x}");
+            let double = par_image(x, 2.0);
+            assert!(((1.0 - x) * (1.0 - x) - (1.0 - double)).abs() < 1e-5, "{x}");
+        }
+        assert!((par_image(0.4, 1.0) - 0.4).abs() < 1e-6);
+        assert_eq!(par_image(0.0, 5.0), 0.0);
+    }
+
+    /// Un motif qui se déplace à vitesse constante (en pixels par seconde) : après 1 s, l'image
+    /// moshée à 30 i/s et à 60 i/s doit rester proche, car le mouvement estimé par image est
+    /// proportionnel à la durée de l'image et appliqué à chaque image.
+    #[test]
+    fn un_motif_en_mouvement_donne_le_meme_rendu_a_30_et_60_images_par_seconde() {
+        let Some(mut e) = moteur() else { return };
+        e.set_resolution(160, 112);
+        let mut images = Vec::new();
+        for cadence in [30u32, 60] {
+            let mut g = History::new(Graph::new());
+            let source = ajouter(&mut g, "texture.shader");
+            param(
+                &mut g,
+                source,
+                "code",
+                ParamValue::Texte(
+                    "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { let x = uv.x * 160.0 - 480.0 * t; let y = uv.y * 112.0; let v = 0.5 + 0.25 * sin(x * 0.21) + 0.25 * sin(x * 0.07 + y * 0.13); return vec4<f32>(v, v, v, 1.0); }"
+                        .into(),
+                ),
+            );
+            let dm = ajouter(&mut g, "texture.datamosh");
+            lier(&mut g, source, dm, "entree");
+            param(&mut g, dm, "figer", ParamValue::Float(0.5));
+            param(&mut g, dm, "injection", ParamValue::Float(0.0));
+            param(&mut g, dm, "melange", ParamValue::Float(0.0));
+            param(&mut g, dm, "qualite_mouvement", ParamValue::Int(0));
+            e.evaluate(g.graph(), 0.0, &[dm]).unwrap();
+            for i in 1..=cadence {
+                e.evaluate(g.graph(), i as f32 / cadence as f32, &[dm]).unwrap();
+            }
+            assert!(e.erreur(dm).is_none(), "{:?}", e.erreur(dm));
+            images.push(e.read_rgba8(dm).unwrap());
+        }
+        let (a, b) = (&images[0], &images[1]);
+        let ecart: f32 = a
+            .as_raw()
+            .iter()
+            .zip(b.as_raw())
+            .map(|(x, y)| f32::from(x.abs_diff(*y)) / 255.0)
+            .sum::<f32>()
+            / a.as_raw().len() as f32;
+        assert!(ecart < 0.12, "écart moyen entre 30 et 60 i/s : {ecart}");
+    }
+
+    #[test]
+    fn le_mode_rapide_n_alloue_pas_les_images_au_quart() {
+        let Some(e) = moteur() else { return };
+        let rapide = Reduites::nouvelles(e.device(), 160, 112, false);
+        assert!(rapide.quart.is_none());
+        assert!(rapide.adaptees(160, 112, false));
+        assert!(!rapide.adaptees(160, 112, true), "le mode fin doit recréer les images au 1/4");
+        let fin = Reduites::nouvelles(e.device(), 160, 112, true);
+        assert!(fin.adaptees(160, 112, true) && fin.adaptees(160, 112, false));
+        assert!(!fin.adaptees(320, 112, true));
     }
 
     #[test]
@@ -956,7 +1036,7 @@ mod tests {
         const MARGE: f32 = 32.0;
         let pipelines = pipelines_de_test(device);
         let precedente = texture_motif(device, e.queue(), W, H, 0, 0);
-        let reduites = Reduites::nouvelles(device, W, H);
+        let reduites = Reduites::nouvelles(device, W, H, true);
         for fine in [true, false] {
             for (bloc, (dx, dy)) in [
                 (8u32, (8, -8)),
@@ -1054,7 +1134,7 @@ mod tests {
         let precedente = texture_motif(&device, &queue, l, h, 0, 0);
         let courante = texture_motif(&device, &queue, l, h, 6, -4);
         let champ = Champ::nouveau(&device, l, h, bloc);
-        let reduites = Reduites::nouvelles(&device, l, h);
+        let reduites = Reduites::nouvelles(&device, l, h, true);
         const N: u32 = 100;
         let requetes = device.create_query_set(&wgpu::QuerySetDescriptor {
             label: Some("banc.requetes"),

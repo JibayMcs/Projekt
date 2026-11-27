@@ -62,7 +62,7 @@ pub use liaisons::{Liaison, TypeLiaison};
 pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PasseScene, PipelineRendu3d, identite, multiplier};
 
 use operateur::Ressources;
-pub use mesure_gpu::{MODE_PASSE, MesureGpu, MesuresImage, fonctionnalites_mesure};
+pub use mesure_gpu::{ImageMesuree, MODE_PASSE, MesureGpu, MesuresImage, fonctionnalites_mesure};
 
 /// Erreur du moteur (le rendu d'un shader invalide n'en est pas une : voir [`Engine::erreur`]).
 #[derive(Debug, thiserror::Error)]
@@ -221,8 +221,10 @@ pub struct Engine {
     ableton_modifie: bool,
     /// Requêtes de temps GPU (`None` : le périphérique n'a pas `TIMESTAMP_QUERY`).
     mesure: Option<MesureGpu>,
-    /// Temps GPU de la dernière image dont la mesure a été relue.
-    gpu_image: Option<Duration>,
+    /// Temps GPU des nœuds de la dernière image où au moins un nœud a été recalculé.
+    gpu_noeuds: Option<Duration>,
+    /// Temps GPU de la dernière réduction des aperçus mesurée.
+    gpu_apercus: Option<Duration>,
     /// Instants des dernières images de sortie réellement nouvelles (voir [`Engine::cadence_sortie`]).
     images_sortie: std::collections::VecDeque<Instant>,
     /// Temps de l'évaluation précédente : sert à calculer `dt` (voir [`Contexte::dt`]).
@@ -247,7 +249,8 @@ impl Engine {
             ableton: None,
             ableton_modifie: false,
             mesure,
-            gpu_image: None,
+            gpu_noeuds: None,
+            gpu_apercus: None,
             images_sortie: std::collections::VecDeque::new(),
             temps_precedent: None,
         }
@@ -397,9 +400,34 @@ impl Engine {
         self.mesure.as_ref().map_or(0, MesureGpu::echecs)
     }
 
-    /// Temps GPU de la dernière image mesurée (lecture différée de une à deux images).
+    /// Temps GPU des nœuds recalculés de la dernière image qui en a recalculé, plus la dernière
+    /// réduction des aperçus (lecture différée de une à deux images). Une image entièrement
+    /// réutilisée ne change pas la valeur. La présentation egui n'est pas comptée.
     pub fn gpu_image(&self) -> Option<Duration> {
-        self.gpu_image
+        match (self.gpu_noeuds, self.gpu_apercus) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or_default() + b.unwrap_or_default()),
+        }
+    }
+
+    /// Commence la mesure GPU de la réduction des aperçus sur son propre encodeur.
+    pub fn commencer_mesure_apercus(&mut self, encodeur: &mut wgpu::CommandEncoder) -> Option<mesure_gpu::ImageMesuree> {
+        self.mesure.as_mut().and_then(|m| m.commencer_apercus(encodeur))
+    }
+
+    /// Termine l'encodage de la mesure des aperçus (avant `finish()`).
+    pub fn terminer_mesure_apercus(&mut self, image: &mesure_gpu::ImageMesuree, encodeur: &mut wgpu::CommandEncoder) {
+        if let Some(m) = self.mesure.as_mut() {
+            m.fin_apercus(image, encodeur);
+            m.terminer(image, encodeur);
+        }
+    }
+
+    /// Demande la relecture de la mesure des aperçus (après `submit`).
+    pub fn soumis_mesure_apercus(&mut self, image: mesure_gpu::ImageMesuree) {
+        if let Some(m) = self.mesure.as_mut() {
+            m.apres_soumission(image);
+        }
     }
 
     /// Cadence réelle de la sortie (images par seconde) : nombre de nouvelles images produites par
@@ -426,8 +454,15 @@ impl Engine {
     /// Relit sans attendre les mesures GPU terminées et les range dans les états des nœuds.
     pub fn relever_gpu(&mut self) {
         let Some(mesure) = self.mesure.as_mut() else { return };
-        if let Some(m) = mesure.relever(&self.device) {
-            self.gpu_image = Some(m.total);
+        for m in mesure.relever(&self.device) {
+            if m.apercus {
+                self.gpu_apercus = Some(m.total);
+                continue;
+            }
+            // Image entièrement réutilisée : rien de mesuré, on garde la dernière valeur.
+            if !m.noeuds.is_empty() {
+                self.gpu_noeuds = Some(m.total);
+            }
             for (id, d) in m.noeuds {
                 if let Some(e) = self.etats.get_mut(&id) {
                     e.gpu = Some(d);

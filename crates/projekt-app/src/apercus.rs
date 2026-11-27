@@ -300,10 +300,11 @@ impl Apercus {
     /// n'a pas de miniature réduite.
     /// Les miniatures des nœuds absents de `noeuds` (hors de vue) sont libérées : à leur
     /// réapparition, elles sont recréées depuis le contenu courant.
-    pub fn reduire(&mut self, moteur: &Engine, rs: &RenderState, noeuds: &[NodeId], rafraichir: &[NodeId], px: f32) {
+    pub fn reduire(&mut self, moteur: &mut Engine, rs: &RenderState, noeuds: &[NodeId], rafraichir: &[NodeId], px: f32) {
         let device = &rs.device;
         let reducteur = self.reducteur.get_or_insert_with(|| Reducteur::new(device));
         let mut encodeur = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.miniatures") });
+        let mut image_gpu = moteur.commencer_mesure_apercus(&mut encodeur);
         let mut renderer = rs.renderer.write();
         for n in hors_de_vue(self.minis.keys().copied(), noeuds) {
             if let Some(m) = self.minis.remove(&n) {
@@ -344,8 +345,15 @@ impl Apercus {
             encoder_pyramide(device, reducteur, &mut encodeur, source, vue, &m.cible);
             passes += 1;
         }
-        if passes > 0 {
-            rs.queue.submit(Some(encodeur.finish()));
+        if passes == 0 {
+            return;
+        }
+        if let Some(image) = image_gpu.as_ref() {
+            moteur.terminer_mesure_apercus(image, &mut encodeur);
+        }
+        rs.queue.submit(Some(encodeur.finish()));
+        if let Some(image) = image_gpu.take() {
+            moteur.soumis_mesure_apercus(image);
         }
     }
 
