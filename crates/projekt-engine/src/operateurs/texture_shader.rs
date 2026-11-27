@@ -117,6 +117,7 @@ impl Operateur for Shader {
             q: [ctx.temps, 0.0, 0.0, 0.0],
             r: [0.0; 4],
             globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0],
+            ..Default::default()
         };
         let (va, vb) = (ctx.vue_ou_vide("a"), ctx.vue_ou_vide("b"));
         ctx.dessiner(pipeline, &sortie.vue, &u, &[&va, &vb]);
