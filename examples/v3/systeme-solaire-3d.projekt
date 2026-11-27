@@ -1,0 +1,1765 @@
+{
+  "version": 1,
+  "next_id": 56,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "composant",
+      "nom": "Transport : Ableton, lecteur ou clic",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {}
+    },
+    "2": {
+      "id": 2,
+      "kind": "ableton.transport",
+      "nom": "Ableton Live (Projekt Link)",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "relache": {
+          "Float": 0.25
+        }
+      },
+      "parent": 1
+    },
+    "3": {
+      "id": 3,
+      "kind": "audio.lecteur",
+      "nom": "Lecteur audio (media/musique.mp3)",
+      "position": [
+        40.0,
+        210.0
+      ],
+      "params": {
+        "fichier": {
+          "Texte": "media/musique.mp3"
+        },
+        "lecture": {
+          "Bool": true
+        },
+        "boucle": {
+          "Bool": true
+        },
+        "tempo": {
+          "Float": 120.0
+        },
+        "signature": {
+          "Int": 4
+        },
+        "volume": {
+          "Float": 1.0
+        }
+      },
+      "parent": 1
+    },
+    "4": {
+      "id": 4,
+      "kind": "canaux.horloge",
+      "nom": "Clic généré (120 BPM)",
+      "position": [
+        40.0,
+        380.0
+      ],
+      "params": {
+        "tempo": {
+          "Float": 120.0
+        },
+        "numerateur": {
+          "Int": 4
+        },
+        "denominateur": {
+          "Int": 4
+        }
+      },
+      "parent": 1
+    },
+    "5": {
+      "id": 5,
+      "kind": "canaux.constante",
+      "nom": "Clic : noires par seconde (120 BPM)",
+      "position": [
+        40.0,
+        550.0
+      ],
+      "params": {
+        "canaux": {
+          "Texte": "beats = 2"
+        }
+      },
+      "parent": 1
+    },
+    "6": {
+      "id": 6,
+      "kind": "canaux.maths",
+      "nom": "Clic en noires",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 2
+        },
+        "operande": {
+          "Float": 1.0
+        }
+      },
+      "parent": 1
+    },
+    "7": {
+      "id": 7,
+      "kind": "canaux.constante",
+      "nom": "Poids Ableton (mettre 1 pour choisir)",
+      "position": [
+        40.0,
+        720.0
+      ],
+      "params": {
+        "canaux": {
+          "Texte": "beats = 1"
+        }
+      },
+      "parent": 1
+    },
+    "8": {
+      "id": 8,
+      "kind": "canaux.constante",
+      "nom": "Poids lecteur audio (mettre 1 pour choisir)",
+      "position": [
+        40.0,
+        890.0
+      ],
+      "params": {
+        "canaux": {
+          "Texte": "beats = 0"
+        }
+      },
+      "parent": 1
+    },
+    "9": {
+      "id": 9,
+      "kind": "canaux.constante",
+      "nom": "Poids clic généré (mettre 1 pour choisir)",
+      "position": [
+        40.0,
+        1060.0
+      ],
+      "params": {
+        "canaux": {
+          "Texte": "beats = 0"
+        }
+      },
+      "parent": 1
+    },
+    "10": {
+      "id": 10,
+      "kind": "canaux.maths",
+      "nom": "Ableton pondéré",
+      "position": [
+        340.0,
+        210.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 2
+        },
+        "operande": {
+          "Float": 0.0
+        }
+      },
+      "parent": 1
+    },
+    "11": {
+      "id": 11,
+      "kind": "canaux.maths",
+      "nom": "Lecteur pondéré",
+      "position": [
+        340.0,
+        380.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 2
+        },
+        "operande": {
+          "Float": 0.0
+        }
+      },
+      "parent": 1
+    },
+    "12": {
+      "id": 12,
+      "kind": "canaux.maths",
+      "nom": "Clic pondéré",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 2
+        },
+        "operande": {
+          "Float": 0.0
+        }
+      },
+      "parent": 1
+    },
+    "13": {
+      "id": 13,
+      "kind": "canaux.maths",
+      "nom": "Somme Ableton + lecteur",
+      "position": [
+        640.0,
+        210.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 0
+        },
+        "operande": {
+          "Float": 0.0
+        }
+      },
+      "parent": 1
+    },
+    "14": {
+      "id": 14,
+      "kind": "canaux.maths",
+      "nom": "Somme : transport choisi",
+      "position": [
+        940.0,
+        40.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 0
+        },
+        "operande": {
+          "Float": 0.0
+        }
+      },
+      "parent": 1
+    },
+    "15": {
+      "id": 15,
+      "kind": "composant.sortie",
+      "nom": "transport",
+      "position": [
+        1240.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 1
+        }
+      },
+      "parent": 1
+    },
+    "16": {
+      "id": 16,
+      "kind": "composant",
+      "nom": "Soleil : vidéo recolorée",
+      "position": [
+        40.0,
+        210.0
+      ],
+      "params": {}
+    },
+    "17": {
+      "id": 17,
+      "kind": "texture.video",
+      "nom": "Vidéo du Soleil",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "fichier": {
+          "Texte": "media/soleil.mp4"
+        },
+        "mode_temps": {
+          "Int": 0
+        },
+        "lecture": {
+          "Bool": true
+        },
+        "boucle": {
+          "Bool": true
+        },
+        "vitesse": {
+          "Float": 1.0
+        },
+        "ajustement": {
+          "Int": 0
+        },
+        "vecteurs_mouvement": {
+          "Bool": false
+        }
+      },
+      "parent": 16
+    },
+    "18": {
+      "id": 18,
+      "kind": "texture.carte_couleurs",
+      "nom": "Couleurs du Soleil",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "nombre": {
+          "Int": 4
+        },
+        "couleur_1": {
+          "Couleur": [
+            0.02,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "couleur_2": {
+          "Couleur": [
+            0.55,
+            0.06,
+            0.0,
+            1.0
+          ]
+        },
+        "couleur_3": {
+          "Couleur": [
+            1.0,
+            0.45,
+            0.05,
+            1.0
+          ]
+        },
+        "couleur_4": {
+          "Couleur": [
+            1.0,
+            0.92,
+            0.6,
+            1.0
+          ]
+        },
+        "decalage": {
+          "Float": 0.0
+        },
+        "vitesse": {
+          "Float": 0.02
+        },
+        "posterisation": {
+          "Int": 0
+        }
+      },
+      "parent": 16
+    },
+    "19": {
+      "id": 19,
+      "kind": "composant.sortie",
+      "nom": "couleur",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 16
+    },
+    "20": {
+      "id": 20,
+      "kind": "composant",
+      "nom": "Soleil central : sphère émissive",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {}
+    },
+    "21": {
+      "id": 21,
+      "kind": "composant.entree",
+      "nom": "couleur",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 20
+    },
+    "22": {
+      "id": 22,
+      "kind": "geometrie.sphere",
+      "nom": "Surface du Soleil",
+      "position": [
+        40.0,
+        210.0
+      ],
+      "params": {
+        "rayon": {
+          "Float": 2.4
+        },
+        "segments": {
+          "Int": 96
+        },
+        "anneaux": {
+          "Int": 48
+        }
+      },
+      "parent": 20
+    },
+    "23": {
+      "id": 23,
+      "kind": "geometrie.materiau",
+      "nom": "Matériau du Soleil",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "couleur": {
+          "Couleur": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "emission_couleur": {
+          "Couleur": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "emission_intensite": {
+          "Float": 1.3
+        },
+        "rugosite": {
+          "Float": 1.0
+        }
+      },
+      "parent": 20
+    },
+    "24": {
+      "id": 24,
+      "kind": "composant.sortie",
+      "nom": "geometrie",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 2
+        }
+      },
+      "parent": 20
+    },
+    "25": {
+      "id": 25,
+      "kind": "composant",
+      "nom": "Planètes : orbites",
+      "position": [
+        40.0,
+        380.0
+      ],
+      "params": {}
+    },
+    "26": {
+      "id": 26,
+      "kind": "geometrie.sphere",
+      "nom": "Planète",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "rayon": {
+          "Float": 0.35
+        },
+        "segments": {
+          "Int": 32
+        },
+        "anneaux": {
+          "Int": 16
+        }
+      },
+      "parent": 25
+    },
+    "27": {
+      "id": 27,
+      "kind": "geometrie.instances",
+      "nom": "Six planètes sur orbites",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "disposition": {
+          "Int": 4
+        },
+        "nombre": {
+          "Int": 6
+        },
+        "rayon": {
+          "Float": 6.0
+        },
+        "pas_rayon": {
+          "Float": 2.1
+        },
+        "vitesse": {
+          "Float": 26.0
+        },
+        "loi_vitesse": {
+          "Float": 1.5
+        },
+        "inclinaison": {
+          "Float": 8.0
+        },
+        "echelle": {
+          "Float": 1.0
+        },
+        "variation_echelle": {
+          "Float": 0.35
+        },
+        "graine": {
+          "Int": 4
+        },
+        "mouvement": {
+          "Int": 0
+        },
+        "couleur": {
+          "Couleur": [
+            0.95,
+            0.75,
+            0.45,
+            1.0
+          ]
+        },
+        "couleur_fin": {
+          "Couleur": [
+            0.45,
+            0.7,
+            1.0,
+            1.0
+          ]
+        }
+      },
+      "parent": 25
+    },
+    "28": {
+      "id": 28,
+      "kind": "geometrie.materiau",
+      "nom": "Matériau des planètes",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {
+        "couleur": {
+          "Couleur": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "rugosite": {
+          "Float": 0.45
+        }
+      },
+      "parent": 25
+    },
+    "29": {
+      "id": 29,
+      "kind": "composant.sortie",
+      "nom": "geometrie",
+      "position": [
+        940.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 2
+        }
+      },
+      "parent": 25
+    },
+    "30": {
+      "id": 30,
+      "kind": "composant",
+      "nom": "Pendules : 34 billes sur orbites",
+      "position": [
+        40.0,
+        550.0
+      ],
+      "params": {}
+    },
+    "31": {
+      "id": 31,
+      "kind": "geometrie.sphere",
+      "nom": "Bille",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "rayon": {
+          "Float": 0.16
+        },
+        "segments": {
+          "Int": 16
+        },
+        "anneaux": {
+          "Int": 8
+        }
+      },
+      "parent": 30
+    },
+    "32": {
+      "id": 32,
+      "kind": "geometrie.instances",
+      "nom": "34 pendules sur orbites",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "disposition": {
+          "Int": 4
+        },
+        "nombre": {
+          "Int": 34
+        },
+        "rayon": {
+          "Float": 3.4
+        },
+        "pas_rayon": {
+          "Float": 0.22
+        },
+        "vitesse": {
+          "Float": 40.0
+        },
+        "loi_vitesse": {
+          "Float": 1.5
+        },
+        "inclinaison": {
+          "Float": 12.0
+        },
+        "echelle": {
+          "Float": 1.0
+        },
+        "variation_echelle": {
+          "Float": 0.0
+        },
+        "graine": {
+          "Int": 9
+        },
+        "mouvement": {
+          "Int": 0
+        },
+        "couleur": {
+          "Couleur": [
+            0.3,
+            0.9,
+            1.0,
+            1.0
+          ]
+        },
+        "couleur_fin": {
+          "Couleur": [
+            1.0,
+            0.55,
+            0.2,
+            1.0
+          ]
+        }
+      },
+      "parent": 30
+    },
+    "33": {
+      "id": 33,
+      "kind": "geometrie.materiau",
+      "nom": "Matériau des pendules",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {
+        "couleur": {
+          "Couleur": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ]
+        },
+        "emission_couleur": {
+          "Couleur": [
+            1.0,
+            0.85,
+            0.6,
+            1.0
+          ]
+        },
+        "emission_intensite": {
+          "Float": 0.4
+        },
+        "rugosite": {
+          "Float": 0.5
+        }
+      },
+      "parent": 30
+    },
+    "34": {
+      "id": 34,
+      "kind": "composant.sortie",
+      "nom": "geometrie",
+      "position": [
+        940.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 2
+        }
+      },
+      "parent": 30
+    },
+    "35": {
+      "id": 35,
+      "kind": "composant",
+      "nom": "Lumière du Soleil",
+      "position": [
+        40.0,
+        720.0
+      ],
+      "params": {}
+    },
+    "36": {
+      "id": 36,
+      "kind": "geometrie.lumiere",
+      "nom": "Lumière ponctuelle",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "genre": {
+          "Int": 2
+        },
+        "couleur": {
+          "Couleur": [
+            1.0,
+            0.92,
+            0.75,
+            1.0
+          ]
+        },
+        "intensite": {
+          "Float": 9.0
+        },
+        "position": {
+          "Vec3": [
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "portee": {
+          "Float": 14.0
+        }
+      },
+      "parent": 35
+    },
+    "37": {
+      "id": 37,
+      "kind": "composant.sortie",
+      "nom": "lumiere",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 2
+        }
+      },
+      "parent": 35
+    },
+    "38": {
+      "id": 38,
+      "kind": "composant",
+      "nom": "Champ d'étoiles",
+      "position": [
+        40.0,
+        890.0
+      ],
+      "params": {}
+    },
+    "39": {
+      "id": 39,
+      "kind": "texture.bruit",
+      "nom": "Bruit des étoiles",
+      "position": [
+        40.0,
+        40.0
+      ],
+      "params": {
+        "echelle": {
+          "Float": 90.0
+        },
+        "vitesse": {
+          "Float": 0.004
+        },
+        "graine": {
+          "Int": 11
+        }
+      },
+      "parent": 38
+    },
+    "40": {
+      "id": 40,
+      "kind": "texture.seuil",
+      "nom": "Seuil : étoiles",
+      "position": [
+        340.0,
+        40.0
+      ],
+      "params": {
+        "seuil": {
+          "Float": 0.92
+        },
+        "douceur": {
+          "Float": 0.02
+        },
+        "canal": {
+          "Int": 0
+        }
+      },
+      "parent": 38
+    },
+    "41": {
+      "id": 41,
+      "kind": "composant.sortie",
+      "nom": "environnement",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 38
+    },
+    "42": {
+      "id": 42,
+      "kind": "audio.analyse",
+      "nom": "Analyse audio (sortie système)",
+      "position": [
+        40.0,
+        1060.0
+      ],
+      "params": {
+        "device": {
+          "Texte": "sortie système"
+        },
+        "gain": {
+          "Float": 1.5
+        },
+        "lissage": {
+          "Float": 0.6
+        }
+      }
+    },
+    "43": {
+      "id": 43,
+      "kind": "canaux.maths",
+      "nom": "Temps en noires",
+      "position": [
+        340.0,
+        210.0
+      ],
+      "params": {
+        "operation": {
+          "Int": 2
+        },
+        "operande": {
+          "Float": 1.0
+        }
+      }
+    },
+    "44": {
+      "id": 44,
+      "kind": "canaux.camera3d",
+      "nom": "Caméra du voyage",
+      "position": [
+        40.0,
+        1230.0
+      ],
+      "params": {
+        "azimut": {
+          "Float": 0.0
+        },
+        "elevation": {
+          "Float": 12.0
+        },
+        "distance": {
+          "Float": 30.0
+        },
+        "champ": {
+          "Float": 45.0
+        },
+        "cible_x": {
+          "Float": 0.0
+        },
+        "cible_y": {
+          "Float": 0.0
+        },
+        "cible_z": {
+          "Float": 0.0
+        },
+        "rotation": {
+          "Float": 0.0
+        }
+      },
+      "liaisons": {
+        "azimut": {
+          "source": 43,
+          "canal": "beats",
+          "echelle": 0.4,
+          "decalage": 0.0
+        },
+        "elevation": {
+          "source": 42,
+          "canal": "mediums",
+          "echelle": 10.0,
+          "decalage": 12.0,
+          "plage": [
+            4.0,
+            30.0
+          ]
+        },
+        "distance": {
+          "source": 42,
+          "canal": "basses",
+          "echelle": -6.0,
+          "decalage": 30.0,
+          "plage": [
+            20.0,
+            34.0
+          ]
+        },
+        "champ": {
+          "source": 42,
+          "canal": "attaque_basses",
+          "echelle": 14.0,
+          "decalage": 40.0,
+          "plage": [
+            30.0,
+            70.0
+          ]
+        }
+      }
+    },
+    "45": {
+      "id": 45,
+      "kind": "geometrie.transformation",
+      "nom": "Soleil : pulsation sur les basses",
+      "position": [
+        640.0,
+        40.0
+      ],
+      "params": {},
+      "liaisons": {
+        "echelle": {
+          "source": 42,
+          "canal": "basses",
+          "echelle": 0.12,
+          "decalage": 1.0,
+          "plage": [
+            0.9,
+            1.3
+          ]
+        }
+      }
+    },
+    "46": {
+      "id": 46,
+      "kind": "geometrie.transformation",
+      "nom": "Planètes : rotation suivant le transport",
+      "position": [
+        340.0,
+        380.0
+      ],
+      "params": {},
+      "liaisons": {
+        "rotation_y": {
+          "source": 43,
+          "canal": "beats",
+          "echelle": 0.2,
+          "decalage": 0.0
+        }
+      }
+    },
+    "47": {
+      "id": 47,
+      "kind": "geometrie.transformation",
+      "nom": "Pendules : inclinaison et rotation",
+      "position": [
+        340.0,
+        550.0
+      ],
+      "params": {
+        "rotation_x": {
+          "Float": 15.0
+        }
+      },
+      "liaisons": {
+        "rotation_y": {
+          "source": 43,
+          "canal": "beats",
+          "echelle": -0.1,
+          "decalage": 0.0
+        }
+      }
+    },
+    "48": {
+      "id": 48,
+      "kind": "geometrie.lumiere",
+      "nom": "Lumière ambiante",
+      "position": [
+        40.0,
+        1400.0
+      ],
+      "params": {
+        "genre": {
+          "Int": 0
+        },
+        "couleur": {
+          "Couleur": [
+            0.5,
+            0.6,
+            1.0,
+            1.0
+          ]
+        },
+        "intensite": {
+          "Float": 0.06
+        }
+      }
+    },
+    "49": {
+      "id": 49,
+      "kind": "texture.rendu3d",
+      "nom": "Rendu de la scène",
+      "position": [
+        940.0,
+        40.0
+      ],
+      "params": {
+        "profondeur": {
+          "Bool": true
+        },
+        "proche": {
+          "Float": 0.05
+        },
+        "loin": {
+          "Float": 300.0
+        },
+        "fond": {
+          "Couleur": [
+            0.0,
+            0.0,
+            0.01,
+            1.0
+          ]
+        },
+        "environnement_intensite": {
+          "Float": 0.5
+        },
+        "brouillard": {
+          "Float": 0.0
+        },
+        "halo": {
+          "Float": 1.2
+        },
+        "halo_rayon": {
+          "Float": 18.0
+        },
+        "msaa": {
+          "Int": 1
+        },
+        "eclairage_defaut": {
+          "Bool": false
+        }
+      },
+      "liaisons": {
+        "halo": {
+          "source": 42,
+          "canal": "basses",
+          "echelle": 5.0,
+          "decalage": 0.6,
+          "plage": [
+            0.6,
+            6.0
+          ]
+        }
+      }
+    },
+    "50": {
+      "id": 50,
+      "kind": "texture.particules",
+      "nom": "Poussière d'étoiles",
+      "position": [
+        1240.0,
+        40.0
+      ],
+      "params": {
+        "nombre": {
+          "Int": 40000
+        },
+        "taux": {
+          "Float": 3000.0
+        },
+        "seuil": {
+          "Float": 0.3
+        },
+        "contraste": {
+          "Float": 1.2
+        },
+        "vie": {
+          "Float": 4.0
+        },
+        "vie_alea": {
+          "Float": 0.3
+        },
+        "vitesse": {
+          "Float": 0.02
+        },
+        "vitesse_alea": {
+          "Float": 0.5
+        },
+        "bruit_force": {
+          "Float": 0.25
+        },
+        "bruit_echelle": {
+          "Float": 2.5
+        },
+        "bruit_vitesse": {
+          "Float": 0.2
+        },
+        "gravite_x": {
+          "Float": 0.0
+        },
+        "gravite_y": {
+          "Float": 0.0
+        },
+        "attracteur_x": {
+          "Float": 0.5
+        },
+        "attracteur_y": {
+          "Float": 0.5
+        },
+        "attraction": {
+          "Float": 0.0
+        },
+        "trainee": {
+          "Float": 0.3
+        },
+        "champ_force": {
+          "Float": 0.2
+        },
+        "champ_decalage": {
+          "Float": 0.0
+        },
+        "explosion": {
+          "Float": 0.0
+        },
+        "explosion_nombre": {
+          "Int": 8000
+        },
+        "explosion_vitesse": {
+          "Float": 0.5
+        },
+        "rendu": {
+          "Int": 0
+        },
+        "taille_debut": {
+          "Float": 1.5
+        },
+        "taille_fin": {
+          "Float": 1.0
+        },
+        "fondu_entree": {
+          "Float": 0.1
+        },
+        "fondu_sortie": {
+          "Float": 0.5
+        },
+        "intensite": {
+          "Float": 0.5
+        }
+      },
+      "liaisons": {
+        "explosion": {
+          "source": 42,
+          "canal": "attaque_basses",
+          "echelle": 1.0,
+          "decalage": 0.0,
+          "plage": [
+            0.0,
+            1.0
+          ]
+        }
+      }
+    },
+    "51": {
+      "id": 51,
+      "kind": "texture.composite",
+      "nom": "Rendu et poussière",
+      "position": [
+        1540.0,
+        40.0
+      ],
+      "params": {
+        "mode": {
+          "Int": 1
+        },
+        "opacite": {
+          "Float": 1.0
+        }
+      }
+    },
+    "52": {
+      "id": 52,
+      "kind": "texture.retroaction",
+      "nom": "Traînée (image précédente)",
+      "position": [
+        1840.0,
+        40.0
+      ],
+      "params": {
+        "cible": {
+          "Int": 54
+        },
+        "reinitialiser": {
+          "Bool": false
+        },
+        "persistance": {
+          "Float": 0.12
+        }
+      }
+    },
+    "54": {
+      "id": 54,
+      "kind": "texture.composite",
+      "nom": "Traînées (éclaircir)",
+      "position": [
+        2440.0,
+        40.0
+      ],
+      "params": {
+        "mode": {
+          "Int": 7
+        },
+        "opacite": {
+          "Float": 1.0
+        }
+      }
+    },
+    "55": {
+      "id": 55,
+      "kind": "sortie.ecran",
+      "nom": "Sortie",
+      "position": [
+        2740.0,
+        40.0
+      ],
+      "params": {}
+    }
+  },
+  "links": [
+    {
+      "from": {
+        "node": 4,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 6,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 5,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 6,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 10,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 7,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 10,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 3,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 11,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 8,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 11,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 6,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 12,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 9,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 12,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 10,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 13,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 11,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 13,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 13,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 14,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 12,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 14,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 14,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 15,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 17,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 18,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 18,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 19,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 21,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 23,
+        "port": "emission"
+      }
+    },
+    {
+      "from": {
+        "node": 22,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 23,
+        "port": "geometrie"
+      }
+    },
+    {
+      "from": {
+        "node": 23,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 24,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 26,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 27,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 27,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 28,
+        "port": "geometrie"
+      }
+    },
+    {
+      "from": {
+        "node": 28,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 29,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 31,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 32,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 32,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 33,
+        "port": "geometrie"
+      }
+    },
+    {
+      "from": {
+        "node": 33,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 34,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 36,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 37,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 39,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 40,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 40,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 41,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": "transport"
+      },
+      "to": {
+        "node": 43,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 20,
+        "port": "geometrie"
+      },
+      "to": {
+        "node": 45,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 16,
+        "port": "couleur"
+      },
+      "to": {
+        "node": 20,
+        "port": "couleur"
+      }
+    },
+    {
+      "from": {
+        "node": 25,
+        "port": "geometrie"
+      },
+      "to": {
+        "node": 46,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 30,
+        "port": "geometrie"
+      },
+      "to": {
+        "node": 47,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 45,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 49,
+        "port": "objet1"
+      }
+    },
+    {
+      "from": {
+        "node": 46,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 49,
+        "port": "objet2"
+      }
+    },
+    {
+      "from": {
+        "node": 47,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 49,
+        "port": "objet3"
+      }
+    },
+    {
+      "from": {
+        "node": 35,
+        "port": "lumiere"
+      },
+      "to": {
+        "node": 49,
+        "port": "lumiere1"
+      }
+    },
+    {
+      "from": {
+        "node": 48,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 49,
+        "port": "lumiere2"
+      }
+    },
+    {
+      "from": {
+        "node": 44,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 49,
+        "port": "camera"
+      }
+    },
+    {
+      "from": {
+        "node": 38,
+        "port": "environnement"
+      },
+      "to": {
+        "node": 49,
+        "port": "environnement"
+      }
+    },
+    {
+      "from": {
+        "node": 49,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 50,
+        "port": "emission"
+      }
+    },
+    {
+      "from": {
+        "node": 49,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 51,
+        "port": "dessous"
+      }
+    },
+    {
+      "from": {
+        "node": 50,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 51,
+        "port": "dessus"
+      }
+    },
+    {
+      "from": {
+        "node": 51,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 52,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 51,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 54,
+        "port": "dessous"
+      }
+    },
+    {
+      "from": {
+        "node": 54,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 55,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 52,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 54,
+        "port": "dessus"
+      }
+    }
+  ],
+  "resolution": [
+    1920,
+    1080
+  ]
+}

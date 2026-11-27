@@ -2,8 +2,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use egui::{Color32, Pos2, Stroke, Vec2, pos2};
+use egui::{Align2, Color32, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use projekt_graph::NodeId;
+
+use crate::theme;
 
 /// Durée de l'historique conservé (secondes).
 pub const FENETRE: f32 = 5.0;
@@ -61,14 +63,18 @@ impl HistoriqueCanaux {
     }
 }
 
+/// Couleurs des canaux (une par série, en boucle).
 const COULEURS: [Color32; 6] = [
-    Color32::from_rgb(90, 200, 120),
-    Color32::from_rgb(240, 170, 60),
-    Color32::from_rgb(110, 170, 250),
-    Color32::from_rgb(240, 100, 140),
-    Color32::from_rgb(190, 130, 240),
-    Color32::from_rgb(120, 220, 220),
+    Color32::from_rgb(98, 214, 132),
+    Color32::from_rgb(244, 176, 68),
+    Color32::from_rgb(112, 172, 250),
+    Color32::from_rgb(244, 104, 146),
+    Color32::from_rgb(196, 138, 244),
+    Color32::from_rgb(122, 224, 224),
 ];
+
+/// Canaux listés dans la légende d'un nœud (les autres sont résumés par « + N »).
+const LEGENDE_MAX: usize = 12;
 
 /// Bornes communes de toutes les séries (un peu élargies ; ±1 si tout est plat).
 pub fn bornes(series: &[(String, Serie)]) -> (f32, f32) {
@@ -89,32 +95,64 @@ pub fn bornes(series: &[(String, Serie)]) -> (f32, f32) {
     (min - marge, max + marge)
 }
 
-/// Dessine les courbes du nœud dans une zone de `taille`, la plus récente à droite.
-pub fn dessiner(ui: &mut egui::Ui, taille: Vec2, series: &[(String, Serie)], maintenant: f32) {
+/// Dessine les courbes du nœud dans une zone de `taille`, la plus récente à droite, puis la
+/// légende (nom et valeur courante de chaque canal) sur une ou deux colonnes de la même largeur.
+/// `ech` est l'échelle du dessin (épaisseurs et marges), celle de l'éditeur.
+pub fn dessiner(ui: &mut egui::Ui, taille: Vec2, series: &[(String, Serie)], maintenant: f32, ech: f32) {
     let (zone, _) = ui.allocate_exact_size(taille, egui::Sense::hover());
-    let p = ui.painter_at(zone);
-    p.rect_filled(zone, 2.0, Color32::from_gray(18));
+    let p = ui.painter_at(zone.expand(ech));
+    p.rect_filled(zone, 3.0 * ech, theme::FOND_CREUX);
     let (min, max) = bornes(series);
     let vers_ecran = |t: f32, v: f32| -> Pos2 {
         let x = zone.right() - (maintenant - t) / FENETRE * zone.width();
-        let y = zone.bottom() - 2.0 - (v - min) / (max - min) * (zone.height() - 4.0);
+        let y = zone.bottom() - 3.0 * ech - (v - min) / (max - min) * (zone.height() - 6.0 * ech);
         pos2(x, y)
     };
+    // Repères : zéro (s'il est dans la plage) et quatre graduations très discrètes.
+    for i in 1..4 {
+        let y = zone.top() + zone.height() * i as f32 / 4.0;
+        p.line_segment([pos2(zone.left(), y), pos2(zone.right(), y)], Stroke::new(ech * 0.6, theme::GRILLE));
+    }
     if min < 0.0 && max > 0.0 {
         let y = vers_ecran(maintenant, 0.0).y;
-        p.line_segment([pos2(zone.left(), y), pos2(zone.right(), y)], Stroke::new(1.0, Color32::from_gray(60)));
+        p.line_segment([pos2(zone.left(), y), pos2(zone.right(), y)], Stroke::new(ech, Color32::from_gray(70)));
     }
     for (i, (_, s)) in series.iter().enumerate() {
         let points: Vec<Pos2> = s.iter().map(|(t, v)| vers_ecran(*t, *v)).collect();
         if points.len() >= 2 {
-            p.add(egui::Shape::line(points, Stroke::new(1.3, COULEURS[i % COULEURS.len()])));
+            p.add(egui::Shape::line(points, Stroke::new(1.6 * ech, COULEURS[i % COULEURS.len()])));
         }
     }
-    // Légende : nom et valeur courante de chaque canal.
-    for (i, (nom, s)) in series.iter().enumerate().take(6) {
+    p.rect_stroke(zone, 3.0 * ech, Stroke::new(ech, theme::BORD), egui::StrokeKind::Inside);
+
+    // Légende : une colonne jusqu'à 4 canaux, deux au-delà.
+    let affiches = series.len().min(LEGENDE_MAX);
+    let colonnes = if series.len() <= 4 { 1 } else { 2 };
+    let police = egui::TextStyle::Small.resolve(ui.style());
+    let hauteur = ui.fonts_mut(|f| f.row_height(&police)) + 2.0 * ech;
+    let largeur_cellule = (taille.x - 8.0 * ech * (colonnes - 1) as f32) / colonnes as f32;
+    let lignes = affiches.div_ceil(colonnes);
+    let (legende, _) = ui.allocate_exact_size(vec2(taille.x, hauteur * lignes as f32), egui::Sense::hover());
+    let p = ui.painter_at(legende);
+    let max_nom = if colonnes == 1 { 22 } else { 7 };
+    for (i, (nom, s)) in series.iter().enumerate().take(affiches) {
+        let (col, ligne) = (i % colonnes, i / colonnes);
+        let x0 = legende.left() + col as f32 * (largeur_cellule + 8.0 * ech);
+        let cellule = Rect::from_min_size(pos2(x0, legende.top() + ligne as f32 * hauteur), vec2(largeur_cellule, hauteur));
+        let couleur = COULEURS[i % COULEURS.len()];
         let v = s.back().map_or(0.0, |(_, v)| *v);
-        let c = COULEURS[i % COULEURS.len()];
-        ui.label(egui::RichText::new(format!("{nom} {v:+.2}")).small().color(c));
+        p.circle_filled(pos2(cellule.left() + 3.5 * ech, cellule.center().y), 2.6 * ech, couleur);
+        p.text(
+            pos2(cellule.left() + 9.0 * ech, cellule.center().y),
+            Align2::LEFT_CENTER,
+            theme::tronquer(nom, max_nom),
+            police.clone(),
+            theme::TEXTE_DOUX,
+        );
+        p.text(pos2(cellule.right(), cellule.center().y), Align2::RIGHT_CENTER, theme::format_valeur(v), police.clone(), couleur);
+    }
+    if series.len() > affiches {
+        ui.label(egui::RichText::new(format!("+ {} autres canaux", series.len() - affiches)).small().color(theme::TEXTE_DOUX));
     }
 }
 

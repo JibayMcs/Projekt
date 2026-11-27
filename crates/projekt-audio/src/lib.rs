@@ -6,12 +6,22 @@
 //!   ce qui est testé).
 //! - [`partage`] : l'entrée d'un périphérique, démarrée au premier usage et partagée entre les
 //!   nœuds qui la demandent ; [`EntreeAudio::instantane`] se lit sans bloquer.
+//! - [`LecteurFichier`] : lecture d'un fichier mp3, wav, flac ou ogg (décodage Rust pur), avec ou
+//!   sans sortie audio, et son analyse.
+//! - [`SORTIE_SYSTEME`] : le son joué par la machine (monitor de la sortie par défaut sous Linux,
+//!   loopback WASAPI sous Windows), proposé en tête de [`peripheriques`].
 
 mod analyse;
+mod decodage;
+mod lecteur;
+#[cfg(target_os = "linux")]
+mod pulse;
 mod service;
 
 pub use analyse::{Analyseur, FENETRE, Mesure, PAS};
-pub use service::{EntreeAudio, Instantane, partage, peripheriques};
+pub use decodage::{Piste, decoder};
+pub use lecteur::{LecteurFichier, sorties, transport};
+pub use service::{EntreeAudio, Instantane, SORTIE_SYSTEME, partage, peripheriques};
 
 /// Noms des canaux publiés par une entrée, dans l'ordre de [`Instantane::valeurs`].
 pub const NOMS_CANAUX: [&str; 7] = [

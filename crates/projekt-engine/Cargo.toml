@@ -20,6 +20,7 @@ pollster.workspace = true
 image.workspace = true
 thiserror.workspace = true
 inventory.workspace = true
+gltf.workspace = true
 projekt-video = { path = "../projekt-video", optional = true }
 # État Ableton (Projekt Link) lu par les nœuds `ableton.*` ; absent en headless, injectable.
 projekt-link = { path = "../projekt-link" }

@@ -40,8 +40,10 @@ PROJEKT_FFMPEG_SHA256=<empreinte> eval "$(bash scripts/ffmpeg-dev.sh linux)"
 
 `av_hwdevice_ctx_create` (CUDA, D3D11VA ou VAAPI) -> contexte codec avec `hw_device_ctx` et un
 callback `get_format` qui n'accepte que le format matériel voulu -> décodage de la première image
-pour valider l'accélérateur -> `av_hwframe_transfer_data` (GPU vers mémoire, NV12) -> swscale vers
-RGBA, ou NV12 compact. Si la création du périphérique, le support du codec, `get_format` ou le
+pour valider l'accélérateur -> `av_hwframe_transfer_data` (GPU vers mémoire, NV12) -> NV12 compact.
+En logiciel, les 8 bits 4:2:0 (YUV420P, YUVJ420P) sont réarrangés en NV12 (plan Y, puis U et V
+intercalés) sans conversion de couleur ; les formats larges sont empaquetés en `Yuv16` ; swscale
+ne sert qu'à la sortie RGBA, réservée aux usages CPU explicites (sonde, tests). Si la création du périphérique, le support du codec, `get_format` ou le
 premier décodage échoue, le décodeur retombe sur le logiciel (threads d'images et de tranches) et
 l'écrit dans `StreamInfo::notes` ; la sonde l'affiche (`utilisé : aucun`, `note : ...`). `Auto`
 essaie CUDA puis VAAPI sous Linux, D3D11VA puis CUDA sous Windows, puis le logiciel.
@@ -195,7 +197,8 @@ Le nœud Vidéo applique les conclusions ci-dessus :
   écrits sur le nœud (et dans le panneau Paramètres).
 - **NV12 en shader** : sortie NV12 du décodeur, deux textures (Y en R8, UV en RG8), conversion
   en RGB dans un shader (BT.709, plage limitée ou pleine selon le flux). Aucun swscale RGBA.
-  Un flux logiciel qui n'est pas en NV12 passe par un swscale YUV vers NV12 (pas de RGB).
+  Un flux logiciel 8 bits 4:2:0 est réarrangé en NV12 côté CPU (sans conversion de couleur) ;
+  les autres formats non NV12 passent par un swscale YUV vers NV12 (pas de RGB).
 - **Mode de temps** : *Libre* (horloge du nœud, lecture / pause, vitesse, boucle) ou *Calé sur
   l'horloge du projet* : la position vidéo vaut `temps * vitesse + décalage` (modulo la durée
   en boucle) et le moteur attend l'image voulue (10 s au plus). Même temps, même image, quel
@@ -239,4 +242,178 @@ Reproduire :
 ```sh
 PROJEKT_VIDEO_MESURE=fichier1080.mp4,fichier4k.mp4 cargo test -p projekt-engine \
   --features video --release mesure_de_cadence -- --ignored --nocapture
+```
+
+### Logiciel 8 bits 4:2:0 en 4K : chemin natif (sans swscale)
+
+Vidéo `h264-4k60.mp4` (H.264 3840x2160, YUV420P 8 bits, 60 i/s), sonde `projekt-video-probe
+--hw aucun --sortie nv12 --images 300`, `--release`, même machine. Avant ce changement, la même
+sortie NV12 passait par swscale : 97 i/s en conversion (mesure de l'essai précédent, même banc).
+
+| Étape | Après le changement (deux passages) |
+| --- | ---: |
+| décodage seul | 291 et 315 i/s |
+| décodage + transfert (logiciel : sans effet) | 339 et 315 i/s |
+| décodage + réarrangement NV12 | 107 et 142 i/s |
+
+Le réarrangement NV12 ne coûte qu'un passage mémoire sur la chroma (environ 12 Mo par image en
+4K, sans conversion de couleur) : la cadence reste bien au-dessus de 60 i/s. Le test unitaire
+`yuv420_8_bits_4k_se_reconstitue_en_nv12_sans_changer_les_valeurs` (`projekt-video`, feature
+`ffmpeg`) vérifie, sur une image 4K synthétique, que le plan Y et les plans U et V sont
+recopiés à l'identique.
+
+Mesure du nœud complet (téléversement et shader compris) : non relancée dans cette passe. La
+commande `mesure_de_cadence` (ci-dessus) s'est arrêtée en erreur de segmentation dans le
+binaire de test : `ldd` montre `libavcodec.so.60` (FFmpeg système) au lieu du build 8.1 du
+script `ffmpeg-dev.sh`, alors que le binaire de la sonde, lié dans le même environnement, charge
+le bon build. Cause non identifiée (liaison du binaire de test, pas le décodeur : la sonde
+décode la même vidéo sans erreur) ; à relancer après correction de la liaison.
+
+## Vidéo UHD du Soleil (NASA SDO / SVS) : formats 10 bits, ProRes, mouvement
+
+Cible : lire sans à-coups les vidéos UHD du Soleil de la NASA (souvent H.264 4K 8 bits, HEVC 4K
+10 bits, ou ProRes 422 4K en `.mov`). Où les télécharger et sous quel nom :
+`examples/v3/media/LISEZMOI.md` (fichier attendu : `examples/v3/media/soleil.mp4`, dossier
+`media/` ignoré par git).
+
+### Formats pris en charge
+
+| Source | Décodage | Ce que reçoit le nœud | Conversion en RGB |
+| --- | --- | --- | --- |
+| H.264 / HEVC 8 bits 4:2:0 | matériel (NVDEC, D3D11VA, VAAPI) ou logiciel | NV12 | shader ; en logiciel, NV12 reconstitué sans swscale |
+| HEVC Main 10 (`yuv420p10`, matériel : P010) | matériel ou logiciel | `Yuv16` (échantillons 16 bits) | shader, sans swscale |
+| ProRes 422 (`yuv422p10`), 4444 (`yuv444p12`), H.264 4:2:2 / 4:4:4 | logiciel multithread (images et tranches) | `Yuv16` | shader, sans swscale |
+| tout le reste (RGB, formats rares) | repli swscale vers NV12 | NV12 | shader |
+
+Toute demande de rendu GPU passe par ce chemin natif : `DecoderOptions::default()` demande
+`Nv12` avec `natif`. `Rgba` (swscale, conversion CPU) n'est réservé qu'aux usages CPU explicites
+(la sonde `--sortie rgba`, les tests), et le nœud vidéo le refuse.
+
+`Yuv16` : plan Y puis plan UV **entrelacé**, échantillons de 16 bits petit-boutiens. Les
+échantillons planaires (`yuv420p10`, `yuv422p10`, `yuv444p12`, 8 bits non 4:2:0...) sont
+simplement entrelacés côté CPU (pas de swscale) ; le P010 du décodage matériel est copié tel
+quel (valeurs alignées à gauche, `unite` 65536). Côté GPU, les 16 bits sont téléversés en
+octets (Y en RG8, UV en RGBA8) et reconstitués dans le shader, avec un filtrage bilinéaire fait
+à la main : aucun format 16 bits normalisé n'est nécessaire, donc aucune extension wgpu. La
+matrice (BT.601, BT.709 par défaut, BT.2020) et la plage (limitée ou pleine) viennent des
+étiquettes du flux.
+
+Le **décodage matériel 10 bits** (HEVC Main 10 via NVDEC ou D3D11VA) rend du P010 ; vérifié ici
+avec NVDEC. Les profils que l'accélérateur ne sait pas faire (ProRes, 4:2:2) retombent sur le
+logiciel, signalé dans les notes du nœud (« repli sur le décodage logiciel »).
+
+### Rotation, proportions, boucle, démarrage
+
+- **Rotation** : la matrice d'affichage du conteneur (0 / 90 / 180 / 270 degrés) est lue à
+  l'ouverture et appliquée dans le shader ; la taille affichée (donc l'ajustement
+  Remplir / Tout montrer) en tient compte. **Proportions** : le rapport d'aspect des pixels
+  (`sample_aspect_ratio`) élargit l'image affichée.
+- **Boucle sans saccade** : en boucle, le fil de décodage repart seul au début dès la fin du
+  fichier, pendant que la file contient encore les dernières images ; les images du tour
+  suivant ne sont montrées que quand la position a fait le tour. Plus de `seek` au moment du
+  retour (le test `la_boucle_ne_demande_aucun_saut` compte les sauts : zéro).
+- **Démarrage rapide, lecture décalée** : un décalage de départ au-delà de 0,5 s saute
+  directement à l'image clé voulue, sans décoder depuis le début, même avant la fin de
+  l'ouverture. L'ouverture se fait dans le fil de décodage (le rendu n'attend pas).
+- Changer l'accélérateur ou l'option « vecteurs de mouvement » du nœud rouvre le fichier mais
+  garde la position de lecture.
+
+### Vecteurs de mouvement (datamoshing)
+
+Paramètre **« Vecteurs de mouvement »** du nœud Vidéo (désactivé par défaut) : le décodeur
+exporte les vecteurs de mouvement du flux (`flags2 +export_mvs`, données latérales
+`AV_FRAME_DATA_MOTION_VECTORS`) et le nœud rend une seconde sortie Texture, **« mouvement »**.
+
+- **Décodage logiciel seulement** : l'option force le logiciel (les accélérateurs matériels
+  n'exportent pas les vecteurs) ; la note « NVDEC ignoré : les vecteurs de mouvement exigent le
+  décodage logiciel » s'affiche sur le nœud si un accélérateur était demandé.
+- **Format** : RG16Float, (dx, dy) en **pixels de la vidéo**, positif vers la droite et vers le
+  bas : déplacement du contenu depuis son image de référence vers l'image courante. La texture
+  est une grille de cellules de 8 x 8 pixels (3840x2160 donne 480x270) : chaque bloc de
+  prédiction remplit les cellules qu'il recouvre, une cellule intra ou non couverte vaut zéro.
+  La grille couvre toute l'image : l'échantillonner avec les coordonnées uv de l'image donne le
+  mouvement du pixel sous-jacent (filtrage linéaire : les bords de blocs sont adoucis).
+- **Sortie sans option** : le port « mouvement » n'a alors pas de texture (un nœud relié reçoit
+  une entrée vide, pas l'image).
+- Les images sans vecteurs (image intra, début de GOP) donnent un champ nul. Les flux sans
+  prédiction temporelle (ProRes, intra seul) n'en produisent jamais.
+- Plomberie : un opérateur peut exposer des sorties Texture secondaires
+  (`Operateur::textures_secondaires`) ; le moteur route la texture selon le port de départ du
+  lien (`Graph::entrees_effectives_ports`).
+
+### Tests (vidéos générées par ffmpeg, jamais versionnées)
+
+Générées dans un dossier temporaire par `ffmpeg` (testsrc2 3840x2160 : H.264, HEVC `main10`
+via libx265, ProRes via `prores_ks`), supprimées en fin de test ; les tests sont sautés si
+ffmpeg ou l'encodeur manque.
+
+- `crates/projekt-video/tests/formats.rs` : HEVC 4K 10 bits et ProRes 422 4K décodés en
+  logiciel **identiques bit à bit** aux échantillons de `ffmpeg -f rawvideo`, HEVC avec
+  accélération matérielle (P010, à l'arrondi près), ProRes 4444, H.264 4:2:2 8 bits,
+  vecteurs de mouvement d'un défilement de 10 px/image (déplacement moyen positif), rotation
+  et proportions du conteneur, boucle sans seek, départ décalé aux cadences 24 / 25 / 30 / 60.
+- `texture_video.rs` (moteur) : le nœud convertit HEVC 10 bits, ProRes et H.264 en 4K en RGB, comparé
+  à la conversion de ffmpeg (écart moyen par blocs de 30 px : 0,01 à 0,03 sur 255, avec et sans
+  accélérateur), rotations 90 / 180 / 270 comparées à la rotation automatique de ffmpeg, sortie
+  « mouvement » (RG16Float 40x23 pour du 320x180, relayée à un nœud aval), boucle du nœud.
+
+### Cadences UHD mesurées
+
+Machine : RTX 4070 Laptop (pilote 595.99), 32 threads CPU, Linux, FFmpeg système 6.1.
+Test `mesure_uhd` (`--release`) : vidéos 4K `testsrc2` (2 s, ProRes 1 s) à 24 / 25 / 30 / 60
+i/s, nœud en mode calé et **en boucle** sur une sortie RGBA 16 bits flottant 1920x1080, 240
+images consécutives où chaque évaluation avance d'une image de la vidéo (la valeur est donc la
+cadence maximale que le nœud tient, boucle comprise), attente de fin des commandes GPU
+comprise. « Ouverture » : durée de la première évaluation (fichier ouvert et première image
+prête). Une mesure par ligne, machine partagée avec d'autres tâches : seul l'ordre de grandeur
+compte.
+
+| Vidéo 4K | Accélérateur | Cadence tenue | Ouverture |
+| --- | --- | ---: | ---: |
+| H.264 8 bits 24 i/s | NVDEC (auto) | 72 i/s | 290 ms |
+| H.264 8 bits 24 i/s | logiciel | 152 i/s | 172 ms |
+| H.264 8 bits 25 i/s | NVDEC (auto) | 94 i/s | 180 ms |
+| H.264 8 bits 25 i/s | logiciel | 231 i/s | 91 ms |
+| H.264 8 bits 30 i/s | NVDEC (auto) | 95 i/s | 181 ms |
+| H.264 8 bits 30 i/s | logiciel | 224 i/s | 89 ms |
+| H.264 8 bits 60 i/s | NVDEC (auto) | 97 i/s | 168 ms |
+| H.264 8 bits 60 i/s | logiciel | 259 i/s | 94 ms |
+| HEVC Main 10 24 i/s | NVDEC (auto, P010) | 143 i/s | 160 ms |
+| HEVC Main 10 24 i/s | logiciel | 121 i/s | 157 ms |
+| HEVC Main 10 25 i/s | NVDEC (auto, P010) | 105 i/s | 183 ms |
+| HEVC Main 10 25 i/s | logiciel | 117 i/s | 141 ms |
+| HEVC Main 10 30 i/s | NVDEC (auto, P010) | 106 i/s | 187 ms |
+| HEVC Main 10 30 i/s | logiciel | 134 i/s | 151 ms |
+| HEVC Main 10 60 i/s | NVDEC (auto, P010) | 117 i/s | 198 ms |
+| HEVC Main 10 60 i/s | logiciel | 93 i/s | 312 ms |
+| ProRes 422 24 i/s | logiciel (auto : repli) | 50 i/s | 405 ms (auto) / 165 ms |
+| ProRes 422 25 i/s | logiciel (auto : repli) | 57 i/s | 210 ms (auto) / 139 ms |
+| ProRes 422 30 i/s | logiciel (auto : repli) | 57 i/s | 218 ms (auto) / 126 ms |
+| ProRes 422 60 i/s | logiciel (auto : repli) | 62 i/s | 221 ms (auto) / 125 ms |
+
+(ProRes : « auto » et « logiciel » ont donné la même chose à 50 à 67 i/s près, aucun
+accélérateur ne prend ProRes ; la cadence tenue ci-dessus est celle d'« auto », le logiciel
+forcé a donné 51 / 59 / 58 / 67 i/s.)
+
+Lecture :
+
+- **24, 25, 30 et 60 i/s en H.264 et HEVC 10 bits** : la cadence tenue (93 à 259 i/s) dépasse
+  largement la cadence de la vidéo, 60 i/s compris, en matériel comme en logiciel.
+- **ProRes 422 4K** : 50 à 67 i/s, soit juste de quoi lire du 24 / 25 / 30 i/s avec de la marge
+  (près de deux fois) et du 60 i/s sans marge ; le décodage ProRes (logiciel, 32 threads) et le
+  téléversement de 25 Mo par image (Y 16 bits + UV 4:2:2 16 bits) sont les facteurs limitants.
+  Sur un PC de bureau moins doté en coeurs, prévoir du ProRes 4K 60 i/s en dessous de 60.
+- Le matériel (NVDEC) tient mieux que le logiciel sur les contenus durs (HEVC 4K 60), moins
+  bien sur ce banc `testsrc2` très simple (voir plus haut) : à confirmer avec une vraie vidéo
+  du Soleil.
+- Ouverture : 90 à 400 ms (NVDEC ou ProRes, jusqu'à 410 ms), le premier rendu n'attend pas
+  plus : l'ouverture se fait dans le fil de décodage en mode libre.
+
+Reproduire :
+
+```sh
+PROJEKT_VIDEO_UHD=/tmp/uhd.md cargo test -p projekt-engine --features video --release \
+  mesure_uhd -- --ignored --nocapture
+cargo test -p projekt-video --features ffmpeg --release --test formats
+cargo test -p projekt-engine --features video --release texture_video
 ```

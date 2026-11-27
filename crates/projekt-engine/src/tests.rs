@@ -160,6 +160,48 @@ fn nœud_inchange_non_recalcule_et_textures_reutilisees() {
 }
 
 #[test]
+fn dt_propre_a_chaque_noeud_temporel() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    // `a` est évalué à chaque image (sortie), `b` une image sur deux (aperçu animé).
+    let a = ajouter(&mut g, "texture.bruit");
+    let b = ajouter(&mut g, "texture.bruit");
+    param(&mut g, a, "vitesse", ParamValue::Float(1.0));
+    param(&mut g, b, "vitesse", ParamValue::Float(1.0));
+    let image = 1.0 / 60.0;
+    for i in 0..=6 {
+        let t = i as f32 * image;
+        e.evaluate(g.graph(), t, &[a]).unwrap();
+        if i % 2 == 0 {
+            e.evaluate(g.graph(), t, &[b]).unwrap();
+        }
+        if i > 0 {
+            assert!((e.dt(a).unwrap() - image).abs() < 1e-5, "dt de a : {:?}", e.dt(a));
+        }
+        if i > 0 && i % 2 == 0 {
+            assert!((e.dt(b).unwrap() - 2.0 * image).abs() < 1e-5, "dt de b : {:?}", e.dt(b));
+        }
+    }
+    // Premier calcul : pas de temps nul.
+    let c = ajouter(&mut g, "texture.bruit");
+    param(&mut g, c, "vitesse", ParamValue::Float(1.0));
+    e.evaluate(g.graph(), 1.0, &[c]).unwrap();
+    assert_eq!(e.dt(c), Some(0.0));
+}
+
+#[test]
+fn image_entierement_reutilisee_sans_soumission() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let c = ajouter(&mut g, "texture.couleur");
+    e.evaluate(g.graph(), 0.0, &[c]).unwrap();
+    // Rien à recalculer : l'évaluation ne fait rien et le résultat reste lisible.
+    let r = e.evaluate(g.graph(), 0.0, &[c]).unwrap();
+    assert!(r.recalcules.is_empty());
+    assert_eq!(e.read_rgba8(c).unwrap().dimensions(), (64, 36));
+}
+
+#[test]
 fn lfo_evalue() {
     let Some(mut e) = moteur() else { return };
     let mut g = History::new(Graph::new());
@@ -472,6 +514,128 @@ fn pendules_ableton_suivent_la_position_et_flashent() {
     );
 }
 
+/// Projet `soleil.projekt` : vidéo du Soleil (`media/soleil.mp4`), contours, relief 3D, particules,
+/// datamosh, incrustation, réactif à l'audio et à Ableton.
+const SOLEIL: &str = include_str!("../../../examples/v3/soleil.projekt");
+
+/// Moyenne de luminance (0 à 255) de l'image, canaux RGB.
+fn luminance_moyenne(img: &image::RgbaImage) -> f64 {
+    let total: f64 = img.pixels().map(|p| p.0[..3].iter().map(|c| *c as f64).sum::<f64>()).sum();
+    total / (3.0 * img.pixels().count() as f64)
+}
+
+/// Rendu du projet Soleil après 30 images évaluées, la dernière à t = 1 s (mode calé).
+fn rendre_soleil(e: &mut crate::Engine, g: &Graph) -> image::RgbaImage {
+    let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().id;
+    for k in (0..30).rev() {
+        e.evaluate(g, 1.0 - k as f32 / 30.0, &[sortie]).unwrap();
+    }
+    e.read_rgba8(sortie).unwrap()
+}
+
+/// Erreurs des nœuds du projet, hors `audio.analyse` (qui dépend du périphérique de la machine)
+/// et hors les noms `tolerees`.
+fn erreurs_soleil(e: &crate::Engine, g: &Graph, tolerees: &[&str]) -> Vec<String> {
+    g.nodes()
+        .filter(|n| n.kind != "audio.analyse" && !tolerees.contains(&n.nom.as_str()))
+        .filter_map(|n| e.erreur(n.id).map(|m| format!("« {} » : {m}", n.nom)))
+        .collect()
+}
+
+/// Dossier vide, propre au test, où ranger le média du projet.
+fn dossier_soleil(nom: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("projekt-soleil-{nom}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// `media/soleil.mp4` de remplacement, généré par ffmpeg : disque lumineux sur fond sombre et grain.
+/// Renvoie `false` si ffmpeg est absent (le test est alors sauté).
+#[cfg(feature = "video")]
+fn soleil_genere(dossier: &std::path::Path, taille: &str, secondes: u32) -> bool {
+    std::fs::create_dir_all(dossier.join("media")).unwrap();
+    std::process::Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!(
+            "nullsrc=s={taille}:r=25,geq=lum='min(255,255*exp(-((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2))/(2*(H/4)*(H/4)))+30*random(1))':cb=128:cr=170"
+        ))
+        .args(["-t", &secondes.to_string(), "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(dossier.join("media").join("soleil.mp4"))
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Sans `media/soleil.mp4`, seul le nœud vidéo signale l'erreur et le repli orangé (bruit
+/// animé et carte de couleurs, sous la vidéo) donne une image non noire.
+#[test]
+fn soleil_sans_video_rend_le_repli() {
+    let Some(mut e) = moteur() else { return };
+    let dossier = dossier_soleil("sans-video");
+    e.set_dossier_projet(Some(&dossier));
+    let g = Graph::from_json(SOLEIL).unwrap();
+    let img = rendre_soleil(&mut e, &g);
+    let video = g.nodes().find(|n| n.kind == "texture.video").unwrap();
+    assert!(e.erreur(video.id).is_some(), "la vidéo absente doit être signalée sur son nœud");
+    let inattendues = erreurs_soleil(&e, &g, &[video.nom.as_str()]);
+    assert!(inattendues.is_empty(), "erreurs de nœud inattendues : {inattendues:?}");
+    let moyenne = luminance_moyenne(&img);
+    assert!(moyenne > 3.0, "repli noir : luminance moyenne {moyenne:.1}");
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
+/// Avec une vidéo du Soleil (générée), le projet se rend sans aucune erreur de nœud.
+#[cfg(feature = "video")]
+#[test]
+fn soleil_rend_avec_la_video() {
+    let Some(mut e) = moteur() else { return };
+    let dossier = dossier_soleil("avec-video");
+    if !soleil_genere(&dossier, "640x360", 2) {
+        eprintln!("test sauté : ffmpeg indisponible");
+        return;
+    }
+    e.set_dossier_projet(Some(&dossier));
+    let g = Graph::from_json(SOLEIL).unwrap();
+    let img = rendre_soleil(&mut e, &g);
+    let erreurs = erreurs_soleil(&e, &g, &[]);
+    assert!(erreurs.is_empty(), "erreurs de nœud : {erreurs:?}");
+    let moyenne = luminance_moyenne(&img);
+    assert!(moyenne > 3.0, "image noire : luminance moyenne {moyenne:.1}");
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
+/// Cadence du projet Soleil en 1080p, avec une vidéo 1080p générée. Ignorée par défaut :
+/// `cargo test -p projekt-engine --release mesure_de_cadence_soleil -- --ignored --nocapture`.
+/// La relecture finale de l'image attend la fin des commandes GPU, comme dans la mesure du nœud vidéo.
+#[cfg(feature = "video")]
+#[test]
+#[ignore]
+fn mesure_de_cadence_soleil_1080p() {
+    let Some(mut e) = moteur() else { return };
+    e.set_resolution(1920, 1080);
+    let dossier = dossier_soleil("cadence");
+    if !soleil_genere(&dossier, "1920x1080", 4) {
+        eprintln!("mesure sautée : ffmpeg indisponible");
+        return;
+    }
+    e.set_dossier_projet(Some(&dossier));
+    let g = Graph::from_json(SOLEIL).unwrap();
+    let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().id;
+    // Échauffement : ouverture de la vidéo, remplissage des états (rétroaction, particules).
+    for k in 0..30 {
+        e.evaluate(&g, k as f32 / 60.0, &[sortie]).unwrap();
+    }
+    let images = 300;
+    let debut = std::time::Instant::now();
+    for k in 0..images {
+        e.evaluate(&g, (30 + k) as f32 / 60.0, &[sortie]).unwrap();
+    }
+    let _ = e.read_rgba8(sortie).unwrap();
+    let secondes = debut.elapsed().as_secs_f64();
+    eprintln!("soleil 1080p : {images} images en {secondes:.2} s, {:.1} i/s", images as f64 / secondes);
+    let _ = std::fs::remove_dir_all(&dossier);
+}
+
 // Aides des nœuds `ableton.*` : un état Ableton simulé, construit par les mêmes messages
 // OSC que ceux du plugin Projekt Link (`LinkState::apply`), sans réseau ni Live.
 
@@ -514,4 +678,117 @@ pub(crate) fn msg_niveau(slot: u8, rms: f32, peak: f32) -> Incoming {
 /// `hello` d'un plugin Projekt Link sur un slot (présence valable 5 s).
 pub(crate) fn msg_hello(slot: u8) -> Incoming {
     Incoming::Hello { slot, kind: "fx".into(), version: "0.1".into() }
+}
+
+#[test]
+fn shader_wgsl_p5_a_p8_et_deux_couleurs() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let s = ajouter(&mut g, "texture.shader");
+    param(
+        &mut g,
+        s,
+        "code",
+        ParamValue::Texte(
+            "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(p5 + p6, p7, p8, 1.0) * 0.5 + c1 * 0.25 + c2 * 0.25; }"
+                .into(),
+        ),
+    );
+    param(&mut g, s, "p5", ParamValue::Float(0.5));
+    param(&mut g, s, "p6", ParamValue::Float(0.5));
+    param(&mut g, s, "p7", ParamValue::Float(1.0));
+    param(&mut g, s, "p8", ParamValue::Float(0.0));
+    param(&mut g, s, "c1", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+    param(&mut g, s, "c2", ParamValue::Couleur([0.0, 1.0, 0.0, 1.0]));
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
+    // r = 0.5, g = 0.5 + 0.25, b = 0 + 0.25, a = 1.
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
+}
+
+#[test]
+fn shader_glsl_p5_a_p8_et_deux_couleurs() {
+    let Some(mut e) = moteur() else { return };
+    let mut g = History::new(Graph::new());
+    let s = ajouter(&mut g, "texture.glsl");
+    param(
+        &mut g,
+        s,
+        "code",
+        ParamValue::Texte(
+            "vec4 image(vec2 uv, float t) { return vec4(p5 + p6, p7, p8, 1.0) * 0.5 + c1 * 0.25 + c2 * 0.25; }".into(),
+        ),
+    );
+    param(&mut g, s, "p5", ParamValue::Float(0.5));
+    param(&mut g, s, "p6", ParamValue::Float(0.5));
+    param(&mut g, s, "p7", ParamValue::Float(1.0));
+    param(&mut g, s, "p8", ParamValue::Float(0.0));
+    param(&mut g, s, "c1", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+    param(&mut g, s, "c2", ParamValue::Couleur([0.0, 1.0, 0.0, 1.0]));
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
+}
+
+#[cfg(test)]
+mod usages_tests {
+    use super::moteur;
+    use crate::{creer_texture, format_wgpu, usages_noeud};
+    use projekt_graph::FormatTexture;
+
+    /// Chaque format de nœud : le stockage n'est demandé que si wgpu le garantit, et la texture
+    /// créée porte exactement ces usages. La liste est exhaustive (un nouveau format oblige à
+    /// l'ajouter ici).
+    #[test]
+    fn chaque_format_de_noeud_a_les_usages_que_wgpu_accepte() {
+        let Some(e) = moteur() else { return };
+        for f in [FormatTexture::Rgba16Float, FormatTexture::Rgba8] {
+            match f {
+                FormatTexture::Rgba16Float | FormatTexture::Rgba8 => {}
+            }
+            let garanti = format_wgpu(f)
+                .guaranteed_format_features(wgpu::Features::empty())
+                .allowed_usages
+                .contains(wgpu::TextureUsages::STORAGE_BINDING);
+            let usages = usages_noeud(f);
+            assert_eq!(usages.contains(wgpu::TextureUsages::STORAGE_BINDING), garanti, "{f:?}");
+            assert!(usages.contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT), "{f:?}");
+            let t = creer_texture(e.device(), 16, 8, f, "test.usages");
+            assert_eq!(t.texture.usage(), usages, "{f:?}");
+        }
+    }
+}
+
+#[test]
+fn le_noeud_lourd_ressort_premier_du_cout_gpu() {
+    let Some(mut e) = moteur() else { return };
+    if !e.mesure_gpu_disponible() {
+        eprintln!("test sauté : requêtes de temps GPU indisponibles");
+        return;
+    }
+    e.set_resolution(512, 288);
+    let mut g = History::new(Graph::new());
+    let leger = ajouter(&mut g, "texture.couleur");
+    let lourd = ajouter(&mut g, "texture.shader");
+    let sortie = ajouter(&mut g, "sortie.ecran");
+    lier(&mut g, lourd, sortie, "entree");
+    let code = |n: u32| {
+        format!(
+            "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {{ var a = uv.x; for (var i = 0u; i < 40000u; i = i + 1u) {{ a = sin(a * 1.0001 + uv.y) + cos(a); }} return vec4<f32>(a * 0.0 + {}.0 / 1000.0, 0.0, 0.0, 1.0); }}",
+            n % 1000
+        )
+    };
+    for i in 0..60u32 {
+        param(&mut g, lourd, "code", ParamValue::Texte(code(i)));
+        param(&mut g, leger, "couleur", ParamValue::Couleur([i as f32 / 60.0, 0.0, 0.0, 1.0]));
+        e.evaluate(g.graph(), 0.0, &[leger, sortie]).unwrap();
+        let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+    e.evaluate(g.graph(), 0.0, &[leger, sortie]).unwrap();
+    let couts = e.couts_gpu();
+    assert!(e.gpu_image().is_some(), "aucune mesure d'image relue");
+    assert!(couts.len() >= 2, "coûts : {couts:?}");
+    assert_eq!(couts[0].0, lourd, "le nœud lourd doit être premier : {couts:?}");
+    assert!(couts[0].1 > e.cout_gpu(leger).unwrap(), "{couts:?}");
+    assert!(e.cadence_sortie() > 0.0);
 }

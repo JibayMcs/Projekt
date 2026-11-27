@@ -20,11 +20,29 @@ fn auto_key(cmd: &Command) -> Option<GestureKey> {
     }
 }
 
+/// Auteur d'une entrée d'historique : l'utilisateur (geste à l'écran, raccourcis) ou un agent
+/// passant par le serveur MCP. Sert à refuser qu'un agent annule un geste de l'utilisateur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Origin {
+    #[default]
+    User,
+    Mcp,
+}
+
+impl Origin {
+    /// Origine d'une entrée formée de plusieurs modifications : le MCP l'emporte, pour que
+    /// l'annulation par un agent reste refusée tant qu'un geste de l'utilisateur y est mêlé.
+    fn fusion(self, autre: Origin) -> Origin {
+        if self == Origin::Mcp || autre == Origin::Mcp { Origin::Mcp } else { Origin::User }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     forward: Command,
     inverse: Command,
     key: Option<GestureKey>,
+    origin: Origin,
 }
 
 /// Possède le graphe : toute modification passe par ici pour être annulable.
@@ -36,11 +54,35 @@ pub struct History {
     group: Option<Vec<Entry>>,
     /// Vrai juste après une commande à clé explicite : la suivante peut fusionner.
     merge_open: bool,
+    /// Origine des commandes appliquées maintenant (voir [`History::with_origin`]).
+    origin: Origin,
 }
 
 impl History {
     pub fn new(graph: Graph) -> Self {
-        Self { graph, undo: vec![], redo: vec![], group: None, merge_open: false }
+        Self { graph, undo: vec![], redo: vec![], group: None, merge_open: false, origin: Origin::User }
+    }
+
+    /// Exécute `f` avec `origin` pour origine des commandes appliquées, puis rétablit l'origine
+    /// précédente. Une modification faite hors de cet appel est de l'utilisateur.
+    pub fn with_origin<R>(&mut self, origin: Origin, f: impl FnOnce(&mut History) -> R) -> R {
+        let precedente = std::mem::replace(&mut self.origin, origin);
+        let resultat = f(self);
+        self.origin = precedente;
+        resultat
+    }
+
+    /// Origine de l'entrée que `undo` annulerait (groupe ouvert compris), `None` si rien.
+    pub fn origin_of_undo(&self) -> Option<Origin> {
+        if let Some(g) = self.group.as_ref().filter(|g| !g.is_empty()) {
+            return g.iter().map(|e| e.origin).reduce(Origin::fusion);
+        }
+        self.undo.last().map(|e| e.origin)
+    }
+
+    /// Origine de l'entrée que `redo` rétablirait, `None` si rien.
+    pub fn origin_of_redo(&self) -> Option<Origin> {
+        self.redo.last().map(|e| e.origin)
     }
 
     pub fn graph(&self) -> &Graph {
@@ -92,7 +134,8 @@ impl History {
             _ => {
                 let forward = Command::Batch(g.iter().map(|e| e.forward.clone()).collect());
                 let inverse = Command::Batch(g.iter().rev().map(|e| e.inverse.clone()).collect());
-                self.undo.push(Entry { forward, inverse, key: None });
+                let origin = g.iter().map(|e| e.origin).reduce(Origin::fusion).unwrap_or_default();
+                self.undo.push(Entry { forward, inverse, key: None, origin });
             }
         }
     }
@@ -131,22 +174,68 @@ impl History {
     }
 
     fn enregistre(&mut self, cmd: Command, explicite: Option<GestureKey>) -> Result<Applied, GraphError> {
+        // Lot vide (rien à ranger, rien à coller) : aucune entrée d'annulation, et le refaire reste.
+        let vide = matches!(&cmd, Command::Batch(v) if v.is_empty());
         let a = self.graph.apply(cmd)?;
+        if vide {
+            return Ok(a);
+        }
         self.redo.clear();
         let key = explicite.or_else(|| if self.group.is_some() { auto_key(&a.forward) } else { None });
-        let entry = Entry { forward: a.forward.clone(), inverse: a.inverse.clone(), key: key.clone() };
+        let origine = self.origin;
+        let entry = Entry { forward: a.forward.clone(), inverse: a.inverse.clone(), key: key.clone(), origin: origine };
         if let Some(g) = &mut self.group {
             match g.last_mut() {
-                Some(d) if key.is_some() && d.key == key => d.forward = entry.forward,
+                Some(d) if key.is_some() && d.key == key => {
+                    d.forward = entry.forward;
+                    d.origin = d.origin.fusion(origine);
+                }
                 _ => g.push(entry),
             }
         } else {
             match self.undo.last_mut() {
-                Some(d) if self.merge_open && key.is_some() && d.key == key => d.forward = entry.forward,
+                Some(d) if self.merge_open && key.is_some() && d.key == key => {
+                    d.forward = entry.forward;
+                    d.origin = d.origin.fusion(origine);
+                }
                 _ => self.undo.push(entry),
             }
             self.merge_open = key.is_some();
         }
         Ok(a)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ajouter(h: &mut History) {
+        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+    }
+
+    #[test]
+    fn un_lot_vide_ne_cree_aucune_entree_d_annulation() {
+        let mut h = History::new(Graph::default());
+        h.apply_batch(vec![]).unwrap();
+        assert!(!h.can_undo(), "un lot vide n'a rien à annuler");
+        h.begin_group();
+        h.apply_batch(vec![]).unwrap();
+        h.end_group();
+        assert!(!h.can_undo(), "un groupe ne contenant qu'un lot vide ne crée pas d'entrée");
+    }
+
+    #[test]
+    fn un_lot_vide_garde_le_refaire_et_ne_touche_pas_l_annulation_precedente() {
+        let mut h = History::new(Graph::default());
+        ajouter(&mut h);
+        h.undo().unwrap();
+        assert!(h.can_redo());
+        h.apply_batch(vec![]).unwrap();
+        assert!(h.can_redo(), "un lot vide ne vide pas le refaire");
+        assert!(!h.can_undo());
+        ajouter(&mut h);
+        h.undo().unwrap();
+        assert!(!h.can_undo(), "l'annulation précédente n'est pas touchée par le lot vide");
     }
 }

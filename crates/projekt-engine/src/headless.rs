@@ -41,6 +41,7 @@ pub fn creer_headless() -> Result<Headless, EngineError> {
     let info = adapter.get_info();
     let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("projekt.headless"),
+        required_features: crate::fonctionnalites_mesure(adapter.features()),
         ..Default::default()
     }))
     .map_err(|e| EngineError::Peripherique(e.to_string()))?;

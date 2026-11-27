@@ -1,0 +1,18 @@
+# Mesure du coût par image pendant des zooms à la molette (voir docs/essai-gui.md).
+# N'utilise que des actions déjà connues des anciennes versions du banc, pour comparer avant/après.
+projet examples/v3/soleil.projekt
+attendre 3
+touche Home
+attendre 2
+molette 700 400 2
+attendre 0.5
+molette 700 400 -2
+attendre 0.5
+molette 700 400 2
+attendre 0.5
+molette 700 400 -2
+attendre 0.5
+molette 700 400 2
+attendre 0.5
+molette 700 400 -2
+attendre 0.5

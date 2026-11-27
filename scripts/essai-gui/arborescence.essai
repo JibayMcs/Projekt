@@ -1,0 +1,19 @@
+# Navigation sans fil d'Ariane : panneau Arborescence, bouton flottant Remonter, Échap.
+projet examples/v3/soleil.projekt
+attendre 3
+# Ctrl+E : affiche l'arborescence (le panneau de gauche montre la bibliothèque par défaut).
+touche ctrl+e
+attendre 1
+verifier-niveau Projet
+clic-arbre Source (Soleil ou repli)
+attendre-noeud Bruit de repli
+verifier-niveau Source (Soleil ou repli)
+clic-remonter
+attendre-noeud Source (Soleil ou repli)
+verifier-niveau Projet
+double-clic-noeud Source (Soleil ou repli)
+attendre-noeud Bruit de repli
+verifier-niveau Source (Soleil ou repli)
+touche Escape
+attendre-noeud Source (Soleil ou repli)
+verifier-niveau Projet

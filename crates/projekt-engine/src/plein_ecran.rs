@@ -3,7 +3,7 @@
 //! quelques dizaines de lignes (voir `src/operateurs/texture_mix.rs`).
 //!
 //! Le module WGSL d'un opérateur est `entete(entrees) + fragment`. L'en-tête déclare :
-//! - `u` : les uniformes ([`Uniformes`] : `u.p`, `u.q`, `u.r` libres, `u.globales` rempli
+//! - `u` : les uniformes ([`Uniformes`] : `u.p`, `u.q`, `u.r`, `u.s`, `u.t` libres, `u.globales` rempli
 //!   par le moteur avec (temps, largeur, hauteur, 0)) ;
 //! - `smp` : un sampler linéaire ;
 //! - une `texture_2d<f32>` par entrée, nommée comme l'entrée (`a`, `b`, `entree`...) ;
@@ -19,7 +19,7 @@ use std::marker::PhantomData;
 
 use crate::operateur::{Contexte, Operateur, Params, Resultat};
 
-/// Uniformes d'un opérateur plein écran (`u` en WGSL), 4 x vec4<f32>.
+/// Uniformes d'un opérateur plein écran (`u` en WGSL), 6 x vec4<f32>.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Uniformes {
@@ -32,6 +32,8 @@ pub struct Uniformes {
     /// Quatrième vec4 libre (`u.s` en WGSL), zéro par défaut : utile quand il faut plus de
     /// 12 valeurs (par exemple deux couleurs et des réglages).
     pub s: [f32; 4],
+    /// Cinquième vec4 libre (`u.t` en WGSL), zéro par défaut.
+    pub t: [f32; 4],
 }
 
 impl Uniformes {
@@ -45,7 +47,7 @@ impl Uniformes {
 pub fn entete(entrees: &[&str]) -> String {
     let mut s = String::from(
         r#"
-struct Uniformes { p: vec4<f32>, q: vec4<f32>, r: vec4<f32>, globales: vec4<f32>, s: vec4<f32> };
+struct Uniformes { p: vec4<f32>, q: vec4<f32>, r: vec4<f32>, globales: vec4<f32>, s: vec4<f32>, t: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniformes;
 @group(0) @binding(1) var smp: sampler;
 "#,
@@ -288,7 +290,7 @@ impl<T: PleinEcran> Operateur for OperateurPleinEcran<T> {
         let sortie = ctx.texture_sortie()?;
         let pipeline = ctx.pipeline(std::any::type_name::<T>(), T::ENTREES, || format!("{}{}", entete(T::ENTREES), T::FRAGMENT))?;
         let mut u = T::uniformes(ctx);
-        u.globales = [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0];
+        u.globales = [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, ctx.dt];
         let vues: Vec<wgpu::TextureView> = T::ENTREES.iter().map(|e| ctx.vue_ou_vide(e)).collect();
         let refs: Vec<&wgpu::TextureView> = vues.iter().collect();
         ctx.dessiner(&pipeline, &sortie.vue, &u, &refs);

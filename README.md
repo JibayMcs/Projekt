@@ -62,6 +62,27 @@ cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt sort
 le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même chemin dans
 `projekt-engine`.
 
+## Dépendances système (Linux)
+
+Sous Linux, la compilation demande des en-têtes système, en plus de Rust stable (Debian, Ubuntu) :
+
+```
+sudo apt install pkg-config libpulse-dev libasound2-dev
+sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libclang-dev
+```
+
+- `libpulse-dev` (obligatoire) : en-têtes de PulseAudio pour `projekt-audio`, qui lit les sources
+  « monitor » de PulseAudio et PipeWire (`libpulse-sys`). Sans eux, la compilation échoue.
+- `libasound2-dev` : ALSA, utilisé par `cpal` pour la capture audio (`alsa-sys`).
+- `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswscale-dev`, `libclang-dev` : ffmpeg du
+  système pour la lecture vidéo, activée par défaut dans `projekt-app` (feature `ffmpeg`,
+  `libclang-dev` pour bindgen). `cargo build --no-default-features` compile sans elle ; le build
+  partagé de `scripts/ffmpeg-dev.sh` est une autre voie (voir `docs/video-v3.md`).
+- À l'exécution, la liste des écrans passe par `xrandr` sous Linux (`crates/projekt-app/src/ecrans.rs`),
+  et le rendu par un pilote Vulkan, GL ou Metal selon la plateforme.
+
+Pour la cible Windows, voir la section « Windows ».
+
 ## Éditeur de nœuds
 
 Sélection multiple (clic, Maj+clic, Maj+glisser pour un rectangle, Ctrl+A), déplacement et
@@ -164,6 +185,87 @@ cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt pend
 L'option `--snapshot-position <noires>` simule un transport Ableton arrêté à cette position, comme
 un Live réel le ferait : les nœuds `ableton.*` lisent cet état. Sans l'option, le rendu se fait
 sans état Ableton (valeurs neutres).
+
+- `soleil.projekt` : un clip sur la vidéo du Soleil (`examples/v3/media/soleil.mp4`, à télécharger
+  comme indiqué dans `examples/v3/media/LISEZMOI.md`). Le graphe reste lisible grâce à trois
+  composants (sous-graphes) :
+  - « Source (Soleil ou repli) » : la vidéo sur un bruit animé orangé. Sans fichier vidéo, le nœud
+    vidéo signale l'erreur, sa sortie reste transparente et le repli orangé s'affiche seul.
+  - « Lignes de niveau » : contours en lignes de niveau sur la granulation de la source, avec sa
+    propre analyse audio (médiums) qui fait défiler les lignes.
+  - « Disque solaire » : incrustation par luminance qui isole le disque, mélangé à 30 % au rendu.
+
+  Hors composants : une caméra orbitale, un relief 3D en sphère (profondeur = luminance de la
+  source, couleurs = carte de couleurs), des particules émises par les zones brillantes, et un
+  datamosh qui reçoit les vecteurs de mouvement du codec (sortie « mouvement » du composant
+  Source, une cellule de 8 x 8 pixels par vecteur, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
+  l'attaque des basses déclenche les particules (explosion) et le datamosh (image figée). Ces
+  canaux viennent de `audio.analyse` sur « sortie système ». La carte de couleurs suit la phase
+  de la mesure du transport Ableton (`bar`) : sans Live, elle reste à sa valeur de base.
+
+  Le nœud vidéo est en mode « Calé sur l'horloge du projet » : il attend l'image voulue, donc un
+  rendu hors ligne est déterministe. Pour le rendre sans fenêtre :
+
+  ```
+  cargo run -p projekt-app -- --snapshot examples/v3/soleil.projekt soleil.png
+  ```
+
+  `--snapshot` signale désormais un nœud en erreur sur stderr (avertissement) et rend quand même
+  l'image, au lieu d'échouer : c'est ce qui permet de rendre le repli sans vidéo.
+
+- `systeme-solaire-3d.projekt` : un système solaire en vraie scène 3D (nœuds Scène 3D, sans
+  shader), sur la même idée que `voyage.wgsl` : un voyage dans un système de soleils, piloté par
+  la musique. Le graphe est découpé en composants (sous-graphes), disposé par colonnes selon le même
+  principe que la commande Ranger (`projekt_graph::rangement`) :
+  - « Transport : Ableton, lecteur ou clic » : trois sources de temps en noires (Ableton Live
+    par Projekt Link, Lecteur audio sur `media/musique.mp3`, clic généré à 120 BPM). Une seule
+    est pondérée à 1 (les constantes « Poids … ») ; par défaut c'est Ableton, sans Live la caméra
+    reste immobile. Pour choisir une autre source, mettre 1 sur son poids et 0 sur les deux autres.
+  - « Soleil : vidéo recolorée » : `media/soleil.mp4` passée dans une carte de couleurs
+    (noir, rouge, orange, jaune) ; « Soleil central » en fait l'émission d'une sphère de rayon 2,4.
+  - « Planètes : orbites » (6 sphères en instances sur orbites), « Pendules : 34 billes sur
+    orbites » (34 instances sur orbites), « Lumière du Soleil » (ponctuelle au centre),
+    « Champ d'étoiles » (bruit seuillé, en environnement).
+  - Hors composants : la caméra fait un tour du système en 898 noires ; sa distance suit les
+    basses et son champ l'attaque des basses (coup de zoom) ; son élévation suit les médiums.
+    Le Soleil gonfle avec les basses, le halo du rendu aussi. Les traînées viennent d'une
+    rétroaction de la sortie (persistance de 0,12 s, indépendante de la cadence) éclaircie
+    avec le rendu. La poussière est émise par les parties
+    brillantes du rendu, et explose sur l'attaque des basses.
+
+  Médias : `media/soleil.mp4` est à télécharger comme indiqué dans `examples/v3/media/LISEZMOI.md`
+  (ou à générer, voir plus bas). `media/musique.mp3` est optionnel, mais tant qu'il manque, le
+  nœud « Lecteur audio » signale une erreur (avertissement sur stderr) ; les autres sources
+  restent valides. La vidéo est en mode « Libre » : sur un fichier généré, le mode « Calé sur
+  l'horloge » attendait plus de 10 s la première image à partir d'une position non nulle, et le
+  Soleil restait noir au rendu hors ligne.
+
+  Rendu sans fenêtre à plusieurs positions d'Ableton (le transport est simulé, comme pour les
+  pendules) :
+
+  ```
+  cargo run -p projekt-app -- --snapshot examples/v3/systeme-solaire-3d.projekt systeme.png --snapshot-position 300
+  ```
+
+  Vidéo de remplacement, générée par ffmpeg (1920x1080, 20 s, un disque lumineux bruité) :
+
+  ```sh
+  ffmpeg -f lavfi -i "color=c=black:s=1920x1080:d=20:r=30,geq=lum='clip(230*exp(-pow(hypot(X-960,Y-540)/560,2))+60*random(0)*exp(-pow(hypot(X-960,Y-540)/700,2))+25*sin(hypot(X-960,Y-540)/23+T*2),0,255)':cb=128:cr=128" -c:v libx264 -pix_fmt yuv420p media/soleil.mp4
+  ```
+
+  Vérification : à `--snapshot-position` 0, 150, 300, 600 et 800, les cinq images sont non noires
+  et diffèrent (la caméra tourne). Les rendus ont été faits avec `--release`, sans fenêtre,
+  sur une machine partagée.
+
+Cadence mesurée (1080p, sortie 1920x1080, vidéo H.264 1080p générée par ffmpeg, `--release`,
+300 images après échauffement, une seule mesure sur une machine partagée) : **195 i/s** (datamosh en mode « 1/4 (fin) », alors le défaut ; depuis, le défaut est « 1/8 (rapide) » et la mesure n'a pas été refaite), donc
+temps réel. Avant le réglage du datamosh (estimation de mouvement GPU, blocs 8 x 8, sans
+vecteurs du codec), la même mesure donnait 18 i/s : c'est le goulot de l'estimation, pas le
+reste du graphe (la source seule tourne à plus de 350 i/s).
+
+```
+cargo test -p projekt-engine --release --features video mesure_de_cadence_soleil -- --ignored --nocapture
+```
 
 ## Tests
 

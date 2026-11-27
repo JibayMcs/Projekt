@@ -262,6 +262,12 @@ impl Graph {
     /// Nœud calculé qui alimente l'entrée `to`, en suivant le lien puis les ports de
     /// composant traversés (`None` si la chaîne n'aboutit pas : entrée ou port non relié).
     pub fn source_effective(&self, to: &PortRef) -> Option<NodeId> {
+        self.sortie_effective(to).map(|p| p.node)
+    }
+
+    /// Comme [`Graph::source_effective`], avec le port de sortie du nœud calculé (un nœud peut
+    /// avoir plusieurs sorties, ex. `texture.video` et sa sortie « mouvement »).
+    pub fn sortie_effective(&self, to: &PortRef) -> Option<PortRef> {
         let mut from = self.links().find(|l| l.to == *to)?.from.clone();
         for _ in 0..=self.nodes.len() {
             let n = self.node(from.node)?;
@@ -274,10 +280,18 @@ impl Graph {
                     let c = n.parent?;
                     from = self.links().find(|l| l.to.node == c && l.to.port == n.nom)?.from.clone();
                 }
-                _ => return Some(from.node),
+                _ => return Some(from),
             }
         }
         None
+    }
+
+    /// Comme [`Graph::entrees_effectives`], avec le port de sortie qui alimente chaque entrée.
+    pub fn entrees_effectives_ports(&self, id: NodeId) -> BTreeMap<String, PortRef> {
+        self.links()
+            .filter(|l| l.to.node == id)
+            .filter_map(|l| self.sortie_effective(&l.to).map(|s| (l.to.port.clone(), s)))
+            .collect()
     }
 
     /// Entrées reliées du nœud `id` et le nœud calculé qui alimente chacune, ports de

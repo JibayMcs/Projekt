@@ -8,7 +8,11 @@ use std::rc::Rc;
 
 use projekt_graph::{FormatTexture, Node, NodeId, NodeKindDef, ParamValue};
 
+use crate::compute::PipelineCompute;
+use crate::geometrie::Geometrie;
+use crate::liaisons::{Liaison, TypeLiaison};
 use crate::plein_ecran::{PipelinePleinEcran, Uniformes};
+use crate::rendu3d::{Cible3d, ConfigRendu3d, Dessin, PipelineRendu3d};
 
 /// Ce que fait un nœud à chaque recalcul. L'instance est propre au nœud : ses champs sont
 /// son état persistant d'une image à l'autre (image précédente pour la rétroaction,
@@ -30,10 +34,30 @@ pub trait Operateur {
     /// n'arrête jamais le rendu : le nœud garde sa dernière image valide.
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String>;
 
+    /// Faux tant que le nœud attend une donnée externe pour produire son image (première image
+    /// d'une vidéo pas encore décodée). Le rendu hors ligne (`--snapshot`) attend qu'il soit prêt.
+    fn pret(&self) -> bool {
+        true
+    }
+
     /// Texte d'information affiché sur le nœud, relevé après chaque évaluation (par exemple
     /// l'accélérateur, la résolution et la cadence d'une vidéo).
     fn info(&self) -> Option<String> {
         None
+    }
+
+    /// Textures des sorties Texture autres que la principale (`sortie`), par nom de port : les
+    /// nœuds en aval reliés à ce port les reçoivent à la place de la texture de sortie. Relevées
+    /// après chaque évaluation ; l'opérateur les crée et les remplit lui-même (le moteur ne
+    /// les gère pas). Le `format` d'un [`TextureNoeud`] secondaire est indicatif.
+    /// Commande envoyée au nœud depuis l'extérieur (interface, MCP), hors paramètres : par
+    /// exemple `lecture`, `pause` ou `aller_a` pour `audio.lecteur`. Par défaut, aucune.
+    fn commande(&mut self, nom: &str, _valeur: f32) -> Result<(), String> {
+        Err(format!("ce nœud n'a pas de commande « {nom} »"))
+    }
+
+    fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {
+        Vec::new()
     }
 }
 
@@ -46,6 +70,9 @@ pub enum Resultat {
     Valeur(f32),
     /// Canaux nommés (nœuds Canaux) : `(nom, valeur)`, dans l'ordre de la liste.
     Canaux(Vec<(String, f32)>),
+    /// Géométrie produite (nœuds Geometrie) : elle devient la valeur du port de sortie `Geometrie`
+    /// pour les nœuds en aval. Le nœud a aussi dessiné son aperçu dans la texture de sortie.
+    Geometrie(Rc<Geometrie>),
     /// Le nœud montre la texture reçue sur cette entrée, sans copie (ex. `sortie.ecran`).
     Relais(String),
     /// Rien n'a changé : les dépendants gardent leur résultat.
@@ -117,6 +144,16 @@ impl<'a> Params<'a> {
     }
 
     /// Valeur du paramètre (celle du nœud, sinon le défaut du registre, sinon `Float(0)`).
+    /// Empreinte de tous les paramètres (valeurs du nœud et valeurs liées résolues) : change
+    /// dès qu'un paramètre change. Sert aux opérateurs qui mettent leur résultat en cache.
+    pub fn empreinte(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        format!("{:?}", self.noeud.params).hash(&mut h);
+        format!("{:?}", self.resolus).hash(&mut h);
+        h.finish()
+    }
+
     pub fn valeur(&self, id: &str) -> ParamValue {
         if let Some(v) = self.resolus.and_then(|r| r.get(id)) {
             return v.clone();
@@ -197,6 +234,8 @@ pub struct Entree {
     pub valeur: Option<f32>,
     /// Tous les canaux nommés du nœud amont (entrées Canaux).
     pub canaux: Vec<(String, f32)>,
+    /// Géométrie du nœud amont (entrées Geometrie).
+    pub geometrie: Option<Rc<Geometrie>>,
 }
 
 /// Ressources partagées par tous les opérateurs : sampler, texture vide, pipelines en cache.
@@ -204,6 +243,8 @@ pub struct Ressources {
     pub(crate) sampler: wgpu::Sampler,
     pub(crate) vide: wgpu::TextureView,
     pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<PipelinePleinEcran>, String>>,
+    pipelines_compute: HashMap<String, Result<Rc<PipelineCompute>, String>>,
+    pipelines_3d: HashMap<(String, wgpu::TextureFormat), Result<Rc<PipelineRendu3d>, String>>,
 }
 
 impl Ressources {
@@ -226,7 +267,7 @@ impl Ressources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, vide, pipelines: HashMap::new() }
+        Self { sampler, vide, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new() }
     }
 }
 
@@ -248,6 +289,10 @@ pub struct Contexte<'a> {
     pub params: Params<'a>,
     /// Temps en secondes.
     pub temps: f32,
+    /// Durée écoulée depuis le calcul précédent de ce nœud, en secondes (0 au premier calcul,
+    /// ou si le temps n'a pas bougé ; bornée à une seconde). Propre au nœud : un nœud évalué
+    /// une image sur deux (aperçu animé) reçoit le temps écoulé depuis son propre dernier calcul. Exposée aux shaders dans `u.globales.w`. Voir `docs/ajouter-un-noeud.md`.
+    pub dt: f32,
     /// Texture de sortie du nœud (nœuds Texture seulement), déjà à la résolution et au
     /// format résolus pour ce nœud.
     pub sortie: Option<&'a TextureNoeud>,
@@ -305,6 +350,12 @@ impl<'a> Contexte<'a> {
             return None;
         }
         crate::texture_de(self.etats, id)
+    }
+
+    /// Géométrie reçue sur l'entrée `port` (partagée : comparer par `Rc::ptr_eq` pour savoir si
+    /// elle a changé).
+    pub fn geometrie(&self, port: &str) -> Option<&Rc<Geometrie>> {
+        self.entrees.get(port)?.geometrie.as_ref()
     }
 
     /// Valeur reçue sur l'entrée `port` : premier canal du nœud amont.
@@ -371,6 +422,56 @@ impl<'a> Contexte<'a> {
         textures: &[&wgpu::TextureView],
     ) {
         pipeline.dessiner(self.device, self.encodeur, &self.ressources.sampler, cible, uniformes, textures);
+    }
+
+    /// Pipeline compute mis en cache sous `cle` : compilé à la première demande (`source` n'est
+    /// appelée que alors), partagé entre les nœuds, erreur de compilation comprise. Les
+    /// ressources sont dans le groupe 0, au binding égal à leur position dans `types`.
+    /// Une clé qui dépend du code utilisateur doit en contenir une empreinte.
+    pub fn pipeline_compute(
+        &mut self,
+        cle: &str,
+        entree: &str,
+        types: &[TypeLiaison],
+        source: impl FnOnce() -> String,
+    ) -> Result<Rc<PipelineCompute>, String> {
+        let device = self.device;
+        self.ressources
+            .pipelines_compute
+            .entry(cle.to_string())
+            .or_insert_with(|| PipelineCompute::compiler(device, cle, &source(), entree, types).map(Rc::new))
+            .clone()
+    }
+
+    /// Encode une passe compute de `groupes` groupes de travail.
+    pub fn calculer(&mut self, pipeline: &PipelineCompute, liaisons: &[Liaison<'_>], groupes: [u32; 3]) {
+        pipeline.executer(self.device, self.encodeur, liaisons, groupes);
+    }
+
+    /// Pipeline de rendu 3D mis en cache sous `cle` (et le format de `config`).
+    pub fn pipeline_3d(
+        &mut self,
+        cle: &str,
+        config: &ConfigRendu3d,
+        source: impl FnOnce() -> String,
+    ) -> Result<Rc<PipelineRendu3d>, String> {
+        let device = self.device;
+        self.ressources
+            .pipelines_3d
+            .entry((cle.to_string(), config.format))
+            .or_insert_with(|| PipelineRendu3d::compiler(device, cle, &source(), config).map(Rc::new))
+            .clone()
+    }
+
+    /// Encode une passe de rendu 3D (voir [`PipelineRendu3d::dessiner`]).
+    pub fn dessiner_3d(
+        &mut self,
+        pipeline: &PipelineRendu3d,
+        cible: &Cible3d<'_>,
+        liaisons: &[Liaison<'_>],
+        dessin: &Dessin<'_>,
+    ) {
+        pipeline.dessiner(self.device, self.encodeur, cible, liaisons, dessin);
     }
 
     /// Crée une texture de travail (passes intermédiaires, image précédente...), utilisable

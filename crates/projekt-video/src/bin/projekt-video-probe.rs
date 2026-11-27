@@ -42,7 +42,7 @@ fn lire_args() -> Result<Args, String> {
 
 /// Décode jusqu'à `max` images (0 = tout le fichier) et rend (images, secondes).
 fn passe(args: &Args, etape: DecodeStage) -> Result<(usize, f64, projekt_video::StreamInfo), String> {
-    let opts = DecoderOptions { hw: args.hw, output: args.sortie, allow_software_fallback: true };
+    let opts = DecoderOptions { hw: args.hw, output: args.sortie, allow_software_fallback: true, ..Default::default() };
     let mut d = VideoDecoder::open(&args.fichier, opts).map_err(|e| e.to_string())?;
     let t0 = Instant::now();
     let mut n = 0usize;
@@ -75,7 +75,7 @@ fn main() -> ExitCode {
         }
     };
     let t = Instant::now();
-    let mut ouverture = match VideoDecoder::open(&args.fichier, DecoderOptions { hw: args.hw, output: args.sortie, allow_software_fallback: true }) {
+    let mut ouverture = match VideoDecoder::open(&args.fichier, DecoderOptions { hw: args.hw, output: args.sortie, allow_software_fallback: true, ..Default::default() }) {
         Ok(d) => d,
         Err(e) => {
             println!("ECHEC ouverture ({}) : {e}", args.hw);

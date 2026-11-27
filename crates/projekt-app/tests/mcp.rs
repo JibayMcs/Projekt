@@ -7,8 +7,9 @@ use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
 
 use projekt_app::mcp::{self, HoteMcp};
+use projekt_app::projet::Projet;
 use projekt_engine::Engine;
-use projekt_graph::{Graph, History};
+use projekt_graph::Graph;
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, ClientConfig, ContentBlock};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -85,7 +86,8 @@ fn le_serveur_expose_les_outils_et_passe_par_history() {
     let serveur = mcp::lancer(0).expect("serveur MCP de test");
     let url = serveur.serveur.url();
 
-    let mut history = History::new(Graph::new());
+    let mut projet = Projet::depuis_graphe(Graph::new(), None);
+    let mut principal = None;
     let mut moteur = match Engine::new_headless() {
         Ok(e) => Some(e),
         Err(e) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
@@ -114,10 +116,13 @@ fn le_serveur_expose_les_outils_et_passe_par_history() {
             Err(TryRecvError::Empty) => {}
         }
         let mut hote = HoteMcp {
-            history: &mut history,
+            projet: &mut projet,
+            principal: &mut principal,
             moteur: moteur.as_mut(),
             composant: None,
             temps: 0.0,
+            projet_remplace: false,
+            reglages: None,
         };
         serveur.pont.traiter_une(&mut hote, Duration::from_millis(10));
     };
@@ -128,8 +133,8 @@ fn le_serveur_expose_les_outils_et_passe_par_history() {
     }
     assert_eq!(ableton["disponible"], json!(false), "sans Link, get_ableton le dit");
     // Après le redo du scénario, les deux nœuds sont de nouveau dans le projet.
-    assert_eq!(history.graph().nodes().count(), 2);
-    assert!(history.can_undo());
+    assert_eq!(projet.history.graph().nodes().count(), 2);
+    assert!(projet.history.can_undo());
 }
 
 #[test]

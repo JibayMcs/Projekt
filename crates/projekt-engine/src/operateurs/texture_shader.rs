@@ -13,7 +13,8 @@ use crate::{Contexte, Operateur, Params, PipelinePleinEcran, Resultat, Uniformes
 ///   gauche), comme le code par défaut du registre ; l'ancien `fn effet(uv)` reste accepté
 ///   via [`ADAPTATEUR_EFFET`] ;
 /// - `t` est le temps en secondes, c'est `u.q.x` ; le préambule le transmet à chaque image ;
-/// - `p1`..`p4` sont les paramètres du nœud (`u.p.x`..`u.p.w`), `a` et `b` les entrées,
+/// - `p1`..`p8` sont les paramètres du nœud (`u.p.x`..`u.p.w`, puis `u.r.x`..`u.r.w`), `c1` et
+///   `c2` ses deux couleurs RGBA (`u.s`, `u.t`), `a` et `b` les entrées,
 ///   `smp` le sampler et `echantillon(tex, uv)` lit une texture ;
 /// - `u` (uniformes) est visible du code : y lire le temps par `u.q` est reconnu comme
 ///   une dépendance temporelle (voir [`utilise_le_temps`]).
@@ -22,6 +23,12 @@ var<private> p1: f32;
 var<private> p2: f32;
 var<private> p3: f32;
 var<private> p4: f32;
+var<private> p5: f32;
+var<private> p6: f32;
+var<private> p7: f32;
+var<private> p8: f32;
+var<private> c1: vec4<f32>;
+var<private> c2: vec4<f32>;
 
 fn echantillon(tex: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
     return textureSampleLevel(tex, smp, uv, 0.0);
@@ -33,6 +40,12 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     p2 = u.p.y;
     p3 = u.p.z;
     p4 = u.p.w;
+    p5 = u.r.x;
+    p6 = u.r.y;
+    p7 = u.r.z;
+    p8 = u.r.w;
+    c1 = u.s;
+    c2 = u.t;
     return image(in.uv, u.q.x);
 }
 "#;
@@ -115,8 +128,10 @@ impl Operateur for Shader {
         let u = Uniformes {
             p: [p("p1"), p("p2"), p("p3"), p("p4")],
             q: [ctx.temps, 0.0, 0.0, 0.0],
-            r: [0.0; 4],
-            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0],
+            r: [p("p5"), p("p6"), p("p7"), p("p8")],
+            s: ctx.params.couleur("c1"),
+            t: ctx.params.couleur("c2"),
+            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, ctx.dt],
             ..Default::default()
         };
         let (va, vb) = (ctx.vue_ou_vide("a"), ctx.vue_ou_vide("b"));

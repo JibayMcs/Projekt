@@ -1,0 +1,927 @@
+{
+  "version": 1,
+  "next_id": 54,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "audio.analyse",
+      "nom": "Musique (sortie système)",
+      "position": [
+        0.0,
+        796.0
+      ],
+      "params": {
+        "device": {
+          "Texte": "sortie système"
+        },
+        "gain": {
+          "Float": 1.5
+        },
+        "lissage": {
+          "Float": 0.35
+        }
+      }
+    },
+    "4": {
+      "id": 4,
+      "kind": "composant",
+      "nom": "Source (Soleil ou repli)",
+      "position": [
+        0.0,
+        324.0
+      ],
+      "params": {}
+    },
+    "5": {
+      "id": 5,
+      "kind": "texture.bruit",
+      "nom": "Bruit de repli",
+      "position": [
+        40.0,
+        120.0
+      ],
+      "params": {
+        "echelle": {
+          "Float": 3.0
+        },
+        "graine": {
+          "Int": 7
+        },
+        "vitesse": {
+          "Float": 0.4
+        }
+      },
+      "parent": 4
+    },
+    "6": {
+      "id": 6,
+      "kind": "texture.carte_couleurs",
+      "nom": "Repli orangé",
+      "position": [
+        336.0,
+        160.0
+      ],
+      "params": {
+        "couleur_1": {
+          "Couleur": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "couleur_2": {
+          "Couleur": [
+            0.6,
+            0.15,
+            0.02,
+            1.0
+          ]
+        },
+        "couleur_3": {
+          "Couleur": [
+            1.0,
+            0.55,
+            0.1,
+            1.0
+          ]
+        },
+        "nombre": {
+          "Int": 3
+        },
+        "vitesse": {
+          "Float": 0.02
+        }
+      },
+      "parent": 4
+    },
+    "7": {
+      "id": 7,
+      "kind": "texture.video",
+      "nom": "Soleil (vidéo)",
+      "position": [
+        50.248535,
+        369.90625
+      ],
+      "params": {
+        "acceleration": {
+          "Int": 0
+        },
+        "ajustement": {
+          "Int": 0
+        },
+        "boucle": {
+          "Bool": true
+        },
+        "fichier": {
+          "Texte": "media/soleil.mp4"
+        },
+        "lecture": {
+          "Bool": true
+        },
+        "mode_temps": {
+          "Int": 0
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "vecteurs_mouvement": {
+          "Bool": false
+        },
+        "vitesse": {
+          "Float": 1.0
+        }
+      },
+      "parent": 4
+    },
+    "8": {
+      "id": 8,
+      "kind": "texture.composite",
+      "nom": "Vidéo sur le repli",
+      "position": [
+        632.0,
+        216.0
+      ],
+      "params": {
+        "mode": {
+          "Int": 0
+        },
+        "opacite": {
+          "Float": 1.0
+        }
+      },
+      "parent": 4
+    },
+    "9": {
+      "id": 9,
+      "kind": "composant.sortie",
+      "nom": "sortie",
+      "position": [
+        928.0,
+        280.0
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 4
+    },
+    "10": {
+      "id": 10,
+      "kind": "composant.sortie",
+      "nom": "mouvement",
+      "position": [
+        350.33463,
+        549.1661
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 4
+    },
+    "11": {
+      "id": 11,
+      "kind": "composant",
+      "nom": "Lignes de niveau",
+      "position": [
+        296.0,
+        312.0
+      ],
+      "params": {}
+    },
+    "12": {
+      "id": 12,
+      "kind": "composant.entree",
+      "nom": "entree",
+      "position": [
+        40.0,
+        120.0
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 11
+    },
+    "13": {
+      "id": 13,
+      "kind": "audio.analyse",
+      "nom": "Analyse audio (médiums)",
+      "position": [
+        40.0,
+        336.0
+      ],
+      "params": {
+        "device": {
+          "Texte": "sortie système"
+        },
+        "gain": {
+          "Float": 1.5
+        },
+        "lissage": {
+          "Float": 0.7
+        }
+      },
+      "parent": 11
+    },
+    "14": {
+      "id": 14,
+      "kind": "texture.contours",
+      "nom": "Lignes de niveau de la granulation",
+      "position": [
+        336.0,
+        180.0
+      ],
+      "params": {
+        "couleur": {
+          "Couleur": [
+            1.0,
+            0.6,
+            0.15,
+            1.0
+          ]
+        },
+        "defilement": {
+          "Float": 0.0
+        },
+        "epaisseur": {
+          "Float": 1.0
+        },
+        "fond": {
+          "Couleur": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "mode": {
+          "Int": 1
+        },
+        "niveaux": {
+          "Int": 10
+        },
+        "seuil": {
+          "Float": 0.2
+        }
+      },
+      "liaisons": {
+        "defilement": {
+          "source": 13,
+          "canal": "mediums",
+          "echelle": 3.0,
+          "decalage": 0.0,
+          "plage": [
+            -10.0,
+            10.0
+          ]
+        }
+      },
+      "parent": 11
+    },
+    "15": {
+      "id": 15,
+      "kind": "composant.sortie",
+      "nom": "sortie",
+      "position": [
+        632.0,
+        247.0
+      ],
+      "params": {
+        "type": {
+          "Int": 0
+        }
+      },
+      "parent": 11
+    },
+    "44": {
+      "id": 44,
+      "kind": "audio.analyse",
+      "nom": "Montée (très lissée)",
+      "position": [
+        0.0,
+        150.0
+      ],
+      "params": {
+        "device": {
+          "Texte": "sortie système"
+        },
+        "gain": {
+          "Float": 1.5
+        },
+        "lissage": {
+          "Float": 0.985
+        }
+      }
+    },
+    "45": {
+      "id": 45,
+      "kind": "texture.couleur",
+      "nom": "Noir (départ)",
+      "position": [
+        0.0,
+        580.0
+      ],
+      "params": {
+        "couleur": {
+          "Couleur": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        }
+      }
+    },
+    "46": {
+      "id": 46,
+      "kind": "texture.retroaction",
+      "nom": "Vent solaire",
+      "position": [
+        296.0,
+        568.0
+      ],
+      "params": {
+        "cible": {
+          "Int": 47
+        },
+        "reinitialiser": {
+          "Bool": false
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        }
+      }
+    },
+    "47": {
+      "id": 47,
+      "kind": "texture.shader",
+      "nom": "Deus Ex Solaris",
+      "position": [
+        592.0,
+        308.0
+      ],
+      "params": {
+        "c1": {
+          "Couleur": [
+            1.0,
+            0.55,
+            0.15,
+            1.0
+          ]
+        },
+        "c2": {
+          "Couleur": [
+            0.75,
+            0.85,
+            1.0,
+            1.0
+          ]
+        },
+        "code": {
+          "Texte": "// Deus Ex Solaris : le Soleil (vidéo NASA) animé par la musique (analyse de la sortie système).\n// Entrées : a = vidéo du Soleil, b = image précédente (vent solaire, traînées).\n// p1 montée (niveau très lissé), p2 basses, p3 attaque des basses, p4 aigus,\n// p5 attaque des aigus, p6 médiums, p7 attaque des médiums, p8 aigus lents (montée des aigus).\n// c1 : teinte chaude (couronne), c2 : teinte de l'apogée (aigus).\n\nfn h21(p: vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453); }\n\nfn bruit(p: vec2<f32>) -> f32 {\n  let i = floor(p);\n  let f = fract(p);\n  let w = f * f * (3.0 - 2.0 * f);\n  return mix(mix(h21(i), h21(i + vec2<f32>(1.0, 0.0)), w.x),\n             mix(h21(i + vec2<f32>(0.0, 1.0)), h21(i + vec2<f32>(1.0, 1.0)), w.x), w.y);\n}\n\nfn tourner(v: vec2<f32>, a: f32) -> vec2<f32> {\n  let c = cos(a);\n  let s = sin(a);\n  return vec2<f32>(c * v.x - s * v.y, s * v.x + c * v.y);\n}\n\n// Crâne caché dans le plasma : 0 = absent, 1 = bien visible. Reste à peine distinguable,\n// ressort un peu avec la montée et sur les impacts de basse.\nconst CRANE: f32 = 0.7;\n\nfn ellipse(p: vec2<f32>, c: vec2<f32>, r: vec2<f32>) -> f32 {\n  let q = (p - c) / r;\n  return (length(q) - 1.0) * min(r.x, r.y);\n}\n\nfn boite(p: vec2<f32>, c: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {\n  let d = abs(p - c) - b + vec2<f32>(r);\n  return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0) - r;\n}\n\nfn union_douce(a: f32, b: f32, k: f32) -> f32 {\n  let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);\n  return mix(b, a, h) - k * h * (1.0 - h);\n}\n\n// Crâne de face en distance signée, p centré sur le disque solaire (y vers le haut,\n// hauteur totale environ 0.5). Renvoie (os, cavités) : os < 0 dans le crâne,\n// cavités < 0 dans les orbites, le nez et entre les dents.\nfn crane(p0: vec2<f32>) -> vec2<f32> {\n  let p = vec2<f32>(abs(p0.x), p0.y);\n  // Boîte crânienne, pommettes, mâchoire.\n  var os = ellipse(p, vec2<f32>(0.0, 0.07), vec2<f32>(0.19, 0.2));\n  os = union_douce(os, ellipse(p, vec2<f32>(0.1, -0.06), vec2<f32>(0.07, 0.05)), 0.04);\n  os = union_douce(os, boite(p, vec2<f32>(0.0, -0.125), vec2<f32>(0.105, 0.06), 0.035), 0.05);\n  // Tempes creusées sous la boîte crânienne.\n  os = max(os, -ellipse(p, vec2<f32>(0.2, -0.04), vec2<f32>(0.05, 0.08)));\n  // Orbites légèrement inclinées, nez en cœur inversé.\n  let oe = p - vec2<f32>(0.075, -0.01);\n  let orbite = ellipse(vec2<f32>(oe.x * 0.97 + oe.y * 0.25, oe.y * 0.97 - oe.x * 0.25), vec2<f32>(0.0), vec2<f32>(0.052, 0.044));\n  let nez = max(ellipse(p, vec2<f32>(0.012, -0.08), vec2<f32>(0.022, 0.035)), p.y + 0.105 - p.x * 1.5);\n  // Dents : fentes verticales le long de la ligne de la bouche.\n  let ligne = abs(p.y + 0.145) - 0.022;\n  let fente = abs(fract(p.x / 0.024 + 0.5) - 0.5) * 0.024 - 0.0025;\n  let dents = max(max(ligne, -fente), p.x - 0.07);\n  let bouche = max(abs(p.y + 0.145) - 0.003, p.x - 0.075);\n  let cav = min(min(orbite, nez), min(dents, bouche));\n  return vec2<f32>(os, cav);\n}\n\nfn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n  let montee = clamp(p1 * 1.6, 0.0, 1.0);\n  let basse = clamp(p2, 0.0, 1.5);\n  let kick = clamp(p3, 0.0, 1.0);\n  let aigu = clamp(p4, 0.0, 1.5);\n  let hat = clamp(p5, 0.0, 1.0);\n  let medium = clamp(p6, 0.0, 1.5);\n  let snare = clamp(p7, 0.0, 1.0);\n  let apogee = clamp(p8 * 1.8, 0.0, 1.0);\n  let aspect = u.globales.y / max(u.globales.z, 1.0);\n\n  // Caméra : lente plongée vers le Soleil avec la montée, à-coup sur le kick, dérive.\n  let centre = vec2<f32>(0.5) + vec2<f32>(sin(t * 0.05), cos(t * 0.037)) * 0.02 * (1.0 - montee);\n  let zoom = 0.88 + 0.3 * montee + 0.05 * kick;\n  var q = (uv - centre) * vec2<f32>(aspect, 1.0);\n  q = tourner(q, sin(t * 0.03) * 0.06 + montee * 0.12) / zoom;\n  // Chaleur : ondulation du plasma sur les médiums.\n  let ond = vec2<f32>(bruit(q * 9.0 + vec2<f32>(t * 0.6, 0.0)), bruit(q * 9.0 + vec2<f32>(0.0, t * 0.5))) - vec2<f32>(0.5);\n  q += ond * (0.002 + 0.01 * medium);\n  // Tranches décalées sur la snare.\n  let bande = floor(uv.y * 40.0);\n  q.x += (h21(vec2<f32>(bande, floor(t * 20.0))) - 0.5) * snare * 0.05;\n  // Crâne : le plasma se courbe légèrement autour de ses contours (réfraction),\n  // il suit le Soleil (zoom, rotation) et respire avec la musique.\n  let presence = min(CRANE * (0.85 + 0.5 * montee + 0.6 * kick + 0.3 * basse), 1.0);\n  let pc = vec2<f32>(q.x, -q.y) * 0.8 + vec2<f32>(sin(t * 0.21) * 0.004, 0.02);\n  let sk = crane(pc);\n  let e = 0.004;\n  let gx = crane(pc + vec2<f32>(e, 0.0)).y - sk.y;\n  let gy = crane(pc + vec2<f32>(0.0, e)).y - sk.y;\n  q -= vec2<f32>(gx, -gy) / e * 0.004 * presence * (1.0 - smoothstep(0.0, 0.03, abs(sk.y)));\n  let tuv = q / vec2<f32>(aspect, 1.0) + vec2<f32>(0.5);\n  // Hors de l'image : noir (pas d'étirement des bords).\n  let dedans = step(0.0, tuv.x) * step(tuv.x, 1.0) * step(0.0, tuv.y) * step(tuv.y, 1.0);\n  var col = echantillon(a, tuv).rgb * dedans;\n\n  // Le crâne n'a pas de trait : l'os est un plasma un peu plus dense et chaud, les\n  // cavités un plasma qui s'éteint, avec des bords fondus dans la granulation.\n  let grain = bruit(pc * 14.0 + vec2<f32>(t * 0.2, 0.0)) * 0.7 + bruit(pc * 37.0 - vec2<f32>(0.0, t * 0.3)) * 0.3;\n  let dans_os = 1.0 - smoothstep(-0.03, 0.02, sk.x + (grain - 0.5) * 0.025);\n  let dans_cav = (1.0 - smoothstep(-0.02, 0.015, sk.y + (grain - 0.5) * 0.015)) * dans_os;\n  let lum_crane = dot(col, vec3<f32>(0.33));\n  col *= 1.0 + presence * (0.5 * dans_os - 0.95 * dans_cav);\n  // Liseré de feu au bord des orbites et du nez, comme des boucles coronales.\n  let lisere = exp(-abs(sk.y) * 70.0) * dans_os;\n  col += presence * (0.35 * lisere + 0.08 * dans_os * (1.0 - dans_cav)) * c1.rgb * (lum_crane + 0.08);\n\n  // Rayons : flou radial depuis le centre du disque, nourri par les basses.\n  var rayons = vec3<f32>(0.0);\n  let dir = tuv - vec2<f32>(0.5);\n  for (var i = 1; i <= 12; i++) {\n    let k = 1.0 - f32(i) * (0.018 + 0.02 * basse);\n    rayons += echantillon(a, vec2<f32>(0.5) + dir * k).rgb;\n  }\n  rayons /= 12.0;\n  col += rayons * rayons * (0.1 + 0.6 * basse + 0.5 * kick) * c1.rgb;\n\n  // Étalonnage : sombre et sourd au début, éclatant avec la montée, blanc chaud à l'apogée.\n  let lum = dot(col, vec3<f32>(0.3, 0.59, 0.11));\n  col = mix(vec3<f32>(lum), col, 0.95 + 0.45 * montee);\n  col = mix(col, mix(col, c2.rgb * lum * 1.8, 0.5), apogee * 0.6);\n  col *= 0.7 + 0.6 * montee + 0.35 * kick;\n  col = pow(max(col, vec3<f32>(0.0)), vec3<f32>(1.15 - 0.35 * montee));\n\n  // Scintillement des aigus : grain lumineux sur la couronne.\n  let couronne = smoothstep(0.32, 0.45, length(dir * vec2<f32>(aspect, 1.0)));\n  col += vec3<f32>(h21(uv * 900.0 + vec2<f32>(t * 3.0, t))) * (aigu * 0.08 + hat * 0.25) * couronne * c2.rgb;\n\n  // Vent solaire : l'image précédente s'éloigne du centre (traînées qui s'étirent).\n  let z = (uv - vec2<f32>(0.5)) * (0.985 - 0.02 * kick - 0.01 * basse) + vec2<f32>(0.5);\n  let prec = echantillon(b, z).rgb;\n  col = max(col, (prec - vec3<f32>(0.04)) * (0.55 + 0.2 * montee + 0.1 * basse));\n\n  // Vignette.\n  let v = uv - vec2<f32>(0.5);\n  col *= 1.0 - dot(v, v) * (1.4 - 0.6 * montee);\n  return vec4<f32>(col, 1.0);\n}\n"
+        },
+        "p1": {
+          "Float": 0.0
+        },
+        "p2": {
+          "Float": 0.0
+        },
+        "p3": {
+          "Float": 0.0
+        },
+        "p4": {
+          "Float": 0.0
+        },
+        "p5": {
+          "Float": 0.0
+        },
+        "p6": {
+          "Float": 0.0
+        },
+        "p7": {
+          "Float": 0.0
+        },
+        "p8": {
+          "Float": 0.0
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        }
+      },
+      "liaisons": {
+        "p1": {
+          "source": 44,
+          "canal": "niveau",
+          "echelle": 9.0,
+          "decalage": -0.1
+        },
+        "p2": {
+          "source": 1,
+          "canal": "basses",
+          "echelle": 1.0,
+          "decalage": 0.0
+        },
+        "p3": {
+          "source": 1,
+          "canal": "attaque_basses",
+          "echelle": 1.0,
+          "decalage": 0.0
+        },
+        "p4": {
+          "source": 1,
+          "canal": "aigus",
+          "echelle": 1.0,
+          "decalage": 0.0
+        },
+        "p5": {
+          "source": 1,
+          "canal": "attaque_aigus",
+          "echelle": 1.0,
+          "decalage": 0.0
+        },
+        "p6": {
+          "source": 1,
+          "canal": "mediums",
+          "echelle": 1.0,
+          "decalage": 0.0
+        },
+        "p7": {
+          "source": 1,
+          "canal": "attaque_mediums",
+          "echelle": 1.0,
+          "decalage": 0.0
+        },
+        "p8": {
+          "source": 44,
+          "canal": "aigus",
+          "echelle": 1.6,
+          "decalage": -0.15
+        }
+      }
+    },
+    "48": {
+      "id": 48,
+      "kind": "texture.composite",
+      "nom": "Lignes de niveau",
+      "position": [
+        888.0,
+        413.0
+      ],
+      "params": {
+        "mode": {
+          "Int": 1
+        },
+        "opacite": {
+          "Float": 0.0
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        }
+      },
+      "liaisons": {
+        "opacite": {
+          "source": 1,
+          "canal": "mediums",
+          "echelle": 0.5,
+          "decalage": 0.0
+        }
+      }
+    },
+    "49": {
+      "id": 49,
+      "kind": "texture.particules",
+      "nom": "Éjections",
+      "position": [
+        1184.0,
+        413.0
+      ],
+      "params": {
+        "attracteur_x": {
+          "Float": 0.5
+        },
+        "attracteur_y": {
+          "Float": 0.5
+        },
+        "attraction": {
+          "Float": 0.0
+        },
+        "bruit_echelle": {
+          "Float": 2.0
+        },
+        "bruit_force": {
+          "Float": 0.5
+        },
+        "bruit_vitesse": {
+          "Float": 0.3
+        },
+        "champ_decalage": {
+          "Float": 0.0
+        },
+        "champ_force": {
+          "Float": 1.0
+        },
+        "contraste": {
+          "Float": 2.0
+        },
+        "explosion": {
+          "Float": 0.0
+        },
+        "explosion_nombre": {
+          "Int": 80000
+        },
+        "explosion_vitesse": {
+          "Float": 0.5
+        },
+        "fondu_entree": {
+          "Float": 0.1
+        },
+        "fondu_sortie": {
+          "Float": 0.5
+        },
+        "gravite_x": {
+          "Float": 0.0
+        },
+        "gravite_y": {
+          "Float": 0.0
+        },
+        "intensite": {
+          "Float": 0.6
+        },
+        "nombre": {
+          "Int": 250000
+        },
+        "rendu": {
+          "Int": 1
+        },
+        "seuil": {
+          "Float": 0.55
+        },
+        "taille_debut": {
+          "Float": 2.5
+        },
+        "taille_fin": {
+          "Float": 1.0
+        },
+        "taux": {
+          "Float": 12000.0
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        },
+        "trainee": {
+          "Float": 0.5
+        },
+        "vie": {
+          "Float": 2.0
+        },
+        "vie_alea": {
+          "Float": 0.3
+        },
+        "vitesse": {
+          "Float": 0.03
+        },
+        "vitesse_alea": {
+          "Float": 0.5
+        }
+      },
+      "liaisons": {
+        "explosion": {
+          "source": 1,
+          "canal": "attaque_basses",
+          "echelle": 1.0,
+          "decalage": 0.0
+        }
+      }
+    },
+    "50": {
+      "id": 50,
+      "kind": "texture.composite",
+      "nom": "Ajout des éjections",
+      "position": [
+        1480.0,
+        413.0
+      ],
+      "params": {
+        "mode": {
+          "Int": 1
+        },
+        "opacite": {
+          "Float": 0.0
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        }
+      },
+      "liaisons": {
+        "opacite": {
+          "source": 44,
+          "canal": "niveau",
+          "echelle": 12.0,
+          "decalage": -0.2
+        }
+      }
+    },
+    "52": {
+      "id": 52,
+      "kind": "texture.decalage_chromatique",
+      "nom": "Aberration",
+      "position": [
+        2072.0,
+        425.0
+      ],
+      "params": {
+        "angle": {
+          "Float": 0.0
+        },
+        "intensite": {
+          "Float": 0.0
+        },
+        "mode": {
+          "Int": 0
+        },
+        "tex_format": {
+          "Int": 0
+        },
+        "tex_hauteur": {
+          "Int": 1080
+        },
+        "tex_largeur": {
+          "Int": 1920
+        },
+        "tex_resolution": {
+          "Int": 0
+        }
+      },
+      "liaisons": {
+        "intensite": {
+          "source": 1,
+          "canal": "attaque_aigus",
+          "echelle": 0.012,
+          "decalage": 0.001
+        }
+      }
+    },
+    "53": {
+      "id": 53,
+      "kind": "sortie.ecran",
+      "nom": "Projecteur",
+      "position": [
+        2368.0,
+        452.0
+      ],
+      "params": {
+        "ecran": {
+          "Int": 0
+        }
+      }
+    }
+  },
+  "links": [
+    {
+      "from": {
+        "node": 4,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 11,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 4,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 47,
+        "port": "a"
+      }
+    },
+    {
+      "from": {
+        "node": 5,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 6,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 6,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 8,
+        "port": "dessous"
+      }
+    },
+    {
+      "from": {
+        "node": 7,
+        "port": "mouvement"
+      },
+      "to": {
+        "node": 10,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 7,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 8,
+        "port": "dessus"
+      }
+    },
+    {
+      "from": {
+        "node": 8,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 9,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 11,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 48,
+        "port": "dessus"
+      }
+    },
+    {
+      "from": {
+        "node": 12,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 14,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 14,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 15,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 45,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 46,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 46,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 47,
+        "port": "b"
+      }
+    },
+    {
+      "from": {
+        "node": 47,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 48,
+        "port": "dessous"
+      }
+    },
+    {
+      "from": {
+        "node": 48,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 49,
+        "port": "emission"
+      }
+    },
+    {
+      "from": {
+        "node": 48,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 50,
+        "port": "dessous"
+      }
+    },
+    {
+      "from": {
+        "node": 49,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 50,
+        "port": "dessus"
+      }
+    },
+    {
+      "from": {
+        "node": 50,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 52,
+        "port": "entree"
+      }
+    },
+    {
+      "from": {
+        "node": 52,
+        "port": "sortie"
+      },
+      "to": {
+        "node": 53,
+        "port": "entree"
+      }
+    }
+  ],
+  "resolution": [
+    1920,
+    1080
+  ]
+}

@@ -1,41 +1,64 @@
 //! Interface eframe : éditeur de nœuds, panneau de paramètres, visionneuse, barre d'état,
 //! fenêtre de sortie et fichiers.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui_wgpu::RenderState;
-use egui::{Color32, Key, Modifiers, Pos2, Rect, ViewportBuilder, ViewportId, emath::TSTransform, pos2, vec2};
-use egui_snarl::ui::{SnarlStyle, SnarlWidget};
+use egui::{
+    Color32, Key, Modifiers, Pos2, Rect, RichText, ViewportBuilder, ViewportId, emath::TSTransform,
+    pos2, vec2,
+};
+use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
-use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, registry, resolution};
+use projekt_graph::rangement;
+use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
+mod interface;
+
+use interface::{FilMenu, SourceTransport};
+
+use crate::aide;
 use crate::apercus::Apercus;
 use crate::bibliotheque;
+use crate::catalogue::Catalogue;
 use crate::code::TamponCode;
 use crate::commentaires::{self, EtatCommentaires};
 use crate::courbes::HistoriqueCanaux;
 use crate::presse_papiers::{self, Presse};
 use crate::recherche;
 use crate::ecrans::{self, Ecran};
+use crate::essai;
 use crate::gpu;
 use crate::liaison;
 use crate::mcp::{self, HoteMcp, Mcp};
+use crate::mise_en_page::MiseEnPage;
+use crate::modes_apercu::{self, ModeApercu, ReglagesApercu, Situation};
 use crate::master::{self, Effet, Pilotage};
-use crate::projet::{Configuration, Projet, poser_scene};
+use crate::projet::{Configuration, Projet, enregistrer_document, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
+use crate::theme;
+use crate::toasts::{Niveau, Toasts};
 use crate::vue::{self, Recherche, Vue};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
+/// Période de mise à jour des aperçus animés (30 i/s). Les sorties projecteur, et selon le mode
+/// la visionneuse, sont calculées à chaque image ; les autres aperçus à cette cadence seulement.
+const PERIODE_APERCUS: Duration = Duration::from_millis(33);
 
 pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title("Projekt").with_inner_size([1400.0, 860.0]),
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: gpu::configuration_eframe(),
+        wgpu_options: {
+            let mut wgpu = gpu::configuration_eframe();
+            // Présentation de la surface selon la limite de cadence mémorisée (voir `cadence`).
+            wgpu.surface = Configuration::standard().limite_cadence().surface();
+            wgpu
+        },
         ..Default::default()
     };
     eframe::run_native(
@@ -43,7 +66,8 @@ pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
         options,
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or("le rendu wgpu n'est pas disponible")?;
-            Ok(Box::new(App::new(rs, chemin, mcp)))
+            crate::theme::appliquer(&cc.egui_ctx);
+            Ok(Box::new(App::new(rs, chemin, mcp, cc.egui_ctx.clone())))
         }),
     )
     .map_err(|e| e.to_string())
@@ -74,6 +98,8 @@ enum Act {
     Redetecter,
     Grouper,
     Degrouper,
+    /// Range la sélection, ou le niveau affiché si rien n'est sélectionné (Ctrl+R).
+    Ranger,
     /// Affiche un composant (`None` : la racine).
     Niveau(Option<NodeId>),
     ExporterComposant(NodeId),
@@ -91,31 +117,19 @@ enum Act {
     Cadrer,
     Tout,
     Aide,
+    /// Pause de l'animation du projet (Espace).
+    BasculerPause,
+    /// Lecteur audio : lecture, pause, aller à une position (secondes).
+    LecteurLecture(NodeId),
+    LecteurPause(NodeId),
+    LecteurAller(NodeId, f32),
+    /// Ajoute un nœud de ce type au centre de l'éditeur (double-clic dans la bibliothèque).
+    AjouterNoeud(String),
+    /// Ouvre la bibliothèque de nœuds et la recherche (Ctrl+B).
+    Bibliotheque,
+    /// Affiche l'arborescence du projet (Ctrl+E).
+    ArborescenceAffichee,
 }
-
-/// Raccourcis affichés dans le menu Aide.
-const RACCOURCIS: [(&str, &str); 20] = [
-    ("Tab", "Rechercher et ajouter un nœud (flèches, Entrée)"),
-    ("Clic droit", "Menu d'ajout, notes et cadres"),
-    ("Clic, Maj+clic", "Sélectionner, ajouter à la sélection"),
-    ("Maj+glisser", "Sélection par rectangle"),
-    ("Ctrl+A", "Tout sélectionner"),
-    ("Suppr", "Supprimer la sélection"),
-    ("Ctrl+C / Ctrl+X", "Copier / couper la sélection (presse-papiers)"),
-    ("Ctrl+V", "Coller à la position de la souris"),
-    ("Ctrl+D", "Dupliquer la sélection"),
-    ("Ctrl+Z / Ctrl+Maj+Z", "Annuler / rétablir"),
-    ("F", "Cadrer la sélection"),
-    ("Accueil", "Tout cadrer"),
-    ("Ctrl+N / O / S", "Nouveau / ouvrir / enregistrer"),
-    ("Ctrl+G / Ctrl+Maj+G", "Grouper la sélection en composant / dégrouper"),
-    ("Double-clic sur un composant", "Entrer dans le composant (fil d'Ariane pour remonter)"),
-    ("F11", "Plein écran des sorties"),
-    ("Échap", "Fermer la recherche ou une fenêtre"),
-    ("Double-clic sur un cadre ou une note", "Modifier"),
-    ("Poignée en bas à droite", "Redimensionner un cadre ou une note"),
-    ("Glisser un cadre", "Déplace le cadre et les nœuds qu'il regroupe"),
-];
 
 /// Résolutions de projet proposées dans le menu Sortie.
 const RESOLUTIONS: [[u32; 2]; 4] = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
@@ -163,15 +177,44 @@ pub struct App {
     selection_manuelle: Vec<NodeId>,
     selection_editeur: Vec<NodeId>,
     cible_vue: Option<TSTransform>,
+    animation_vue: vue::AnimationVue,
+    /// Aperçus des nœuds hors sortie : instant, révision du graphe, nœuds et largeur de
+    /// miniature de la dernière mise à jour (ils ne sont recalculés qu'à cadence limitée).
+    apercus_maj: Instant,
+    apercus_revision: u64,
+    apercus_noeuds: Vec<NodeId>,
+    apercus_largeur: u32,
+    /// `PROJEKT_APERCUS=tout` : ancien comportement (tout évalué à chaque image, textures pleine
+    /// résolution), pour comparer les mesures de `PROJEKT_PROFIL=1`.
+    apercus_tout: bool,
     courbes: HistoriqueCanaux,
     commentaires: EtatCommentaires,
     aide: bool,
     tampon_code: TamponCode,
-    message: Option<(String, Instant)>,
+    /// Notifications discrètes (erreurs, confirmations).
+    toasts: Toasts,
+    /// Mise en page de l'interface (largeur des panneaux, onglet de gauche), mémorisée.
+    mep: MiseEnPage,
+    mep_memorisee: MiseEnPage,
+    catalogue: Catalogue,
+    /// Source de transport choisie dans la barre d'outils (`None` : automatique).
+    source_transport: Option<SourceTransport>,
+    /// Position en cours de glissement sur la barre du lecteur audio (nœud, secondes).
+    seek: Option<(NodeId, f32)>,
+    menu_fil: Option<FilMenu>,
+    /// Exemples proposés par l'état vide.
+    exemples: Vec<(String, PathBuf)>,
+    /// Dernière position du curseur dans l'éditeur (les dépôts de fichiers n'en portent pas).
+    dernier_curseur: Option<Pos2>,
     geste: u64,
-    debut: Instant,
     fps: f32,
     temps_rendu_ms: f32,
+    /// Limite de cadence choisie (barre d'outils, mémorisée).
+    limite_cadence: crate::cadence::Limite,
+    /// Limite appliquée à la surface wgpu (pour ne la reconfigurer qu'au changement).
+    limite_surface: crate::cadence::Limite,
+    /// Instant de la dernière évaluation du graphe (borne de cadence, voir `ui`).
+    derniere_evaluation: Instant,
     dialogue: Option<Dialogue>,
     confirmation: Option<Remplacement>,
     recherche_menu: Recherche,
@@ -183,8 +226,12 @@ pub struct App {
     dialogue_composant: Option<DialogueComposant>,
     /// Nom en cours de saisie dans le panneau (nœud, texte), appliqué à la perte du focus.
     renommage: Option<(NodeId, String)>,
-    /// Tout cadrer dès que l'éditeur est affiché (après un changement de niveau).
+    /// Tout cadrer dès que l'éditeur est affiché (au lancement, après un changement de niveau).
     cadrer_tout: bool,
+    /// Cadrage automatique en cours : zone d'éditeur utilisée et images restantes. Tant que la
+    /// mise en page de la fenêtre se stabilise (panneaux posés après la première image), un
+    /// changement de zone relance le cadrage ; une action de l'utilisateur l'arrête.
+    cadrage_auto: Option<(egui::Rect, u32)>,
     derniere_sauvegarde: Instant,
     adaptateur: String,
     /// Réception Projekt Link (`None` si le port n'a pas pu être ouvert, voir `liaison_erreur`).
@@ -192,24 +239,62 @@ pub struct App {
     liaison_erreur: Option<String>,
     /// Serveur MCP intégré (`None` si désactivé ou si son port est occupé, voir le message).
     mcp: Option<Mcp>,
+    /// Ports (« MCP », « Projekt Link ») tenus par une autre instance de Projekt : la barre d'état
+    /// le signale tant que l'instance tourne.
+    ports_occupes: Vec<&'static str>,
     /// Commandes du Master et état de séance (fondu au noir, scène chargée, message).
     pilotage: Pilotage,
     /// Scène en cours de lecture en tâche de fond : (numéro, fichier, résultat attendu).
     chargement_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
     /// Fenêtre « Ableton » (slots et scènes) ouverte.
     fenetre_ableton: bool,
+    /// Fenêtre « Performance » (coût GPU par nœud) ouverte.
+    fenetre_performance: bool,
+    /// Badge de coût GPU sur chaque nœud (menu Vue).
+    afficher_couts: bool,
     /// Réglages Ableton en cours d'édition dans la fenêtre, appliqués par « Appliquer ».
     edition_ableton: Option<Ableton>,
     /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
     peripheriques_audio: Vec<String>,
     peripheriques_maj: Option<Instant>,
+    /// Aides d'essai (`PROJEKT_ESSAI=1`) : positions des en-têtes écrites pour le banc visuel.
+    essai: Option<essai::Positions>,
+    /// Mesure du coût par image (`PROJEKT_PROFIL=1`) : évaluation, aperçus, éditeur, image.
+    profil: Option<essai::Profil>,
+    /// Durée de l'éditeur de nœuds de l'image (ms), pour le profil.
+    ms_editeur: f64,
+    /// Mode d'aperçu, et temps du projet (gelé pendant la pause).
+    reglages: ReglagesApercu,
+    /// Aperçus épinglés en temps réel (animés dans tous les modes sauf « Tous », qui anime déjà tout).
+    epingles: BTreeSet<NodeId>,
+    /// Nœud survolé dans l'éditeur à la dernière image (aperçu au survol).
+    survol: Option<NodeId>,
+    /// Aperçus animés de la dernière mise à jour (une nouvelle liste relance la mise à jour).
+    apercus_animes: BTreeSet<NodeId>,
+    /// Recherche de l'arborescence (panneau de gauche).
+    recherche_arbre: String,
+    /// Nœud épinglé : le panneau de paramètres le garde, quelle que soit la sélection.
+    fixe: Option<NodeId>,
+    /// Nœud à sélectionner et cadrer dès que le niveau demandé est affiché.
+    focus_apres: Option<NodeId>,
+    /// Transition de zoom à jouer au prochain cadrage : `true` en entrant dans un composant,
+    /// `false` en en sortant.
+    transition: Option<bool>,
+    /// Plus grand identifiant de nœud vu : un nœud plus grand est un nouveau nœud (il prend le focus).
+    max_id_connu: u64,
+    /// Boîte de dialogue « Parcourir… » en cours : résultat attendu (nœud, paramètre, fichier choisi).
+    parcourir: Option<Receiver<(NodeId, String, Option<PathBuf>)>>,
+    /// Aides d'essai : lignes de l'arborescence et bouton « Remonter » de la dernière image.
+    lignes_arbre: Vec<(NodeId, String, Rect)>,
+    rect_remonter: Option<Rect>,
 }
 
 impl App {
-    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool) -> Self {
+    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool, ctx: egui::Context) -> Self {
         let config = Configuration::standard();
+        let limite_cadence = config.limite_cadence();
         let mut avertissements = vec![];
-        let projet = match chemin.map(|c| Projet::ouvrir(&c)) {
+        let projet = match chemin.map(|c| Projet::ouvrir_ou_creer(&c)) {
             Some(Ok(p)) => p,
             ouverture => {
                 if let Some(Err(e)) = ouverture {
@@ -220,18 +305,29 @@ impl App {
                 p
             }
         };
+        // Ports tenus par une autre instance de Projekt : affichés en permanence dans la barre d'état.
+        let mut ports_occupes: Vec<&'static str> = vec![];
         let (liaison, liaison_erreur) = match LinkHandle::start() {
             Ok(l) => (Some(l), None),
             Err(e) => {
                 let texte = master::message_erreur_liaison(projekt_link::port_from_env(), &e);
+                if e.kind() == std::io::ErrorKind::AddrInUse {
+                    ports_occupes.push("Link");
+                    println!("{texte}");
+                }
                 avertissements.push(texte.clone());
                 (None, Some(texte))
             }
         };
+        // Le réveil passe par le contexte d'interface : une requête MCP relance la boucle même si
+        // la fenêtre est réduite ou cachée (voir `logic`).
         let mcp = if mcp_actif {
-            match mcp::lancer(projekt_mcp::port_par_defaut()) {
+            match mcp::lancer_avec_reveil(projekt_mcp::port_par_defaut(), std::sync::Arc::new(move || ctx.request_repaint())) {
                 Ok(m) => Some(m),
                 Err(e) => {
+                    if e.starts_with(mcp::PREFIXE_AUTRE_INSTANCE) {
+                        ports_occupes.push("MCP");
+                    }
                     avertissements.push(e);
                     None
                 }
@@ -239,9 +335,19 @@ impl App {
         } else {
             None
         };
-        let message = (!avertissements.is_empty()).then(|| (avertissements.join(" ; "), Instant::now()));
+        let mut toasts = Toasts::default();
+        for a in &avertissements {
+            toasts.pousser(Niveau::deviner(a), a.clone(), Instant::now());
+        }
+        let mep = config.mise_en_page();
         let moteur = Engine::new(rs.device.clone(), rs.queue.clone());
         let info = rs.adapter.get_info();
+        // Mode : variable `PROJEKT_APERCU` (session seulement), sinon la configuration, sinon « Au survol ».
+        let mode = std::env::var("PROJEKT_APERCU")
+            .ok()
+            .and_then(|v| ModeApercu::depuis_nom(&v))
+            .or_else(|| config.mode_apercu().and_then(|v| ModeApercu::depuis_nom(&v)))
+            .unwrap_or_default();
         Self {
             adaptateur: format!("{} ({:?})", info.name, info.backend),
             rs,
@@ -256,15 +362,43 @@ impl App {
             selection_manuelle: vec![],
             selection_editeur: vec![],
             cible_vue: None,
+            animation_vue: vue::AnimationVue::default(),
+            apercus_maj: Instant::now(),
+            apercus_revision: u64::MAX,
+            apercus_noeuds: Vec::new(),
+            apercus_largeur: 0,
+            apercus_tout: std::env::var("PROJEKT_APERCUS").is_ok_and(|v| v == "tout"),
+            epingles: BTreeSet::new(),
+            recherche_arbre: String::new(),
+            fixe: None,
+            focus_apres: None,
+            transition: None,
+            max_id_connu: u64::MAX,
+            parcourir: None,
+            lignes_arbre: Vec::new(),
+            rect_remonter: None,
+            survol: None,
+            apercus_animes: BTreeSet::new(),
             courbes: HistoriqueCanaux::default(),
             commentaires: EtatCommentaires::default(),
             aide: false,
             tampon_code: TamponCode::default(),
-            message,
+            toasts,
+            mep,
+            mep_memorisee: mep,
+            catalogue: Catalogue::default(),
+            source_transport: None,
+            seek: None,
+            menu_fil: None,
+            exemples: aide::exemples(8),
+            dernier_curseur: None,
             geste: 0,
-            debut: Instant::now(),
+            reglages: ReglagesApercu { mode, horloge: modes_apercu::Horloge::nouvelle(Instant::now()) },
             fps: 60.0,
             temps_rendu_ms: 0.0,
+            limite_cadence,
+            limite_surface: limite_cadence,
+            derniere_evaluation: Instant::now(),
             dialogue: None,
             confirmation: None,
             recherche_menu: Recherche::default(),
@@ -275,17 +409,24 @@ impl App {
             ecrans: ecrans::detecter(),
             dialogue_composant: None,
             renommage: None,
-            cadrer_tout: false,
+            cadrer_tout: true,
+            cadrage_auto: None,
             derniere_sauvegarde: Instant::now(),
             liaison,
             liaison_erreur,
             mcp,
+            ports_occupes,
             pilotage: Pilotage::default(),
             chargement_scene: None,
             fenetre_ableton: false,
+            fenetre_performance: false,
+            afficher_couts: true,
             edition_ableton: None,
             peripheriques_audio: Vec::new(),
             peripheriques_maj: None,
+            essai: essai::Positions::depuis_env(),
+            profil: essai::Profil::depuis_env(),
+            ms_editeur: 0.0,
         }
     }
 
@@ -317,7 +458,68 @@ impl App {
     }
 
     fn signaler(&mut self, texte: impl Into<String>) {
-        self.message = Some((texte.into(), Instant::now()));
+        let texte = texte.into();
+        let niveau = Niveau::deviner(&texte);
+        self.notifier(niveau, texte);
+    }
+
+    /// Nœuds évalués à chaque image : sorties projecteur et nœuds sans sortie Texture.
+    /// Le nœud produit-il une texture (donc un aperçu) ? Les nœuds valeur et canaux n'en ont pas.
+    fn produit_texture(&self, n: NodeId) -> bool {
+        self.projet
+            .history
+            .graph()
+            .node(n)
+            .is_some_and(|x| registry().get(&x.kind).is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture)))
+    }
+
+    /// Aperçu qui attend son premier calcul : nœud à texture, sans texture ni erreur.
+    fn attend_image(&self, n: NodeId) -> bool {
+        self.produit_texture(n) && self.moteur.texture(n).is_none() && self.moteur.erreur(n).is_none()
+    }
+
+    /// Mode d'aperçu choisi par l'utilisateur (barre d'outils, MCP) : mémorisé dans la configuration.
+    fn definir_mode(&mut self, mode: ModeApercu) {
+        if mode != self.reglages.mode {
+            self.reglages.mode = mode;
+            self.enregistrer_mode();
+        }
+    }
+
+    fn enregistrer_mode(&mut self) {
+        if let Err(e) = self.config.memoriser_mode_apercu(self.reglages.mode.nom()) {
+            self.signaler(e);
+        }
+    }
+
+    /// Pause de l'animation du projet (Espace) : le temps du projet est gelé, la sortie reste affichée.
+    fn basculer_pause(&mut self) {
+        self.reglages.horloge.basculer(Instant::now());
+    }
+
+    /// Nœud de l'éditeur sous le pointeur, pour l'aperçu au survol (géométrie du nœud, coordonnées du graphe).
+    fn noeud_survole(&self, ctx: &egui::Context) -> Option<NodeId> {
+        if self.onglet != Onglet::Editeur {
+            return None;
+        }
+        let p = ctx.pointer_latest_pos().filter(|p| self.rect_editeur.contains(*p))?;
+        let q = self.transform.inverse() * p;
+        let taille = vec2(sync::TAILLE_NOEUD[0], sync::TAILLE_NOEUD[1]);
+        self.projet
+            .history
+            .graph()
+            .enfants(self.niveau())
+            .filter(|n| Rect::from_min_size(pos2(n.position[0], n.position[1]), taille).contains(q))
+            .map(|n| n.id)
+            .last()
+    }
+
+    /// Nœuds dont un aperçu est visible : ceux de l'éditeur dans la zone affichée, la sélection
+    /// (panneau, visionneuse) et la source de l'aperçu des composants affichés.
+    fn noeuds_a_apercevoir(&self) -> Vec<NodeId> {
+        let zone = self.rect_editeur;
+        let vue = (zone.is_positive() && zone.is_finite()).then(|| (self.transform.inverse() * zone).expand(sync::TAILLE_NOEUD[0]));
+        choisir_apercus(self.projet.history.graph(), self.niveau(), &self.selection, self.onglet == Onglet::Editeur, vue)
     }
 
     /// Tous les nœuds de sortie du projet (composants compris), par identifiant.
@@ -345,12 +547,58 @@ impl App {
             return;
         }
         self.envoyer_code(true);
+        // Zoom avant en descendant dans un composant, arrière en remontant.
+        let g = self.projet.history.graph();
+        let entrant = match (self.niveau(), niveau) {
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(ancien), Some(nouveau)) => g.ancetres(Some(nouveau)).contains(&ancien),
+        };
+        self.transition = Some(entrant);
         self.miroir.set_niveau(niveau);
         self.selection.clear();
         self.selection_manuelle.clear();
         self.selection_editeur.clear();
         self.renommage = None;
         self.cadrer_tout = true;
+    }
+
+    /// Sort du composant ouvert (bouton « Remonter », Retour arrière, Échap) : le composant quitté
+    /// reste sélectionné.
+    fn remonter(&mut self) {
+        let Some((parent, c)) = cible_remonter(self.projet.history.graph(), self.niveau()) else { return };
+        self.aller_au_niveau(parent);
+        self.selection_manuelle = vec![c];
+        self.selection = vec![c];
+    }
+
+    /// Va au nœud `n` (ouvre son niveau si besoin), le sélectionne et le cadre.
+    fn aller_au_noeud(&mut self, n: NodeId) {
+        let Some((parent, change)) = cible_aller_au_noeud(self.projet.history.graph(), self.niveau(), n) else { return };
+        self.aller_au_niveau(parent);
+        self.selection_manuelle = vec![n];
+        self.selection = vec![n];
+        if change {
+            self.focus_apres = Some(n);
+        } else {
+            self.cadrer(true);
+        }
+    }
+
+    /// Cherche un nœud nouvellement créé (identifiant plus grand que tous ceux déjà vus) : il
+    /// prend le focus du panneau de paramètres.
+    fn focus_nouveau_noeud(&mut self) {
+        let g = self.projet.history.graph();
+        let max = g.nodes().map(|n| n.id.0).max().unwrap_or(0);
+        let ancien = self.max_id_connu;
+        self.max_id_connu = max;
+        if ancien == u64::MAX || max <= ancien {
+            return;
+        }
+        let niveau = self.niveau();
+        if let Some(n) = g.nodes().filter(|n| n.id.0 > ancien && n.parent == niveau).map(|n| n.id).max() {
+            self.selection_manuelle = vec![n];
+        }
     }
 
     fn grouper(&mut self) {
@@ -365,6 +613,21 @@ impl App {
                 self.selection = self.selection_manuelle.clone();
             }
             Err(e) => self.signaler(e),
+        }
+    }
+
+    /// Range les nœuds de la sélection (ou tout le niveau affiché) de gauche à droite selon le
+    /// flux. Un seul lot de déplacements : un seul pas d'annulation.
+    fn ranger(&mut self) {
+        let niveau = self.niveau();
+        let selection = self.noeuds_selectionnes();
+        let cmd = if selection.is_empty() {
+            rangement::ranger(self.projet.history.graph(), niveau, None)
+        } else {
+            rangement::ranger(self.projet.history.graph(), niveau, Some(&selection))
+        };
+        if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
+            self.signaler(e);
         }
     }
 
@@ -425,6 +688,9 @@ impl App {
         self.selection.clear();
         self.selection_manuelle.clear();
         self.selection_editeur.clear();
+        self.fixe = None;
+        self.focus_apres = None;
+        self.max_id_connu = u64::MAX;
         self.courbes = HistoriqueCanaux::default();
         self.commentaires = EtatCommentaires::default();
     }
@@ -474,7 +740,11 @@ impl App {
                 self.moteur.set_ableton(Some(l.snapshot()));
                 l.set_status(self.pilotage.statut());
             }
-            None => self.moteur.set_ableton(None),
+            // Sans liaison, l'état reste « absent » : on ne le signale qu'à la première image où il
+            // disparaît. Sinon chaque image marquerait l'état modifié et tous les nœuds temporels
+            // seraient recalculés, même en pause.
+            None if self.moteur.ableton().is_some() => self.moteur.set_ableton(None),
+            None => {}
         }
     }
 
@@ -504,19 +774,35 @@ impl App {
     /// l'image : elles passent par `History` comme un geste de l'utilisateur. Le code tapé mais
     /// pas encore envoyé (délai de frappe) est envoyé d'abord, sans forcer l'envoi à chaque image.
     /// `temps` : instant de l'image en cours, le même que celui de l'évaluation de l'image.
-    fn traiter_mcp(&mut self, temps: f32) {
+    fn traiter_mcp(&mut self, temps: f32) -> usize {
         if self.mcp.is_none() {
-            return;
+            return 0;
         }
         self.envoyer_code(false);
-        let Some(mcp) = self.mcp.as_ref() else { return };
-        let mut hote = HoteMcp {
-            history: &mut self.projet.history,
-            moteur: Some(&mut self.moteur),
-            composant: self.miroir.niveau(),
-            temps,
+        let Some(mcp) = self.mcp.as_ref() else { return 0 };
+        let mode_avant = self.reglages.mode;
+        let remplace = {
+            let mut hote = HoteMcp {
+                projet: &mut self.projet,
+                principal: &mut self.principal,
+                moteur: Some(&mut self.moteur),
+                composant: self.miroir.niveau(),
+                temps,
+                projet_remplace: false,
+                reglages: Some(&mut self.reglages),
+            };
+            let n = mcp.pont.traiter(&mut hote);
+            (hote.projet_remplace, n)
         };
-        mcp.pont.traiter(&mut hote);
+        if self.reglages.mode != mode_avant {
+            self.enregistrer_mode();
+        }
+        // Un projet ouvert par un agent remplace le document : même remise à zéro que « Ouvrir ».
+        if remplace.0 {
+            self.reinitialiser_document();
+            let _ = self.sauvegarder_auto();
+        }
+        remplace.1
     }
 
     /// Applique la scène lue en tâche de fond, dès qu'elle est prête.
@@ -533,6 +819,8 @@ impl App {
     /// La scène remplace le graphe affiché ; le projet principal est mis de côté (voir
     /// [`poser_scene`]) et garde sa table des scènes, ses noms de slots et son autosave.
     fn appliquer_scene(&mut self, numero: u8, chemin: PathBuf, graphe: Graph) {
+        self.max_id_connu = u64::MAX;
+        self.fixe = None;
         // Un projet modifié pendant la lecture n'est pas remplacé.
         if self.modifie_ouvert() {
             self.pilotage.signaler(format!("scène {numero} refusée : projet modifié, enregistrer d'abord"));
@@ -567,6 +855,22 @@ impl App {
         let reponse = if survol.is_empty() { reponse } else { reponse.on_hover_text(survol) };
         if reponse.clicked() {
             self.fenetre_ableton = !self.fenetre_ableton;
+        }
+    }
+
+    /// Fenêtre « Performance » : temps GPU par image, cadence de la sortie, nœuds par coût.
+    fn afficher_fenetre_performance(&mut self, ctx: &egui::Context) {
+        if !self.fenetre_performance {
+            return;
+        }
+        let mut ouverte = true;
+        let mut cible = None;
+        egui::Window::new("Performance").open(&mut ouverte).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
+            cible = crate::performance::panneau(ui, self.projet.history.graph(), &self.moteur, self.fps);
+        });
+        self.fenetre_performance = ouverte;
+        if let Some(n) = cible {
+            self.selection = std::iter::once(n).collect();
         }
     }
 
@@ -764,6 +1068,7 @@ impl App {
             Act::Redetecter => self.ecrans = ecrans::detecter(),
             Act::Grouper => self.grouper(),
             Act::Degrouper => self.degrouper(),
+            Act::Ranger => self.ranger(),
             Act::Niveau(n) => self.aller_au_niveau(n),
             Act::ExporterComposant(c) => {
                 let nom = self.projet.history.graph().node(c).map(|n| n.nom.clone()).unwrap_or_default();
@@ -796,7 +1101,20 @@ impl App {
             }
             Act::Cadrer => self.cadrer(true),
             Act::Tout => self.cadrer(false),
+            Act::BasculerPause => self.basculer_pause(),
             Act::Aide => self.aide = !self.aide,
+            Act::LecteurLecture(n) => self.commande_lecteur(n, "lecture", 0.0),
+            Act::LecteurPause(n) => self.commande_lecteur(n, "pause", 0.0),
+            Act::LecteurAller(n, t) => self.commande_lecteur(n, "aller_a", t),
+            Act::AjouterNoeud(kind) => {
+                let pos = self.centre_editeur();
+                self.creer_noeud(&kind, pos, None);
+            }
+            Act::Bibliotheque => self.ouvrir_bibliotheque(),
+            Act::ArborescenceAffichee => {
+                self.mep.gauche_ouvert = true;
+                self.mep.onglet_gauche = crate::mise_en_page::Gauche::Arborescence;
+            }
             Act::Resolution(resolution) => {
                 if let Err(e) = appliquer(&mut self.projet.history, Command::SetResolution { resolution }, None) {
                     self.signaler(e);
@@ -805,20 +1123,18 @@ impl App {
         }
     }
 
+    /// Commande envoyée au Lecteur audio (lecture, pause, aller à une position en secondes).
+    fn commande_lecteur(&mut self, n: NodeId, nom: &str, valeur: f32) {
+        if let Err(e) = self.moteur.commande(n, nom, valeur) {
+            self.notifier(Niveau::Avertissement, format!("Lecteur audio : {e}"));
+        }
+    }
+
     fn enregistrer(&mut self, chemin: &std::path::Path) {
         self.envoyer_code(true);
-        // Projet principal modifié pendant qu'une scène est chargée (table, noms de slots) :
-        // il est enregistré dans son propre fichier.
-        let principal = match self.principal.as_mut() {
-            Some(p) if p.modifie() => p.chemin.clone().map(|c| p.enregistrer_sous(&c)).unwrap_or(Ok(())),
-            _ => Ok(()),
-        };
-        if let Err(e) = principal {
-            self.signaler(e);
-            return;
-        }
-        match self.projet.enregistrer_sous(chemin) {
-            Ok(()) => self.signaler(format!("Enregistré : {}", chemin.display())),
+        // Le projet principal modifié pendant une scène est enregistré dans son propre fichier.
+        match enregistrer_document(&mut self.projet, &mut self.principal, Some(chemin)) {
+            Ok(c) => self.signaler(format!("Enregistré : {}", c.display())),
             Err(e) => self.signaler(e),
         }
     }
@@ -874,6 +1190,23 @@ impl App {
             }
             if i.key_pressed(Key::F11) {
                 actes.push(Act::PleinEcran);
+            }
+            if i.consume_key(Modifiers::NONE, Key::F1)
+                || (!texte
+                    && i.events
+                        .iter()
+                        .any(|e| matches!(e, egui::Event::Text(t) if t == "?")))
+            {
+                actes.push(Act::Aide);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::B) {
+                actes.push(Act::Bibliotheque);
+            }
+            if i.consume_key(Modifiers::COMMAND, Key::E) {
+                actes.push(Act::ArborescenceAffichee);
+            }
+            if !texte && i.consume_key(Modifiers::NONE, Key::Space) {
+                actes.push(Act::BasculerPause);
             }
         });
         actes
@@ -971,32 +1304,27 @@ impl App {
                 });
             }
         }
-        let Some((min, max)) = boite else { return };
         let zone = self.rect_editeur;
         if zone.width() < 10.0 || zone.height() < 10.0 {
             return;
         }
+        let Some((min, max)) = boite else {
+            // Niveau vide : vue à l'échelle 1, l'origine du graphe au centre (les premiers nœuds
+            // ne doivent pas apparaître à un zoom resté d'un autre niveau).
+            if !selection {
+                self.cible_vue = Some(TSTransform::new(zone.center().to_vec2(), 1.0));
+            }
+            return;
+        };
         let (w, h) = ((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
-        let echelle = (zone.width() * 0.9 / w).min(zone.height() * 0.9 / h).clamp(0.1, 1.5);
+        let echelle = (zone.width() * 0.9 / w).min(zone.height() * 0.9 / h).clamp(vue::ZOOM_MIN, 1.5);
         let centre = vec2((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
         self.cible_vue = Some(TSTransform::new(zone.center().to_vec2() - centre * echelle, echelle));
     }
 
+    /// Barre d'outils des aperçus : mode (mémorisé) et pause de l'animation du projet.
     fn fenetre_aide(&mut self, ctx: &egui::Context) {
-        if !self.aide {
-            return;
-        }
-        let mut ouverte = true;
-        egui::Window::new("Raccourcis").open(&mut ouverte).collapsible(false).resizable(false).show(ctx, |ui| {
-            egui::Grid::new("raccourcis").num_columns(2).spacing([24.0, 4.0]).show(ui, |ui| {
-                for (touche, role) in RACCOURCIS {
-                    ui.monospace(touche);
-                    ui.label(role);
-                    ui.end_row();
-                }
-            });
-        });
-        if !ouverte || ctx.input(|i| i.key_pressed(Key::Escape)) {
+        if self.aide && !aide::fenetre(ctx) {
             self.aide = false;
         }
     }
@@ -1046,6 +1374,7 @@ impl App {
                     ("Coller  (Ctrl+V)", Act::Coller, true),
                     ("Dupliquer  (Ctrl+D)", Act::Dupliquer, a_selection),
                     ("Tout sélectionner  (Ctrl+A)", Act::ToutSelectionner, true),
+                    ("Ranger les nœuds  (Ctrl+R)", Act::Ranger, true),
                     ("Encadrer la sélection", Act::Encadrer, a_selection),
                     ("Ajouter une note", Act::AjouterCommentaire(GenreCommentaire::Note), true),
                     ("Ajouter un cadre", Act::AjouterCommentaire(GenreCommentaire::Cadre), true),
@@ -1057,6 +1386,30 @@ impl App {
                 }
             });
             ui.menu_button("Vue", |ui| {
+                ui.checkbox(&mut self.mep.gauche_ouvert, "Panneau de gauche")
+                    .on_hover_text("Bibliothèque et arborescence");
+                for (t, a, aide) in [
+                    (
+                        "Bibliothèque de nœuds  (Ctrl+B)",
+                        Act::Bibliotheque,
+                        "Ouvre la bibliothèque et sa recherche",
+                    ),
+                    (
+                        "Arborescence  (Ctrl+E)",
+                        Act::ArborescenceAffichee,
+                        "Ouvre l'arbre du projet",
+                    ),
+                ] {
+                    if ui.button(t).on_hover_text(aide).clicked() {
+                        actes.push(a);
+                        ui.close();
+                    }
+                }
+                ui.checkbox(&mut self.afficher_couts, "Coût GPU sur les nœuds")
+                    .on_hover_text("Petit badge de temps GPU mesuré sur chaque nœud, coloré selon sa part du budget d'une image");
+                ui.checkbox(&mut self.fenetre_performance, "Panneau Performance")
+                    .on_hover_text("Temps GPU par image et par nœud, trié par coût");
+                ui.separator();
                 for (t, a) in [("Cadrer la sélection  (F)", Act::Cadrer), ("Tout cadrer  (Accueil)", Act::Tout)] {
                     if ui.button(t).clicked() {
                         actes.push(a);
@@ -1065,7 +1418,11 @@ impl App {
                 }
             });
             ui.menu_button("Aide", |ui| {
-                if ui.button("Raccourcis clavier").clicked() {
+                if ui
+                    .button("Raccourcis clavier  (F1)")
+                    .on_hover_text("Liste des raccourcis par thème")
+                    .clicked()
+                {
                     actes.push(Act::Aide);
                     ui.close();
                 }
@@ -1167,58 +1524,201 @@ impl App {
     fn barre_etat(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let g = self.projet.history.graph();
-            ui.monospace(format!("{:5.1} i/s", self.fps));
+            let tip = |r: egui::Response, t: &str| {
+                r.on_hover_text(t);
+            };
+            tip(
+                ui.label(RichText::new("Révision").color(theme::TEXTE_DOUX)),
+                "Numéro de révision du graphe : augmente à chaque modification",
+            );
+            tip(
+                ui.label(RichText::new(format!("{}", g.revision())).monospace()),
+                "Numéro de révision du graphe",
+            );
             ui.separator();
-            ui.monospace(format!("rendu {:5.2} ms", self.temps_rendu_ms));
+            tip(
+                ui.label(format!("{} nœuds", g.nodes().count())),
+                "Nœuds du projet, tous niveaux confondus",
+            );
+            tip(
+                ui.label(
+                    RichText::new(format!("{} liens", g.links().count())).color(theme::TEXTE_DOUX),
+                ),
+                "Fils entre les nœuds",
+            );
             ui.separator();
-            ui.monospace(format!("révision {}", g.revision()));
+            tip(
+                ui.label(RichText::new(&self.adaptateur).color(theme::TEXTE_DOUX)),
+                "Carte graphique et API utilisées pour le rendu",
+            );
             ui.separator();
-            ui.label(format!("{} nœuds, {} liens", g.nodes().count(), g.links().count()));
+            self.indicateur_gpu(ui);
             ui.separator();
-            ui.label(&self.adaptateur);
-            ui.separator();
-            self.indicateur_ableton(ui);
-            if let Some((m, _)) = &self.message {
+            if self.source_effective() == SourceTransport::Audio {
+                tip(
+                    ui.label(RichText::new("Transport : lecteur audio").color(theme::TEXTE_DOUX)),
+                    "Le transport affiché dans la barre d'outils est le lecteur audio",
+                );
+            } else {
+                self.indicateur_ableton(ui);
+            }
+            if !self.ports_occupes.is_empty() {
                 ui.separator();
-                ui.colored_label(Color32::from_rgb(240, 200, 120), m);
+                let texte = format!(
+                    "Autre instance : port {} occupé",
+                    self.ports_occupes.join(", ")
+                );
+                tip(
+                    ui.label(RichText::new(texte).color(theme::AVERTISSEMENT)),
+                    "Un autre Projekt tient déjà ce port réseau : cette instance ne le reçoit pas",
+                );
             }
         });
     }
 
-    /// Fil d'Ariane : Projet › Composant › Sous-composant ; un clic remonte à ce niveau.
-    fn fil_ariane(&mut self, ui: &mut egui::Ui) {
-        let Some(courant) = self.niveau() else { return };
+    /// Temps GPU par image et cadence réelle de la sortie (distincte de celle de l'interface).
+    fn indicateur_gpu(&mut self, ui: &mut egui::Ui) {
+        let sortie = self.moteur.cadence_sortie();
+        let reponse = match (self.moteur.mesure_gpu_disponible(), self.moteur.gpu_image()) {
+            (true, Some(d)) => {
+                let ms = d.as_secs_f32() * 1000.0;
+                // Image courante entièrement réutilisée (pause, scène statique) : valeur ancienne.
+                let ancienne = if self.moteur.gpu_image_courante() { "" } else { " (dernière mesure)" };
+                ui.label(
+                    RichText::new(format!("GPU {ms:5.2} ms{ancienne} · sortie {sortie:3.0} i/s"))
+                        .monospace()
+                        .color(crate::performance::couleur_part(crate::performance::part_budget(ms))),
+                )
+            }
+            (true, None) => ui.label(RichText::new("GPU … · sortie").monospace().color(theme::TEXTE_DOUX)),
+            (false, _) => ui.label(RichText::new(format!("GPU n/d · sortie {sortie:3.0} i/s")).monospace().color(theme::TEXTE_DOUX)),
+        };
+        let reponse = reponse.on_hover_text(format!(
+            "GPU des nœuds recalculés (dernière image qui en a recalculé, « dernière mesure » si l'image courante n'a rien recalculé) plus la réduction des aperçus, hors présentation egui (lecture différée, sans attente du GPU), et cadence réelle de la sortie : \
+             nouvelles images produites par seconde, distincte des {:.0} i/s de l'interface.\nMode : {}. Clic : panneau Performance.",
+            self.fps,
+            self.moteur.mode_mesure_gpu()
+        ));
+        if reponse.interact(egui::Sense::click()).clicked() {
+            self.fenetre_performance = !self.fenetre_performance;
+        }
+    }
+
+    /// Panneau « Arborescence » : l'arbre du projet (composants et nœuds), avec recherche. Un clic
+    /// sur un nœud y va et le cadre ; un clic sur un composant y entre. L'icône du composant
+    /// ouvert est en couleur d'accent.
+    fn arborescence(&mut self, ui: &mut egui::Ui) {
+        ui.add(
+            egui::TextEdit::singleline(&mut self.recherche_arbre)
+                .hint_text("Rechercher un nœud…")
+                .desired_width(f32::INFINITY),
+        );
+        ui.separator();
+        let courant = self.niveau();
+        let selection = self.selection.clone();
         let g = self.projet.history.graph();
-        let mut aller = None;
-        ui.horizontal(|ui| {
-            if ui.button("▲").on_hover_text("Remonter au niveau parent").clicked() {
-                aller = Some(g.parent_de(courant));
-            }
-            if ui.link("Projet").clicked() {
-                aller = Some(None);
-            }
-            for c in g.ancetres(Some(courant)) {
-                ui.label("›");
-                let nom = g.node(c).map(|n| n.nom.clone()).unwrap_or_default();
-                if c == courant {
-                    ui.label(egui::RichText::new(nom).strong());
-                } else if ui.link(nom).clicked() {
-                    aller = Some(Some(c));
+        let filtre = self.recherche_arbre.trim().to_lowercase();
+        let mut aller: Option<NodeId> = None;
+        let mut racine = false;
+        let mut lignes: Vec<(NodeId, String, Rect)> = Vec::new();
+        let essai = self.essai.is_some();
+        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+            if filtre.is_empty() {
+                let r = ui.selectable_label(courant.is_none(), egui::RichText::new("Projet").strong());
+                if r.clicked() {
+                    racine = true;
+                }
+                ligne_arbre(ui, g, None, courant, &selection, 0, &mut aller, &mut lignes, essai);
+            } else {
+                let mut trouves: Vec<(NodeId, String)> = g
+                    .nodes()
+                    .filter(|n| n.nom.to_lowercase().contains(&filtre))
+                    .map(|n| (n.id, g.chemin(n.id).unwrap_or_else(|| n.nom.clone())))
+                    .collect();
+                trouves.sort_by(|a, b| a.1.cmp(&b.1));
+                if trouves.is_empty() {
+                    ui.weak("Aucun résultat.");
+                }
+                for (id, chemin) in trouves {
+                    let r = ui.selectable_label(selection.contains(&id), chemin.clone());
+                    if essai && let Some(n) = g.node(id) {
+                        lignes.push((id, n.nom.clone(), r.rect));
+                    }
+                    if r.clicked() {
+                        aller = Some(id);
+                    }
                 }
             }
         });
-        if let Some(n) = aller {
-            self.aller_au_niveau(n);
+        self.lignes_arbre = lignes;
+        if racine {
+            self.aller_au_niveau(None);
+        } else if let Some(n) = aller {
+            if self.projet.history.graph().est_composant(n) {
+                self.aller_au_niveau(Some(n));
+                self.selection_manuelle.clear();
+            } else {
+                self.aller_au_noeud(n);
+            }
+        }
+    }
+
+    /// Bouton flottant « Remonter » en haut à gauche de l'éditeur, dans un composant.
+    fn bouton_remonter(&mut self, ctx: &egui::Context) {
+        self.rect_remonter = None;
+        if self.onglet != Onglet::Editeur || self.niveau().is_none() || self.rect_editeur.width() < 10.0 {
+            return;
+        }
+        let nom = self.niveau().and_then(|c| self.projet.history.graph().node(c)).map(|n| n.nom.clone()).unwrap_or_default();
+        let r = egui::Area::new(egui::Id::unique("bouton-remonter"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(self.rect_editeur.left_top() + vec2(12.0, 12.0))
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            theme::icone_composant(ui, theme::ACCENT);
+                            ui.label(egui::RichText::new(&nom).strong());
+                            ui.button("Remonter").on_hover_text("Sortir du composant (Retour arrière ou Échap)")
+                        })
+                        .inner
+                    })
+                    .inner
+            });
+        self.rect_remonter = self.essai.is_some().then(|| r.inner.rect);
+        if r.inner.clicked() {
+            self.remonter();
         }
     }
 
     fn editeur(&mut self, ui: &mut egui::Ui) {
-        self.fil_ariane(ui);
         let id = egui::Id::unique(("projekt-snarl", self.niveau().map(|n| n.0)));
         let mut message = None;
         let mut entrer = None;
         let niveau = self.niveau();
-        let reponse = {
+        // Zone de l'éditeur à l'écran, prise AVANT le widget : le `rect` de la réponse de
+        // SnarlWidget peut être infini (contenu), ce qui cassait le cadrage à l'entrée d'un
+        // composant (translation infinie, éditeur noir).
+        let zone_editeur = ui.available_rect_before_wrap();
+        self.rect_editeur = zone_editeur;
+        // Cadrage demandé (entrée dans un niveau, sélection depuis l'arborescence) : posé avant
+        // l'éditeur, pour que la première image du niveau soit déjà cadrée et animée.
+        let mut cadrage_auto_demande = false;
+        if self.cadrer_tout && self.rect_editeur.width() > 10.0 {
+            self.cadrer_tout = false;
+            let focus = self.focus_apres.take().is_some();
+            self.cadrer(focus);
+            if let (Some(entrant), Some(cible)) = (self.transition.take(), self.cible_vue) {
+                let depart = vue::zoomer_autour(cible, self.rect_editeur.center(), if entrant { 0.4 } else { 2.4 });
+                self.animation_vue.demarrer(depart, cible);
+            }
+            cadrage_auto_demande = !focus;
+        }
+        let mut demandes: Vec<vue::Demande> = Vec::new();
+        let mut titres = self.essai.as_ref().map(|_| Vec::new());
+        let mut cadres = self.essai.as_ref().map(|_| Vec::new());
+        let mut clique = None;
+        {
             let mut vue = Vue {
                 history: &mut self.projet.history,
                 moteur: &self.moteur,
@@ -1227,22 +1727,61 @@ impl App {
                 message: &mut message,
                 recherche: &mut self.recherche_menu,
                 transform: &mut self.transform,
+                animation: &mut self.animation_vue,
+                ctx: ui.ctx().clone(),
                 cible: &mut self.cible_vue,
                 courbes: &self.courbes,
-                temps: self.debut.elapsed().as_secs_f32(),
+                temps: self.reglages.horloge.temps(Instant::now()),
                 surlignes: &self.selection_manuelle,
                 niveau,
                 entrer: &mut entrer,
+                titres: titres.as_mut(),
+                clique: &mut clique,
+                cadres: cadres.as_mut(),
+                demandes: &mut demandes,
+                epingles: &self.epingles,
+                afficher_couts: self.afficher_couts,
             };
-            SnarlWidget::new().id(id).style(SnarlStyle::new()).show(&mut self.miroir.snarl, &mut vue, ui)
+            SnarlWidget::new().id(id).style(vue::style_editeur()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
-        self.rect_editeur = reponse.rect;
+        if let (Some(titres), Some(cadres)) = (titres.as_ref(), cadres.take()) {
+            let g = self.projet.history.graph();
+            let etat = essai::Etat {
+                panneau: self.noeud_du_panneau().and_then(|n| g.node(n)).map(|n| n.nom.clone()),
+                niveau: self.niveau().and_then(|c| g.node(c)).map_or_else(|| "Projet".to_string(), |n| n.nom.clone()),
+                cadres,
+                arbre: self.lignes_arbre.clone(),
+                remonter: self.rect_remonter,
+            };
+            if let Some(essai) = self.essai.as_mut()
+                && let Err(e) = essai.ecrire_etat(zone_editeur, ui.ctx().pixels_per_point(), self.transform.scaling, titres, &etat)
+            {
+                eprintln!("aide d'essai : {e}");
+            }
+        }
         if let Some(m) = message {
             self.signaler(m);
         }
-        if self.cadrer_tout && self.rect_editeur.width() > 10.0 {
-            self.cadrer_tout = false;
-            self.cadrer(false);
+        let ctx_demandes = ui.ctx().clone();
+        let suite = self.traiter_demandes(&ctx_demandes, demandes);
+        for a in suite {
+            self.executer(&ctx_demandes, a);
+        }
+        if cadrage_auto_demande {
+            self.cadrage_auto = Some((self.rect_editeur, 30));
+        } else if let Some((zone, reste)) = self.cadrage_auto {
+            let action = ui.ctx().input(|i| {
+                i.pointer.any_down() || i.smooth_scroll_delta != egui::Vec2::ZERO || i.zoom_delta() != 1.0 || !i.keys_down.is_empty()
+            });
+            if action || reste == 0 {
+                self.cadrage_auto = None;
+            } else {
+                if zone != self.rect_editeur {
+                    self.cadrer(false);
+                }
+                self.cadrage_auto = Some((self.rect_editeur, reste - 1));
+                ui.ctx().request_repaint();
+            }
         }
         if let Some(c) = entrer {
             self.aller_au_niveau(Some(c));
@@ -1270,7 +1809,26 @@ impl App {
             // Clic dans le vide : l'éditeur n'avait rien à désélectionner, la sélection manuelle si.
             self.selection_manuelle.clear();
         }
+        // Clic n'importe où sur un nœud (en-tête, corps, aperçu) : il prend le panneau de
+        // paramètres, sans exiger de sélection précise. Maj+clic reste à l'éditeur, et un clic
+        // sur un nœud d'une sélection multiple la garde (pour la déplacer ou l'éditer ensemble).
+        if let Some(n) = clique
+            && !maj
+            && self.rect_editeur.contains(ui.input(|i| i.pointer.interact_pos()).unwrap_or(Pos2::ZERO))
+            && !de_l_editeur.contains(&n)
+            && !self.selection_manuelle.contains(&n)
+        {
+            self.selection_manuelle = vec![n];
+        }
+        // Un nœud qui vient d'être créé (menu, recherche Tab, collage) prend le focus.
+        self.focus_nouveau_noeud();
         self.selection = if self.selection_manuelle.is_empty() { de_l_editeur } else { self.selection_manuelle.clone() };
+    }
+
+    /// Nœud montré par le panneau de paramètres : le nœud épinglé, sinon le dernier sélectionné.
+    fn noeud_du_panneau(&self) -> Option<NodeId> {
+        let g = self.projet.history.graph();
+        self.fixe.filter(|f| g.node(*f).is_some()).or_else(|| self.selection.last().copied().filter(|n| g.node(*n).is_some()))
     }
 
     fn visionneuse(&self, ui: &mut egui::Ui) {
@@ -1299,8 +1857,18 @@ impl App {
 
     fn panneau_parametres(&mut self, ui: &mut egui::Ui) {
         ui.heading("Paramètres");
-        let Some(n) = self.selection.last().copied() else {
-            ui.label("Aucun nœud sélectionné.");
+        if self.fixe.is_some_and(|f| self.projet.history.graph().node(f).is_none()) {
+            self.fixe = None;
+        }
+        if self.fixe.is_none() {
+            let plusieurs = self.noeuds_selectionnes();
+            if plusieurs.len() > 1 {
+                self.panneau_multiple(ui, &plusieurs);
+                return;
+            }
+        }
+        let Some(n) = self.noeud_du_panneau() else {
+            ui.label("Aucun nœud sélectionné : cliquez sur un nœud, n'importe où.");
             return;
         };
         let Some(noeud) = self.projet.history.graph().node(n).cloned() else { return };
@@ -1309,31 +1877,84 @@ impl App {
             self.peripheriques_audio = projekt_audio::peripheriques();
             self.peripheriques_maj = Some(Instant::now());
         }
-        self.champ_nom(ui, n, &noeud.nom);
-        ui.weak(format!("{} ({})", def.libelle, def.id));
-        if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
-            ui.weak(format!("Chemin : {chemin}"));
+        let categorie = theme::categorie(&def.id, &def.categorie);
+        let couleur = theme::couleur_categorie(categorie);
+        egui::Frame::new()
+            .fill(couleur.gamma_multiply(0.22))
+            .stroke(egui::Stroke::new(1.0, couleur.gamma_multiply(0.7)))
+            .corner_radius(egui::CornerRadius::same(7))
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (pastille, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().rect_filled(pastille, 3.0, couleur);
+                    ui.label(egui::RichText::new(categorie).strong().color(theme::TEXTE));
+                    ui.label(egui::RichText::new(format!("{} ({})", def.libelle, def.id)).small().color(theme::TEXTE_DOUX));
+                });
+                self.champ_nom(ui, n, &noeud.nom);
+                let mut epingle = self.fixe == Some(n);
+                let aide = "Épingler : le panneau garde ce nœud, même si vous cliquez ailleurs.";
+                if ui.toggle_value(&mut epingle, "Épingler le nœud dans le panneau").on_hover_text(aide).changed() {
+                    self.fixe = epingle.then_some(n);
+                }
+                if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
+                    ui.label(egui::RichText::new(format!("Chemin : {chemin}")).small().color(theme::TEXTE_DOUX));
+                }
+            });
+        ui.add_space(4.0);
+        if self.produit_texture(n) {
+            let mut epingle = self.epingles.contains(&n);
+            let aide = "Garde cet aperçu animé dans les modes Sortie seule et Figés (Tous l'anime déjà, Au survol le suit à la souris).";
+            if ui.checkbox(&mut epingle, "Aperçu en temps réel").on_hover_text(aide).changed() {
+                if epingle {
+                    self.epingles.insert(n);
+                } else {
+                    self.epingles.remove(&n);
+                }
+            }
+            ui.add_space(4.0);
         }
         if noeud.kind == projekt_graph::composant::KIND_COMPOSANT {
             self.panneau_composant(ui, n);
             return;
         }
         if let Some(e) = self.moteur.erreur(n) {
-            ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur");
-            ui.monospace(e);
+            diagnostic(ui, "Erreur", e, theme::ERREUR, theme::ERREUR_TEXTE);
         }
         if let Some(i) = self.moteur.info(n) {
             ui.weak(i);
         }
         if let Some(a) = self.moteur.avertissement(n) {
-            ui.colored_label(Color32::from_rgb(240, 190, 80), "Avertissement");
-            ui.monospace(a);
+            diagnostic(ui, "Avertissement", a, theme::AVERTISSEMENT, theme::AVERTISSEMENT);
+        }
+        // Modulations : paramètres liés à un canal, récapitulés en tête de panneau.
+        if !noeud.liaisons.is_empty() {
+            let g = self.projet.history.graph();
+            egui::CollapsingHeader::new(egui::RichText::new(format!("Modulations ({})", noeud.liaisons.len())).strong().color(theme::MODULATION))
+                .id_salt(("modulations", n.0))
+                .default_open(true)
+                .show(ui, |ui| {
+                    for (param, l) in &noeud.liaisons {
+                        let libelle = def.parametre(param).map_or(param.as_str(), |p| p.libelle.as_str());
+                        ui.horizontal(|ui| {
+                            theme::icone_modulation(ui, theme::MODULATION);
+                            ui.label(egui::RichText::new(libelle).strong());
+                            ui.label(egui::RichText::new(format!("<- {}", liaison::source_canal(g, l))).color(theme::MODULATION));
+                            if let Some(v) = self.moteur.valeur_liee(n, param) {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.monospace(liaison::texte_valeur(v));
+                                });
+                            }
+                        });
+                    }
+                });
         }
         ui.separator();
         let maintenant = Instant::now();
         let mut erreurs: Vec<String> = Vec::new();
         let mut actes_sortie: Vec<Act> = Vec::new();
         let mut expositions: Vec<Command> = Vec::new();
+        let mut parcourir: Option<String> = None;
         // Paramètres exposables : ceux d'un nœud calculé contenu dans un composant.
         let parent = noeud.parent.filter(|_| !def.structurel);
         let exposes: BTreeMap<String, String> = parent
@@ -1343,98 +1964,124 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             let fixee = noeud.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ModeResolution::Fixee as i32);
-            for p in &def.parametres {
-                // Largeur et hauteur ne servent qu'en résolution fixée.
-                if !fixee && (p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR) {
+            for groupe in GROUPES {
+                let params: Vec<&ParamDef> = def
+                    .parametres
+                    .iter()
+                    .filter(|p| groupe_de(&noeud.kind, p) == groupe)
+                    // Largeur et hauteur ne servent qu'en résolution fixée.
+                    .filter(|p| fixee || (p.id != resolution::PARAM_LARGEUR && p.id != resolution::PARAM_HAUTEUR))
+                    .collect();
+                if params.is_empty() {
                     continue;
                 }
-                if p.id == resolution::PARAM_RESOLUTION {
-                    ui.separator();
-                    if let Some((l, h)) = self.moteur.taille(n) {
-                        ui.weak(format!("Texture : {l}x{h}"));
+                egui::CollapsingHeader::new(egui::RichText::new(groupe).strong())
+                    .id_salt(("groupe", n.0, groupe))
+                    .default_open(groupe != "Résolution")
+                    .show(ui, |ui| {
+                for p in params {
+                    // Largeur et hauteur ne servent qu'en résolution fixée.
+                    if !fixee && (p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR) {
+                        continue;
+                    }
+                    if p.id == resolution::PARAM_RESOLUTION {
+                        ui.separator();
+                        if let Some((l, h)) = self.moteur.taille(n) {
+                            ui.weak(format!("Texture : {l}x{h}"));
+                        }
+                    }
+                    let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    if matches!(noeud.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
+                        self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
+                        continue;
+                    }
+                    if noeud.kind == "sortie.ecran" && p.id == "ecran" {
+                        ui.label(&p.libelle);
+                        if let Some(i) = choix_ecran(ui, ("ecran-panneau", n.0), &self.ecrans, self.ecran_de(n)) {
+                            actes_sortie.push(Act::ChoisirEcran(n, i));
+                        }
+                        let f = self.sorties.get(&n).copied().unwrap_or_default();
+                        ui.horizontal(|ui| {
+                            let mut ouverte = f.ouverte;
+                            if ui.checkbox(&mut ouverte, "Fenêtre de sortie").changed() {
+                                actes_sortie.push(Act::BasculerSortie(n));
+                            }
+                            let mut plein = f.plein_ecran;
+                            if ui.checkbox(&mut plein, "Plein écran").changed() {
+                                actes_sortie.push(Act::PleinEcranSortie(n));
+                            }
+                        });
+                        ui.add_space(4.0);
+                        continue;
+                    }
+                    if noeud.kind == "texture.retroaction" && p.id == "cible" {
+                        let liste: Vec<(NodeId, String)> = self
+                            .projet
+                            .history
+                            .graph()
+                            .nodes()
+                            .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structurel))
+                            .map(|x| (x.id, self.projet.history.graph().chemin(x.id).unwrap_or_else(|| x.nom.clone())))
+                            .collect();
+                        if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
+                            && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
+                        {
+                            erreurs.push(e);
+                        }
+                        continue;
+                    }
+                    let liee = noeud.liaisons.contains_key(&p.id);
+                let module = noeud.liaisons.get(&p.id).map(|l| liaison::source_canal(self.projet.history.graph(), l));
+                    let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
+                        ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
+                    } else {
+                        let mut demande = false;
+                        let r = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, module.as_deref(), &mut demande)).inner;
+                        if demande {
+                            parcourir = Some(p.id.clone());
+                        }
+                        r
+                    };
+                    if let Some(mut nouveau) = nouveau {
+                        // Un chemin de fichier sous le dossier du projet est gardé en relatif.
+                        if p.id == "fichier"
+                            && let ParamValue::Texte(t) = &mut nouveau
+                            && let Some(d) = self.moteur.dossier_projet()
+                        {
+                            *t = projekt_engine::fichiers::relativiser(t, d);
+                        }
+                        if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
+                            erreurs.push(e);
+                        }
+                    }
+                    if liaison::est_liable(p)
+                        && let Some(e) = liaison::ligne(ui, &mut self.projet.history, &self.moteur, n, p, self.geste)
+                    {
+                        erreurs.push(e);
+                    }
+                    if let Some(c) = parent {
+                        match exposes.get(&p.id) {
+                            Some(nom) => {
+                                if ui.small_button(format!("Exposé sur le composant ({nom}) : masquer")).clicked() {
+                                    expositions.push(Command::HideParam { composant: c, nom: nom.clone() });
+                                }
+                            }
+                            None => {
+                                if ui.small_button("Exposer sur le composant").clicked() {
+                                    let nom = format!("{} {}", noeud.nom, p.libelle);
+                                    expositions.push(Command::ExposeParam { composant: c, node: n, param: p.id.clone(), nom: Some(nom) });
+                                }
+                            }
+                        }
+                        ui.add_space(4.0);
                     }
                 }
-                let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
-                if matches!(noeud.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
-                    self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
-                    continue;
-                }
-                if noeud.kind == "sortie.ecran" && p.id == "ecran" {
-                    ui.label(&p.libelle);
-                    if let Some(i) = choix_ecran(ui, ("ecran-panneau", n.0), &self.ecrans, self.ecran_de(n)) {
-                        actes_sortie.push(Act::ChoisirEcran(n, i));
-                    }
-                    let f = self.sorties.get(&n).copied().unwrap_or_default();
-                    ui.horizontal(|ui| {
-                        let mut ouverte = f.ouverte;
-                        if ui.checkbox(&mut ouverte, "Fenêtre de sortie").changed() {
-                            actes_sortie.push(Act::BasculerSortie(n));
-                        }
-                        let mut plein = f.plein_ecran;
-                        if ui.checkbox(&mut plein, "Plein écran").changed() {
-                            actes_sortie.push(Act::PleinEcranSortie(n));
-                        }
                     });
-                    ui.add_space(4.0);
-                    continue;
-                }
-                if noeud.kind == "texture.retroaction" && p.id == "cible" {
-                    let liste: Vec<(NodeId, String)> = self
-                        .projet
-                        .history
-                        .graph()
-                        .nodes()
-                        .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structurel))
-                        .map(|x| (x.id, self.projet.history.graph().chemin(x.id).unwrap_or_else(|| x.nom.clone())))
-                        .collect();
-                    if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
-                        && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
-                    {
-                        erreurs.push(e);
-                    }
-                    continue;
-                }
-                let liee = noeud.liaisons.contains_key(&p.id);
-                let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
-                    ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
-                } else {
-                    ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant)).inner
-                };
-                if let Some(mut nouveau) = nouveau {
-                    // Un chemin de fichier sous le dossier du projet est gardé en relatif.
-                    if p.id == "fichier"
-                        && let ParamValue::Texte(t) = &mut nouveau
-                        && let Some(d) = self.moteur.dossier_projet()
-                    {
-                        *t = projekt_engine::fichiers::relativiser(t, d);
-                    }
-                    if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
-                        erreurs.push(e);
-                    }
-                }
-                if liaison::est_liable(p)
-                    && let Some(e) = liaison::ligne(ui, &mut self.projet.history, &self.moteur, n, p, self.geste)
-                {
-                    erreurs.push(e);
-                }
-                if let Some(c) = parent {
-                    match exposes.get(&p.id) {
-                        Some(nom) => {
-                            if ui.small_button(format!("Exposé sur le composant ({nom}) : masquer")).clicked() {
-                                expositions.push(Command::HideParam { composant: c, nom: nom.clone() });
-                            }
-                        }
-                        None => {
-                            if ui.small_button("Exposer sur le composant").clicked() {
-                                let nom = format!("{} {}", noeud.nom, p.libelle);
-                                expositions.push(Command::ExposeParam { composant: c, node: n, param: p.id.clone(), nom: Some(nom) });
-                            }
-                        }
-                    }
-                    ui.add_space(4.0);
-                }
             }
         });
+        if let Some(param) = parcourir {
+            self.lancer_parcourir(n, &param, &noeud.kind);
+        }
         for cmd in expositions {
             if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
                 erreurs.push(e);
@@ -1446,6 +2093,106 @@ impl App {
         let ctx = ui.ctx().clone();
         for a in actes_sortie {
             self.executer(&ctx, a);
+        }
+    }
+
+    /// Ouvre la boîte de dialogue de fichier (portail du système) dans un fil : l'interface ne se
+    /// fige pas. Le résultat est repris par [`Self::recevoir_fichier_choisi`].
+    fn lancer_parcourir(&mut self, n: NodeId, param: &str, kind: &str) {
+        if self.parcourir.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let dossier = self.moteur.dossier_projet().map(Path::to_path_buf);
+        let extensions = extensions_fichier(kind);
+        let param = param.to_string();
+        std::thread::spawn(move || {
+            let mut d = rfd::FileDialog::new().set_title("Choisir un fichier");
+            if let Some(dossier) = dossier {
+                d = d.set_directory(dossier);
+            }
+            if !extensions.is_empty() {
+                d = d.add_filter("Fichiers pris en charge", extensions);
+            }
+            d = d.add_filter("Tous les fichiers", &["*"]);
+            let _ = tx.send((n, param, d.pick_file()));
+        });
+        self.parcourir = Some(rx);
+    }
+
+    /// Applique le fichier choisi dans la boîte « Parcourir… » (relatif au projet si possible).
+    fn recevoir_fichier_choisi(&mut self) {
+        let Some(rx) = &self.parcourir else { return };
+        let (n, param, chemin) = match rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => (NodeId(0), String::new(), None),
+        };
+        self.parcourir = None;
+        let Some(chemin) = chemin else { return };
+        let mut texte = chemin.to_string_lossy().into_owned();
+        if let Some(d) = self.moteur.dossier_projet() {
+            texte = projekt_engine::fichiers::relativiser(&texte, d);
+        }
+        if let Err(e) = sync::regler(&mut self.projet.history, n, &param, ParamValue::Texte(texte), self.geste) {
+            self.signaler(e);
+        }
+    }
+
+    /// Sélection multiple : les paramètres communs (même identifiant et même type) sont
+    /// modifiables ensemble ; une modification s'applique à tous les nœuds.
+    fn panneau_multiple(&mut self, ui: &mut egui::Ui, ids: &[NodeId]) {
+        ui.label(egui::RichText::new(format!("{} nœuds sélectionnés", ids.len())).strong());
+        let g = self.projet.history.graph();
+        let noeuds: Vec<projekt_graph::Node> = ids.iter().filter_map(|n| g.node(*n).cloned()).collect();
+        let defs: Vec<&projekt_graph::NodeKindDef> = noeuds.iter().filter_map(|n| registry().get(&n.kind)).collect();
+        if noeuds.len() < 2 || defs.len() != noeuds.len() {
+            return;
+        }
+        let communs: Vec<&ParamDef> = defs[0]
+            .parametres
+            .iter()
+            .filter(|p| p.id != "code" && !defs[0].structurel)
+            .filter(|p| {
+                defs.iter().all(|d| {
+                    d.parametre(&p.id)
+                        .is_some_and(|q| std::mem::discriminant(&q.defaut) == std::mem::discriminant(&p.defaut) && q.choix == p.choix)
+                })
+            })
+            .collect();
+        ui.separator();
+        if communs.is_empty() {
+            ui.label("Aucun paramètre commun à ces nœuds.");
+            return;
+        }
+        let mut changements: Vec<(String, ParamValue)> = Vec::new();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            egui::CollapsingHeader::new(egui::RichText::new("Paramètres communs").strong()).id_salt("communs").default_open(true).show(ui, |ui| {
+                for p in communs {
+                    let valeur = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    let courant = valeur(&noeuds[0]);
+                    let differents = noeuds.iter().any(|n| valeur(n) != courant);
+                    let liee = noeuds.iter().any(|n| n.liaisons.contains_key(&p.id));
+                    let mut ignore = false;
+                    if let Some(v) = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, liee.then_some("canal"), &mut ignore)).inner {
+                        changements.push((p.id.clone(), v));
+                    }
+                    if differents {
+                        ui.weak("Valeurs différentes : une modification les aligne toutes.");
+                    }
+                }
+            });
+        });
+        let mut erreurs = Vec::new();
+        for (param, v) in changements {
+            for n in ids {
+                if let Err(e) = sync::regler(&mut self.projet.history, *n, &param, v.clone(), self.geste) {
+                    erreurs.push(e);
+                }
+            }
+        }
+        for e in erreurs {
+            self.signaler(e);
         }
     }
 
@@ -1502,7 +2249,7 @@ impl App {
                 let mut affiche = pd.clone();
                 affiche.libelle = nom.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
-                    if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant)).inner
+                    if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant, lie.then_some("canal"), &mut false)).inner
                         && let Err(e) = sync::regler(&mut self.projet.history, *node, &pd.id, v, self.geste)
                     {
                         erreurs.push(e);
@@ -1734,6 +2481,58 @@ fn g_ajout(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], niveau: Opt
 }
 
 /// Liste des écrans (0 : celui de la fenêtre) ; renvoie la valeur du paramètre `ecran` choisie.
+/// Lignes de l'arborescence sous `parent` : un composant est un en-tête repliable (ouvert s'il
+/// contient le niveau affiché), un nœud simple une ligne sélectionnable.
+#[allow(clippy::too_many_arguments)]
+fn ligne_arbre(
+    ui: &mut egui::Ui,
+    g: &Graph,
+    parent: Option<NodeId>,
+    courant: Option<NodeId>,
+    selection: &[NodeId],
+    profondeur: usize,
+    aller: &mut Option<NodeId>,
+    lignes: &mut Vec<(NodeId, String, Rect)>,
+    essai: bool,
+) {
+    let mut enfants: Vec<&projekt_graph::Node> = g.enfants(parent).filter(|n| !projekt_graph::composant::est_kind_port(&n.kind)).collect();
+    enfants.sort_by(|a, b| (!g.est_composant(a.id), a.nom.to_lowercase()).cmp(&(!g.est_composant(b.id), b.nom.to_lowercase())));
+    for n in enfants {
+        if g.est_composant(n.id) {
+            let ouvert_ici = courant == Some(n.id);
+            let contient = g.ancetres(courant).contains(&n.id);
+            let id = ui.make_persistent_id(("arbre", n.id.0));
+            let mut etat = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, contient || ouvert_ici);
+            let r = ui.horizontal(|ui| {
+                etat.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+                theme::icone_composant(ui, if ouvert_ici { theme::ACCENT } else { theme::TEXTE_DOUX });
+                let texte = if ouvert_ici { egui::RichText::new(&n.nom).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.nom) };
+                ui.selectable_label(ouvert_ici, texte).on_hover_text("Entrer dans le composant")
+            });
+            if essai {
+                lignes.push((n.id, n.nom.clone(), r.inner.rect));
+            }
+            if r.inner.clicked() {
+                *aller = Some(n.id);
+            }
+            etat.show_body_indented(&r.response, ui, |ui| {
+                ligne_arbre(ui, g, Some(n.id), courant, selection, profondeur + 1, aller, lignes, essai);
+            });
+        } else {
+            let r = ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().indent);
+                ui.selectable_label(selection.contains(&n.id), &n.nom).on_hover_text(g.chemin(n.id).unwrap_or_default())
+            });
+            if essai {
+                lignes.push((n.id, n.nom.clone(), r.inner.rect));
+            }
+            if r.inner.clicked() {
+                *aller = Some(n.id);
+            }
+        }
+    }
+}
+
 fn choix_ecran(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, ecrans: &[Ecran], actuel: Option<usize>) -> Option<i32> {
     let texte = |e: Option<usize>| match e.and_then(|i| ecrans.get(i)) {
         Some(x) => x.libelle(),
@@ -1750,9 +2549,32 @@ fn choix_ecran(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, ec
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    /// Appelée avant chaque image, et aussi quand la fenêtre est réduite ou cachée (eframe ne
+    /// peint alors pas, mais appelle `logic` à la demande). Les requêtes du serveur MCP y sont
+    /// traitées : un outil répond donc même fenêtre réduite. Le serveur réveille la boucle à
+    /// chaque requête (voir `mcp::lancer_avec_reveil`).
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let temps = self.reglages.horloge.temps(Instant::now());
+        if self.traiter_mcp(temps) > 0 {
+            ctx.request_repaint();
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let maintenant = Instant::now();
+        // Limite de cadence changée dans la barre d'outils : présentation de la surface et mémoire.
+        if self.limite_cadence != self.limite_surface {
+            frame.set_wgpu_surface_config(self.limite_cadence.surface());
+            self.limite_surface = self.limite_cadence;
+            if let Err(e) = self.config.memoriser_limite_cadence(self.limite_cadence) {
+                self.signaler(e);
+            }
+        }
+        // Zoom plus doux qu'egui par défaut (1/200) : un cran de molette vaut environ x1,5.
+        if ctx.options(|o| o.input_options.scroll_zoom_speed) != vue::VITESSE_MOLETTE {
+            ctx.options_mut(|o| o.input_options.scroll_zoom_speed = vue::VITESSE_MOLETTE);
+        }
 
         // Un geste (curseur, glisser) dure tant que le bouton de la souris reste enfoncé.
         if !ctx.input(|i| i.pointer.any_down()) {
@@ -1760,9 +2582,6 @@ impl eframe::App for App {
         }
         let dt = ctx.input(|i| i.unstable_dt).max(1e-4);
         self.fps += (1.0 / dt - self.fps) * 0.1;
-        if self.message.as_ref().is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(8)) {
-            self.message = None;
-        }
 
         // Raccourcis clavier.
         let mut actes = self.raccourcis(&ctx);
@@ -1773,8 +2592,14 @@ impl eframe::App for App {
                 let t = sur_editeur && self.onglet == Onglet::Editeur && i.consume_key(Modifiers::NONE, Key::Tab);
                 (s, t.then(|| i.pointer.hover_pos()).flatten())
             });
+            // Retour arrière : supprime la sélection, ou sort du composant s'il n'y en a pas.
+            let retour = ctx.input(|i| i.key_pressed(Key::Backspace));
             if suppr && self.onglet == Onglet::Editeur {
-                self.supprimer_selection();
+                if retour && self.noeuds_selectionnes().is_empty() && self.niveau().is_some() {
+                    self.remonter();
+                } else {
+                    self.supprimer_selection();
+                }
             }
             if self.onglet == Onglet::Editeur {
                 let (degrouper, grouper) = ctx.input_mut(|i| {
@@ -1787,7 +2612,7 @@ impl eframe::App for App {
                 if grouper {
                     actes.push(Act::Grouper);
                 }
-                let (copier, couper, colle, dupliquer, tout, cadrer, accueil, echap) = ctx.input_mut(|i| {
+                let (copier, couper, colle, dupliquer, tout, cadrer, accueil, echap, ranger) = ctx.input_mut(|i| {
                     let colle = i.events.iter().find_map(|e| if let egui::Event::Paste(t) = e { Some(t.clone()) } else { None });
                     (
                         i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
@@ -1798,8 +2623,12 @@ impl eframe::App for App {
                         i.consume_key(Modifiers::NONE, Key::F),
                         i.consume_key(Modifiers::NONE, Key::Home),
                         i.key_pressed(Key::Escape),
+                        i.consume_key(Modifiers::COMMAND, Key::R),
                     )
                 });
+                if ranger && !ctx.egui_wants_keyboard_input() {
+                    actes.push(Act::Ranger);
+                }
                 if copier {
                     actes.push(Act::Copier);
                 }
@@ -1823,6 +2652,10 @@ impl eframe::App for App {
                 }
                 if echap && self.recherche_tab.is_none() {
                     self.selection_manuelle.clear();
+                    let fenetre = self.aide || self.dialogue.is_some() || self.confirmation.is_some() || self.dialogue_composant.is_some();
+                    if !fenetre && self.niveau().is_some() {
+                        self.remonter();
+                    }
                 }
             }
             if let Some(p) = tab {
@@ -1833,10 +2666,9 @@ impl eframe::App for App {
         // Commandes du Master, scène lue en tâche de fond, puis état Ableton pour ce tour.
         // Un seul instant par image : une lecture MCP évalue au même temps, donc ne fait pas
         // avancer les nœuds temporels (rétroaction) au-delà de l'image.
-        let temps = self.debut.elapsed().as_secs_f32();
+        let temps = self.reglages.horloge.temps(maintenant);
         self.synchroniser_ableton();
         self.recevoir_scene();
-        self.traiter_mcp(temps);
 
         // Code en attente d'envoi, puis graphe vers éditeur, évaluation et aperçus.
         self.envoyer_code(false);
@@ -1844,31 +2676,119 @@ impl eframe::App for App {
             ctx.request_repaint_after(reste);
         }
         self.miroir.reconcilier(self.projet.history.graph());
+        // Vraie borne de cadence : tant que la période n'est pas écoulée depuis la dernière
+        // évaluation, l'interface se redessine (événements d'entrée compris) mais le graphe n'est
+        // pas réévalué, la sortie garde sa dernière image.
+        let evaluer = self.limite_cadence.doit_evaluer(maintenant, self.derniere_evaluation);
+        let debut_image = maintenant;
+        let mut evalues = 0;
+        let mut ms_evaluation = 0.0;
+        if evaluer {
+        self.derniere_evaluation = maintenant;
+        if self.profil.as_ref().is_some_and(|p| p.gpu) {
+            // Mesure : le travail GPU de l'image précédente est terminé avant de chronométrer.
+            let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
+        }
         let t0 = Instant::now();
         self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
-        if let Err(e) = self.moteur.evaluate(self.projet.history.graph(), temps, &ids) {
-            self.signaler(e.to_string());
+        // Ce qui est calculé à cette image (voir `modes_apercu::besoins`) : les sorties projecteur
+        // (avec leurs dépendances, que le moteur ajoute), la visionneuse et les aperçus animés par
+        // le mode, à cadence limitée. `PROJEKT_APERCUS=tout` garde l'ancien comportement.
+        let ancien = self.apercus_tout;
+        self.survol = self.noeud_survole(&ctx);
+        let sorties = self.noeuds_sortie();
+        let visibles = if ancien { Vec::new() } else { self.noeuds_a_apercevoir() };
+        let sans_image: Vec<NodeId> = if ancien { Vec::new() } else { visibles.iter().copied().filter(|n| self.attend_image(*n)).collect() };
+        let survol = self.survol.filter(|n| self.projet.history.graph().node(*n).is_some());
+        let besoins = modes_apercu::besoins(&Situation {
+            mode: if ancien { ModeApercu::Tous } else { self.reglages.mode },
+            tous: &ids,
+            sorties: &sorties,
+            visibles: &visibles,
+            sans_image: &sans_image,
+            selection: &self.selection,
+            survol,
+            epingles: &self.epingles,
+        });
+        let revision = self.projet.history.graph().revision();
+        let px = vue::MINIATURE.x * self.transform.scaling * ctx.pixels_per_point();
+        let largeur = (px.max(1.0).ceil() as u32).next_power_of_two();
+        let apercus_dus = maintenant.duration_since(self.apercus_maj) >= PERIODE_APERCUS
+            || revision != self.apercus_revision
+            || largeur != self.apercus_largeur
+            || visibles != self.apercus_noeuds
+            || besoins.animes != self.apercus_animes;
+        // Une seule évaluation par image : les aperçus animés s'y ajoutent à cadence limitée.
+        let mut a_evaluer: Vec<NodeId> = besoins.continu.iter().copied().collect();
+        if apercus_dus {
+            a_evaluer.extend(besoins.animes.iter().copied());
+        }
+        match self.moteur.evaluate(self.projet.history.graph(), temps, &a_evaluer) {
+            Ok(r) => evalues += r.recalcules.len(),
+            Err(e) => self.signaler(e.to_string()),
+        }
+        if apercus_dus {
+            if !ancien {
+                // Changement de graphe ou de taille : toutes les miniatures visibles sont refaites ;
+                // sinon seules les animées (les autres gardent leur dernière image).
+                let complet = revision != self.apercus_revision || largeur != self.apercus_largeur;
+                let rafraichir: Vec<NodeId> = if complet { visibles.clone() } else { besoins.animes.iter().copied().collect() };
+                self.apercus.reduire(&mut self.moteur, &self.rs, &visibles, &rafraichir, px);
+            }
+            self.apercus_maj = maintenant;
+            self.apercus_revision = revision;
+            self.apercus_largeur = largeur;
+            self.apercus_noeuds = visibles;
+            self.apercus_animes = besoins.animes;
+        }
+        if self.profil.as_ref().is_some_and(|p| p.gpu) {
+            // Mesure : on attend la fin du travail GPU pour compter son coût dans l'évaluation.
+            let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
         }
         for &n in &ids {
             self.courbes.enregistrer(n, temps, self.moteur.canaux(n));
         }
         self.courbes.garder(|n| self.projet.history.graph().node(n).is_some());
         self.temps_rendu_ms += (t0.elapsed().as_secs_f32() * 1000.0 - self.temps_rendu_ms) * 0.1;
+        ms_evaluation = t0.elapsed().as_secs_f64() * 1000.0;
+        }
+        let t1 = Instant::now();
+        // Nouveaux nœuds du moteur (sorties) : leurs textures sont enregistrées sans attendre.
         self.apercus.mettre_a_jour(&self.moteur, self.projet.history.graph(), &self.rs);
+        let ms_apercus = t1.elapsed().as_secs_f64() * 1000.0;
+        self.ms_editeur = 0.0;
 
         // Interface.
         egui::Panel::top("menu").show(ui, |ui| actes.extend(self.menu(ui)));
+        egui::Panel::top("outils").show(ui, |ui| actes.extend(self.barre_outils(ui)));
         egui::Panel::bottom("etat").show(ui, |ui| self.barre_etat(ui));
-        egui::Panel::right("parametres").default_size(340.0).min_size(240.0).show(ui, |ui| self.panneau_parametres(ui));
+        if self.mep.gauche_ouvert {
+            let r = egui::Panel::left("arborescence")
+                .default_size(self.mep.gauche)
+                .size_range(crate::mise_en_page::LARGEUR_MIN..=crate::mise_en_page::LARGEUR_MAX)
+                .show(ui, |ui| actes.extend(self.panneau_gauche(ui)));
+            self.mep.gauche = r.response.rect.width();
+        }
+        let r = egui::Panel::right("parametres")
+            .default_size(self.mep.droite)
+            .size_range(crate::mise_en_page::LARGEUR_MIN..=crate::mise_en_page::LARGEUR_MAX)
+            .show(ui, |ui| self.panneau_parametres(ui));
+        self.mep.droite = r.response.rect.width();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.onglet, Onglet::Editeur, "Éditeur");
-                ui.selectable_value(&mut self.onglet, Onglet::Visionneuse, "Visionneuse");
-                ui.weak("Tab : ajouter un nœud  |  Maj+glisser : sélection  |  Ctrl+C/X/V/D  |  Ctrl+G : grouper  |  F : cadrer  |  Aide > Raccourcis");
+                ui.selectable_value(&mut self.onglet, Onglet::Editeur, "Éditeur")
+                    .on_hover_text("Éditeur de nœuds");
+                ui.selectable_value(&mut self.onglet, Onglet::Visionneuse, "Visionneuse")
+                    .on_hover_text("Affiche la texture du nœud sélectionné en grand");
+                ui.weak("Tab : ajouter un nœud  |  Ctrl+B : bibliothèque  |  F1 : raccourcis");
             });
             match self.onglet {
-                Onglet::Editeur => self.editeur(ui),
+                Onglet::Editeur => {
+                    let t = Instant::now();
+                    self.editeur(ui);
+                    self.ms_editeur = t.elapsed().as_secs_f64() * 1000.0;
+                }
                 Onglet::Visionneuse => self.visionneuse(ui),
             }
         });
@@ -1884,15 +2804,30 @@ impl eframe::App for App {
             self.signaler(e);
         }
         self.fenetre_aide(&ctx);
+        self.etat_vide(&ctx);
+        self.menu_fil(&ctx);
+        self.gerer_depots(&ctx);
+        if let Some(essai) = self.essai.as_ref() {
+            let deposes = essai.depot_demande();
+            if !deposes.is_empty() {
+                let origine = self.point_depot(&ctx);
+                self.deposer_fichiers(deposes, origine);
+            }
+        }
+        self.memoriser_mise_en_page(&ctx);
         self.afficher_fenetre_ableton(&ctx);
+        self.afficher_fenetre_performance(&ctx);
         self.recherche_tab(&ctx);
         self.fenetre_dialogue(&ctx);
         self.fenetre_confirmation(&ctx);
         for a in actes {
             self.executer(&ctx, a);
         }
+        self.bouton_remonter(&ctx);
+        self.recevoir_fichier_choisi();
         self.fenetre_composant(&ctx);
         self.afficher_sorties(&ctx);
+        self.toasts.afficher(&ctx);
 
         // Enregistrement automatique.
         if self.principal().a_sauvegarder_auto() && self.derniere_sauvegarde.elapsed() > AUTOSAVE {
@@ -1902,8 +2837,15 @@ impl eframe::App for App {
             }
         }
 
-        // Le rendu continue à pleine cadence, même quand l'éditeur ne bouge pas.
-        ctx.request_repaint();
+        if let Some(p) = self.profil.as_mut() {
+            p.image([ms_evaluation, ms_apercus, self.ms_editeur, debut_image.elapsed().as_secs_f64() * 1000.0], evalues);
+        }
+        // Le rendu continue à la cadence choisie, même quand l'éditeur ne bouge pas. La limite
+        // compte depuis le début de l'image : une image à 60 i/s dure 1/60 s au total.
+        match self.limite_cadence.periode() {
+            Some(periode) => ctx.request_repaint_after(periode.saturating_sub(self.derniere_evaluation.elapsed())),
+            None => ctx.request_repaint(),
+        }
     }
 
     fn on_exit(&mut self) {
@@ -1913,6 +2855,49 @@ impl eframe::App for App {
 }
 
 /// Rectangle de rapport `ratio` centré dans `zone` (bandes noires, sans déformation).
+/// Nœuds dont un aperçu est visible : la sélection (sans les identifiants inconnus), puis, si
+/// l'éditeur est affiché, les nœuds du niveau `niveau` qui touchent `vue` (`None` : tous), avec
+/// l'aperçu de la sortie de chaque composant visible. Sans doublon, par identifiant.
+pub fn choisir_apercus(
+    g: &Graph,
+    niveau: Option<NodeId>,
+    selection: &[NodeId],
+    editeur_affiche: bool,
+    vue: Option<Rect>,
+) -> Vec<NodeId> {
+    let mut v: Vec<NodeId> = selection.iter().copied().filter(|n| g.node(*n).is_some()).collect();
+    if editeur_affiche {
+        for n in g.enfants(niveau) {
+            let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::TAILLE_NOEUD[0] + 80.0, sync::TAILLE_NOEUD[1] + 160.0));
+            if vue.is_none_or(|z| z.intersects(rect)) {
+                v.push(n.id);
+                if g.est_composant(n.id)
+                    && let Some(s) = vue::apercu_de_composant(g, n.id)
+                {
+                    v.push(s);
+                }
+            }
+        }
+    }
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Cible de « Remonter » depuis le niveau `niveau` : le niveau parent du composant ouvert, et ce
+/// composant, à sélectionner en quittant. `None` à la racine (rien à remonter).
+pub fn cible_remonter(g: &Graph, niveau: Option<NodeId>) -> Option<(Option<NodeId>, NodeId)> {
+    let c = niveau?;
+    Some((g.parent_de(c), c))
+}
+
+/// Cible de « Aller au nœud `n` » depuis le niveau `niveau` : le niveau qui contient `n`, et s'il
+/// faut changer de niveau (sinon on cadre seulement). `None` si `n` n'existe pas.
+pub fn cible_aller_au_noeud(g: &Graph, niveau: Option<NodeId>, n: NodeId) -> Option<(Option<NodeId>, bool)> {
+    let parent = g.node(n)?.parent;
+    Some((parent, parent != niveau))
+}
+
 pub fn ajuster(zone: Rect, ratio: f32) -> Rect {
     if zone.width() <= 0.0 || zone.height() <= 0.0 || ratio <= 0.0 {
         return zone;
@@ -1953,12 +2938,93 @@ fn selecteur_noeud(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, noeuds
     (x != actuel).then_some(ParamValue::Int(x))
 }
 
-/// Contrôle d'un paramètre ; renvoie la nouvelle valeur si l'utilisateur l'a changée.
-fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option<ParamValue> {
+/// Groupes repliables du panneau de paramètres, dans l'ordre d'affichage.
+const GROUPES: [&str; 3] = ["Paramètres", "Résolution", "Code"];
+
+/// Groupe d'un paramètre : la résolution et le code (shader) ont le leur.
+fn groupe_de(kind: &str, p: &ParamDef) -> &'static str {
+    if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR {
+        "Résolution"
+    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl") {
+        "Code"
+    } else {
+        "Paramètres"
+    }
+}
+
+/// Encadré d'erreur ou d'avertissement du panneau : titre coloré et message à la ligne.
+fn diagnostic(ui: &mut egui::Ui, titre: &str, message: &str, couleur: Color32, texte: Color32) {
+    egui::Frame::new()
+        .fill(couleur.gamma_multiply(0.16))
+        .stroke(egui::Stroke::new(1.0, couleur.gamma_multiply(0.8)))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(titre).strong().color(texte));
+            ui.add(egui::Label::new(egui::RichText::new(message).monospace().color(texte)).wrap());
+        });
+}
+
+/// Libellé d'un paramètre. S'il est modulé (lié à un canal), l'icône de modulation et la source
+/// sont affichées sur la même ligne, en vert.
+fn libelle_param(ui: &mut egui::Ui, libelle: &str, module: Option<&str>) {
+    match module {
+        Some(source) => {
+            ui.horizontal(|ui| {
+                theme::icone_modulation(ui, theme::MODULATION);
+                ui.label(egui::RichText::new(libelle).color(theme::MODULATION).strong());
+                ui.label(egui::RichText::new(format!("<- {source}")).small().color(theme::MODULATION));
+            });
+        }
+        None => {
+            ui.label(egui::RichText::new(libelle).color(theme::TEXTE));
+        }
+    }
+}
+
+/// Champs numériques de même largeur sur toute la ligne (Vec2, Vec3).
+fn champs_numeriques(ui: &mut egui::Ui, valeurs: &mut [f32]) -> bool {
+    let n = valeurs.len() as f32;
+    let largeur = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(40.0);
+    ui.horizontal(|ui| {
+        valeurs
+            .iter_mut()
+            .map(|c| ui.add_sized([largeur, ui.spacing().interact_size.y], egui::DragValue::new(c).speed(0.01)).changed())
+            .fold(false, |a, b| a | b)
+    })
+    .inner
+}
+
+/// Le paramètre est un chemin de fichier (bouton « Parcourir… »).
+fn est_chemin(p: &ParamDef) -> bool {
+    p.id == "fichier"
+}
+
+/// Extensions proposées par la boîte « Parcourir… » selon le type du nœud.
+fn extensions_fichier(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "texture.image" => &["png", "jpg", "jpeg", "webp"],
+        "texture.video" => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
+        "audio.lecteur" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
+        "geometrie.import_gltf" => &["gltf", "glb"],
+        _ => &[],
+    }
+}
+
+/// Contrôle d'un paramètre (libellé au-dessus, curseur ou champ sur toute la largeur du panneau).
+/// `module` : source du canal si le paramètre est modulé.
+/// `parcourir` passe à vrai si l'utilisateur demande la boîte de dialogue « Parcourir… » (chemins).
+fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: Option<&str>, parcourir: &mut bool) -> Option<ParamValue> {
     let suffixe = p.unite.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
     let plage = p.min.zip(p.max);
-    ui.label(&p.libelle);
-    let largeur = (ui.available_width() - 70.0).max(80.0);
+    if !matches!(courant, ParamValue::Bool(_)) {
+        libelle_param(ui, &p.libelle, module);
+    }
+    // Curseur large : la place restante moins le champ de valeur.
+    // La réserve suit la longueur du suffixe (« bpm », « s ») : un champ plus large que prévu
+    // ferait grandir le panneau à chaque image.
+    let largeur = (ui.available_width() - 90.0 - 7.0 * suffixe.chars().count() as f32).max(80.0);
     let resultat = match courant {
         ParamValue::Float(v) => {
             let mut x = *v;
@@ -1967,7 +3033,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
                     ui.spacing_mut().slider_width = largeur;
                     ui.add(egui::Slider::new(&mut x, a..=b).suffix(suffixe))
                 }
-                None => ui.add(egui::DragValue::new(&mut x).speed(0.01).suffix(suffixe)),
+                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).speed(0.01).suffix(suffixe)),
             };
             r.changed().then_some(ParamValue::Float(x))
         }
@@ -1975,7 +3041,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
             let mut x = *v;
             let texte = |i: i32| p.choix.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
             let mut change = false;
-            egui::ComboBox::from_id_salt(("choix", &p.id)).selected_text(texte(x)).width(largeur).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("choix", &p.id)).selected_text(texte(x)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
                 for (i, libelle) in p.choix.iter().enumerate() {
                     change |= ui.selectable_value(&mut x, i as i32, libelle).changed();
                 }
@@ -1989,23 +3055,25 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
                     ui.spacing_mut().slider_width = largeur;
                     ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).suffix(suffixe))
                 }
-                None => ui.add(egui::DragValue::new(&mut x).suffix(suffixe)),
+                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).suffix(suffixe)),
             };
             r.changed().then_some(ParamValue::Int(x))
         }
         ParamValue::Bool(v) => {
             let mut x = *v;
-            ui.checkbox(&mut x, &p.libelle).changed().then_some(ParamValue::Bool(x))
+            let texte = match module {
+                Some(source) => format!("{}  (<- {source})", p.libelle),
+                None => p.libelle.clone(),
+            };
+            ui.checkbox(&mut x, texte).changed().then_some(ParamValue::Bool(x))
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            let c = ui.horizontal(|ui| x.iter_mut().map(|c| ui.add(egui::DragValue::new(c).speed(0.01)).changed()).fold(false, |a, b| a | b)).inner;
-            c.then_some(ParamValue::Vec2(x))
+            champs_numeriques(ui, &mut x).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            let c = ui.horizontal(|ui| x.iter_mut().map(|c| ui.add(egui::DragValue::new(c).speed(0.01)).changed()).fold(false, |a, b| a | b)).inner;
-            c.then_some(ParamValue::Vec3(x))
+            champs_numeriques(ui, &mut x).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Couleur(v) => {
             let mut x = *v;
@@ -2013,7 +3081,22 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue) -> Option
         }
         ParamValue::Texte(t) => {
             let mut x = t.clone();
-            ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Texte(x))
+            if est_chemin(p) {
+                // Chemin de fichier : champ et bouton « Parcourir… » côte à côte.
+                let change = ui
+                    .horizontal(|ui| {
+                        let largeur = (ui.available_width() - 104.0).max(60.0);
+                        let r = ui.add(egui::TextEdit::singleline(&mut x).desired_width(largeur));
+                        if ui.button("Parcourir…").on_hover_text("Choisir un fichier").clicked() {
+                            *parcourir = true;
+                        }
+                        r.changed()
+                    })
+                    .inner;
+                change.then_some(ParamValue::Texte(x))
+            } else {
+                ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Texte(x))
+            }
         }
     };
     ui.add_space(4.0);
@@ -2052,6 +3135,50 @@ fn choix_peripherique(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use projekt_graph::History;
+
+    fn ajouter_couleur(h: &mut History, x: f32) -> NodeId {
+        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [x, 0.0], nom: None }).unwrap().created.unwrap()
+    }
+
+    #[test]
+    fn les_apercus_visibles_suivent_la_vue_et_la_selection() {
+        let mut h = History::new(Graph::new());
+        let a = ajouter_couleur(&mut h, 0.0);
+        let b = ajouter_couleur(&mut h, 5000.0);
+        let g = h.graph();
+        let vue = Rect::from_min_size(pos2(-100.0, -100.0), vec2(1000.0, 1000.0));
+        // Éditeur affiché : le nœud dans la vue, et la sélection même hors vue.
+        assert_eq!(choisir_apercus(&g, None, &[b], true, Some(vue)), vec![a, b]);
+        // Éditeur non affiché : seulement la sélection.
+        assert_eq!(choisir_apercus(&g, None, &[b], false, Some(vue)), vec![b]);
+        // Pas de zone connue : tous les nœuds du niveau.
+        assert_eq!(choisir_apercus(&g, None, &[], true, None), vec![a, b]);
+        // Identifiant inconnu ignoré, doublons retirés.
+        assert_eq!(choisir_apercus(&g, None, &[NodeId(9999), a, a], false, None), vec![a]);
+    }
+
+    #[test]
+    fn remonter_et_aller_au_noeud_visent_le_bon_niveau() {
+        let mut h = History::new(Graph::new());
+        let a = ajouter_couleur(&mut h, 0.0);
+        let b = ajouter_couleur(&mut h, 300.0);
+        h.apply(Command::Group { nodes: vec![a, b], nom: None }).unwrap();
+        let g = h.graph();
+        let c = g.nodes().find(|n| g.est_composant(n.id)).map(|n| n.id).expect("composant");
+        assert_eq!(g.parent_de(a), Some(c));
+        // Remonter depuis le composant : retour à la racine, composant quitté à sélectionner.
+        assert_eq!(cible_remonter(&g, Some(c)), Some((None, c)));
+        assert_eq!(cible_remonter(&g, None), None);
+        // Aller à un nœud du composant depuis la racine : changement de niveau.
+        assert_eq!(cible_aller_au_noeud(&g, None, a), Some((Some(c), true)));
+        // Déjà dans le niveau du nœud : pas de changement, on cadre seulement.
+        assert_eq!(cible_aller_au_noeud(&g, Some(c), b), Some((Some(c), false)));
+        // Aller au composant lui-même depuis la racine : le niveau racine, sans changement.
+        assert_eq!(cible_aller_au_noeud(&g, None, c), Some((None, false)));
+        // Nœud inconnu : rien à faire.
+        assert_eq!(cible_aller_au_noeud(&g, None, NodeId(9999)), None);
+    }
 
     #[test]
     fn l_image_est_ajustee_sans_deformation() {

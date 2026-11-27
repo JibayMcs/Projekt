@@ -1,0 +1,8 @@
+# Zoome x3 sur le nœud « Soleil en relief 3D », puis dézoome à la molette jusqu'à revenir
+# à environ sa taille d'origine (x0,33 par rapport au zoom précédent).
+projet examples/v3/soleil.projekt
+attendre 3
+verifier-noeud Soleil en relief 3D
+zoomer-noeud Soleil en relief 3D | 3
+zoomer-noeud Soleil en relief 3D | 0.33
+verifier-noeud Soleil en relief 3D

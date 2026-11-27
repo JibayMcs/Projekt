@@ -1,0 +1,13 @@
+# Clic n'importe où sur un nœud (en-tête, corps, aperçu) : le panneau de paramètres affiche ce
+# nœud, sans sélection précise (critère : panneau à jour).
+projet examples/v3/soleil.projekt
+attendre 3
+double-clic-noeud Source (Soleil ou repli)
+attendre-noeud Bruit de repli
+verifier-niveau Source (Soleil ou repli)
+clic-corps Bruit de repli
+verifier-panneau Bruit de repli
+clic-corps Repli orangé
+verifier-panneau Repli orangé
+clic-noeud Bruit de repli
+verifier-panneau Bruit de repli

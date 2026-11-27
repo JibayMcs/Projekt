@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use projekt_graph::{Command, History, Liaison, NodeId, ParamKind, ParamValue, registry};
+use projekt_graph::{Command, History, Liaison, Origin, NodeId, ParamKind, ParamValue, registry};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -61,6 +61,23 @@ pub enum CommandeMcp {
     DelierModulation { noeud: NoeudMcp, param: String },
     DeplacerNoeud { noeud: NoeudMcp, position: [f32; 2] },
     RenommerNoeud { noeud: NoeudMcp, nom: String },
+    /// Range de gauche à droite les nœuds d'un composant (`composant` absent : la racine),
+    /// ou seulement ceux de `noeuds`. Un seul lot de déplacements.
+    RangerNoeuds { composant: Option<NoeudMcp>, noeuds: Option<Vec<NoeudMcp>> },
+    /// Regroupe des nœuds d'un même niveau dans un nouveau composant. `ref` le désigne pour
+    /// les commandes suivantes du lot ; son id est renvoyé dans `ids_crees`.
+    Grouper {
+        noeuds: Vec<NoeudMcp>,
+        nom: Option<String>,
+        #[serde(rename = "ref")]
+        ref_: Option<String>,
+    },
+    /// Dégroupe un composant : son contenu revient à son niveau.
+    Degrouper { composant: NoeudMcp },
+    /// Expose le paramètre `param` du nœud `noeud` (contenu dans `composant`) sous le nom `nom`.
+    ExposerParametre { composant: NoeudMcp, noeud: NoeudMcp, param: String, nom: Option<String> },
+    /// Retire un paramètre exposé du composant (le paramètre interne ne change pas).
+    MasquerParametre { composant: NoeudMcp, nom: String },
 }
 
 /// Nœud créé par un lot.
@@ -146,6 +163,20 @@ fn valeur(v: &Value, genre: Option<ParamKind>) -> Result<ParamValue, String> {
     }
 }
 
+/// Valeur d'un paramètre en JSON simple : nombre, booléen, texte, ou tableau de nombres pour
+/// les vecteurs et couleurs (le même format que celui que lit `valeur`).
+pub fn valeur_json(v: &ParamValue) -> Value {
+    match v {
+        ParamValue::Float(x) => serde_json::json!(x),
+        ParamValue::Int(x) => serde_json::json!(x),
+        ParamValue::Bool(b) => Value::Bool(*b),
+        ParamValue::Vec2(a) => serde_json::json!(a),
+        ParamValue::Vec3(a) => serde_json::json!(a),
+        ParamValue::Couleur(a) => serde_json::json!(a),
+        ParamValue::Texte(t) => Value::String(t.clone()),
+    }
+}
+
 fn genre_param(h: &History, node: NodeId, param: &str) -> Option<ParamKind> {
     let kind = &h.graph().node(node)?.kind;
     registry().get(kind)?.parametre(param).map(|p| p.type_)
@@ -170,13 +201,17 @@ pub fn appliquer_commandes(h: &mut History, commandes: Vec<CommandeMcp>) -> Resu
                 continue;
             }
         };
+        // Seuls un ajout de nœud et un regroupement créent un nœud désigné par la commande :
+        // `created` ne vient que de leur primitive (AddNode ou Group), jamais des réglages.
+        let designe = match c {
+            CommandeMcp::AjouterNoeud { ref_, .. } | CommandeMcp::Grouper { ref_, .. } => Some(ref_),
+            _ => None,
+        };
         for cmd in cmds {
             match essai.apply(cmd.clone()) {
                 Ok(a) => {
                     lot.push(cmd);
-                    if let (Some(id), CommandeMcp::AjouterNoeud { ref_, .. }) = (a.created, c)
-                        && matches!(lot.last(), Some(Command::AddNode { .. }))
-                    {
+                    if let (Some(id), Some(ref_)) = (a.created, designe) {
                         if let Some(r) = ref_ {
                             refs.insert(r.trim_start_matches('$').to_string(), id);
                         }
@@ -194,7 +229,9 @@ pub fn appliquer_commandes(h: &mut History, commandes: Vec<CommandeMcp>) -> Resu
         return Err(erreurs);
     }
     if !lot.is_empty() {
-        h.apply_batch(lot).map_err(|e| vec![err(0, e.to_string())])?;
+        // Un lot du MCP est toujours d'origine MCP, que l'hôte l'enveloppe ou non dans
+        // `with_origin` : c'est ce qui permet à `undo` (MCP) de refuser un geste de l'utilisateur.
+        h.with_origin(Origin::Mcp, |h| h.apply_batch(lot)).map_err(|e| vec![err(0, e.to_string())])?;
     }
     Ok(ResultatLot { ids_crees, revision: h.graph().revision() })
 }
@@ -233,5 +270,32 @@ fn traduire(c: &CommandeMcp, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
         }
         CommandeMcp::DeplacerNoeud { noeud, position } => vec![Command::MoveNode { node: n(noeud)?, position: *position }],
         CommandeMcp::RenommerNoeud { noeud, nom } => vec![Command::RenameNode { node: n(noeud)?, nom: nom.clone() }],
+        CommandeMcp::Grouper { noeuds, nom, .. } => {
+            let nodes = noeuds.iter().map(n).collect::<Result<Vec<NodeId>, String>>()?;
+            vec![Command::Group { nodes, nom: nom.clone() }]
+        }
+        CommandeMcp::Degrouper { composant } => vec![Command::Ungroup { composant: n(composant)? }],
+        CommandeMcp::ExposerParametre { composant, noeud, param, nom } => vec![Command::ExposeParam {
+            composant: n(composant)?,
+            node: n(noeud)?,
+            param: param.clone(),
+            nom: nom.clone(),
+        }],
+        CommandeMcp::MasquerParametre { composant, nom } => {
+            vec![Command::HideParam { composant: n(composant)?, nom: nom.clone() }]
+        }
+        CommandeMcp::RangerNoeuds { composant, noeuds } => {
+            let niveau = composant.as_ref().map(n).transpose()?;
+            if let Some(c) = niveau
+                && !h.graph().est_composant(c)
+            {
+                return Err(format!("le nœud {} n'est pas un composant", c.0));
+            }
+            let choisis = noeuds.as_ref().map(|v| v.iter().map(n).collect::<Result<Vec<NodeId>, String>>()).transpose()?;
+            match projekt_graph::rangement::ranger(h.graph(), niveau, choisis.as_deref()) {
+                Command::Batch(v) => v,
+                autre => vec![autre],
+            }
+        }
     })
 }

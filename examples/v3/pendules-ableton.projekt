@@ -7,8 +7,8 @@
       "kind": "texture.glsl",
       "nom": "Orbites pendules",
       "position": [
-        0,
-        0
+        36.0,
+        207.0
       ],
       "params": {
         "code": {
@@ -47,8 +47,8 @@
       "kind": "texture.retroaction",
       "nom": "Traînée",
       "position": [
-        260,
-        0
+        332.0,
+        249.0
       ],
       "params": {
         "cible": {
@@ -64,8 +64,8 @@
       "kind": "texture.mix",
       "nom": "Atténuation de la traînée",
       "position": [
-        260,
-        200
+        628.0,
+        222.0
       ],
       "params": {
         "facteur": {
@@ -90,8 +90,8 @@
       "kind": "texture.couleur",
       "nom": "Noir",
       "position": [
-        0,
-        200
+        -260.0,
+        348.0
       ],
       "params": {
         "couleur": {
@@ -109,8 +109,8 @@
       "kind": "texture.composite",
       "nom": "Composite",
       "position": [
-        520,
-        0
+        924.0,
+        237.0
       ],
       "params": {
         "mode": {
@@ -126,8 +126,8 @@
       "kind": "texture.niveaux",
       "nom": "Flash",
       "position": [
-        780,
-        0
+        1220.0,
+        234.0
       ],
       "params": {},
       "liaisons": {
@@ -148,8 +148,8 @@
       "kind": "sortie.ecran",
       "nom": "Sortie écran",
       "position": [
-        1040,
-        0
+        1516.0,
+        261.0
       ],
       "params": {}
     },
@@ -158,8 +158,8 @@
       "kind": "ableton.notes",
       "nom": "Notes du slot 1",
       "position": [
-        -260,
-        200
+        -260.0,
+        174.0
       ],
       "params": {
         "slot": {
@@ -194,8 +194,8 @@
       "kind": "ableton.macros",
       "nom": "Macros du slot 1",
       "position": [
-        -260,
-        400
+        -260.0,
+        564.0
       ],
       "params": {
         "slot": {

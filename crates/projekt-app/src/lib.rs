@@ -3,22 +3,32 @@
 //! La logique sans fenêtre (synchronisation éditeur vers commandes, projet, code) est
 //! testable seule ; [`app`] contient l'interface eframe.
 
-pub mod app;
+pub mod aide;
 pub mod apercus;
+pub mod app;
 pub mod bibliotheque;
+pub mod cadence;
+pub mod catalogue;
 pub mod cli;
 pub mod code;
 pub mod commentaires;
 pub mod courbes;
+pub mod deposer;
 pub mod ecrans;
+pub mod essai;
 pub mod gpu;
 pub mod liaison;
 pub mod master;
 pub mod mcp;
+pub mod mise_en_page;
+pub mod modes_apercu;
+pub mod performance;
 pub mod presse_papiers;
 pub mod projet;
 pub mod recherche;
 pub mod sync;
+pub mod theme;
+pub mod toasts;
 pub mod vue;
 
 /// Version de Projekt, lue depuis le workspace.

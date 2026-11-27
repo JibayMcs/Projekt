@@ -14,6 +14,18 @@ use projekt_graph::{Command, CommentId, Commentaire, GenreCommentaire, Graph, Hi
 /// Écart de position (en unités de graphe) en dessous duquel on ne génère pas de `MoveNode`.
 const SEUIL_DEPLACEMENT: f32 = 0.01;
 
+/// Rapport entre le repère interne de l'éditeur (egui-snarl) et celui du graphe. L'éditeur
+/// dessine en mode « texte net » (`crisp_magnified_text`) : style et nœuds sont mis à cette
+/// échelle (le maximum du zoom), puis la scène est réduite. Les positions de nœuds de l'éditeur
+/// valent donc `ECHELLE_EDITEUR` fois celles du graphe ; la vue exposée à l'application
+/// (`Vue::transform`) absorbe ce facteur : elle va du repère du graphe à l'écran.
+pub const ECHELLE_EDITEUR: f32 = 3.0;
+
+/// Position d'un nœud du graphe dans le repère de l'éditeur.
+fn vers_editeur(p: [f32; 2]) -> egui::Pos2 {
+    pos2(p[0] * ECHELLE_EDITEUR, p[1] * ECHELLE_EDITEUR)
+}
+
 /// Le `Snarl` affiché et la correspondance des identifiants.
 #[derive(Default)]
 pub struct Miroir {
@@ -84,11 +96,11 @@ impl Miroir {
             }
         }
         for n in graphe.enfants(niveau) {
-            let pos = pos2(n.position[0], n.position[1]);
+            let pos = vers_editeur(n.position);
             match self.ids.get(&n.id) {
                 Some(s) => {
                     if let Some(info) = self.snarl.get_node_info_mut(*s)
-                        && (info.pos - pos).abs().max_elem() > SEUIL_DEPLACEMENT
+                        && (info.pos - pos).abs().max_elem() > SEUIL_DEPLACEMENT * ECHELLE_EDITEUR
                     {
                         info.pos = pos;
                     }
@@ -129,7 +141,7 @@ impl Miroir {
             .filter_map(|(n, s)| {
                 let info = self.snarl.get_node_info(*s)?;
                 let g = graphe.node(*n)?;
-                let nouvelle = [info.pos.x, info.pos.y];
+                let nouvelle = [info.pos.x / ECHELLE_EDITEUR, info.pos.y / ECHELLE_EDITEUR];
                 let ecart = (nouvelle[0] - g.position[0]).abs().max((nouvelle[1] - g.position[1]).abs());
                 (ecart > SEUIL_DEPLACEMENT && nouvelle.iter().all(|c| c.is_finite())).then_some((*n, nouvelle))
             })
@@ -378,7 +390,7 @@ mod tests {
         mi.reconcilier(h.graph());
         let s = mi.snarl_id(n).unwrap();
         for x in [20.0, 35.0, 50.0] {
-            mi.snarl.get_node_info_mut(s).unwrap().pos = pos2(x, 7.0);
+            mi.snarl.get_node_info_mut(s).unwrap().pos = vers_editeur([x, 7.0]);
             appliquer_deplacements(&mut h, &mi, 1, &[]).unwrap();
         }
         assert_eq!(h.graph().node(n).unwrap().position, [50.0, 7.0]);
@@ -443,7 +455,7 @@ mod tests {
         mi.reconcilier(h.graph());
         for dx in [10.0, 25.0, 40.0] {
             for (n, x0) in [(a, 0.0), (b, 100.0)] {
-                mi.snarl.get_node_info_mut(mi.snarl_id(n).unwrap()).unwrap().pos = pos2(x0 + dx, 0.0);
+                mi.snarl.get_node_info_mut(mi.snarl_id(n).unwrap()).unwrap().pos = vers_editeur([x0 + dx, 0.0]);
             }
             appliquer_deplacements(&mut h, &mi, 3, &[]).unwrap();
         }
@@ -464,7 +476,7 @@ mod tests {
         let (a, b) = (ajout(&mut h, "texture.bruit", 0.0), ajout(&mut h, "texture.bruit", 100.0));
         let mut mi = Miroir::nouveau();
         mi.reconcilier(h.graph());
-        mi.snarl.get_node_info_mut(mi.snarl_id(a).unwrap()).unwrap().pos = pos2(30.0, 5.0);
+        mi.snarl.get_node_info_mut(mi.snarl_id(a).unwrap()).unwrap().pos = vers_editeur([30.0, 5.0]);
         appliquer_deplacements(&mut h, &mi, 1, &[a, b]).unwrap();
         assert_eq!(h.graph().node(b).unwrap().position, [130.0, 5.0]);
         h.undo().unwrap();
