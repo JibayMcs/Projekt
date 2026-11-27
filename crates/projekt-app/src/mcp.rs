@@ -12,9 +12,9 @@ use projekt_engine::Engine;
 use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
-    CommandeMcp, DemandeApercu, EtatApercu, EtatGraphe, ErreurCommande, ErreurNoeud, Hote, NoeudCanaux, Pont, RapportErreurs,
-    ResultatHistorique, ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes, demarrer_avec_reveil, png_borne,
-    rapport_canaux, refaire_depuis_mcp,
+    CommandeMcp, DemandeApercu, DemandeCadrage, DemandeTransport, EtatApercu, EtatGraphe, ErreurCommande, ErreurNoeud, Hote,
+    NoeudCanaux, Pont, RapportErreurs, ResultatHistorique, ResultatLot, ServeurMcp, annuler_depuis_mcp, appliquer_commandes,
+    demarrer_avec_reveil, png_borne, rapport_canaux, refaire_depuis_mcp,
 };
 use serde_json::{Value, json};
 
@@ -272,6 +272,45 @@ impl Hote for HoteMcp<'_> {
     fn ableton(&mut self) -> Option<Value> {
         self.moteur.as_deref().and_then(Engine::ableton).map(etat_ableton)
     }
+
+    /// Rendu à part (moteur neuf, voir `cli::rendre_cadrage`) : l'état visible ne bouge pas.
+    fn snapshot_a(&mut self, demande: DemandeCadrage) -> Result<Vec<u8>, String> {
+        let graphe = self.projet.history.graph();
+        if let Some(n) = demande.noeud
+            && graphe.node(n).is_none()
+        {
+            return Err(format!("nœud {} introuvable", n.0));
+        }
+        let dossier = self.projet.chemin.as_deref().and_then(Path::parent);
+        let image = crate::cli::rendre_cadrage(graphe, demande.noeud, demande.moment, dossier)?;
+        png_borne(&image, demande.taille_max)
+    }
+
+    /// Commande du transport d'un nœud `audio.lecteur`, par le moteur visible (nœud évalué).
+    fn transport(&mut self, demande: DemandeTransport) -> Result<Value, String> {
+        let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
+        let commande = demande.action.commande();
+        moteur.commande(demande.noeud, commande, demande.position.unwrap_or(0.0))?;
+        Ok(json!({ "noeud": demande.noeud.0, "action": commande, "position": demande.position }))
+    }
+
+    fn dossier_exemples(&self) -> Option<PathBuf> {
+        dossier_exemples_par_defaut()
+    }
+}
+
+/// Variable qui indique le dossier des projets d'exemple (sinon, le dossier `examples` du dépôt,
+/// quand l'application tourne depuis un dépôt).
+pub const VARIABLE_EXEMPLES: &str = "PROJEKT_EXEMPLES";
+
+/// Dossier des exemples : `PROJEKT_EXEMPLES`, ou `examples` à la racine du dépôt (dépôt de
+/// développement). `None` si aucun n'existe.
+pub fn dossier_exemples_par_defaut() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os(VARIABLE_EXEMPLES).map(PathBuf::from) {
+        return d.is_dir().then_some(d);
+    }
+    let depot = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    depot.is_dir().then(|| depot.canonicalize().unwrap_or(depot))
 }
 
 const SANS_GPU: &str = "rendu indisponible : aucun adaptateur GPU";
