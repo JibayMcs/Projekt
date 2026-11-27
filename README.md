@@ -229,7 +229,8 @@ sans état Ableton (valeurs neutres).
   - Hors composants : la caméra fait un tour du système en 898 noires ; sa distance suit les
     basses et son champ l'attaque des basses (coup de zoom) ; son élévation suit les médiums.
     Le Soleil gonfle avec les basses, le halo du rendu aussi. Les traînées viennent d'une
-    rétroaction de la sortie atténuée puis éclaircie. La poussière est émise par les parties
+    rétroaction de la sortie (persistance de 0,12 s, indépendante de la cadence) éclaircie
+    avec le rendu. La poussière est émise par les parties
     brillantes du rendu, et explose sur l'attaque des basses.
 
   Médias : `media/soleil.mp4` est à télécharger comme indiqué dans `examples/v3/media/LISEZMOI.md`

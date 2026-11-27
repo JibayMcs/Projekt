@@ -221,14 +221,47 @@ pub struct Engine {
     ableton_modifie: bool,
     /// Requêtes de temps GPU (`None` : le périphérique n'a pas `TIMESTAMP_QUERY`).
     mesure: Option<MesureGpu>,
-    /// Temps GPU des nœuds de la dernière image où au moins un nœud a été recalculé.
-    gpu_noeuds: Option<Duration>,
-    /// Temps GPU de la dernière réduction des aperçus mesurée.
-    gpu_apercus: Option<Duration>,
+    /// Dernières mesures GPU relues (nœuds, aperçus), voir [`TempsGpu`].
+    gpu: TempsGpu,
     /// Instants des dernières images de sortie réellement nouvelles (voir [`Engine::cadence_sortie`]).
     images_sortie: std::collections::VecDeque<Instant>,
     /// Temps de l'évaluation précédente : sert à calculer `dt` (voir [`Contexte::dt`]).
     temps_precedent: Option<f32>,
+}
+
+/// Dernières mesures GPU relues. Les nœuds et la réduction des aperçus sont mesurés sur des
+/// encodeurs distincts : les deux valeurs peuvent venir d'images différentes.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+struct TempsGpu {
+    /// Temps GPU des nœuds de la dernière image où au moins un nœud a été recalculé.
+    noeuds: Option<Duration>,
+    /// Temps GPU de la dernière réduction des aperçus mesurée.
+    apercus: Option<Duration>,
+    /// Vrai si la dernière image de nœuds relue a recalculé au moins un nœud (`noeuds` est son
+    /// coût) ; faux si elle a tout réutilisé ou si aucune n'a encore été relue.
+    courant: bool,
+}
+
+impl TempsGpu {
+    fn integrer(&mut self, m: &MesuresImage) {
+        if m.apercus {
+            self.apercus = Some(m.total);
+        } else if m.noeuds.is_empty() {
+            // Image entièrement réutilisée : rien de mesuré, on garde la dernière valeur.
+            self.courant = false;
+        } else {
+            self.noeuds = Some(m.total);
+            self.courant = true;
+        }
+    }
+
+    /// Nœuds plus aperçus, `None` tant que rien n'a été mesuré.
+    fn image(&self) -> Option<Duration> {
+        match (self.noeuds, self.apercus) {
+            (None, None) => None,
+            (a, b) => Some(a.unwrap_or_default() + b.unwrap_or_default()),
+        }
+    }
 }
 
 impl Engine {
@@ -249,8 +282,7 @@ impl Engine {
             ableton: None,
             ableton_modifie: false,
             mesure,
-            gpu_noeuds: None,
-            gpu_apercus: None,
+            gpu: TempsGpu::default(),
             images_sortie: std::collections::VecDeque::new(),
             temps_precedent: None,
         }
@@ -404,10 +436,14 @@ impl Engine {
     /// réduction des aperçus (lecture différée de une à deux images). Une image entièrement
     /// réutilisée ne change pas la valeur. La présentation egui n'est pas comptée.
     pub fn gpu_image(&self) -> Option<Duration> {
-        match (self.gpu_noeuds, self.gpu_apercus) {
-            (None, None) => None,
-            (a, b) => Some(a.unwrap_or_default() + b.unwrap_or_default()),
-        }
+        self.gpu.image()
+    }
+
+    /// Vrai si [`Engine::gpu_image`] vient de la dernière image mesurée : faux quand cette image
+    /// a été entièrement réutilisée (pause, scène statique), la valeur affichée est alors une
+    /// mesure ancienne.
+    pub fn gpu_image_courante(&self) -> bool {
+        self.gpu.courant
     }
 
     /// Commence la mesure GPU de la réduction des aperçus sur son propre encodeur.
@@ -454,15 +490,14 @@ impl Engine {
     /// Relit sans attendre les mesures GPU terminées et les range dans les états des nœuds.
     pub fn relever_gpu(&mut self) {
         let Some(mesure) = self.mesure.as_mut() else { return };
-        for m in mesure.relever(&self.device) {
-            if m.apercus {
-                self.gpu_apercus = Some(m.total);
-                continue;
-            }
-            // Image entièrement réutilisée : rien de mesuré, on garde la dernière valeur.
-            if !m.noeuds.is_empty() {
-                self.gpu_noeuds = Some(m.total);
-            }
+        let mesures = mesure.relever(&self.device);
+        self.ranger_mesures_gpu(mesures);
+    }
+
+    /// Range des mesures relues : totaux de l'image et des aperçus, temps de chaque nœud.
+    fn ranger_mesures_gpu(&mut self, mesures: Vec<MesuresImage>) {
+        for m in mesures {
+            self.gpu.integrer(&m);
             for (id, d) in m.noeuds {
                 if let Some(e) = self.etats.get_mut(&id) {
                     e.gpu = Some(d);
@@ -895,5 +930,77 @@ fn f16_vers_f32(bits: u16) -> f32 {
             }
         }
         e => signe * (1.0 + mantisse / 1024.0) * 2f32.powi(e - 15),
+    }
+}
+
+#[cfg(test)]
+mod tests_temps_gpu {
+    use super::*;
+    use crate::tests::{ajouter, moteur};
+    use projekt_graph::History;
+
+    fn image(noeuds: &[(u64, u64)], total_ms: u64) -> MesuresImage {
+        MesuresImage {
+            noeuds: noeuds.iter().map(|(id, ms)| (NodeId(*id), Duration::from_millis(*ms))).collect(),
+            total: Duration::from_millis(total_ms),
+            apercus: false,
+        }
+    }
+
+    fn apercus(total_ms: u64) -> MesuresImage {
+        MesuresImage { total: Duration::from_millis(total_ms), apercus: true, ..Default::default() }
+    }
+
+    #[test]
+    fn rien_de_mesure_ne_donne_aucune_valeur() {
+        let t = TempsGpu::default();
+        assert_eq!(t.image(), None);
+        assert!(!t.courant);
+    }
+
+    #[test]
+    fn l_image_additionne_noeuds_et_apercus() {
+        let mut t = TempsGpu::default();
+        t.integrer(&apercus(1));
+        assert_eq!(t.image(), Some(Duration::from_millis(1)), "aperçus seuls");
+        assert!(!t.courant, "aucune image de nœuds relue");
+        t.integrer(&image(&[(1, 2), (2, 3)], 5));
+        assert_eq!(t.image(), Some(Duration::from_millis(6)));
+        assert!(t.courant);
+    }
+
+    #[test]
+    fn une_image_reutilisee_garde_la_valeur_mais_n_est_plus_courante() {
+        let mut t = TempsGpu::default();
+        t.integrer(&image(&[(1, 4)], 4));
+        t.integrer(&image(&[], 0));
+        assert_eq!(t.image(), Some(Duration::from_millis(4)), "la dernière mesure reste affichée");
+        assert!(!t.courant, "elle ne vient plus de l'image courante");
+        t.integrer(&image(&[(1, 7)], 7));
+        assert_eq!(t.image(), Some(Duration::from_millis(7)));
+        assert!(t.courant);
+    }
+
+    /// `relever_gpu` sans requêtes de temps : on lui fournit directement des mesures relues.
+    #[test]
+    fn ranger_les_mesures_met_a_jour_les_noeuds_et_l_image() {
+        let Some(mut e) = moteur() else { return };
+        let mut g = History::new(Graph::new());
+        let a = ajouter(&mut g, "texture.couleur");
+        let b = ajouter(&mut g, "texture.couleur");
+        e.evaluate(g.graph(), 0.0, &[a, b]).unwrap();
+        // Mesures réelles éventuelles de cette évaluation ignorées : on part d'un état connu.
+        e.gpu = TempsGpu::default();
+        e.ranger_mesures_gpu(vec![image(&[(a.0, 2), (b.0, 3), (9999, 1)], 6), apercus(1)]);
+        assert_eq!(e.cout_gpu(a), Some(Duration::from_millis(2)));
+        assert_eq!(e.cout_gpu(b), Some(Duration::from_millis(3)));
+        assert_eq!(e.cout_gpu(NodeId(9999)), None, "nœud inconnu ignoré");
+        assert_eq!(e.gpu_image(), Some(Duration::from_millis(7)));
+        assert!(e.gpu_image_courante());
+        assert_eq!(e.couts_gpu()[0].0, b, "du plus lourd au plus léger");
+        e.ranger_mesures_gpu(vec![image(&[], 0)]);
+        assert_eq!(e.gpu_image(), Some(Duration::from_millis(7)));
+        assert!(!e.gpu_image_courante());
+        assert_eq!(e.cout_gpu(a), Some(Duration::from_millis(2)), "coût par nœud conservé");
     }
 }
