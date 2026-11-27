@@ -61,6 +61,9 @@ pub enum CommandeMcp {
     DelierModulation { noeud: NoeudMcp, param: String },
     DeplacerNoeud { noeud: NoeudMcp, position: [f32; 2] },
     RenommerNoeud { noeud: NoeudMcp, nom: String },
+    /// Range de gauche à droite les nœuds d'un composant (`composant` absent : la racine),
+    /// ou seulement ceux de `noeuds`. Un seul lot de déplacements.
+    RangerNoeuds { composant: Option<NoeudMcp>, noeuds: Option<Vec<NoeudMcp>> },
 }
 
 /// Nœud créé par un lot.
@@ -235,5 +238,18 @@ fn traduire(c: &CommandeMcp, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
         }
         CommandeMcp::DeplacerNoeud { noeud, position } => vec![Command::MoveNode { node: n(noeud)?, position: *position }],
         CommandeMcp::RenommerNoeud { noeud, nom } => vec![Command::RenameNode { node: n(noeud)?, nom: nom.clone() }],
+        CommandeMcp::RangerNoeuds { composant, noeuds } => {
+            let niveau = composant.as_ref().map(n).transpose()?;
+            if let Some(c) = niveau
+                && !h.graph().est_composant(c)
+            {
+                return Err(format!("le nœud {} n'est pas un composant", c.0));
+            }
+            let choisis = noeuds.as_ref().map(|v| v.iter().map(n).collect::<Result<Vec<NodeId>, String>>()).transpose()?;
+            match projekt_graph::rangement::ranger(h.graph(), niveau, choisis.as_deref()) {
+                Command::Batch(v) => v,
+                autre => vec![autre],
+            }
+        }
     })
 }

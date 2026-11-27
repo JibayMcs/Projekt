@@ -8,7 +8,7 @@
       "nom": "Bruit",
       "position": [
         0.0,
-        0.0
+        24.0
       ],
       "params": {
         "echelle": {
@@ -27,8 +27,8 @@
       "kind": "texture.shader",
       "nom": "Ondes",
       "position": [
-        260.0,
-        120.0
+        296.0,
+        0.0
       ],
       "params": {
         "code": {
@@ -53,8 +53,8 @@
       "kind": "texture.mix",
       "nom": "Mélange",
       "position": [
-        560.0,
-        40.0
+        592.0,
+        0.0
       ],
       "params": {
         "facteur": {
@@ -67,8 +67,8 @@
       "kind": "sortie.ecran",
       "nom": "Sortie",
       "position": [
-        820.0,
-        60.0
+        888.0,
+        24.0
       ],
       "params": {}
     }
