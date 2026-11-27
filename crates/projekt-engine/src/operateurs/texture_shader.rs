@@ -1,68 +1,9 @@
-//! Sources WGSL du moteur : en-tête commun, opérateurs intégrés et préambule du nœud shader.
+//! `texture.shader` : shader WGSL écrit par l'utilisateur, compilé à chaque modification
+//! du code. Un code invalide n'arrête pas le rendu : l'erreur est portée par le nœud, qui
+//! garde sa dernière image valide.
 
-/// Déclarations communes à tous les opérateurs : uniformes, sampler, textures a et b,
-/// sommet plein écran (un seul triangle). `uv` a son origine en haut à gauche.
-pub const COMMUN: &str = r#"
-struct Uniformes { p: vec4<f32>, q: vec4<f32> };
-@group(0) @binding(0) var<uniform> u: Uniformes;
-@group(0) @binding(1) var smp: sampler;
-@group(0) @binding(2) var a: texture_2d<f32>;
-@group(0) @binding(3) var b: texture_2d<f32>;
-
-struct SortieSommet { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
-
-@vertex
-fn vs(@builtin(vertex_index) i: u32) -> SortieSommet {
-    let xy = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
-    var o: SortieSommet;
-    o.pos = vec4<f32>(xy * 2.0 - 1.0, 0.0, 1.0);
-    o.uv = vec2<f32>(xy.x, 1.0 - xy.y);
-    return o;
-}
-"#;
-
-/// Bruit de valeur 3D (x, y, temps) : p = (échelle, temps animé, graine, 0).
-pub const BRUIT: &str = r#"
-fn hache(c: vec3<f32>) -> f32 {
-    var q = fract(c * 0.1031 + u.p.z * 0.0137);
-    q = q + dot(q, q.zyx + 31.32);
-    return fract((q.x + q.y) * q.z);
-}
-
-fn bruit_valeur(c: vec3<f32>) -> f32 {
-    let i = floor(c);
-    let f = fract(c);
-    let w = f * f * (3.0 - 2.0 * f);
-    let n000 = hache(i + vec3<f32>(0.0, 0.0, 0.0));
-    let n100 = hache(i + vec3<f32>(1.0, 0.0, 0.0));
-    let n010 = hache(i + vec3<f32>(0.0, 1.0, 0.0));
-    let n110 = hache(i + vec3<f32>(1.0, 1.0, 0.0));
-    let n001 = hache(i + vec3<f32>(0.0, 0.0, 1.0));
-    let n101 = hache(i + vec3<f32>(1.0, 0.0, 1.0));
-    let n011 = hache(i + vec3<f32>(0.0, 1.0, 1.0));
-    let n111 = hache(i + vec3<f32>(1.0, 1.0, 1.0));
-    return mix(
-        mix(mix(n000, n100, w.x), mix(n010, n110, w.x), w.y),
-        mix(mix(n001, n101, w.x), mix(n011, n111, w.x), w.y),
-        w.z);
-}
-
-@fragment
-fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    let n = bruit_valeur(vec3<f32>(in.uv * u.p.x * vec2<f32>(1.7777778, 1.0), u.p.y));
-    return vec4<f32>(n, n, n, 1.0);
-}
-"#;
-
-/// Mélange de a et b : p.x = facteur.
-pub const MIX: &str = r#"
-@fragment
-fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    let ca = textureSampleLevel(a, smp, in.uv, 0.0);
-    let cb = textureSampleLevel(b, smp, in.uv, 0.0);
-    return mix(ca, cb, u.p.x);
-}
-"#;
+use crate::plein_ecran::entete;
+use crate::{Contexte, Operateur, Params, PipelinePleinEcran, Resultat, Uniformes, operateur};
 
 /// Préambule du nœud shader, ajouté APRÈS le code de l'utilisateur : ainsi les numéros
 /// de ligne rapportés par naga sont ceux du code saisi.
@@ -76,7 +17,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 ///   `smp` le sampler et `echantillon(tex, uv)` lit une texture ;
 /// - `u` (uniformes) est visible du code : y lire le temps par `u.q` est reconnu comme
 ///   une dépendance temporelle (voir [`utilise_le_temps`]).
-pub const PREAMBULE_SHADER: &str = r#"
+const PREAMBULE_SHADER: &str = r#"
 var<private> p1: f32;
 var<private> p2: f32;
 var<private> p3: f32;
@@ -98,19 +39,21 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 
 /// Compatibilité : les projets enregistrés avant le contrat `fn image(uv, t)` portent encore
 /// l'ancien code par défaut du registre (`fn effet(uv)`) ; cet adaptateur le relaie.
-pub const ADAPTATEUR_EFFET: &str = r#"
+const ADAPTATEUR_EFFET: &str = r#"
 fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return effet(uv); }
 "#;
 
+const ENTREES: &[&str] = &["a", "b"];
+
 /// Assemble le module complet d'un nœud shader.
-pub fn source_shader(code_utilisateur: &str) -> String {
+fn source_shader(code_utilisateur: &str) -> String {
     let mut s = String::with_capacity(code_utilisateur.len() + 1500);
     s.push_str(code_utilisateur);
     s.push('\n');
     if !code_utilisateur.contains("fn image") && code_utilisateur.contains("fn effet") {
         s.push_str(ADAPTATEUR_EFFET);
     }
-    s.push_str(COMMUN);
+    s.push_str(&entete(ENTREES));
     s.push_str(PREAMBULE_SHADER);
     s
 }
@@ -118,7 +61,7 @@ pub fn source_shader(code_utilisateur: &str) -> String {
 /// Vrai si le code lit le temps, donc doit être recalculé à chaque image : le paramètre `t`
 /// (hors de la signature) ou `u.q` (`u.q.x` compris). Les jetons sont des mots séparés par
 /// tout caractère qui n'est ni lettre, ni chiffre, ni `_` ni `.`.
-pub fn utilise_le_temps(code: &str) -> bool {
+fn utilise_le_temps(code: &str) -> bool {
     let sans_signature = code.replace("t: f32", "");
     let mut mot = String::new();
     let mut trouve = false;
@@ -135,8 +78,57 @@ pub fn utilise_le_temps(code: &str) -> bool {
     trouve
 }
 
+#[derive(Default)]
+struct Shader {
+    /// Code et format déjà tentés (réussis ou non) : on ne compile qu'à la modification.
+    tente: Option<(String, wgpu::TextureFormat)>,
+    /// Résultat de la dernière compilation (le pipeline est propre au nœud : code utilisateur).
+    compile: Option<Result<PipelinePleinEcran, String>>,
+}
+
+impl Operateur for Shader {
+    fn temporel(&self, params: &Params<'_>) -> bool {
+        utilise_le_temps(&params.texte("code"))
+    }
+
+    fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
+        let sortie = ctx.texture_sortie()?;
+        let code = ctx.params.texte("code");
+        let format = ctx.format_sortie();
+        if self.tente.as_ref().is_none_or(|(c, f)| *c != code || *f != format) {
+            self.compile = Some(PipelinePleinEcran::compiler(
+                ctx.device,
+                "projekt.shader_utilisateur",
+                &source_shader(&code),
+                ENTREES.len(),
+                format,
+            ));
+            self.tente = Some((code, format));
+        }
+        // Code en erreur : rien n'est redessiné, la dernière image valide reste.
+        let pipeline = match self.compile.as_ref() {
+            Some(Ok(p)) => p,
+            Some(Err(e)) => return Err(e.clone()),
+            None => return Ok(Resultat::Inchange),
+        };
+        let p = |n: &str| ctx.params.float(n);
+        let u = Uniformes {
+            p: [p("p1"), p("p2"), p("p3"), p("p4")],
+            q: [ctx.temps, 0.0, 0.0, 0.0],
+            r: [0.0; 4],
+            globales: [ctx.temps, sortie.largeur as f32, sortie.hauteur as f32, 0.0],
+            ..Default::default()
+        };
+        let (va, vb) = (ctx.vue_ou_vide("a"), ctx.vue_ou_vide("b"));
+        ctx.dessiner(pipeline, &sortie.vue, &u, &[&va, &vb]);
+        Ok(Resultat::Image)
+    }
+}
+
+operateur!("texture.shader", Shader);
+
 #[cfg(test)]
-mod tests_temps {
+mod tests {
     use super::utilise_le_temps;
 
     #[test]

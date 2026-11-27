@@ -6,6 +6,7 @@ use crate::{Applied, Command, Graph, GraphError, NodeId};
 enum GestureKey {
     Param(NodeId, String),
     Move(NodeId),
+    Liaison(NodeId, String),
     Custom(String),
 }
 
@@ -14,6 +15,7 @@ fn auto_key(cmd: &Command) -> Option<GestureKey> {
     match cmd {
         Command::SetParam { node, param, .. } => Some(GestureKey::Param(*node, param.clone())),
         Command::MoveNode { node, .. } => Some(GestureKey::Move(*node)),
+        Command::BindParam { node, param, .. } => Some(GestureKey::Liaison(*node, param.clone())),
         _ => None,
     }
 }

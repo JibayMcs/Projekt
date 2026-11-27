@@ -5,11 +5,17 @@
 
 pub mod app;
 pub mod apercus;
+pub mod bibliotheque;
 pub mod cli;
 pub mod code;
+pub mod commentaires;
+pub mod courbes;
 pub mod ecrans;
 pub mod gpu;
+pub mod liaison;
+pub mod presse_papiers;
 pub mod projet;
+pub mod recherche;
 pub mod sync;
 pub mod vue;
 

@@ -23,5 +23,9 @@ serde_json = "1"
 thiserror = "2"
 pollster = "0.4"
 bytemuck = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 dirs = "6"
+# Traduction GLSL vers WGSL (frontend glsl-in), même version que celle de wgpu.
+naga = "30"
+# Enregistrement distribué des nœuds et des opérateurs (un fichier par nœud, sans liste centrale).
+inventory = "0.3"

@@ -11,6 +11,10 @@ use std::str::FromStr;
 #[cfg(feature = "ffmpeg")]
 pub mod decoder;
 #[cfg(feature = "ffmpeg")]
+pub mod lecteur;
+#[cfg(feature = "ffmpeg")]
+pub use lecteur::Lecteur;
+#[cfg(feature = "ffmpeg")]
 pub use decoder::{DecodeStage, DecoderOptions, StreamInfo, VideoDecoder};
 
 /// Accélérateur matériel demandé pour le décodage.
@@ -90,6 +94,9 @@ pub struct VideoFrame {
     pub format: FrameFormat,
     /// Horodatage de présentation en secondes, s'il est connu.
     pub pts_secondes: Option<f64>,
+    /// Vrai si les valeurs YUV occupent toute la plage 0 à 255 (sinon plage limitée, 16 à
+    /// 235 pour Y et 16 à 240 pour UV). Sans effet pour le RGBA.
+    pub plage_complete: bool,
     /// Pixels, lignes contiguës (voir [`FrameFormat`]).
     pub data: Vec<u8>,
 }

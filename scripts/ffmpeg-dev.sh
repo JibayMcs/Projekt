@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Télécharge et décompresse un build partagé (shared, avec include/ et lib/) de ffmpeg
 # de BtbN dans ~/.cache/projekt/ffmpeg-dev/<linux|win>/ (hors du dépôt). Idempotent.
-# Usage : scripts/ffmpeg-dev.sh linux|win
+# Usage : scripts/ffmpeg-dev.sh linux|win|win-gpl
+#   linux   : build GPL partagé, pour les essais sous Linux (Projekt lie l'ffmpeg du système) ;
+#   win     : build LGPL partagé, celui qui se livre avec Projekt (voir docs/video-v3.md) ;
+#   win-gpl : build GPL (x264 / x265), pour la sonde d'essai seulement.
 # Empreinte : si PROJEKT_FFMPEG_SHA256 est défini, l'archive doit avoir exactement ce SHA-256,
 # sinon le script s'arrête, à chaque exécution, y compris quand le build est déjà en cache. Sans cette variable, le SHA-256 obtenu est affiché pour pouvoir
 # l'épingler ensuite (le tag « latest » de BtbN change, donc l'empreinte peut être épinglée).
@@ -13,10 +16,12 @@ CIBLE="${1:-}"
 RACINE="${PROJEKT_FFMPEG_CACHE:-$HOME/.cache/projekt/ffmpeg-dev}"
 API="https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
 
+# DOSSIER : sous-dossier du cache ; PLATEFORME : linux ou win (pour les variables exportées).
 case "$CIBLE" in
-  linux) MOTIF='ffmpeg-n[0-9.]*-latest-linux64-gpl-shared-[0-9.]*\.tar\.xz' ;;
-  win)   MOTIF='ffmpeg-n[0-9.]*-latest-win64-gpl-shared-[0-9.]*\.zip' ;;
-  *) echo "usage : $0 linux|win" >&2; exit 2 ;;
+  linux)   MOTIF='ffmpeg-n[0-9.]*-latest-linux64-gpl-shared-[0-9.]*\.tar\.xz'; DOSSIER=linux; PLATEFORME=linux ;;
+  win)     MOTIF='ffmpeg-n[0-9.]*-latest-win64-lgpl-shared-[0-9.]*\.zip'; DOSSIER=win-lgpl; PLATEFORME=win ;;
+  win-gpl) MOTIF='ffmpeg-n[0-9.]*-latest-win64-gpl-shared-[0-9.]*\.zip'; DOSSIER=win; PLATEFORME=win ;;
+  *) echo "usage : $0 linux|win|win-gpl" >&2; exit 2 ;;
 esac
 
 # Vérifie l'empreinte SHA-256 de l'archive (épinglée ou seulement affichée).
@@ -37,7 +42,7 @@ verifier_empreinte() {
   fi
 }
 
-DEST="$RACINE/$CIBLE"
+DEST="$RACINE/$DOSSIER"
 
 # Build déjà en cache : si une empreinte est épinglée, elle est contrôlée à CHAQUE exécution.
 # .pret contient « <nom de l'archive> <sha256> » ; l'archive est gardée dans le cache et
@@ -83,7 +88,7 @@ fi
 
 FFMPEG_DIR="$DEST/build"
 echo "export FFMPEG_DIR=\"$FFMPEG_DIR\""
-if [ "$CIBLE" = linux ]; then
+if [ "$PLATEFORME" = linux ]; then
   echo "export PKG_CONFIG_PATH=\"$FFMPEG_DIR/lib/pkgconfig\${PKG_CONFIG_PATH:+:\$PKG_CONFIG_PATH}\""
   echo "export LD_LIBRARY_PATH=\"$FFMPEG_DIR/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\""
   echo "export PATH=\"$FFMPEG_DIR/bin:\$PATH\""

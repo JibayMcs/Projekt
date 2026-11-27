@@ -1,0 +1,346 @@
+# Ajouter un nœud
+
+Un type de nœud tient en deux fichiers, sans modifier aucune liste centrale :
+
+| Quoi | Où | Déclaré par |
+|---|---|---|
+| Définition (ports, paramètres, libellés) | `crates/projekt-graph/src/noeuds/<fichier>.rs` | `definir_noeud!(fonction)` |
+| Opérateur (calcul GPU ou CPU) | `crates/projekt-engine/src/operateurs/<fichier>.rs` | `operateur!("kind", Type)` ou `plein_ecran!("kind", Type)` |
+
+Comment ça marche :
+
+- un `build.rs` dans chacun des deux crates fait de chaque fichier `*.rs` de ces dossiers un
+  module : il n'y a pas de ligne `mod ...;` à ajouter ;
+- les macros `definir_noeud!` et `operateur!` déposent la définition et la fabrique dans des
+  registres distribués (crate `inventory`, qui marche sous Linux et sous Windows gnu) ;
+  `Registry::builtin()` et `projekt_engine::fabrique(kind)` les retrouvent au démarrage ;
+- le moteur (`Engine::evaluate`) ne connaît aucun nom de nœud : il crée une instance de
+  l'opérateur par nœud du graphe et l'appelle quand le nœud doit être recalculé.
+
+Ne touchez donc ni à `registry.rs`, ni à `lib.rs`, ni à `tests.rs` pour ajouter un nœud.
+Le test `chaque_noeud_du_registre_a_un_operateur_et_inversement` (projekt-engine) échoue si
+une définition n'a pas d'opérateur, ou l'inverse.
+
+## Conventions
+
+- **Identifiant (`kind`)** : `famille.nom` en minuscules sans accents (`texture.flou`,
+  `valeur.lfo`). Il est écrit dans les fichiers `*.projekt` : une fois publié, il ne change
+  plus, pas plus que les identifiants de ports et de paramètres.
+- **Nom des fichiers** : le kind avec `_` à la place du point (`texture_flou.rs`), le même
+  dans les deux crates. Lettres, chiffres et `_` seulement (le `build.rs` le vérifie).
+- **Catégorie** : `Texture`, `Canaux`, `Geometrie`, `Valeur` ou `Sortie` (le menu d'ajout
+  et la recherche s'en servent).
+- **Textes** en français (libellés, commentaires, messages d'erreur), sans tiret cadratin ni
+  demi-cadratin.
+- **Préfixe `tex_` réservé** : les paramètres communs de résolution et de format le portent
+  (voir plus bas) ; un test refuse un paramètre propre qui l'utiliserait.
+
+## 1. La définition (projekt-graph)
+
+Exemple réel, `crates/projekt-graph/src/noeuds/texture_mix.rs` :
+
+```rust
+//! Mélange de deux textures.
+
+use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
+
+fn definition() -> NodeKindDef {
+    NodeKindDef::new("texture.mix", "Mélange", "Texture")
+        .avec_entree("a", PortType::Texture)
+        .avec_entree("b", PortType::Texture)
+        .avec_sortie("sortie", PortType::Texture)
+        .avec_parametre(ParamDef::new("facteur", "Facteur", ParamValue::Float(0.5)).plage(0.0, 1.0))
+}
+
+definir_noeud!(definition);
+```
+
+Ce qu'offre `NodeKindDef` :
+
+- `avec_entree(nom, type)` : entrée obligatoire. Non reliée, l'édition l'accepte mais
+  l'évaluation met le nœud en erreur (« entrée non reliée : ... ») et il garde sa dernière
+  image ; l'opérateur n'est pas appelé ;
+- `avec_entree_optionnelle(nom, type)` : l'opérateur est appelé même sans lien (une entrée
+  Texture non reliée vaut alors une texture vide 1x1 transparente) ;
+- `avec_sortie(nom, type)` : la sortie principale d'un nœud Texture s'appelle `sortie` ;
+- `avec_parametre(ParamDef)` : `ParamDef::new(id, libelle, defaut)` puis, au besoin,
+  `.plage(min, max)` (vérifiée à chaque modification et au chargement), `.unite("Hz")`,
+  `.choix(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante, plage
+  fixée de 0 au nombre de choix moins 1).
+
+Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Couleur` (RGBA linéaire),
+`Texte`.
+
+`.structurel()` est réservé aux nœuds qui organisent le graphe sans calcul (composant,
+entrée et sortie de composant) : ils n'ont pas d'opérateur et ne sont jamais évalués.
+
+### Résolution et format : rien à faire
+
+Tout nœud qui a une sortie Texture reçoit automatiquement, à l'enregistrement, quatre
+paramètres communs (`crates/projekt-graph/src/resolution.rs`) :
+
+| Paramètre | Rôle | Défaut |
+|---|---|---|
+| `tex_resolution` | Héritée de l'entrée / Projet / Fixée | Héritée |
+| `tex_largeur`, `tex_hauteur` | Taille en mode Fixée (1 à 8192) | 1920 x 1080 |
+| `tex_format` | RGBA 16 bits flottant / RGBA 8 bits | 16 bits flottant |
+
+« Héritée » prend la résolution de la première entrée Texture **reliée**, dans l'ordre des
+entrées de la définition ; sans entrée reliée, c'est la résolution du projet
+(`Graph::resolution()`, réglable par `Command::SetResolution`, 1920 x 1080 pour un nouveau
+projet, 1280 x 720 pour les fichiers d'avant le réglage). Le format n'est pas hérité. Le
+moteur alloue la texture de sortie à cette taille et à ce format avant d'appeler
+l'opérateur : l'ordre des entrées de votre définition décide donc de qui l'on hérite.
+
+## 2. L'opérateur (projekt-engine)
+
+### Cas courant : une passe plein écran
+
+La plupart des nœuds Texture sont un fragment WGSL appliqué à toute l'image. Exemple réel,
+`crates/projekt-engine/src/operateurs/texture_mix.rs` :
+
+```rust
+//! `texture.mix` : mélange linéaire de `a` et `b` (opérateur plein écran).
+
+use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
+
+struct Mix;
+
+impl PleinEcran for Mix {
+    const ENTREES: &'static [&'static str] = &["a", "b"];
+    // u.p.x = facteur
+    const FRAGMENT: &'static str = r#"
+@fragment
+fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
+    let ca = textureSampleLevel(a, smp, in.uv, 0.0);
+    let cb = textureSampleLevel(b, smp, in.uv, 0.0);
+    return mix(ca, cb, u.p.x);
+}
+"#;
+
+    fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
+        Uniformes::p([ctx.params.float("facteur"), 0.0, 0.0, 0.0])
+    }
+}
+
+plein_ecran!("texture.mix", Mix);
+```
+
+Le moteur place avant `FRAGMENT` un en-tête (`projekt_engine::entete`) qui déclare :
+
+- `u` : les uniformes, quatre `vec4<f32>` : `u.p`, `u.q`, `u.r` (libres, remplis par
+  `uniformes()`) et `u.globales` = (temps en secondes, largeur, hauteur, 0), rempli par le
+  moteur ;
+- `smp` : un sampler linéaire ;
+- une `texture_2d<f32>` par nom de `ENTREES`, **nommée comme le port** (`a`, `b`, `entree`...) ;
+- `SortieSommet { pos, uv }` (origine de `uv` en haut à gauche) et le sommet `vs`.
+
+Le fragment définit `fn fs(in: SortieSommet) -> @location(0) vec4<f32>`. Le pipeline est
+compilé une fois par format de sortie et partagé par tous les nœuds du même type. Si le
+résultat dépend du temps, ajoutez :
+
+```rust
+    fn temporel(params: &Params<'_>) -> bool {
+        params.float("vitesse") != 0.0   // exemple réel : texture_bruit.rs
+    }
+```
+
+Sinon le nœud n'est recalculé que si ses paramètres, ses entrées ou sa résolution changent.
+
+### Cas général : implémenter `Operateur`
+
+Pour tout ce qui n'est pas une passe unique (effacement, valeur CPU, relais, shader compilé
+à partir d'un paramètre, plusieurs passes, état d'une image à l'autre), implémentez le trait
+`Operateur` (`crates/projekt-engine/src/operateur.rs`) :
+
+```rust
+pub trait Operateur {
+    fn preparer(&mut self, _device: &wgpu::Device) {}             // une fois, à la création
+    fn temporel(&self, _params: &Params<'_>) -> bool { false }    // recalcul à chaque image ?
+    fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String>;
+}
+```
+
+Une instance est créée **par nœud** et vit tant que le nœud existe (et garde son type) :
+ses champs sont l'état persistant du nœud (image précédente pour la rétroaction, décodeur
+vidéo, pipeline compilé...). L'enregistrement : `operateur!("kind", Type)` si
+`Type: Default`, sinon `operateur!("kind", fabrique = ma_fonction)` avec
+`fn ma_fonction() -> Box<dyn Operateur>`.
+
+`evaluer` rend :
+
+- `Ok(Resultat::Image)` : la texture de sortie a été dessinée ;
+- `Ok(Resultat::Valeur(v))` : valeur scalaire d'un nœud Valeur (canal `valeur`, lu en aval
+  par `ctx.valeur(port)`, et par `Engine::valeur`) ;
+- `Ok(Resultat::Canaux(vec![(nom, v), ...]))` : canaux nommés d'un nœud Canaux (lus en aval
+  par `ctx.canaux(port)` et `ctx.canal(port, nom)`, et par `Engine::canaux`) ;
+- `Ok(Resultat::Relais(port))` : le nœud montre la texture de cette entrée (`sortie.ecran`) ;
+- `Ok(Resultat::Inchange)` : rien de neuf, les dépendants ne sont pas recalculés ;
+- `Err(message)` : erreur portée par le nœud (`Engine::erreur`, affichée dans l'éditeur),
+  le rendu continue et le nœud garde sa dernière image valide (transparente s'il n'en a
+  jamais eu).
+
+Le `Contexte` donne :
+
+| Champ / méthode | Rôle |
+|---|---|
+| `device`, `queue`, `encodeur` | wgpu ; l'encodeur est soumis une fois tous les nœuds encodés |
+| `params` | `float`, `entier`, `booleen`, `vec2`, `vec3`, `couleur`, `texte`, `valeur` (défaut du registre si absent) |
+| `temps`, `noeud`, `resolution_projet` | temps en secondes, identifiant du nœud, résolution du projet |
+| `texture_sortie()` / `sortie` | texture de sortie (`TextureNoeud` : `texture`, `vue`, `largeur`, `hauteur`, `format`) |
+| `format_sortie()` | format wgpu de la sortie, à donner aux pipelines |
+| `texture(port)`, `vue_ou_vide(port)`, `valeur(port)`, `entree(port)` | ce qui arrive sur les entrées |
+| `pipeline(cle, entrees, source)` | pipeline plein écran en cache (par clé et format de sortie) |
+| `dessiner(pipeline, cible, uniformes, textures)` | une passe plein écran dans `cible` |
+| `effacer(cible, couleur)` | efface une cible |
+| `creer_texture(l, h, format)` | texture de travail, à garder dans l'état de l'opérateur |
+| `sampler()` | sampler linéaire partagé |
+
+Exemple réel, le plus court (`operateurs/texture_couleur.rs`) :
+
+```rust
+use crate::{Contexte, Operateur, Resultat, operateur};
+
+#[derive(Default)]
+struct Couleur;
+
+impl Operateur for Couleur {
+    fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
+        let sortie = ctx.texture_sortie()?;
+        let c = ctx.params.couleur("couleur");
+        ctx.effacer(&sortie.vue, c);
+        Ok(Resultat::Image)
+    }
+}
+
+operateur!("texture.couleur", Couleur);
+```
+
+Autres exemples réels : `valeur_lfo.rs` (valeur CPU, temporel), `sortie_ecran.rs` (relais),
+`texture_shader.rs` (pipeline compilé à partir d'un paramètre, erreur de compilation
+portée par le nœud, état propre au nœud).
+
+### Plusieurs passes (ex. un flou séparable)
+
+Croquis, avec les mêmes briques que `OperateurPleinEcran` (`plein_ecran.rs`) :
+
+```rust
+use crate::{Contexte, Operateur, Resultat, TextureNoeud, Uniformes, entete, operateur};
+
+const FRAGMENT: &str = r#"
+@fragment
+fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
+    // u.p.xy = pas d'un texel dans la direction du flou
+    var c = vec4<f32>(0.0);
+    for (var i = -4; i <= 4; i++) {
+        c += textureSampleLevel(entree, smp, in.uv + f32(i) * u.p.xy, 0.0);
+    }
+    return c / 9.0;
+}
+"#;
+
+#[derive(Default)]
+struct Flou {
+    /// Texture intermédiaire, gardée d'une image à l'autre.
+    travail: Option<TextureNoeud>,
+}
+
+impl Operateur for Flou {
+    fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
+        let sortie = ctx.texture_sortie()?;
+        let pipeline = ctx.pipeline("texture.flou", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
+        let meme = |t: &TextureNoeud| (t.largeur, t.hauteur, t.format) == (sortie.largeur, sortie.hauteur, sortie.format);
+        if !self.travail.as_ref().is_some_and(meme) {
+            self.travail = Some(ctx.creer_texture(sortie.largeur, sortie.hauteur, sortie.format));
+        }
+        let travail = self.travail.as_ref().unwrap();
+        let rayon = ctx.params.float("rayon");
+        let entree = ctx.vue_ou_vide("entree");
+        let h = Uniformes::p([rayon / sortie.largeur as f32, 0.0, 0.0, 0.0]);
+        ctx.dessiner(&pipeline, &travail.vue, &h, &[&entree]);
+        let v = Uniformes::p([0.0, rayon / sortie.hauteur as f32, 0.0, 0.0]);
+        ctx.dessiner(&pipeline, &sortie.vue, &v, &[&travail.vue]);
+        Ok(Resultat::Image)
+    }
+}
+
+operateur!("texture.flou", Flou);
+```
+
+Chaque appel à `dessiner` a son propre tampon d'uniformes : les passes d'une même image
+gardent chacune leurs valeurs. Pour une rétroaction, gardez de même une texture dans
+l'opérateur et copiez-y la sortie en fin d'évaluation
+(`ctx.encodeur.copy_texture_to_texture(...)` ; les textures de nœud et de travail ont
+l'usage `COPY_SRC`, ajoutez `COPY_DST` si vous créez la vôtre à la main).
+
+### Lire un autre nœud : la rétroaction sans cycle
+
+Le graphe interdit les cycles ; une rétroaction (`texture.retroaction`) n'en crée pas. Elle
+a une entrée normale et un paramètre `cible` (identifiant d'un nœud, choisi dans une liste
+de l'éditeur), qui n'est **pas** un lien : l'évaluation ne le voit pas comme une dépendance.
+
+Les nœuds sont évalués dans l'ordre topologique des liens. Si la cible est en aval de la
+rétroaction (chaîne classique : rétroaction, transformation, composite avec une source,
+cible = composite), elle n'est pas encore évaluée quand la rétroaction l'est, et sa texture
+contient donc encore l'image n-1. Le moteur le dit aux opérateurs :
+
+- `ctx.en_attente(id)` : le nœud `id` sera évalué plus tard pendant cette image ;
+- `ctx.texture_precedente(id)` : sa texture (image n-1), seulement dans ce cas ;
+- `ctx.texture_du_noeud(id)` : sa texture actuelle s'il est déjà évalué.
+
+Quand la cible est déjà évaluée (en amont), ou sans cible, l'opérateur garde dans son état
+une copie de la source (cible, sinon entrée) et la rend à l'image suivante. La première
+image est l'entrée. Un nœud qui n'est pas dans l'évaluation (non relié à une sortie
+demandée) est ignoré : la cible doit mener à la sortie. `--snapshot` évalue 30 images avant
+de lire le résultat, pour que ces états s'établissent (voir `examples/v3/retroaction.projekt`).
+
+## 3. Les tests
+
+Écrivez les tests du nœud **dans le fichier de son opérateur** (aucun fichier partagé à
+modifier). Les aides de `crates/projekt-engine/src/tests.rs` sont accessibles par
+`use crate::tests::*;` : `moteur()` (moteur sans fenêtre, résolution du projet imposée à
+64 x 36, `None` si `PROJEKT_SANS_GPU=1`), `ajouter`, `param`, `entier`, `lier`,
+`supprimer_lien`, `proche`. Exemple réel, à la fin de `operateurs/texture_mix.rs` :
+
+```rust
+#[cfg(test)]
+mod tests {
+    use crate::tests::*;
+    use projekt_graph::{Graph, History, ParamValue};
+
+    #[test]
+    fn mix_a_un_demi() {
+        let Some(mut e) = moteur() else { return };
+        let mut g = History::new(Graph::new());
+        let a = ajouter(&mut g, "texture.couleur");
+        let b = ajouter(&mut g, "texture.couleur");
+        param(&mut g, a, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
+        param(&mut g, b, "couleur", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+        let m = ajouter(&mut g, "texture.mix");
+        lier(&mut g, a, m, "a");
+        lier(&mut g, b, m, "b");
+        e.evaluate(g.graph(), 0.0, &[m]).unwrap();
+        let img = e.read_rgba8(m).unwrap();
+        for p in img.pixels() {
+            assert!(proche(p.0[0], 128) && p.0[1] == 0 && proche(p.0[2], 128) && p.0[3] == 255, "{:?}", p.0);
+        }
+    }
+}
+```
+
+`Engine::read_rgba8(noeud)` lit la texture d'un nœud (16 bits flottant ou 8 bits) en RGBA8 ;
+`Engine::taille`, `Engine::format`, `Engine::erreur`, `Engine::valeur` et le rapport
+d'`evaluate` (`recalcules`, `reutilises`) permettent de vérifier le reste. Un test de
+définition seule (sans GPU) peut aller dans le fichier de la définition, en
+`#[cfg(test)] mod tests` avec `crate::registry()`.
+
+Les tests transversaux (registre et opérateurs cohérents, paramètres communs présents,
+résolution héritée ou fixée) couvrent automatiquement tout nouveau nœud.
+
+## Récapitulatif
+
+1. `crates/projekt-graph/src/noeuds/<famille>_<nom>.rs` : `fn definition() -> NodeKindDef`
+   et `definir_noeud!(definition);`.
+2. `crates/projekt-engine/src/operateurs/<famille>_<nom>.rs` : une `struct` qui implémente
+   `PleinEcran` (puis `plein_ecran!`) ou `Operateur` (puis `operateur!`), avec ses tests.
+3. `cargo test -p projekt-graph -p projekt-engine` puis `sh scripts/check-rust.sh`.

@@ -50,7 +50,9 @@ impl Projet {
     pub fn modifie(&self) -> bool {
         let g = self.history.graph();
         g.revision() != self.revision_enregistree
-            && !(g.nodes().eq(self.enregistre.nodes()) && g.links().eq(self.enregistre.links()))
+            && !(g.nodes().eq(self.enregistre.nodes())
+                && g.links().eq(self.enregistre.links())
+                && g.resolution() == self.enregistre.resolution())
     }
 
     pub fn a_sauvegarder_auto(&self) -> bool {
@@ -87,6 +89,11 @@ impl Configuration {
 
     pub fn dans(dossier: PathBuf) -> Self {
         Self { dossier }
+    }
+
+    /// Bibliothèque locale de composants (fichiers `*.projekt-comp`).
+    pub fn composants(&self) -> PathBuf {
+        self.dossier.join("composants")
     }
 
     pub fn autosave(&self) -> PathBuf {
@@ -237,6 +244,19 @@ mod tests {
         p.history.redo().unwrap();
         assert!(p.modifie());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn la_resolution_du_projet_compte_comme_une_modification() {
+        let mut p = Projet::demo();
+        // La démo, enregistrée avant le réglage, garde la résolution avec laquelle elle a été conçue.
+        assert_eq!(p.history.graph().resolution(), projekt_graph::resolution::RESOLUTION_HISTORIQUE);
+        assert_eq!(Projet::vide().history.graph().resolution(), projekt_graph::resolution::RESOLUTION_PROJET_DEFAUT);
+        assert!(!p.modifie());
+        p.history.apply(Command::SetResolution { resolution: [1920, 1080] }).unwrap();
+        assert!(p.modifie());
+        p.history.undo().unwrap();
+        assert!(!p.modifie());
     }
 
     #[test]
