@@ -136,6 +136,11 @@ impl Configuration {
         Self { dossier }
     }
 
+    /// Dossier de configuration (préférences de mise à jour, session, bibliothèque...).
+    pub fn dossier(&self) -> &Path {
+        &self.dossier
+    }
+
     /// Bibliothèque locale de composants (fichiers `*.projekt-comp`).
     pub fn composants(&self) -> PathBuf {
         self.dossier.join("composants")
