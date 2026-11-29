@@ -1,6 +1,27 @@
 ---
 title: Son et Ableton
-description: Relier Projekt à la musique et à Ableton Live.
+description: Faire réagir vos images à la musique, choisir ce que Projekt écoute et le relier à Ableton Live.
+sidebar:
+  order: 0
 ---
 
-Cette section décrira l'analyse audio, la synchronisation avec Ableton Live et le contrôle par la musique.
+Projekt sait « écouter » la musique et s'en servir pour animer vos images : un kick fait flasher l'écran, les basses gonflent une forme, les aigus font scintiller le grain. Cette section explique comment.
+
+## Par où commencer
+
+| Je veux... | Page |
+| --- | --- |
+| Que l'image bouge avec la musique | [Faire réagir l'image au son](./reagir-au-son/) |
+| Choisir ce que Projekt écoute (sortie, micro, fichier) | [Choisir ce que Projekt écoute](./choisir-le-son/) |
+| Analyser une musique qui sort par une carte son externe | [Carte son externe](./carte-son-externe/) |
+| Lire un fichier audio avec bpm, temps et position | [Lecteur audio](./lecteur-audio/) |
+| Piloter l'image depuis Ableton Live | [Ableton Live avec Projekt Link](./ableton-link/) |
+
+## Quel nœud pour quel besoin
+
+| Besoin | Nœud |
+| --- | --- |
+| Analyser le son joué par la machine, une sortie précise ou un micro | `audio.analyse`, source Périphérique |
+| Analyser un fichier, avec ou sans son | `audio.analyse`, source Fichier |
+| Lire un fichier avec position, bpm et temps | `audio.lecteur` |
+| Recevoir le tempo, les notes, les macros et le niveau d'Ableton | `ableton.transport`, `ableton.notes`, `ableton.macros`, `ableton.niveau`, `ableton.presence` |
