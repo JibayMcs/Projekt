@@ -1,7 +1,7 @@
 # Le dossier .git doit rester dans le contexte (versions de la doc à partir des tags).
 target/
-node_modules/
-dist/
+**/node_modules/
+**/dist/
 release/
 packages/
 examples/v3/media/

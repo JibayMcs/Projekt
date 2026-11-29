@@ -47,7 +47,8 @@ Le bouton « Installer et redémarrer » enchaîne, dans un fil d'arrière-plan 
 progression :
 
 1. **Téléchargement** de l'archive de la plateforme (`windows-x64` : zip, `linux-x64` : tar.gz),
-   gardée en mémoire. Le téléchargement s'arrête si l'archive dépasse la taille annoncée.
+   gardée en mémoire. Le téléchargement s'arrête si l'archive dépasse la taille annoncée, ou s'il
+   dure plus de 10 minutes au total.
 2. **Vérification** de la taille, du SHA-256 **et** de la signature ed25519. Un seul échec refuse
    l'archive. Rien n'a été écrit dans le dossier de l'application à ce stade.
 3. **Extraction** dans un dossier temporaire voisin du dossier de l'application
@@ -67,6 +68,13 @@ L'installation sur place est impossible, et le bandeau ouvre alors la page de t�
 dossier de l'application n'est pas inscriptible (installation système Linux), si l'exécutable est en
 lecture seule, si l'archive de la plateforme n'est pas publiée ou si Projekt tourne depuis un
 dossier de développement (`target/debug`, `target/release`).
+
+### Ce qui n'est pas remplacé
+
+Seul le dossier de l'application est remplacé. Le zip Windows livre aussi `Projekt Link.vst3` et
+le dossier `Claude` à côté du dossier `Projekt` : ils ne sont pas mis à jour (le plugin est
+souvent installé ailleurs, dans un dossier VST3 système, et l'étendre n'est pas sûr). Après une
+mise à jour, il faut recopier ces deux éléments depuis l'archive à la main.
 
 ## Sécurité
 

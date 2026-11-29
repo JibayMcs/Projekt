@@ -56,6 +56,8 @@ Projekt se lance aussi depuis un terminal (une invite de commandes sous Windows)
 | `projekt --sans-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
 | `projekt --aide` | affiche cette aide |
 
+Sous Linux, remplacez `projekt` par `./projekt.sh` dans toutes ces commandes (le lanceur règle l'accès aux bibliothèques ffmpeg de l'archive, voir son `README.txt`).
+
 **`--info`** répond par exemple par le nom de votre carte graphique. Si vous voyez la carte intégrée au lieu de la carte puissante, voir la page [Installer](../installer/).
 
 **`--snapshot`** est pratique pour créer une vignette de projet, ou pour vérifier un projet sans l'ouvrir. Exemple :
@@ -82,10 +84,10 @@ projekt.exe
 Sous Linux :
 
 ```
-PROJEKT_BACKEND=vulkan ./projekt
+PROJEKT_BACKEND=vulkan ./projekt.sh
 ```
 
-Pour vérifier que le choix est pris en compte, lancez d'abord `projekt --info` de la même façon : la ligne affichée donne le moteur utilisé.
+Pour vérifier que le choix est pris en compte, lancez d'abord `projekt --info` (`./projekt.sh --info` sous Linux) de la même façon : la ligne affichée donne le moteur utilisé.
 
 ## Ensuite
 

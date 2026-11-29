@@ -9,6 +9,9 @@ use std::time::Duration;
 pub const DELAI_MANIFESTE: Duration = Duration::from_secs(6);
 /// Délai de connexion et de réponse du téléchargement d'une archive.
 const DELAI_CONNEXION: Duration = Duration::from_secs(15);
+/// Délai global du téléchargement d'une archive : une connexion bloquée en cours de transfert
+/// ne doit pas laisser l'installation attendre indéfiniment.
+pub const DELAI_ARCHIVE: Duration = Duration::from_secs(600);
 
 /// Étape d'une installation, lue par l'interface pendant que le fil travaille.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +116,7 @@ pub fn telecharger_octets(url: &str, taille: u64, progression: &Progression) -> 
     url_autorisee(url)?;
     progression.total.store(taille, Ordering::Relaxed);
     progression.recu.store(0, Ordering::Relaxed);
-    let mut reponse = agent(None).get(url).call().map_err(|e| format!("{url} : {e}"))?;
+    let mut reponse = agent(Some(DELAI_ARCHIVE)).get(url).call().map_err(|e| format!("{url} : {e}"))?;
     let mut lecteur = reponse.body_mut().with_config().limit(taille + 1).reader();
     let mut octets = Vec::with_capacity(taille.min(1 << 30) as usize);
     let mut tampon = vec![0u8; 64 * 1024];

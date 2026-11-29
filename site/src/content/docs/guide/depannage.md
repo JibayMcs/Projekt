@@ -16,7 +16,7 @@ Vérifiez dans cet ordre :
 3. **Le temps tourne-t-il ?** En pause (Espace), l'image reste figée. Appuyez sur Espace.
 4. **Un nœud est-il en erreur ?** Un nœud fautif affiche un message. Un shader avec une faute garde sa dernière image valide, ou reste noir s'il n'en a jamais eu : lisez l'erreur, corrigez la ligne.
 5. **Les valeurs sont-elles à zéro ?** Un `facteur` de Mélange à 0 ou une `opacite` à 0 cachent l'image. Cliquez sur les nœuds un à un en remontant depuis la sortie : l'aperçu de chaque nœud montre où l'image disparaît.
-6. **Le moteur graphique pose-t-il problème ?** Lancez `projekt --info`. Si ça échoue, mettez à jour le pilote de la carte graphique, puis essayez un autre moteur avec `PROJEKT_BACKEND` (voir [Sortie et performance](../sortie-performance/)).
+6. **Le moteur graphique pose-t-il problème ?** Lancez `projekt --info` (`./projekt.sh --info` sous Linux). Si ça échoue, mettez à jour le pilote de la carte graphique, puis essayez un autre moteur avec `PROJEKT_BACKEND` (voir [Sortie et performance](../sortie-performance/)).
 
 **Cas particulier : un exemple Soleil noir ou orange.** La vidéo `soleil.mp4` n'est pas fournie : voir [Exemples fournis](../exemples/).
 
