@@ -2150,22 +2150,21 @@ impl App {
         }
     }
 
-    /// Ouvre la boîte de dialogue de fichier (portail du système) dans un fil : l'interface ne se
-    /// fige pas. Le résultat est repris par [`Self::recevoir_fichier_choisi`].
     /// Suit le silence de chaque nœud `audio.analyse` en source Périphérique (alerte du panneau et
-    /// du nœud). Appelé à chaque image, après l'évaluation.
+    /// du nœud), sur le niveau capté avant gain. Appelé à chaque image, après l'évaluation.
     fn suivre_silences(&mut self, maintenant: Instant) {
         let g = self.projet.history.graph();
         let analyses: Vec<NodeId> = g.nodes().filter(|x| x.kind == "audio.analyse").map(|x| x.id).collect();
         for &n in &analyses {
             let fichier = crate::diagnostic_audio::mode_fichier(g.node(n).and_then(|x| x.params.get("source")));
-            let canaux = self.moteur.canaux(n);
-            let niveau = canaux.iter().find(|(c, _)| c == "niveau").map_or(0.0, |(_, v)| *v);
-            self.silences.suivre(n, !fichier && !canaux.is_empty(), niveau, maintenant);
+            let niveau = if fichier { None } else { self.moteur.niveau_capte(n) };
+            self.silences.suivre(n, niveau, maintenant);
         }
         self.silences.garder(&analyses);
     }
 
+    /// Ouvre la boîte de dialogue de fichier (portail du système) dans un fil : l'interface ne se
+    /// fige pas. Le résultat est repris par [`Self::recevoir_fichier_choisi`].
     fn lancer_parcourir(&mut self, n: NodeId, param: &str, kind: &str) {
         if self.parcourir.is_some() {
             return;
@@ -3184,28 +3183,51 @@ enum ChoixAudio {
     Fichier,
 }
 
+/// Entrée de la liste « Son à analyser » désignée par la valeur enregistrée `courant` : le nom lui-même
+/// s'il est proposé, sinon l'entrée équivalente d'un ancien nom (« xxx.monitor » devient
+/// « sortie : <description> », voir `equivalent`). `None` : nom inconnu, affiché « (indisponible) ».
+fn entree_source(courant: &str, liste: &[(String, Genre)], equivalent: impl Fn(&str) -> Option<String>) -> Option<String> {
+    if liste.iter().any(|(nom, _)| nom == courant) {
+        return Some(courant.to_string());
+    }
+    equivalent(courant).filter(|nom| liste.iter().any(|(propose, _)| propose == nom))
+}
+
+/// Entrées de la liste « Son à analyser » regroupées : (sorties, entrées), chacune dans l'ordre de la liste.
+/// La sortie système, en tête, fait partie des sorties.
+fn groupes_source(liste: &[(String, Genre)]) -> (Vec<&str>, Vec<&str>) {
+    let sorties = liste.iter().filter(|(_, g)| *g != Genre::Entree).map(|(nom, _)| nom.as_str()).collect();
+    let entrees = liste.iter().filter(|(_, g)| *g == Genre::Entree).map(|(nom, _)| nom.as_str()).collect();
+    (sorties, entrees)
+}
+
 /// Liste « Son à analyser » d'un `audio.analyse`, regroupée : le son joué par la machine (sorties),
-/// les entrées (micro, carte son), puis le mode Fichier. Un nom enregistré absent de la liste reste
-/// sélectionné, marqué « indisponible ». Renvoie le choix fait à cette image, s'il y en a un.
+/// les entrées (micro, carte son), puis le mode Fichier. Un ancien nom de monitor est affiché comme
+/// la sortie qu'il désigne ; un nom vraiment inconnu reste sélectionné, marqué « indisponible ».
+/// Renvoie le choix fait à cette image, s'il y en a un.
 fn choix_source_audio(ui: &mut egui::Ui, noeud: NodeId, courant: &str, fichier: bool, liste: &[(String, Genre)]) -> (Option<ChoixAudio>, Rect) {
     const ENTREE_DEFAUT: &str = "entrée par défaut du système";
-    let connu = courant.is_empty() || liste.iter().any(|(nom, _)| nom.as_str() == courant);
+    let entree = entree_source(courant, liste, projekt_audio::nom_affiche);
+    let connu = courant.is_empty() || entree.is_some();
     let texte = if fichier {
         "Fichier audio".to_string()
     } else if courant.is_empty() {
         ENTREE_DEFAUT.to_string()
-    } else if connu {
-        courant.to_string()
+    } else if let Some(nom) = &entree {
+        nom.clone()
     } else {
         format!("{courant} (indisponible)")
     };
+    // Entrée de la liste qui désigne la valeur (ancien nom compris) : la seule sélectionnée.
+    let designee = entree.as_deref().filter(|_| !fichier);
+    let (sorties, entrees) = groupes_source(liste);
     let largeur = (ui.available_width() - 8.0).max(80.0);
     let mut choisi = None;
     let liste_affichee = egui::ComboBox::from_id_salt(("peripherique", noeud.0)).selected_text(texte).width(largeur).show_ui(ui, |ui| {
         ui.label(egui::RichText::new("Son joué par la machine").strong());
-        for (nom, _) in liste.iter().filter(|(_, g)| *g != Genre::Entree) {
-            if ui.selectable_label(!fichier && nom.as_str() == courant, nom).clicked() {
-                choisi = Some(ChoixAudio::Peripherique(nom.clone()));
+        for nom in sorties {
+            if ui.selectable_label(designee == Some(nom), nom).clicked() {
+                choisi = Some(ChoixAudio::Peripherique(nom.to_string()));
             }
         }
         ui.separator();
@@ -3213,9 +3235,9 @@ fn choix_source_audio(ui: &mut egui::Ui, noeud: NodeId, courant: &str, fichier: 
         if ui.selectable_label(!fichier && courant.is_empty(), ENTREE_DEFAUT).clicked() {
             choisi = Some(ChoixAudio::Peripherique(String::new()));
         }
-        for (nom, _) in liste.iter().filter(|(_, g)| *g == Genre::Entree) {
-            if ui.selectable_label(!fichier && nom.as_str() == courant, nom).clicked() {
-                choisi = Some(ChoixAudio::Peripherique(nom.clone()));
+        for nom in entrees {
+            if ui.selectable_label(designee == Some(nom), nom).clicked() {
+                choisi = Some(ChoixAudio::Peripherique(nom.to_string()));
             }
         }
         if !connu {
@@ -3239,6 +3261,59 @@ mod tests {
 
     fn ajouter_couleur(h: &mut History, x: f32) -> NodeId {
         h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [x, 0.0], nom: None }).unwrap().created.unwrap()
+    }
+
+    /// Liste de test : sortie système, une sortie précise, une entrée et une seconde entrée.
+    fn liste_test() -> Vec<(String, Genre)> {
+        vec![
+            ("Micro".to_string(), Genre::Entree),
+            (projekt_audio::SORTIE_SYSTEME.to_string(), Genre::SortieSysteme),
+            ("sortie : Carte USB".to_string(), Genre::SortieLoopback),
+            ("Carte son".to_string(), Genre::Entree),
+        ]
+    }
+
+    /// Équivalent d'un ancien nom de monitor, comme `projekt_audio::nom_affiche` le fait pour
+    /// une sortie connue (ici : une seule, « Carte USB »).
+    fn equivalent_test(nom: &str) -> Option<String> {
+        match nom {
+            "alsa_output.usb.monitor" => Some("sortie : Carte USB".into()),
+            "@DEFAULT_MONITOR@" => Some(projekt_audio::SORTIE_SYSTEME.into()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn la_liste_regroupe_les_sorties_puis_les_entrees() {
+        let liste = liste_test();
+        let (sorties, entrees) = groupes_source(&liste);
+        assert_eq!(sorties, [projekt_audio::SORTIE_SYSTEME, "sortie : Carte USB"]);
+        assert_eq!(entrees, ["Micro", "Carte son"]);
+    }
+
+    #[test]
+    fn un_ancien_nom_de_monitor_est_reconnu_comme_sa_sortie() {
+        let liste = liste_test();
+        assert_eq!(
+            entree_source("alsa_output.usb.monitor", &liste, equivalent_test).as_deref(),
+            Some("sortie : Carte USB"),
+            "pas « (indisponible) » : le son est bien capté"
+        );
+        assert_eq!(
+            entree_source("@DEFAULT_MONITOR@", &liste, equivalent_test).as_deref(),
+            Some(projekt_audio::SORTIE_SYSTEME)
+        );
+        // Un nom déjà proposé reste tel quel, sans passer par l'équivalence.
+        assert_eq!(entree_source("Micro", &liste, equivalent_test).as_deref(), Some("Micro"));
+    }
+
+    #[test]
+    fn un_nom_inconnu_reste_indisponible() {
+        let liste = liste_test();
+        assert_eq!(entree_source("Débranchée", &liste, equivalent_test), None);
+        assert_eq!(entree_source("alsa_output.absent.monitor", &liste, equivalent_test), None);
+        // Équivalent connu mais absent de la liste courante : toujours indisponible.
+        assert_eq!(entree_source("alsa_output.usb.monitor", &liste[..1], equivalent_test), None);
     }
 
     #[test]

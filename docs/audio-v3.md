@@ -28,9 +28,20 @@ la liste « Son à analyser » du panneau du nœud, en deux groupes :
 - **Entrées (micro, carte son)** : l'entrée par défaut du système, puis les entrées cpal
   (micro, entrée de carte son).
 
-Le nom est stocké tel quel dans `device` (`sortie : <nom>` pour une sortie). Si le périphérique
-n'existe plus (débranché, renommé), le panneau affiche « (indisponible) », le nœud signale l'erreur
-et réessaie d'ouvrir l'entrée toutes les 2 s. La liste est mise à jour toutes les 5 s.
+Le nom est stocké tel quel dans `device` (`sortie : <nom>` pour une sortie). Deux sorties de même
+description (deux cartes identiques, par exemple) restent distinctes : la seconde s'affiche
+`sortie : <nom> (2)`, la troisième `(3)`, dans un ordre stable d'une liste à l'autre. Les projets
+enregistrés avant ce nommage continuent de marcher : un ancien nom de monitor (`xxx.monitor`, ou
+`@DEFAULT_MONITOR@` pour la sortie système) s'affiche comme la sortie qu'il désigne, sans
+« (indisponible) », et le nom enregistré n'est réécrit que si l'on choisit une autre entrée.
+
+Si le périphérique n'existe plus (débranché, renommé), le panneau affiche « (indisponible) », le nœud
+signale l'erreur et réessaie d'ouvrir l'entrée toutes les 2 s. La liste est mise à jour toutes les 5 s.
+
+Quand le périphérique est ouvert mais ne capte aucun son pendant 4 s (niveau mesuré avant `gain`), le
+panneau affiche « aucun son capté depuis 4 s sur <source> ; si de la musique joue, vérifiez qu'elle part
+vers ce périphérique ». C'est une invitation à vérifier, pas un diagnostic : une sortie sans musique
+reste muette sans qu'il y ait de faute. L'alerte vaut aussi pour `sortie système`.
 
 ## Source Fichier
 

@@ -46,6 +46,12 @@ pub trait Operateur {
         None
     }
 
+    /// Niveau RMS capté avant gain, relevé après chaque évaluation : `Some` seulement quand le nœud
+    /// capte un périphérique ouvert (diagnostic de silence, indépendant de `gain`). Par défaut, aucun.
+    fn niveau_capte(&self) -> Option<f32> {
+        None
+    }
+
     /// Textures des sorties Texture autres que la principale (`sortie`), par nom de port : les
     /// nœuds en aval reliés à ce port les reçoivent à la place de la texture de sortie. Relevées
     /// après chaque évaluation ; l'opérateur les crée et les remplit lui-même (le moteur ne

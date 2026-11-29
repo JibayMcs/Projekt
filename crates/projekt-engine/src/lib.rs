@@ -115,6 +115,8 @@ struct EtatNoeud {
     info: Option<String>,
     /// Avertissement non bloquant (canal d'une liaison introuvable...).
     avertissement: Option<String>,
+    /// Niveau capté avant gain (voir [`Operateur::niveau_capte`]).
+    niveau_capte: Option<f32>,
     /// Valeurs courantes des paramètres liés à un canal.
     resolus: BTreeMap<String, ParamValue>,
     duree: Option<Duration>,
@@ -149,6 +151,7 @@ impl EtatNoeud {
             erreur: None,
             info: None,
             avertissement: None,
+            niveau_capte: None,
             resolus: BTreeMap::new(),
             duree: None,
             dt: 0.0,
@@ -404,6 +407,12 @@ impl Engine {
     /// garde alors sa valeur de base), ou `None`.
     pub fn avertissement(&self, node: NodeId) -> Option<&str> {
         self.etats.get(&node)?.avertissement.as_deref()
+    }
+
+    /// Niveau RMS capté avant gain par un nœud d'analyse audio : `None` si le nœud ne capte pas de
+    /// périphérique ouvert (source fichier, entrée absente ou en cours d'ouverture).
+    pub fn niveau_capte(&self, node: NodeId) -> Option<f32> {
+        self.etats.get(&node)?.niveau_capte
     }
 
     /// Valeur courante d'un paramètre lié à un canal, telle que le dernier calcul l'a utilisée
@@ -763,6 +772,7 @@ impl Engine {
                     Err(message) => etat.erreur = Some(message),
                 }
                 etat.info = op.info();
+                etat.niveau_capte = op.niveau_capte();
                 etat.extras = op.textures_secondaires().into_iter().collect();
             } else {
                 etat.erreur = Some(format!("aucun opérateur pour le type « {} »", noeud.kind));

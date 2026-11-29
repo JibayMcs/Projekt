@@ -23,8 +23,8 @@ pub use analyse::{Analyseur, FENETRE, Mesure, PAS};
 pub use decodage::{Piste, decoder};
 pub use lecteur::{LecteurFichier, sorties, transport};
 pub use service::{
-    EntreeAudio, Genre, Instantane, PREFIXE_SORTIE, SORTIE_SYSTEME, genre_de, partage, peripheriques,
-    peripheriques_par_genre,
+    EntreeAudio, Genre, Instantane, PREFIXE_SORTIE, SORTIE_SYSTEME, genre_de, nom_affiche, partage,
+    peripheriques, peripheriques_par_genre,
 };
 
 /// Noms des canaux publiés par une entrée, dans l'ordre de [`Instantane::valeurs`].
