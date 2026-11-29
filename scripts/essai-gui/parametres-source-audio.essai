@@ -1,0 +1,16 @@
+# Panneau de paramètres des analyses audio : la liste « Son à analyser » s'ouvre et se capture
+# (regroupement son joué par la machine / entrées / mode Fichier, aide sous la liste, vumètre).
+# Projet minimal : deux analyses, la seconde garde une sortie absente de cette machine (« indisponible »).
+# Les captures des étapes clic-source-audio montrent les listes ouvertes.
+projet scripts/essai-gui/parametres-source-audio.projekt
+attendre 1.5
+attendre-noeud Analyse audio (sortie système)
+clic-noeud Analyse audio (sortie système)
+verifier-panneau Analyse audio (sortie système)
+clic-source-audio
+attendre 1
+touche Escape
+clic-noeud Analyse audio (carte externe)
+verifier-panneau Analyse audio (carte externe)
+clic-source-audio
+attendre 1

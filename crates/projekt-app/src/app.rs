@@ -41,6 +41,7 @@ use crate::master::{self, Effet, Pilotage};
 use crate::projet::{Configuration, Projet, enregistrer_document, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
 use crate::theme;
+use projekt_audio::Genre;
 use crate::toasts::{Niveau, Toasts};
 use crate::vue::{self, Recherche, Vue};
 
@@ -255,7 +256,10 @@ pub struct App {
     /// Réglages Ableton en cours d'édition dans la fenêtre, appliqués par « Appliquer ».
     edition_ableton: Option<Ableton>,
     /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
-    peripheriques_audio: Vec<String>,
+    /// Périphériques proposés par `audio.analyse`, avec leur catégorie (son joué ou entrée).
+    peripheriques_audio: Vec<(String, projekt_audio::Genre)>,
+    /// Depuis quand chaque nœud `audio.analyse` capte un périphérique ouvert sans son.
+    silences: crate::diagnostic_audio::Silences,
     peripheriques_maj: Option<Instant>,
     /// Aides d'essai (`PROJEKT_ESSAI=1`) : positions des en-têtes écrites pour le banc visuel.
     essai: Option<essai::Positions>,
@@ -287,6 +291,8 @@ pub struct App {
     /// Aides d'essai : lignes de l'arborescence et bouton « Remonter » de la dernière image.
     lignes_arbre: Vec<(NodeId, String, Rect)>,
     rect_remonter: Option<Rect>,
+    /// Liste « Son à analyser » du panneau, relevée pour l'aide d'essai (`None` hors essai).
+    rect_source_audio: Option<Rect>,
 }
 
 impl App {
@@ -377,6 +383,7 @@ impl App {
             parcourir: None,
             lignes_arbre: Vec::new(),
             rect_remonter: None,
+            rect_source_audio: None,
             survol: None,
             apercus_animes: BTreeSet::new(),
             courbes: HistoriqueCanaux::default(),
@@ -423,6 +430,7 @@ impl App {
             afficher_couts: true,
             edition_ableton: None,
             peripheriques_audio: Vec::new(),
+            silences: crate::diagnostic_audio::Silences::default(),
             peripheriques_maj: None,
             essai: essai::Positions::depuis_env(),
             profil: essai::Profil::depuis_env(),
@@ -1741,6 +1749,7 @@ impl App {
                 demandes: &mut demandes,
                 epingles: &self.epingles,
                 afficher_couts: self.afficher_couts,
+                silences: &self.silences,
             };
             SnarlWidget::new().id(id).style(vue::style_editeur()).show(&mut self.miroir.snarl, &mut vue, ui)
         };
@@ -1752,6 +1761,7 @@ impl App {
                 cadres,
                 arbre: self.lignes_arbre.clone(),
                 remonter: self.rect_remonter,
+                source_audio: self.rect_source_audio,
             };
             if let Some(essai) = self.essai.as_mut()
                 && let Err(e) = essai.ecrire_etat(zone_editeur, ui.ctx().pixels_per_point(), self.transform.scaling, titres, &etat)
@@ -1856,6 +1866,7 @@ impl App {
     }
 
     fn panneau_parametres(&mut self, ui: &mut egui::Ui) {
+        self.rect_source_audio = None;
         ui.heading("Paramètres");
         if self.fixe.is_some_and(|f| self.projet.history.graph().node(f).is_none()) {
             self.fixe = None;
@@ -1874,7 +1885,7 @@ impl App {
         let Some(noeud) = self.projet.history.graph().node(n).cloned() else { return };
         let Some(def) = registry().get(&noeud.kind) else { return };
         if noeud.kind == "audio.analyse" && self.peripheriques_maj.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
-            self.peripheriques_audio = projekt_audio::peripheriques();
+            self.peripheriques_audio = projekt_audio::peripheriques_par_genre();
             self.peripheriques_maj = Some(Instant::now());
         }
         let categorie = theme::categorie(&def.id, &def.categorie);
@@ -1991,6 +2002,17 @@ impl App {
                         }
                     }
                     let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    let fichier = crate::diagnostic_audio::mode_fichier(noeud.params.get("source"));
+                    if noeud.kind == "audio.analyse" {
+                        // La source se règle dans la liste « Son à analyser » (paramètre device).
+                        if p.id == "source" {
+                            continue;
+                        }
+                        // Les réglages du mode Fichier ne s'affichent qu'en mode Fichier.
+                        if !fichier && matches!(p.id.as_str(), "fichier" | "lecture" | "boucle" | "muet") {
+                            continue;
+                        }
+                    }
                     if matches!(noeud.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
                         self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
                         continue;
@@ -2033,7 +2055,39 @@ impl App {
                     let liee = noeud.liaisons.contains_key(&p.id);
                 let module = noeud.liaisons.get(&p.id).map(|l| liaison::source_canal(self.projet.history.graph(), l));
                     let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
-                        ui.add_enabled_ui(!liee, |ui| choix_peripherique(ui, n, p, &courant, &self.peripheriques_audio)).inner
+                        let actuel = match &courant {
+                            ParamValue::Texte(t) => t.clone(),
+                            _ => String::new(),
+                        };
+                        ui.label("Son à analyser");
+                        let (choix, rect) = ui
+                            .add_enabled_ui(!liee, |ui| choix_source_audio(ui, n, &actuel, fichier, &self.peripheriques_audio))
+                            .inner;
+                        self.rect_source_audio = self.essai.is_some().then_some(rect);
+                        ui.add(egui::Label::new(egui::RichText::new(AIDE_SOURCE_AUDIO).small().color(theme::TEXTE_DOUX)).wrap());
+                        if !fichier && let Some(niveau) = self.moteur.canaux(n).iter().find(|(c, _)| c == "niveau").map(|(_, v)| *v) {
+                            crate::diagnostic_audio::vumetre(ui, ui.available_width(), niveau, 8.0);
+                            if self.silences.alerte(n, Instant::now()) {
+                                let message = crate::diagnostic_audio::message_alerte(&actuel);
+                                diagnostic(ui, "Aucun son", &message, theme::AVERTISSEMENT, theme::AVERTISSEMENT);
+                            }
+                        }
+                        ui.add_space(4.0);
+                        match choix {
+                            None => None,
+                            Some(ChoixAudio::Fichier) => {
+                                if !fichier && let Err(e) = sync::regler(&mut self.projet.history, n, "source", ParamValue::Int(crate::diagnostic_audio::SOURCE_FICHIER), self.geste) {
+                                    erreurs.push(e);
+                                }
+                                None
+                            }
+                            Some(ChoixAudio::Peripherique(nom)) => {
+                                if fichier && let Err(e) = sync::regler(&mut self.projet.history, n, "source", ParamValue::Int(crate::diagnostic_audio::SOURCE_PERIPHERIQUE), self.geste) {
+                                    erreurs.push(e);
+                                }
+                                (nom != actuel).then(|| ParamValue::Texte(nom))
+                            }
+                        }
                     } else {
                         let mut demande = false;
                         let r = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, module.as_deref(), &mut demande)).inner;
@@ -2098,6 +2152,20 @@ impl App {
 
     /// Ouvre la boîte de dialogue de fichier (portail du système) dans un fil : l'interface ne se
     /// fige pas. Le résultat est repris par [`Self::recevoir_fichier_choisi`].
+    /// Suit le silence de chaque nœud `audio.analyse` en source Périphérique (alerte du panneau et
+    /// du nœud). Appelé à chaque image, après l'évaluation.
+    fn suivre_silences(&mut self, maintenant: Instant) {
+        let g = self.projet.history.graph();
+        let analyses: Vec<NodeId> = g.nodes().filter(|x| x.kind == "audio.analyse").map(|x| x.id).collect();
+        for &n in &analyses {
+            let fichier = crate::diagnostic_audio::mode_fichier(g.node(n).and_then(|x| x.params.get("source")));
+            let canaux = self.moteur.canaux(n);
+            let niveau = canaux.iter().find(|(c, _)| c == "niveau").map_or(0.0, |(_, v)| *v);
+            self.silences.suivre(n, !fichier && !canaux.is_empty(), niveau, maintenant);
+        }
+        self.silences.garder(&analyses);
+    }
+
     fn lancer_parcourir(&mut self, n: NodeId, param: &str, kind: &str) {
         if self.parcourir.is_some() {
             return;
@@ -2749,6 +2817,7 @@ impl eframe::App for App {
         for &n in &ids {
             self.courbes.enregistrer(n, temps, self.moteur.canaux(n));
         }
+        self.suivre_silences(Instant::now());
         self.courbes.garder(|n| self.projet.history.graph().node(n).is_some());
         self.temps_rendu_ms += (t0.elapsed().as_secs_f32() * 1000.0 - self.temps_rendu_ms) * 0.1;
         ms_evaluation = t0.elapsed().as_secs_f64() * 1000.0;
@@ -3007,6 +3076,7 @@ fn extensions_fichier(kind: &str) -> &'static [&'static str] {
         "texture.image" => &["png", "jpg", "jpeg", "webp"],
         "texture.video" => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
         "audio.lecteur" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
+        "audio.analyse" => &["mp3", "wav", "flac", "ogg"],
         "geometrie.import_gltf" => &["gltf", "glb"],
         _ => &[],
     }
@@ -3103,33 +3173,63 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
     resultat
 }
 
-/// Entrée audio de `audio.analyse` : liste des périphériques détectés, « entrée par défaut » en
-/// tête (texte vide). Un nom absent de la liste reste affiché (périphérique débranché).
-fn choix_peripherique(
-    ui: &mut egui::Ui,
-    noeud: NodeId,
-    p: &ParamDef,
-    courant: &ParamValue,
-    liste: &[String],
-) -> Option<ParamValue> {
-    let ParamValue::Texte(actuel) = courant else { return None };
-    ui.label(&p.libelle);
-    let largeur = (ui.available_width() - 70.0).max(80.0);
-    let defaut = "entrée par défaut du système";
-    let mut x = actuel.clone();
-    let texte = if x.is_empty() { defaut.to_string() } else { x.clone() };
-    let mut change = false;
-    egui::ComboBox::from_id_salt(("peripherique", noeud.0)).selected_text(texte).width(largeur).show_ui(ui, |ui| {
-        change |= ui.selectable_value(&mut x, String::new(), defaut).changed();
-        for nom in liste {
-            change |= ui.selectable_value(&mut x, nom.clone(), nom).changed();
+/// Aide sous la liste « Son à analyser » : le cas de la carte son externe.
+const AIDE_SOURCE_AUDIO: &str = "Pour une carte son externe, choisissez la sortie vers laquelle part le son (ex. sortie : … UMC404HD) ; sortie système = sortie par défaut de Windows.";
+
+/// Choix fait dans la liste « Son à analyser » d'un `audio.analyse`.
+enum ChoixAudio {
+    /// Périphérique : une sortie (son joué par la machine) ou une entrée ; `""` : entrée par défaut.
+    Peripherique(String),
+    /// Mode Fichier (réglé ensuite avec « Parcourir… »).
+    Fichier,
+}
+
+/// Liste « Son à analyser » d'un `audio.analyse`, regroupée : le son joué par la machine (sorties),
+/// les entrées (micro, carte son), puis le mode Fichier. Un nom enregistré absent de la liste reste
+/// sélectionné, marqué « indisponible ». Renvoie le choix fait à cette image, s'il y en a un.
+fn choix_source_audio(ui: &mut egui::Ui, noeud: NodeId, courant: &str, fichier: bool, liste: &[(String, Genre)]) -> (Option<ChoixAudio>, Rect) {
+    const ENTREE_DEFAUT: &str = "entrée par défaut du système";
+    let connu = courant.is_empty() || liste.iter().any(|(nom, _)| nom.as_str() == courant);
+    let texte = if fichier {
+        "Fichier audio".to_string()
+    } else if courant.is_empty() {
+        ENTREE_DEFAUT.to_string()
+    } else if connu {
+        courant.to_string()
+    } else {
+        format!("{courant} (indisponible)")
+    };
+    let largeur = (ui.available_width() - 8.0).max(80.0);
+    let mut choisi = None;
+    let liste_affichee = egui::ComboBox::from_id_salt(("peripherique", noeud.0)).selected_text(texte).width(largeur).show_ui(ui, |ui| {
+        ui.label(egui::RichText::new("Son joué par la machine").strong());
+        for (nom, _) in liste.iter().filter(|(_, g)| *g != Genre::Entree) {
+            if ui.selectable_label(!fichier && nom.as_str() == courant, nom).clicked() {
+                choisi = Some(ChoixAudio::Peripherique(nom.clone()));
+            }
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Entrées (micro, carte son)").strong());
+        if ui.selectable_label(!fichier && courant.is_empty(), ENTREE_DEFAUT).clicked() {
+            choisi = Some(ChoixAudio::Peripherique(String::new()));
+        }
+        for (nom, _) in liste.iter().filter(|(_, g)| *g == Genre::Entree) {
+            if ui.selectable_label(!fichier && nom.as_str() == courant, nom).clicked() {
+                choisi = Some(ChoixAudio::Peripherique(nom.clone()));
+            }
+        }
+        if !connu {
+            ui.separator();
+            ui.label(egui::RichText::new("Indisponible").strong());
+            ui.add_enabled(false, egui::Button::selectable(!fichier, format!("{courant} (indisponible)")));
+        }
+        ui.separator();
+        let aide = "Analyser un fichier mp3, wav, flac ou ogg, choisi avec « Parcourir… » ci-dessous";
+        if ui.selectable_label(fichier, "Fichier audio…").on_hover_text(aide).clicked() {
+            choisi = Some(ChoixAudio::Fichier);
         }
     });
-    if liste.is_empty() {
-        ui.weak("Aucune entrée audio détectée");
-    }
-    ui.add_space(4.0);
-    change.then_some(ParamValue::Texte(x))
+    (choisi, liste_affichee.response.rect)
 }
 
 #[cfg(test)]

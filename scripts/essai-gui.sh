@@ -76,6 +76,7 @@ journal() {
 # Wayland est écarté pour que la fenêtre parle X11, seul serveur ici.
 env -u WAYLAND_DISPLAY WINIT_UNIX_BACKEND=x11 \
     PROJEKT_MCP=0 PROJEKT_ESSAI=1 PROJEKT_ESSAI_POSITIONS="$positions" \
+    PROJEKT_MCP_PORT=47921 PROJEKT_LINK_PORT=47920 \
     XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" XDG_CACHE_HOME="$tmp/cache" \
     "$bin" --sans-mcp "$projet" > "$sortie/projekt.log" 2>&1 &
 app_pid=$!
@@ -296,6 +297,20 @@ jouer() {
             else
                 echec "$(cat "$tmp/erreur")"
             fi ;;
+        clic-source-audio)
+            # Ouvre la liste « Son à analyser » du panneau : attend qu'elle soit relevée (le panneau
+            # se met à jour à l'image suivante), puis clique sur son centre.
+            i=0
+            while ! lu=$(python3 -I "$racine/scripts/essai-gui/noeud.py" "$positions" - source-audio 2>"$tmp/erreur"); do
+                i=$((i + 1))
+                if [ "$i" -gt $((DELAI * 2)) ]; then
+                    echec "$(cat "$tmp/erreur")"
+                    return 0
+                fi
+                sleep 0.5
+            done
+            set -- $lu
+            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1 ;;
         clic-remonter)
             if lu=$(python3 -I "$racine/scripts/essai-gui/noeud.py" "$positions" - remonter 2>"$tmp/erreur"); then
                 set -- $lu

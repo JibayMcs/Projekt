@@ -9,6 +9,7 @@ Usage :
   python3 -I noeud.py POSITIONS - panneau    nom du nœud affiché dans le panneau de paramètres
   python3 -I noeud.py POSITIONS - niveau     nom du composant ouvert (« Projet » à la racine)
   python3 -I noeud.py POSITIONS - remonter   centre du bouton flottant « Remonter »
+  python3 -I noeud.py POSITIONS - source-audio  centre de la liste « Son à analyser » du panneau
 
 Codes de sortie : 0 trouvé et visible dans la zone de l'éditeur, 2 usage,
 3 absent (ou fichier illisible), 4 présent mais hors de la zone visible.
@@ -46,6 +47,13 @@ def main(argv):
         return 0 if etat.get("panneau") else ABSENT
     if mode == "niveau":
         print(etat.get("niveau") or "")
+        return 0
+    if mode == "source-audio":
+        b = etat.get("source_audio")
+        if not b:
+            print("liste « Son à analyser » absente du panneau", file=sys.stderr)
+            return ABSENT
+        print(f"{(b['x'] + b['largeur'] / 2) * echelle:.0f} {(b['y'] + b['hauteur'] / 2) * echelle:.0f} {b['largeur'] * echelle:.0f}")
         return 0
     if mode == "remonter":
         b = etat.get("bouton_remonter")

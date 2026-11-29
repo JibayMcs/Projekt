@@ -126,6 +126,7 @@ impl Positions {
             "panneau": etat.panneau,
             "niveau": etat.niveau,
             "bouton_remonter": etat.remonter.map(rect_json),
+            "source_audio": etat.source_audio.map(rect_json),
         })
         .to_string();
         if texte == self.dernier {
@@ -138,7 +139,8 @@ impl Positions {
 }
 
 /// État de l'interface relevé pour les scénarios : nœud affiché dans le panneau de paramètres,
-/// niveau ouvert, cadres entiers des nœuds, lignes de l'arborescence et bouton « Remonter ».
+/// niveau ouvert, cadres entiers des nœuds, lignes de l'arborescence, bouton « Remonter » et liste
+/// « Son à analyser ».
 #[derive(Default)]
 pub struct Etat {
     pub panneau: Option<String>,
@@ -146,6 +148,8 @@ pub struct Etat {
     pub cadres: Vec<(NodeId, String, Rect)>,
     pub arbre: Vec<(NodeId, String, Rect)>,
     pub remonter: Option<Rect>,
+    /// Liste « Son à analyser » du panneau (nœud `audio.analyse`), si elle est affichée.
+    pub source_audio: Option<Rect>,
 }
 
 fn rect_json(r: Rect) -> Value {
