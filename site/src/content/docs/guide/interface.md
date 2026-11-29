@@ -1,0 +1,93 @@
+---
+title: L'interface
+description: Les panneaux, les raccourcis, annuler et enregistrer.
+sidebar:
+  order: 4
+---
+
+Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir de menu.
+
+## Les zones de l'écran
+
+- **Le menu** en haut : Fichier, Édition, Vue, Aide, Composant, Sortie.
+- **La barre d'outils**, juste dessous :
+  - lecture et pause du temps (Espace) ;
+  - le mode d'aperçu des nœuds (tous en temps réel, sortie seule, au survol, figés) ;
+  - la sortie (plein écran, fenêtres) ;
+  - la source du temps musical (Ableton ou lecteur audio) ;
+  - la cadence : le nombre d'images par seconde, avec une pastille verte, ambre ou rouge.
+- **L'éditeur de nœuds**, au centre : le grand espace où vous posez et reliez vos nœuds.
+- **Le panneau de gauche** : la **Bibliothèque** (tous les nœuds, par catégorie, avec une recherche) et l'**Arborescence** du projet.
+- **Le panneau de droite** : les réglages du nœud sélectionné.
+- **La barre d'état**, en bas : images par seconde, temps de rendu, nombre de nœuds et de liens, carte graphique utilisée.
+
+## Ajouter un nœud, de trois façons
+
+1. **Tab** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée.
+2. **Bibliothèque** (Ctrl+B) : glissez le nœud vers l'éditeur, ou double-cliquez pour le poser au centre.
+3. **Déposer un fichier** : glissez un fichier du gestionnaire de fichiers vers l'éditeur, le bon nœud est créé.
+
+| Fichier déposé | Nœud créé |
+|---|---|
+| mp4, mov, mkv, webm, avi, m4v | Vidéo |
+| png, jpg, jpeg, webp | Image |
+| mp3, wav, flac, ogg, m4a, aac | Lecteur audio |
+| gltf, glb | Import glTF |
+| projekt | le projet s'ouvre |
+
+## Raccourcis à connaître
+
+Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
+
+| Raccourci | Effet |
+|---|---|
+| Ctrl+N, Ctrl+O, Ctrl+S | Nouveau, ouvrir, enregistrer |
+| Ctrl+Maj+S | Enregistrer sous |
+| Ctrl+Z, Ctrl+Maj+Z | Annuler, rétablir |
+| Tab | Chercher et ajouter un nœud |
+| Ctrl+B, Ctrl+E | Bibliothèque, arborescence |
+| Ctrl+C, Ctrl+X, Ctrl+V | Copier, couper, coller (à la position de la souris) |
+| Ctrl+D | Dupliquer la sélection |
+| Suppr | Supprimer la sélection |
+| Ctrl+G, Ctrl+Maj+G | Grouper en composant, dégrouper |
+| Ctrl+R | Ranger les nœuds de gauche à droite |
+| Maj+clic, Maj+glisser | Ajouter à la sélection, sélection par rectangle |
+| Ctrl+A | Tout sélectionner |
+| F, Accueil | Cadrer la sélection, tout cadrer |
+| Molette, Ctrl+molette | Défiler, zoomer |
+| Espace | Lecture ou pause du temps (la sortie reste affichée) |
+| F11 | Plein écran des sorties |
+| F1 ou ? | Aide et raccourcis |
+
+## Le clic droit
+
+- **Sur le fond** : ajouter un nœud, une note, un cadre, coller, tout ranger.
+- **Sur un nœud** : copier, dupliquer, grouper, épingler l'aperçu, délier les entrées, supprimer.
+- **Sur un fil** : le délier, ou aller au nœud de départ ou d'arrivée.
+
+## Annuler, rétablir
+
+Chaque action (déplacer, relier, régler, supprimer, coller) s'annule avec **Ctrl+Z** et se rétablit avec **Ctrl+Maj+Z**. Un groupe de nœuds déplacé d'un coup s'annule d'un coup. Le menu **Édition** fait la même chose.
+
+Exemple : vous supprimez par erreur trois nœuds. Ctrl+Z, ils reviennent avec leurs liens.
+
+## Enregistrer
+
+- **Ctrl+S** : enregistrer dans le fichier courant. Si le projet n'a pas encore de nom, Projekt demande où le ranger.
+- **Ctrl+Maj+S** : enregistrer sous un autre nom.
+- Si vous fermez avec des modifications non enregistrées, Projekt demande : Enregistrer, Ne pas enregistrer, ou Annuler.
+
+Les fichiers vidéo, image et audio du projet sont retrouvés par un chemin **relatif au projet** quand ils sont dans le même dossier. Gardez donc vos médias à côté du fichier `.projekt` : vous pourrez déplacer le dossier entier sur un autre ordinateur.
+
+## Notes, cadres et composants
+
+- **Note et cadre** (clic droit, ou menu Édition) : un texte et un cadre coloré pour s'y retrouver. Déplacer un cadre emmène les nœuds qu'il recouvre.
+- **Composant** : une boîte qui en contient d'autres. Sélectionnez des nœuds et tapez **Ctrl+G**. Double-cliquez sur le titre pour entrer dedans, Échap ou Retour arrière pour en sortir. Cela garde un grand projet lisible.
+
+## Les notifications
+
+Les messages (« fait », « attention », « erreur ») apparaissent en bas à droite et disparaissent seuls. Cliquez dessus pour les fermer.
+
+## Ensuite
+
+[Les nœuds et les liens](../noeuds-liens/).
