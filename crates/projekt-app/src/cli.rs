@@ -1,5 +1,5 @@
 //! Ligne de commande : `--info`, `--snapshot <projet> <png> [--snapshot-position <noires>]`,
-//! sinon l'interface.
+//! `--catalogue-json [fichier]` (catalogue des nœuds, sans fenêtre ni GPU), sinon l'interface.
 //! `--sans-mcp` (ou PROJEKT_MCP=0) empêche le démarrage du serveur MCP intégré.
 
 use std::path::{Path, PathBuf};
@@ -18,6 +18,8 @@ pub enum Commande {
     Info,
     /// `position` : position du transport Ableton simulé, en noires (absente : aucun état Ableton).
     Snapshot { projet: PathBuf, png: PathBuf, position: Option<f64> },
+    /// Catalogue des types de nœuds en JSON : sur la sortie standard si `fichier` est absent.
+    Catalogue { fichier: Option<PathBuf> },
     Aide,
     Version,
 }
@@ -36,6 +38,17 @@ pub fn analyser(args: &[String]) -> Result<Commande, String> {
     match it.next() {
         None => Ok(Commande::Interface { projet: None, sans_mcp, sans_mise_a_jour }),
         Some("--info") => Ok(Commande::Info),
+        Some("--catalogue-json") => {
+            let fichier = match it.next() {
+                None => None,
+                Some(f) if !f.starts_with('-') => Some(PathBuf::from(f)),
+                Some(autre) => return Err(format!("option inconnue : {autre} (voir --aide)")),
+            };
+            match it.next() {
+                None => Ok(Commande::Catalogue { fichier }),
+                Some(_) => Err(USAGE_CATALOGUE.into()),
+            }
+        }
         Some("--aide" | "--help" | "-h") => Ok(Commande::Aide),
         Some("--version" | "-V") => Ok(Commande::Version),
         Some("--snapshot") => {
@@ -53,6 +66,8 @@ pub fn analyser(args: &[String]) -> Result<Commande, String> {
         Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp, sans_mise_a_jour }),
     }
 }
+
+const USAGE_CATALOGUE: &str = "usage : projekt --catalogue-json [fichier.json]";
 
 const USAGE_SNAPSHOT: &str = "usage : projekt --snapshot <projet.projekt> <sortie.png> [--snapshot-position <noires>]";
 
@@ -72,6 +87,9 @@ Usage :
                                              rend la sortie sans fenêtre, puis quitte ;
                                              avec --snapshot-position, le transport Ableton
                                              simulé est arrêté à cette position (en noires)
+  projekt --catalogue-json [fichier.json]    écrit le catalogue de tous les types de nœuds (JSON)
+                                             sur la sortie standard ou dans le fichier, puis quitte
+                                             (aucune fenêtre, aucun GPU)
   --sans-mcp                                 ne démarre pas le serveur MCP (127.0.0.1:47811)
   --sans-mise-a-jour                         ne cherche pas de nouvelle version au démarrage
   --version                                  affiche la version, puis quitte
@@ -101,6 +119,7 @@ pub fn lancer(args: Vec<String>) -> i32 {
         }
         Commande::Info => info(),
         Commande::Snapshot { projet, png, position } => snapshot(&projet, &png, position),
+        Commande::Catalogue { fichier } => catalogue(fichier.as_deref()),
         Commande::Interface { projet, sans_mcp, sans_mise_a_jour } => {
             let variable = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
             let maj = std::env::var(crate::mise_a_jour::VARIABLE_ACTIVATION).ok();
@@ -120,6 +139,21 @@ pub fn lancer(args: Vec<String>) -> i32 {
 fn info() -> Result<(), String> {
     let h = creer_headless().map_err(|e| e.to_string())?;
     println!("{}", gpu::description(&h.info));
+    Ok(())
+}
+
+/// Écrit le catalogue des types de nœuds (même source que l'outil MCP `describe_capabilities`).
+/// Ne crée ni fenêtre ni moteur GPU : le registre suffit.
+fn catalogue(fichier: Option<&Path>) -> Result<(), String> {
+    let texte = serde_json::to_string_pretty(&projekt_mcp::catalogue_json(crate::version(), crate::catalogue::description))
+        .map_err(|e| format!("catalogue : {e}"))?;
+    match fichier {
+        None => println!("{texte}"),
+        Some(chemin) => {
+            std::fs::write(chemin, format!("{texte}\n")).map_err(|e| format!("écriture de {} : {e}", chemin.display()))?;
+            println!("{} écrit", chemin.display());
+        }
+    }
     Ok(())
 }
 
@@ -303,6 +337,33 @@ mod tests {
         assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(analyser(&a(&["--bidon"])).is_err());
         assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false, sans_mise_a_jour: false }));
+    }
+
+    #[test]
+    fn le_catalogue_json_s_analyse() {
+        assert_eq!(analyser(&a(&["--catalogue-json"])), Ok(Commande::Catalogue { fichier: None }));
+        assert_eq!(
+            analyser(&a(&["--catalogue-json", "cat.json"])),
+            Ok(Commande::Catalogue { fichier: Some("cat.json".into()) })
+        );
+        assert!(analyser(&a(&["--catalogue-json", "a.json", "b.json"])).is_err());
+        assert!(analyser(&a(&["--catalogue-json", "--sans-mcp-bidon"])).is_err());
+    }
+
+    #[test]
+    fn le_catalogue_ecrit_un_json_valide_non_vide() {
+        let dossier = std::env::temp_dir().join(format!("projekt-catalogue-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let fichier = dossier.join("catalogue.json");
+        assert_eq!(lancer(a(&["--catalogue-json", fichier.to_str().unwrap()])), 0);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fichier).unwrap()).unwrap();
+        let types = v["types_de_noeuds"].as_array().expect("types_de_noeuds");
+        assert!(types.len() > 40, "{} types", types.len());
+        for t in types {
+            assert!(t["id"].as_str().is_some_and(|id| !id.is_empty()), "kind manquant : {t}");
+            assert!(t["libelle"].is_string() && t["categorie"].is_string(), "{t}");
+        }
+        let _ = std::fs::remove_dir_all(&dossier);
     }
 
     #[test]

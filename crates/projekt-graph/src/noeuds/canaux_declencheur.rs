@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("canaux.declencheur", "Déclencheur", "Canaux")
+    NodeKindDef::new("canaux.declencheur", "Déclencheur", "Canaux").avec_canal("declencheur")
         .avec_entree("entree", PortType::Canaux)
         .avec_sortie("sortie", PortType::Canaux)
         .avec_parametre(ParamDef::new("canal", "Canal suivi", ParamValue::Texte("valeur".into())))
