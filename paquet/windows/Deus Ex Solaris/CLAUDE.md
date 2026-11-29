@@ -74,6 +74,9 @@ le mp3 dans un lecteur (VLC...) à côté de Projekt. Pour ne pas dépendre de l
 remplacer la source par un nœud `audio.lecteur` sur `audio/Deus Ex Solaris.mp3` (mêmes canaux,
 plus `position`) et relier les modulations à ce nœud.
 
+Si la musique sort par une carte son externe, régler le `device` de l'analyse sur
+`sortie : <nom de la carte>` (liste « Son à analyser ») au lieu de `sortie système`.
+
 ## Règles
 
 - Ne pas modifier `soleil.projekt`.

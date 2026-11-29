@@ -68,11 +68,34 @@ GLSL : `texture.glsl`, même principe.
 
 | Nœud | Canaux |
 | --- | --- |
-| `audio.analyse` (micro, entrée ou « sortie système ») | `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus` |
+| `audio.analyse` (source Périphérique ou Fichier, voir plus bas) | `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus` |
 | `audio.lecteur` (fichier mp3/wav/flac/ogg) | les mêmes, plus `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse`, `position`, `duree` |
 | `ableton.transport` (Projekt Link) | `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse` |
 | `ableton.niveau` | `rms`, `peak` |
 | `ableton.notes` | `valeur`, `velocite`, `note` |
+
+### `audio.analyse` : source et périphérique
+
+Paramètre `source` : `0` = Périphérique (défaut des projets existants), `1` = Fichier.
+
+- **Périphérique** : paramètre `device`, texte exact du périphérique. Valeurs :
+  - `sortie système` : le son joué par la machine (sortie par défaut de Windows) ;
+  - `sortie : <nom>` : une sortie précise, captée en loopback (ce qui est joué sur cette sortie).
+    C'est le cas d'une **carte son externe** : quand la musique sort par la carte et que la sortie
+    par défaut est autre chose, régler `device` sur `sortie : <nom de la carte>`. Le nœud écoute,
+    il n'envoie pas le son vers la carte : c'est le lecteur qui doit jouer sur cette carte ;
+  - vide : l'entrée par défaut (micro, entrée de carte son).
+  - Le MCP ne liste pas les sorties de la machine : utiliser le nom affiché dans la liste « Son à
+    analyser » de l'application, ou le demander à l'utilisateur. Un nom absent donne
+    « (indisponible) » et une erreur sur le nœud.
+- **Fichier** : paramètre `fichier` (chemin relatif au projet, mp3, wav, flac ou ogg), `lecture`
+  (lecture ou pause), `boucle` (reprise en fin de fichier), `muet` (analyse seule, sans son). Sans
+  `muet`, le fichier est joué sur la sortie par défaut (`device` n'est pas utilisé). Le transport
+  (outil `transport`) ne vise que `audio.lecteur` : pour un fichier en source Fichier, régler
+  `lecture` et `boucle` par `set_params`. Un fichier absent met le nœud en erreur (`get_errors`).
+- Différence avec `audio.lecteur` : `audio.lecteur` n'a qu'une sortie choisie et publie aussi le
+  transport (`bpm`, `beats`, `position`...). `audio.analyse` ne publie que les sept canaux
+  d'analyse ci-dessus.
 
 Lissage : paramètre `lissage` du nœud d'analyse (0.35 nerveux, 0.985 très lent, utile pour une
 « montée » sur toute la durée du morceau). Les `attaque_*` sont des impulsions : parfaites pour
