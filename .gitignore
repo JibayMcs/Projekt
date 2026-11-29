@@ -11,3 +11,7 @@ packages/
 # LISEZMOI des exemples est suivi
 examples/v3/media/*
 !examples/v3/media/LISEZMOI.md
+
+# site de doc : binaires et manifeste posés par la CI
+site/public/telechargements/
+site/public/mises-a-jour/

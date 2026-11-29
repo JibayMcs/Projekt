@@ -1,0 +1,37 @@
+---
+title: Projekt
+description: Le graphe de nœuds visuel pour le live avec Ableton.
+template: splash
+hero:
+  title: Projekt
+  tagline: Des visuels génératifs, pilotés par la musique, dans un graphe de nœuds.
+  image:
+    file: ../../assets/logo.svg
+  actions:
+    - text: Télécharger
+      link: telechargements/
+      icon: down-caret
+      variant: primary
+    - text: Bien démarrer
+      link: guide/
+      icon: right-arrow
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+Projekt est un logiciel de création visuelle en temps réel, écrit en Rust, qui remplace TouchDesigner pour le live avec Ableton. Vous assemblez des nœuds et des shaders dans un graphe, et la musique anime l'image. La sortie plein écran est prête pour la scène.
+
+<CardGrid stagger>
+  <Card title="Nœuds et shaders" icon="puzzle">
+    Un graphe de nœuds visuel et des shaders pour composer vos images.
+  </Card>
+  <Card title="Musique et Ableton" icon="star">
+    L'analyse audio et la synchronisation avec Ableton Live animent vos visuels.
+  </Card>
+  <Card title="Claude et MCP" icon="rocket">
+    Claude peut construire et modifier vos graphes grâce au serveur MCP.
+  </Card>
+  <Card title="Sortie plein écran" icon="laptop">
+    Projetez sur l'écran ou le projecteur de votre choix, en plein écran.
+  </Card>
+</CardGrid>
