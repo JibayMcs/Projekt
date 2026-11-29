@@ -34,6 +34,9 @@ const CONTINUS: usize = 4;
 /// Nombre de canaux publiés par une analyse (bandes, niveau, attaques).
 const NB_CANAUX: usize = NOMS_CANAUX.len();
 
+/// Rang du canal `niveau` dans [`NOMS_CANAUX`].
+const INDICE_NIVEAU: usize = 3;
+
 /// Valeur du paramètre `source` pour un fichier (0 = périphérique, valeur par défaut).
 const SOURCE_FICHIER: i32 = 1;
 
@@ -113,6 +116,8 @@ struct AnalyseAudio {
     lisse: [f32; CONTINUS],
     /// Fichier de la source Fichier (vide en source Périphérique).
     fichier: FichierAnalyse,
+    /// Niveau capté avant gain, relevé à la dernière évaluation (`None` si rien n'est ouvert).
+    niveau_brut: Option<f32>,
 }
 
 impl AnalyseAudio {
@@ -202,6 +207,8 @@ impl Operateur for AnalyseAudio {
         let gain = ctx.params.float("gain").max(0.0);
         let lissage = ctx.params.float("lissage").clamp(0.0, 0.99);
         let maintenant = Instant::now();
+        // Remis à zéro : ne reste à `Some` que si l'entrée capte réellement cette évaluation.
+        self.niveau_brut = None;
 
         let valeurs = if ctx.params.entier("source") == SOURCE_FICHIER {
             // Le micro n'est plus tenu en source Fichier.
@@ -214,7 +221,9 @@ impl Operateur for AnalyseAudio {
                 self.fichier = FichierAnalyse::default();
             }
             let peripherique = ctx.params.texte("device");
-            self.valeurs_peripherique(&peripherique, maintenant)?
+            let valeurs = self.valeurs_peripherique(&peripherique, maintenant)?;
+            self.niveau_brut = Some(valeurs[INDICE_NIVEAU]);
+            valeurs
         };
 
         let mut canaux = Vec::with_capacity(NB_CANAUX);
@@ -229,6 +238,10 @@ impl Operateur for AnalyseAudio {
             canaux.push((nom.to_string(), rendu));
         }
         Ok(Resultat::Canaux(canaux))
+    }
+
+    fn niveau_capte(&self) -> Option<f32> {
+        self.niveau_brut
     }
 
     fn info(&self) -> Option<String> {

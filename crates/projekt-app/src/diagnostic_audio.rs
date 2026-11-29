@@ -1,6 +1,7 @@
 //! Diagnostic de la source d'un nœud `audio.analyse` en source Périphérique : niveau capté
-//! (vumètre) et alerte quand le périphérique est ouvert sans aucun son depuis quelques secondes
-//! (typiquement une carte son externe dont le son part vers une autre sortie).
+//! (vumètre) et alerte quand le périphérique est ouvert sans aucun son depuis quelques secondes.
+//! L'alerte est une invitation à vérifier, pas un constat : une sortie sans musique reste muette
+//! sans qu'il y ait de faute (par exemple une carte son externe dont la musique part ailleurs).
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -34,7 +35,11 @@ pub fn nom_source(peripherique: &str) -> &str {
 
 /// Message de l'alerte « aucun son » pour le périphérique `peripherique`.
 pub fn message_alerte(peripherique: &str) -> String {
-    format!("aucun son capté sur {} : le son part-il vers ce périphérique ?", nom_source(peripherique))
+    format!(
+        "aucun son capté depuis {} s sur {} ; si de la musique joue, vérifiez qu'elle part vers ce périphérique",
+        DELAI_ALERTE.as_secs(),
+        nom_source(peripherique)
+    )
 }
 
 /// Depuis quand chaque nœud capte un périphérique ouvert sans son.
@@ -44,13 +49,16 @@ pub struct Silences {
 }
 
 impl Silences {
-    /// Mise à jour d'un nœud à l'image courante. `ouvert` : le périphérique du nœud capte
-    /// (entrée ouverte), `niveau` : niveau RMS capté. Un nœud qui n'est pas en silence repart à zéro.
-    pub fn suivre(&mut self, n: NodeId, ouvert: bool, niveau: f32, maintenant: Instant) {
-        if ouvert && niveau < SEUIL_SILENCE {
-            self.depuis.entry(n).or_insert(maintenant);
-        } else {
-            self.depuis.remove(&n);
+    /// Mise à jour d'un nœud à l'image courante. `niveau` : niveau RMS capté avant gain, `None`
+    /// si le périphérique du nœud n'est pas ouvert. Un nœud qui n'est pas en silence repart à zéro.
+    pub fn suivre(&mut self, n: NodeId, niveau: Option<f32>, maintenant: Instant) {
+        match niveau {
+            Some(v) if v < SEUIL_SILENCE => {
+                self.depuis.entry(n).or_insert(maintenant);
+            }
+            _ => {
+                self.depuis.remove(&n);
+            }
         }
     }
 
@@ -88,7 +96,7 @@ mod tests {
         let mut s = Silences::default();
         let n = NodeId(7);
         let t0 = Instant::now();
-        s.suivre(n, true, 0.0, t0);
+        s.suivre(n, Some(0.0), t0);
         assert!(!s.alerte(n, t0 + DELAI_ALERTE - Duration::from_millis(1)));
         assert!(s.alerte(n, t0 + DELAI_ALERTE));
     }
@@ -98,11 +106,11 @@ mod tests {
         let mut s = Silences::default();
         let n = NodeId(3);
         let t0 = Instant::now();
-        s.suivre(n, true, 0.0, t0);
-        s.suivre(n, true, 0.5, t0 + Duration::from_secs(10));
+        s.suivre(n, Some(0.0), t0);
+        s.suivre(n, Some(0.5), t0 + Duration::from_secs(10));
         assert!(!s.alerte(n, t0 + Duration::from_secs(20)), "du son : pas d'alerte");
-        s.suivre(n, false, 0.0, t0 + Duration::from_secs(20));
-        s.suivre(n, true, 0.0, t0 + Duration::from_secs(21));
+        s.suivre(n, None, t0 + Duration::from_secs(20));
+        s.suivre(n, Some(0.0), t0 + Duration::from_secs(21));
         assert!(!s.alerte(n, t0 + Duration::from_secs(22)), "compteur repris à l'ouverture");
     }
 
@@ -114,11 +122,28 @@ mod tests {
     }
 
     #[test]
-    fn le_message_nomme_la_source() {
+    fn le_message_nomme_la_source_sans_accuser() {
         assert_eq!(
             message_alerte("sortie : Speakers (UMC404HD)"),
-            "aucun son capté sur sortie : Speakers (UMC404HD) : le son part-il vers ce périphérique ?"
+            "aucun son capté depuis 4 s sur sortie : Speakers (UMC404HD) ; si de la musique joue, vérifiez qu'elle part vers ce périphérique"
         );
+        // La sortie système est aussi concernée : c'est le cas du testeur Windows.
+        assert!(message_alerte("sortie système").contains("sur sortie système ;"));
         assert!(message_alerte("").contains("entrée par défaut du système"));
+    }
+
+    #[test]
+    fn le_niveau_sous_le_seuil_seul_declenche_le_silence() {
+        // Le niveau est celui capté avant gain : un son présent ne lève pas l'alerte, et `None`
+        // (rien d'ouvert) ne l'arme jamais.
+        let mut s = Silences::default();
+        let n = NodeId(11);
+        let t0 = Instant::now();
+        s.suivre(n, None, t0);
+        assert!(!s.alerte(n, t0 + DELAI_ALERTE * 2));
+        s.suivre(n, Some(SEUIL_SILENCE), t0);
+        assert!(!s.alerte(n, t0 + DELAI_ALERTE * 2), "au seuil : pas de silence");
+        s.suivre(n, Some(SEUIL_SILENCE / 2.0), t0);
+        assert!(s.alerte(n, t0 + DELAI_ALERTE));
     }
 }
