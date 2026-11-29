@@ -1,0 +1,52 @@
+---
+import Default from '@astrojs/starlight/components/ThemeSelect.astro';
+import { docVersion } from '../version';
+
+const version = docVersion();
+const base = import.meta.env.BASE_URL;
+---
+
+<div class="version-select">
+  <select id="version-select" aria-label="Version de la documentation" data-base={base}>
+    <option value="" selected>{version}</option>
+  </select>
+</div>
+<Default {...Astro.props}><slot /></Default>
+
+<script>
+  const select = document.getElementById('version-select') as HTMLSelectElement | null;
+  if (select) {
+    const base = select.dataset.base ?? '/';
+    const current = select.options[0].textContent ?? '';
+    // Chemin de la page courante, sans le préfixe de version.
+    const rest = location.pathname.startsWith(base) ? location.pathname.slice(base.length) : '';
+    fetch('/versions.json', { cache: 'no-cache' })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((versions: { version: string; chemin: string; derniere?: boolean }[]) => {
+        if (!Array.isArray(versions) || versions.length === 0) return;
+        select.innerHTML = '';
+        for (const v of versions) {
+          const o = document.createElement('option');
+          o.value = v.chemin;
+          o.textContent = v.derniere ? `${v.version} (dernière)` : v.version;
+          if (v.chemin === base) o.selected = true;
+          select.append(o);
+        }
+        if (!versions.some((v) => v.chemin === base)) {
+          const o = new Option(current, base, true, true);
+          select.prepend(o);
+        }
+      })
+      .catch(() => {});
+    select.addEventListener('change', async () => {
+      const chemin = select.value;
+      const cible = chemin + rest + location.search + location.hash;
+      try {
+        const r = await fetch(chemin + rest, { method: 'HEAD' });
+        location.href = r.ok ? cible : chemin;
+      } catch {
+        location.href = chemin;
+      }
+    });
+  }
+</script>
