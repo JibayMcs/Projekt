@@ -1,0 +1,80 @@
+name: Documentation
+
+# Construit l'image du site (projekt.jibaymcs.fr), la pousse sur GHCR puis demande à Dokploy
+# de la redéployer. Voir site/README.md, section « Publication ».
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'deploy/docs/**'
+      - 'docs/**'
+      - 'CHANGELOG.md'
+      - '.github/workflows/docs.yml'
+  # Une release créée avec GITHUB_TOKEN ne déclenche pas `release`, d'où aussi workflow_run.
+  release:
+    types: [published]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+# Un seul déploiement à la fois : le plus récent remplace celui en cours.
+concurrency:
+  group: docs-deploy
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/jibaymcs/projekt-docs
+
+jobs:
+  deployer:
+    name: Image et déploiement
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_REPOSITORY: ${{ github.repository }}
+      DOKPLOY_DEPLOY_URL: ${{ secrets.DOKPLOY_DEPLOY_URL }}
+    steps:
+      # Historique et tags complets : les versions de la doc viennent des tags vX.Y.Z.
+      - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ (github.event_name == 'release' || github.event_name == 'workflow_run') && 'main' || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Récupérer les dernières releases
+        run: sh site/scripts/recuperer-releases.sh
+
+      - name: Générer la page Nouveautés depuis CHANGELOG.md
+        run: sh site/scripts/generer-nouveautes.sh
+
+      - uses: docker/setup-buildx-action@v3.10.0
+
+      - uses: docker/login-action@v3.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - uses: docker/build-push-action@v6.15.0
+        with:
+          context: .
+          file: deploy/docs/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Redéployer sur Dokploy
+        if: ${{ env.DOKPLOY_DEPLOY_URL != '' }}
+        run: curl -fsS -X POST "$DOKPLOY_DEPLOY_URL"
