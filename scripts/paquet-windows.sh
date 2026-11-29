@@ -37,14 +37,12 @@ cp -L "$VIDEO" "$C/media/soleil.mp4"
 cp -L "$MP3" "$C/audio/Deus Ex Solaris.mp3"
 
 # Claude Desktop : README, configuration, script, skill (dossier et archive a importer).
-cp -r "$RACINE/paquet/windows/Claude" "$P/Claude"
-( cd "$P/Claude/skills" && zip -qr ../projekt-vj.zip projekt-vj )
+sh "$RACINE/scripts/paquet-claude.sh" "$P/Claude"
 
 cp "$RACINE/paquet/windows/LISEZMOI.md" "$P/"
 # Lanceur : fins de ligne Windows.
 printf '@echo off\r\nrem Ouvre Projekt sur le clip Deus Ex Solaris.\r\ncd /d "%%~dp0Projekt"\r\nstart "" projekt.exe "%%~dp0Deus Ex Solaris\\deus-ex-solaris.projekt"\r\n' \
   > "$P/Lancer Deus Ex Solaris.bat"
-sed -i 's/$/\r/' "$P/Claude/installer-mcp-claude-desktop.ps1"
 
 ARCHIVE="$RACINE/dist/$NOM-$(date +%Y-%m-%d).zip"
 rm -f "$ARCHIVE"

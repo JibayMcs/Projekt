@@ -20,7 +20,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Le tag doit égaler la version du workspace
@@ -45,7 +45,7 @@ jobs:
     env:
       VERSION: ${{ needs.verifier.outputs.version }}
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Dépendances de compilation croisée
@@ -54,18 +54,25 @@ jobs:
           sudo apt-get install -y --no-install-recommends mingw-w64 clang libclang-dev pkg-config zip unzip xz-utils curl
       - name: Rust
         run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
-      - uses: Swatinem/rust-cache@v2.7.8
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
           key: windows
       - name: Compiler et assembler le dossier Windows
         run: sh scripts/build-windows.sh
+      - name: Compiler le plugin Projekt Link (VST3)
+        run: sh plugins/projekt-link/build-windows.sh
+      - name: Assembler le paquet (dossier Claude, Projekt Link)
+        run: |
+          set -eu
+          cp -r "plugins/projekt-link/dist/Projekt Link.vst3" dist/windows/
+          sh scripts/paquet-claude.sh dist/windows/Claude
       - name: Zipper
         run: |
           set -eu
           mkdir -p sortie
           cd dist/windows
-          zip -qr "$GITHUB_WORKSPACE/sortie/Projekt-$VERSION-windows-x64.zip" Projekt
-      - uses: actions/upload-artifact@v4.6.2
+          zip -qr "$GITHUB_WORKSPACE/sortie/Projekt-$VERSION-windows-x64.zip" Projekt "Projekt Link.vst3" Claude
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-x64
           path: sortie/*.zip
@@ -81,7 +88,7 @@ jobs:
     env:
       VERSION: ${{ needs.verifier.outputs.version }}
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       - name: Dépendances de compilation
@@ -92,7 +99,7 @@ jobs:
             libxrandr-dev libxi-dev libxcb1-dev libgl-dev libvulkan-dev
       - name: Rust
         run: rustup toolchain install stable --profile minimal
-      - uses: Swatinem/rust-cache@v2.7.8
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
         with:
           key: linux
       - name: ffmpeg LGPL partagé
@@ -159,7 +166,7 @@ jobs:
             echo "Bibliothèque manquante dans l'archive." >&2
             exit 1
           fi
-      - uses: actions/upload-artifact@v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-x64
           path: sortie/*.tar.gz
@@ -176,10 +183,10 @@ jobs:
       VERSION: ${{ needs.verifier.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4.3.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: sortie
           merge-multiple: true

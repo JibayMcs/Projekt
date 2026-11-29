@@ -66,8 +66,8 @@ La première affiche le numéro de version. La seconde affiche votre carte graph
 Projekt vérifie au démarrage s'il existe une version plus récente. S'il y en a une, il vous le propose : vous n'avez pas à retourner sur le site.
 
 - **Rien ne change sans votre accord.** Le logiciel annonce la nouvelle version, et vous décidez.
-- **Pour vérifier à la main**, ouvrez les préférences puis cliquez sur **Rechercher des mises à jour**.
-- **Pour désactiver la vérification au démarrage**, décochez-la dans les préférences. C'est utile sur un poste de scène sans internet : Projekt ne cherche alors plus rien tout seul, et le bouton « Rechercher des mises à jour » reste disponible.
+- **Pour vérifier à la main**, ouvrez le menu **Aide**, puis cliquez sur **Rechercher des mises à jour…**.
+- **Pour désactiver la vérification au démarrage**, ouvrez le menu **Aide** et décochez **Vérifier les mises à jour au démarrage**. C'est utile sur un poste de scène sans internet : Projekt ne cherche alors plus rien tout seul, et l'entrée **Rechercher des mises à jour…** reste disponible.
 
 Conseil : ne mettez pas à jour juste avant un concert. Faites-le quelques jours avant, et testez vos projets.
 
