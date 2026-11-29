@@ -21,6 +21,7 @@ pub mod gpu;
 pub mod liaison;
 pub mod master;
 pub mod mcp;
+pub mod mise_a_jour;
 pub mod mise_en_page;
 pub mod modes_apercu;
 pub mod performance;

@@ -14,7 +14,7 @@ use crate::gpu;
 
 #[derive(Debug, PartialEq)]
 pub enum Commande {
-    Interface { projet: Option<PathBuf>, sans_mcp: bool },
+    Interface { projet: Option<PathBuf>, sans_mcp: bool, sans_mise_a_jour: bool },
     Info,
     /// `position` : position du transport Ableton simulé, en noires (absente : aucun état Ableton).
     Snapshot { projet: PathBuf, png: PathBuf, position: Option<f64> },
@@ -25,10 +25,16 @@ pub enum Commande {
 pub fn analyser(args: &[String]) -> Result<Commande, String> {
     // `--sans-mcp` vaut pour l'interface, où qu'il soit placé sur la ligne.
     let sans_mcp = args.iter().any(|a| a == "--sans-mcp");
-    let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--sans-mcp").collect();
+    // De même pour `--sans-mise-a-jour` : pas de vérification de nouvelle version au démarrage.
+    let sans_mise_a_jour = args.iter().any(|a| a == "--sans-mise-a-jour");
+    let args: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--sans-mcp" && *a != "--sans-mise-a-jour")
+        .collect();
     let mut it = args.into_iter();
     match it.next() {
-        None => Ok(Commande::Interface { projet: None, sans_mcp }),
+        None => Ok(Commande::Interface { projet: None, sans_mcp, sans_mise_a_jour }),
         Some("--info") => Ok(Commande::Info),
         Some("--aide" | "--help" | "-h") => Ok(Commande::Aide),
         Some("--version" | "-V") => Ok(Commande::Version),
@@ -44,7 +50,7 @@ pub fn analyser(args: &[String]) -> Result<Commande, String> {
             Ok(Commande::Snapshot { projet: p.into(), png: o.into(), position })
         }
         Some(o) if o.starts_with('-') => Err(format!("option inconnue : {o} (voir --aide)")),
-        Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp }),
+        Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp, sans_mise_a_jour }),
     }
 }
 
@@ -67,9 +73,13 @@ Usage :
                                              avec --snapshot-position, le transport Ableton
                                              simulé est arrêté à cette position (en noires)
   --sans-mcp                                 ne démarre pas le serveur MCP (127.0.0.1:47811)
+  --sans-mise-a-jour                         ne cherche pas de nouvelle version au démarrage
+  --version                                  affiche la version, puis quitte
 
 Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.
-                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.";
+                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.
+                PROJEKT_MISE_A_JOUR=0 désactive la vérification des mises à jour ;
+                PROJEKT_MISE_A_JOUR_URL change l'adresse du manifeste (voir docs/mises-a-jour.md).";
 
 /// Exécute la commande et renvoie le code de sortie du processus.
 pub fn lancer(args: Vec<String>) -> i32 {
@@ -91,9 +101,11 @@ pub fn lancer(args: Vec<String>) -> i32 {
         }
         Commande::Info => info(),
         Commande::Snapshot { projet, png, position } => snapshot(&projet, &png, position),
-        Commande::Interface { projet, sans_mcp } => {
+        Commande::Interface { projet, sans_mcp, sans_mise_a_jour } => {
             let variable = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
-            crate::app::lancer(projet, crate::mcp::demande_active(sans_mcp, variable.as_deref()))
+            let maj = std::env::var(crate::mise_a_jour::VARIABLE_ACTIVATION).ok();
+            let sans_maj = sans_mise_a_jour || maj.as_deref().map(str::trim) == Some("0");
+            crate::app::lancer(projet, crate::mcp::demande_active(sans_mcp, variable.as_deref()), sans_maj)
         }
     };
     match r {
@@ -272,12 +284,17 @@ mod tests {
 
     #[test]
     fn les_options_sont_analysees() {
-        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface { projet: None, sans_mcp: false }));
-        assert_eq!(analyser(&a(&["--sans-mcp"])), Ok(Commande::Interface { projet: None, sans_mcp: true }));
+        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface { projet: None, sans_mcp: false, sans_mise_a_jour: false }));
+        assert_eq!(analyser(&a(&["--sans-mcp"])), Ok(Commande::Interface { projet: None, sans_mcp: true, sans_mise_a_jour: false }));
         assert_eq!(
             analyser(&a(&["--sans-mcp", "x.projekt"])),
-            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: true })
+            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: true, sans_mise_a_jour: false })
         );
+        assert_eq!(
+            analyser(&a(&["x.projekt", "--sans-mise-a-jour"])),
+            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false, sans_mise_a_jour: true })
+        );
+        assert_eq!(analyser(&a(&["--version"])), Ok(Commande::Version));
         assert_eq!(analyser(&a(&["--info"])), Ok(Commande::Info));
         assert_eq!(
             analyser(&a(&["--snapshot", "p.projekt", "o.png"])),
@@ -285,7 +302,7 @@ mod tests {
         );
         assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(analyser(&a(&["--bidon"])).is_err());
-        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false }));
+        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false, sans_mise_a_jour: false }));
     }
 
     #[test]
