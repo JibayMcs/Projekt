@@ -15,13 +15,29 @@ fn definition() -> NodeKindDef {
         .avec_parametre(
             ParamDef::new("lissage", "Lissage", ParamValue::Float(0.0)).plage(0.0, 0.99),
         )
+        // Source : 0 = périphérique (défaut, projets existants), 1 = fichier.
+        .avec_parametre(
+            ParamDef::new("source", "Source", ParamValue::Int(0)).choix(&["Périphérique", "Fichier"]),
+        )
+        .avec_parametre(ParamDef::new(
+            "fichier",
+            "Fichier audio (source Fichier ; chemin relatif au projet)",
+            ParamValue::Texte(String::new()),
+        ))
+        .avec_parametre(ParamDef::new("lecture", "Lecture (source Fichier)", ParamValue::Bool(true)))
+        .avec_parametre(ParamDef::new("boucle", "Boucle (source Fichier)", ParamValue::Bool(true)))
+        .avec_parametre(ParamDef::new(
+            "muet",
+            "Muet (source Fichier : analyse seule, sans son)",
+            ParamValue::Bool(false),
+        ))
 }
 
 definir_noeud!(definition);
 
 #[cfg(test)]
 mod tests {
-    use crate::{ParamKind, registry};
+    use crate::{ParamKind, ParamValue, registry};
 
     #[test]
     fn analyse_audio_dans_le_registre_avec_ses_parametres() {
@@ -30,10 +46,15 @@ mod tests {
             .expect("nœud audio.analyse dans le registre");
         assert_eq!(def.sorties.len(), 1);
         let noms: Vec<&str> = def.parametres.iter().map(|p| p.id.as_str()).collect();
-        assert_eq!(noms, ["device", "gain", "lissage"]);
+        assert_eq!(
+            noms,
+            ["device", "gain", "lissage", "source", "fichier", "lecture", "boucle", "muet"]
+        );
         assert_eq!(
             def.parametre("device").map(|p| p.type_),
             Some(ParamKind::Texte)
         );
+        // Projet ancien : la source par défaut reste le périphérique.
+        assert_eq!(def.parametre("source").map(|p| p.defaut.clone()), Some(ParamValue::Int(0)));
     }
 }
