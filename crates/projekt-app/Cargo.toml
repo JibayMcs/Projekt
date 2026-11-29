@@ -32,6 +32,13 @@ dirs.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ureq = { version = "3.4.3", default-features = false, features = ["rustls"] }
+ring = "0.17.14"
+tar = { version = "0.4.46", default-features = false }
+zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2"] }
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+semver = "1.0.28"
+base64 = "0.22"
 
 [dev-dependencies]
 # Émetteur OSC des tests de réception (messages du plugin Projekt Link).

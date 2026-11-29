@@ -7,7 +7,7 @@ l'accélération matérielle, sous Linux et sous Windows (compilation croisée d
 
 | Élément | Rôle |
 | --- | --- |
-| `scripts/ffmpeg-dev.sh linux\|win` | Télécharge le build partagé BtbN (`ffmpeg-n8.1-latest-<plateforme>-gpl-shared-8.1`) dans `~/.cache/projekt/ffmpeg-dev/<linux\|win>/build`, idempotent, affiche `FFMPEG_DIR`, `PKG_CONFIG_PATH`, `LD_LIBRARY_PATH`. |
+| `scripts/ffmpeg-dev.sh linux\|linux-lgpl\|win\|win-gpl` | Télécharge le build partagé BtbN dans `~/.cache/projekt/ffmpeg-dev/<dossier>/build`, idempotent, affiche `FFMPEG_DIR`, `PKG_CONFIG_PATH`, `LD_LIBRARY_PATH`. Les builds `linux-lgpl` et `win` (ceux livrés) sont épinglés, voir plus bas. |
 | `crates/projekt-video` | Types toujours disponibles (`VideoFrame`, `HwBackend`, `FrameFormat`, `VideoError`). Avec la feature `ffmpeg` (désactivée par défaut) : `VideoDecoder`. |
 | `projekt-video-probe` | Sonde en ligne de commande (feature `ffmpeg`) : `projekt-video-probe <fichier> [--hw auto\|cuda\|d3d11va\|vaapi\|aucun] [--images N] [--sortie rgba\|nv12]`. |
 | `scripts/video-probe.sh` | Prépare tout, génère les vidéos, lance la sonde sous Linux puis sous Wine. Résultats bruts dans `~/.cache/projekt/video-test/resultats/`. |
@@ -23,18 +23,23 @@ cargo build --release -p projekt-video --features ffmpeg --bin projekt-video-pro
 
 ### Provenance de l'archive (risque accepté)
 
-`scripts/ffmpeg-dev.sh` télécharge l'archive du tag `latest` de BtbN, un tag mutable : le contenu
-change sans changer de nom de tag. Sans précaution, un binaire différent peut être utilisé sans
-que personne ne le remarque. Le script calcule donc le SHA-256 de l'archive et l'affiche. Pour
-épingler un build précis, il suffit de définir `PROJEKT_FFMPEG_SHA256` : le script refuse alors
-toute archive dont l'empreinte diffère, y compris une archive déjà présente dans le cache.
-Le téléchargement lui-même n'est pas signé, et l'empreinte n'a de valeur que si elle a été
-relevée sur une archive de confiance. Avant toute livraison, il faut épingler l'empreinte de la
-version retenue, ou accepter explicitement ce risque.
+Les builds livrés (`linux-lgpl` pour l'archive Linux, `win` pour la version Windows) ne suivent
+pas le tag `latest`, qui change sans changer de nom. Ils sont épinglés dans
+`scripts/ffmpeg-versions.env` : une release datée de BtbN, le nom de chaque archive et son
+SHA-256. Le script refuse toute archive dont l'empreinte diffère (l'archive est alors supprimée),
+y compris une archive déjà présente dans le cache. Pour changer de version, on modifie ce fichier
+après avoir téléchargé les archives et relevé leurs empreintes.
+
+Les builds `linux` et `win-gpl` (essais) suivent toujours `latest` : leur SHA-256 est affiché, et
+on peut le fixer à la main avec `PROJEKT_FFMPEG_SHA256`.
 
 ```sh
 PROJEKT_FFMPEG_SHA256=<empreinte> eval "$(bash scripts/ffmpeg-dev.sh linux)"
 ```
+
+Le téléchargement lui-même n'est pas signé : l'empreinte vaut ce que vaut l'archive dont elle a
+été relevée. Les empreintes de `ffmpeg-versions.env` ont été relevées sur les archives de la
+release `autobuild-2026-11-29-12-41` et concordent avec le champ « digest » de l'API GitHub.
 
 ### Chaîne de décodage
 
@@ -213,8 +218,9 @@ Le nœud Vidéo applique les conclusions ci-dessus :
   (`scripts/ffmpeg-dev.sh win`), compile avec la feature `video` et copie les DLL ffmpeg
   (`avcodec-62`, `avformat-62`, `avutil-60`, `swscale-9`, `swresample-6`, `avdevice-62`,
   `avfilter-11`) et la licence dans `dist/windows/Projekt/`. Le script échoue si le build
-  utilisé n'est pas le LGPL ou si une DLL importée manque. Reste à faire : épingler l'empreinte
-  (`PROJEKT_FFMPEG_SHA256`) du build livré, et tester sur un vrai PC Windows (voir plus haut).
+  utilisé n'est pas le LGPL ou si une DLL importée manque. L'empreinte du build livré est
+  épinglée dans `scripts/ffmpeg-versions.env`. Reste à faire : tester sur un vrai PC Windows
+  (voir plus haut).
 
 ### Cadences mesurées du nœud (RTX 4070 Laptop, Linux, NVDEC)
 

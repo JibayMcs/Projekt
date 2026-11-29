@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("audio.lecteur", "Lecteur audio", "Canaux")
+    NodeKindDef::new("audio.lecteur", "Lecteur audio", "Canaux").avec_canal("playing").avec_canal("bpm").avec_canal("beats").avec_canal("beat").avec_canal("bar").avec_canal("pulse").avec_canal("position").avec_canal("duree").avec_canal("basses").avec_canal("mediums").avec_canal("aigus").avec_canal("niveau").avec_canal("attaque_basses").avec_canal("attaque_mediums").avec_canal("attaque_aigus")
         .avec_sortie("sortie", PortType::Canaux)
         .avec_parametre(ParamDef::new("fichier", "Fichier audio (chemin relatif au projet)", ParamValue::Texte(String::new())))
         .avec_parametre(ParamDef::new("lecture", "Lecture", ParamValue::Bool(true)))

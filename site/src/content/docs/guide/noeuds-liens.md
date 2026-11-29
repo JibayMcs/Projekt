@@ -1,0 +1,96 @@
+---
+title: Les nœuds et les liens
+description: Types de ports, liens, paramètres et modulations (valeur = canal x échelle + décalage).
+sidebar:
+  order: 5
+---
+
+## Les quatre types de ports
+
+Chaque entrée et chaque sortie d'un nœud a un type. On ne peut relier que des ports du même type. Les couleurs des fils vous guident.
+
+| Type | Ce qui circule | Exemple de nœuds |
+|---|---|---|
+| **Texture** | une image | Bruit, Flou, Mélange, Shader, Vidéo |
+| **Canaux** | des nombres qui bougent (basses, tempo, position...) | Analyse audio, LFO, Horloge, Ableton transport |
+| **Géométrie** | des objets 3D | Sphère, Transformation 3D, Matériau |
+| **Valeur** | un nombre seul | LFO |
+
+Les noms entre parenthèses « (opt.) » sur une entrée indiquent qu'elle est facultative : le nœud marche sans.
+
+## Relier deux nœuds
+
+1. Cliquez sur le rond d'une sortie (à droite d'un nœud) et gardez le bouton enfoncé.
+2. Glissez jusqu'au rond d'une entrée (à gauche d'un autre nœud) et relâchez.
+3. Pour défaire un lien : clic droit sur le fil, **Délier**.
+
+Une entrée n'accepte qu'un seul fil. Une sortie peut en alimenter autant que vous voulez.
+
+**Exemple.** Relier la `sortie` d'un nœud **Bruit** à l'entrée `entree` d'un nœud **Flou**, puis la `sortie` du **Flou** à l'entrée `entree` de **Sortie écran** : vous obtenez un bruit flou en plein écran.
+
+## Les paramètres
+
+Cliquez sur un nœud : ses réglages s'affichent dans le panneau de droite. Un **paramètre** est un réglage : un curseur, une case à cocher, une liste de choix, une couleur, du texte.
+
+Exemples réels :
+
+- **Flou** : `rayon` (en pixels), `qualite`, `directionnel`, `angle`.
+- **Mélange** : `facteur` (0 pour l'entrée `a`, 1 pour l'entrée `b`).
+- **Bruit** : `echelle`, `vitesse`, `graine`.
+- **Seuil** : `seuil`, `douceur`, `couleur_basse`, `couleur_haute`.
+
+## Les modulations : faire bouger un réglage
+
+Une **modulation** (on dit aussi une **liaison**) branche un paramètre sur un **canal**. Le paramètre se met alors à suivre ce canal : la musique, un oscillateur ou le temps le fait bouger tout seul.
+
+La valeur du paramètre devient :
+
+```
+valeur = canal x échelle + décalage
+```
+
+- **canal** : le nombre fourni par le nœud source, à chaque image.
+- **échelle** : le multiplicateur. Il règle la force de l'effet. Mettez un nombre négatif pour inverser.
+- **décalage** : ce qu'on ajoute après. C'est la valeur de repos.
+- **Borner** (facultatif) : un minimum et un maximum, appliqués en dernier.
+
+### Exemple pas à pas : un flou qui pulse
+
+On veut que le rayon du flou varie de 2 à 30 pixels, tout seul.
+
+1. Ajoutez un nœud **LFO** (`valeur.lfo`, un oscillateur). Il a une `forme` (sinus, triangle, carré, dent de scie), une `frequence` en Hz et une `amplitude`.
+2. Cliquez sur le nœud **Flou**. Dans le panneau de droite, sous le paramètre **Rayon**, cliquez sur **Lier à un canal**.
+3. Choisissez le nœud source (votre LFO) et son canal.
+4. Réglez **Échelle** et **Décalage**. Si le LFO va de -1 à 1, une échelle de 14 et un décalage de 16 donnent : -1 x 14 + 16 = 2, et 1 x 14 + 16 = 30. Le rayon oscille entre 2 et 30.
+5. Cochez **Borner** pour être sûr de ne jamais dépasser les limites du paramètre.
+
+Pour retirer la modulation, cliquez sur **Délier** : le paramètre reprend sa valeur de base.
+
+![Panneau Modulations : un paramètre lié à un canal, avec échelle et décalage](../../../assets/guide/modulations.png)
+
+Un paramètre modulé est affiché en vert dans la liste « Modulations » du panneau, et le nœud montre un petit bandeau vert.
+
+### D'où viennent les canaux ?
+
+Tous les nœuds de la catégorie Canaux, Ableton ou Audio :
+
+- **Analyse audio** (`audio.analyse`) : `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`.
+- **Ableton transport** (`ableton.transport`) : `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse`.
+- **Horloge** (`canaux.horloge`) : un tempo réglable (`tempo`, `numerateur`, `denominateur`), sans Ableton.
+- **Constante** (`canaux.constante`) : des valeurs fixes que vous nommez, par exemple `valeur = 1`.
+- **Lissage** (`canaux.lissage`) : adoucit un canal trop nerveux (`montee`, `descente`).
+
+Pour la musique, voir la section [Son et Ableton](../../musique/).
+
+**Exemple.** Pour qu'un flash suive les basses : liez le paramètre `facteur` d'un **Mélange** au canal `basses` d'un **Analyse audio**, avec une échelle de 0,8 et un décalage de 0.
+
+## Se retrouver dans un gros projet
+
+- Donnez un **nom** clair aux nœuds (double-clic sur le titre).
+- Entourez des groupes de nœuds d'un **cadre** coloré, ajoutez des **notes**.
+- Groupez en **composant** (Ctrl+G) ce qui forme un tout : « Source », « Effets », « Audio ».
+- **Ctrl+R** range les nœuds en colonnes de gauche à droite.
+
+## Ensuite
+
+[Écrire un shader](../shader/), pour créer votre propre effet.

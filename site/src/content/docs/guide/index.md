@@ -1,0 +1,31 @@
+---
+title: Bien démarrer
+description: Installer et prendre en main Projekt, pas à pas.
+sidebar:
+  order: 1
+---
+
+Projekt est un logiciel d'images en direct. Vous reliez des **nœuds** (des petites boîtes qui font chacune une chose) et le résultat s'affiche en plein écran, sur un projecteur par exemple. La musique peut piloter l'image.
+
+Ce guide est fait pour les artistes et les VJ. Il n'y a rien à programmer, sauf si vous le voulez (page « Écrire un shader »).
+
+## Par où commencer ?
+
+Si vous découvrez Projekt, suivez les trois premières pages dans l'ordre. Elles prennent une demi-heure en tout.
+
+1. [Installer Projekt](./installer/) : Windows ou Linux, et les mises à jour automatiques.
+2. [Premier projet en 10 minutes](./premier-projet/) : ouvrir un exemple, le comprendre, l'envoyer en plein écran.
+3. [L'interface](./interface/) : les panneaux, les raccourcis, annuler, enregistrer.
+
+## Aller plus loin
+
+- [Les nœuds et les liens](./noeuds-liens/) : relier, régler, et faire bouger un réglage avec une modulation.
+- [Écrire un shader](./shader/) : votre propre effet en quelques lignes (WGSL ou GLSL).
+- [Vidéo, scène 3D, rétroaction et datamosh](./video-3d-datamosh/) : les grands effets, et comment les utiliser.
+- [Sortie et performance](./sortie-performance/) : l'écran, le projecteur, la fluidité.
+- [Exemples fournis](./exemples/) : ce que montrent les projets livrés avec Projekt.
+- [Questions fréquentes et dépannage](./depannage/) : écran noir, vidéo muette, pas de son analysé.
+
+## Et la musique ?
+
+Pour que Projekt réagisse au son (basses, médiums, aigus) ou à Ableton Live, voir la section [Son et Ableton](../musique/).

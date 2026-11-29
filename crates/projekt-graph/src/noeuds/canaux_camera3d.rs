@@ -39,7 +39,7 @@ pub(crate) fn ajouter_parametres_camera(def: NodeKindDef) -> NodeKindDef {
 }
 
 fn definition() -> NodeKindDef {
-    let def = NodeKindDef::new("canaux.camera3d", "Caméra 3D", "Canaux").avec_sortie("sortie", PortType::Canaux);
+    let def = NodeKindDef::new("canaux.camera3d", "Caméra 3D", "Canaux").avec_canal("azimut").avec_canal("elevation").avec_canal("distance").avec_canal("champ").avec_canal("cible_x").avec_canal("cible_y").avec_canal("cible_z").avec_sortie("sortie", PortType::Canaux);
     ajouter_parametres_camera(def)
 }
 

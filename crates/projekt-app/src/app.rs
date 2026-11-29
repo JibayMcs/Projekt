@@ -50,7 +50,7 @@ const AUTOSAVE: Duration = Duration::from_secs(3);
 /// la visionneuse, sont calculées à chaque image ; les autres aperçus à cette cadence seulement.
 const PERIODE_APERCUS: Duration = Duration::from_millis(33);
 
-pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
+pub fn lancer(chemin: Option<PathBuf>, mcp: bool, sans_mise_a_jour: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title("Projekt").with_inner_size([1400.0, 860.0]),
         renderer: eframe::Renderer::Wgpu,
@@ -62,16 +62,22 @@ pub fn lancer(chemin: Option<PathBuf>, mcp: bool) -> Result<(), String> {
         },
         ..Default::default()
     };
-    eframe::run_native(
+    let resultat = eframe::run_native(
         "Projekt",
         options,
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or("le rendu wgpu n'est pas disponible")?;
             crate::theme::appliquer(&cc.egui_ctx);
-            Ok(Box::new(App::new(rs, chemin, mcp, cc.egui_ctx.clone())))
+            Ok(Box::new(App::new(rs, chemin, mcp, sans_mise_a_jour, cc.egui_ctx.clone())))
         }),
     )
-    .map_err(|e| e.to_string())
+    .map_err(|e| e.to_string());
+    // Mise à jour installée : la nouvelle version démarre une fois l'interface détruite, ses
+    // ports (MCP, Projekt Link) sont alors libres.
+    if let Err(e) = crate::mise_a_jour::relancer_si_demande() {
+        eprintln!("mise à jour : {e}");
+    }
+    resultat
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,6 +124,8 @@ enum Act {
     Cadrer,
     Tout,
     Aide,
+    /// Aide, « Rechercher des mises à jour ».
+    RechercherMiseAJour,
     /// Pause de l'animation du projet (Espace).
     BasculerPause,
     /// Lecteur audio : lecture, pause, aller à une position (secondes).
@@ -218,6 +226,10 @@ pub struct App {
     derniere_evaluation: Instant,
     dialogue: Option<Dialogue>,
     confirmation: Option<Remplacement>,
+    /// Mises à jour : vérification, bandeau, installation.
+    maj: crate::mise_a_jour::Controleur,
+    /// Question « enregistrer avant d'installer ? » en attente.
+    maj_confirmation: bool,
     recherche_menu: Recherche,
     recherche_tab: Option<(Pos2, Recherche)>,
     transform: TSTransform,
@@ -296,9 +308,12 @@ pub struct App {
 }
 
 impl App {
-    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool, ctx: egui::Context) -> Self {
+    fn new(rs: RenderState, chemin: Option<PathBuf>, mcp_actif: bool, sans_mise_a_jour: bool, ctx: egui::Context) -> Self {
         let config = Configuration::standard();
         let limite_cadence = config.limite_cadence();
+        // Vérification des mises à jour : fil d'arrière-plan, jamais bloquante (voir `mise_a_jour`).
+        let mut maj = crate::mise_a_jour::Controleur::standard(config.dossier().to_path_buf());
+        maj.au_demarrage(sans_mise_a_jour);
         let mut avertissements = vec![];
         let projet = match chemin.map(|c| Projet::ouvrir_ou_creer(&c)) {
             Some(Ok(p)) => p,
@@ -408,6 +423,8 @@ impl App {
             derniere_evaluation: Instant::now(),
             dialogue: None,
             confirmation: None,
+            maj,
+            maj_confirmation: false,
             recherche_menu: Recherche::default(),
             recherche_tab: None,
             transform: TSTransform::IDENTITY,
@@ -1004,6 +1021,176 @@ impl App {
         }
     }
 
+    // ----------------------------------------------------------- mises à jour
+
+    /// Aide, « Rechercher des mises à jour ».
+    fn rechercher_mise_a_jour(&mut self) {
+        if self.maj.disponible.is_some() {
+            self.maj.banniere = true;
+        } else {
+            self.maj.verifier(true);
+            self.notifier(Niveau::Info, "Recherche de mises à jour…".to_string());
+        }
+    }
+
+    /// Récupère les résultats des fils de vérification et d'installation (à chaque image).
+    fn sonder_mise_a_jour(&mut self, ctx: &egui::Context) {
+        for e in self.maj.sonder() {
+            use crate::mise_a_jour::Evenement;
+            match e {
+                Evenement::Disponible(_) => {}
+                Evenement::ADejour => self.notifier(Niveau::Succes, format!("Projekt est à jour (version {})", crate::version())),
+                Evenement::Erreur(e) => self.notifier(Niveau::Avertissement, format!("Recherche de mises à jour impossible : {e}")),
+                Evenement::InstallationEchouee(e) => self.notifier(Niveau::Erreur, format!("Mise à jour impossible : {e}")),
+                Evenement::InstallationReussie => self.relancer_apres_installation(ctx),
+            }
+        }
+    }
+
+    /// Nouvelle version en place : ferme la fenêtre, puis `lancer` démarre la nouvelle version
+    /// avec le même projet. Un projet modifié mais non enregistré revient par l'enregistrement
+    /// automatique (sans chemin passé en argument, la session est rechargée).
+    fn relancer_apres_installation(&mut self, ctx: &egui::Context) {
+        let Some(dossier) = self.maj.dossier_app().map(Path::to_path_buf) else { return };
+        let exe = dossier.join(crate::mise_a_jour::installation::nom_executable());
+        let projet = if self.modifie_ouvert() { None } else { self.principal().chemin.clone() };
+        crate::mise_a_jour::demander_relance(crate::mise_a_jour::programme_de_relance(&dossier, &exe), projet);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    /// « Installer et redémarrer » : propose d'enregistrer d'abord si le projet est modifié.
+    fn demander_installation(&mut self) {
+        self.envoyer_code(true);
+        if self.modifie_ouvert() {
+            self.maj_confirmation = true;
+        } else {
+            self.lancer_installation();
+        }
+    }
+
+    fn lancer_installation(&mut self) {
+        if let Err(e) = self.maj.installer() {
+            self.notifier(Niveau::Erreur, format!("Mise à jour impossible : {e}"));
+        }
+    }
+
+    /// Bandeau discret sous le menu : version disponible, ou progression de l'installation.
+    fn bandeau_mise_a_jour(&mut self, ui: &mut egui::Ui) {
+        let (mut notes, mut installer, mut page, mut plus_tard, mut ignorer) = (false, false, false, false, false);
+        let version = self.maj.disponible.as_ref().map(|m| m.version.clone()).unwrap_or_default();
+        let installable = self.maj.installation_possible();
+        ui.horizontal(|ui| {
+            if let Some(p) = self.maj.progression() {
+                ui.spinner();
+                ui.label(format!("Mise à jour vers Projekt {version} : {}", p.etape().libelle()));
+                if p.etape() == crate::mise_a_jour::Etape::Telechargement {
+                    ui.add(egui::ProgressBar::new(p.fraction()).desired_width(220.0).show_percentage());
+                    ui.label(RichText::new(format!("{:.1} Mo", p.octets_recus() as f64 / 1_048_576.0)).color(theme::TEXTE_DOUX));
+                }
+                return;
+            }
+            ui.label(RichText::new(format!("Projekt {version} est disponible")).color(theme::ACCENT).strong());
+            notes = ui.button("Notes").on_hover_text("Nouveautés de cette version").clicked();
+            if installable {
+                installer = ui.button("Installer et redémarrer").on_hover_text("Télécharge, vérifie la signature, remplace les fichiers, puis relance Projekt avec le même projet").clicked();
+            } else {
+                page = ui.button("Page de téléchargement").on_hover_text("Cette installation ne peut pas être mise à jour sur place").clicked();
+            }
+            plus_tard = ui.button("Plus tard").clicked();
+            ignorer = ui.button("Ignorer cette version").on_hover_text("Le bandeau ne reviendra pas pour cette version").clicked();
+        });
+        if notes {
+            self.maj.notes_ouvertes = !self.maj.notes_ouvertes;
+        }
+        if installer {
+            self.demander_installation();
+        }
+        if page && let Err(e) = crate::mise_a_jour::ouvrir_page(&self.maj.page()) {
+            self.signaler(e);
+        }
+        if plus_tard {
+            self.maj.plus_tard();
+        }
+        if ignorer && let Err(e) = self.maj.ignorer() {
+            self.signaler(e);
+        }
+    }
+
+    /// Fenêtre des notes de la version (markdown simple : titres, listes, texte).
+    fn fenetre_notes_mise_a_jour(&mut self, ctx: &egui::Context) {
+        if !self.maj.notes_ouvertes {
+            return;
+        }
+        let Some(m) = self.maj.disponible.clone() else {
+            self.maj.notes_ouvertes = false;
+            return;
+        };
+        let mut ouverte = true;
+        egui::Window::new(format!("Notes de Projekt {}", m.version)).open(&mut ouverte).default_width(460.0).show(ctx, |ui| {
+            if !m.date.is_empty() {
+                ui.label(RichText::new(&m.date).color(theme::TEXTE_DOUX));
+            }
+            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+                if m.notes.trim().is_empty() {
+                    ui.label("Pas de notes pour cette version.");
+                }
+                for ligne in m.notes.lines() {
+                    let t = ligne.trim_end();
+                    if let Some(titre) = t.trim_start().strip_prefix('#') {
+                        ui.label(RichText::new(titre.trim_start_matches('#').trim()).strong());
+                    } else if let Some(item) = t.trim_start().strip_prefix("- ").or_else(|| t.trim_start().strip_prefix("* ")) {
+                        ui.label(format!("•  {item}"));
+                    } else if t.is_empty() {
+                        ui.add_space(4.0);
+                    } else {
+                        ui.label(t);
+                    }
+                }
+            });
+        });
+        self.maj.notes_ouvertes = ouverte;
+    }
+
+    /// Projet modifié au moment d'installer : enregistrer d'abord ?
+    fn fenetre_confirmation_mise_a_jour(&mut self, ctx: &egui::Context) {
+        if !self.maj_confirmation {
+            return;
+        }
+        let (mut enregistrer, mut sans, mut annuler) = (false, false, false);
+        egui::Window::new("Modifications non enregistrées")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label("Le projet a des modifications non enregistrées. Les enregistrer avant d'installer la mise à jour ?");
+                ui.horizontal(|ui| {
+                    enregistrer = ui.button("Enregistrer et installer").clicked();
+                    sans = ui.button("Installer sans enregistrer").on_hover_text("Les modifications reviennent au redémarrage (enregistrement automatique)").clicked();
+                    annuler = ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                });
+            });
+        if enregistrer {
+            match self.projet.chemin.clone() {
+                Some(c) => {
+                    self.enregistrer(&c);
+                    if !self.modifie_ouvert() {
+                        self.maj_confirmation = false;
+                        self.lancer_installation();
+                    }
+                }
+                None => {
+                    self.maj_confirmation = false;
+                    self.notifier(Niveau::Avertissement, "Ce projet n'a pas encore de fichier : Fichier, Enregistrer sous, puis relancer l'installation".to_string());
+                }
+            }
+        } else if sans {
+            self.maj_confirmation = false;
+            self.lancer_installation();
+        } else if annuler {
+            self.maj_confirmation = false;
+        }
+    }
+
     // ---------------------------------------------------------------- actions
 
     fn executer(&mut self, ctx: &egui::Context, act: Act) {
@@ -1111,6 +1298,7 @@ impl App {
             Act::Tout => self.cadrer(false),
             Act::BasculerPause => self.basculer_pause(),
             Act::Aide => self.aide = !self.aide,
+            Act::RechercherMiseAJour => self.rechercher_mise_a_jour(),
             Act::LecteurLecture(n) => self.commande_lecteur(n, "lecture", 0.0),
             Act::LecteurPause(n) => self.commande_lecteur(n, "pause", 0.0),
             Act::LecteurAller(n, t) => self.commande_lecteur(n, "aller_a", t),
@@ -1434,6 +1622,26 @@ impl App {
                     actes.push(Act::Aide);
                     ui.close();
                 }
+                ui.separator();
+                if ui
+                    .add_enabled(!self.maj.verification_en_cours() && !self.maj.en_installation(), egui::Button::new("Rechercher des mises à jour…"))
+                    .on_hover_text("Interroge projekt.jibaymcs.fr et dit si une version plus récente existe")
+                    .clicked()
+                {
+                    actes.push(Act::RechercherMiseAJour);
+                    ui.close();
+                }
+                let mut verifier = self.maj.prefs.verifier;
+                if ui
+                    .checkbox(&mut verifier, "Vérifier les mises à jour au démarrage")
+                    .on_hover_text("Contacte projekt.jibaymcs.fr au lancement, en arrière-plan. Sans accès réseau, rien ne s'affiche.")
+                    .changed()
+                    && let Err(e) = self.maj.regler_verification(verifier)
+                {
+                    self.signaler(e);
+                }
+                ui.separator();
+                ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXTE_DOUX));
             });
             ui.menu_button("Composant", |ui| {
                 let g = self.projet.history.graph();
@@ -1581,6 +1789,12 @@ impl App {
                     "Un autre Projekt tient déjà ce port réseau : cette instance ne le reçoit pas",
                 );
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                tip(
+                    ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXTE_DOUX)),
+                    "Version de Projekt",
+                );
+            });
         });
     }
 
@@ -2829,6 +3043,10 @@ impl eframe::App for App {
 
         // Interface.
         egui::Panel::top("menu").show(ui, |ui| actes.extend(self.menu(ui)));
+        self.sonder_mise_a_jour(&ctx);
+        if self.maj.banniere || self.maj.en_installation() {
+            egui::Panel::top("maj").show(ui, |ui| self.bandeau_mise_a_jour(ui));
+        }
         egui::Panel::top("outils").show(ui, |ui| actes.extend(self.barre_outils(ui)));
         egui::Panel::bottom("etat").show(ui, |ui| self.barre_etat(ui));
         if self.mep.gauche_ouvert {
@@ -2888,6 +3106,8 @@ impl eframe::App for App {
         self.recherche_tab(&ctx);
         self.fenetre_dialogue(&ctx);
         self.fenetre_confirmation(&ctx);
+        self.fenetre_notes_mise_a_jour(&ctx);
+        self.fenetre_confirmation_mise_a_jour(&ctx);
         for a in actes {
             self.executer(&ctx, a);
         }

@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'plugins/**'
+      - 'scripts/check-rust.sh'
+      - 'scripts/test-plugin.sh'
+      - 'Cargo.*'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/**'
+      - 'plugins/**'
+      - 'scripts/check-rust.sh'
+      - 'scripts/test-plugin.sh'
+      - 'Cargo.*'
+      - '.github/workflows/ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Gate Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      # Pas de GPU ni d'écran sur le runner : Mesa lavapipe (Vulkan logiciel) sert d'adaptateur
+      # aux tests de rendu, et xvfb d'écran aux tests qui ouvrent une fenêtre.
+      - name: Dépendances système
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config \
+            libasound2-dev libpipewire-0.3-dev libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev \
+            libxrandr-dev libxi-dev libxcb1-dev libx11-xcb-dev libgl-dev libvulkan-dev \
+            mesa-vulkan-drivers libvulkan1 xvfb
+      - name: Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
+        with:
+          workspaces: |
+            . -> target
+            plugins/projekt-link -> target
+      - name: scripts/check-rust.sh
+        run: xvfb-run -a sh scripts/check-rust.sh

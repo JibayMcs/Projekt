@@ -1,0 +1,109 @@
+---
+title: Écrire un shader
+description: Créer votre propre effet avec le nœud Shader (WGSL) ou GLSL, avec des exemples courts.
+sidebar:
+  order: 6
+---
+
+Un **shader** est un petit programme qui calcule la couleur de chaque pixel de l'image. Projekt en propose deux nœuds : **Shader** (langage WGSL) et **GLSL** (langage GLSL). Les deux marchent de la même façon. Choisissez celui que vous connaissez, ou WGSL si vous partez de zéro.
+
+Vous n'êtes pas obligé d'écrire du code pour utiliser Projekt. Mais quelques lignes ouvrent beaucoup de possibilités.
+
+## La règle de base
+
+Votre code définit **une fonction `image`**. Projekt l'appelle pour chaque pixel et attend une couleur en retour.
+
+```wgsl
+fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
+    return vec4<f32>(uv, 0.0, 1.0);
+}
+```
+
+- `uv` : la position du pixel. `(0, 0)` est le coin en haut à gauche, `(1, 1)` le coin en bas à droite.
+- `t` : le temps, en secondes.
+- Le résultat est une couleur `vec4` : rouge, vert, bleu, opacité, chacun de 0 à 1.
+
+Ce code est celui du nœud neuf : il dessine un dégradé rouge et vert.
+
+## Ce que vous avez sous la main
+
+| Nom | Ce que c'est |
+|---|---|
+| `p1` à `p8` | huit réglages numériques, ceux du panneau de droite (**Paramètre 1** à **Paramètre 8**) |
+| `c1`, `c2` | deux couleurs, réglables dans le panneau (**Couleur 1**, **Couleur 2**) |
+| `a`, `b` | les deux images entrantes (entrées `a` et `b`, facultatives) |
+| `echantillon(a, uv)` | lit la couleur de l'image `a` à la position `uv` |
+
+Comme `p1` à `p8` sont des paramètres normaux, vous pouvez les **moduler** (voir [Les nœuds et les liens](../noeuds-liens/)) : c'est ainsi qu'un shader réagit à la musique.
+
+## Exemple 1 : des anneaux animés
+
+```wgsl
+fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
+    // Distance du pixel au centre de l'image.
+    let d = distance(uv, vec2<f32>(0.5, 0.5));
+    // Une onde qui avance avec le temps ; p1 la décale.
+    let v = 0.5 + 0.5 * sin(d * 24.0 - t * 2.0 + p1 * 6.28);
+    // Mélange de deux couleurs réglables selon l'onde.
+    return mix(c1, c2, v);
+}
+```
+
+1. Ajoutez un nœud **Shader** (Tab, tapez `shader`).
+2. Collez le code dans le champ **Code WGSL** du panneau de droite.
+3. Reliez la `sortie` du Shader à une **Sortie écran**.
+4. Changez **Couleur 1** et **Couleur 2** : les anneaux changent de teinte. Tournez **Paramètre 1** : ils se décalent.
+
+## Exemple 2 : modifier une image existante
+
+Ici le shader reçoit une image sur l'entrée `a` et la teinte.
+
+```wgsl
+fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
+    // Lit l'image entrante.
+    let src = echantillon(a, uv);
+    // p1 règle la force de la teinte (0 = aucune, 1 = totale).
+    let teinte = mix(src.rgb, src.rgb * c1.rgb, p1);
+    return vec4<f32>(teinte, 1.0);
+}
+```
+
+Reliez une **Vidéo** ou un **Bruit** à l'entrée `a`. Tournez `p1` de 0 à 1.
+
+## Exemple 3 : une traînée avec la rétroaction
+
+Le shader peut lire l'image précédente si vous reliez la sortie d'un nœud **Rétroaction** à son entrée `b` (voir [Vidéo, scène 3D, rétroaction et datamosh](../video-3d-datamosh/)). On garde 94 % de l'ancienne image et on y ajoute la nouvelle :
+
+```wgsl
+fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
+    let nouveau = echantillon(a, uv);
+    let ancien = echantillon(b, uv);
+    return vec4<f32>(max(nouveau.rgb, ancien.rgb * 0.94), 1.0);
+}
+```
+
+## Si le code a une erreur
+
+Le rendu ne s'arrête pas. Le nœud affiche le message d'erreur, avec le numéro de ligne de **votre** code, et garde sa dernière image valide. Corrigez la ligne : l'image repart.
+
+Une erreur fréquente : oublier le `;` en fin de ligne, ou écrire `0` à la place de `0.0` (WGSL veut des nombres à virgule pour les flottants).
+
+## Le même effet en GLSL
+
+Le nœud **GLSL** attend une fonction `image` aussi, à la syntaxe GLSL :
+
+```glsl
+vec4 image(vec2 uv, float t) {
+    float d = distance(uv, vec2(0.5));
+    float v = 0.5 + 0.5 * sin(d * 24.0 - t * 2.0 + p1 * 6.28);
+    return mix(c1, c2, v);
+}
+```
+
+Les noms sont les mêmes : `p1` à `p8`, `c1`, `c2`. Pour lire une image entrante, écrivez `texture(iChannel0, uv)` pour l'entrée `a` et `texture(iChannel1, uv)` pour l'entrée `b`. D'autres noms venus de Shadertoy existent : `iTime` (le temps), `iResolution` (la taille de l'image), `iDt` (le temps depuis l'image précédente).
+
+Si vous avez un code Shadertoy, la fonction `void mainImage(out vec4 fragColor, in vec2 fragCoord)` est aussi acceptée : collez-la telle quelle.
+
+## Aller plus loin
+
+Les projets `examples/v3/demo.projekt` (shader « Ondes »), `retroaction.projekt` (disque et traînée) et `glsl.projekt` (le nœud GLSL) contiennent des shaders complets à lire et à modifier. Voir [Exemples fournis](../exemples/).

@@ -1,5 +1,5 @@
 //! Ligne de commande : `--info`, `--snapshot <projet> <png> [--snapshot-position <noires>]`,
-//! sinon l'interface.
+//! `--catalogue-json [fichier]` (catalogue des nœuds, sans fenêtre ni GPU), sinon l'interface.
 //! `--sans-mcp` (ou PROJEKT_MCP=0) empêche le démarrage du serveur MCP intégré.
 
 use std::path::{Path, PathBuf};
@@ -14,10 +14,12 @@ use crate::gpu;
 
 #[derive(Debug, PartialEq)]
 pub enum Commande {
-    Interface { projet: Option<PathBuf>, sans_mcp: bool },
+    Interface { projet: Option<PathBuf>, sans_mcp: bool, sans_mise_a_jour: bool },
     Info,
     /// `position` : position du transport Ableton simulé, en noires (absente : aucun état Ableton).
     Snapshot { projet: PathBuf, png: PathBuf, position: Option<f64> },
+    /// Catalogue des types de nœuds en JSON : sur la sortie standard si `fichier` est absent.
+    Catalogue { fichier: Option<PathBuf> },
     Aide,
     Version,
 }
@@ -25,11 +27,28 @@ pub enum Commande {
 pub fn analyser(args: &[String]) -> Result<Commande, String> {
     // `--sans-mcp` vaut pour l'interface, où qu'il soit placé sur la ligne.
     let sans_mcp = args.iter().any(|a| a == "--sans-mcp");
-    let args: Vec<&str> = args.iter().map(String::as_str).filter(|a| *a != "--sans-mcp").collect();
+    // De même pour `--sans-mise-a-jour` : pas de vérification de nouvelle version au démarrage.
+    let sans_mise_a_jour = args.iter().any(|a| a == "--sans-mise-a-jour");
+    let args: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| *a != "--sans-mcp" && *a != "--sans-mise-a-jour")
+        .collect();
     let mut it = args.into_iter();
     match it.next() {
-        None => Ok(Commande::Interface { projet: None, sans_mcp }),
+        None => Ok(Commande::Interface { projet: None, sans_mcp, sans_mise_a_jour }),
         Some("--info") => Ok(Commande::Info),
+        Some("--catalogue-json") => {
+            let fichier = match it.next() {
+                None => None,
+                Some(f) if !f.starts_with('-') => Some(PathBuf::from(f)),
+                Some(autre) => return Err(format!("option inconnue : {autre} (voir --aide)")),
+            };
+            match it.next() {
+                None => Ok(Commande::Catalogue { fichier }),
+                Some(_) => Err(USAGE_CATALOGUE.into()),
+            }
+        }
         Some("--aide" | "--help" | "-h") => Ok(Commande::Aide),
         Some("--version" | "-V") => Ok(Commande::Version),
         Some("--snapshot") => {
@@ -44,9 +63,11 @@ pub fn analyser(args: &[String]) -> Result<Commande, String> {
             Ok(Commande::Snapshot { projet: p.into(), png: o.into(), position })
         }
         Some(o) if o.starts_with('-') => Err(format!("option inconnue : {o} (voir --aide)")),
-        Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp }),
+        Some(chemin) => Ok(Commande::Interface { projet: Some(chemin.into()), sans_mcp, sans_mise_a_jour }),
     }
 }
+
+const USAGE_CATALOGUE: &str = "usage : projekt --catalogue-json [fichier.json]";
 
 const USAGE_SNAPSHOT: &str = "usage : projekt --snapshot <projet.projekt> <sortie.png> [--snapshot-position <noires>]";
 
@@ -66,10 +87,17 @@ Usage :
                                              rend la sortie sans fenêtre, puis quitte ;
                                              avec --snapshot-position, le transport Ableton
                                              simulé est arrêté à cette position (en noires)
+  projekt --catalogue-json [fichier.json]    écrit le catalogue de tous les types de nœuds (JSON)
+                                             sur la sortie standard ou dans le fichier, puis quitte
+                                             (aucune fenêtre, aucun GPU)
   --sans-mcp                                 ne démarre pas le serveur MCP (127.0.0.1:47811)
+  --sans-mise-a-jour                         ne cherche pas de nouvelle version au démarrage
+  --version                                  affiche la version, puis quitte
 
 Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.
-                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.";
+                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.
+                PROJEKT_MISE_A_JOUR=0 désactive la vérification des mises à jour ;
+                PROJEKT_MISE_A_JOUR_URL change l'adresse du manifeste (voir docs/mises-a-jour.md).";
 
 /// Exécute la commande et renvoie le code de sortie du processus.
 pub fn lancer(args: Vec<String>) -> i32 {
@@ -91,9 +119,12 @@ pub fn lancer(args: Vec<String>) -> i32 {
         }
         Commande::Info => info(),
         Commande::Snapshot { projet, png, position } => snapshot(&projet, &png, position),
-        Commande::Interface { projet, sans_mcp } => {
+        Commande::Catalogue { fichier } => catalogue(fichier.as_deref()),
+        Commande::Interface { projet, sans_mcp, sans_mise_a_jour } => {
             let variable = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
-            crate::app::lancer(projet, crate::mcp::demande_active(sans_mcp, variable.as_deref()))
+            let maj = std::env::var(crate::mise_a_jour::VARIABLE_ACTIVATION).ok();
+            let sans_maj = sans_mise_a_jour || maj.as_deref().map(str::trim) == Some("0");
+            crate::app::lancer(projet, crate::mcp::demande_active(sans_mcp, variable.as_deref()), sans_maj)
         }
     };
     match r {
@@ -108,6 +139,21 @@ pub fn lancer(args: Vec<String>) -> i32 {
 fn info() -> Result<(), String> {
     let h = creer_headless().map_err(|e| e.to_string())?;
     println!("{}", gpu::description(&h.info));
+    Ok(())
+}
+
+/// Écrit le catalogue des types de nœuds (même source que l'outil MCP `describe_capabilities`).
+/// Ne crée ni fenêtre ni moteur GPU : le registre suffit.
+fn catalogue(fichier: Option<&Path>) -> Result<(), String> {
+    let texte = serde_json::to_string_pretty(&projekt_mcp::catalogue_json(crate::version(), crate::catalogue::description))
+        .map_err(|e| format!("catalogue : {e}"))?;
+    match fichier {
+        None => println!("{texte}"),
+        Some(chemin) => {
+            std::fs::write(chemin, format!("{texte}\n")).map_err(|e| format!("écriture de {} : {e}", chemin.display()))?;
+            println!("{} écrit", chemin.display());
+        }
+    }
     Ok(())
 }
 
@@ -272,12 +318,17 @@ mod tests {
 
     #[test]
     fn les_options_sont_analysees() {
-        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface { projet: None, sans_mcp: false }));
-        assert_eq!(analyser(&a(&["--sans-mcp"])), Ok(Commande::Interface { projet: None, sans_mcp: true }));
+        assert_eq!(analyser(&a(&[])), Ok(Commande::Interface { projet: None, sans_mcp: false, sans_mise_a_jour: false }));
+        assert_eq!(analyser(&a(&["--sans-mcp"])), Ok(Commande::Interface { projet: None, sans_mcp: true, sans_mise_a_jour: false }));
         assert_eq!(
             analyser(&a(&["--sans-mcp", "x.projekt"])),
-            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: true })
+            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: true, sans_mise_a_jour: false })
         );
+        assert_eq!(
+            analyser(&a(&["x.projekt", "--sans-mise-a-jour"])),
+            Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false, sans_mise_a_jour: true })
+        );
+        assert_eq!(analyser(&a(&["--version"])), Ok(Commande::Version));
         assert_eq!(analyser(&a(&["--info"])), Ok(Commande::Info));
         assert_eq!(
             analyser(&a(&["--snapshot", "p.projekt", "o.png"])),
@@ -285,7 +336,34 @@ mod tests {
         );
         assert!(analyser(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(analyser(&a(&["--bidon"])).is_err());
-        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false }));
+        assert_eq!(analyser(&a(&["x.projekt"])), Ok(Commande::Interface { projet: Some("x.projekt".into()), sans_mcp: false, sans_mise_a_jour: false }));
+    }
+
+    #[test]
+    fn le_catalogue_json_s_analyse() {
+        assert_eq!(analyser(&a(&["--catalogue-json"])), Ok(Commande::Catalogue { fichier: None }));
+        assert_eq!(
+            analyser(&a(&["--catalogue-json", "cat.json"])),
+            Ok(Commande::Catalogue { fichier: Some("cat.json".into()) })
+        );
+        assert!(analyser(&a(&["--catalogue-json", "a.json", "b.json"])).is_err());
+        assert!(analyser(&a(&["--catalogue-json", "--sans-mcp-bidon"])).is_err());
+    }
+
+    #[test]
+    fn le_catalogue_ecrit_un_json_valide_non_vide() {
+        let dossier = std::env::temp_dir().join(format!("projekt-catalogue-{}", std::process::id()));
+        std::fs::create_dir_all(&dossier).unwrap();
+        let fichier = dossier.join("catalogue.json");
+        assert_eq!(lancer(a(&["--catalogue-json", fichier.to_str().unwrap()])), 0);
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fichier).unwrap()).unwrap();
+        let types = v["types_de_noeuds"].as_array().expect("types_de_noeuds");
+        assert!(types.len() > 40, "{} types", types.len());
+        for t in types {
+            assert!(t["id"].as_str().is_some_and(|id| !id.is_empty()), "kind manquant : {t}");
+            assert!(t["libelle"].is_string() && t["categorie"].is_string(), "{t}");
+        }
+        let _ = std::fs::remove_dir_all(&dossier);
     }
 
     #[test]

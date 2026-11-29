@@ -6,6 +6,7 @@
 //! voir [`appliquer_commandes`]).
 
 mod canaux;
+mod catalogue;
 mod commandes;
 mod historique;
 mod outils;
@@ -19,6 +20,7 @@ use projekt_graph::{Graph, NodeId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use catalogue::{FORMAT_CATALOGUE, catalogue_json, types_de_noeuds};
 pub use canaux::{CanalValeur, NoeudCanaux, produit_des_canaux, rapport_canaux};
 pub use commandes::{CommandeMcp, ErreurCommande, IdCree, NoeudMcp, PortMcp, ResultatLot, appliquer_commandes, valeur_json};
 pub use historique::{REFUS_ANNULER, REFUS_REFAIRE, annuler_depuis_mcp, refaire_depuis_mcp};

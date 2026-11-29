@@ -285,9 +285,8 @@ impl Outils {
         description = "Décrit les types de nœuds disponibles (ports, paramètres, plages, libellés, catégories), lus dans le registre, et le format des commandes d'apply_commands."
     )]
     async fn describe_capabilities(&self) -> CallToolResult {
-        let types: Vec<_> = registry().list().collect();
         json_ok(json!({
-            "types_de_noeuds": types,
+            "types_de_noeuds": crate::catalogue::types_de_noeuds(),
             "types_de_ports": ["Texture", "Canaux", "Geometrie", "Valeur"],
             "commandes": {
                 "ajouter_noeud": {"kind": "id d'un type de noeud", "position": "[x, y]", "nom": "optionnel", "ref": "nom local pour les commandes suivantes du lot", "params": "{param: valeur}"},

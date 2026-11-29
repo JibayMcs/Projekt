@@ -1,0 +1,33 @@
+---
+title: Téléchargements
+description: Télécharger la dernière version de Projekt.
+---
+
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
+
+export const fichier = resolve(process.cwd(), 'public/mises-a-jour/latest.json');
+export const latest = existsSync(fichier) ? JSON.parse(readFileSync(fichier, 'utf8')) : null;
+export const plateformes = [
+  ['windows-x64', 'Windows (64 bits)'],
+  ['linux-x64', 'Linux (64 bits)'],
+];
+export const taille = (o) => (o / 1048576).toFixed(1).replace('.', ',') + ' Mo';
+
+{latest ? (
+  <>
+    <p>Dernière version : <strong>{latest.version}</strong> ({latest.date}). <a href={latest.page}>Voir les nouveautés</a>.</p>
+    <CardGrid>
+      {plateformes.filter(([cle]) => latest.assets?.[cle]).map(([cle, nom]) => (
+        <Card title={nom}>
+          <LinkButton href={latest.assets[cle].url} icon="down-caret">Télécharger</LinkButton>
+          <p>Taille : {taille(latest.assets[cle].taille)}</p>
+          <p>SHA-256 : <code style="word-break: break-all">{latest.assets[cle].sha256}</code></p>
+        </Card>
+      ))}
+    </CardGrid>
+  </>
+) : (
+  <p>Première version à venir.</p>
+)}
