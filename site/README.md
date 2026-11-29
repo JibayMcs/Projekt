@@ -73,3 +73,44 @@ Contrat :
 ```
 
 `taille` est en octets. Les clés d'`assets` sont `windows-x64` et `linux-x64`.
+
+## Publication
+
+Chaîne complète, de la version à la mise en ligne :
+
+1. `scripts/release.sh` crée le tag `vX.Y.Z` (poussé à la main).
+2. `.github/workflows/release.yml` compile, signe les archives (`PROJEKT_SIGNING_KEY`) et crée la GitHub Release (archives, `.sha256`, `release.json`). Le dépôt est privé : les binaires ne sont publics que par le site.
+3. `.github/workflows/docs.yml` se déclenche à la fin du workflow Release (`workflow_run`), sur `release: published`, sur un push vers `main` touchant `site/**`, `deploy/docs/**`, `docs/**` ou `CHANGELOG.md`, ou à la main (`workflow_dispatch`). Il :
+   - fait un checkout complet (historique et tags) ;
+   - lance `site/scripts/recuperer-releases.sh` : télécharge les archives des 3 dernières releases non préliminaires dans `site/public/telechargements/vX.Y.Z/` et copie le `release.json` de la plus récente vers `site/public/mises-a-jour/latest.json` (rien s'il n'y a aucune release) ;
+   - lance `site/scripts/generer-nouveautes.sh` : écrit la page Nouveautés depuis `CHANGELOG.md` ;
+   - construit l'image `deploy/docs/Dockerfile` et la pousse sur `ghcr.io/jibaymcs/projekt-docs` (tags `latest` et SHA du commit, cache GHA) ;
+   - appelle `curl -fsS -X POST "$DOKPLOY_DEPLOY_URL"` si le secret existe.
+4. Dokploy (application de type image Docker `ghcr.io/jibaymcs/projekt-docs:latest` sur HLM) tire la nouvelle image et redémarre le conteneur.
+
+Un seul déploiement à la fois (`concurrency`, le plus récent annule celui en cours).
+
+Les téléchargements et `latest.json` sont servis à la racine uniquement. Les pages d'une version taguée (`/vX.Y.Z/`) lisent les mêmes données au build mais ne les embarquent pas (`allege` dans `build-versions.sh`).
+
+### Secrets du dépôt
+
+| Secret | Usage |
+| --- | --- |
+| `PROJEKT_SIGNING_KEY` | clé de signature ed25519 des archives (workflow Release) |
+| `DOKPLOY_DEPLOY_URL` | URL de redéploiement de l'application Dokploy (optionnel : sans elle, l'image est poussée mais rien n'est redéployé) |
+
+Le push GHCR utilise le `GITHUB_TOKEN` (`packages: write`), aucun secret à ajouter.
+
+### Accès à l'image côté Dokploy
+
+Deux options :
+
+- rendre le paquet `projekt-docs` public (GitHub, Packages, Paramètres du paquet, visibilité) ; l'image ne contient que le site ;
+- ou la laisser privée et déclarer le registre `ghcr.io` dans Dokploy (Registry) avec un utilisateur GitHub et un jeton personnel au droit `read:packages`.
+
+### Tester la récupération sans GitHub
+
+```sh
+# DOSSIER/vX.Y.Z/ contient les archives et release.json
+PROJEKT_RELEASES_LOCAL=DOSSIER sh site/scripts/recuperer-releases.sh
+```

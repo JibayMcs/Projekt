@@ -31,6 +31,19 @@ build_one() {
   )
 }
 
+# Données de la CI (téléchargements, latest.json) : non versionnées, donc absentes des
+# worktrees des tags. On les copie dans chaque arbre avant construction pour que ses pages
+# (ex. /telechargements/) les lisent ; seule la racine les sert ensuite (voir allege).
+donnees_ci() {
+  for d in telechargements mises-a-jour; do
+    if [ -d "$SITE/public/$d" ]; then
+      mkdir -p "$1/public"
+      rm -rf "$1/public/$d"
+      cp -a "$SITE/public/$d" "$1/public/$d"
+    fi
+  done
+}
+
 # Les binaires et le manifeste de mise à jour ne servent qu'à la racine.
 allege() {
   rm -rf "$1/mises-a-jour" "$1"/telechargements/v[0-9]*
@@ -61,6 +74,7 @@ for t in $TAGS; do
   wt="$TMP/wt-$v"
   git -C "$ROOT" worktree add --detach "$wt" "$t" >/dev/null
   date=$(git -C "$ROOT" log -1 --format=%cs "$t")
+  donnees_ci "$wt/site"
   if [ -z "$LATEST" ]; then
     LATEST=$t
     build_one "$wt/site" "/" "$v" "$TMP/root"
