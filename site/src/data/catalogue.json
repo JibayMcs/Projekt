@@ -1,0 +1,7477 @@
+{
+  "format": 1,
+  "projekt": "0.3.0",
+  "types_de_noeuds": [
+    {
+      "canaux": [
+        "macro1",
+        "macro2",
+        "macro3",
+        "macro4",
+        "macro5",
+        "macro6",
+        "macro7",
+        "macro8"
+      ],
+      "categorie": "Ableton",
+      "description": "Les huit macros d'un rack Ableton.",
+      "entrees": [],
+      "id": "ableton.macros",
+      "libelle": "Ableton macros",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "slot",
+          "libelle": "Slot Ableton",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "rms",
+        "peak"
+      ],
+      "categorie": "Ableton",
+      "description": "Niveau de sortie d'une piste Ableton.",
+      "entrees": [],
+      "id": "ableton.niveau",
+      "libelle": "Ableton niveau",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "slot",
+          "libelle": "Slot Ableton",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "valeur",
+        "velocite",
+        "note"
+      ],
+      "categorie": "Ableton",
+      "description": "Notes MIDI jouées sur une piste Ableton.",
+      "entrees": [],
+      "id": "ableton.notes",
+      "libelle": "Ableton notes",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "slot",
+          "libelle": "Slot Ableton",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": -1
+          },
+          "id": "note",
+          "libelle": "Note (-1 = toutes)",
+          "max": 127.0,
+          "min": -1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Enveloppe",
+            "Frappe"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Mode",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.05000000074505806
+          },
+          "id": "attaque",
+          "libelle": "Attaque",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "relache",
+          "libelle": "Relâche",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "presence"
+      ],
+      "categorie": "Ableton",
+      "description": "Présence d'un son sur une piste Ableton.",
+      "entrees": [],
+      "id": "ableton.presence",
+      "libelle": "Ableton présence",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "slot",
+          "libelle": "Slot Ableton",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "playing",
+        "bpm",
+        "beats",
+        "beat",
+        "bar",
+        "pulse"
+      ],
+      "categorie": "Ableton",
+      "description": "Transport d'Ableton Live reçu par Projekt Link : tempo, temps, mesures.",
+      "entrees": [],
+      "id": "ableton.transport",
+      "libelle": "Ableton transport",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.25
+          },
+          "id": "relache",
+          "libelle": "Relâche du pulse",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "basses",
+        "mediums",
+        "aigus",
+        "niveau",
+        "attaque_basses",
+        "attaque_mediums",
+        "attaque_aigus"
+      ],
+      "categorie": "Canaux",
+      "description": "Analyse le son d'une entrée audio (basses, médiums, aigus, niveau, attaques).",
+      "entrees": [],
+      "id": "audio.analyse",
+      "libelle": "Analyse audio",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": "sortie système"
+          },
+          "id": "device",
+          "libelle": "Périphérique (sortie système = son joué par la machine ; vide = entrée par défaut)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "gain",
+          "libelle": "Gain",
+          "max": 8.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "lissage",
+          "libelle": "Lissage",
+          "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Périphérique",
+            "Fichier"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "source",
+          "libelle": "Source",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "fichier",
+          "libelle": "Fichier audio (source Fichier ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "lecture",
+          "libelle": "Lecture (source Fichier)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "boucle",
+          "libelle": "Boucle (source Fichier)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "muet",
+          "libelle": "Muet (source Fichier : analyse seule, sans son)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "playing",
+        "bpm",
+        "beats",
+        "beat",
+        "bar",
+        "pulse",
+        "position",
+        "duree",
+        "basses",
+        "mediums",
+        "aigus",
+        "niveau",
+        "attaque_basses",
+        "attaque_mediums",
+        "attaque_aigus"
+      ],
+      "categorie": "Canaux",
+      "description": "Joue un fichier audio (mp3, wav, flac, ogg) et publie transport et analyse. Déposez un fichier pour le créer.",
+      "entrees": [],
+      "id": "audio.lecteur",
+      "libelle": "Lecteur audio",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "fichier",
+          "libelle": "Fichier audio (chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "lecture",
+          "libelle": "Lecture",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "boucle",
+          "libelle": "Boucle",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "vitesse",
+          "libelle": "Vitesse",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 120.0
+          },
+          "id": "tempo",
+          "libelle": "Tempo du fichier",
+          "max": 400.0,
+          "min": 20.0,
+          "type": "Float",
+          "unite": "bpm"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "decalage",
+          "libelle": "Décalage du premier temps",
+          "max": 600.0,
+          "min": -60.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Int": 4
+          },
+          "id": "signature",
+          "libelle": "Temps par mesure",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "depart",
+          "libelle": "Position de départ (aller à : changer la valeur)",
+          "max": 36000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "volume",
+          "libelle": "Volume",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "muet",
+          "libelle": "Muet",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "device",
+          "libelle": "Sortie audio (vide = sortie par défaut)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.25
+          },
+          "id": "relache",
+          "libelle": "Relâche du pulse",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "bruit"
+      ],
+      "categorie": "Canaux",
+      "description": "Bruit lissé : un canal qui varie doucement.",
+      "entrees": [],
+      "id": "canaux.bruit",
+      "libelle": "Bruit",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "vitesse",
+          "libelle": "Vitesse",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "Hz"
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "amplitude",
+          "libelle": "Amplitude",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 0
+          },
+          "id": "graine",
+          "libelle": "Graine",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "azimut",
+        "elevation",
+        "distance",
+        "champ",
+        "cible_x",
+        "cible_y",
+        "cible_z"
+      ],
+      "categorie": "Canaux",
+      "description": "Canaux d'une caméra orbitale (position, cible) pour le rendu 3D.",
+      "entrees": [],
+      "id": "canaux.camera3d",
+      "libelle": "Caméra 3D",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 25.0
+          },
+          "id": "azimut",
+          "libelle": "Azimut (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 20.0
+          },
+          "id": "elevation",
+          "libelle": "Élévation (-89 à 89 degrés)",
+          "max": 89.0,
+          "min": -89.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 3.0
+          },
+          "id": "distance",
+          "libelle": "Distance (0,1 à 100)",
+          "max": 100.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 45.0
+          },
+          "id": "champ",
+          "libelle": "Champ de vision (5 à 120 degrés)",
+          "max": 120.0,
+          "min": 5.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_x",
+          "libelle": "Cible X",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_y",
+          "libelle": "Cible Y",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_z",
+          "libelle": "Cible Z",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation",
+          "libelle": "Rotation automatique (degrés par seconde)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°/s"
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "categorie": "Canaux",
+      "description": "Valeur constante, réglable et modulable.",
+      "entrees": [],
+      "id": "canaux.constante",
+      "libelle": "Constante",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": "valeur = 1"
+          },
+          "id": "canaux",
+          "libelle": "Canaux (nom = valeur, séparés par ;)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "declencheur"
+      ],
+      "categorie": "Canaux",
+      "description": "Transforme un canal en impulsion au franchissement d'un seuil.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ],
+      "id": "canaux.declencheur",
+      "libelle": "Déclencheur",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": "valeur"
+          },
+          "id": "canal",
+          "libelle": "Canal suivi",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "seuil",
+          "libelle": "Seuil",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Impulsion",
+            "Enveloppe"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Mode",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.25
+          },
+          "id": "duree",
+          "libelle": "Durée de l'impulsion",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.05000000074505806
+          },
+          "id": "attaque",
+          "libelle": "Attaque",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "maintien",
+          "libelle": "Maintien",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "relache",
+          "libelle": "Relâche",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "canaux": [
+        "temps",
+        "battement",
+        "mesure",
+        "phase_battement",
+        "phase_mesure"
+      ],
+      "categorie": "Canaux",
+      "description": "Temps, battements et mesures calculés d'un tempo fixe.",
+      "entrees": [],
+      "id": "canaux.horloge",
+      "libelle": "Horloge",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 120.0
+          },
+          "id": "tempo",
+          "libelle": "Tempo",
+          "max": 400.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": "BPM"
+        },
+        {
+          "defaut": {
+            "Int": 4
+          },
+          "id": "numerateur",
+          "libelle": "Signature : numérateur",
+          "max": 32.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 4
+          },
+          "id": "denominateur",
+          "libelle": "Signature : dénominateur (4 = noire)",
+          "max": 32.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "categorie": "Canaux",
+      "description": "Lisse les variations d'un canal (attaque et relâche).",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ],
+      "id": "canaux.lissage",
+      "libelle": "Lissage",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "montee",
+          "libelle": "Lag de montée",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "descente",
+          "libelle": "Lag de descente",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "passe_bas",
+          "libelle": "Passe-bas (0 = désactivé)",
+          "max": 1000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "Hz"
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "categorie": "Canaux",
+      "description": "Opérations sur des canaux (somme, produit, min, max...).",
+      "entrees": [
+        {
+          "nom": "a",
+          "optionnel": true,
+          "type": "Canaux"
+        },
+        {
+          "nom": "b",
+          "optionnel": true,
+          "type": "Canaux"
+        }
+      ],
+      "id": "canaux.maths",
+      "libelle": "Maths",
+      "parametres": [
+        {
+          "choix": [
+            "Addition",
+            "Soustraction",
+            "Multiplication",
+            "Division",
+            "Minimum",
+            "Maximum",
+            "Plage (entrée vers sortie)",
+            "Puissance",
+            "Valeur absolue"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "operation",
+          "libelle": "Opération",
+          "max": 8.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "operande",
+          "libelle": "Opérande (sans entrée b)",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "entree_min",
+          "libelle": "Plage d'entrée : min",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "entree_max",
+          "libelle": "Plage d'entrée : max",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "sortie_min",
+          "libelle": "Plage de sortie : min",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "sortie_max",
+          "libelle": "Plage de sortie : max",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    },
+    {
+      "categorie": "Composant",
+      "description": "Composant",
+      "entrees": [],
+      "id": "composant",
+      "libelle": "Composant",
+      "parametres": [],
+      "sorties": [],
+      "structurel": true
+    },
+    {
+      "categorie": "Composant",
+      "description": "Entrée de composant",
+      "entrees": [],
+      "id": "composant.entree",
+      "libelle": "Entrée de composant",
+      "parametres": [
+        {
+          "choix": [
+            "Texture",
+            "Canaux",
+            "Géométrie",
+            "Valeur"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "type",
+          "libelle": "Type",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [],
+      "structurel": true
+    },
+    {
+      "categorie": "Composant",
+      "description": "Sortie de composant",
+      "entrees": [],
+      "id": "composant.sortie",
+      "libelle": "Sortie de composant",
+      "parametres": [
+        {
+          "choix": [
+            "Texture",
+            "Canaux",
+            "Géométrie",
+            "Valeur"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "type",
+          "libelle": "Type",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [],
+      "structurel": true
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Cube : un maillage 3D de base.",
+      "entrees": [],
+      "id": "geometrie.cube",
+      "libelle": "Cube",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "taille_x",
+          "libelle": "Taille X",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "taille_y",
+          "libelle": "Taille Y",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "taille_z",
+          "libelle": "Taille Z",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "divisions",
+          "libelle": "Divisions par face (1 à 256)",
+          "max": 256.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Cylindre : un maillage 3D de base.",
+      "entrees": [],
+      "id": "geometrie.cylindre",
+      "libelle": "Cylindre",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "rayon",
+          "libelle": "Rayon",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "hauteur",
+          "libelle": "Hauteur",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 32
+          },
+          "id": "segments",
+          "libelle": "Segments (3 à 512)",
+          "max": 512.0,
+          "min": 3.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "divisions",
+          "libelle": "Divisions en hauteur (1 à 256)",
+          "max": 256.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "bouchons",
+          "libelle": "Bouchons",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Réunit plusieurs géométries en une seule scène.",
+      "entrees": [
+        {
+          "nom": "a",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "b",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "c",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "d",
+          "optionnel": true,
+          "type": "Geometrie"
+        }
+      ],
+      "id": "geometrie.fusion",
+      "libelle": "Fusion",
+      "parametres": [
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Importe un modèle glTF ou GLB. Déposez un fichier dans l'éditeur pour le créer.",
+      "entrees": [],
+      "id": "geometrie.import_gltf",
+      "libelle": "Import glTF",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "fichier",
+          "libelle": "Fichier (.gltf ou .glb ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle",
+          "libelle": "Échelle",
+          "max": 10000.0,
+          "min": 0.00009999999747378752,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Répète une géométrie en grille, cercle ou aléatoire.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Geometrie"
+        }
+      ],
+      "id": "geometrie.instances",
+      "libelle": "Instances",
+      "parametres": [
+        {
+          "choix": [
+            "Grille",
+            "Cercle",
+            "Sphère",
+            "Aléatoire",
+            "Orbites"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "disposition",
+          "libelle": "Disposition",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 12
+          },
+          "id": "nombre",
+          "libelle": "Nombre (cercle, sphère, aléatoire, orbites ; 1 à 100000)",
+          "max": 100000.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 4
+          },
+          "id": "grille_x",
+          "libelle": "Grille : copies en X (1 à 200)",
+          "max": 200.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "grille_y",
+          "libelle": "Grille : copies en Y (1 à 200)",
+          "max": 200.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 4
+          },
+          "id": "grille_z",
+          "libelle": "Grille : copies en Z (1 à 200)",
+          "max": 200.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "espacement",
+          "libelle": "Grille : espacement",
+          "max": 1000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 3.0
+          },
+          "id": "rayon",
+          "libelle": "Rayon (cercle, sphère, aléatoire, première orbite)",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "graine",
+          "libelle": "Graine du hasard",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle",
+          "libelle": "Échelle de chaque copie",
+          "max": 1000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "variation_echelle",
+          "libelle": "Variation d'échelle au hasard (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "orientation",
+          "libelle": "Tourner les copies vers le centre",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur",
+          "libelle": "Couleur de la première copie",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur_fin",
+          "libelle": "Couleur de la dernière copie",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Orbite",
+            "Pendule"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mouvement",
+          "libelle": "Orbites : mouvement",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "pas_rayon",
+          "libelle": "Orbites : écart de rayon entre deux copies",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 30.0
+          },
+          "id": "vitesse",
+          "libelle": "Orbites : vitesse de la première copie (degrés par seconde)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unite": "°/s"
+        },
+        {
+          "defaut": {
+            "Float": 1.5
+          },
+          "id": "loi_vitesse",
+          "libelle": "Orbites : exposant du rayon sur la vitesse (1,5 : Képler)",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "inclinaison",
+          "libelle": "Orbites : inclinaison maximale (degrés)",
+          "max": 180.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 45.0
+          },
+          "id": "amplitude",
+          "libelle": "Pendule : amplitude (degrés)",
+          "max": 180.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Lumière (directionnelle, ponctuelle) pour le rendu 3D.",
+      "entrees": [],
+      "id": "geometrie.lumiere",
+      "libelle": "Lumière",
+      "parametres": [
+        {
+          "choix": [
+            "Ambiante",
+            "Directionnelle",
+            "Ponctuelle"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "genre",
+          "libelle": "Genre",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur",
+          "libelle": "Couleur",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "intensite",
+          "libelle": "Intensité",
+          "max": 1000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Vec3": [
+              -0.4000000059604645,
+              -0.699999988079071,
+              -0.6000000238418579
+            ]
+          },
+          "id": "direction",
+          "libelle": "Direction des rayons (directionnelle)",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Vec3",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Vec3": [
+              3.0,
+              3.0,
+              3.0
+            ]
+          },
+          "id": "position",
+          "libelle": "Position (ponctuelle)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Vec3",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 10.0
+          },
+          "id": "portee",
+          "libelle": "Portée (ponctuelle : intensité divisée par deux)",
+          "max": 10000.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Couleur, rugosité et métal d'une géométrie.",
+      "entrees": [
+        {
+          "nom": "geometrie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "couleur",
+          "optionnel": true,
+          "type": "Texture"
+        },
+        {
+          "nom": "emission",
+          "optionnel": true,
+          "type": "Texture"
+        },
+        {
+          "nom": "deplacement",
+          "optionnel": true,
+          "type": "Texture"
+        }
+      ],
+      "id": "geometrie.materiau",
+      "libelle": "Matériau",
+      "parametres": [
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur",
+          "libelle": "Couleur",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "emission_couleur",
+          "libelle": "Couleur d'émission",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "emission_intensite",
+          "libelle": "Intensité d'émission (0 : aucune)",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "rugosite",
+          "libelle": "Rugosité (0 brillant, 1 mat)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "deplacement",
+          "libelle": "Déplacement des sommets (unités)",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "shader",
+          "libelle": "Shader WGSL (fn materiau(s: Surface) -> Surface, vide : aucun)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Plan : un maillage 3D de base.",
+      "entrees": [],
+      "id": "geometrie.plan",
+      "libelle": "Plan",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "largeur",
+          "libelle": "Largeur (X)",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "profondeur",
+          "libelle": "Profondeur (Z)",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 8
+          },
+          "id": "divisions_x",
+          "libelle": "Divisions en X (1 à 1024)",
+          "max": 1024.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 8
+          },
+          "id": "divisions_z",
+          "libelle": "Divisions en Z (1 à 1024)",
+          "max": 1024.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Sphère : un maillage 3D de base.",
+      "entrees": [],
+      "id": "geometrie.sphere",
+      "libelle": "Sphère",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "rayon",
+          "libelle": "Rayon",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 32
+          },
+          "id": "segments",
+          "libelle": "Segments (méridiens, 3 à 512)",
+          "max": 512.0,
+          "min": 3.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 16
+          },
+          "id": "anneaux",
+          "libelle": "Anneaux (parallèles, 2 à 512)",
+          "max": 512.0,
+          "min": 2.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Tore : un maillage 3D de base.",
+      "entrees": [],
+      "id": "geometrie.tore",
+      "libelle": "Tore",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "rayon",
+          "libelle": "Rayon du cercle central",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.30000001192092896
+          },
+          "id": "rayon_tube",
+          "libelle": "Rayon du tube",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 48
+          },
+          "id": "segments",
+          "libelle": "Segments autour de l'axe (3 à 512)",
+          "max": 512.0,
+          "min": 3.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 20
+          },
+          "id": "sections",
+          "libelle": "Sections du tube (3 à 256)",
+          "max": 256.0,
+          "min": 3.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Geometrie",
+      "description": "Déplace, tourne et met à l'échelle une géométrie 3D.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Geometrie"
+        }
+      ],
+      "id": "geometrie.transformation",
+      "libelle": "Transformation 3D",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "position_x",
+          "libelle": "Position X",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "position_y",
+          "libelle": "Position Y",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "position_z",
+          "libelle": "Position Z",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation_x",
+          "libelle": "Rotation X (degrés)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation_y",
+          "libelle": "Rotation Y (degrés)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation_z",
+          "libelle": "Rotation Z (degrés)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle",
+          "libelle": "Échelle uniforme",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle_x",
+          "libelle": "Échelle X",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle_y",
+          "libelle": "Échelle Y",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle_z",
+          "libelle": "Échelle Z",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "apercu_mode",
+          "libelle": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "libelle": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "apercu",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Sortie",
+      "description": "Fenêtre de sortie projecteur : plein écran, choix de l'écran.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "sortie.ecran",
+      "libelle": "Sortie écran",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 0
+          },
+          "id": "ecran",
+          "libelle": "Écran",
+          "max": 32.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": []
+    },
+    {
+      "categorie": "Texture",
+      "description": "Bruit procédural animé (Perlin, cellules...). Source d'images pour tout le reste.",
+      "entrees": [],
+      "id": "texture.bruit",
+      "libelle": "Bruit",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 4.0
+          },
+          "id": "echelle",
+          "libelle": "Échelle",
+          "max": 100.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.10000000149011612
+          },
+          "id": "vitesse",
+          "libelle": "Vitesse",
+          "max": 10.0,
+          "min": -10.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 0
+          },
+          "id": "graine",
+          "libelle": "Graine",
+          "max": 65535.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Remappe la luminosité d'une texture sur une palette.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.carte_couleurs",
+      "libelle": "Carte de couleurs",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 3
+          },
+          "id": "nombre",
+          "libelle": "Nombre de couleurs (2 à 5)",
+          "max": 5.0,
+          "min": 2.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "couleur_1",
+          "libelle": "Couleur 1",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.5,
+              0.10000000149011612,
+              0.6000000238418579,
+              1.0
+            ]
+          },
+          "id": "couleur_2",
+          "libelle": "Couleur 2",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              0.5,
+              0.10000000149011612,
+              1.0
+            ]
+          },
+          "id": "couleur_3",
+          "libelle": "Couleur 3",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              0.949999988079071,
+              0.6000000238418579,
+              1.0
+            ]
+          },
+          "id": "couleur_4",
+          "libelle": "Couleur 4",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur_5",
+          "libelle": "Couleur 5",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "decalage",
+          "libelle": "Décalage (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "vitesse",
+          "libelle": "Vitesse de défilement (tours par seconde)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 0
+          },
+          "id": "posterisation",
+          "libelle": "Postérisation (niveaux, 0 = désactivée)",
+          "max": 32.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Superpose plusieurs textures avec un mode de fusion.",
+      "entrees": [
+        {
+          "nom": "dessous",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "dessus",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.composite",
+      "libelle": "Composite",
+      "parametres": [
+        {
+          "choix": [
+            "Normal",
+            "Addition",
+            "Soustraction",
+            "Multiplication",
+            "Écran",
+            "Superposition",
+            "Différence",
+            "Éclaircir",
+            "Assombrir"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Mode",
+          "max": 8.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "opacite",
+          "libelle": "Opacité du dessus",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Détection de contours (filtre de Sobel).",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.contours",
+      "libelle": "Contours",
+      "parametres": [
+        {
+          "choix": [
+            "Bords (Sobel)",
+            "Lignes de niveau"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Mode",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "epaisseur",
+          "libelle": "Épaisseur (pixels)",
+          "max": 8.0,
+          "min": 0.5,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.20000000298023224
+          },
+          "id": "seuil",
+          "libelle": "Seuil des bords (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 8
+          },
+          "id": "niveaux",
+          "libelle": "Nombre de lignes de niveau",
+          "max": 64.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "defilement",
+          "libelle": "Défilement (niveaux par seconde)",
+          "max": 10.0,
+          "min": -10.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur",
+          "libelle": "Couleur des traits",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "fond",
+          "libelle": "Couleur de fond",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Aplat d'une couleur unie.",
+      "entrees": [],
+      "id": "texture.couleur",
+      "libelle": "Couleur",
+      "parametres": [
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "couleur",
+          "libelle": "Couleur",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Effet de compression cassée (datamoshing) sur une vidéo.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "mouvement",
+          "optionnel": true,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.datamosh",
+      "libelle": "Datamosh",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "figer",
+          "libelle": "Figer (0 = image normale, 1 = plus d'image clé)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "intensite",
+          "libelle": "Intensité du mouvement (0 à 2)",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "amplification",
+          "libelle": "Amplification du mouvement (0 à 20)",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "8 x 8",
+            "16 x 16"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "taille_blocs",
+          "libelle": "Taille des blocs",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "1/4 (fin)",
+            "1/8 (rapide)"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "qualite_mouvement",
+          "libelle": "Qualité du mouvement",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "melange",
+          "libelle": "Mélange avec l'image réelle (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "injection",
+          "libelle": "Injection de blocs de l'image courante (probabilité)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "lissage",
+          "libelle": "Lissage du mouvement estimé (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "reinitialiser",
+          "libelle": "Réinitialiser (image clé)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Sépare les canaux rouge, vert et bleu (aberration chromatique).",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.decalage_chromatique",
+      "libelle": "Décalage chromatique",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.009999999776482582
+          },
+          "id": "intensite",
+          "libelle": "Intensité (fraction de l'image)",
+          "max": 0.20000000298023224,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Radiale",
+            "Directionnelle"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Mode",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "angle",
+          "libelle": "Angle (directionnelle, degrés)",
+          "max": 180.0,
+          "min": -180.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Dégradé linéaire ou radial entre deux couleurs.",
+      "entrees": [],
+      "id": "texture.degrade",
+      "libelle": "Dégradé",
+      "parametres": [
+        {
+          "choix": [
+            "Linéaire",
+            "Radial",
+            "Angulaire"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "forme",
+          "libelle": "Forme",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "couleur_a",
+          "libelle": "Couleur A",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur_b",
+          "libelle": "Couleur B",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "milieu",
+          "libelle": "Position du milieu (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "angle",
+          "libelle": "Angle (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Vec2": [
+              0.5,
+              0.5
+            ]
+          },
+          "id": "centre",
+          "libelle": "Centre (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Vec2",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1
+          },
+          "id": "repetition",
+          "libelle": "Répétitions (1 à 64)",
+          "max": 64.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Déforme une texture avec une carte de déplacement.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "carte",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.deplacement",
+      "libelle": "Déplacement",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.10000000149011612
+          },
+          "id": "intensite",
+          "libelle": "Intensité (fraction de la hauteur, -1 à 1)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "direction",
+          "libelle": "Direction (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "choix": [
+            "Luminance",
+            "Canaux RG"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Source du déplacement",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Transparent",
+            "Répéter",
+            "Étirer"
+          ],
+          "defaut": {
+            "Int": 2
+          },
+          "id": "bord",
+          "libelle": "Bord",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Flou gaussien d'une texture.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.flou",
+      "libelle": "Flou",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 8.0
+          },
+          "id": "rayon",
+          "libelle": "Rayon",
+          "max": 256.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "Basse",
+            "Moyenne",
+            "Haute",
+            "Très haute"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "qualite",
+          "libelle": "Qualité",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "directionnel",
+          "libelle": "Directionnel",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "angle",
+          "libelle": "Angle",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Fragment shader GLSL écrit dans le panneau de paramètres.",
+      "entrees": [
+        {
+          "nom": "a",
+          "optionnel": true,
+          "type": "Texture"
+        },
+        {
+          "nom": "b",
+          "optionnel": true,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.glsl",
+      "libelle": "GLSL",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": "vec4 image(vec2 uv, float t) { return vec4(uv, 0.0, 1.0); }"
+          },
+          "id": "code",
+          "libelle": "Code GLSL",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p1",
+          "libelle": "Paramètre 1",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p2",
+          "libelle": "Paramètre 2",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p3",
+          "libelle": "Paramètre 3",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p4",
+          "libelle": "Paramètre 4",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p5",
+          "libelle": "Paramètre 5",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p6",
+          "libelle": "Paramètre 6",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p7",
+          "libelle": "Paramètre 7",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p8",
+          "libelle": "Paramètre 8",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "c1",
+          "libelle": "Couleur 1",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "c2",
+          "libelle": "Couleur 2",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Charge une image (PNG, JPEG, WebP). Déposez un fichier dans l'éditeur pour la créer.",
+      "entrees": [],
+      "id": "texture.image",
+      "libelle": "Image",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "fichier",
+          "libelle": "Fichier (PNG, JPEG, WebP ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Remplir",
+            "Tout montrer",
+            "Étirer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "ajustement",
+          "libelle": "Ajustement",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Incrustation sur fond coloré (fond vert).",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.incrustation_couleur",
+      "libelle": "Incrustation couleur",
+      "parametres": [
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              1.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "couleur",
+          "libelle": "Couleur clé",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.20000000298023224
+          },
+          "id": "tolerance",
+          "libelle": "Tolérance (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.10000000149011612
+          },
+          "id": "douceur",
+          "libelle": "Douceur (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "debordement",
+          "libelle": "Suppression du débordement (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "inverser",
+          "libelle": "Inverser la sélection",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Image avec alpha",
+            "Masque"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode_sortie",
+          "libelle": "Sortie",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Incrustation par la luminosité (noir ou blanc transparent).",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.incrustation_luminance",
+      "libelle": "Incrustation luminance",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.10000000149011612
+          },
+          "id": "bas",
+          "libelle": "Luma bas (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "haut",
+          "libelle": "Luma haut (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.05000000074505806
+          },
+          "id": "douceur",
+          "libelle": "Douceur (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "inverser",
+          "libelle": "Inverser la sélection",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Nuage de points 3D issu d'une image et d'une carte de profondeur.",
+      "entrees": [
+        {
+          "nom": "profondeur",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "couleur",
+          "optionnel": true,
+          "type": "Texture"
+        },
+        {
+          "nom": "camera",
+          "optionnel": true,
+          "type": "Canaux"
+        }
+      ],
+      "id": "texture.lidar",
+      "libelle": "Lidar",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "grille_largeur",
+          "libelle": "Points en largeur (2 à 512)",
+          "max": 512.0,
+          "min": 2.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "grille_hauteur",
+          "libelle": "Points en hauteur (2 à 512)",
+          "max": 512.0,
+          "min": 2.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.30000001192092896
+          },
+          "id": "relief",
+          "libelle": "Relief (fraction de la taille, -2 à 2)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "taille",
+          "libelle": "Taille (0,01 à 10)",
+          "max": 10.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Plan",
+            "Sphère"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "forme",
+          "libelle": "Forme",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "taille_point",
+          "libelle": "Taille des points (1 à 32 pixels)",
+          "max": 32.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "balayage",
+          "libelle": "Vitesse du balayage (0 = sans balayage)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "Hz"
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "persistance",
+          "libelle": "Persistance des points (0 à 30 s)",
+          "max": 30.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "bruit",
+          "libelle": "Bruit de mesure (fraction de la taille, 0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Par profondeur",
+            "Texture"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "source_couleur",
+          "libelle": "Couleur",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.6000000238418579,
+              1.0,
+              0.800000011920929,
+              1.0
+            ]
+          },
+          "id": "proche",
+          "libelle": "Couleur des points proches",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.10000000149011612,
+              0.20000000298023224,
+              0.6000000238418579,
+              1.0
+            ]
+          },
+          "id": "loin",
+          "libelle": "Couleur des points lointains",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "fond",
+          "libelle": "Couleur de fond",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 25.0
+          },
+          "id": "azimut",
+          "libelle": "Azimut (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 20.0
+          },
+          "id": "elevation",
+          "libelle": "Élévation (-89 à 89 degrés)",
+          "max": 89.0,
+          "min": -89.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 3.0
+          },
+          "id": "distance",
+          "libelle": "Distance (0,1 à 100)",
+          "max": 100.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 45.0
+          },
+          "id": "champ",
+          "libelle": "Champ de vision (5 à 120 degrés)",
+          "max": 120.0,
+          "min": 5.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_x",
+          "libelle": "Cible X",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_y",
+          "libelle": "Cible Y",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_z",
+          "libelle": "Cible Z",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation",
+          "libelle": "Rotation automatique (degrés par seconde)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°/s"
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Applique un masque (image ou luminosité) à une texture.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "masque",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.masque",
+      "libelle": "Masque",
+      "parametres": [
+        {
+          "choix": [
+            "Alpha",
+            "Multiplication"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Application",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "inverser",
+          "libelle": "Inverser le masque",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Mélange deux textures (fondu, addition, multiplication...).",
+      "entrees": [
+        {
+          "nom": "a",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "b",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.mix",
+      "libelle": "Mélange",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "facteur",
+          "libelle": "Facteur",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Niveaux, contraste et gamma.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.niveaux",
+      "libelle": "Niveaux",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "luminosite",
+          "libelle": "Luminosité (-1 à 1)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "contraste",
+          "libelle": "Contraste (-1 à 1)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "gamma",
+          "libelle": "Gamma (0,1 à 10)",
+          "max": 10.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "saturation",
+          "libelle": "Saturation (0 à 2)",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "teinte",
+          "libelle": "Teinte (-180 à 180 degrés)",
+          "max": 180.0,
+          "min": -180.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "inversion",
+          "libelle": "Inversion",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "opacite",
+          "libelle": "Opacité (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "noir",
+          "libelle": "Noir d'entrée (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "blanc",
+          "libelle": "Blanc d'entrée (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Système de particules piloté par les canaux.",
+      "entrees": [
+        {
+          "nom": "emission",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "champ",
+          "optionnel": true,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.particules",
+      "libelle": "Particules",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 100000
+          },
+          "id": "nombre",
+          "libelle": "Nombre de particules",
+          "max": 1000000.0,
+          "min": 1000.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 30000.0
+          },
+          "id": "taux",
+          "libelle": "Taux d'émission (particules par seconde)",
+          "max": 2000000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.05000000074505806
+          },
+          "id": "seuil",
+          "libelle": "Seuil de luminance d'émission",
+          "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "contraste",
+          "libelle": "Contraste d'émission (puissance)",
+          "max": 8.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 3.0
+          },
+          "id": "vie",
+          "libelle": "Durée de vie (s)",
+          "max": 30.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "defaut": {
+            "Float": 0.30000001192092896
+          },
+          "id": "vie_alea",
+          "libelle": "Variation de la durée de vie",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.05000000074505806
+          },
+          "id": "vitesse",
+          "libelle": "Vitesse initiale",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "vitesse_alea",
+          "libelle": "Variation de la vitesse initiale",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.30000001192092896
+          },
+          "id": "bruit_force",
+          "libelle": "Bruit curl : force",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "bruit_echelle",
+          "libelle": "Bruit curl : échelle",
+          "max": 20.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.30000001192092896
+          },
+          "id": "bruit_vitesse",
+          "libelle": "Bruit curl : vitesse d'animation",
+          "max": 5.0,
+          "min": -5.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "gravite_x",
+          "libelle": "Gravité horizontale",
+          "max": 3.0,
+          "min": -3.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "gravite_y",
+          "libelle": "Gravité verticale (positive vers le bas)",
+          "max": 3.0,
+          "min": -3.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "attracteur_x",
+          "libelle": "Point d'attraction : x (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "attracteur_y",
+          "libelle": "Point d'attraction : y (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "attraction",
+          "libelle": "Attraction vers le point (négatif : répulsion)",
+          "max": 5.0,
+          "min": -5.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "trainee",
+          "libelle": "Traînée (freinage)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "champ_force",
+          "libelle": "Champ de vitesse : force",
+          "max": 10.0,
+          "min": -10.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "champ_decalage",
+          "libelle": "Champ de vitesse : décalage (0,5 pour une image 8 bits)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "explosion",
+          "libelle": "Explosion (se déclenche en passant au-dessus de 0,5)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 50000
+          },
+          "id": "explosion_nombre",
+          "libelle": "Explosion : particules émises",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.6000000238418579
+          },
+          "id": "explosion_vitesse",
+          "libelle": "Explosion : vitesse",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Points",
+            "Sprites doux"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "rendu",
+          "libelle": "Rendu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 4.0
+          },
+          "id": "taille_debut",
+          "libelle": "Taille à la naissance (pixels)",
+          "max": 64.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "taille_fin",
+          "libelle": "Taille à la mort (pixels)",
+          "max": 64.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.10000000149011612
+          },
+          "id": "fondu_entree",
+          "libelle": "Fondu d'apparition (part de la vie)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "fondu_sortie",
+          "libelle": "Fondu de disparition (part de la vie)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.6000000238418579
+          },
+          "id": "intensite",
+          "libelle": "Intensité",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "cadrage": {
+        "bas": "bas",
+        "droite": "droite",
+        "gauche": "gauche",
+        "haut": "haut"
+      },
+      "categorie": "Texture",
+      "description": "Recadre une texture par proportions retirées de chaque bord.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.recadrage",
+      "libelle": "Recadrage",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "gauche",
+          "libelle": "Gauche (0 à 0,99, proportion)",
+          "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "droite",
+          "libelle": "Droite (0 à 0,99, proportion)",
+          "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "haut",
+          "libelle": "Haut (0 à 0,99, proportion)",
+          "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "bas",
+          "libelle": "Bas (0 à 0,99, proportion)",
+          "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Relief 3D d'une texture vue d'une caméra orbitale.",
+      "entrees": [
+        {
+          "nom": "profondeur",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "couleur",
+          "optionnel": true,
+          "type": "Texture"
+        },
+        {
+          "nom": "camera",
+          "optionnel": true,
+          "type": "Canaux"
+        }
+      ],
+      "id": "texture.relief3d",
+      "libelle": "Relief 3D",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "grille_largeur",
+          "libelle": "Sommets en largeur (2 à 512)",
+          "max": 512.0,
+          "min": 2.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 256
+          },
+          "id": "grille_hauteur",
+          "libelle": "Sommets en hauteur (2 à 512)",
+          "max": 512.0,
+          "min": 2.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.30000001192092896
+          },
+          "id": "relief",
+          "libelle": "Relief (fraction de la taille, -2 à 2)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "taille",
+          "libelle": "Taille (0,01 à 10)",
+          "max": 10.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Plan",
+            "Sphère"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "forme",
+          "libelle": "Forme",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Surface",
+            "Fil de fer",
+            "Points"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode",
+          "libelle": "Rendu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 2.0
+          },
+          "id": "taille_point",
+          "libelle": "Taille des points (1 à 32 pixels)",
+          "max": 32.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "fond",
+          "libelle": "Couleur de fond",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 25.0
+          },
+          "id": "azimut",
+          "libelle": "Azimut (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 20.0
+          },
+          "id": "elevation",
+          "libelle": "Élévation (-89 à 89 degrés)",
+          "max": 89.0,
+          "min": -89.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 3.0
+          },
+          "id": "distance",
+          "libelle": "Distance (0,1 à 100)",
+          "max": 100.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 45.0
+          },
+          "id": "champ",
+          "libelle": "Champ de vision (5 à 120 degrés)",
+          "max": 120.0,
+          "min": 5.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_x",
+          "libelle": "Cible X",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_y",
+          "libelle": "Cible Y",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_z",
+          "libelle": "Cible Z",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation",
+          "libelle": "Rotation automatique (degrés par seconde)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°/s"
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Dessine une scène 3D (géométries, lumières, caméra) dans une texture.",
+      "entrees": [
+        {
+          "nom": "objet1",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet2",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet3",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet4",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet5",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet6",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet7",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet8",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet9",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet10",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet11",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet12",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet13",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet14",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet15",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "objet16",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "lumiere1",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "lumiere2",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "lumiere3",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "lumiere4",
+          "optionnel": true,
+          "type": "Geometrie"
+        },
+        {
+          "nom": "camera",
+          "optionnel": true,
+          "type": "Canaux"
+        },
+        {
+          "nom": "environnement",
+          "optionnel": true,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.rendu3d",
+      "libelle": "Rendu 3D",
+      "parametres": [
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "profondeur",
+          "libelle": "Test de profondeur (occlusion)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.05000000074505806
+          },
+          "id": "proche",
+          "libelle": "Plan proche",
+          "max": 100.0,
+          "min": 0.00009999999747378752,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 200.0
+          },
+          "id": "loin",
+          "libelle": "Plan lointain",
+          "max": 100000.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.019999999552965164,
+              0.019999999552965164,
+              0.03999999910593033,
+              1.0
+            ]
+          },
+          "id": "fond",
+          "libelle": "Couleur de fond",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "environnement_intensite",
+          "libelle": "Luminosité de l'environnement",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "brouillard",
+          "libelle": "Densité du brouillard (0 : aucun)",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.05000000074505806,
+              0.05999999865889549,
+              0.09000000357627869,
+              1.0
+            ]
+          },
+          "id": "brouillard_couleur",
+          "libelle": "Couleur du brouillard",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.6000000238418579
+          },
+          "id": "halo",
+          "libelle": "Halo des objets émissifs (intensité)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 16.0
+          },
+          "id": "halo_rayon",
+          "libelle": "Rayon du halo (pixels)",
+          "max": 200.0,
+          "min": 1.0,
+          "type": "Float",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "Aucun",
+            "MSAA x4"
+          ],
+          "defaut": {
+            "Int": 1
+          },
+          "id": "msaa",
+          "libelle": "Anticrénelage",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "eclairage_defaut",
+          "libelle": "Éclairage par défaut sans lumière reliée",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 25.0
+          },
+          "id": "azimut",
+          "libelle": "Azimut (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 20.0
+          },
+          "id": "elevation",
+          "libelle": "Élévation (-89 à 89 degrés)",
+          "max": 89.0,
+          "min": -89.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 3.0
+          },
+          "id": "distance",
+          "libelle": "Distance (0,1 à 100)",
+          "max": 100.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 45.0
+          },
+          "id": "champ",
+          "libelle": "Champ de vision (5 à 120 degrés)",
+          "max": 120.0,
+          "min": 5.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_x",
+          "libelle": "Cible X",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_y",
+          "libelle": "Cible Y",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "cible_z",
+          "libelle": "Cible Z",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation",
+          "libelle": "Rotation automatique (degrés par seconde)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°/s"
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Réinjecte l'image précédente : traînées, échos, tunnels.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.retroaction",
+      "libelle": "Rétroaction",
+      "parametres": [
+        {
+          "defaut": {
+            "Int": 0
+          },
+          "id": "cible",
+          "libelle": "Nœud cible",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "reinitialiser",
+          "libelle": "Réinitialiser",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "persistance",
+          "libelle": "Persistance (secondes)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Seuil noir et blanc à partir de la luminosité.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.seuil",
+      "libelle": "Seuil",
+      "parametres": [
+        {
+          "defaut": {
+            "Float": 0.5
+          },
+          "id": "seuil",
+          "libelle": "Seuil (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "douceur",
+          "libelle": "Douceur (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "couleur_basse",
+          "libelle": "Couleur basse",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "couleur_haute",
+          "libelle": "Couleur haute",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Luminance",
+            "Rouge",
+            "Vert",
+            "Bleu",
+            "Alpha"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "canal",
+          "libelle": "Mesure",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Fragment shader WGSL écrit dans le panneau de paramètres.",
+      "entrees": [
+        {
+          "nom": "a",
+          "optionnel": true,
+          "type": "Texture"
+        },
+        {
+          "nom": "b",
+          "optionnel": true,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.shader",
+      "libelle": "Shader",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }"
+          },
+          "id": "code",
+          "libelle": "Code WGSL",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p1",
+          "libelle": "Paramètre 1",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p2",
+          "libelle": "Paramètre 2",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p3",
+          "libelle": "Paramètre 3",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p4",
+          "libelle": "Paramètre 4",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p5",
+          "libelle": "Paramètre 5",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p6",
+          "libelle": "Paramètre 6",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p7",
+          "libelle": "Paramètre 7",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "p8",
+          "libelle": "Paramètre 8",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "c1",
+          "libelle": "Couleur 1",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Couleur": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "c2",
+          "libelle": "Couleur 2",
+          "max": null,
+          "min": null,
+          "type": "Couleur",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Déplace, tourne et met à l'échelle une texture.",
+      "entrees": [
+        {
+          "nom": "entree",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ],
+      "id": "texture.transformation",
+      "libelle": "Transformation",
+      "parametres": [
+        {
+          "defaut": {
+            "Vec2": [
+              0.0,
+              0.0
+            ]
+          },
+          "id": "position",
+          "libelle": "Position (-1 à 1, fraction de l'image)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec2",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle",
+          "libelle": "Échelle (0,01 à 10)",
+          "max": 10.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle_x",
+          "libelle": "Échelle X (0,01 à 10)",
+          "max": 10.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "echelle_y",
+          "libelle": "Échelle Y (0,01 à 10)",
+          "max": 10.0,
+          "min": 0.009999999776482582,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "rotation",
+          "libelle": "Rotation (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unite": "°"
+        },
+        {
+          "defaut": {
+            "Vec2": [
+              0.5,
+              0.5
+            ]
+          },
+          "id": "pivot",
+          "libelle": "Pivot (0 à 1, coordonnées de l'image)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Vec2",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Transparent",
+            "Répéter",
+            "Miroir",
+            "Étirer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "bord",
+          "libelle": "Bord",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Texture",
+      "description": "Lit une vidéo en boucle (décodage matériel si possible). Déposez un fichier pour la créer.",
+      "entrees": [],
+      "id": "texture.video",
+      "libelle": "Vidéo",
+      "parametres": [
+        {
+          "defaut": {
+            "Texte": ""
+          },
+          "id": "fichier",
+          "libelle": "Fichier vidéo (chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Texte",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "lecture",
+          "libelle": "Lecture",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": true
+          },
+          "id": "boucle",
+          "libelle": "Boucle",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "vitesse",
+          "libelle": "Vitesse (0 à 8)",
+          "max": 8.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 0.0
+          },
+          "id": "decalage",
+          "libelle": "Décalage (secondes)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unite": "s"
+        },
+        {
+          "choix": [
+            "Libre",
+            "Calé sur l'horloge du projet"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "mode_temps",
+          "libelle": "Mode de temps",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Remplir",
+            "Tout montrer",
+            "Étirer"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "ajustement",
+          "libelle": "Ajustement",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Auto",
+            "NVDEC (CUDA)",
+            "D3D11VA",
+            "VAAPI",
+            "Logiciel"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "acceleration",
+          "libelle": "Accélérateur",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Bool": false
+          },
+          "id": "vecteurs_mouvement",
+          "libelle": "Vecteurs de mouvement (décodage logiciel, sortie « mouvement »)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unite": null
+        },
+        {
+          "choix": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "libelle": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Int": 1920
+          },
+          "id": "tex_largeur",
+          "libelle": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "defaut": {
+            "Int": 1080
+          },
+          "id": "tex_hauteur",
+          "libelle": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unite": "px"
+        },
+        {
+          "choix": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "libelle": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Texture"
+        },
+        {
+          "nom": "mouvement",
+          "optionnel": false,
+          "type": "Texture"
+        }
+      ]
+    },
+    {
+      "categorie": "Valeur",
+      "description": "Oscillateur basse fréquence : sinus, triangle, carré...",
+      "entrees": [],
+      "id": "valeur.lfo",
+      "libelle": "LFO",
+      "parametres": [
+        {
+          "choix": [
+            "Sinus",
+            "Triangle",
+            "Carré",
+            "Dent de scie"
+          ],
+          "defaut": {
+            "Int": 0
+          },
+          "id": "forme",
+          "libelle": "Forme",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unite": null
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "frequence",
+          "libelle": "Fréquence",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": "Hz"
+        },
+        {
+          "defaut": {
+            "Float": 1.0
+          },
+          "id": "amplitude",
+          "libelle": "Amplitude",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unite": null
+        }
+      ],
+      "sorties": [
+        {
+          "nom": "sortie",
+          "optionnel": false,
+          "type": "Canaux"
+        }
+      ]
+    }
+  ]
+}

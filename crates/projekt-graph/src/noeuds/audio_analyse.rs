@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("audio.analyse", "Analyse audio", "Canaux")
+    NodeKindDef::new("audio.analyse", "Analyse audio", "Canaux").avec_canal("basses").avec_canal("mediums").avec_canal("aigus").avec_canal("niveau").avec_canal("attaque_basses").avec_canal("attaque_mediums").avec_canal("attaque_aigus")
         .avec_sortie("sortie", PortType::Canaux)
         .avec_parametre(ParamDef::new(
             "device",

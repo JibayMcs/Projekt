@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("ableton.notes", "Ableton notes", "Ableton")
+    NodeKindDef::new("ableton.notes", "Ableton notes", "Ableton").avec_canal("valeur").avec_canal("velocite").avec_canal("note")
         .avec_sortie("sortie", PortType::Canaux)
         .avec_parametre(ParamDef::new("slot", "Slot Ableton", ParamValue::Int(1)).plage(1.0, 16.0))
         .avec_parametre(ParamDef::new("note", "Note (-1 = toutes)", ParamValue::Int(-1)).plage(-1.0, 127.0))

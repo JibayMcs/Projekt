@@ -49,6 +49,10 @@ pub struct NodeKindDef {
     /// mais n'est jamais évalué (le moteur suit les liens à travers lui).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub structurel: bool,
+    /// Noms des canaux publiés par un nœud Canaux, quand ils sont fixes (vide sinon : les
+    /// canaux dépendent alors des paramètres du nœud, ou d'un calcul à l'exécution).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub canaux: Vec<String>,
 }
 
 impl NodeKindDef {
@@ -63,7 +67,14 @@ impl NodeKindDef {
             parametres: vec![],
             cadrage: None,
             structurel: false,
+            canaux: vec![],
         }
+    }
+
+    /// Déclare un canal publié par le type (nœud Canaux à noms fixes).
+    pub fn avec_canal(mut self, nom: &str) -> Self {
+        self.canaux.push(nom.into());
+        self
     }
 
     /// Marque le type comme structurel (voir [`NodeKindDef::structurel`]).
