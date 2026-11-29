@@ -4,6 +4,16 @@ Nœud Canaux, un fichier par nœud : mp3, wav, flac ou ogg, décodé en Rust pur
 rien de plus à installer pour la compilation croisée Windows), joué sur la sortie audio (cpal)
 et analysé.
 
+Pour analyser une musique sans la piloter (le son joué par la machine, une carte son externe,
+un fichier analysé sans transport), voir `docs/audio-v3.md` : sources de `audio.analyse`, carte
+son externe sous Windows (« sortie : <carte> »), source Fichier.
+
+| Besoin | Nœud |
+|---|---|
+| Lire un fichier, avec transport (lecture, pause, position, bpm, beats) | `audio.lecteur` |
+| Analyser le son joué par la machine, une sortie précise ou un micro | `audio.analyse`, source Périphérique |
+| Analyser un fichier sans nœud de transport (son par défaut ou muet) | `audio.analyse`, source Fichier |
+
 ## Paramètres
 
 | Id | Rôle |

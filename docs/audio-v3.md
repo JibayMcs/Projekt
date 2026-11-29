@@ -1,0 +1,104 @@
+# Audio v3 : sources de `audio.analyse`
+
+`audio.analyse` (catégorie Canaux) analyse une entrée audio et publie sept canaux : `basses`,
+`mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`. Il a deux
+sources, au choix du paramètre `source`. Le lecteur de fichier (`audio.lecteur`) est décrit dans
+`docs/lecteur-audio.md` ; la différence est résumée plus bas.
+
+## Paramètres
+
+| Id | Rôle |
+|---|---|
+| `source` | `Périphérique` (0, défaut des projets existants) ou `Fichier` (1) |
+| `device` | source Périphérique : entrée ou sortie à écouter (vide : entrée par défaut) |
+| `fichier` | source Fichier : chemin du fichier, relatif au projet (ou absolu) |
+| `lecture`, `boucle` | source Fichier : transport (lecture en cours, reprise en boucle) |
+| `muet` | source Fichier : analyse seule, sans son |
+| `gain`, `lissage` | appliqués aux bandes et au niveau dans les deux sources |
+
+## Source Périphérique
+
+Le nœud écoute un périphérique (il ne lit rien et ne joue rien). Le champ `device` est choisi dans
+la liste « Son à analyser » du panneau du nœud, en deux groupes :
+
+- **Son joué par la machine** : `sortie système` (le monitor de la sortie par défaut sous Linux,
+  le loopback WASAPI de la sortie par défaut sous Windows), puis une entrée `sortie : <nom>` pour
+  chaque sortie audio de la machine. Une telle entrée capte, en loopback, **ce qui est joué sur
+  cette sortie précise** : c'est le cas à utiliser avec une carte son externe (voir plus bas).
+- **Entrées (micro, carte son)** : l'entrée par défaut du système, puis les entrées cpal
+  (micro, entrée de carte son).
+
+Le nom est stocké tel quel dans `device` (`sortie : <nom>` pour une sortie). Si le périphérique
+n'existe plus (débranché, renommé), le panneau affiche « (indisponible) », le nœud signale l'erreur
+et réessaie d'ouvrir l'entrée toutes les 2 s. La liste est mise à jour toutes les 5 s.
+
+## Source Fichier
+
+Le nœud analyse un fichier mp3, wav, flac ou ogg (le même décodage que `audio.lecteur`, en Rust
+pur). Le décodage se fait dans un fil de fond : le rendu n'attend pas.
+
+- `fichier` : chemin relatif au dossier du projet, ou absolu. Choisi avec « Fichier audio… » puis
+  « Parcourir… » dans le panneau.
+- `lecture` : lit ou met en pause. `boucle` : reprend le fichier au début en fin de fichier.
+- `muet` faux (défaut) : le fichier est joué sur **la sortie audio par défaut** de la machine,
+  et l'analyse suit ce son. Le paramètre `device` n'est pas utilisé dans cette source.
+- `muet` vrai : analyse seule. Une horloge interne fait avancer le fichier, aucun son n'est joué.
+- Sans carte son (Xvfb, périphérique perdu) : même chose que `muet`, l'info du nœud l'indique.
+- Commandes `lecture`, `pause` et `aller_a` (position en secondes) agissent sur le fichier via
+  `Engine::commande`, comme pour `audio.lecteur`.
+- Fichier absent, illisible ou sans nom choisi : erreur lisible sur le nœud, sans blocage du rendu.
+
+Les canaux publiés sont seulement les sept canaux d'analyse. Le transport (`playing`, `bpm`,
+`beats`, `beat`, `bar`, `pulse`, `position`, `duree`) n'existe que sur `audio.lecteur`.
+
+## Carte son externe sous Windows
+
+But : analyser la musique envoyée vers une carte son externe (interface audio USB, carte de
+sortie dédiée) alors que la sortie système de Windows reste sur autre chose (haut-parleurs,
+casque, écran HDMI).
+
+1. Vérifier que la carte apparaît dans les sorties de Windows (Paramètres, Système, Son).
+2. Dans Projekt, sur le nœud `audio.analyse` en source Périphérique, ouvrir la liste « Son à
+   analyser » et choisir **`sortie : <nom de la carte>`** dans le groupe « Son joué par la machine ».
+3. Faire jouer la musique vers cette carte : dans le lecteur utilisé (VLC, navigateur, Ableton),
+   régler la sortie sur la carte. Windows ne redirige rien tout seul : le loopback capte ce qui
+   passe par cette sortie.
+4. Contrôler le nœud : le panneau ne doit pas afficher d'erreur, et les canaux bougent.
+
+Rappels :
+
+- `sortie système` suit la sortie **par défaut** de Windows : il ne voit pas la carte si elle n'est
+  pas la sortie par défaut. C'est pour cela que `sortie : <nom>` existe.
+- `sortie : <nom>` n'envoie aucun son vers la carte : il écoute seulement. Pour faire sortir la
+  musique, c'est le lecteur (ou Windows) qui la dirige vers la carte.
+- Si la carte est débranchée ou renommée, le nom devient « (indisponible) » : la reprendre dans la
+  liste une fois la carte rebranchée (ou après renommage).
+- Dans le paquet Windows « Deus Ex Solaris », les nœuds `audio.analyse` écoutent par défaut la
+  sortie système ; les avoir réglés sur une sortie précise est donc un choix à faire à la main.
+
+Point à vérifier sur une vraie machine : la capture par loopback de la carte choisie (la vérification
+faite à ce jour est celle de la compilation croisée et des tests sous Linux ; voir `docs/windows-v3.md`).
+
+## Différences avec `audio.lecteur`
+
+| | `audio.lecteur` | `audio.analyse` (source Fichier) | `audio.analyse` (source Périphérique) |
+|---|---|---|---|
+| Rôle | lit un fichier et l'analyse | analyse un fichier, le joue ou non | écoute une entrée ou une sortie |
+| Son joué | sur la sortie choisie (`device`) | sur la sortie par défaut, ou muet | aucun |
+| Horloge | celle de la sortie audio | celle de la sortie, ou interne si muet | - |
+| Canaux | transport et analyse | analyse seulement | analyse seulement |
+| Usage typique | musique de séance avec transport | fichier analysé sans nœud de transport | musique jouée ailleurs (sortie système, carte externe, micro) |
+
+## Tests
+
+- `cargo test -p projekt-graph` : `analyse_audio_dans_le_registre_avec_ses_parametres` (liste des
+  paramètres de `audio.analyse`, valeur par défaut de `source`).
+- `cargo test -p projekt-engine` : `source_fichier_donne_des_attaques_aux_bons_instants` (fichier
+  généré par ffmpeg, sauté si ffmpeg manque), `fichier_absent_donne_une_erreur_sans_bloquer`,
+  `source_fichier_sans_nom_donne_une_erreur`.
+- `cargo test -p projekt-audio` : décodage (wav, mp3, flac, ogg), transport et analyse du lecteur.
+
+Les descriptions MCP (`describe_capabilities`, `describe_node`) sont lues dans le registre de
+nœuds : les paramètres `source`, `fichier`, `lecture`, `boucle` et `muet` y figurent sans code
+supplémentaire. La liste des sorties disponibles n'est pas exposée par le MCP (elle dépend de la
+machine) : `device` s'écrit alors avec le nom exact affiché dans la liste de l'application.
