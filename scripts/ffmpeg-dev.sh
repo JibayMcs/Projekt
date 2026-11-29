@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Télécharge et décompresse un build partagé (shared, avec include/ et lib/) de ffmpeg
 # de BtbN dans ~/.cache/projekt/ffmpeg-dev/<linux|win>/ (hors du dépôt). Idempotent.
-# Usage : scripts/ffmpeg-dev.sh linux|win|win-gpl
-#   linux   : build GPL partagé, pour les essais sous Linux (Projekt lie l'ffmpeg du système) ;
+# Usage : scripts/ffmpeg-dev.sh linux|linux-lgpl|win|win-gpl
+#   linux      : build GPL partagé, pour les essais sous Linux (Projekt lie l'ffmpeg du système) ;
+#   linux-lgpl : build LGPL partagé, celui qui se livre avec Projekt sous Linux (archive de release) ;
 #   win     : build LGPL partagé, celui qui se livre avec Projekt (voir docs/video-v3.md) ;
 #   win-gpl : build GPL (x264 / x265), pour la sonde d'essai seulement.
 # Empreinte : si PROJEKT_FFMPEG_SHA256 est défini, l'archive doit avoir exactement ce SHA-256,
@@ -18,10 +19,11 @@ API="https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"
 
 # DOSSIER : sous-dossier du cache ; PLATEFORME : linux ou win (pour les variables exportées).
 case "$CIBLE" in
+  linux-lgpl) MOTIF='ffmpeg-n[0-9.]*-latest-linux64-lgpl-shared-[0-9.]*\.tar\.xz'; DOSSIER=linux-lgpl; PLATEFORME=linux ;;
   linux)   MOTIF='ffmpeg-n[0-9.]*-latest-linux64-gpl-shared-[0-9.]*\.tar\.xz'; DOSSIER=linux; PLATEFORME=linux ;;
   win)     MOTIF='ffmpeg-n[0-9.]*-latest-win64-lgpl-shared-[0-9.]*\.zip'; DOSSIER=win-lgpl; PLATEFORME=win ;;
   win-gpl) MOTIF='ffmpeg-n[0-9.]*-latest-win64-gpl-shared-[0-9.]*\.zip'; DOSSIER=win; PLATEFORME=win ;;
-  *) echo "usage : $0 linux|win|win-gpl" >&2; exit 2 ;;
+  *) echo "usage : $0 linux|linux-lgpl|win|win-gpl" >&2; exit 2 ;;
 esac
 
 # Vérifie l'empreinte SHA-256 de l'archive (épinglée ou seulement affichée).
