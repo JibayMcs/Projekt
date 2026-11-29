@@ -31,8 +31,39 @@ enum Source {
     /// Entrée cpal, nommée comme dans [`peripheriques`].
     Entree(String),
     SortieSysteme,
-    /// Source monitor PulseAudio, nommée comme dans [`peripheriques`].
+    /// Source monitor PulseAudio désignée par son ancien nom technique (« xxx.monitor »), encore
+    /// reconnue pour les projets déjà enregistrés.
     Moniteur(String),
+    /// Sortie précise captée en loopback, nommée « sortie : <nom> » dans [`peripheriques`].
+    SortieLoopback(String),
+}
+
+/// Préfixe des sorties précises dans [`peripheriques`].
+pub const PREFIXE_SORTIE: &str = "sortie : ";
+
+/// Catégorie d'un périphérique proposé, pour l'interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Genre {
+    /// Entrée (micro, ligne, mélangeur...).
+    Entree,
+    /// Sortie précise captée en loopback (« sortie : <nom> »).
+    SortieLoopback,
+    /// La sortie par défaut de la machine ([`SORTIE_SYSTEME`]).
+    SortieSysteme,
+}
+
+/// Catégorie du périphérique `nom` (un ancien nom « xxx.monitor » compte comme sortie).
+pub fn genre_de(nom: &str) -> Genre {
+    match source_de(nom) {
+        Source::SortieSysteme => Genre::SortieSysteme,
+        Source::SortieLoopback(_) | Source::Moniteur(_) => Genre::SortieLoopback,
+        Source::EntreeDefaut | Source::Entree(_) => Genre::Entree,
+    }
+}
+
+/// Nom proposé pour la sortie `nom`.
+fn nom_de_sortie(nom: &str) -> String {
+    format!("{PREFIXE_SORTIE}{nom}")
 }
 
 /// Vrai pour un nom de source monitor PulseAudio (sortie système ou monitor d'un sink donné).
@@ -46,6 +77,8 @@ fn source_de(nom: &str) -> Source {
         Source::EntreeDefaut
     } else if nom == SORTIE_SYSTEME {
         Source::SortieSysteme
+    } else if let Some(sortie) = nom.strip_prefix(PREFIXE_SORTIE) {
+        Source::SortieLoopback(sortie.to_string())
     } else if est_moniteur(nom) {
         Source::Moniteur(nom.to_string())
     } else {
@@ -53,10 +86,12 @@ fn source_de(nom: &str) -> Source {
     }
 }
 
-/// Liste proposée : la sortie système en tête, puis les monitors, puis les entrées cpal.
-fn composer_liste(moniteurs: Vec<String>, entrees: Vec<String>) -> Vec<String> {
+/// Liste proposée : la sortie système en tête, puis les sorties précises (« sortie : <nom> »),
+/// puis les entrées cpal.
+fn composer_liste(sorties: Vec<String>, entrees: Vec<String>) -> Vec<String> {
     let mut liste = vec![SORTIE_SYSTEME.to_string()];
-    for nom in moniteurs.into_iter().chain(entrees) {
+    let sorties = sorties.iter().map(|n| nom_de_sortie(n));
+    for nom in sorties.chain(entrees) {
         if !liste.contains(&nom) {
             liste.push(nom);
         }
@@ -246,8 +281,9 @@ struct CachePeripheriques {
 static CACHE_PERIPHERIQUES: Mutex<CachePeripheriques> =
     Mutex::new(CachePeripheriques { liste: None, maj: None, en_cours: false });
 
-/// Périphériques proposés sur cette machine : [`SORTIE_SYSTEME`] en tête, puis (Linux) les sources
-/// monitor PulseAudio / PipeWire, puis les entrées cpal. Une liste vide n'est jamais renvoyée :
+/// Périphériques proposés sur cette machine : [`SORTIE_SYSTEME`] en tête, puis les sorties
+/// précises sous la forme « sortie : <nom> » (Windows : sorties WASAPI ; Linux : monitors des sinks
+/// PulseAudio / PipeWire), puis les entrées cpal. Une liste vide n'est jamais renvoyée :
 /// la sortie système y figure toujours.
 ///
 /// N'attend jamais l'énumération : renvoie la dernière liste connue (la sortie système seule
@@ -263,28 +299,57 @@ pub fn peripheriques() -> Vec<String> {
     cache.liste.clone().unwrap_or_else(|| composer_liste(Vec::new(), Vec::new()))
 }
 
+/// Comme [`peripheriques`], avec la catégorie de chaque périphérique.
+pub fn peripheriques_par_genre() -> Vec<(String, Genre)> {
+    peripheriques()
+        .into_iter()
+        .map(|nom| {
+            let genre = genre_de(&nom);
+            (nom, genre)
+        })
+        .collect()
+}
+
 /// Corps du thread de fond de [`peripheriques`] : énumère puis publie la liste dans le cache.
 fn actualiser_peripheriques() {
     let entrees = match cpal::default_host().input_devices() {
         Ok(it) => it.map(|d| nom_du_peripherique(&d)).collect(),
         Err(_) => Vec::new(),
     };
-    let liste = composer_liste(moniteurs(), entrees);
+    let liste = composer_liste(sorties(), entrees);
     let mut cache = CACHE_PERIPHERIQUES.lock().unwrap_or_else(|e| e.into_inner());
     cache.liste = Some(liste);
     cache.maj = Some(Instant::now());
     cache.en_cours = false;
 }
 
-/// Sources monitor de PulseAudio (Linux seulement ; vide ailleurs ou si le serveur ne répond pas).
+/// Sorties précises de la machine, sans préfixe (Linux : description des sinks PulseAudio ;
+/// ailleurs : périphériques de sortie cpal, captés en loopback). Vide si l'énumération échoue.
 #[cfg(target_os = "linux")]
-fn moniteurs() -> Vec<String> {
-    pulse::moniteurs().unwrap_or_default()
+fn sorties() -> Vec<String> {
+    pulse::moniteurs()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(_, description)| description)
+        .collect()
 }
 
 #[cfg(not(target_os = "linux"))]
-fn moniteurs() -> Vec<String> {
-    Vec::new()
+fn sorties() -> Vec<String> {
+    match cpal::default_host().output_devices() {
+        Ok(it) => it.map(|d| nom_du_peripherique(&d)).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Source monitor du sink désigné par `nom` : sa description ou son monitor, dans les sorties
+/// `(monitor, description)` du serveur.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn resoudre_moniteur(nom: &str, sorties: &[(String, String)]) -> Option<String> {
+    sorties
+        .iter()
+        .find(|(moniteur, description)| description == nom || moniteur == nom)
+        .map(|(moniteur, _)| moniteur.clone())
 }
 
 fn nom_du_peripherique(d: &cpal::Device) -> String {
@@ -333,6 +398,7 @@ fn ouvrir(peripherique: &str, partage: &Arc<Partage>) -> Result<Ouverture, Strin
     match source_de(peripherique) {
         Source::SortieSysteme => ouvrir_sortie_systeme(partage),
         Source::Moniteur(nom) => ouvrir_pulse(&nom, partage),
+        Source::SortieLoopback(nom) => ouvrir_sortie(&nom, partage),
         Source::EntreeDefaut => {
             let appareil = cpal::default_host()
                 .default_input_device()
@@ -372,6 +438,30 @@ fn ouvrir_sortie_systeme(partage: &Arc<Partage>) -> Result<Ouverture, String> {
     let config = appareil
         .default_output_config()
         .map_err(|e| format!("configuration de la sortie : {e}"))?;
+    flux_cpal(&appareil, config, partage)
+}
+
+/// Sortie précise en loopback. Sous Linux : le monitor du sink de ce nom.
+#[cfg(target_os = "linux")]
+fn ouvrir_sortie(nom: &str, partage: &Arc<Partage>) -> Result<Ouverture, String> {
+    let sorties = pulse::moniteurs().map_err(|e| format!("sortie « {nom} » : {e}"))?;
+    let moniteur = resoudre_moniteur(nom, &sorties)
+        .ok_or_else(|| format!("périphérique de sortie introuvable : {nom}"))?;
+    ouvrir_pulse(&moniteur, partage)
+}
+
+/// Sortie précise en loopback. Sous Windows : flux d'entrée cpal construit sur le périphérique de
+/// sortie (loopback WASAPI).
+#[cfg(not(target_os = "linux"))]
+fn ouvrir_sortie(nom: &str, partage: &Arc<Partage>) -> Result<Ouverture, String> {
+    let appareil = cpal::default_host()
+        .output_devices()
+        .map_err(|e| format!("liste des sorties audio impossible : {e}"))?
+        .find(|d| nom_du_peripherique(d) == nom)
+        .ok_or_else(|| format!("périphérique de sortie introuvable : {nom}"))?;
+    let config = appareil
+        .default_output_config()
+        .map_err(|e| format!("configuration de la sortie « {nom} » : {e}"))?;
     flux_cpal(&appareil, config, partage)
 }
 
@@ -485,6 +575,10 @@ mod tests {
             Source::Moniteur("alsa_output.pci-0000_00_1f.3.hdmi-stereo.monitor".into())
         );
         assert_eq!(
+            source_de("sortie : Speakers (BEHRINGER UMC 404HD 192k)"),
+            Source::SortieLoopback("Speakers (BEHRINGER UMC 404HD 192k)".into())
+        );
+        assert_eq!(
             source_de("Microphone (USB)"),
             Source::Entree("Microphone (USB)".into())
         );
@@ -493,10 +587,13 @@ mod tests {
     #[test]
     fn liste_commence_par_la_sortie_systeme_sans_doublon() {
         let liste = composer_liste(
-            vec!["x.monitor".into(), "Micro".into()],
-            vec!["Micro".into(), "Carte".into()],
+            vec!["HDMI".into(), "Speakers".into(), "HDMI".into()],
+            vec!["Micro".into(), "Carte".into(), "Micro".into()],
         );
-        assert_eq!(liste, [SORTIE_SYSTEME, "x.monitor", "Micro", "Carte"]);
+        assert_eq!(
+            liste,
+            [SORTIE_SYSTEME, "sortie : HDMI", "sortie : Speakers", "Micro", "Carte"]
+        );
         assert_eq!(composer_liste(vec![], vec![]), [SORTIE_SYSTEME]);
     }
 
@@ -512,5 +609,49 @@ mod tests {
         }
         assert!(!entree.ouvert());
         assert_eq!(entree.instantane(), Instantane::default());
+    }
+
+    #[test]
+    fn genres_des_peripheriques() {
+        assert_eq!(genre_de(SORTIE_SYSTEME), Genre::SortieSysteme);
+        assert_eq!(genre_de("sortie : HDMI"), Genre::SortieLoopback);
+        assert_eq!(genre_de("x.monitor"), Genre::SortieLoopback);
+        assert_eq!(genre_de("@DEFAULT_MONITOR@"), Genre::SortieLoopback);
+        assert_eq!(genre_de("Micro"), Genre::Entree);
+        assert_eq!(genre_de(""), Genre::Entree);
+    }
+
+    #[test]
+    fn ancien_nom_de_moniteur_reste_reconnu_et_resolu() {
+        let sorties = vec![
+            ("alsa_output.hdmi.monitor".to_string(), "HDMI".to_string()),
+            ("alsa_output.usb.monitor".to_string(), "Carte USB".to_string()),
+        ];
+        assert_eq!(
+            source_de("alsa_output.usb.monitor"),
+            Source::Moniteur("alsa_output.usb.monitor".into())
+        );
+        assert_eq!(
+            resoudre_moniteur("Carte USB", &sorties).as_deref(),
+            Some("alsa_output.usb.monitor")
+        );
+        assert_eq!(
+            resoudre_moniteur("alsa_output.hdmi.monitor", &sorties).as_deref(),
+            Some("alsa_output.hdmi.monitor")
+        );
+        assert_eq!(resoudre_moniteur("Débranchée", &sorties), None);
+    }
+
+    #[test]
+    fn sortie_absente_donne_une_erreur_lisible() {
+        let entree = partage("sortie : projekt-test-absente-42");
+        for _ in 0..300 {
+            if entree.erreur().is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!entree.ouvert());
+        assert!(entree.erreur().is_some());
     }
 }
