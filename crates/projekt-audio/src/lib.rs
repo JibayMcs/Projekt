@@ -9,7 +9,8 @@
 //! - [`LecteurFichier`] : lecture d'un fichier mp3, wav, flac ou ogg (décodage Rust pur), avec ou
 //!   sans sortie audio, et son analyse.
 //! - [`SORTIE_SYSTEME`] : le son joué par la machine (monitor de la sortie par défaut sous Linux,
-//!   loopback WASAPI sous Windows), proposé en tête de [`peripheriques`].
+//!   loopback WASAPI sous Windows), proposé en tête de [`peripheriques`], suivi des sorties précises « sortie : <nom> » captées en
+//!   loopback ([`Genre`] distingue les catégories).
 
 mod analyse;
 mod decodage;
@@ -21,7 +22,10 @@ mod service;
 pub use analyse::{Analyseur, FENETRE, Mesure, PAS};
 pub use decodage::{Piste, decoder};
 pub use lecteur::{LecteurFichier, sorties, transport};
-pub use service::{EntreeAudio, Instantane, SORTIE_SYSTEME, partage, peripheriques};
+pub use service::{
+    EntreeAudio, Genre, Instantane, PREFIXE_SORTIE, SORTIE_SYSTEME, genre_de, partage, peripheriques,
+    peripheriques_par_genre,
+};
 
 /// Noms des canaux publiés par une entrée, dans l'ordre de [`Instantane::valeurs`].
 pub const NOMS_CANAUX: [&str; 7] = [
