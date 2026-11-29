@@ -14,6 +14,7 @@ pub mod code;
 pub mod commentaires;
 pub mod courbes;
 pub mod deposer;
+pub mod diagnostic_audio;
 pub mod ecrans;
 pub mod essai;
 pub mod gpu;

@@ -23,8 +23,8 @@ const CANAUX: u8 = 2;
 /// Frames par bloc lu (10 ms à 48 kHz).
 const FRAMES_PAR_BLOC: usize = 480;
 
-/// Noms des sources monitor disponibles sur le serveur PulseAudio / PipeWire.
-pub fn moniteurs() -> Result<Vec<String>, String> {
+/// Sorties du serveur PulseAudio / PipeWire : (source monitor du sink, description lisible du sink).
+pub fn moniteurs() -> Result<Vec<(String, String)>, String> {
     let ml = Rc::new(RefCell::new(
         Mainloop::new().ok_or("boucle PulseAudio impossible")?,
     ));
@@ -44,12 +44,16 @@ pub fn moniteurs() -> Result<Vec<String>, String> {
     let trouves = Rc::new(RefCell::new(Vec::new()));
     let fini = Rc::new(Cell::new(false));
     let (t, f) = (trouves.clone(), fini.clone());
-    let _operation = ctx.introspect().get_source_info_list(move |resultat| match resultat {
+    let _operation = ctx.introspect().get_sink_info_list(move |resultat| match resultat {
         ListResult::Item(info) => {
-            if info.monitor_of_sink.is_some()
-                && let Some(nom) = info.name.as_deref()
-            {
-                t.borrow_mut().push(nom.to_string());
+            if let Some(moniteur) = info.monitor_source_name.as_deref() {
+                let description = info
+                    .description
+                    .as_deref()
+                    .or(info.name.as_deref())
+                    .unwrap_or(moniteur);
+                t.borrow_mut()
+                    .push((moniteur.to_string(), description.to_string()));
             }
         }
         ListResult::End | ListResult::Error => f.set(true),

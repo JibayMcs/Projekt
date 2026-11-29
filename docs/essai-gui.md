@@ -38,7 +38,9 @@ diagnostiquer.
 - L'enregistrement automatique (autosave) écrit dans le dossier temporaire : `XDG_CONFIG_HOME`,
   `XDG_DATA_HOME` et `XDG_CACHE_HOME` pointent vers `$TMPDIR`. La session réelle de l'utilisateur
   (`~/.config/projekt/autosave.projekt`) n'est pas touchée.
-- `PROJEKT_MCP=0` et `--sans-mcp` : aucun serveur MCP n'est démarré.
+- `PROJEKT_MCP=0` et `--sans-mcp` : aucun serveur MCP n'est démarré. Le banc fixe en plus
+  `PROJEKT_MCP_PORT=47921` et `PROJEKT_LINK_PORT=47920` : les ports 47810 (Projekt Link) et 47811
+  (MCP) de la session réelle ne sont jamais utilisés.
 - Le dossier temporaire est supprimé à la fin, y compris après une interruption.
 
 ## Format du scénario
@@ -63,6 +65,7 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `glisser <x1> <y1> <x2> <y2>` | Glisser (bouton gauche) du point 1 au point 2, par exemple d'une ligne de la bibliothèque vers l'éditeur |
 | `deposer <chemin...>` | Dépôt de fichiers (chemins relatifs à la racine du dépôt) au point où se trouve la souris : le serveur X privé ne sait pas simuler un glisser-déposer du gestionnaire de fichiers, l'application lit `<positions>.json.depot` (voir `Positions::depot_demande`) |
 | `touche <combinaison>` | Touche ou combinaison xdotool (`ctrl+a`, `Home`, `F`) |
+| `clic-source-audio` | Clic au centre de la liste « Son à analyser » du panneau (nœud `audio.analyse`), relevée par l'aide d'essai (attend 20 s au plus). Ouvre la liste, qui se capture |
 | `attendre-noeud <nom>` | Attend (20 s au plus) que le nœud soit relevé dans l'éditeur |
 | `verifier-noeud <nom>` | Échec si le nœud est absent de l'éditeur ou hors de sa zone visible. Sinon, note sa position et sa largeur |
 
@@ -123,6 +126,12 @@ Tous les scénarios utilisent `examples/v3/soleil.projekt`.
   x3,1 après 5 crans).
 - `scripts/essai-gui/dezoom.essai` : zoom x3, puis dézoom jusqu'à environ la taille d'origine
   (x0,3 par rapport au zoom précédent).
+- `scripts/essai-gui/parametres-source-audio.essai` (projet minimal `parametres-source-audio.projekt`,
+  deux nœuds `audio.analyse`) : clique le nœud « Analyse audio (sortie système) », vérifie qu'il est
+  dans le panneau, ouvre la liste « Son à analyser » (capture : groupes « Son joué par la machine »
+  et « Entrées », mode Fichier, texte d'aide, vumètre). Puis le nœud « Analyse audio (carte externe) »,
+  dont la sortie n'existe pas sur cette machine : la liste l'affiche « (indisponible) », et le nœud
+  signale « aucun son capté » après quelques secondes sans son.
 
 Exemple de sortie du scénario composant : `target/essai-gui/composant/09-verifier-noeud-mouvement.png`
 montre le composant ouvert avec ses nœuds.

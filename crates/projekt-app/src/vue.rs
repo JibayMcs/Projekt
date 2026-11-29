@@ -2,11 +2,13 @@
 //! `Command` appliquée par l'`History` : le viewer ne touche jamais au graphe directement
 //! (ni au `Snarl`, qui est resynchronisé depuis le graphe à l'image suivante).
 
+use std::time::Instant;
+
 use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
 use egui_snarl::ui::{PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
-use projekt_graph::{Command, Commentaire, GenreCommentaire, History, NodeId, PortRef, PortType, composant, registry};
+use projekt_graph::{Command, Commentaire, GenreCommentaire, History, NodeId, ParamValue, PortRef, PortType, composant, registry};
 
 use crate::apercus::Apercus;
 use crate::courbes::{self, HistoriqueCanaux};
@@ -327,6 +329,8 @@ pub struct Vue<'a> {
     pub epingles: &'a std::collections::BTreeSet<NodeId>,
     /// Badge de coût GPU sur chaque nœud (menu Vue).
     pub afficher_couts: bool,
+    /// Depuis quand chaque nœud `audio.analyse` capte un périphérique ouvert sans son.
+    pub silences: &'a crate::diagnostic_audio::Silences,
 }
 
 /// Libellé d'un port : coloré du type, avec le type en infobulle.
@@ -533,6 +537,22 @@ impl Vue<'_> {
         }
         if let Some(i) = self.moteur.info(id) {
             texte_fixe(ui, mini.x, egui::RichText::new(i).small().color(theme::TEXTE_DOUX));
+        }
+        // Source Périphérique d'une analyse audio : vumètre du niveau capté, alerte sans son.
+        if kind.is_some_and(|d| d.id == "audio.analyse")
+            && self.history.graph().node(id).is_some_and(|n| !crate::diagnostic_audio::mode_fichier(n.params.get("source")))
+            && !self.moteur.canaux(id).is_empty()
+        {
+            let niveau = self.moteur.canaux(id).iter().find(|(n, _)| n == "niveau").map_or(0.0, |(_, v)| *v);
+            crate::diagnostic_audio::vumetre(ui, mini.x, niveau, 6.0 * k);
+            if self.silences.alerte(id, Instant::now()) {
+                let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
+                    Some(ParamValue::Texte(t)) => t.clone(),
+                    _ => String::new(),
+                };
+                let message = crate::diagnostic_audio::message_alerte(&device);
+                texte_fixe(ui, mini.x, egui::RichText::new(message).small().color(theme::AVERTISSEMENT));
+            }
         }
         // Pastille de modulation : « param <- Source.canal » et valeur courante animée.
         if let Some(n) = self.history.graph().node(id) {
