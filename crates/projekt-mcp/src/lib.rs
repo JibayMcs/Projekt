@@ -191,6 +191,11 @@ pub trait Host {
     fn examples_folder(&self) -> Option<PathBuf> {
         None
     }
+    /// Extra description of a node, added to `describe_node` as `details` (for example the
+    /// capture devices and their formats for `texture.camera`). None by default.
+    fn node_details(&mut self, _node: NodeId) -> Option<Value> {
+        None
+    }
 }
 
 /// Request from a tool to the application.
@@ -211,6 +216,7 @@ pub enum Request {
     Transport(TransportRequest),
     Examples,
     Performance,
+    NodeDetails(NodeId),
 }
 
 /// Response from the application, in the same shape as the request.
@@ -229,6 +235,7 @@ pub enum Response {
     Transport(Result<Value, String>),
     Examples(Option<PathBuf>),
     Performance(Result<Value, String>),
+    NodeDetails(Option<Value>),
 }
 
 pub(crate) struct Message {
@@ -282,6 +289,7 @@ fn respond(host: &mut dyn Host, m: Message) {
         Request::Transport(d) => Response::Transport(host.transport(d)),
         Request::Examples => Response::Examples(host.examples_folder()),
         Request::Performance => Response::Performance(host.performance()),
+        Request::NodeDetails(node) => Response::NodeDetails(host.node_details(node)),
     };
     let _ = m.response.send(r);
 }

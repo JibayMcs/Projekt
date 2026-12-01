@@ -8,8 +8,9 @@ license.workspace = true
 
 [features]
 # Lecture vidéo (ffmpeg système sous Linux, voir docs/video-v3.md). Sans elle, le nœud
-# texture.video existe mais signale que la vidéo n'est pas compilée.
-video = ["dep:projekt-video", "projekt-video/ffmpeg"]
+# texture.video existe mais signale que la vidéo n'est pas compilée. The camera input
+# (`texture.camera`, projekt-video's `camera` module) needs no ffmpeg and is always built.
+video = ["projekt-video/ffmpeg"]
 
 [dependencies]
 projekt-i18n = { path = "../projekt-i18n" }
@@ -25,7 +26,7 @@ ab_glyph = "0.2"
 epaint_default_fonts = "0.37"
 inventory.workspace = true
 gltf.workspace = true
-projekt-video = { path = "../projekt-video", optional = true }
+projekt-video = { path = "../projekt-video" }
 # État Ableton (Projekt Link) lu par les nœuds `ableton.*` ; absent en headless, injectable.
 projekt-link = { path = "../projekt-link" }
 # Entrée audio (cpal) et analyse des bandes, pour le nœud `audio.analyse` ; ouverte seulement

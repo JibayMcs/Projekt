@@ -3461,6 +3461,7 @@ dependencies = [
  "projekt-link",
  "projekt-link-core",
  "projekt-mcp",
+ "projekt-video",
  "rfd",
  "ring",
  "rmcp",
@@ -3563,8 +3564,11 @@ name = "projekt-video"
 version = "0.4.0"
 dependencies = [
  "ffmpeg-next",
+ "image",
+ "libc",
  "projekt-i18n",
  "thiserror 2.0.21",
+ "windows",
 ]
 
 [[package]]

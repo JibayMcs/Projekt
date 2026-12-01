@@ -2310,6 +2310,12 @@ impl App {
                                 (name != current).then(|| ParamValue::Text(name))
                             }
                         }
+                    } else if crate::camera_input::has_list(&node.kind, &p.id) {
+                        let device = match node.params.get("device") {
+                            Some(ParamValue::Text(t)) => t.clone(),
+                            _ => String::new(),
+                        };
+                        crate::camera_input::list_widget(ui, n, p, &current, &device, !bound)
                     } else {
                         let mut request = false;
                         let r = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner;
