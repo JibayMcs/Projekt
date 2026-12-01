@@ -317,6 +317,8 @@ pub struct ScenePass<'a> {
     /// Second target (location 1) and its optional resolution.
     pub second: Option<(&'a wgpu::TextureView, Option<&'a wgpu::TextureView>)>,
     pub depth: &'a wgpu::TextureView,
+    /// Keeps the depth buffer at the end of the pass (to read it afterwards).
+    pub keep_depth: bool,
     /// Clear color of the first target; the second is cleared to transparent.
     pub background: [f32; 4],
 }
@@ -349,7 +351,10 @@ impl<'a> ScenePass<'a> {
             color_attachments: &targets,
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: self.depth,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: if self.keep_depth { wgpu::StoreOp::Store } else { wgpu::StoreOp::Discard },
+                }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,

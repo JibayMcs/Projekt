@@ -15,6 +15,7 @@ pub mod code;
 pub mod comments;
 pub mod curves;
 pub mod keyframes_editor;
+pub mod channels_input;
 pub mod drop;
 pub mod audio_diagnostics;
 pub mod screens;

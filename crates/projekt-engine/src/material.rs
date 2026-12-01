@@ -19,8 +19,53 @@ pub struct Material {
     /// vertices along their normal.
     pub displacement: f32,
     pub displacement_texture: Option<wgpu::TextureView>,
-    /// Optional WGSL body: defines `fn material(s: Surface) -> Surface` (see `docs/scene-3d.md`).
+    /// Optional WGSL body: defines `fn material(s: Surface) -> Surface` (see `docs/scene-3d.md`),
+    /// or `fn material(s: Surface) -> vec4<f32>` for [`ShaderKind::Color`].
     pub shader: Option<String>,
+    /// What the `material` function of [`Material::shader`] returns.
+    pub shader_kind: ShaderKind,
+    /// Values `p1` to `p8` of a [`ShaderKind::Color`] shader.
+    pub shader_params: [f32; 8],
+    /// Colors `c1` and `c2` (linear RGBA) of a [`ShaderKind::Color`] shader.
+    pub shader_colors: [[f32; 4]; 2],
+    /// How the mesh is drawn: shaded surface (default), wireframe or points.
+    pub mode: RenderMode,
+    /// Wireframe: line width in pixels.
+    pub wire_width: f32,
+    /// Wireframe: linear RGB color of the lines.
+    pub wire_color: [f32; 3],
+    /// Wireframe: true draws only the lines (the surface is see-through), false draws them over
+    /// the shaded surface.
+    pub wire_edges_only: bool,
+    /// Points: diameter in pixels (at distance 0, see [`Material::point_attenuation`]).
+    pub point_size: f32,
+    /// Points: round sprites instead of squares.
+    pub point_round: bool,
+    /// Points: the size is divided by `1 + attenuation * distance to the camera`.
+    pub point_attenuation: f32,
+}
+
+/// How a mesh is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RenderMode {
+    /// Shaded triangles.
+    #[default]
+    Surface,
+    /// Edges of the triangles, as lines of constant pixel width.
+    Wireframe,
+    /// One screen-aligned sprite per vertex.
+    Points,
+}
+
+/// Contract of the `material` function of a material shader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShaderKind {
+    /// `fn material(s: Surface) -> Surface`: modifies the whole surface.
+    #[default]
+    Surface,
+    /// `fn material(s: Surface) -> vec4<f32>`: returns the base color (the lights still apply);
+    /// `p1`..`p8`, `c1`, `c2` and `emissive` are available.
+    Color,
 }
 
 impl Default for Material {
@@ -34,6 +79,16 @@ impl Default for Material {
             displacement: 0.0,
             displacement_texture: None,
             shader: None,
+            shader_kind: ShaderKind::Surface,
+            shader_params: [0.0; 8],
+            shader_colors: [[1.0; 4]; 2],
+            mode: RenderMode::Surface,
+            wire_width: 1.0,
+            wire_color: [1.0; 3],
+            wire_edges_only: true,
+            point_size: 4.0,
+            point_round: true,
+            point_attenuation: 0.0,
         }
     }
 }

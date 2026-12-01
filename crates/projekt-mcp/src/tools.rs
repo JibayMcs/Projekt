@@ -92,11 +92,15 @@ pub struct ArrangeNodesParams {
 pub enum Language {
     Wgsl,
     Glsl,
+    /// Material of a 3D object (`geometry.shader_material`): WGSL `fn material(s: Surface) -> vec4<f32>`.
+    Material,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateShaderParams {
-    /// Shader language: `wgsl` (function `image(uv, t)`) or `glsl` (GLSL 450 fragment).
+    /// Shader language: `wgsl` (function `image(uv, t)`), `glsl` (GLSL 450 fragment) or `material` (WGSL material of a 3D object,
+    /// function `material(s: Surface) -> vec4<f32>` returning the base color; `p1` to `p8`, `c1`, `c2` and `emissive` are
+    /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D).
     pub language: Language,
     /// Source code of the shader.
     pub code: String,
@@ -355,12 +359,13 @@ impl Tools {
 
     #[tool(
         name = "create_shader",
-        description = "Creates a shader node (WGSL or GLSL) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
+        description = "Creates a shader node (WGSL or GLSL, or the WGSL material of a 3D object with language `material`) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
     )]
     async fn create_shader(&self, Parameters(p): Parameters<CreateShaderParams>) -> CallToolResult {
         let kind = match p.language {
             Language::Wgsl => "texture.shader",
             Language::Glsl => "texture.glsl",
+            Language::Material => "geometry.shader_material",
         };
         let cmd = McpCommand::AddNode {
             kind: kind.into(),
@@ -381,7 +386,14 @@ impl Tools {
         match self.ask(Request::Errors).await {
             Ok(Response::Errors(r)) => {
                 let error = r.errors.iter().find(|e| e.node == id).map(|e| e.message.clone());
-                json_ok(json!({ "created": true, "id": id, "error": error, "note": r.note }))
+                let note = match (&r.note, kind) {
+                    (Some(n), _) => Some(n.clone()),
+                    (None, "geometry.shader_material") => Some(
+                        "the code is compiled once a geometry is connected to the `geometry` input".to_string(),
+                    ),
+                    _ => None,
+                };
+                json_ok(json!({ "created": true, "id": id, "error": error, "note": note }))
             }
             Ok(_) => unexpected(),
             Err(m) => text_error(m),
