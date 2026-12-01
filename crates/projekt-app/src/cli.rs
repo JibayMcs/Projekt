@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use projekt_engine::{Engine, new_headless};
 use projekt_graph::{Graph, NodeId};
-use projekt_mcp::Moment;
+use projekt_mcp::Instant as SnapshotInstant;
 use projekt_link::{LinkSnapshot, LinkState, TransportSnapshot};
 
 use crate::gpu;
@@ -145,7 +145,7 @@ fn info() -> Result<(), String> {
 /// Écrit le catalogue des types de nœuds (même source que l'outil MCP `describe_capabilities`).
 /// Ne crée ni fenêtre ni moteur GPU : le registre suffit.
 fn catalogue(fichier: Option<&Path>) -> Result<(), String> {
-    let texte = serde_json::to_string_pretty(&projekt_mcp::catalogue_json(crate::version(), crate::catalogue::description))
+    let texte = serde_json::to_string_pretty(&projekt_mcp::catalog_json(crate::version(), crate::catalogue::description))
         .map_err(|e| format!("catalogue : {e}"))?;
     match fichier {
         None => println!("{texte}"),
@@ -189,7 +189,7 @@ pub fn rendre_images_depuis(graphe: &Graph, temps: f32, images: u32, dossier: Op
 /// Le temps du projet vaut la position converti en secondes au tempo simulé ([`BPM_SNAPSHOT`]) :
 /// les nœuds vidéo en mode calé cherchent ainsi la même position que le transport.
 pub fn rendre_a_position(graphe: &Graph, position: f64, dossier: Option<&Path>) -> Result<image::RgbaImage, String> {
-    rendre_cadrage(graphe, None, Moment::Position(position), dossier)
+    rendre_cadrage(graphe, None, SnapshotInstant::Position(position), dossier)
 }
 
 /// Rend `noeud` (ou la sortie du projet si `None`) à l'instant `moment`, comme `--snapshot` et
@@ -199,12 +199,12 @@ pub fn rendre_a_position(graphe: &Graph, position: f64, dossier: Option<&Path>) 
 pub fn rendre_cadrage(
     graphe: &Graph,
     noeud: Option<NodeId>,
-    moment: Moment,
+    moment: SnapshotInstant,
     dossier: Option<&Path>,
 ) -> Result<image::RgbaImage, String> {
     match moment {
-        Moment::Temps(t) => rendre_images_avec(graphe, noeud, t, IMAGES_SNAPSHOT, dossier, None),
-        Moment::Position(p) => {
+        SnapshotInstant::Time(t) => rendre_images_avec(graphe, noeud, t, IMAGES_SNAPSHOT, dossier, None),
+        SnapshotInstant::Position(p) => {
             let temps = (p * 60.0 / BPM_SNAPSHOT) as f32;
             rendre_images_avec(graphe, noeud, temps, IMAGES_SNAPSHOT, dossier, Some(transport_arrete(p)))
         }
@@ -357,7 +357,7 @@ mod tests {
         let fichier = dossier.join("catalogue.json");
         assert_eq!(lancer(a(&["--catalogue-json", fichier.to_str().unwrap()])), 0);
         let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&fichier).unwrap()).unwrap();
-        let types = v["types_de_noeuds"].as_array().expect("types_de_noeuds");
+        let types = v["node_types"].as_array().expect("node_types");
         assert!(types.len() > 40, "{} types", types.len());
         for t in types {
             assert!(t["id"].as_str().is_some_and(|id| !id.is_empty()), "kind manquant : {t}");

@@ -58,17 +58,17 @@ pub fn lignes(graphe: &Graph, moteur: &Engine) -> Vec<LigneCout> {
 
 /// Rapport de l'outil MCP `get_performance`.
 pub fn rapport(graphe: &Graph, moteur: &Engine) -> Value {
-    let noeuds: Vec<Value> = lignes(graphe, moteur)
+    let nodes: Vec<Value> = lignes(graphe, moteur)
         .iter()
-        .map(|l| json!({ "noeud": l.id.0, "nom": l.nom, "type": l.kind, "gpu_ms": l.ms, "part_du_budget": l.part }))
+        .map(|l| json!({ "node": l.id.0, "name": l.nom, "type": l.kind, "gpu_ms": l.ms, "budget_share": l.part }))
         .collect();
     json!({
-        "disponible": moteur.gpu_timing_available(),
+        "available": moteur.gpu_timing_available(),
         "mode": moteur.gpu_timing_mode(),
-        "budget_image_ms": BUDGET_MS,
-        "gpu_image_ms": moteur.gpu_frame().map(|d| d.as_secs_f32() * 1000.0),
-        "cadence_sortie_ips": moteur.output_frame_rate(),
-        "noeuds": noeuds,
+        "frame_budget_ms": BUDGET_MS,
+        "gpu_frame_ms": moteur.gpu_frame().map(|d| d.as_secs_f32() * 1000.0),
+        "output_fps": moteur.output_frame_rate(),
+        "nodes": nodes,
     })
 }
 

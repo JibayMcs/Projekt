@@ -1,0 +1,314 @@
+//! Commands of the `apply_commands` batch: simple JSON on the MCP side, translated into the
+//! model's [`Command`], validated dry-run on a copy of the history, then applied as a block.
+
+use std::collections::BTreeMap;
+
+use projekt_graph::{Binding, Command, History, NodeId, Origin, ParamKind, ParamValue, registry};
+use rmcp::schemars::{self, JsonSchema};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Reference to a node: an existing id, or the `ref` of an `add_node` of the same batch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum McpNode {
+    /// Id of an existing node.
+    Id(u64),
+    /// Name given by `ref` to a node created earlier in the same batch.
+    Ref(String),
+}
+
+/// Port of a node.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct McpPort {
+    /// Node that owns the port: an id, or the `ref` of a node created earlier in the batch.
+    pub node: McpNode,
+    /// Name of the port (see `describe_capabilities`).
+    pub port: String,
+}
+
+/// One command of the batch (field `op`: name of the operation).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum McpCommand {
+    /// Adds a node. `params` sets parameters (JSON values: number, boolean, text, array of
+    /// 2 / 3 / 4 numbers for vec2 / vec3 / color).
+    AddNode {
+        /// Node type id (see `describe_capabilities`), for example `texture.color`.
+        kind: String,
+        /// Position in the editor, `[x, y]` (default `[0, 0]`).
+        #[serde(default)]
+        position: [f32; 2],
+        /// Display name of the node (absent: default name).
+        name: Option<String>,
+        /// Local name to designate this node in the following commands of the batch.
+        #[serde(rename = "ref")]
+        ref_: Option<String>,
+        /// Parameters to set, as `{param_id: value}`.
+        #[serde(default)]
+        params: BTreeMap<String, Value>,
+    },
+    /// Removes a node and its links.
+    RemoveNode { node: McpNode },
+    /// Connects an output (`from`) to an input (`to`).
+    Connect { from: McpPort, to: McpPort },
+    /// Removes the link between an output (`from`) and an input (`to`).
+    Disconnect { from: McpPort, to: McpPort },
+    /// Sets a parameter of a node. `value`: number, boolean, text, or array of 2 / 3 / 4 numbers.
+    SetParam { node: McpNode, param: String, value: Value },
+    /// Binds a numeric parameter to a channel of a Channels node: `channel * scale + offset`,
+    /// optionally clamped to `range` (`[min, max]`). `scale` defaults to 1, `offset` to 0.
+    BindModulation {
+        node: McpNode,
+        param: String,
+        /// Channels node that provides the channel.
+        source: McpNode,
+        channel: String,
+        scale: Option<f32>,
+        offset: Option<f32>,
+        range: Option<[f32; 2]>,
+    },
+    /// Removes the modulation binding of a parameter.
+    UnbindModulation { node: McpNode, param: String },
+    /// Moves a node to a position `[x, y]` in the editor.
+    MoveNode { node: McpNode, position: [f32; 2] },
+    /// Renames a node.
+    RenameNode { node: McpNode, name: String },
+    /// Arranges the nodes of a component from left to right (`component` absent: the root),
+    /// or only those of `nodes`. A single batch of moves.
+    ArrangeNodes { component: Option<McpNode>, nodes: Option<Vec<McpNode>> },
+    /// Groups nodes of the same level into a new component. `ref` designates it for the
+    /// following commands of the batch; its id is returned in `created_ids`.
+    Group {
+        nodes: Vec<McpNode>,
+        name: Option<String>,
+        #[serde(rename = "ref")]
+        ref_: Option<String>,
+    },
+    /// Ungroups a component: its content goes back to its level.
+    Ungroup { component: McpNode },
+    /// Exposes the parameter `param` of the node `node` (contained in `component`) under the name `name`.
+    ExposeParam { component: McpNode, node: McpNode, param: String, name: Option<String> },
+    /// Removes an exposed parameter from the component (the inner parameter does not change).
+    HideParam { component: McpNode, name: String },
+}
+
+/// Node created by a batch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CreatedId {
+    #[serde(rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub ref_: Option<String>,
+    pub id: u64,
+}
+
+/// Result of an applied batch.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatchResult {
+    pub created_ids: Vec<CreatedId>,
+    /// Revision of the graph after the batch.
+    pub revision: u64,
+}
+
+/// Validation error of a command of the batch (nothing is applied).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandError {
+    /// Position of the command in the batch (starting at 0).
+    pub index: usize,
+    pub message: String,
+}
+
+fn err(index: usize, message: impl Into<String>) -> CommandError {
+    CommandError { index, message: message.into() }
+}
+
+fn resolve(n: &McpNode, refs: &BTreeMap<String, NodeId>) -> Result<NodeId, String> {
+    match n {
+        McpNode::Id(i) => Ok(NodeId(*i)),
+        McpNode::Ref(r) => refs
+            .get(r.trim_start_matches('$'))
+            .copied()
+            .or_else(|| r.parse::<u64>().ok().map(NodeId))
+            .ok_or_else(|| format!("unknown reference: {r}")),
+    }
+}
+
+fn numbers<const N: usize>(v: &Value) -> Option<[f32; N]> {
+    let a = v.as_array()?;
+    if a.len() != N {
+        return None;
+    }
+    let mut out = [0.0; N];
+    for (o, x) in out.iter_mut().zip(a) {
+        *o = x.as_f64()? as f32;
+    }
+    Some(out)
+}
+
+/// Converts a JSON value into a parameter value, according to the expected kind (deduced from
+/// the JSON when the parameter is not known to the registry).
+fn param_value(v: &Value, kind: Option<ParamKind>) -> Result<ParamValue, String> {
+    let kind = kind.or(match v {
+        Value::Bool(_) => Some(ParamKind::Bool),
+        Value::Number(_) => Some(ParamKind::Float),
+        Value::String(_) => Some(ParamKind::Text),
+        Value::Array(a) => match a.len() {
+            2 => Some(ParamKind::Vec2),
+            3 => Some(ParamKind::Vec3),
+            4 => Some(ParamKind::Color),
+            _ => None,
+        },
+        _ => None,
+    });
+    let wrong = || format!("unexpected JSON value for a {kind:?} parameter: {v}");
+    match kind.ok_or_else(wrong)? {
+        ParamKind::Float => v.as_f64().map(|x| ParamValue::Float(x as f32)).ok_or_else(wrong),
+        ParamKind::Int => v
+            .as_i64()
+            .or_else(|| v.as_f64().filter(|x| x.fract() == 0.0).map(|x| x as i64))
+            .and_then(|x| i32::try_from(x).ok())
+            .map(ParamValue::Int)
+            .ok_or_else(wrong),
+        ParamKind::Bool => v.as_bool().map(ParamValue::Bool).ok_or_else(wrong),
+        ParamKind::Vec2 => numbers::<2>(v).map(ParamValue::Vec2).ok_or_else(wrong),
+        ParamKind::Vec3 => numbers::<3>(v).map(ParamValue::Vec3).ok_or_else(wrong),
+        ParamKind::Color => numbers::<4>(v).map(ParamValue::Color).ok_or_else(wrong),
+        ParamKind::Text => v.as_str().map(|s| ParamValue::Text(s.to_string())).ok_or_else(wrong),
+    }
+}
+
+/// Value of a parameter as simple JSON: number, boolean, text, or array of numbers for
+/// vectors and colors (the same format that `param_value` reads).
+pub fn value_json(v: &ParamValue) -> Value {
+    match v {
+        ParamValue::Float(x) => serde_json::json!(x),
+        ParamValue::Int(x) => serde_json::json!(x),
+        ParamValue::Bool(b) => Value::Bool(*b),
+        ParamValue::Vec2(a) => serde_json::json!(a),
+        ParamValue::Vec3(a) => serde_json::json!(a),
+        ParamValue::Color(a) => serde_json::json!(a),
+        ParamValue::Text(t) => Value::String(t.clone()),
+    }
+}
+
+fn param_kind(h: &History, node: NodeId, param: &str) -> Option<ParamKind> {
+    let kind = &h.graph().node(node)?.kind;
+    registry().get(kind)?.param(param).map(|p| p.type_)
+}
+
+/// Validates the batch on a copy of the history (all the errors are reported), then applies it
+/// as a block: a single history entry, undone by one `undo`. On error, the real history is
+/// not touched.
+pub fn apply_commands(h: &mut History, commands: Vec<McpCommand>) -> Result<BatchResult, Vec<CommandError>> {
+    let mut trial = h.clone();
+    let mut refs: BTreeMap<String, NodeId> = BTreeMap::new();
+    let mut created_ids = Vec::new();
+    let mut batch: Vec<Command> = Vec::new();
+    let mut errors = Vec::new();
+
+    for (i, c) in commands.iter().enumerate() {
+        let translated = translate(c, &trial, &refs);
+        let cmds = match translated {
+            Ok(cmds) => cmds,
+            Err(m) => {
+                errors.push(err(i, m));
+                continue;
+            }
+        };
+        // Only a node addition and a grouping create a node designated by the command:
+        // `created` only comes from their primitive (AddNode or Group), never from the settings.
+        let designated = match c {
+            McpCommand::AddNode { ref_, .. } | McpCommand::Group { ref_, .. } => Some(ref_),
+            _ => None,
+        };
+        for cmd in cmds {
+            match trial.apply(cmd.clone()) {
+                Ok(a) => {
+                    batch.push(cmd);
+                    if let (Some(id), Some(ref_)) = (a.created, designated) {
+                        if let Some(r) = ref_ {
+                            refs.insert(r.trim_start_matches('$').to_string(), id);
+                        }
+                        created_ids.push(CreatedId { ref_: ref_.clone(), id: id.0 });
+                    }
+                }
+                Err(e) => {
+                    errors.push(err(i, e.to_string()));
+                    break;
+                }
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    if !batch.is_empty() {
+        // An MCP batch always has the MCP origin, whether the host wraps it in
+        // `with_origin` or not: this is what lets `undo` (MCP) refuse a gesture of the user.
+        h.with_origin(Origin::Mcp, |h| h.apply_batch(batch)).map_err(|e| vec![err(0, e.to_string())])?;
+    }
+    Ok(BatchResult { created_ids, revision: h.graph().revision() })
+}
+
+fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Result<Vec<Command>, String> {
+    let n = |x: &McpNode| resolve(x, refs);
+    let port = |p: &McpPort| Ok::<_, String>((resolve(&p.node, refs)?, p.port.clone()));
+    Ok(match c {
+        McpCommand::AddNode { kind, position, name, params, .. } => {
+            let def = registry().get(kind).ok_or_else(|| format!("unknown node type: {kind}"))?;
+            let mut cmds = vec![Command::AddNode { kind: kind.clone(), position: *position, name: name.clone() }];
+            let future = h.graph().next_node_id();
+            for (p, v) in params {
+                let param_kind = def.param(p).map(|d| d.type_);
+                cmds.push(Command::SetParam { node: future, param: p.clone(), value: param_value(v, param_kind)? });
+            }
+            cmds
+        }
+        McpCommand::RemoveNode { node } => vec![Command::RemoveNode { node: n(node)? }],
+        McpCommand::Connect { from, to } => vec![Command::Connect { from: port(from)?, to: port(to)? }],
+        McpCommand::Disconnect { from, to } => vec![Command::Disconnect { from: port(from)?, to: port(to)? }],
+        McpCommand::SetParam { node, param, value: v } => {
+            let node = n(node)?;
+            let value = param_value(v, param_kind(h, node, param))?;
+            vec![Command::SetParam { node, param: param.clone(), value }]
+        }
+        McpCommand::BindModulation { node, param, source, channel, scale, offset, range } => {
+            let mut binding = Binding::new(n(source)?, channel);
+            binding.scale = scale.unwrap_or(1.0);
+            binding.offset = offset.unwrap_or(0.0);
+            binding.range = *range;
+            vec![Command::BindParam { node: n(node)?, param: param.clone(), binding }]
+        }
+        McpCommand::UnbindModulation { node, param } => {
+            vec![Command::UnbindParam { node: n(node)?, param: param.clone() }]
+        }
+        McpCommand::MoveNode { node, position } => vec![Command::MoveNode { node: n(node)?, position: *position }],
+        McpCommand::RenameNode { node, name } => vec![Command::RenameNode { node: n(node)?, name: name.clone() }],
+        McpCommand::Group { nodes, name, .. } => {
+            let nodes = nodes.iter().map(n).collect::<Result<Vec<NodeId>, String>>()?;
+            vec![Command::Group { nodes, name: name.clone() }]
+        }
+        McpCommand::Ungroup { component } => vec![Command::Ungroup { component: n(component)? }],
+        McpCommand::ExposeParam { component, node, param, name } => vec![Command::ExposeParam {
+            component: n(component)?,
+            node: n(node)?,
+            param: param.clone(),
+            name: name.clone(),
+        }],
+        McpCommand::HideParam { component, name } => {
+            vec![Command::HideParam { component: n(component)?, name: name.clone() }]
+        }
+        McpCommand::ArrangeNodes { component, nodes } => {
+            let level = component.as_ref().map(n).transpose()?;
+            if let Some(c) = level
+                && !h.graph().is_component(c)
+            {
+                return Err(format!("node {} is not a component", c.0));
+            }
+            let chosen = nodes.as_ref().map(|v| v.iter().map(n).collect::<Result<Vec<NodeId>, String>>()).transpose()?;
+            match projekt_graph::arrange::arrange(h.graph(), level, chosen.as_deref()) {
+                Command::Batch(v) => v,
+                other => vec![other],
+            }
+        }
+    })
+}

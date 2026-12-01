@@ -32,10 +32,10 @@ impl ModeApercu {
     /// Nom stable (configuration, outil MCP, variable `PROJEKT_APERCU`).
     pub fn nom(self) -> &'static str {
         match self {
-            ModeApercu::Tous => "tous",
-            ModeApercu::Sortie => "sortie",
-            ModeApercu::Survol => "survol",
-            ModeApercu::Fige => "fige",
+            ModeApercu::Tous => "all",
+            ModeApercu::Sortie => "output",
+            ModeApercu::Survol => "hover",
+            ModeApercu::Fige => "frozen",
         }
     }
 
@@ -241,7 +241,7 @@ mod tests {
         for m in ModeApercu::TOUS {
             assert_eq!(ModeApercu::depuis_nom(m.nom()), Some(m));
         }
-        assert_eq!(ModeApercu::depuis_nom(" Survol "), Some(ModeApercu::Survol));
+        assert_eq!(ModeApercu::depuis_nom(" Hover "), Some(ModeApercu::Survol));
         assert_eq!(ModeApercu::depuis_nom("rapide"), None);
         assert_eq!(ModeApercu::default(), ModeApercu::Survol);
     }

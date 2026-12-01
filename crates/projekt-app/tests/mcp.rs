@@ -52,27 +52,27 @@ async fn scenario(url: String) -> Result<(Vec<String>, Value), String> {
         .map(|t| t.name.to_string())
         .collect();
 
-    let lot = json!({ "commandes": [
-        { "op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": { "color": [1, 0, 0.2, 1] } },
-        { "op": "ajouter_noeud", "kind": "output.screen", "ref": "s", "position": [240, 0] },
-        { "op": "relier", "de": { "noeud": "c", "port": "output" }, "vers": { "noeud": "s", "port": "input" } }
+    let lot = json!({ "commands": [
+        { "op": "add_node", "kind": "texture.color", "ref": "c", "params": { "color": [1, 0, 0.2, 1] } },
+        { "op": "add_node", "kind": "output.screen", "ref": "s", "position": [240, 0] },
+        { "op": "connect", "from": { "node": "c", "port": "output" }, "to": { "node": "s", "port": "input" } }
     ]});
     let applique = appeler(&client, "apply_commands", lot).await?;
-    if applique["applique"] != json!(true) || applique["ids_crees"].as_array().map(Vec::len) != Some(2) {
+    if applique["applied"] != json!(true) || applique["created_ids"].as_array().map(Vec::len) != Some(2) {
         return Err(format!("apply_commands inattendu : {applique}"));
     }
 
     let annule = appeler(&client, "undo", json!({})).await?;
-    if annule["effectue"] != json!(true) {
+    if annule["done"] != json!(true) {
         return Err(format!("undo inattendu : {annule}"));
     }
     let graphe = appeler(&client, "get_graph", json!({})).await?;
-    let nb = graphe["graphe"]["nodes"].as_object().map_or(0, |m| m.len());
+    let nb = graphe["graph"]["nodes"].as_object().map_or(0, |m| m.len());
     if nb != 0 {
         return Err(format!("après undo, {nb} nœud(s) restant(s)"));
     }
     let retabli = appeler(&client, "redo", json!({})).await?;
-    if retabli["effectue"] != json!(true) {
+    if retabli["done"] != json!(true) {
         return Err(format!("redo inattendu : {retabli}"));
     }
     let ableton = appeler(&client, "get_ableton", json!({})).await?;
@@ -124,14 +124,14 @@ fn le_serveur_expose_les_outils_et_passe_par_history() {
             projet_remplace: false,
             reglages: None,
         };
-        serveur.pont.traiter_une(&mut hote, Duration::from_millis(10));
+        serveur.pont.process_one(&mut hote, Duration::from_millis(10));
     };
 
     let (noms, ableton) = resultat.expect("scénario MCP");
     for attendu in ["apply_commands", "get_graph", "get_errors", "snapshot", "undo", "redo", "get_ableton"] {
         assert!(noms.iter().any(|n| n == attendu), "outil « {attendu} » absent : {noms:?}");
     }
-    assert_eq!(ableton["disponible"], json!(false), "sans Link, get_ableton le dit");
+    assert_eq!(ableton["available"], json!(false), "sans Link, get_ableton le dit");
     // Après le redo du scénario, les deux nœuds sont de nouveau dans le projet.
     assert_eq!(projet.history.graph().nodes().count(), 2);
     assert!(projet.history.can_undo());
