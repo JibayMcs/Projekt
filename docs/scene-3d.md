@@ -75,6 +75,19 @@ l'objet N : ... ») qui garde sa dernière image. Scène (`scene.vp`, `scene.cam
 objet, textures et échantillonneur sont aussi visibles par votre code, mais seuls les champs
 de `Surface` sont un contrat stable. Un shader rend le nœud dépendant du temps.
 
+### Modes de rendu : fil de fer et points
+
+`mode_rendu` (par défaut : surface) du matériau change le dessin du maillage, sans toucher au mode par défaut :
+
+- **Fil de fer** : les arêtes des triangles, en lignes de `epaisseur` pixels et de couleur `couleur_fil`. « Arêtes seules » laisse voir à travers les faces ; décoché, les lignes sont tracées sur la surface ombrée.
+- **Points** : un sprite par sommet, de `taille` pixels de diamètre (rond ou carré). L'atténuation divise la taille par `1 + atténuation x distance à la caméra`.
+
+Ces deux modes dessinent des copies non partagées des sommets (trois par triangle, six par sommet), gardées tant que le maillage est affiché.
+
+### Matériau shader (`geometry.shader_material`)
+
+Même point d'accroche que le shader de matériau, avec un contrat plus simple : `fn material(s: Surface) -> vec4<f32>` renvoie la couleur de base (les lumières s'appliquent ensuite). `p1` à `p8`, `c1` et `c2` sont les paramètres modulables du nœud ; écrire `emissive = ...` ajoute de la lumière propre. L'erreur de compilation (lignes de votre code) est portée par ce nœud. Pour le créer depuis le MCP : `create_shader` avec `language: "material"`.
+
 ## Lumière (`geometry.light`)
 
 | Paramètre | Effet |
@@ -107,6 +120,10 @@ instances ou dessinez plusieurs rendus et mélangez-les.
 | `msaa` | Aucun ou MSAA x4 (cibles couleur, émission et profondeur multi-échantillonnées, résolues dans la texture de sortie) |
 | `eclairage_defaut` | sans lumière reliée : une ambiante douce et un soleil fixe. Désactivé : seules l'émission et les lumières reliées éclairent |
 | `azimut`, `elevation`, `distance`, `champ`, `cible_x/y/z`, `rotation` | caméra du nœud (orbitale), comme Relief 3D et Lidar |
+
+### Sorties `depth` et SSAO
+
+Le nœud publie aussi une sortie `depth` : profondeur linéaire normalisée (0 au plan proche, 1 au plan lointain, dans R, V et B ; le fond vaut 1). Une passe plein écran la calcule à partir du tampon de profondeur. Le nœud **Occlusion ambiante** (`texture.ssao`) la prend en entrée avec les mêmes `near`, `far` et `fov` ; il reconstruit les normales depuis la profondeur, calcule l'occlusion en demi-résolution (rayon, intensité, biais, échantillons) puis la floute (flou bilatéral séparable, qui s'arrête aux contours). Il multiplie l'image reliée à `image`, ou affiche l'occlusion seule.
 
 ### Caméra
 

@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use crate::material::Material;
+use crate::material::{Material, RenderMode};
 use crate::{Context, Operator, OpResult, operator};
 
 #[derive(Default)]
@@ -25,6 +25,21 @@ impl Operator for ApplyMaterial {
             displacement: p.float("displacement"),
             displacement_texture: ctx.texture("displacement").map(|t| t.view.clone()),
             shader: (!shader.trim().is_empty()).then_some(shader),
+            mode: match p.int("render_mode") {
+                1 => RenderMode::Wireframe,
+                2 => RenderMode::Points,
+                _ => RenderMode::Surface,
+            },
+            wire_width: p.float("wire_width").clamp(0.5, 16.0),
+            wire_color: {
+                let c = p.color("wire_color");
+                [c[0], c[1], c[2]]
+            },
+            wire_edges_only: p.bool("wire_edges_only"),
+            point_size: p.float("point_size").clamp(1.0, 256.0),
+            point_round: p.bool("point_round"),
+            point_attenuation: p.float("point_attenuation").max(0.0),
+            ..Default::default()
         };
         // Always a new value: a linked texture may have changed without the parameters
         // changing, and the render must re-read its views.

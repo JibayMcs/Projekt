@@ -8,15 +8,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use projekt_graph::TextureFormat;
+use wgpu::util::DeviceExt;
 
 use super::scene_3d;
 use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
-use crate::material::{LightKind, Light, Material};
+use crate::material::{LightKind, Light, Material, RenderMode, ShaderKind};
+use crate::geometry::{Mesh, Vertex};
 use crate::operator::NodeTexture;
 use crate::fullscreen::{Uniforms, header};
-use crate::render3d::{Camera, Render3dConfig, Draw, VertexLayout, ScenePass, Render3dPipeline};
+use crate::render3d::{Camera, Render3dConfig, Draw, Target3d, VertexLayout, ScenePass, Render3dPipeline};
 use crate::{Context, Operator, Params, OpResult, operator};
 
 const OBJECTS_MAX: usize = 16;
@@ -40,6 +42,8 @@ struct Scene {
     light_a: array<vec4<f32>, 4>,
     // rgb: color (intensity included), w: range
     light_b: array<vec4<f32>, 4>,
+    // x, y: target size in pixels, z: near plane, w: far plane
+    viewport: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> scene: Scene;
 "#;
@@ -80,6 +84,15 @@ struct ObjectUniforms {
     emission: vec4<f32>,
     // x: color texture, y: emission texture, z: displacement, w: displacement texture
     options: vec4<f32>,
+    // x: render mode, y: line width or point diameter in pixels, z: 1 if edges only (wireframe)
+    // or round (points), w: size attenuation (points)
+    mode: vec4<f32>,
+    // rgb: wireframe color
+    wire: vec4<f32>,
+    // p1 to p8 of a color shader
+    values: array<vec4<f32>, 2>,
+    // c1 and c2 of a color shader
+    colors: array<vec4<f32>, 2>,
 };
 @group(0) @binding(1) var<uniform> obj: ObjectUniforms;
 @group(0) @binding(2) var color_tex: texture_2d<f32>;
@@ -96,6 +109,7 @@ struct Surface {
     uv: vec2<f32>,
     temps: f32,
 };
+/*PRIVATE_VARS*/
 
 struct S {
     @builtin(position) pos: vec4<f32>,
@@ -103,6 +117,7 @@ struct S {
     @location(1) n: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) c: vec4<f32>,
+    /*S_FIELDS*/
 };
 struct Output { @location(0) color: vec4<f32>, /*EMISSION_FIELD*/ };
 
@@ -120,6 +135,7 @@ fn vs(
     @location(5) m2: vec4<f32>,
     @location(6) m3: vec4<f32>,
     @location(7) c: vec4<f32>,
+    /*VS_PARAMS*/
 ) -> S {
     let m = mat4x4<f32>(m0, m1, m2, m3);
     // Cofactors of the 3x3 part: the normal stays correct with a non-uniform scale.
@@ -128,11 +144,19 @@ fn vs(
     if obj.options.w > 0.5 {
         wp = wp + nn * luminance(textureSampleLevel(displacement_tex, smp, uv, 0.0).rgb) * obj.options.z;
     }
-    return S(scene.vp * vec4<f32>(wp, 1.0), wp, nn, uv, c);
+    var o: S;
+    o.pos = scene.vp * vec4<f32>(wp, 1.0);
+    o.wp = wp;
+    o.n = nn;
+    o.uv = uv;
+    o.c = c;
+    /*VS_POST*/
+    return o;
 }
 
 @fragment
 fn fs(i: S) -> Output {
+    /*FS_PRE*/
     let v = normalize(scene.camera.xyz - i.wp);
     var n = normalize(i.n);
     if obj.options.w > 0.5 {
@@ -155,7 +179,7 @@ fn fs(i: S) -> Output {
         emission = emission * textureSampleLevel(emission_tex, smp, i.uv, 0.0).rgb;
     }
     var s = Surface(base, emission, obj.emission.w, i.wp, n, i.uv, scene.camera.w);
-    s = material(s);
+    /*MATERIAL_CALL*/
 
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
@@ -185,6 +209,7 @@ fn fs(i: S) -> Output {
         }
     }
     var color = s.couleur.rgb * diffuse + specular + s.emission;
+    /*FS_POST*/
     let camera_dist = length(scene.camera.xyz - i.wp);
     let haze = 1.0 - exp(-scene.fog.w * camera_dist);
     color = mix(color, scene.fog.rgb, haze);
@@ -197,6 +222,130 @@ fn fs(i: S) -> Output {
 
 /// Default material: the surface as is.
 const DEFAULT_SHADER: &str = "fn material(s: Surface) -> Surface { return s; }\n";
+
+/// Default `material` of a color shader (never used as is: the node always carries code).
+const DEFAULT_COLOR_SHADER: &str = r#"fn material(s: Surface) -> vec4<f32> { return s.couleur; }
+"#;
+
+/// Declarations of a color shader: `p1` to `p8`, `c1`, `c2` and `emissive` (added to the
+/// emission, unlit) are module variables the code reads and writes.
+const COLOR_VARS_WGSL: &str = r#"
+var<private> p1: f32;
+var<private> p2: f32;
+var<private> p3: f32;
+var<private> p4: f32;
+var<private> p5: f32;
+var<private> p6: f32;
+var<private> p7: f32;
+var<private> p8: f32;
+var<private> c1: vec4<f32>;
+var<private> c2: vec4<f32>;
+var<private> emissive: vec3<f32>;
+"#;
+
+const COLOR_CALL_WGSL: &str = r#"
+    {
+    p1 = obj.values[0].x;
+    p2 = obj.values[0].y;
+    p3 = obj.values[0].z;
+    p4 = obj.values[0].w;
+    p5 = obj.values[1].x;
+    p6 = obj.values[1].y;
+    p7 = obj.values[1].z;
+    p8 = obj.values[1].w;
+    c1 = obj.colors[0];
+    c2 = obj.colors[1];
+    emissive = vec3<f32>(0.0);
+    s.couleur = material(s);
+    s.emission = s.emission + emissive;
+    }
+"#;
+
+/// Wireframe: the vertices are not shared (three per triangle, drawn without indices), so the
+/// corner of the triangle tells the barycentric coordinates, hence the distance to the edges.
+const WIRE_WGSL: [&str; 6] = [
+    "@location(4) bary: vec3<f32>,",
+    "@builtin(vertex_index) vi: u32,",
+    "o.bary = vec3<f32>(f32(vi % 3u == 0u), f32(vi % 3u == 1u), f32(vi % 3u == 2u));",
+    r#"
+    let fw = fwidth(i.bary);
+    let edge_px = min(i.bary.x / max(fw.x, 1e-6), min(i.bary.y / max(fw.y, 1e-6), i.bary.z / max(fw.z, 1e-6)));
+    let half_width = obj.mode.y * 0.5;
+    var line = 1.0;
+    if obj.mode.z > 0.5 {
+        if edge_px > half_width {
+            discard;
+        }
+    } else {
+        line = 1.0 - smoothstep(half_width - 0.5, half_width + 0.5, edge_px);
+    }
+"#,
+    "color = mix(color, obj.wire.rgb, line);",
+    "",
+];
+
+/// Points: six vertices per mesh vertex (drawn without indices), expanded into a screen-aligned
+/// square of `obj.mode.y` pixels, divided by `1 + attenuation * distance`.
+const POINTS_WGSL: [&str; 6] = [
+    "@location(4) corner: vec2<f32>,",
+    "@builtin(vertex_index) vi: u32,",
+    r#"
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    let corner = corners[vi % 6u];
+    let size = obj.mode.y / (1.0 + obj.mode.w * length(scene.camera.xyz - wp));
+    o.pos = vec4<f32>(o.pos.xy + corner * size / scene.viewport.xy * o.pos.w, o.pos.z, o.pos.w);
+    o.corner = corner;
+"#,
+    "if obj.mode.z > 0.5 && dot(i.corner, i.corner) > 1.0 { discard; }",
+    "",
+    "",
+];
+
+/// Complete WGSL module of an object pipeline: the user code (BEFORE, so that the line numbers
+/// of an error are theirs), the scene, the object, then the variant for the render mode.
+pub(crate) fn object_source(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool) -> String {
+    let mut source = format!("{}\n{}{}", code.unwrap_or(""), SCENE_WGSL, OBJECT_WGSL);
+    if code.is_none() {
+        source.push('\n');
+        source.push_str(if kind == ShaderKind::Color { DEFAULT_COLOR_SHADER } else { DEFAULT_SHADER });
+    }
+    let (private_vars, call) = match kind {
+        ShaderKind::Color => (COLOR_VARS_WGSL, COLOR_CALL_WGSL),
+        ShaderKind::Surface => ("", "s = material(s);"),
+    };
+    let [s_fields, vs_params, vs_post, fs_pre, fs_post, _] = match mode {
+        RenderMode::Surface => ["", "", "", "", "", ""],
+        RenderMode::Wireframe => WIRE_WGSL,
+        RenderMode::Points => POINTS_WGSL,
+    };
+    let source = source
+        .replace("/*PRIVATE_VARS*/", private_vars)
+        .replace("/*MATERIAL_CALL*/", call)
+        .replace("/*S_FIELDS*/", s_fields)
+        .replace("/*VS_PARAMS*/", vs_params)
+        .replace("/*VS_POST*/", vs_post)
+        .replace("/*FS_PRE*/", fs_pre)
+        .replace("/*FS_POST*/", fs_post);
+    with_emission(&source, halo, OBJECT_EMISSION)
+}
+
+/// Checks that the code of a material shader compiles in the object module (without creating
+/// a pipeline). The error is a readable message whose lines are those of `code`.
+pub(crate) fn validate_material_shader(device: &wgpu::Device, code: &str, kind: ShaderKind) -> Result<(), String> {
+    let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let source = object_source(Some(code), kind, RenderMode::Surface, false);
+    let _module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("projekt.material_check"),
+        source: wgpu::ShaderSource::Wgsl(source.into()),
+    });
+    match pollster::block_on(guard.pop()) {
+        None => Ok(()),
+        Some(e) => Err(crate::fullscreen::clean_error(&e.to_string())),
+    }
+}
 
 /// Separable 9-tap blur: `u.p.xy` is the step between two taps in uv coordinates.
 const BLUR_WGSL: &str = r#"
@@ -232,6 +381,41 @@ struct Targets {
     scene: Option<NodeTexture>,
     emission: Option<NodeTexture>,
     blur: Option<[NodeTexture; 2]>,
+    /// Linear depth published on the `depth` output.
+    linear_depth: NodeTexture,
+}
+
+/// Linear depth of the depth buffer, normalized between near (0) and far (1). `u.x`: near,
+/// `u.y`: far. The buffer is read at sample 0 (MSAA included).
+const DEPTH_WGSL: &str = r#"
+struct U { p: vec4<f32> };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var depth_buffer: DEPTH_TYPE;
+
+@vertex
+fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+    let xy = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
+    return vec4<f32>(xy, 0.0, 1.0);
+}
+
+@fragment
+fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+    let z = textureLoad(depth_buffer, vec2<i32>(p.xy), 0);
+    let n = u.p.x;
+    let f = u.p.y;
+    let view_z = n * f / (f - z * (f - n));
+    let d = clamp((view_z - n) / (f - n), 0.0, 1.0);
+    return vec4<f32>(d, d, d, 1.0);
+}
+"#;
+
+/// Mesh whose vertices are not shared, for the wireframe (three vertices per triangle) and the
+/// points (six per vertex).
+fn unshared_vertices(mesh: &Mesh, mode: RenderMode) -> Vec<Vertex> {
+    match mode {
+        RenderMode::Wireframe => mesh.indices.iter().map(|&i| mesh.vertices[i as usize]).collect(),
+        _ => mesh.vertices.iter().flat_map(|v| std::iter::repeat_n(*v, 6)).collect(),
+    }
 }
 
 #[derive(Default)]
@@ -240,6 +424,18 @@ pub(crate) struct Render3d {
     /// The last scene had a material shader: it depends on time.
     has_shader: bool,
     info: Option<String>,
+    /// Vertex buffers of the wireframe and points modes, by mesh and mode, kept as long as
+    /// the mesh is drawn.
+    unshared: Vec<UnsharedMesh>,
+}
+
+struct UnsharedMesh {
+    /// Keeps the mesh alive: its address identifies the entry.
+    mesh: Rc<Mesh>,
+    mode: RenderMode,
+    buffer: wgpu::Buffer,
+    count: u32,
+    used: bool,
 }
 
 /// Settings of a render, read from the parameters.
@@ -338,6 +534,7 @@ impl Render3d {
                 scene: halo.then(|| ctx.create_texture(w, h, output.format)),
                 emission: halo.then(|| ctx.create_texture(w, h, output.format)),
                 blur: halo.then(|| [ctx.create_texture(half.0, half.1, output.format), ctx.create_texture(half.0, half.1, output.format)]),
+                linear_depth: ctx.create_texture(w, h, TextureFormat::Rgba16Float),
             });
         }
 
@@ -376,8 +573,13 @@ impl Render3d {
         struct Draw3d {
             geometry: Rc<Geometry>,
             pipeline: Rc<Render3dPipeline>,
-            uniforms: [f32; 12],
+            uniforms: [f32; 36],
             views: [wgpu::TextureView; 3],
+            /// Index into `self.unshared` for the wireframe and points modes.
+            unshared: Option<usize>,
+        }
+        for u in &mut self.unshared {
+            u.used = false;
         }
         let mut draws: Vec<Draw3d> = Vec::new();
         let mut instances = 0usize;
@@ -390,19 +592,20 @@ impl Render3d {
             let m = g.material.as_deref().unwrap_or(&default_material);
             let code = m.shader.as_deref().filter(|s| !s.trim().is_empty());
             self.has_shader |= code.is_some();
+            // The render modes are variants of the module; the default one keeps its old key.
+            let variant = match (m.mode, m.shader_kind) {
+                (RenderMode::Surface, ShaderKind::Surface) => String::new(),
+                (mode, kind) => format!(".{mode:?}.{kind:?}"),
+            };
             let pipeline_key = format!(
-                "render3d.object.{}.{}.{}.{:x}",
+                "render3d.object.{}.{}.{}.{:x}{variant}",
                 r.samples,
                 halo,
                 r.depth,
                 code.map_or(0, fingerprint)
             );
             let pipeline = ctx
-                .pipeline_3d(&pipeline_key, &config, || {
-                    let source = format!("{}\n{}{}", code.unwrap_or(""), SCENE_WGSL, OBJECT_WGSL);
-                    let source = if code.is_some() { source } else { format!("{source}\n{DEFAULT_SHADER}") };
-                    with_emission(&source, halo, OBJECT_EMISSION)
-                })
+                .pipeline_3d(&pipeline_key, &config, || object_source(code, m.shader_kind, m.mode, halo))
                 .map_err(|e| {
                     if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e }
                 })?;
@@ -412,6 +615,36 @@ impl Render3d {
                 m.displacement_texture.clone(),
             );
             let empty = || ctx.view_or_empty("");
+            let unshared = (m.mode != RenderMode::Surface).then(|| {
+                let found = self.unshared.iter().position(|u| u.mode == m.mode && Rc::ptr_eq(&u.mesh, &g.mesh));
+                let index = found.unwrap_or_else(|| {
+                    let vertices = unshared_vertices(&g.mesh, m.mode);
+                    let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+                    self.unshared.push(UnsharedMesh {
+                        mesh: g.mesh.clone(),
+                        mode: m.mode,
+                        buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some("projekt.unshared_vertices"),
+                            contents: bytes,
+                            usage: wgpu::BufferUsages::VERTEX,
+                        }),
+                        count: vertices.len() as u32,
+                        used: false,
+                    });
+                    self.unshared.len() - 1
+                });
+                self.unshared[index].used = true;
+                index
+            });
+            let round_or_edges = match m.mode {
+                RenderMode::Wireframe => m.wire_edges_only,
+                _ => m.point_round,
+            };
+            let (mode_id, mode_size, mode_attenuation) = match m.mode {
+                RenderMode::Surface => (0.0, 0.0, 0.0),
+                RenderMode::Wireframe => (1.0, m.wire_width.max(0.1), 0.0),
+                RenderMode::Points => (2.0, m.point_size.max(1.0), m.point_attenuation.max(0.0)),
+            };
             let options = [
                 f32::from(color_tex.is_some()),
                 f32::from(emission_tex.is_some()),
@@ -434,7 +667,32 @@ impl Render3d {
                     options[1],
                     options[2],
                     options[3],
+                    mode_id,
+                    mode_size,
+                    f32::from(round_or_edges),
+                    mode_attenuation,
+                    m.wire_color[0],
+                    m.wire_color[1],
+                    m.wire_color[2],
+                    0.0,
+                    m.shader_params[0],
+                    m.shader_params[1],
+                    m.shader_params[2],
+                    m.shader_params[3],
+                    m.shader_params[4],
+                    m.shader_params[5],
+                    m.shader_params[6],
+                    m.shader_params[7],
+                    m.shader_colors[0][0],
+                    m.shader_colors[0][1],
+                    m.shader_colors[0][2],
+                    m.shader_colors[0][3],
+                    m.shader_colors[1][0],
+                    m.shader_colors[1][1],
+                    m.shader_colors[1][2],
+                    m.shader_colors[1][3],
                 ],
+                unshared,
                 views: [
                     color_tex.unwrap_or_else(empty),
                     emission_tex.unwrap_or_else(empty),
@@ -485,6 +743,7 @@ impl Render3d {
         }
         u.extend(light_a.iter().flatten());
         u.extend(light_b.iter().flatten());
+        u.extend([w as f32, h as f32, camera.near, camera.far]);
         let scene_uniforms: &[u8] = bytemuck::cast_slice(&u);
 
         // The pass: background, then one call per object.
@@ -502,6 +761,7 @@ impl Render3d {
                 (true, false) => Some((emission_view.expect("emission"), None)),
             },
             depth: &targets.depth.view,
+            keep_depth: true,
             background: if environment.is_some() { [0.0, 0.0, 0.0, 1.0] } else { r.background },
         };
         {
@@ -515,8 +775,30 @@ impl Render3d {
                 );
             }
             for d in &draws {
-                let buffers = d.geometry.mesh.buffers(device);
                 let inst = d.geometry.instance_buffer(device);
+                if let Some(index) = d.unshared {
+                    let shared = &self.unshared[index];
+                    d.pipeline.draw_into(
+                        device,
+                        &mut pass,
+                        &[
+                            Binding::Uniform(scene_uniforms),
+                            Binding::Uniform(bytemuck::cast_slice(&d.uniforms)),
+                            Binding::Texture(&d.views[0]),
+                            Binding::Texture(&d.views[1]),
+                            Binding::Texture(&d.views[2]),
+                            Binding::Sampler(&sampler),
+                        ],
+                        &Draw {
+                            vertices: &[&shared.buffer, inst],
+                            indices: None,
+                            vertex_count: shared.count,
+                            instance_count: d.geometry.instances.len() as u32,
+                        },
+                    );
+                    continue;
+                }
+                let buffers = d.geometry.mesh.buffers(device);
                 d.pipeline.draw_into(
                     device,
                     &mut pass,
@@ -536,6 +818,32 @@ impl Render3d {
                     },
                 );
             }
+        }
+
+        self.unshared.retain(|u| u.used);
+
+        // Linear depth for the `depth` output (and the SSAO node).
+        {
+            let multisampled = r.samples > 1;
+            let mut c = Render3dConfig::new(wgpu::TextureFormat::Rgba16Float);
+            c.depth = false;
+            c.bindings = vec![
+                BindingKind::Uniform,
+                if multisampled { BindingKind::DepthMultisampled } else { BindingKind::Depth },
+            ];
+            let key = format!("render3d.linear_depth.{multisampled}");
+            let pipeline = ctx.pipeline_3d(&key, &c, || {
+                let kind = if multisampled { "texture_depth_multisampled_2d" } else { "texture_depth_2d" };
+                DEPTH_WGSL.replace("DEPTH_TYPE", kind)
+            })?;
+            let targets = self.targets.as_ref().expect("targets created");
+            let uniforms = [camera.near, camera.far, 0.0, 0.0];
+            ctx.draw_3d(
+                &pipeline,
+                &Target3d { color: &targets.linear_depth.view, depth: None, background: [1.0; 4] },
+                &[Binding::Uniform(bytemuck::cast_slice(&uniforms)), Binding::Texture(&targets.depth.view)],
+                &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 },
+            );
         }
 
         // Halo: blur of the emission then addition to the image.
@@ -625,6 +933,10 @@ impl Operator for Render3d {
 
     fn info(&self) -> Option<String> {
         self.info.clone()
+    }
+
+    fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
+        self.targets.iter().map(|t| ("depth".to_string(), t.linear_depth.clone())).collect()
     }
 }
 
@@ -932,6 +1244,258 @@ mod tests {
         link(&mut g, m, t, "input");
         e.evaluate(g.graph(), 0.0, &[t]).unwrap();
         assert!(e.geometry(t).unwrap().material.is_some(), "the transform keeps the material");
+    }
+
+    /// Cube (side 1) with a white emissive material, in the given render mode (see `render_mode`).
+    fn cube_with_mode(g: &mut History, mode: i32) -> NodeId {
+        let c = add_node(g, "geometry.cube");
+        let m = add_node(g, "geometry.material");
+        link(g, c, m, "geometry");
+        param(g, m, "color", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        param(g, m, "emission_color", ParamValue::Color([1.0, 1.0, 1.0, 1.0]));
+        param(g, m, "emission_intensity", ParamValue::Float(1.0));
+        param(g, m, "render_mode", ParamValue::Int(mode));
+        m
+    }
+
+    /// Render of a scene seen from three quarters, `distance` from the center, on a black background.
+    fn render_cube_view(g: &mut History, object: NodeId, distance: f32) -> NodeId {
+        let r = render_node(g);
+        param(g, r, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        param(g, r, "azimuth", ParamValue::Float(30.0));
+        param(g, r, "elevation", ParamValue::Float(25.0));
+        param(g, r, "distance", ParamValue::Float(distance));
+        link(g, object, r, "object1");
+        r
+    }
+
+    fn bright_pixels(e: &Engine, n: NodeId) -> usize {
+        e.read_rgba8(n).unwrap().pixels().filter(|p| p.0[0] > 128 || p.0[1] > 128 || p.0[2] > 128).count()
+    }
+
+    #[test]
+    fn the_default_render_mode_is_the_surface() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let m = cube_with_mode(&mut g, 0);
+        let r = render_cube_view(&mut g, m, 3.0);
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        assert_eq!(e.error(r), None);
+        let solid = e.geometry(m).unwrap().material.as_ref().unwrap().mode;
+        assert_eq!(solid, crate::material::RenderMode::Surface);
+        assert_eq!(projekt_graph::registry().get("geometry.material").unwrap().param("render_mode").unwrap().default, ParamValue::Int(0));
+        assert!(bright_pixels(&e, r) > 150, "the cube is filled");
+    }
+
+    #[test]
+    fn the_wireframe_of_a_cube_keeps_only_the_edges() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(256, 144);
+        let mut g = History::new(Graph::new());
+        let solid = cube_with_mode(&mut g, 0);
+        let rs = render_cube_view(&mut g, solid, 3.0);
+        e.evaluate(g.graph(), 0.0, &[rs]).unwrap();
+        let filled = bright_pixels(&e, rs);
+
+        let wire = cube_with_mode(&mut g, 1);
+        param(&mut g, wire, "wire_color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        let rw = render_cube_view(&mut g, wire, 3.0);
+        e.evaluate(g.graph(), 0.0, &[rw]).unwrap();
+        assert_eq!(e.error(rw), None);
+        let img = e.read_rgba8(rw).unwrap();
+        let red = img.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 60).count();
+        assert!(red > 100, "the edges are drawn in the wire color ({red} pixels)");
+        assert!(red * 4 < filled, "only the edges remain: {red} pixels of wire for {filled} filled");
+        assert_eq!(img.pixels().filter(|p| p.0[1] > 128).count(), 0, "no surface under the lines");
+
+        // The thickness grows the lines.
+        param(&mut g, wire, "wire_width", ParamValue::Float(4.0));
+        e.evaluate(g.graph(), 0.1, &[rw]).unwrap();
+        let thick = e.read_rgba8(rw).unwrap().pixels().filter(|p| p.0[0] > 200 && p.0[1] < 60).count();
+        assert!(thick > red * 2, "thin {red}, thick {thick}");
+
+        // Over the surface: the lines keep their color, the faces stay lit.
+        param(&mut g, wire, "wire_edges_only", ParamValue::Bool(false));
+        e.evaluate(g.graph(), 0.2, &[rw]).unwrap();
+        let img = e.read_rgba8(rw).unwrap();
+        assert!(img.pixels().filter(|p| p.0[0] > 200 && p.0[1] > 200).count() > filled / 2, "faces are lit");
+        assert!(img.pixels().filter(|p| p.0[0] > 200 && p.0[1] < 60).count() > 100, "lines are visible");
+    }
+
+    #[test]
+    fn points_replace_the_surface_and_follow_size_and_attenuation() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(256, 144);
+        let mut g = History::new(Graph::new());
+        let solid = cube_with_mode(&mut g, 0);
+        let rs = render_cube_view(&mut g, solid, 3.0);
+        e.evaluate(g.graph(), 0.0, &[rs]).unwrap();
+        let filled = bright_pixels(&e, rs);
+
+        let points = cube_with_mode(&mut g, 2);
+        param(&mut g, points, "point_size", ParamValue::Float(6.0));
+        let rp = render_cube_view(&mut g, points, 3.0);
+        e.evaluate(g.graph(), 0.0, &[rp]).unwrap();
+        assert_eq!(e.error(rp), None);
+        let sprites = bright_pixels(&e, rp);
+        assert!(sprites > 20 && sprites * 2 < filled, "{sprites} lit pixels for {filled} filled");
+
+        param(&mut g, points, "point_size", ParamValue::Float(12.0));
+        e.evaluate(g.graph(), 0.1, &[rp]).unwrap();
+        let bigger = bright_pixels(&e, rp);
+        assert!(bigger > sprites * 2, "{sprites} then {bigger}");
+
+        // Round sprites cover pi/4 of the square ones.
+        let square = {
+            param(&mut g, points, "point_round", ParamValue::Bool(false));
+            e.evaluate(g.graph(), 0.2, &[rp]).unwrap();
+            bright_pixels(&e, rp)
+        };
+        assert!(bigger < square, "round {bigger}, square {square}");
+
+        // With attenuation, the sprites shrink with the distance to the camera.
+        param(&mut g, points, "point_attenuation", ParamValue::Float(1.0));
+        e.evaluate(g.graph(), 0.3, &[rp]).unwrap();
+        assert!(bright_pixels(&e, rp) * 2 < square, "attenuated {}", bright_pixels(&e, rp));
+    }
+
+    /// Reads the red channel of the Rgba16Float texture of an output port.
+    fn read_red(e: &Engine, node: NodeId, port: &str) -> (u32, u32, Vec<f32>) {
+        let t = e.port_texture(node, port).expect("texture of the port");
+        let (w, h) = (t.width, t.height);
+        let row = (w * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = e.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = e.device().create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            t.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        e.queue().submit(Some(enc.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        e.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        rx.recv().unwrap().unwrap();
+        let data = buffer.slice(..).get_mapped_range().unwrap();
+        let mut values = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let o = (y * row + x * 8) as usize;
+                values.push(crate::f16_to_f32(u16::from_le_bytes([data[o], data[o + 1]])));
+            }
+        }
+        (w, h, values)
+    }
+
+    /// The depth output is linear between near (0) and far (1), also with MSAA.
+    #[test]
+    fn the_depth_output_grows_monotonically_with_the_distance() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(128, 72);
+        for msaa in [0, 1] {
+            let mut g = History::new(Graph::new());
+            let s = emissive_object(&mut g, [0.0; 3], [1.0, 1.0, 1.0, 1.0]);
+            let r = render_node(&mut g);
+            param(&mut g, r, "near", ParamValue::Float(1.0));
+            param(&mut g, r, "far", ParamValue::Float(21.0));
+            param(&mut g, r, "msaa", ParamValue::Int(msaa));
+            link(&mut g, s, r, "object1");
+            e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+            assert_eq!(e.error(r), None);
+            let (w, h, depth) = read_red(&e, r, "depth");
+            let at = |x: u32, y: u32| depth[(y * w + x) as usize];
+            // The sphere of radius 1 at 6 units: its front is at 5, i.e. (5 - 1) / 20.
+            assert!((at(w / 2, h / 2) - 0.2).abs() < 0.01, "center {} (msaa {msaa})", at(w / 2, h / 2));
+            assert_eq!(at(1, 1), 1.0, "the background is at the far plane");
+            // From the center of the sphere to its edge, the surface moves away.
+            let mut previous = at(w / 2, h / 2);
+            let mut moved = false;
+            for y in (0..h / 2).rev() {
+                let d = at(w / 2, y);
+                if d >= 0.999 {
+                    break;
+                }
+                assert!(d >= previous - 1e-3, "depth {d} after {previous} at row {y} (msaa {msaa})");
+                moved |= d > previous + 0.005;
+                previous = d;
+            }
+            assert!(moved, "the depth must grow towards the edge of the sphere");
+        }
+    }
+
+    #[test]
+    fn the_depth_of_an_object_changes_with_its_distance() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let near = emissive_object(&mut g, [0.0, 0.0, 2.0], [1.0; 4]);
+        let r = render_node(&mut g);
+        param(&mut g, r, "far", ParamValue::Float(21.0));
+        param(&mut g, r, "near", ParamValue::Float(1.0));
+        link(&mut g, near, r, "object1");
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        let (w, h, d) = read_red(&e, r, "depth");
+        let close = d[(h / 2 * w + w / 2) as usize];
+        let mut g = History::new(Graph::new());
+        let far = emissive_object(&mut g, [0.0, 0.0, -4.0], [1.0; 4]);
+        let r = render_node(&mut g);
+        param(&mut g, r, "far", ParamValue::Float(21.0));
+        param(&mut g, r, "near", ParamValue::Float(1.0));
+        link(&mut g, far, r, "object1");
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        let (_, _, d) = read_red(&e, r, "depth");
+        assert!(d[(h / 2 * w + w / 2) as usize] > close + 0.3, "near {close}");
+    }
+
+    #[test]
+    fn the_depth_feeds_the_ssao_node() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(128, 72);
+        let mut g = History::new(Graph::new());
+        // A floor (flattened cube) and a wall (flattened cube) form a corner.
+        let floor = add_node(&mut g, "geometry.cube");
+        param(&mut g, floor, "size_x", ParamValue::Float(8.0));
+        param(&mut g, floor, "size_y", ParamValue::Float(0.1));
+        param(&mut g, floor, "size_z", ParamValue::Float(8.0));
+        let wall = add_node(&mut g, "geometry.cube");
+        param(&mut g, wall, "size_x", ParamValue::Float(8.0));
+        param(&mut g, wall, "size_y", ParamValue::Float(8.0));
+        param(&mut g, wall, "size_z", ParamValue::Float(0.1));
+        let wall_move = add_node(&mut g, "geometry.transform");
+        link(&mut g, wall, wall_move, "input");
+        param(&mut g, wall_move, "position_y", ParamValue::Float(4.0));
+        param(&mut g, wall_move, "position_z", ParamValue::Float(-4.0));
+        let r = add_node(&mut g, "texture.render3d");
+        param(&mut g, r, "msaa", ParamValue::Int(0));
+        param(&mut g, r, "halo", ParamValue::Float(0.0));
+        param(&mut g, r, "azimuth", ParamValue::Float(0.0));
+        param(&mut g, r, "elevation", ParamValue::Float(30.0));
+        param(&mut g, r, "distance", ParamValue::Float(12.0));
+        param(&mut g, r, "near", ParamValue::Float(1.0));
+        param(&mut g, r, "far", ParamValue::Float(30.0));
+        link(&mut g, floor, r, "object1");
+        link(&mut g, wall_move, r, "object2");
+        let ao = add_node(&mut g, "texture.ssao");
+        g.apply(projekt_graph::Command::Connect { from: (r, "depth".into()), to: (ao, "depth".into()) }).unwrap();
+        param(&mut g, ao, "near", ParamValue::Float(1.0));
+        param(&mut g, ao, "far", ParamValue::Float(30.0));
+        param(&mut g, ao, "radius", ParamValue::Float(1.5));
+        e.evaluate(g.graph(), 0.0, &[ao]).unwrap();
+        assert_eq!(e.error(r), None);
+        assert_eq!(e.error(ao), None);
+        let img = e.read_rgba8(ao).unwrap();
+        let darkest = img.pixels().map(|p| p.0[0]).min().unwrap();
+        assert!(darkest < 235, "the corner between the floor and the wall is occluded ({darkest})");
+        assert_eq!(img.get_pixel(1, 1).0[0], 255, "the background is not occluded");
     }
 
     /// Frame-rate measurement (1080p): `cargo test -p projekt-engine bench_frame_rate -- --ignored --nocapture`.
