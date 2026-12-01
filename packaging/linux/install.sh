@@ -68,9 +68,14 @@ exec "$OPT/projekt.sh" "\$@"
 LANCEUR
 chmod +x "$BIN/projekt"
 
-# Desktop entry with an absolute Exec, so it works even when ~/.local/bin is not on the PATH.
+# Desktop entry with an absolute Exec, so it works even when ~/.local/bin is not on the PATH, and
+# an absolute Icon: GNOME Shell does not reload the user icon theme during a session, so a themed
+# name added now would show the generic icon until the next login.
 # Read from the installed copy (share/ is part of it), not from SRC which may be gone after the swap.
-sed "s|^Exec=.*|Exec=$BIN/projekt %f|" "$OPT/share/applications/projekt.desktop" > "$DESKTOP"
+sed -e "s|^Exec=.*|Exec=$BIN/projekt %f|" \
+    -e "s|^Icon=.*|Icon=$ICONS/scalable/apps/projekt.svg|" \
+    "$OPT/share/applications/projekt.desktop" > "$DESKTOP"
+touch "$DESKTOP"
 
 # Icons.
 for f in "$OPT"/share/icons/hicolor/*/apps/*; do
