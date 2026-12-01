@@ -1,0 +1,1274 @@
+# Glossary and rename table (English refactor, 0.4.0)
+
+This page is the reference for the move of the code and of the contracts to English. The machine-readable source is [`rename-map.json`](rename-map.json) (old name -> new name); this page shows the same data in a readable form. Both are kept in sync: when one changes, regenerate or edit the other.
+
+## Conventions
+
+- **English everywhere in the code**: identifiers, modules, file names, comments, doc comments, log messages and internal error messages.
+- **French only in what the user reads**: interface texts (labels, tooltips, menus, toasts, error messages shown in the UI), the user documentation, and the French `libelle` / `description` values of the node registry (they are data, not identifiers). The UI translation table is handled by another task.
+- **Contracts are English too, with no compatibility layer**: node kinds, parameter ids, port names, channel names, MCP tools / operations / fields, JSON field names of `.projekt`, environment variables, command line flags. Old files are converted once with `scripts/migrate-projekt.py`.
+- Names are short, idiomatic and consistent: `snake_case` for ids and fields, `CamelCase` for types, `SCREAMING_SNAKE_CASE` for constants. The same French word always gets the same English word (`sortie` is `output`, `entree` is `input`, `echelle` is `scale`, `decalage` is `offset`, `canaux` is `channels`, `valeur` is `value`, `geometrie` is `geometry`, `composant` is `component`, `retroaction` is `feedback`, `incrustation_couleur` is `chroma_key`, `mise_a_jour` is `update`).
+- Identity entries (same name before and after) are kept in the JSON on purpose: the table is exhaustive, so any name that is not in it is a name nobody has decided on yet.
+- Data is not renamed: parameter values, node names, user-defined channel names (text of `channels.constant`), port names of a component (named by the user), shader code, file paths.
+- Checks: `sh scripts/check-english.sh <path>` lists what still looks French in a path (it must reach zero on the scope of each task); `python3 scripts/migrate-projekt.py --check examples/v3/*.projekt` must report no unknown name.
+
+## How the migration works
+
+`scripts/migrate-projekt.py` reads `rename-map.json` and converts `.projekt` (and `.projekt-comp`) files: kinds, params (and the order of the params, sorted like the serializer does), ports and the links that use them, channels of modulation bindings, JSON fields, typed values. Channels forwarded by `channels.smoothing` / `channels.math` follow their source node. The `canal` parameter of `channels.trigger` follows its input. The format `version` is not changed by the script: bumping it is up to the code tasks. `--rename-shader-api` is opt-in and rewrites the shader helper (`echantillon` -> `sample_texture`) in the code of `texture.shader` / `texture.glsl`; without it the shader code is untouched.
+
+## Node kinds
+
+| Old kind | New kind |
+|---|---|
+| `ableton.macros` | `ableton.macros` |
+| `ableton.niveau` | `ableton.level` |
+| `ableton.notes` | `ableton.notes` |
+| `ableton.presence` | `ableton.presence` |
+| `ableton.transport` | `ableton.transport` |
+| `audio.analyse` | `audio.analysis` |
+| `audio.lecteur` | `audio.player` |
+| `canaux.bruit` | `channels.noise` |
+| `canaux.camera3d` | `channels.camera3d` |
+| `canaux.constante` | `channels.constant` |
+| `canaux.declencheur` | `channels.trigger` |
+| `canaux.horloge` | `channels.clock` |
+| `canaux.lissage` | `channels.smoothing` |
+| `canaux.maths` | `channels.math` |
+| `composant` | `component` |
+| `composant.entree` | `component.input` |
+| `composant.sortie` | `component.output` |
+| `geometrie.cube` | `geometry.cube` |
+| `geometrie.cylindre` | `geometry.cylinder` |
+| `geometrie.fusion` | `geometry.merge` |
+| `geometrie.import_gltf` | `geometry.import_gltf` |
+| `geometrie.instances` | `geometry.instances` |
+| `geometrie.lumiere` | `geometry.light` |
+| `geometrie.materiau` | `geometry.material` |
+| `geometrie.plan` | `geometry.plane` |
+| `geometrie.sphere` | `geometry.sphere` |
+| `geometrie.tore` | `geometry.torus` |
+| `geometrie.transformation` | `geometry.transform` |
+| `sortie.ecran` | `output.screen` |
+| `texture.bruit` | `texture.noise` |
+| `texture.carte_couleurs` | `texture.color_map` |
+| `texture.composite` | `texture.composite` |
+| `texture.contours` | `texture.outlines` |
+| `texture.couleur` | `texture.color` |
+| `texture.datamosh` | `texture.datamosh` |
+| `texture.decalage_chromatique` | `texture.chromatic_shift` |
+| `texture.degrade` | `texture.gradient` |
+| `texture.deplacement` | `texture.displace` |
+| `texture.flou` | `texture.blur` |
+| `texture.glsl` | `texture.glsl` |
+| `texture.image` | `texture.image` |
+| `texture.incrustation_couleur` | `texture.chroma_key` |
+| `texture.incrustation_luminance` | `texture.luma_key` |
+| `texture.lidar` | `texture.lidar` |
+| `texture.masque` | `texture.mask` |
+| `texture.mix` | `texture.mix` |
+| `texture.niveaux` | `texture.levels` |
+| `texture.particules` | `texture.particles` |
+| `texture.recadrage` | `texture.crop` |
+| `texture.relief3d` | `texture.relief3d` |
+| `texture.rendu3d` | `texture.render3d` |
+| `texture.retroaction` | `texture.feedback` |
+| `texture.seuil` | `texture.threshold` |
+| `texture.shader` | `texture.shader` |
+| `texture.transformation` | `texture.transform` |
+| `texture.video` | `texture.video` |
+| `valeur.lfo` | `value.lfo` |
+
+## Port types
+
+| Old | New |
+|---|---|
+| `Texture` | `Texture` |
+| `Canaux` | `Channels` |
+| `Geometrie` | `Geometry` |
+| `Valeur` | `Value` |
+
+## Parameters, ports and channels per node kind
+
+Only renamed names are listed; the full table, identity entries included, is in `rename-map.json`. The common texture parameters `tex_resolution`, `tex_largeur`, `tex_hauteur`, `tex_format`, `apercu_mode` become `tex_resolution`, `tex_width`, `tex_height`, `tex_format`, `preview_mode`.
+
+### `ableton.macros` -> `ableton.macros`
+
+- outputs: `sortie` -> `output`
+
+### `ableton.niveau` -> `ableton.level`
+
+- outputs: `sortie` -> `output`
+
+### `ableton.notes` -> `ableton.notes`
+
+- params: `attaque` -> `attack`, `relache` -> `release`
+- outputs: `sortie` -> `output`
+- channels: `valeur` -> `value`, `velocite` -> `velocity`
+
+### `ableton.presence` -> `ableton.presence`
+
+- outputs: `sortie` -> `output`
+
+### `ableton.transport` -> `ableton.transport`
+
+- params: `relache` -> `release`
+- outputs: `sortie` -> `output`
+
+### `audio.analyse` -> `audio.analysis`
+
+- params: `lissage` -> `smoothing`, `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `muet` -> `muted`
+- outputs: `sortie` -> `output`
+- channels: `basses` -> `bass`, `mediums` -> `mids`, `aigus` -> `treble`, `niveau` -> `level`, `attaque_basses` -> `bass_attack`, `attaque_mediums` -> `mids_attack`, `attaque_aigus` -> `treble_attack`
+
+### `audio.lecteur` -> `audio.player`
+
+- params: `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `vitesse` -> `speed`, `decalage` -> `offset`, `depart` -> `start`, `muet` -> `muted`, `relache` -> `release`
+- outputs: `sortie` -> `output`
+- channels: `duree` -> `duration`, `basses` -> `bass`, `mediums` -> `mids`, `aigus` -> `treble`, `niveau` -> `level`, `attaque_basses` -> `bass_attack`, `attaque_mediums` -> `mids_attack`, `attaque_aigus` -> `treble_attack`
+
+### `canaux.bruit` -> `channels.noise`
+
+- params: `vitesse` -> `speed`, `graine` -> `seed`
+- outputs: `sortie` -> `output`
+- channels: `bruit` -> `noise`
+
+### `canaux.camera3d` -> `channels.camera3d`
+
+- params: `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- outputs: `sortie` -> `output`
+- channels: `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+
+### `canaux.constante` -> `channels.constant`
+
+- params: `canaux` -> `channels`
+- outputs: `sortie` -> `output`
+
+### `canaux.declencheur` -> `channels.trigger`
+
+- params: `canal` -> `channel`, `seuil` -> `threshold`, `duree` -> `duration`, `attaque` -> `attack`, `maintien` -> `hold`, `relache` -> `release`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+- channels: `declencheur` -> `trigger`
+
+### `canaux.horloge` -> `channels.clock`
+
+- params: `numerateur` -> `numerator`, `denominateur` -> `denominator`
+- outputs: `sortie` -> `output`
+- channels: `temps` -> `time`, `battement` -> `beat`, `mesure` -> `bar`, `phase_battement` -> `beat_phase`, `phase_mesure` -> `bar_phase`
+
+### `canaux.lissage` -> `channels.smoothing`
+
+- params: `montee` -> `rise`, `descente` -> `fall`, `passe_bas` -> `low_pass`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `canaux.maths` -> `channels.math`
+
+- params: `operande` -> `operand`, `entree_min` -> `input_min`, `entree_max` -> `input_max`, `sortie_min` -> `output_min`, `sortie_max` -> `output_max`
+- outputs: `sortie` -> `output`
+
+### `composant.entree` -> `component.input`
+
+- outputs: `sortie` -> `output`
+
+### `composant.sortie` -> `component.output`
+
+- inputs: `entree` -> `input`
+
+### `geometrie.cube` -> `geometry.cube`
+
+- params: `taille_x` -> `size_x`, `taille_y` -> `size_y`, `taille_z` -> `size_z`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.cylindre` -> `geometry.cylinder`
+
+- params: `rayon` -> `radius`, `hauteur` -> `height`, `bouchons` -> `caps`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.fusion` -> `geometry.merge`
+
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.import_gltf` -> `geometry.import_gltf`
+
+- params: `fichier` -> `file`, `echelle` -> `scale`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.instances` -> `geometry.instances`
+
+- params: `disposition` -> `layout`, `nombre` -> `count`, `grille_x` -> `grid_x`, `grille_y` -> `grid_y`, `grille_z` -> `grid_z`, `espacement` -> `spacing`, `rayon` -> `radius`, `graine` -> `seed`, `echelle` -> `scale`, `variation_echelle` -> `scale_variation`, `couleur` -> `color`, `couleur_fin` -> `end_color`, `mouvement` -> `motion`, `pas_rayon` -> `radius_step`, `vitesse` -> `speed`, `loi_vitesse` -> `speed_law`, `inclinaison` -> `tilt`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.lumiere` -> `geometry.light`
+
+- params: `genre` -> `type`, `couleur` -> `color`, `intensite` -> `intensity`, `portee` -> `range`
+- outputs: `sortie` -> `output`
+
+### `geometrie.materiau` -> `geometry.material`
+
+- params: `couleur` -> `color`, `emission_couleur` -> `emission_color`, `emission_intensite` -> `emission_intensity`, `rugosite` -> `roughness`, `deplacement` -> `displacement`
+- inputs: `geometrie` -> `geometry`, `couleur` -> `color`, `deplacement` -> `displacement`
+- outputs: `sortie` -> `output`
+
+### `geometrie.plan` -> `geometry.plane`
+
+- params: `largeur` -> `width`, `profondeur` -> `depth`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.sphere` -> `geometry.sphere`
+
+- params: `rayon` -> `radius`, `anneaux` -> `rings`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.tore` -> `geometry.torus`
+
+- params: `rayon` -> `radius`, `rayon_tube` -> `tube_radius`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `geometrie.transformation` -> `geometry.transform`
+
+- params: `echelle` -> `scale`, `echelle_x` -> `scale_x`, `echelle_y` -> `scale_y`, `echelle_z` -> `scale_z`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`, `apercu` -> `preview`
+
+### `sortie.ecran` -> `output.screen`
+
+- params: `ecran` -> `screen`
+- inputs: `entree` -> `input`
+
+### `texture.bruit` -> `texture.noise`
+
+- params: `echelle` -> `scale`, `vitesse` -> `speed`, `graine` -> `seed`
+- outputs: `sortie` -> `output`
+
+### `texture.carte_couleurs` -> `texture.color_map`
+
+- params: `nombre` -> `count`, `couleur_1` -> `color_1`, `couleur_2` -> `color_2`, `couleur_3` -> `color_3`, `couleur_4` -> `color_4`, `couleur_5` -> `color_5`, `decalage` -> `offset`, `vitesse` -> `speed`, `posterisation` -> `posterize`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.composite` -> `texture.composite`
+
+- params: `opacite` -> `opacity`
+- inputs: `dessous` -> `bottom`, `dessus` -> `top`
+- outputs: `sortie` -> `output`
+
+### `texture.contours` -> `texture.outlines`
+
+- params: `epaisseur` -> `thickness`, `seuil` -> `threshold`, `niveaux` -> `levels`, `defilement` -> `scroll`, `couleur` -> `color`, `fond` -> `background`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.couleur` -> `texture.color`
+
+- params: `couleur` -> `color`
+- outputs: `sortie` -> `output`
+
+### `texture.datamosh` -> `texture.datamosh`
+
+- params: `figer` -> `freeze`, `intensite` -> `intensity`, `taille_blocs` -> `block_size`, `qualite_mouvement` -> `motion_quality`, `melange` -> `blend`, `lissage` -> `smoothing`, `reinitialiser` -> `reset`
+- inputs: `entree` -> `input`, `mouvement` -> `motion`
+- outputs: `sortie` -> `output`
+
+### `texture.decalage_chromatique` -> `texture.chromatic_shift`
+
+- params: `intensite` -> `intensity`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.degrade` -> `texture.gradient`
+
+- params: `forme` -> `shape`, `couleur_a` -> `color_a`, `couleur_b` -> `color_b`, `milieu` -> `midpoint`, `centre` -> `center`, `repetition` -> `repeat`
+- outputs: `sortie` -> `output`
+
+### `texture.deplacement` -> `texture.displace`
+
+- params: `intensite` -> `intensity`, `bord` -> `edge`
+- inputs: `entree` -> `input`, `carte` -> `map`
+- outputs: `sortie` -> `output`
+
+### `texture.flou` -> `texture.blur`
+
+- params: `rayon` -> `radius`, `qualite` -> `quality`, `directionnel` -> `directional`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.glsl` -> `texture.glsl`
+
+- outputs: `sortie` -> `output`
+
+### `texture.image` -> `texture.image`
+
+- params: `fichier` -> `file`, `ajustement` -> `fit`
+- outputs: `sortie` -> `output`
+
+### `texture.incrustation_couleur` -> `texture.chroma_key`
+
+- params: `couleur` -> `color`, `douceur` -> `softness`, `debordement` -> `spill`, `inverser` -> `invert`, `mode_sortie` -> `output_mode`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.incrustation_luminance` -> `texture.luma_key`
+
+- params: `bas` -> `low`, `haut` -> `high`, `douceur` -> `softness`, `inverser` -> `invert`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.lidar` -> `texture.lidar`
+
+- params: `grille_largeur` -> `grid_width`, `grille_hauteur` -> `grid_height`, `taille` -> `size`, `forme` -> `shape`, `taille_point` -> `point_size`, `balayage` -> `sweep`, `persistance` -> `persistence`, `bruit` -> `noise`, `source_couleur` -> `color_source`, `proche` -> `near`, `loin` -> `far`, `fond` -> `background`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- inputs: `profondeur` -> `depth`, `couleur` -> `color`
+- outputs: `sortie` -> `output`
+
+### `texture.masque` -> `texture.mask`
+
+- params: `inverser` -> `invert`
+- inputs: `entree` -> `input`, `masque` -> `mask`
+- outputs: `sortie` -> `output`
+
+### `texture.mix` -> `texture.mix`
+
+- params: `facteur` -> `factor`
+- outputs: `sortie` -> `output`
+
+### `texture.niveaux` -> `texture.levels`
+
+- params: `luminosite` -> `brightness`, `contraste` -> `contrast`, `teinte` -> `hue`, `inversion` -> `invert`, `opacite` -> `opacity`, `noir` -> `black`, `blanc` -> `white`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.particules` -> `texture.particles`
+
+- params: `nombre` -> `count`, `taux` -> `rate`, `seuil` -> `threshold`, `contraste` -> `contrast`, `vie` -> `life`, `vie_alea` -> `life_random`, `vitesse` -> `speed`, `vitesse_alea` -> `speed_random`, `bruit_force` -> `noise_strength`, `bruit_echelle` -> `noise_scale`, `bruit_vitesse` -> `noise_speed`, `gravite_x` -> `gravity_x`, `gravite_y` -> `gravity_y`, `attracteur_x` -> `attractor_x`, `attracteur_y` -> `attractor_y`, `trainee` -> `trail`, `champ_force` -> `force_field`, `champ_decalage` -> `field_offset`, `explosion_nombre` -> `explosion_count`, `explosion_vitesse` -> `explosion_speed`, `rendu` -> `render`, `taille_debut` -> `start_size`, `taille_fin` -> `end_size`, `fondu_entree` -> `fade_in`, `fondu_sortie` -> `fade_out`, `intensite` -> `intensity`
+- inputs: `champ` -> `field`
+- outputs: `sortie` -> `output`
+
+### `texture.recadrage` -> `texture.crop`
+
+- params: `gauche` -> `left`, `droite` -> `right`, `haut` -> `top`, `bas` -> `bottom`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.relief3d` -> `texture.relief3d`
+
+- params: `grille_largeur` -> `grid_width`, `grille_hauteur` -> `grid_height`, `taille` -> `size`, `forme` -> `shape`, `taille_point` -> `point_size`, `fond` -> `background`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- inputs: `profondeur` -> `depth`, `couleur` -> `color`
+- outputs: `sortie` -> `output`
+
+### `texture.rendu3d` -> `texture.render3d`
+
+- params: `profondeur` -> `depth`, `proche` -> `near`, `loin` -> `far`, `fond` -> `background`, `environnement_intensite` -> `environment_intensity`, `brouillard` -> `fog`, `brouillard_couleur` -> `fog_color`, `halo_rayon` -> `halo_radius`, `eclairage_defaut` -> `default_lighting`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- inputs: `objet1` -> `object1`, `objet2` -> `object2`, `objet3` -> `object3`, `objet4` -> `object4`, `objet5` -> `object5`, `objet6` -> `object6`, `objet7` -> `object7`, `objet8` -> `object8`, `objet9` -> `object9`, `objet10` -> `object10`, `objet11` -> `object11`, `objet12` -> `object12`, `objet13` -> `object13`, `objet14` -> `object14`, `objet15` -> `object15`, `objet16` -> `object16`, `lumiere1` -> `light1`, `lumiere2` -> `light2`, `lumiere3` -> `light3`, `lumiere4` -> `light4`, `environnement` -> `environment`
+- outputs: `sortie` -> `output`
+
+### `texture.retroaction` -> `texture.feedback`
+
+- params: `cible` -> `target`, `reinitialiser` -> `reset`, `persistance` -> `persistence`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.seuil` -> `texture.threshold`
+
+- params: `seuil` -> `threshold`, `douceur` -> `softness`, `couleur_basse` -> `low_color`, `couleur_haute` -> `high_color`, `canal` -> `channel`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.shader` -> `texture.shader`
+
+- outputs: `sortie` -> `output`
+
+### `texture.transformation` -> `texture.transform`
+
+- params: `echelle` -> `scale`, `echelle_x` -> `scale_x`, `echelle_y` -> `scale_y`, `bord` -> `edge`
+- inputs: `entree` -> `input`
+- outputs: `sortie` -> `output`
+
+### `texture.video` -> `texture.video`
+
+- params: `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `vitesse` -> `speed`, `decalage` -> `offset`, `mode_temps` -> `time_mode`, `ajustement` -> `fit`, `vecteurs_mouvement` -> `motion_vectors`
+- outputs: `sortie` -> `output`, `mouvement` -> `motion`
+
+### `valeur.lfo` -> `value.lfo`
+
+- params: `forme` -> `shape`, `frequence` -> `frequency`
+- outputs: `sortie` -> `output`
+
+Dynamic names, left unchanged by the migration:
+
+- `canaux.constante`: channel names are user-defined (text of the `canaux` param): left unchanged
+- `canaux.lissage`: forwards the channels of its input: mapped through the upstream node
+- `canaux.maths`: forwards the channels of its input: mapped through the upstream node
+- `canaux.declencheur`: output channel is fixed (`declencheur`); the `canal` param names an input channel: mapped through the upstream node
+- `composant`: port names are user-defined (names of the inner composant.entree / composant.sortie nodes): left unchanged
+
+## MCP
+
+### Tools
+
+| Old tool | New tool |
+|---|---|
+| `describe_capabilities` | `describe_capabilities` |
+| `describe_node` | `describe_node` |
+| `get_graph` | `get_graph` |
+| `apply_commands` | `apply_commands` |
+| `set_params` | `set_params` |
+| `connect` | `connect` |
+| `disconnect` | `disconnect` |
+| `group_nodes` | `group_nodes` |
+| `ungroup` | `ungroup` |
+| `expose_param` | `expose_param` |
+| `create_scene_3d` | `create_scene_3d` |
+| `create_shader` | `create_shader` |
+| `arrange_nodes` | `arrange_nodes` |
+| `get_errors` | `get_errors` |
+| `snapshot` | `snapshot` |
+| `snapshot_at` | `snapshot_at` |
+| `transport` | `transport` |
+| `get_canaux` | `get_channels` |
+| `undo` | `undo` |
+| `redo` | `redo` |
+| `save_project` | `save_project` |
+| `open_project` | `open_project` |
+| `list_examples` | `list_examples` |
+| `open_example` | `open_example` |
+| `get_ableton` | `get_ableton` |
+| `set_preview_mode` | `set_preview_mode` |
+| `get_performance` | `get_performance` |
+
+### Operations of `apply_commands` (field `op`)
+
+| Old op | New op |
+|---|---|
+| `ajouter_noeud` | `add_node` |
+| `supprimer_noeud` | `remove_node` |
+| `relier` | `connect` |
+| `delier` | `disconnect` |
+| `regler_parametre` | `set_param` |
+| `lier_modulation` | `bind_modulation` |
+| `delier_modulation` | `unbind_modulation` |
+| `deplacer_noeud` | `move_node` |
+| `renommer_noeud` | `rename_node` |
+| `ranger_noeuds` | `arrange_nodes` |
+| `grouper` | `group` |
+| `degrouper` | `ungroup` |
+| `exposer_parametre` | `expose_param` |
+| `masquer_parametre` | `hide_param` |
+
+### Fields (tool parameters and operation fields)
+
+| Old field | New field |
+|---|---|
+| `noeud` | `node` |
+| `noeuds` | `nodes` |
+| `param` | `param` |
+| `valeur` | `value` |
+| `de` | `from` |
+| `vers` | `to` |
+| `port` | `port` |
+| `composant` | `component` |
+| `nom` | `name` |
+| `position` | `position` |
+| `kind` | `kind` |
+| `ref` | `ref` |
+| `params` | `params` |
+| `source` | `source` |
+| `canal` | `channel` |
+| `echelle` | `scale` |
+| `decalage` | `offset` |
+| `plage` | `range` |
+| `op` | `op` |
+| `commandes` | `commands` |
+| `reglages` | `settings` |
+| `taille_max` | `max_size` |
+| `langage` | `language` |
+| `code` | `code` |
+| `chemin` | `path` |
+| `ecraser` | `overwrite` |
+| `force` | `force` |
+| `mode` | `mode` |
+| `pause` | `pause` |
+| `action` | `action` |
+| `temps` | `time` |
+| `objets` | `objects` |
+| `forme` | `shape` |
+| `couleur` | `color` |
+| `rugosite` | `roughness` |
+| `emission` | `emission` |
+| `camera` | `camera` |
+| `lumiere` | `light` |
+| `azimut` | `azimuth` |
+| `elevation` | `elevation` |
+| `distance` | `distance` |
+| `champ` | `fov` |
+| `cible` | `target` |
+
+### Values
+
+- `transport.action`: `lecture` -> `play`, `pause` -> `pause`, `aller_a` -> `seek`
+- `set_preview_mode.mode`: `tous` -> `all`, `sortie` -> `output`, `survol` -> `hover`, `fige` -> `frozen`
+- `create_scene_3d.objects[].shape`: `sphere` -> `sphere`, `cube` -> `cube`, `cylindre` -> `cylinder`, `tore` -> `torus`, `plan` -> `plane`
+- `create_shader.language`: `wgsl` -> `wgsl`, `glsl` -> `glsl`
+
+### Result fields
+
+| Old field | New field |
+|---|---|
+| `erreur` | `error` |
+| `erreurs` | `errors` |
+| `applique` | `applied` |
+| `ids_crees` | `created_ids` |
+| `revision` | `revision` |
+| `cree` | `created` |
+| `enregistre` | `saved` |
+| `ouvert` | `opened` |
+| `exemple` | `example` |
+| `exemples` | `examples` |
+| `dossier` | `folder` |
+| `disponible` | `available` |
+| `chemin` | `path` |
+| `pid` | `pid` |
+| `note` | `note` |
+| `id` | `id` |
+| `noeud` | `node` |
+| `noeuds` | `nodes` |
+| `nom` | `name` |
+| `kind` | `kind` |
+| `message` | `message` |
+| `index` | `index` |
+| `effectue` | `done` |
+| `peut_annuler` | `can_undo` |
+| `peut_refaire` | `can_redo` |
+| `modes` | `modes` |
+| `mode` | `mode` |
+| `pause` | `pause` |
+| `projet` | `project` |
+| `composant_courant` | `current_component` |
+| `graphe` | `graph` |
+| `libelle_type` | `kind_label` |
+| `libelle` | `label` |
+| `parametres` | `params` |
+| `entrees` | `inputs` |
+| `sorties` | `outputs` |
+| `valeur` | `value` |
+| `defaut` | `default` |
+| `min` | `min` |
+| `max` | `max` |
+| `unite` | `unit` |
+| `choix` | `choices` |
+| `modulation` | `modulation` |
+| `canaux` | `channels` |
+| `canaux_erreur` | `channels_error` |
+| `type` | `type` |
+| `optionnel` | `optional` |
+| `relie` | `connected` |
+| `relie_a` | `connected_to` |
+| `composant` | `component` |
+| `rendu` | `render` |
+| `sortie` | `output` |
+| `camera` | `camera` |
+| `lumiere` | `light` |
+| `objets` | `objects` |
+| `forme` | `shape` |
+| `transformation` | `transform` |
+| `materiau` | `material` |
+| `ableton` | `ableton` |
+| `position` | `position` |
+| `types_de_noeuds` | `node_types` |
+| `types_de_ports` | `port_types` |
+| `commandes` | `commands` |
+
+### Catalogue JSON (`--catalogue-json`)
+
+| Old field | New field |
+|---|---|
+| `format` | `format` |
+| `projekt` | `projekt` |
+| `types_de_noeuds` | `node_types` |
+| `id` | `id` |
+| `libelle` | `label` |
+| `categorie` | `category` |
+| `description` | `description` |
+| `entrees` | `inputs` |
+| `sorties` | `outputs` |
+| `parametres` | `params` |
+| `canaux` | `channels` |
+| `nom` | `name` |
+| `type` | `type` |
+| `optionnel` | `optional` |
+| `defaut` | `default` |
+| `min` | `min` |
+| `max` | `max` |
+| `unite` | `unit` |
+| `choix` | `choices` |
+
+## `.projekt` JSON format
+
+### top level
+
+| Old | New |
+|---|---|
+| `version` | `version` |
+| `next_id` | `next_id` |
+| `nodes` | `nodes` |
+| `links` | `links` |
+| `resolution` | `resolution` |
+| `commentaires` | `comments` |
+| `next_comment` | `next_comment` |
+| `ableton` | `ableton` |
+
+### node
+
+| Old | New |
+|---|---|
+| `id` | `id` |
+| `kind` | `kind` |
+| `nom` | `name` |
+| `position` | `position` |
+| `params` | `params` |
+| `liaisons` | `bindings` |
+| `parent` | `parent` |
+| `exposes` | `exposed` |
+
+### link
+
+| Old | New |
+|---|---|
+| `from` | `from` |
+| `to` | `to` |
+
+### port ref
+
+| Old | New |
+|---|---|
+| `node` | `node` |
+| `port` | `port` |
+
+### binding
+
+| Old | New |
+|---|---|
+| `source` | `source` |
+| `canal` | `channel` |
+| `echelle` | `scale` |
+| `decalage` | `offset` |
+| `plage` | `range` |
+
+### exposed param
+
+| Old | New |
+|---|---|
+| `node` | `node` |
+| `param` | `param` |
+
+### comment
+
+| Old | New |
+|---|---|
+| `id` | `id` |
+| `genre` | `kind` |
+| `titre` | `title` |
+| `texte` | `text` |
+| `position` | `position` |
+| `taille` | `size` |
+| `couleur` | `color` |
+| `parent` | `parent` |
+
+### comment kind values
+
+| Old | New |
+|---|---|
+| `note` | `note` |
+| `cadre` | `frame` |
+
+### ableton
+
+| Old | New |
+|---|---|
+| `scenes` | `scenes` |
+| `noms_slots` | `slot_names` |
+
+### typed values
+
+| Old | New |
+|---|---|
+| `Float` | `Float` |
+| `Int` | `Int` |
+| `Bool` | `Bool` |
+| `Vec2` | `Vec2` |
+| `Vec3` | `Vec3` |
+| `Couleur` | `Color` |
+| `Texte` | `Text` |
+
+### component file
+
+| Old | New |
+|---|---|
+| `format` | `format` |
+| `version` | `version` |
+| `noeuds` | `nodes` |
+| `liens` | `links` |
+
+### component file format value
+
+| Old | New |
+|---|---|
+| `projekt.composant` | `projekt.component` |
+
+## OSC addresses
+
+The OSC contract (docs/projekt-link.md) is already in English: addresses, argument names, `kind` values (notes, fx, master) and `/projekt/control` actions (scene, black, fullscreen, capture, export, export_cancel) are unchanged. Identity entries guard against accidental renames.
+
+| Old address | New address |
+|---|---|
+| `/projekt/hello` | `/projekt/hello` |
+| `/projekt/note` | `/projekt/note` |
+| `/projekt/macro` | `/projekt/macro` |
+| `/projekt/level` | `/projekt/level` |
+| `/projekt/transport` | `/projekt/transport` |
+| `/projekt/control` | `/projekt/control` |
+| `/projekt/audio` | `/projekt/audio` |
+| `/projekt/status` | `/projekt/status` |
+
+## Environment variables
+
+| Old variable | New variable |
+|---|---|
+| `PROJEKT_MCP` | `PROJEKT_MCP` |
+| `PROJEKT_MCP_PORT` | `PROJEKT_MCP_PORT` |
+| `PROJEKT_LINK_PORT` | `PROJEKT_LINK_PORT` |
+| `PROJEKT_BACKEND` | `PROJEKT_BACKEND` |
+| `PROJEKT_SANS_GPU` | `PROJEKT_NO_GPU` |
+| `PROJEKT_EXEMPLES` | `PROJEKT_EXAMPLES` |
+| `PROJEKT_PROFIL` | `PROJEKT_PROFILE` |
+| `PROJEKT_APERCU` | `PROJEKT_PREVIEW` |
+| `PROJEKT_APERCUS` | `PROJEKT_PREVIEWS` |
+| `PROJEKT_MISE_A_JOUR` | `PROJEKT_UPDATE` |
+| `PROJEKT_MISE_A_JOUR_URL` | `PROJEKT_UPDATE_URL` |
+| `PROJEKT_ESSAI` | `PROJEKT_GUI_TEST` |
+| `PROJEKT_ESSAI_DELAI` | `PROJEKT_GUI_TEST_DELAY` |
+| `PROJEKT_ESSAI_PAUSE` | `PROJEKT_GUI_TEST_PAUSE` |
+| `PROJEKT_ESSAI_POSITIONS` | `PROJEKT_GUI_TEST_POSITIONS` |
+| `PROJEKT_ESSAI_XVFB` | `PROJEKT_GUI_TEST_XVFB` |
+| `PROJEKT_VIDEO_MESURE` | `PROJEKT_VIDEO_MEASURE` |
+| `PROJEKT_VIDEO_UHD` | `PROJEKT_VIDEO_UHD` |
+| `PROJEKT_BIN` | `PROJEKT_BIN` |
+| `PROJEKT_CHANGELOG` | `PROJEKT_CHANGELOG` |
+| `PROJEKT_FFMPEG_CACHE` | `PROJEKT_FFMPEG_CACHE` |
+| `PROJEKT_FFMPEG_SHA256` | `PROJEKT_FFMPEG_SHA256` |
+| `PROJEKT_RELEASE_DATE` | `PROJEKT_RELEASE_DATE` |
+| `PROJEKT_SIGNING_KEY` | `PROJEKT_SIGNING_KEY` |
+| `PROJEKT_SIGNING_KEY_FILE` | `PROJEKT_SIGNING_KEY_FILE` |
+
+Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English value is `no` (`0`, `false`, `off` stay).
+
+## Command line flags
+
+| Old flag | New flag |
+|---|---|
+| `--sans-mcp` | `--no-mcp` |
+| `--sans-mise-a-jour` | `--no-update` |
+| `--info` | `--info` |
+| `--catalogue-json` | `--catalog-json` |
+| `--snapshot` | `--snapshot` |
+| `--snapshot-position` | `--snapshot-position` |
+| `--aide` | `--help` |
+| `--help` | `--help` |
+| `-h` | `-h` |
+| `--version` | `--version` |
+| `-V` | `-V` |
+
+## Shader API
+
+| Old helper | New helper |
+|---|---|
+| `echantillon` | `sample_texture` |
+
+## Modules and files
+
+### Modules
+
+| Old path | New path |
+|---|---|
+| `projekt_graph::composant` | `projekt_graph::component` |
+| `projekt_graph::noeuds` | `projekt_graph::nodes` |
+| `projekt_graph::rangement` | `projekt_graph::arrange` |
+| `projekt_engine::operateurs` | `projekt_engine::operators` |
+| `projekt_engine::operateur` | `projekt_engine::operator` |
+| `projekt_engine::etat_gpu` | `projekt_engine::gpu_state` |
+| `projekt_engine::fichiers` | `projekt_engine::files` |
+| `projekt_engine::geometrie` | `projekt_engine::geometry` |
+| `projekt_engine::liaisons` | `projekt_engine::bindings` |
+| `projekt_engine::materiau` | `projekt_engine::material` |
+| `projekt_engine::mesure_gpu` | `projekt_engine::gpu_timing` |
+| `projekt_engine::plein_ecran` | `projekt_engine::fullscreen` |
+| `projekt_mcp::canaux` | `projekt_mcp::channels` |
+| `projekt_mcp::catalogue` | `projekt_mcp::catalog` |
+| `projekt_mcp::commandes` | `projekt_mcp::commands` |
+| `projekt_mcp::historique` | `projekt_mcp::history` |
+| `projekt_mcp::outils` | `projekt_mcp::tools` |
+| `projekt_mcp::serveur` | `projekt_mcp::server` |
+| `projekt_audio::analyse` | `projekt_audio::analysis` |
+| `projekt_audio::decodage` | `projekt_audio::decoding` |
+| `projekt_audio::lecteur` | `projekt_audio::player` |
+| `projekt_video::lecteur` | `projekt_video::player` |
+| `projekt_app::mise_a_jour` | `projekt_app::update` |
+| `projekt_app::aide` | `projekt_app::help` |
+
+### Files (`crates/<crate>/src/...`)
+
+| Old file | New file |
+|---|---|
+| `projekt-app/src/aide.rs` | `projekt-app/src/help.rs` |
+| `projekt-app/src/apercus.rs` | `projekt-app/src/previews.rs` |
+| `projekt-app/src/app/interface.rs` | `projekt-app/src/app/ui.rs` |
+| `projekt-app/src/bibliotheque.rs` | `projekt-app/src/library.rs` |
+| `projekt-app/src/cadence.rs` | `projekt-app/src/frame_rate.rs` |
+| `projekt-app/src/catalogue.rs` | `projekt-app/src/catalog.rs` |
+| `projekt-app/src/commentaires.rs` | `projekt-app/src/comments.rs` |
+| `projekt-app/src/courbes.rs` | `projekt-app/src/curves.rs` |
+| `projekt-app/src/deposer.rs` | `projekt-app/src/drop.rs` |
+| `projekt-app/src/diagnostic_audio.rs` | `projekt-app/src/audio_diagnostics.rs` |
+| `projekt-app/src/ecrans.rs` | `projekt-app/src/screens.rs` |
+| `projekt-app/src/essai.rs` | `projekt-app/src/gui_test.rs` |
+| `projekt-app/src/liaison.rs` | `projekt-app/src/binding.rs` |
+| `projekt-app/src/mise_a_jour/mod.rs` | `projekt-app/src/update/mod.rs` |
+| `projekt-app/src/mise_a_jour/installation.rs` | `projekt-app/src/update/install.rs` |
+| `projekt-app/src/mise_a_jour/manifeste.rs` | `projekt-app/src/update/manifest.rs` |
+| `projekt-app/src/mise_a_jour/reseau.rs` | `projekt-app/src/update/network.rs` |
+| `projekt-app/src/mise_en_page.rs` | `projekt-app/src/layout.rs` |
+| `projekt-app/src/modes_apercu.rs` | `projekt-app/src/preview_modes.rs` |
+| `projekt-app/src/presse_papiers.rs` | `projekt-app/src/clipboard.rs` |
+| `projekt-app/src/projet.rs` | `projekt-app/src/project.rs` |
+| `projekt-app/src/recherche.rs` | `projekt-app/src/search.rs` |
+| `projekt-app/src/vue.rs` | `projekt-app/src/view.rs` |
+| `projekt-audio/src/analyse.rs` | `projekt-audio/src/analysis.rs` |
+| `projekt-audio/src/decodage.rs` | `projekt-audio/src/decoding.rs` |
+| `projekt-audio/src/lecteur.rs` | `projekt-audio/src/player.rs` |
+| `projekt-engine/src/etat_gpu.rs` | `projekt-engine/src/gpu_state.rs` |
+| `projekt-engine/src/fichiers.rs` | `projekt-engine/src/files.rs` |
+| `projekt-engine/src/geometrie.rs` | `projekt-engine/src/geometry.rs` |
+| `projekt-engine/src/liaisons.rs` | `projekt-engine/src/bindings.rs` |
+| `projekt-engine/src/materiau.rs` | `projekt-engine/src/material.rs` |
+| `projekt-engine/src/mesure_gpu.rs` | `projekt-engine/src/gpu_timing.rs` |
+| `projekt-engine/src/operateur.rs` | `projekt-engine/src/operator.rs` |
+| `projekt-engine/src/operateurs/` | `projekt-engine/src/operators/` |
+| `projekt-engine/src/plein_ecran.rs` | `projekt-engine/src/fullscreen.rs` |
+| `projekt-engine/src/rendu3d.rs` | `projekt-engine/src/render3d.rs` |
+| `projekt-engine/src/operateurs/scene_3d.rs` | `projekt-engine/src/operators/scene_3d.rs` |
+| `projekt-graph/src/composant.rs` | `projekt-graph/src/component.rs` |
+| `projekt-graph/src/noeuds/` | `projekt-graph/src/nodes/` |
+| `projekt-graph/src/rangement.rs` | `projekt-graph/src/arrange.rs` |
+| `projekt-graph/src/noeuds/composant.rs` | `projekt-graph/src/nodes/component.rs` |
+| `projekt-graph/src/noeuds/composant_entree.rs` | `projekt-graph/src/nodes/component_input.rs` |
+| `projekt-graph/src/noeuds/composant_sortie.rs` | `projekt-graph/src/nodes/component_output.rs` |
+| `projekt-mcp/src/canaux.rs` | `projekt-mcp/src/channels.rs` |
+| `projekt-mcp/src/catalogue.rs` | `projekt-mcp/src/catalog.rs` |
+| `projekt-mcp/src/commandes.rs` | `projekt-mcp/src/commands.rs` |
+| `projekt-mcp/src/historique.rs` | `projekt-mcp/src/history.rs` |
+| `projekt-mcp/src/outils.rs` | `projekt-mcp/src/tools.rs` |
+| `projekt-mcp/src/serveur.rs` | `projekt-mcp/src/server.rs` |
+| `projekt-video/src/lecteur.rs` | `projekt-video/src/player.rs` |
+| `projekt-graph/src/noeuds/ableton_macros.rs` | `projekt-graph/src/nodes/ableton_macros.rs` |
+| `projekt-engine/src/operateurs/ableton_macros.rs` | `projekt-engine/src/operators/ableton_macros.rs` |
+| `projekt-graph/src/noeuds/ableton_niveau.rs` | `projekt-graph/src/nodes/ableton_level.rs` |
+| `projekt-engine/src/operateurs/ableton_niveau.rs` | `projekt-engine/src/operators/ableton_level.rs` |
+| `projekt-graph/src/noeuds/ableton_notes.rs` | `projekt-graph/src/nodes/ableton_notes.rs` |
+| `projekt-engine/src/operateurs/ableton_notes.rs` | `projekt-engine/src/operators/ableton_notes.rs` |
+| `projekt-graph/src/noeuds/ableton_presence.rs` | `projekt-graph/src/nodes/ableton_presence.rs` |
+| `projekt-engine/src/operateurs/ableton_presence.rs` | `projekt-engine/src/operators/ableton_presence.rs` |
+| `projekt-graph/src/noeuds/ableton_transport.rs` | `projekt-graph/src/nodes/ableton_transport.rs` |
+| `projekt-engine/src/operateurs/ableton_transport.rs` | `projekt-engine/src/operators/ableton_transport.rs` |
+| `projekt-graph/src/noeuds/audio_analyse.rs` | `projekt-graph/src/nodes/audio_analysis.rs` |
+| `projekt-engine/src/operateurs/audio_analyse.rs` | `projekt-engine/src/operators/audio_analysis.rs` |
+| `projekt-graph/src/noeuds/audio_lecteur.rs` | `projekt-graph/src/nodes/audio_player.rs` |
+| `projekt-engine/src/operateurs/audio_lecteur.rs` | `projekt-engine/src/operators/audio_player.rs` |
+| `projekt-graph/src/noeuds/canaux_bruit.rs` | `projekt-graph/src/nodes/channels_noise.rs` |
+| `projekt-engine/src/operateurs/canaux_bruit.rs` | `projekt-engine/src/operators/channels_noise.rs` |
+| `projekt-graph/src/noeuds/canaux_camera3d.rs` | `projekt-graph/src/nodes/channels_camera3d.rs` |
+| `projekt-engine/src/operateurs/canaux_camera3d.rs` | `projekt-engine/src/operators/channels_camera3d.rs` |
+| `projekt-graph/src/noeuds/canaux_constante.rs` | `projekt-graph/src/nodes/channels_constant.rs` |
+| `projekt-engine/src/operateurs/canaux_constante.rs` | `projekt-engine/src/operators/channels_constant.rs` |
+| `projekt-graph/src/noeuds/canaux_declencheur.rs` | `projekt-graph/src/nodes/channels_trigger.rs` |
+| `projekt-engine/src/operateurs/canaux_declencheur.rs` | `projekt-engine/src/operators/channels_trigger.rs` |
+| `projekt-graph/src/noeuds/canaux_horloge.rs` | `projekt-graph/src/nodes/channels_clock.rs` |
+| `projekt-engine/src/operateurs/canaux_horloge.rs` | `projekt-engine/src/operators/channels_clock.rs` |
+| `projekt-graph/src/noeuds/canaux_lissage.rs` | `projekt-graph/src/nodes/channels_smoothing.rs` |
+| `projekt-engine/src/operateurs/canaux_lissage.rs` | `projekt-engine/src/operators/channels_smoothing.rs` |
+| `projekt-graph/src/noeuds/canaux_maths.rs` | `projekt-graph/src/nodes/channels_math.rs` |
+| `projekt-engine/src/operateurs/canaux_maths.rs` | `projekt-engine/src/operators/channels_math.rs` |
+| `projekt-graph/src/noeuds/geometrie_cube.rs` | `projekt-graph/src/nodes/geometry_cube.rs` |
+| `projekt-engine/src/operateurs/geometrie_cube.rs` | `projekt-engine/src/operators/geometry_cube.rs` |
+| `projekt-graph/src/noeuds/geometrie_cylindre.rs` | `projekt-graph/src/nodes/geometry_cylinder.rs` |
+| `projekt-engine/src/operateurs/geometrie_cylindre.rs` | `projekt-engine/src/operators/geometry_cylinder.rs` |
+| `projekt-graph/src/noeuds/geometrie_fusion.rs` | `projekt-graph/src/nodes/geometry_merge.rs` |
+| `projekt-engine/src/operateurs/geometrie_fusion.rs` | `projekt-engine/src/operators/geometry_merge.rs` |
+| `projekt-graph/src/noeuds/geometrie_import_gltf.rs` | `projekt-graph/src/nodes/geometry_import_gltf.rs` |
+| `projekt-engine/src/operateurs/geometrie_import_gltf.rs` | `projekt-engine/src/operators/geometry_import_gltf.rs` |
+| `projekt-graph/src/noeuds/geometrie_instances.rs` | `projekt-graph/src/nodes/geometry_instances.rs` |
+| `projekt-engine/src/operateurs/geometrie_instances.rs` | `projekt-engine/src/operators/geometry_instances.rs` |
+| `projekt-graph/src/noeuds/geometrie_lumiere.rs` | `projekt-graph/src/nodes/geometry_light.rs` |
+| `projekt-engine/src/operateurs/geometrie_lumiere.rs` | `projekt-engine/src/operators/geometry_light.rs` |
+| `projekt-graph/src/noeuds/geometrie_materiau.rs` | `projekt-graph/src/nodes/geometry_material.rs` |
+| `projekt-engine/src/operateurs/geometrie_materiau.rs` | `projekt-engine/src/operators/geometry_material.rs` |
+| `projekt-graph/src/noeuds/geometrie_plan.rs` | `projekt-graph/src/nodes/geometry_plane.rs` |
+| `projekt-engine/src/operateurs/geometrie_plan.rs` | `projekt-engine/src/operators/geometry_plane.rs` |
+| `projekt-graph/src/noeuds/geometrie_sphere.rs` | `projekt-graph/src/nodes/geometry_sphere.rs` |
+| `projekt-engine/src/operateurs/geometrie_sphere.rs` | `projekt-engine/src/operators/geometry_sphere.rs` |
+| `projekt-graph/src/noeuds/geometrie_tore.rs` | `projekt-graph/src/nodes/geometry_torus.rs` |
+| `projekt-engine/src/operateurs/geometrie_tore.rs` | `projekt-engine/src/operators/geometry_torus.rs` |
+| `projekt-graph/src/noeuds/geometrie_transformation.rs` | `projekt-graph/src/nodes/geometry_transform.rs` |
+| `projekt-engine/src/operateurs/geometrie_transformation.rs` | `projekt-engine/src/operators/geometry_transform.rs` |
+| `projekt-graph/src/noeuds/sortie_ecran.rs` | `projekt-graph/src/nodes/output_screen.rs` |
+| `projekt-engine/src/operateurs/sortie_ecran.rs` | `projekt-engine/src/operators/output_screen.rs` |
+| `projekt-graph/src/noeuds/texture_bruit.rs` | `projekt-graph/src/nodes/texture_noise.rs` |
+| `projekt-engine/src/operateurs/texture_bruit.rs` | `projekt-engine/src/operators/texture_noise.rs` |
+| `projekt-graph/src/noeuds/texture_carte_couleurs.rs` | `projekt-graph/src/nodes/texture_color_map.rs` |
+| `projekt-engine/src/operateurs/texture_carte_couleurs.rs` | `projekt-engine/src/operators/texture_color_map.rs` |
+| `projekt-graph/src/noeuds/texture_composite.rs` | `projekt-graph/src/nodes/texture_composite.rs` |
+| `projekt-engine/src/operateurs/texture_composite.rs` | `projekt-engine/src/operators/texture_composite.rs` |
+| `projekt-graph/src/noeuds/texture_contours.rs` | `projekt-graph/src/nodes/texture_outlines.rs` |
+| `projekt-engine/src/operateurs/texture_contours.rs` | `projekt-engine/src/operators/texture_outlines.rs` |
+| `projekt-graph/src/noeuds/texture_couleur.rs` | `projekt-graph/src/nodes/texture_color.rs` |
+| `projekt-engine/src/operateurs/texture_couleur.rs` | `projekt-engine/src/operators/texture_color.rs` |
+| `projekt-graph/src/noeuds/texture_datamosh.rs` | `projekt-graph/src/nodes/texture_datamosh.rs` |
+| `projekt-engine/src/operateurs/texture_datamosh.rs` | `projekt-engine/src/operators/texture_datamosh.rs` |
+| `projekt-graph/src/noeuds/texture_decalage_chromatique.rs` | `projekt-graph/src/nodes/texture_chromatic_shift.rs` |
+| `projekt-engine/src/operateurs/texture_decalage_chromatique.rs` | `projekt-engine/src/operators/texture_chromatic_shift.rs` |
+| `projekt-graph/src/noeuds/texture_degrade.rs` | `projekt-graph/src/nodes/texture_gradient.rs` |
+| `projekt-engine/src/operateurs/texture_degrade.rs` | `projekt-engine/src/operators/texture_gradient.rs` |
+| `projekt-graph/src/noeuds/texture_deplacement.rs` | `projekt-graph/src/nodes/texture_displace.rs` |
+| `projekt-engine/src/operateurs/texture_deplacement.rs` | `projekt-engine/src/operators/texture_displace.rs` |
+| `projekt-graph/src/noeuds/texture_flou.rs` | `projekt-graph/src/nodes/texture_blur.rs` |
+| `projekt-engine/src/operateurs/texture_flou.rs` | `projekt-engine/src/operators/texture_blur.rs` |
+| `projekt-graph/src/noeuds/texture_glsl.rs` | `projekt-graph/src/nodes/texture_glsl.rs` |
+| `projekt-engine/src/operateurs/texture_glsl.rs` | `projekt-engine/src/operators/texture_glsl.rs` |
+| `projekt-graph/src/noeuds/texture_image.rs` | `projekt-graph/src/nodes/texture_image.rs` |
+| `projekt-engine/src/operateurs/texture_image.rs` | `projekt-engine/src/operators/texture_image.rs` |
+| `projekt-graph/src/noeuds/texture_incrustation_couleur.rs` | `projekt-graph/src/nodes/texture_chroma_key.rs` |
+| `projekt-engine/src/operateurs/texture_incrustation_couleur.rs` | `projekt-engine/src/operators/texture_chroma_key.rs` |
+| `projekt-graph/src/noeuds/texture_incrustation_luminance.rs` | `projekt-graph/src/nodes/texture_luma_key.rs` |
+| `projekt-engine/src/operateurs/texture_incrustation_luminance.rs` | `projekt-engine/src/operators/texture_luma_key.rs` |
+| `projekt-graph/src/noeuds/texture_lidar.rs` | `projekt-graph/src/nodes/texture_lidar.rs` |
+| `projekt-engine/src/operateurs/texture_lidar.rs` | `projekt-engine/src/operators/texture_lidar.rs` |
+| `projekt-graph/src/noeuds/texture_masque.rs` | `projekt-graph/src/nodes/texture_mask.rs` |
+| `projekt-engine/src/operateurs/texture_masque.rs` | `projekt-engine/src/operators/texture_mask.rs` |
+| `projekt-graph/src/noeuds/texture_mix.rs` | `projekt-graph/src/nodes/texture_mix.rs` |
+| `projekt-engine/src/operateurs/texture_mix.rs` | `projekt-engine/src/operators/texture_mix.rs` |
+| `projekt-graph/src/noeuds/texture_niveaux.rs` | `projekt-graph/src/nodes/texture_levels.rs` |
+| `projekt-engine/src/operateurs/texture_niveaux.rs` | `projekt-engine/src/operators/texture_levels.rs` |
+| `projekt-graph/src/noeuds/texture_particules.rs` | `projekt-graph/src/nodes/texture_particles.rs` |
+| `projekt-engine/src/operateurs/texture_particules.rs` | `projekt-engine/src/operators/texture_particles.rs` |
+| `projekt-graph/src/noeuds/texture_recadrage.rs` | `projekt-graph/src/nodes/texture_crop.rs` |
+| `projekt-engine/src/operateurs/texture_recadrage.rs` | `projekt-engine/src/operators/texture_crop.rs` |
+| `projekt-graph/src/noeuds/texture_relief3d.rs` | `projekt-graph/src/nodes/texture_relief3d.rs` |
+| `projekt-engine/src/operateurs/texture_relief3d.rs` | `projekt-engine/src/operators/texture_relief3d.rs` |
+| `projekt-graph/src/noeuds/texture_rendu3d.rs` | `projekt-graph/src/nodes/texture_render3d.rs` |
+| `projekt-engine/src/operateurs/texture_rendu3d.rs` | `projekt-engine/src/operators/texture_render3d.rs` |
+| `projekt-graph/src/noeuds/texture_retroaction.rs` | `projekt-graph/src/nodes/texture_feedback.rs` |
+| `projekt-engine/src/operateurs/texture_retroaction.rs` | `projekt-engine/src/operators/texture_feedback.rs` |
+| `projekt-graph/src/noeuds/texture_seuil.rs` | `projekt-graph/src/nodes/texture_threshold.rs` |
+| `projekt-engine/src/operateurs/texture_seuil.rs` | `projekt-engine/src/operators/texture_threshold.rs` |
+| `projekt-graph/src/noeuds/texture_shader.rs` | `projekt-graph/src/nodes/texture_shader.rs` |
+| `projekt-engine/src/operateurs/texture_shader.rs` | `projekt-engine/src/operators/texture_shader.rs` |
+| `projekt-graph/src/noeuds/texture_transformation.rs` | `projekt-graph/src/nodes/texture_transform.rs` |
+| `projekt-engine/src/operateurs/texture_transformation.rs` | `projekt-engine/src/operators/texture_transform.rs` |
+| `projekt-graph/src/noeuds/texture_video.rs` | `projekt-graph/src/nodes/texture_video.rs` |
+| `projekt-engine/src/operateurs/texture_video.rs` | `projekt-engine/src/operators/texture_video.rs` |
+| `projekt-graph/src/noeuds/valeur_lfo.rs` | `projekt-graph/src/nodes/value_lfo.rs` |
+| `projekt-engine/src/operateurs/valeur_lfo.rs` | `projekt-engine/src/operators/value_lfo.rs` |
+| `projekt-engine/src/operateurs/geometrie_commun.rs` | `projekt-engine/src/operators/geometry_common.rs` |
+| `projekt-graph/src/noeuds/geometrie_commun.rs` | `projekt-graph/src/nodes/geometry_common.rs` |
+
+### Other files
+
+| Old path | New path |
+|---|---|
+| `scripts/essai-gui.sh` | `scripts/gui-test.sh` |
+| `scripts/essai-gui` | `scripts/gui-test` |
+| `docs/essai-gui.md` | `docs/gui-test.md` |
+| `docs/essai-gui` | `docs/gui-test` |
+
+Crate and binary names are already English and do not change.
+
+## Main public types and functions
+
+| Old name | New name |
+|---|---|
+| `PortType::Canaux` | `PortType::Channels` |
+| `PortType::Geometrie` | `PortType::Geometry` |
+| `PortType::Valeur` | `PortType::Value` |
+| `ParamValue::Couleur` | `ParamValue::Color` |
+| `ParamValue::Texte` | `ParamValue::Text` |
+| `ParamKind::Couleur` | `ParamKind::Color` |
+| `ParamKind::Texte` | `ParamKind::Text` |
+| `ParamDef::libelle` | `ParamDef::label` |
+| `ParamDef::defaut` | `ParamDef::default` |
+| `ParamDef::unite` | `ParamDef::unit` |
+| `ParamDef::choix` | `ParamDef::choices` |
+| `ParamDef::valider` | `ParamDef::validate` |
+| `ParamDef::plage` | `ParamDef::range` |
+| `PortDef::nom` | `PortDef::name` |
+| `PortDef::optionnel` | `PortDef::optional` |
+| `NodeKindDef::libelle` | `NodeKindDef::label` |
+| `NodeKindDef::categorie` | `NodeKindDef::category` |
+| `NodeKindDef::entrees` | `NodeKindDef::inputs` |
+| `NodeKindDef::sorties` | `NodeKindDef::outputs` |
+| `NodeKindDef::parametres` | `NodeKindDef::params` |
+| `NodeKindDef::canaux` | `NodeKindDef::channels` |
+| `NodeKindDef::structurel` | `NodeKindDef::structural` |
+| `NodeKindDef::avec_entree` | `NodeKindDef::with_input` |
+| `NodeKindDef::avec_entree_optionnelle` | `NodeKindDef::with_optional_input` |
+| `NodeKindDef::avec_sortie` | `NodeKindDef::with_output` |
+| `NodeKindDef::avec_parametre` | `NodeKindDef::with_param` |
+| `NodeKindDef::avec_canal` | `NodeKindDef::with_channel` |
+| `NodeKindDef::avec_cadrage` | `NodeKindDef::with_framing` |
+| `CadrageEntree` | `InputFraming` |
+| `EnregistrementNoeud` | `NodeRegistration` |
+| `definir_noeud!` | `define_node!` |
+| `Node::nom` | `Node::name` |
+| `Node::liaisons` | `Node::bindings` |
+| `Node::exposes` | `Node::exposed` |
+| `Liaison` | `Binding` |
+| `Liaison::canal` | `Binding::channel` |
+| `Liaison::echelle` | `Binding::scale` |
+| `Liaison::decalage` | `Binding::offset` |
+| `Liaison::plage` | `Binding::range` |
+| `Liaison::appliquer` | `Binding::apply` |
+| `Commentaire` | `Comment` |
+| `GenreCommentaire` | `CommentKind` |
+| `GenreCommentaire::Cadre` | `CommentKind::Frame` |
+| `Command::Ungroup::composant` | `Command::Ungroup::component` |
+| `Ableton::noms_slots` | `Ableton::slot_names` |
+| `Ableton::nom_slot` | `Ableton::slot_name` |
+| `Graph::commentaires` | `Graph::comments` |
+| `ParamExpose` | `ExposedParam` |
+| `FichierComposant` | `ComponentFile` |
+| `FichierComposant::noeuds` | `ComponentFile::nodes` |
+| `FichierComposant::liens` | `ComponentFile::links` |
+| `FichierComposant::vers_json` | `ComponentFile::to_json` |
+| `FichierComposant::depuis_json` | `ComponentFile::from_json` |
+| `KIND_COMPOSANT` | `KIND_COMPONENT` |
+| `KIND_ENTREE` | `KIND_INPUT` |
+| `KIND_SORTIE` | `KIND_OUTPUT` |
+| `PORT_ENTREE_INTERNE` | `PORT_INNER_INPUT` |
+| `PORT_SORTIE_INTERNE` | `PORT_INNER_OUTPUT` |
+| `FORMAT_FICHIER` | `FILE_FORMAT` |
+| `ModeResolution` | `ResolutionMode` |
+| `ModeResolution::Heritee` | `ResolutionMode::Inherited` |
+| `ModeResolution::Projet` | `ResolutionMode::Project` |
+| `ModeResolution::Fixee` | `ResolutionMode::Fixed` |
+| `FormatTexture` | `TextureFormat` |
+| `SortieTexture` | `TextureOutput` |
+| `SortieTexture::largeur` | `TextureOutput::width` |
+| `SortieTexture::hauteur` | `TextureOutput::height` |
+| `parametres_communs` | `common_params` |
+| `PARAM_LARGEUR` | `PARAM_WIDTH` |
+| `PARAM_HAUTEUR` | `PARAM_HEIGHT` |
+| `PREFIXE_COMMUN` | `COMMON_PREFIX` |
+| `COTE_MAX` | `SIDE_MAX` |
+| `RESOLUTION_PROJET_DEFAUT` | `DEFAULT_PROJECT_RESOLUTION` |
+| `RESOLUTION_HISTORIQUE` | `LEGACY_RESOLUTION` |
+| `ECART_COLONNES` | `COLUMN_GAP` |
+| `ECART_LIGNES` | `ROW_GAP` |
+| `LARGEUR_NOEUD` | `NODE_WIDTH` |
+| `ranger_tous_niveaux` | `arrange_all_levels` |
+| `ranger` | `arrange` |
+| `est_composant` | `is_component` |
+| `port_du_composant` | `component_port` |
+| `est_kind_port` | `is_port_kind` |
+| `exporter_composant` | `export_component` |
+| `reparenter` | `reparent` |
+| `plan_groupe` | `group_plan` |
+| `plan_degroupe` | `ungroup_plan` |
+| `parametres_exposes` | `exposed_params` |
+| `commande_importer` | `import_command` |
+| `GraphError::TypeNoeudInconnu` | `GraphError::UnknownNodeKind` |
+| `GraphError::NoeudInconnu` | `GraphError::UnknownNode` |
+| `GraphError::NoeudExistant` | `GraphError::NodeExists` |
+| `GraphError::PortInconnu` | `GraphError::UnknownPort` |
+| `GraphError::TypesIncompatibles` | `GraphError::IncompatibleTypes` |
+| `GraphError::EntreeOccupee` | `GraphError::InputOccupied` |
+| `GraphError::LienIntrouvable` | `GraphError::LinkNotFound` |
+| `GraphError::ParametreInconnu` | `GraphError::UnknownParam` |
+| `GraphError::MauvaisTypeValeur` | `GraphError::WrongValueType` |
+| `GraphError::HorsPlage` | `GraphError::OutOfRange` |
+| `GraphError::NonFinie` | `GraphError::NotFinite` |
+| `GraphError::NomVide` | `GraphError::EmptyName` |
+| `GraphError::VersionNonSupportee` | `GraphError::UnsupportedVersion` |
+| `GraphError::IdentifiantIncoherent` | `GraphError::InconsistentId` |
+| `GraphError::CompteurIncoherent` | `GraphError::InconsistentCounter` |
+| `GraphError::ResolutionInvalide` | `GraphError::InvalidResolution` |
+| `GraphError::ParametreNonLiable` | `GraphError::ParamNotBindable` |
+| `GraphError::SourceSansCanaux` | `GraphError::SourceWithoutChannels` |
+| `GraphError::CanalVide` | `GraphError::EmptyChannel` |
+| `GraphError::LiaisonIntrouvable` | `GraphError::BindingNotFound` |
+| `GraphError::CommentaireInconnu` | `GraphError::UnknownComment` |
+| `GraphError::CommentaireExistant` | `GraphError::CommentExists` |
+| `GraphError::CommentaireIncoherent` | `GraphError::InconsistentComment` |
+| `GraphError::TailleInvalide` | `GraphError::InvalidSize` |
+| `GraphError::CheminIntrouvable` | `GraphError::PathNotFound` |
+| `GraphError::CheminAmbigu` | `GraphError::AmbiguousPath` |
+| `GraphError::PasUnComposant` | `GraphError::NotAComponent` |
+| `GraphError::ParentInvalide` | `GraphError::InvalidParent` |
+| `GraphError::PortHorsComposant` | `GraphError::PortOutsideComponent` |
+| `Operateur` | `Operator` |
+| `FabriqueOperateur` | `OperatorFactory` |
+| `Resultat` | `OpResult` |
+| `Resultat::Canaux` | `OpResult::Channels` |
+| `Contexte` | `Context` |
+| `Ressources` | `Resources` |
+| `Params::entier` | `Params::int` |
+| `Params::texte` | `Params::text` |
+| `Params::booleen` | `Params::bool` |
+| `Params::couleur` | `Params::color` |
+| `Entree` | `Input` |
+| `TextureNoeud` | `NodeTexture` |
+| `EtatGpu` | `GpuState` |
+| `TextureHistorique` | `HistoryTexture` |
+| `TamponProfondeur` | `DepthBuffer` |
+| `Maillage` | `Mesh` |
+| `Sommet` | `Vertex` |
+| `Geometrie` | `Geometry` |
+| `Materiau` | `Material` |
+| `Lumiere` | `Light` |
+| `GenreLumiere` | `LightKind` |
+| `Disposition` | `Layout` |
+| `Ajustement` | `Fit` |
+| `TypeLiaison` | `BindingKind` |
+| `MesureGpu` | `GpuTimer` |
+| `MesuresImage` | `FrameTimings` |
+| `ImageMesuree` | `TimedFrame` |
+| `PipelinePleinEcran` | `FullscreenPipeline` |
+| `OperateurPleinEcran` | `FullscreenOperator` |
+| `PleinEcran` | `Fullscreen` |
+| `PipelineCompute` | `ComputePipeline` |
+| `PipelineRendu3d` | `Render3dPipeline` |
+| `ConfigRendu3d` | `Render3dConfig` |
+| `PasseScene` | `ScenePass` |
+| `Cible3d` | `Target3d` |
+| `Dessin` | `Draw` |
+| `DispositionSommets` | `VertexLayout` |
+| `Rendu3d` | `Render3d` |
+| `Particules` | `Particles` |
+| `Producteur` | `Producer` |
+| `NoeudGeometrie` | `GeometryNode` |
+| `creer_headless` | `new_headless` |
+| `creer_texture` | `create_texture` |
+| `VARIABLE_BACKEND` | `BACKEND_VAR` |
+| `INSTANCES_MAX` | `MAX_INSTANCES` |
+| `SOMMETS_MAX` | `MAX_VERTICES` |
+| `Hote` | `Host` |
+| `Pont` | `Bridge` |
+| `Requete` | `Request` |
+| `Reponse` | `Response` |
+| `Moment` | `Instant` |
+| `Moment::Temps` | `Instant::Time` |
+| `ActionTransport` | `TransportAction` |
+| `ActionTransport::Lecture` | `TransportAction::Play` |
+| `ActionTransport::AllerA` | `TransportAction::Seek` |
+| `DemandeApercu` | `PreviewRequest` |
+| `EtatApercu` | `PreviewState` |
+| `DemandeCadrage` | `SnapshotRequest` |
+| `DemandeTransport` | `TransportRequest` |
+| `EtatGraphe` | `GraphState` |
+| `ErreurNoeud` | `NodeError` |
+| `RapportErreurs` | `ErrorReport` |
+| `ResultatHistorique` | `HistoryResult` |
+| `CommandeMcp` | `McpCommand` |
+| `NoeudMcp` | `McpNode` |
+| `PortMcp` | `McpPort` |
+| `ErreurCommande` | `CommandError` |
+| `IdCree` | `CreatedId` |
+| `ResultatLot` | `BatchResult` |
+| `ServeurMcp` | `McpServer` |
+| `Outils` | `Tools` |
+| `CanalValeur` | `ChannelValue` |
+| `NoeudCanaux` | `ChannelsNode` |
+| `appliquer_commandes` | `apply_commands` |
+| `annuler_depuis_mcp` | `undo_from_mcp` |
+| `refaire_depuis_mcp` | `redo_from_mcp` |
+| `catalogue_json` | `catalog_json` |
+| `types_de_noeuds` | `node_types` |
+| `FORMAT_CATALOGUE` | `CATALOG_FORMAT` |
+| `produit_des_canaux` | `produces_channels` |
+| `rapport_canaux` | `channels_report` |
+| `TAILLE_SNAPSHOT_DEFAUT` | `DEFAULT_SNAPSHOT_SIZE` |
+| `TAILLE_SNAPSHOT_MAX` | `MAX_SNAPSHOT_SIZE` |
+| `PORT_DEFAUT` | `DEFAULT_PORT` |
+| `VARIABLE_PORT` | `PORT_VAR` |
+| `HOTES_AUTORISES` | `ALLOWED_HOSTS` |
+| `ORIGINES_AUTORISEES` | `ALLOWED_ORIGINS` |
+| `demarrer` | `start` |
+| `demarrer_avec_reveil` | `start_with_wakeup` |
+| `Reveil` | `Wakeup` |
+| `valeur_json` | `value_json` |
+| `REFUS_ANNULER` | `UNDO_REFUSED` |
+| `REFUS_REFAIRE` | `REDO_REFUSED` |
+| `png_borne` | `bounded_png` |
+| `CommandeMcp::AjouterNoeud` | `McpCommand::AddNode` |
+| `CommandeMcp::SupprimerNoeud` | `McpCommand::RemoveNode` |
+| `CommandeMcp::Relier` | `McpCommand::Connect` |
+| `CommandeMcp::Delier` | `McpCommand::Disconnect` |
+| `CommandeMcp::ReglerParametre` | `McpCommand::SetParam` |
+| `CommandeMcp::LierModulation` | `McpCommand::BindModulation` |
+| `CommandeMcp::DelierModulation` | `McpCommand::UnbindModulation` |
+| `CommandeMcp::DeplacerNoeud` | `McpCommand::MoveNode` |
+| `CommandeMcp::RenommerNoeud` | `McpCommand::RenameNode` |
+| `CommandeMcp::RangerNoeuds` | `McpCommand::ArrangeNodes` |
+| `CommandeMcp::Grouper` | `McpCommand::Group` |
+| `CommandeMcp::Degrouper` | `McpCommand::Ungroup` |
+| `CommandeMcp::ExposerParametre` | `McpCommand::ExposeParam` |
+| `CommandeMcp::MasquerParametre` | `McpCommand::HideParam` |
+| `Hote::graphe` | `Host::graph` |
+| `Hote::appliquer` | `Host::apply` |
+| `Hote::erreurs` | `Host::errors` |
+| `Hote::annuler` | `Host::undo` |
+| `Hote::refaire` | `Host::redo` |
+| `Hote::canaux` | `Host::channels` |
+| `Hote::enregistrer` | `Host::save` |
+| `Hote::ouvrir` | `Host::open` |
+| `Hote::apercu` | `Host::preview` |
+| `Hote::snapshot_a` | `Host::snapshot_at` |
+| `Hote::dossier_exemples` | `Host::examples_folder` |
+| `Pont::traiter` | `Bridge::process` |
+| `HoteMcp` | `McpHost` |
+| `LecteurFichier` | `FilePlayer` |
+| `Analyseur` | `Analyzer` |
+| `Mesure` | `Measure` |
+| `Piste` | `Track` |
+| `Instantane` | `Snapshot` |
+| `EntreeAudio` | `AudioInput` |
+| `Genre` | `DeviceKind` |
+| `NOMS_CANAUX` | `CHANNEL_NAMES` |
+| `SORTIE_SYSTEME` | `SYSTEM_OUTPUT` |
+| `MONITEUR_SYSTEME` | `SYSTEM_MONITOR` |
+| `Miroir` | `Mirror` |
+| `Projet` | `Project` |
+| `Configuration` | `Settings` |
+| `Catalogue` | `Catalog` |
+| `Commande::Interface` | `CliCommand::Ui` |
+| `Commande::Aide` | `CliCommand::Help` |
+| `Commande::Catalogue` | `CliCommand::Catalog` |
+| `Apercus` | `Previews` |
+| `ModeApercu` | `PreviewMode` |
+| `ModeApercu::Tous` | `PreviewMode::All` |
+| `ModeApercu::Sortie` | `PreviewMode::Output` |
+| `ModeApercu::Survol` | `PreviewMode::Hover` |
+| `ModeApercu::Fige` | `PreviewMode::Frozen` |
+| `Vue` | `View` |
+| `Ecran` | `Screen` |
+| `Controleur` | `Controller` |
+| `Manifeste` | `Manifest` |
+| `Evenement` | `Event` |
+| `Etape` | `Step` |
+| `Progression` | `Progress` |
+| `HistoriqueCanaux` | `ChannelHistory` |
+| `Pilotage` | `Remote` |
+| `Presse` | `Clipboard` |
+| `TamponCode` | `CodeBuffer` |
+| `Depot` | `Drop` |
+| `EtatCommentaires` | `CommentsState` |
+| `Limite` | `FrameLimit` |
+| `Limite::Illimitee` | `FrameLimit::Unlimited` |
+
