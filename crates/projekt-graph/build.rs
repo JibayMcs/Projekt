@@ -7,6 +7,9 @@ use std::path::Path;
 fn main() {
     let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/nodes");
     println!("cargo:rerun-if-changed={}", dir.display());
+    // The generated file holds absolute paths of this checkout: rebuild when the worktree changes
+    // (parallel worktrees share one target directory).
+    println!("cargo:rerun-if-env-changed=IDEUH_WORKTREE");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
         .map(|it| it.filter_map(|e| e.ok()).map(|e| e.path()).collect())
         .unwrap_or_default();
