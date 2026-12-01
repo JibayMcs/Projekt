@@ -31,13 +31,28 @@ Pour ordonner les pages, utiliser `sidebar: { order: 2 }` dans l'en-tête de la 
 `scripts/build-versions.sh` construit tout le site dans `site/dist` :
 
 - `/dev/` : l'arbre courant ;
-- `/vX.Y.Z/` : chacun des 5 tags `vX.Y.Z` les plus récents qui contiennent `site/` (construits avec `git worktree` dans un dossier temporaire, `base` Astro = `/vX.Y.Z/`) ;
-- `/` : une copie de la release la plus récente (construite avec `base` = `/`), ou la version dev s'il n'y a aucun tag avec `site/` ;
+- `/vX.Y.Z/` : chacun des 5 tags `vX.Y.Z` les plus récents dont le contenu de doc existe (`site/src/content/docs/` dans le tag) ;
+- `/` : la release la plus récente construite, avec `base` = `/` ;
 - `/versions.json` : `[{"version","chemin","date","derniere"}]`, lu par le sélecteur de version de l'en-tête (composant `ThemeSelect` surchargé), qui conserve la page courante quand elle existe dans l'autre version.
+
+Le design vient toujours de `main`, le contenu de chaque tag :
+
+| Vient de `main` (design) | Vient du tag (contenu) |
+| --- | --- |
+| configuration Astro et Starlight (`astro.config.mjs`), `package.json` et `package-lock.json` | `src/content/docs/**` |
+| composants (`src/components/`), styles (`src/styles/`), polices, logo et autres assets | `src/data/catalogue.json` (référence des nœuds) |
+| page d'accueil `src/content/docs/index.mdx` | |
+| schéma des collections (`src/content.config.ts`) | |
+
+Chaque tag est lu avec `git archive` (aucun worktree). Son contenu est copié dans un dossier temporaire, à la place de celui de `main`, puis construit avec le site de `main` (`node_modules` copié en liens durs). Les URL restent celles de toujours : `/guide/...` (racine), `/dev/...`, `/vX.Y.Z/...`.
+
+Le schéma tolère l'ancien format du catalogue (clés françaises `types_de_noeuds`, `libelle`, `entrees`... des premières versions) et ramène tout à la forme actuelle. Un tag sans `catalogue.json` n'a pas de pages « Référence des nœuds ».
+
+Si le contenu d'un tag ne passe pas le schéma actuel (erreur de build), le script l'ignore avec un avertissement et construit les autres versions : la version n'apparaît pas dans `versions.json`. L'erreur Astro est affichée juste au-dessus de l'avertissement.
 
 La version affichée vient de `PROJEKT_DOC_VERSION` (défaut : version de `[workspace.package]` dans `Cargo.toml` suivie de `-dev`). Le script pose aussi `PROJEKT_DOC_BASE`.
 
-Le script a besoin de l'historique git complet avec les tags.
+Le script a besoin de l'historique git complet avec les tags (`git archive` et `git tag`).
 
 ## Docker
 

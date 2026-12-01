@@ -42,15 +42,51 @@ interface Noeud {
   structural?: boolean;
 }
 
-interface Catalogue {
-  format: number;
-  projekt: string;
-  node_types: Noeud[];
-}
+/*
+ * Les tags anciens (ex. v0.3.1) écrivent le catalogue avec des clés françaises
+ * (`types_de_noeuds`, `libelle`, `entrees`...). Le site construit par build-versions.sh lit
+ * leur contenu avec ce schéma : on accepte les deux formes et on ramène tout à la forme actuelle.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Brut = Record<string, any>;
 
-const catalogue = JSON.parse(
-  readFileSync(new URL('./data/catalogue.json', import.meta.url), 'utf8'),
-) as Catalogue;
+const lirePort = (p: Brut): Port => ({
+  name: p.name ?? p.nom,
+  type: p.type,
+  optional: p.optional ?? p.optionnel ?? false,
+});
+
+const lireParametre = (p: Brut): Parametre => ({
+  id: p.id,
+  label: p.label ?? p.libelle,
+  type: p.type,
+  default: p.default ?? p.defaut ?? {},
+  min: p.min ?? null,
+  max: p.max ?? null,
+  unit: p.unit ?? p.unite ?? null,
+  choices: p.choices ?? p.choix,
+});
+
+const lireNoeud = (n: Brut): Noeud => ({
+  id: n.id,
+  label: n.label ?? n.libelle,
+  category: n.category ?? n.categorie,
+  description: n.description,
+  inputs: (n.inputs ?? n.entrees ?? []).map(lirePort),
+  outputs: (n.outputs ?? n.sorties ?? []).map(lirePort),
+  params: (n.params ?? n.parametres ?? []).map(lireParametre),
+  channels: n.channels ?? n.canaux,
+  structural: n.structural ?? n.structurel,
+});
+
+const catalogue = lireCatalogue(
+  JSON.parse(readFileSync(new URL('./data/catalogue.json', import.meta.url), 'utf8')) as Brut,
+);
+
+function lireCatalogue(brut: Brut): { projekt: string; node_types: Noeud[] } {
+  const liste: Brut[] = brut.node_types ?? brut.types_de_noeuds ?? [];
+  return { projekt: String(brut.projekt ?? ''), node_types: liste.map(lireNoeud) };
+}
 
 /** Catégories affichées : le nom du catalogue, son titre, et un court résumé pour la page. */
 const CATEGORIES: Record<string, { titre: string; resume: string }> = {
@@ -264,6 +300,8 @@ function pageIndex(noeuds: Noeud[]): string {
 /** Ajoute à la collection `docs` les pages de la référence, rendues avec le Markdown du site. */
 async function chargerReference(ctx: LoaderContext): Promise<void> {
   const noeuds = catalogue.node_types;
+  // Version sans catalogue (tag ancien) : pas de référence, donc pas de page.
+  if (noeuds.length === 0) return;
   const ecrire = async (id: string, titre: string, description: string, markdown: string) => {
     const rendu = await ctx.renderMarkdown(markdown);
     ctx.store.set({
