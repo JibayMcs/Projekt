@@ -483,11 +483,11 @@ Le moteur évalue une fois par image affichée, à la cadence de l'interface (60
 effet qui avance « d'un pas par image » change donc de rendu selon la cadence. Règle : un effet
 qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'images.
 
-- `ctx.dt` (Rust) et `u.globales.w` (WGSL) = secondes écoulées depuis le calcul précédent du
+- `ctx.dt` (Rust) et `u.globals.w` (WGSL) = secondes écoulées depuis le calcul précédent du
   nœud, bornées à 1 s (un retour en arrière du temps donne 0). Premier calcul : 0. Le pas est
   propre à chaque nœud : un nœud évalué moins souvent (aperçu animé à 30 i/s) reçoit le temps
   écoulé depuis son propre dernier calcul et avance à la même vitesse qu'en sortie.
-- En GLSL, `iDt` est défini comme `u.globales.w`.
+- En GLSL, `iDt` est défini comme `u.globals.w`.
 - Dans un shader utilisateur, une décroissance par image à 60 i/s devient
   `decroissance = pow(d, dt * 60.0)` : `d` est le facteur voulu pour une image à 60 i/s, et
   le rendu reste le même à 144 i/s.
@@ -496,7 +496,7 @@ qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'image
   `injection` ramenés à la durée : `1 - (1 - x)^(dt * 60)`). Un test vérifie que
   `channels.smoothing` donne la même valeur à 60 et à 144 i/s (`same_result_at_30_60_and_144_frames_per_second`).
 - Shaders utilisateurs (`texture.shader`, GLSL, WGSL) : tout ce qui s'accumule d'une image à
-  l'autre (traînée, décroissance, intégration d'une vitesse) doit employer `u.globales.w` (dt,
+  l'autre (traînée, décroissance, intégration d'une vitesse) doit employer `u.globals.w` (dt,
   `iDt` en GLSL), jamais un pas fixe par image : `mix(a, b, 1.0 - pow(1.0 - x, dt * 60.0))` ou
   `a * exp(-dt / duree)`. Sinon le rendu change avec la cadence (30, 60, 144 i/s).
 - `texture.feedback` : avec « Persistance (secondes) » > 0, l'image précédente est

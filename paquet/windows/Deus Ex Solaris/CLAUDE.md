@@ -31,23 +31,23 @@ français.
 | 46 | `texture.feedback` « Vent solaire » | image précédente du nœud 47 |
 | **47** | `texture.shader` « Deus Ex Solaris » | le cœur du clip (a = Soleil, b = vent solaire) |
 | 48 | `texture.composite` | ajoute les lignes de niveau (opacité sur les médiums) |
-| 49 | `texture.particles` « Éjections » | explosions sur `attaque_basses` |
+| 49 | `texture.particles` « Éjections » | explosions sur `bass_attack` |
 | 50 | `texture.composite` | ajoute les éjections (opacité sur la montée) |
-| 52 | `texture.chromatic_shift` « Aberration » | sur `attaque_aigus` |
+| 52 | `texture.chromatic_shift` « Aberration » | sur `treble_attack` |
 | 53 | `output.screen` « Projecteur » | la sortie |
 
 ## Paramètres du shader (nœud 47)
 
 | Param | Canal | Effet |
 | --- | --- | --- |
-| p1 | montée (44.niveau, échelle 9, décalage -0.1) | zoom vers le Soleil, saturation, éclat, présence du crâne |
-| p2 | basses | rayons radiaux |
-| p3 | attaque_basses (kick) | à-coup de zoom, flash, crâne révélé |
-| p4 | aigus | grain sur la couronne |
-| p5 | attaque_aigus (hat) | scintillement |
-| p6 | mediums | ondulation du plasma (chaleur) |
-| p7 | attaque_mediums (snare) | tranches décalées |
-| p8 | aigus lents (échelle 1.6, décalage -0.15) | apogée : virage vers le blanc bleuté |
+| p1 | montée (44.level, échelle 9, décalage -0.1) | zoom vers le Soleil, saturation, éclat, présence du crâne |
+| p2 | `bass` | rayons radiaux |
+| p3 | `bass_attack` (kick) | à-coup de zoom, flash, crâne révélé |
+| p4 | `treble` | grain sur la couronne |
+| p5 | `treble_attack` (hat) | scintillement |
+| p6 | `mids` | ondulation du plasma (chaleur) |
+| p7 | `mids_attack` (snare) | tranches décalées |
+| p8 | `treble` lent (échelle 1.6, décalage -0.15) | apogée : virage vers le blanc bleuté |
 | c1 | | teinte chaude (couronne) [1, 0.55, 0.15] |
 | c2 | | teinte de l'apogée [0.75, 0.85, 1.0] |
 
@@ -82,7 +82,7 @@ Si la musique sort par une carte son externe, régler le `device` de l'analyse s
 - Ne pas modifier `soleil.projekt`.
 - Garder le crâne subtil : il doit rester « à peine distinguable » au calme.
 - Après toute modification du shader : `get_errors`, puis `snapshot` pour vérifier. Pour juger un
-  moment fort sans musique, fixer temporairement `montee` et `kick` dans le code, capturer, puis
+  moment fort sans musique, fixer temporairement `rise` et `kick` dans le code, capturer, puis
   remettre les modulations.
 - Mettre à jour `deus-ex-solaris.wgsl` quand le code du nœud 47 change.
 - Pistes prévues : caler des moments précis (le crâne qui apparaît sur l'impact de 50 s, l'apogée

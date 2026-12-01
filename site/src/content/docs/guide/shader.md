@@ -32,7 +32,7 @@ Ce code est celui du nœud neuf : il dessine un dégradé rouge et vert.
 | `p1` à `p8` | huit réglages numériques, ceux du panneau de droite (**Paramètre 1** à **Paramètre 8**) |
 | `c1`, `c2` | deux couleurs, réglables dans le panneau (**Couleur 1**, **Couleur 2**) |
 | `a`, `b` | les deux images entrantes (entrées `a` et `b`, facultatives) |
-| `echantillon(a, uv)` | lit la couleur de l'image `a` à la position `uv` |
+| `sample_texture(a, uv)` | lit la couleur de l'image `a` à la position `uv` |
 
 Comme `p1` à `p8` sont des paramètres normaux, vous pouvez les **moduler** (voir [Les nœuds et les liens](../noeuds-liens/)) : c'est ainsi qu'un shader réagit à la musique.
 
@@ -51,7 +51,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 
 1. Ajoutez un nœud **Shader** (Tab, tapez `shader`).
 2. Collez le code dans le champ **Code WGSL** du panneau de droite.
-3. Reliez la `sortie` du Shader à une **Sortie écran**.
+3. Reliez la `output` du Shader à une **Sortie écran**.
 4. Changez **Couleur 1** et **Couleur 2** : les anneaux changent de teinte. Tournez **Paramètre 1** : ils se décalent.
 
 ## Exemple 2 : modifier une image existante
@@ -61,7 +61,7 @@ Ici le shader reçoit une image sur l'entrée `a` et la teinte.
 ```wgsl
 fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
     // Lit l'image entrante.
-    let src = echantillon(a, uv);
+    let src = sample_texture(a, uv);
     // p1 règle la force de la teinte (0 = aucune, 1 = totale).
     let teinte = mix(src.rgb, src.rgb * c1.rgb, p1);
     return vec4<f32>(teinte, 1.0);
@@ -76,8 +76,8 @@ Le shader peut lire l'image précédente si vous reliez la sortie d'un nœud **R
 
 ```wgsl
 fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
-    let nouveau = echantillon(a, uv);
-    let ancien = echantillon(b, uv);
+    let nouveau = sample_texture(a, uv);
+    let ancien = sample_texture(b, uv);
     return vec4<f32>(max(nouveau.rgb, ancien.rgb * 0.94), 1.0);
 }
 ```

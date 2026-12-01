@@ -47,10 +47,10 @@ fois rebranchée. Le détail technique est dans le dépôt, `docs/audio-v3.md`.
 Un nœud « Analyse audio » peut aussi analyser un fichier mp3, wav, flac ou ogg : dans la liste
 « Son à analyser », choisir « Fichier audio… », puis « Parcourir… » pour le fichier.
 
-- le fichier est joué sur la sortie par défaut, sauf si le paramètre `muet` est vrai (analyse
+- le fichier est joué sur la sortie par défaut, sauf si le paramètre `muted` est vrai (analyse
   seule, sans son) ;
-- `lecture` lance ou met en pause, `boucle` reprend le fichier en fin de morceau ;
-- le paramètre `fichier` est relatif au dossier du projet (ou un chemin absolu).
+- `playing` lance ou met en pause, `loop` reprend le fichier en fin de morceau ;
+- le paramètre `file` est relatif au dossier du projet (ou un chemin absolu).
 
 Points à vérifier sous Windows :
 - la vidéo UHD du Soleil se lit et reste fluide (décodage matériel D3D11VA ou NVDEC) ;

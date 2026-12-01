@@ -11,7 +11,7 @@ Elle se déclenche dès que vous parlez de Projekt, d'un fichier `.projekt`, de 
 
 ## Ce qu'elle lui apprend
 
-- **La méthode** : lire avant d'agir (`get_graph`, `describe_node`, `get_canaux`), modifier par lots (`apply_commands`, `set_params`), vérifier (`get_errors` puis `snapshot`), annuler proprement (`undo`), enregistrer seulement sur demande.
+- **La méthode** : lire avant d'agir (`get_graph`, `describe_node`, `get_channels`), modifier par lots (`apply_commands`, `set_params`), vérifier (`get_errors` puis `snapshot`), annuler proprement (`undo`), enregistrer seulement sur demande.
 - **Les commandes** d'`apply_commands` : ajouter, relier, régler, lier une modulation...
 - **Les shaders WGSL** : la fonction `image(uv, t)`, les paramètres `p1` à `p8`, les couleurs `c1` et `c2`, les entrées `a` et `b`.
 - **Les canaux** de l'analyse audio, du lecteur audio et d'Ableton, dont le choix de la source (sortie système, carte son externe, fichier).

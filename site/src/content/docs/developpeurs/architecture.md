@@ -32,8 +32,8 @@ aussi en VST3 pour Ableton Live.
 
 ## Où sont les types de nœuds
 
-Un type de nœud est une définition (`crates/projekt-graph/src/noeuds/`) et un opérateur
-(`crates/projekt-engine/src/operateurs/`). Les deux sont découverts à la compilation, sans liste
+Un type de nœud est une définition (`crates/projekt-graph/src/nodes/`) et un opérateur
+(`crates/projekt-engine/src/operators/`). Les deux sont découverts à la compilation, sans liste
 centrale : voir [Ajouter un nœud](../ajouter-un-noeud/).
 
 ## Ports réseau
