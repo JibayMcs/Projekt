@@ -1,24 +1,24 @@
-# Glossary and rename table (English refactor, 0.4.0)
+# Glossaire et table de renommage (passage du code en anglais, 0.4.0)
 
-This page is the reference for the move of the code and of the contracts to English. The machine-readable source is [`rename-map.json`](rename-map.json) (old name -> new name); this page shows the same data in a readable form. Both are kept in sync: when one changes, regenerate or edit the other.
+Cette page est la référence du passage du code et des contrats à l'anglais. La source lisible par les outils est [`rename-map.json`](rename-map.json) (ancien nom -> nouveau nom) ; cette page présente les mêmes données sous une forme lisible. Les deux restent synchronisées : quand l'une change, régénérer ou modifier l'autre.
 
 ## Conventions
 
-- **English everywhere in the code**: identifiers, modules, file names, comments, doc comments, log messages and internal error messages.
-- **French only in what the user reads**: interface texts (labels, tooltips, menus, toasts, error messages shown in the UI), the user documentation, and the French `libelle` / `description` values of the node registry (they are data, not identifiers). The UI translation table is described in [`i18n.md`](i18n.md).
-- **Contracts are English too, with no compatibility layer**: node kinds, parameter ids, port names, channel names, MCP tools / operations / fields, JSON field names of `.projekt`, environment variables, command line flags. Old files are converted once with `scripts/migrate-projekt.py`.
-- Names are short, idiomatic and consistent: `snake_case` for ids and fields, `CamelCase` for types, `SCREAMING_SNAKE_CASE` for constants. The same French word always gets the same English word (`sortie` is `output`, `entree` is `input`, `echelle` is `scale`, `decalage` is `offset`, `canaux` is `channels`, `valeur` is `value`, `geometrie` is `geometry`, `composant` is `component`, `retroaction` is `feedback`, `incrustation_couleur` is `chroma_key`, `mise_a_jour` is `update`).
-- Identity entries (same name before and after) are kept in the JSON on purpose: the table is exhaustive, so any name that is not in it is a name nobody has decided on yet.
-- Data is not renamed: parameter values, node names, user-defined channel names (text of `channels.constant`), port names of a component (named by the user), shader code, file paths.
-- Checks: `sh scripts/check-english.sh <path>` lists what still looks French in a path (it must reach zero on the scope of each task); `python3 scripts/migrate-projekt.py --check examples/v3/*.projekt` must report no unknown name.
+- **L'anglais partout dans le code** : identifiants, modules, noms de fichiers, commentaires, doc-comments, messages de journal et erreurs internes.
+- **Le français seulement dans ce que lit l'utilisateur** : textes d'interface (libellés, bulles d'aide, menus, notifications, messages d'erreur affichés), documentation utilisateur, et valeurs françaises `libelle` / `description` du registre des nœuds (ce sont des données, pas des identifiants). La table de traduction de l'interface est décrite dans [`i18n.md`](i18n.md).
+- **Les contrats aussi sont en anglais, sans couche de compatibilité** : types de nœuds, identifiants de paramètres, noms de ports et de canaux, outils, opérations et champs MCP, champs JSON du `.projekt`, variables d'environnement, options de la ligne de commande. Les anciens fichiers se convertissent une fois avec `scripts/migrate-projekt.py`.
+- Des noms courts, idiomatiques et cohérents : `snake_case` pour les identifiants et les champs, `CamelCase` pour les types, `SCREAMING_SNAKE_CASE` pour les constantes. Un même mot français donne toujours le même mot anglais (`sortie` donne `output`, `entree` `input`, `echelle` `scale`, `decalage` `offset`, `canaux` `channels`, `valeur` `value`, `geometrie` `geometry`, `composant` `component`, `retroaction` `feedback`, `incrustation_couleur` `chroma_key`, `mise_a_jour` `update`).
+- Les entrées identiques (même nom avant et après) sont gardées exprès dans le JSON : la table est exhaustive, donc un nom absent est un nom sur lequel personne n'a encore tranché.
+- Les données ne sont pas renommées : valeurs des paramètres, noms des nœuds, noms de canaux choisis par l'utilisateur (texte de `channels.constant`), noms des ports d'un composant (nommés par l'utilisateur), code des shaders, chemins de fichiers.
+- Contrôles : `sh scripts/check-english.sh <chemin>` liste ce qui semble encore français dans un chemin (il doit arriver à zéro sur le périmètre de chaque tâche) ; `python3 scripts/migrate-projekt.py --check examples/v3/*.projekt` ne doit signaler aucun nom inconnu.
 
-## How the migration works
+## Fonctionnement de la migration
 
-`scripts/migrate-projekt.py` reads `rename-map.json` and converts `.projekt` (and `.projekt-comp`) files: kinds, params (and the order of the params, sorted like the serializer does), ports and the links that use them, channels of modulation bindings, JSON fields, typed values. Channels forwarded by `channels.smoothing` / `channels.math` follow their source node. The `canal` parameter of `channels.trigger` follows its input. The format `version` is not changed by the script: bumping it is up to the code tasks. `--rename-shader-api` is opt-in and rewrites the shader helper (`echantillon` -> `sample_texture`) in the code of `texture.shader` / `texture.glsl`; without it the shader code is untouched.
+`scripts/migrate-projekt.py` lit `rename-map.json` et convertit les fichiers `.projekt` (et `.projekt-comp`) : types, paramètres (et leur ordre, trié comme le fait le sérialiseur), ports et liens qui les utilisent, canaux des liaisons de modulation, champs JSON, valeurs typées. Les canaux transmis par `channels.smoothing` / `channels.math` suivent leur nœud source. Le paramètre `canal` de `channels.trigger` suit son entrée. Le script ne change pas la `version` du format : c'est au code de l'incrémenter. `--rename-shader-api` est facultatif et réécrit les fonctions d'aide des shaders (`echantillon` -> `sample_texture`) dans le code de `texture.shader` / `texture.glsl` ; sans lui, le code des shaders n'est pas touché.
 
-## Node kinds
+## Types de nœuds
 
-| Old kind | New kind |
+| Ancien type | Nouveau type |
 |---|---|
 | `ableton.macros` | `ableton.macros` |
 | `ableton.niveau` | `ableton.level` |
@@ -78,335 +78,335 @@ This page is the reference for the move of the code and of the contracts to Engl
 | `texture.video` | `texture.video` |
 | `valeur.lfo` | `value.lfo` |
 
-## Port types
+## Types de ports
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `Texture` | `Texture` |
 | `Canaux` | `Channels` |
 | `Geometrie` | `Geometry` |
 | `Valeur` | `Value` |
 
-## Parameters, ports and channels per node kind
+## Paramètres, ports et canaux par type de nœud
 
-Only renamed names are listed; the full table, identity entries included, is in `rename-map.json`. The common texture parameters `tex_resolution`, `tex_largeur`, `tex_hauteur`, `tex_format`, `apercu_mode` become `tex_resolution`, `tex_width`, `tex_height`, `tex_format`, `preview_mode`.
+Seuls les noms renommés sont listés ; la table complète, entrées identiques comprises, est dans `rename-map.json`. Les paramètres de texture communs `tex_resolution`, `tex_largeur`, `tex_hauteur`, `tex_format`, `apercu_mode` deviennent `tex_resolution`, `tex_width`, `tex_height`, `tex_format`, `preview_mode`.
 
 ### `ableton.macros` -> `ableton.macros`
 
-- outputs: `sortie` -> `output`
+- sorties : `sortie` -> `output`
 
 ### `ableton.niveau` -> `ableton.level`
 
-- outputs: `sortie` -> `output`
+- sorties : `sortie` -> `output`
 
 ### `ableton.notes` -> `ableton.notes`
 
-- params: `attaque` -> `attack`, `relache` -> `release`
-- outputs: `sortie` -> `output`
-- channels: `valeur` -> `value`, `velocite` -> `velocity`
+- paramètres : `attaque` -> `attack`, `relache` -> `release`
+- sorties : `sortie` -> `output`
+- canaux : `valeur` -> `value`, `velocite` -> `velocity`
 
 ### `ableton.presence` -> `ableton.presence`
 
-- outputs: `sortie` -> `output`
+- sorties : `sortie` -> `output`
 
 ### `ableton.transport` -> `ableton.transport`
 
-- params: `relache` -> `release`
-- outputs: `sortie` -> `output`
+- paramètres : `relache` -> `release`
+- sorties : `sortie` -> `output`
 
 ### `audio.analyse` -> `audio.analysis`
 
-- params: `lissage` -> `smoothing`, `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `muet` -> `muted`
-- outputs: `sortie` -> `output`
-- channels: `basses` -> `bass`, `mediums` -> `mids`, `aigus` -> `treble`, `niveau` -> `level`, `attaque_basses` -> `bass_attack`, `attaque_mediums` -> `mids_attack`, `attaque_aigus` -> `treble_attack`
+- paramètres : `lissage` -> `smoothing`, `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `muet` -> `muted`
+- sorties : `sortie` -> `output`
+- canaux : `basses` -> `bass`, `mediums` -> `mids`, `aigus` -> `treble`, `niveau` -> `level`, `attaque_basses` -> `bass_attack`, `attaque_mediums` -> `mids_attack`, `attaque_aigus` -> `treble_attack`
 
 ### `audio.lecteur` -> `audio.player`
 
-- params: `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `vitesse` -> `speed`, `decalage` -> `offset`, `depart` -> `start`, `muet` -> `muted`, `relache` -> `release`
-- outputs: `sortie` -> `output`
-- channels: `duree` -> `duration`, `basses` -> `bass`, `mediums` -> `mids`, `aigus` -> `treble`, `niveau` -> `level`, `attaque_basses` -> `bass_attack`, `attaque_mediums` -> `mids_attack`, `attaque_aigus` -> `treble_attack`
+- paramètres : `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `vitesse` -> `speed`, `decalage` -> `offset`, `depart` -> `start`, `muet` -> `muted`, `relache` -> `release`
+- sorties : `sortie` -> `output`
+- canaux : `duree` -> `duration`, `basses` -> `bass`, `mediums` -> `mids`, `aigus` -> `treble`, `niveau` -> `level`, `attaque_basses` -> `bass_attack`, `attaque_mediums` -> `mids_attack`, `attaque_aigus` -> `treble_attack`
 
 ### `canaux.bruit` -> `channels.noise`
 
-- params: `vitesse` -> `speed`, `graine` -> `seed`
-- outputs: `sortie` -> `output`
-- channels: `bruit` -> `noise`
+- paramètres : `vitesse` -> `speed`, `graine` -> `seed`
+- sorties : `sortie` -> `output`
+- canaux : `bruit` -> `noise`
 
 ### `canaux.camera3d` -> `channels.camera3d`
 
-- params: `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
-- outputs: `sortie` -> `output`
-- channels: `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- paramètres : `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- sorties : `sortie` -> `output`
+- canaux : `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
 
 ### `canaux.constante` -> `channels.constant`
 
-- params: `canaux` -> `channels`
-- outputs: `sortie` -> `output`
+- paramètres : `canaux` -> `channels`
+- sorties : `sortie` -> `output`
 
 ### `canaux.declencheur` -> `channels.trigger`
 
-- params: `canal` -> `channel`, `seuil` -> `threshold`, `duree` -> `duration`, `attaque` -> `attack`, `maintien` -> `hold`, `relache` -> `release`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
-- channels: `declencheur` -> `trigger`
+- paramètres : `canal` -> `channel`, `seuil` -> `threshold`, `duree` -> `duration`, `attaque` -> `attack`, `maintien` -> `hold`, `relache` -> `release`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
+- canaux : `declencheur` -> `trigger`
 
 ### `canaux.horloge` -> `channels.clock`
 
-- params: `numerateur` -> `numerator`, `denominateur` -> `denominator`
-- outputs: `sortie` -> `output`
-- channels: `temps` -> `time`, `battement` -> `beat`, `mesure` -> `bar`, `phase_battement` -> `beat_phase`, `phase_mesure` -> `bar_phase`
+- paramètres : `numerateur` -> `numerator`, `denominateur` -> `denominator`
+- sorties : `sortie` -> `output`
+- canaux : `temps` -> `time`, `battement` -> `beat`, `mesure` -> `bar`, `phase_battement` -> `beat_phase`, `phase_mesure` -> `bar_phase`
 
 ### `canaux.lissage` -> `channels.smoothing`
 
-- params: `montee` -> `rise`, `descente` -> `fall`, `passe_bas` -> `low_pass`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `montee` -> `rise`, `descente` -> `fall`, `passe_bas` -> `low_pass`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `canaux.maths` -> `channels.math`
 
-- params: `operande` -> `operand`, `entree_min` -> `input_min`, `entree_max` -> `input_max`, `sortie_min` -> `output_min`, `sortie_max` -> `output_max`
-- outputs: `sortie` -> `output`
+- paramètres : `operande` -> `operand`, `entree_min` -> `input_min`, `entree_max` -> `input_max`, `sortie_min` -> `output_min`, `sortie_max` -> `output_max`
+- sorties : `sortie` -> `output`
 
 ### `composant.entree` -> `component.input`
 
-- outputs: `sortie` -> `output`
+- sorties : `sortie` -> `output`
 
 ### `composant.sortie` -> `component.output`
 
-- inputs: `entree` -> `input`
+- entrées : `entree` -> `input`
 
 ### `geometrie.cube` -> `geometry.cube`
 
-- params: `taille_x` -> `size_x`, `taille_y` -> `size_y`, `taille_z` -> `size_z`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `taille_x` -> `size_x`, `taille_y` -> `size_y`, `taille_z` -> `size_z`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.cylindre` -> `geometry.cylinder`
 
-- params: `rayon` -> `radius`, `hauteur` -> `height`, `bouchons` -> `caps`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `rayon` -> `radius`, `hauteur` -> `height`, `bouchons` -> `caps`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.fusion` -> `geometry.merge`
 
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.import_gltf` -> `geometry.import_gltf`
 
-- params: `fichier` -> `file`, `echelle` -> `scale`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `fichier` -> `file`, `echelle` -> `scale`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.instances` -> `geometry.instances`
 
-- params: `disposition` -> `layout`, `nombre` -> `count`, `grille_x` -> `grid_x`, `grille_y` -> `grid_y`, `grille_z` -> `grid_z`, `espacement` -> `spacing`, `rayon` -> `radius`, `graine` -> `seed`, `echelle` -> `scale`, `variation_echelle` -> `scale_variation`, `couleur` -> `color`, `couleur_fin` -> `end_color`, `mouvement` -> `motion`, `pas_rayon` -> `radius_step`, `vitesse` -> `speed`, `loi_vitesse` -> `speed_law`, `inclinaison` -> `tilt`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `disposition` -> `layout`, `nombre` -> `count`, `grille_x` -> `grid_x`, `grille_y` -> `grid_y`, `grille_z` -> `grid_z`, `espacement` -> `spacing`, `rayon` -> `radius`, `graine` -> `seed`, `echelle` -> `scale`, `variation_echelle` -> `scale_variation`, `couleur` -> `color`, `couleur_fin` -> `end_color`, `mouvement` -> `motion`, `pas_rayon` -> `radius_step`, `vitesse` -> `speed`, `loi_vitesse` -> `speed_law`, `inclinaison` -> `tilt`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.lumiere` -> `geometry.light`
 
-- params: `genre` -> `type`, `couleur` -> `color`, `intensite` -> `intensity`, `portee` -> `range`
-- outputs: `sortie` -> `output`
+- paramètres : `genre` -> `type`, `couleur` -> `color`, `intensite` -> `intensity`, `portee` -> `range`
+- sorties : `sortie` -> `output`
 
 ### `geometrie.materiau` -> `geometry.material`
 
-- params: `couleur` -> `color`, `emission_couleur` -> `emission_color`, `emission_intensite` -> `emission_intensity`, `rugosite` -> `roughness`, `deplacement` -> `displacement`
-- inputs: `geometrie` -> `geometry`, `couleur` -> `color`, `deplacement` -> `displacement`
-- outputs: `sortie` -> `output`
+- paramètres : `couleur` -> `color`, `emission_couleur` -> `emission_color`, `emission_intensite` -> `emission_intensity`, `rugosite` -> `roughness`, `deplacement` -> `displacement`
+- entrées : `geometrie` -> `geometry`, `couleur` -> `color`, `deplacement` -> `displacement`
+- sorties : `sortie` -> `output`
 
 ### `geometrie.plan` -> `geometry.plane`
 
-- params: `largeur` -> `width`, `profondeur` -> `depth`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `largeur` -> `width`, `profondeur` -> `depth`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.sphere` -> `geometry.sphere`
 
-- params: `rayon` -> `radius`, `anneaux` -> `rings`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `rayon` -> `radius`, `anneaux` -> `rings`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.tore` -> `geometry.torus`
 
-- params: `rayon` -> `radius`, `rayon_tube` -> `tube_radius`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `rayon` -> `radius`, `rayon_tube` -> `tube_radius`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `geometrie.transformation` -> `geometry.transform`
 
-- params: `echelle` -> `scale`, `echelle_x` -> `scale_x`, `echelle_y` -> `scale_y`, `echelle_z` -> `scale_z`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`, `apercu` -> `preview`
+- paramètres : `echelle` -> `scale`, `echelle_x` -> `scale_x`, `echelle_y` -> `scale_y`, `echelle_z` -> `scale_z`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`, `apercu` -> `preview`
 
 ### `sortie.ecran` -> `output.screen`
 
-- params: `ecran` -> `screen`
-- inputs: `entree` -> `input`
+- paramètres : `ecran` -> `screen`
+- entrées : `entree` -> `input`
 
 ### `texture.bruit` -> `texture.noise`
 
-- params: `echelle` -> `scale`, `vitesse` -> `speed`, `graine` -> `seed`
-- outputs: `sortie` -> `output`
+- paramètres : `echelle` -> `scale`, `vitesse` -> `speed`, `graine` -> `seed`
+- sorties : `sortie` -> `output`
 
 ### `texture.carte_couleurs` -> `texture.color_map`
 
-- params: `nombre` -> `count`, `couleur_1` -> `color_1`, `couleur_2` -> `color_2`, `couleur_3` -> `color_3`, `couleur_4` -> `color_4`, `couleur_5` -> `color_5`, `decalage` -> `offset`, `vitesse` -> `speed`, `posterisation` -> `posterize`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `nombre` -> `count`, `couleur_1` -> `color_1`, `couleur_2` -> `color_2`, `couleur_3` -> `color_3`, `couleur_4` -> `color_4`, `couleur_5` -> `color_5`, `decalage` -> `offset`, `vitesse` -> `speed`, `posterisation` -> `posterize`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.composite` -> `texture.composite`
 
-- params: `opacite` -> `opacity`
-- inputs: `dessous` -> `bottom`, `dessus` -> `top`
-- outputs: `sortie` -> `output`
+- paramètres : `opacite` -> `opacity`
+- entrées : `dessous` -> `bottom`, `dessus` -> `top`
+- sorties : `sortie` -> `output`
 
 ### `texture.contours` -> `texture.outlines`
 
-- params: `epaisseur` -> `thickness`, `seuil` -> `threshold`, `niveaux` -> `levels`, `defilement` -> `scroll`, `couleur` -> `color`, `fond` -> `background`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `epaisseur` -> `thickness`, `seuil` -> `threshold`, `niveaux` -> `levels`, `defilement` -> `scroll`, `couleur` -> `color`, `fond` -> `background`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.couleur` -> `texture.color`
 
-- params: `couleur` -> `color`
-- outputs: `sortie` -> `output`
+- paramètres : `couleur` -> `color`
+- sorties : `sortie` -> `output`
 
 ### `texture.datamosh` -> `texture.datamosh`
 
-- params: `figer` -> `freeze`, `intensite` -> `intensity`, `taille_blocs` -> `block_size`, `qualite_mouvement` -> `motion_quality`, `melange` -> `blend`, `lissage` -> `smoothing`, `reinitialiser` -> `reset`
-- inputs: `entree` -> `input`, `mouvement` -> `motion`
-- outputs: `sortie` -> `output`
+- paramètres : `figer` -> `freeze`, `intensite` -> `intensity`, `taille_blocs` -> `block_size`, `qualite_mouvement` -> `motion_quality`, `melange` -> `blend`, `lissage` -> `smoothing`, `reinitialiser` -> `reset`
+- entrées : `entree` -> `input`, `mouvement` -> `motion`
+- sorties : `sortie` -> `output`
 
 ### `texture.decalage_chromatique` -> `texture.chromatic_shift`
 
-- params: `intensite` -> `intensity`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `intensite` -> `intensity`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.degrade` -> `texture.gradient`
 
-- params: `forme` -> `shape`, `couleur_a` -> `color_a`, `couleur_b` -> `color_b`, `milieu` -> `midpoint`, `centre` -> `center`, `repetition` -> `repeat`
-- outputs: `sortie` -> `output`
+- paramètres : `forme` -> `shape`, `couleur_a` -> `color_a`, `couleur_b` -> `color_b`, `milieu` -> `midpoint`, `centre` -> `center`, `repetition` -> `repeat`
+- sorties : `sortie` -> `output`
 
 ### `texture.deplacement` -> `texture.displace`
 
-- params: `intensite` -> `intensity`, `bord` -> `edge`
-- inputs: `entree` -> `input`, `carte` -> `map`
-- outputs: `sortie` -> `output`
+- paramètres : `intensite` -> `intensity`, `bord` -> `edge`
+- entrées : `entree` -> `input`, `carte` -> `map`
+- sorties : `sortie` -> `output`
 
 ### `texture.flou` -> `texture.blur`
 
-- params: `rayon` -> `radius`, `qualite` -> `quality`, `directionnel` -> `directional`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `rayon` -> `radius`, `qualite` -> `quality`, `directionnel` -> `directional`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.glsl` -> `texture.glsl`
 
-- outputs: `sortie` -> `output`
+- sorties : `sortie` -> `output`
 
 ### `texture.image` -> `texture.image`
 
-- params: `fichier` -> `file`, `ajustement` -> `fit`
-- outputs: `sortie` -> `output`
+- paramètres : `fichier` -> `file`, `ajustement` -> `fit`
+- sorties : `sortie` -> `output`
 
 ### `texture.incrustation_couleur` -> `texture.chroma_key`
 
-- params: `couleur` -> `color`, `douceur` -> `softness`, `debordement` -> `spill`, `inverser` -> `invert`, `mode_sortie` -> `output_mode`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `couleur` -> `color`, `douceur` -> `softness`, `debordement` -> `spill`, `inverser` -> `invert`, `mode_sortie` -> `output_mode`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.incrustation_luminance` -> `texture.luma_key`
 
-- params: `bas` -> `low`, `haut` -> `high`, `douceur` -> `softness`, `inverser` -> `invert`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `bas` -> `low`, `haut` -> `high`, `douceur` -> `softness`, `inverser` -> `invert`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.lidar` -> `texture.lidar`
 
-- params: `grille_largeur` -> `grid_width`, `grille_hauteur` -> `grid_height`, `taille` -> `size`, `forme` -> `shape`, `taille_point` -> `point_size`, `balayage` -> `sweep`, `persistance` -> `persistence`, `bruit` -> `noise`, `source_couleur` -> `color_source`, `proche` -> `near`, `loin` -> `far`, `fond` -> `background`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
-- inputs: `profondeur` -> `depth`, `couleur` -> `color`
-- outputs: `sortie` -> `output`
+- paramètres : `grille_largeur` -> `grid_width`, `grille_hauteur` -> `grid_height`, `taille` -> `size`, `forme` -> `shape`, `taille_point` -> `point_size`, `balayage` -> `sweep`, `persistance` -> `persistence`, `bruit` -> `noise`, `source_couleur` -> `color_source`, `proche` -> `near`, `loin` -> `far`, `fond` -> `background`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- entrées : `profondeur` -> `depth`, `couleur` -> `color`
+- sorties : `sortie` -> `output`
 
 ### `texture.masque` -> `texture.mask`
 
-- params: `inverser` -> `invert`
-- inputs: `entree` -> `input`, `masque` -> `mask`
-- outputs: `sortie` -> `output`
+- paramètres : `inverser` -> `invert`
+- entrées : `entree` -> `input`, `masque` -> `mask`
+- sorties : `sortie` -> `output`
 
 ### `texture.mix` -> `texture.mix`
 
-- params: `facteur` -> `factor`
-- outputs: `sortie` -> `output`
+- paramètres : `facteur` -> `factor`
+- sorties : `sortie` -> `output`
 
 ### `texture.niveaux` -> `texture.levels`
 
-- params: `luminosite` -> `brightness`, `contraste` -> `contrast`, `teinte` -> `hue`, `inversion` -> `invert`, `opacite` -> `opacity`, `noir` -> `black`, `blanc` -> `white`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `luminosite` -> `brightness`, `contraste` -> `contrast`, `teinte` -> `hue`, `inversion` -> `invert`, `opacite` -> `opacity`, `noir` -> `black`, `blanc` -> `white`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.particules` -> `texture.particles`
 
-- params: `nombre` -> `count`, `taux` -> `rate`, `seuil` -> `threshold`, `contraste` -> `contrast`, `vie` -> `life`, `vie_alea` -> `life_random`, `vitesse` -> `speed`, `vitesse_alea` -> `speed_random`, `bruit_force` -> `noise_strength`, `bruit_echelle` -> `noise_scale`, `bruit_vitesse` -> `noise_speed`, `gravite_x` -> `gravity_x`, `gravite_y` -> `gravity_y`, `attracteur_x` -> `attractor_x`, `attracteur_y` -> `attractor_y`, `trainee` -> `trail`, `champ_force` -> `force_field`, `champ_decalage` -> `field_offset`, `explosion_nombre` -> `explosion_count`, `explosion_vitesse` -> `explosion_speed`, `rendu` -> `render`, `taille_debut` -> `start_size`, `taille_fin` -> `end_size`, `fondu_entree` -> `fade_in`, `fondu_sortie` -> `fade_out`, `intensite` -> `intensity`
-- inputs: `champ` -> `field`
-- outputs: `sortie` -> `output`
+- paramètres : `nombre` -> `count`, `taux` -> `rate`, `seuil` -> `threshold`, `contraste` -> `contrast`, `vie` -> `life`, `vie_alea` -> `life_random`, `vitesse` -> `speed`, `vitesse_alea` -> `speed_random`, `bruit_force` -> `noise_strength`, `bruit_echelle` -> `noise_scale`, `bruit_vitesse` -> `noise_speed`, `gravite_x` -> `gravity_x`, `gravite_y` -> `gravity_y`, `attracteur_x` -> `attractor_x`, `attracteur_y` -> `attractor_y`, `trainee` -> `trail`, `champ_force` -> `force_field`, `champ_decalage` -> `field_offset`, `explosion_nombre` -> `explosion_count`, `explosion_vitesse` -> `explosion_speed`, `rendu` -> `render`, `taille_debut` -> `start_size`, `taille_fin` -> `end_size`, `fondu_entree` -> `fade_in`, `fondu_sortie` -> `fade_out`, `intensite` -> `intensity`
+- entrées : `champ` -> `field`
+- sorties : `sortie` -> `output`
 
 ### `texture.recadrage` -> `texture.crop`
 
-- params: `gauche` -> `left`, `droite` -> `right`, `haut` -> `top`, `bas` -> `bottom`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `gauche` -> `left`, `droite` -> `right`, `haut` -> `top`, `bas` -> `bottom`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.relief3d` -> `texture.relief3d`
 
-- params: `grille_largeur` -> `grid_width`, `grille_hauteur` -> `grid_height`, `taille` -> `size`, `forme` -> `shape`, `taille_point` -> `point_size`, `fond` -> `background`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
-- inputs: `profondeur` -> `depth`, `couleur` -> `color`
-- outputs: `sortie` -> `output`
+- paramètres : `grille_largeur` -> `grid_width`, `grille_hauteur` -> `grid_height`, `taille` -> `size`, `forme` -> `shape`, `taille_point` -> `point_size`, `fond` -> `background`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- entrées : `profondeur` -> `depth`, `couleur` -> `color`
+- sorties : `sortie` -> `output`
 
 ### `texture.rendu3d` -> `texture.render3d`
 
-- params: `profondeur` -> `depth`, `proche` -> `near`, `loin` -> `far`, `fond` -> `background`, `environnement_intensite` -> `environment_intensity`, `brouillard` -> `fog`, `brouillard_couleur` -> `fog_color`, `halo_rayon` -> `halo_radius`, `eclairage_defaut` -> `default_lighting`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
-- inputs: `objet1` -> `object1`, `objet2` -> `object2`, `objet3` -> `object3`, `objet4` -> `object4`, `objet5` -> `object5`, `objet6` -> `object6`, `objet7` -> `object7`, `objet8` -> `object8`, `objet9` -> `object9`, `objet10` -> `object10`, `objet11` -> `object11`, `objet12` -> `object12`, `objet13` -> `object13`, `objet14` -> `object14`, `objet15` -> `object15`, `objet16` -> `object16`, `lumiere1` -> `light1`, `lumiere2` -> `light2`, `lumiere3` -> `light3`, `lumiere4` -> `light4`, `environnement` -> `environment`
-- outputs: `sortie` -> `output`
+- paramètres : `profondeur` -> `depth`, `proche` -> `near`, `loin` -> `far`, `fond` -> `background`, `environnement_intensite` -> `environment_intensity`, `brouillard` -> `fog`, `brouillard_couleur` -> `fog_color`, `halo_rayon` -> `halo_radius`, `eclairage_defaut` -> `default_lighting`, `azimut` -> `azimuth`, `champ` -> `fov`, `cible_x` -> `target_x`, `cible_y` -> `target_y`, `cible_z` -> `target_z`
+- entrées : `objet1` -> `object1`, `objet2` -> `object2`, `objet3` -> `object3`, `objet4` -> `object4`, `objet5` -> `object5`, `objet6` -> `object6`, `objet7` -> `object7`, `objet8` -> `object8`, `objet9` -> `object9`, `objet10` -> `object10`, `objet11` -> `object11`, `objet12` -> `object12`, `objet13` -> `object13`, `objet14` -> `object14`, `objet15` -> `object15`, `objet16` -> `object16`, `lumiere1` -> `light1`, `lumiere2` -> `light2`, `lumiere3` -> `light3`, `lumiere4` -> `light4`, `environnement` -> `environment`
+- sorties : `sortie` -> `output`
 
 ### `texture.retroaction` -> `texture.feedback`
 
-- params: `cible` -> `target`, `reinitialiser` -> `reset`, `persistance` -> `persistence`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `cible` -> `target`, `reinitialiser` -> `reset`, `persistance` -> `persistence`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.seuil` -> `texture.threshold`
 
-- params: `seuil` -> `threshold`, `douceur` -> `softness`, `couleur_basse` -> `low_color`, `couleur_haute` -> `high_color`, `canal` -> `channel`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `seuil` -> `threshold`, `douceur` -> `softness`, `couleur_basse` -> `low_color`, `couleur_haute` -> `high_color`, `canal` -> `channel`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.shader` -> `texture.shader`
 
-- outputs: `sortie` -> `output`
+- sorties : `sortie` -> `output`
 
 ### `texture.transformation` -> `texture.transform`
 
-- params: `echelle` -> `scale`, `echelle_x` -> `scale_x`, `echelle_y` -> `scale_y`, `bord` -> `edge`
-- inputs: `entree` -> `input`
-- outputs: `sortie` -> `output`
+- paramètres : `echelle` -> `scale`, `echelle_x` -> `scale_x`, `echelle_y` -> `scale_y`, `bord` -> `edge`
+- entrées : `entree` -> `input`
+- sorties : `sortie` -> `output`
 
 ### `texture.video` -> `texture.video`
 
-- params: `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `vitesse` -> `speed`, `decalage` -> `offset`, `mode_temps` -> `time_mode`, `ajustement` -> `fit`, `vecteurs_mouvement` -> `motion_vectors`
-- outputs: `sortie` -> `output`, `mouvement` -> `motion`
+- paramètres : `fichier` -> `file`, `lecture` -> `playing`, `boucle` -> `loop`, `vitesse` -> `speed`, `decalage` -> `offset`, `mode_temps` -> `time_mode`, `ajustement` -> `fit`, `vecteurs_mouvement` -> `motion_vectors`
+- sorties : `sortie` -> `output`, `mouvement` -> `motion`
 
 ### `valeur.lfo` -> `value.lfo`
 
-- params: `forme` -> `shape`, `frequence` -> `frequency`
-- outputs: `sortie` -> `output`
+- paramètres : `forme` -> `shape`, `frequence` -> `frequency`
+- sorties : `sortie` -> `output`
 
-Dynamic names, left unchanged by the migration:
+Noms dynamiques, laissés tels quels par la migration :
 
-- `canaux.constante`: channel names are user-defined (text of the `canaux` param): left unchanged
-- `canaux.lissage`: forwards the channels of its input: mapped through the upstream node
-- `canaux.maths`: forwards the channels of its input: mapped through the upstream node
-- `canaux.declencheur`: output channel is fixed (`declencheur`); the `canal` param names an input channel: mapped through the upstream node
-- `composant`: port names are user-defined (names of the inner composant.entree / composant.sortie nodes): left unchanged
+- `canaux.constante` : les noms de canaux sont choisis par l'utilisateur (texte du paramètre `canaux`) : inchangés
+- `canaux.lissage` : transmet les canaux de son entrée : convertis d'après le nœud en amont
+- `canaux.maths` : transmet les canaux de son entrée : convertis d'après le nœud en amont
+- `canaux.declencheur` : le canal de sortie est fixe (`declencheur`) ; le paramètre `canal` désigne un canal d'entrée : converti d'après le nœud en amont
+- `composant` : les noms de ports sont choisis par l'utilisateur (noms des nœuds internes composant.entree / composant.sortie) : inchangés
 
 ## MCP
 
-### Tools
+### Outils
 
-| Old tool | New tool |
+| Ancien outil | Nouvel outil |
 |---|---|
 | `describe_capabilities` | `describe_capabilities` |
 | `describe_node` | `describe_node` |
@@ -436,9 +436,9 @@ Dynamic names, left unchanged by the migration:
 | `set_preview_mode` | `set_preview_mode` |
 | `get_performance` | `get_performance` |
 
-### Operations of `apply_commands` (field `op`)
+### Opérations d'`apply_commands` (champ `op`)
 
-| Old op | New op |
+| Ancienne opération | Nouvelle opération |
 |---|---|
 | `ajouter_noeud` | `add_node` |
 | `supprimer_noeud` | `remove_node` |
@@ -455,9 +455,9 @@ Dynamic names, left unchanged by the migration:
 | `exposer_parametre` | `expose_param` |
 | `masquer_parametre` | `hide_param` |
 
-### Fields (tool parameters and operation fields)
+### Champs (paramètres des outils et champs des opérations)
 
-| Old field | New field |
+| Ancien champ | Nouveau champ |
 |---|---|
 | `noeud` | `node` |
 | `noeuds` | `nodes` |
@@ -503,16 +503,16 @@ Dynamic names, left unchanged by the migration:
 | `champ` | `fov` |
 | `cible` | `target` |
 
-### Values
+### Valeurs
 
-- `transport.action`: `lecture` -> `play`, `pause` -> `pause`, `aller_a` -> `seek`
-- `set_preview_mode.mode`: `tous` -> `all`, `sortie` -> `output`, `survol` -> `hover`, `fige` -> `frozen`
+- `transport.action` : `lecture` -> `play`, `pause` -> `pause`, `aller_a` -> `seek`
+- `set_preview_mode.mode` : `tous` -> `all`, `sortie` -> `output`, `survol` -> `hover`, `fige` -> `frozen`
 - `create_scene_3d.objects[].shape`: `sphere` -> `sphere`, `cube` -> `cube`, `cylindre` -> `cylinder`, `tore` -> `torus`, `plan` -> `plane`
-- `create_shader.language`: `wgsl` -> `wgsl`, `glsl` -> `glsl`
+- `create_shader.language` : `wgsl` -> `wgsl`, `glsl` -> `glsl`
 
-### Result fields
+### Champs des résultats
 
-| Old field | New field |
+| Ancien champ | Nouveau champ |
 |---|---|
 | `erreur` | `error` |
 | `erreurs` | `errors` |
@@ -578,9 +578,9 @@ Dynamic names, left unchanged by the migration:
 | `types_de_ports` | `port_types` |
 | `commandes` | `commands` |
 
-### Catalogue JSON (`--catalogue-json`)
+### JSON du catalogue (`--catalog-json`, anciennement `--catalogue-json`)
 
-| Old field | New field |
+| Ancien champ | Nouveau champ |
 |---|---|
 | `format` | `format` |
 | `projekt` | `projekt` |
@@ -602,11 +602,11 @@ Dynamic names, left unchanged by the migration:
 | `unite` | `unit` |
 | `choix` | `choices` |
 
-## `.projekt` JSON format
+## Format JSON du `.projekt`
 
-### top level
+### niveau racine
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `version` | `version` |
 | `next_id` | `next_id` |
@@ -617,9 +617,9 @@ Dynamic names, left unchanged by the migration:
 | `next_comment` | `next_comment` |
 | `ableton` | `ableton` |
 
-### node
+### nœud
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `id` | `id` |
 | `kind` | `kind` |
@@ -630,23 +630,23 @@ Dynamic names, left unchanged by the migration:
 | `parent` | `parent` |
 | `exposes` | `exposed` |
 
-### link
+### lien
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `from` | `from` |
 | `to` | `to` |
 
-### port ref
+### référence de port
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `node` | `node` |
 | `port` | `port` |
 
-### binding
+### liaison
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `source` | `source` |
 | `canal` | `channel` |
@@ -654,16 +654,16 @@ Dynamic names, left unchanged by the migration:
 | `decalage` | `offset` |
 | `plage` | `range` |
 
-### exposed param
+### paramètre exposé
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `node` | `node` |
 | `param` | `param` |
 
-### comment
+### commentaire
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `id` | `id` |
 | `genre` | `kind` |
@@ -674,23 +674,23 @@ Dynamic names, left unchanged by the migration:
 | `couleur` | `color` |
 | `parent` | `parent` |
 
-### comment kind values
+### valeurs du type de commentaire
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `note` | `note` |
 | `cadre` | `frame` |
 
 ### ableton
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `scenes` | `scenes` |
 | `noms_slots` | `slot_names` |
 
-### typed values
+### valeurs typées
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `Float` | `Float` |
 | `Int` | `Int` |
@@ -700,26 +700,26 @@ Dynamic names, left unchanged by the migration:
 | `Couleur` | `Color` |
 | `Texte` | `Text` |
 
-### component file
+### fichier de composant
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `format` | `format` |
 | `version` | `version` |
 | `noeuds` | `nodes` |
 | `liens` | `links` |
 
-### component file format value
+### valeur du format de fichier de composant
 
-| Old | New |
+| Ancien | Nouveau |
 |---|---|
 | `projekt.composant` | `projekt.component` |
 
-## OSC addresses
+## Adresses OSC
 
-The OSC contract (docs/projekt-link.md) is already in English: addresses, argument names, `kind` values (notes, fx, master) and `/projekt/control` actions (scene, black, fullscreen, capture, export, export_cancel) are unchanged. Identity entries guard against accidental renames.
+Le contrat OSC (docs/projekt-link.md) est déjà en anglais : adresses, noms d'arguments, valeurs de `kind` (notes, fx, master) et actions de `/projekt/control` (scene, black, fullscreen, capture, export, export_cancel) ne changent pas. Les entrées identiques protègent contre un renommage accidentel.
 
-| Old address | New address |
+| Ancienne adresse | Nouvelle adresse |
 |---|---|
 | `/projekt/hello` | `/projekt/hello` |
 | `/projekt/note` | `/projekt/note` |
@@ -730,9 +730,9 @@ The OSC contract (docs/projekt-link.md) is already in English: addresses, argume
 | `/projekt/audio` | `/projekt/audio` |
 | `/projekt/status` | `/projekt/status` |
 
-## Environment variables
+## Variables d'environnement
 
-| Old variable | New variable |
+| Ancienne variable | Nouvelle variable |
 |---|---|
 | `PROJEKT_MCP` | `PROJEKT_MCP` |
 | `PROJEKT_MCP_PORT` | `PROJEKT_MCP_PORT` |
@@ -760,11 +760,11 @@ The OSC contract (docs/projekt-link.md) is already in English: addresses, argume
 | `PROJEKT_SIGNING_KEY` | `PROJEKT_SIGNING_KEY` |
 | `PROJEKT_SIGNING_KEY_FILE` | `PROJEKT_SIGNING_KEY_FILE` |
 
-Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English value is `no` (`0`, `false`, `off` stay).
+Valeurs : `PROJEKT_MCP` acceptait aussi `non` pour désactiver le serveur ; la valeur anglaise est `no` (`0`, `false`, `off` restent).
 
-## Command line flags
+## Options de la ligne de commande
 
-| Old flag | New flag |
+| Ancienne option | Nouvelle option |
 |---|---|
 | `--sans-mcp` | `--no-mcp` |
 | `--sans-mise-a-jour` | `--no-update` |
@@ -778,9 +778,9 @@ Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English val
 | `--version` | `--version` |
 | `-V` | `-V` |
 
-## Shader API
+## API des shaders
 
-| Old helper | New helper |
+| Ancienne fonction | Nouvelle fonction |
 |---|---|
 | `echantillon` | `sample_texture` |
 | `u.globales` | `u.globals` |
@@ -789,11 +789,11 @@ Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English val
 | `SortieSommet` | `VertexOutput` |
 | `Uniformes` (WGSL struct of the header) | `Uniforms` |
 
-## Modules and files
+## Modules et fichiers
 
 ### Modules
 
-| Old path | New path |
+| Ancien chemin | Nouveau chemin |
 |---|---|
 | `projekt_graph::composant` | `projekt_graph::component` |
 | `projekt_graph::noeuds` | `projekt_graph::nodes` |
@@ -820,9 +820,9 @@ Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English val
 | `projekt_app::mise_a_jour` | `projekt_app::update` |
 | `projekt_app::aide` | `projekt_app::help` |
 
-### Files (`crates/<crate>/src/...`)
+### Fichiers (`crates/<crate>/src/...`)
 
-| Old file | New file |
+| Ancien fichier | Nouveau fichier |
 |---|---|
 | `projekt-app/src/aide.rs` | `projekt-app/src/help.rs` |
 | `projekt-app/src/apercus.rs` | `projekt-app/src/previews.rs` |
@@ -985,20 +985,20 @@ Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English val
 | `projekt-engine/src/operateurs/geometrie_commun.rs` | `projekt-engine/src/operators/geometry_common.rs` |
 | `projekt-graph/src/noeuds/geometrie_commun.rs` | `projekt-graph/src/nodes/geometry_common.rs` |
 
-### Other files
+### Autres fichiers
 
-| Old path | New path |
+| Ancien chemin | Nouveau chemin |
 |---|---|
 | `scripts/essai-gui.sh` | `scripts/gui-test.sh` |
 | `scripts/essai-gui` | `scripts/gui-test` |
 | `docs/essai-gui.md` | `docs/gui-test.md` |
 | `docs/essai-gui` | `docs/gui-test` |
 
-Crate and binary names are already English and do not change.
+Les noms des crates et du binaire sont déjà en anglais et ne changent pas.
 
-## Main public types and functions
+## Principaux types et fonctions publics
 
-| Old name | New name |
+| Ancien nom | Nouveau nom |
 |---|---|
 | `PortType::Canaux` | `PortType::Channels` |
 | `PortType::Geometrie` | `PortType::Geometry` |
@@ -1277,13 +1277,13 @@ Crate and binary names are already English and do not change.
 | `Limite` | `FrameLimit` |
 | `Limite::Illimitee` | `FrameLimit::Unlimited` |
 
-### `projekt-engine` surface (operators, context, shared helpers)
+### Surface de `projekt-engine` (opérateurs, contexte, aides partagées)
 
-Owner-chosen English names of the engine API shared between files (`Type::member` rows list the member, the type name is the new one). The WGSL header built by `header()` (formerly `entete`) declares `struct Uniforms`, `u` (fields `p`, `q`, `r`, `s`, `t`, `globals`), the sampler `smp` and `struct VertexOutput`; `WGSL_FIT` declares `source_uv` and `in_source`; the shared 3D header of `scene_3d.rs` uses `background`, `near`, `far`, `depth`, `color`, `height`, `normal`, `noise`. The shader hook `fn material(s: Surface)` (`geometry.material` and `texture.render3d`) and the legacy adapter `fn effect(uv)` of `texture.shader` are renamed too: `scripts/migrate-projekt.py --rename-shader-api` converts them in saved projects.
+Noms anglais choisis pour l'API du moteur partagée entre fichiers (les lignes `Type::membre` donnent le membre, le nom du type est le nouveau). L'en-tête WGSL construit par `header()` (anciennement `entete`) déclare `struct Uniforms`, `u` (champs `p`, `q`, `r`, `s`, `t`, `globals`), l'échantillonneur `smp` et `struct VertexOutput` ; `WGSL_FIT` déclare `source_uv` et `in_source` ; l'en-tête 3D partagé de `scene_3d.rs` utilise `background`, `near`, `far`, `depth`, `color`, `height`, `normal`, `noise`. Le point d'accroche des shaders `fn material(s: Surface)` (`geometry.material` et `texture.render3d`) et l'adaptateur historique `fn effect(uv)` de `texture.shader` sont renommés aussi : `scripts/migrate-projekt.py --rename-shader-api` les convertit dans les projets enregistrés.
 
-Data values (text written in the files, not labels): the audio device of `audio.analysis` is `system output` (was `sortie système`) and `output: <name>` (was `sortie : <name>`), converted by the script (`data_values` of the rename table). The interface shows them in French through the catalog (`audio.device.*`).
+Valeurs de données (texte écrit dans les fichiers, pas des libellés) : le périphérique audio de `audio.analysis` vaut `system output` (anciennement `sortie système`) et `output: <nom>` (anciennement `sortie : <nom>`), convertis par le script (`data_values` de la table de renommage). L'interface les affiche en français par le catalogue (`audio.device.*`).
 
-| Old name | New name |
+| Ancien nom | Nouveau nom |
 |---|---|
 | `EngineError::Graphe` | `EngineError::Graph` |
 | `EngineError::Adaptateur` | `EngineError::Adapter` |

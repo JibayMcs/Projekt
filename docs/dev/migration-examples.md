@@ -1,19 +1,22 @@
-# Migration of the protected examples (`examples/v3/*.projekt`)
+# Migration des exemples protégés (`examples/v3/*.projekt`)
 
-The ten examples were converted with `python3 scripts/migrate-projekt.py --in-place examples/v3/*.projekt` (node kinds, parameter ids, ports, channels, JSON fields and typed values follow [`rename-map.json`](rename-map.json)). Then the format `version` was raised from 1 to 2 by hand (the script does not change it). Nothing else was modified: names, positions, values and shader code are untouched, and the `.wgsl` files needed no change (no contract name in them).
+Les dix exemples ont été convertis par `python3 scripts/migrate-projekt.py --in-place examples/v3/*.projekt`. Les types de nœuds, identifiants de paramètres, ports, canaux, champs JSON et valeurs typées suivent [`rename-map.json`](rename-map.json).
 
-`python3 scripts/migrate-projekt.py --check examples/v3/*.projekt` reports no unknown name.
+La `version` du format est ensuite passée de 1 à 2 à la main : le script ne la change pas. Rien d'autre n'a été modifié :
+- noms, positions, valeurs et code des shaders sont intacts ;
+- les fichiers `.wgsl` n'ont demandé aucun changement (aucun nom de contrat dedans).
 
-## Same picture before and after
+`python3 scripts/migrate-projekt.py --check examples/v3/*.projekt` ne signale aucun nom inconnu.
 
-For each example, `projekt --snapshot` was run:
+## Même image avant et après
 
-- **A** and **B**: the starting commit (before the refactor), compiled apart, run twice (with the original examples);
-- **N**: the migrated examples with the new code.
+Pour chaque exemple, `projekt --snapshot` a été lancé :
+- **A** et **B** : le commit de départ (avant le passage à l'anglais), compilé à part et lancé deux fois, avec les exemples d'origine ;
+- **N** : les exemples migrés, avec le nouveau code.
 
-Each cell gives `(max channel difference, mean difference, pixels that differ by more than 2 levels)` between two captures (RGBA, 8 bits).
+Chaque case donne `(écart maximal sur un canal, écart moyen, pixels qui diffèrent de plus de 2 niveaux)` entre deux captures (RGBA, 8 bits).
 
-| Example | A vs B (noise of the starting code) | A vs N | B vs N |
+| Exemple | A contre B (bruit du code de départ) | A contre N | B contre N |
 |---|---|---|---|
 | demo | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
 | deus-ex-solaris-live | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
@@ -26,10 +29,26 @@ Each cell gives `(max channel difference, mean difference, pixels that differ by
 | systeme-solaire-3d | 64, 0.0004, 48 | 64, 0.0004, 48 | 0, 0, 0 |
 | voyage | 0, 0, 0 | 0, 0, 0 | 0, 0, 0 |
 
-Eight examples are pixel for pixel identical. `scene-3d-audio` and `systeme-solaire-3d` are not strictly reproducible even with the starting code (A vs B differ by the same amount; some timing of the first frames changes the picture a little), and one of the two starting captures is identical to the migrated one (B vs N: 0): the difference is run-to-run noise, not a regression. The nodes that need `ffmpeg` or the audio files are in error in this environment, before and after, with the same messages.
+Huit exemples sont identiques pixel pour pixel.
 
-Old files are refused by the code with a message that names `scripts/migrate-projekt.py` (format version 1, or the `projekt.composant` marker for components); see the test `legacy_file_is_refused_with_the_migration_script_in_the_message` in `crates/projekt-graph/src/tests.rs`.
+`scene-3d-audio` et `systeme-solaire-3d` ne sont pas strictement reproductibles, même avec le code de départ :
+- A et B diffèrent déjà d'autant : le moment exact des premières images change un peu l'image ;
+- l'une des deux captures de départ est identique à la version migrée (B contre N : 0).
 
-## Audio device names and shader hook (second pass)
+L'écart est donc du bruit d'une exécution à l'autre, pas une régression.
 
-The device of `audio.analysis` is stored as data: `sortie système` became `system output` and `sortie : <name>` became `output: <name>` (`data_values` of [`rename-map.json`](rename-map.json), applied by the script to the `device` parameter). The examples that use the system output (`deus-ex-solaris`, `deus-ex-solaris-live`, `soleil`, `systeme-solaire-3d`) were converted again with `python3 scripts/migrate-projekt.py --in-place --rename-shader-api examples/v3/*.projekt`; the script reports no unknown name, and a second run changes nothing. The new name designates the same output (`projekt_audio::SYSTEM_OUTPUT`), so the same device is analyzed. No example uses the shader hook `materiau` or `effet`.
+Dans cet environnement, les nœuds qui ont besoin de `ffmpeg` ou des fichiers audio sont en erreur, avant comme après, avec les mêmes messages.
+
+Le code refuse les anciens fichiers avec un message qui cite `scripts/migrate-projekt.py` : version de format 1, ou marqueur `projekt.composant` pour les composants. Voir le test `legacy_file_is_refused_with_the_migration_script_in_the_message` dans `crates/projekt-graph/src/tests.rs`.
+
+## Noms des périphériques audio et points d'accroche des shaders (second passage)
+
+Le périphérique de `audio.analysis` est enregistré comme une donnée :
+- `sortie système` est devenu `system output` ;
+- `sortie : <nom>` est devenu `output: <nom>`.
+
+C'est la rubrique `data_values` de [`rename-map.json`](rename-map.json), que le script applique au paramètre `device`.
+
+Les exemples qui utilisent la sortie système (`deus-ex-solaris`, `deus-ex-solaris-live`, `soleil`, `systeme-solaire-3d`) ont été convertis de nouveau par `python3 scripts/migrate-projekt.py --in-place --rename-shader-api examples/v3/*.projekt`. Le script ne signale aucun nom inconnu, et un second passage ne change plus rien.
+
+Le nouveau nom désigne la même sortie (`projekt_audio::SYSTEM_OUTPUT`) : c'est le même périphérique qui est analysé. Aucun exemple n'utilise les points d'accroche de shader `materiau` ou `effet`.
