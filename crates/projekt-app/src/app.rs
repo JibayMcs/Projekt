@@ -343,7 +343,7 @@ impl App {
         // Le réveil passe par le contexte d'interface : une requête MCP relance la boucle même si
         // la fenêtre est réduite ou cachée (voir `logic`).
         let mcp = if mcp_actif {
-            match mcp::lancer_avec_reveil(projekt_mcp::port_par_defaut(), std::sync::Arc::new(move || ctx.request_repaint())) {
+            match mcp::lancer_avec_reveil(projekt_mcp::default_port(), std::sync::Arc::new(move || ctx.request_repaint())) {
                 Ok(m) => Some(m),
                 Err(e) => {
                     if e.starts_with(mcp::PREFIXE_AUTRE_INSTANCE) {
@@ -816,7 +816,7 @@ impl App {
                 projet_remplace: false,
                 reglages: Some(&mut self.reglages),
             };
-            let n = mcp.pont.traiter(&mut hote);
+            let n = mcp.pont.process(&mut hote);
             (hote.projet_remplace, n)
         };
         if self.reglages.mode != mode_avant {
