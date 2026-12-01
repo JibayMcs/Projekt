@@ -43,40 +43,65 @@ pub const MODULATION: Color32 = Color32::from_rgb(86, 204, 124);
 
 // --- Node categories ---------------------------------------------------------------------------
 
-/// Categories shown, in legend order.
-pub const CATEGORIES: [&str; 7] = ["Texture", "Canaux", "Ableton", "Audio", "3D", "Composant", "Sortie"];
+/// Text of a catalog key, as `&'static str` (the catalog lives for the whole run). A missing
+/// key (recorded by the i18n crate) gives the key itself, leaked once per lookup.
+pub fn label_of(key: &str) -> &'static str {
+    match projekt_i18n::raw(key) {
+        std::borrow::Cow::Borrowed(s) => s,
+        std::borrow::Cow::Owned(s) => Box::leak(s.into_boxed_str()),
+    }
+}
+
+/// Categories shown, in legend order (translated names).
+pub fn categories() -> [&'static str; 7] {
+    [
+        label_of("category.texture"),
+        label_of("category.channels"),
+        label_of("category.ableton"),
+        label_of("category.audio"),
+        label_of("theme.category.3d"),
+        label_of("category.component"),
+        label_of("category.output"),
+    ]
+}
 
 /// Display category of a node type (`kind`: registry identifier, `category`: the registry's
-/// category). 3D and audio nodes are separated from their original category.
+/// category, translated). 3D and audio nodes are separated from their original category.
 pub fn category(kind: &str, category: &str) -> &'static str {
     if kind == projekt_graph::component::KIND_COMPONENT {
-        "Composant"
-    } else if kind == "output.screen" || category == "Sortie" {
-        "Sortie"
+        label_of("category.component")
+    } else if kind == "output.screen" || category == label_of("category.output") {
+        label_of("category.output")
     } else if kind.contains("3d") || kind.contains("lidar") || kind.starts_with("geometry.") {
-        "3D"
+        label_of("theme.category.3d")
     } else if kind.starts_with("audio.") {
-        "Audio"
-    } else if kind.starts_with("ableton.") || category == "Ableton" {
-        "Ableton"
-    } else if category == "Canaux" || category == "Valeur" {
-        "Canaux"
+        label_of("category.audio")
+    } else if kind.starts_with("ableton.") || category == label_of("category.ableton") {
+        label_of("category.ableton")
+    } else if category == label_of("category.channels") || category == label_of("category.value") {
+        label_of("category.channels")
     } else {
-        "Texture"
+        label_of("category.texture")
     }
 }
 
 /// Header color of a category (medium saturation: white text stays readable).
 pub fn color_category(category: &str) -> Color32 {
-    match category {
-        "Canaux" => Color32::from_rgb(40, 138, 84),
-        "Ableton" => Color32::from_rgb(196, 66, 118),
-        "Audio" => Color32::from_rgb(34, 140, 150),
-        "3D" => Color32::from_rgb(112, 92, 204),
-        "Composant" => Color32::from_rgb(86, 98, 122),
-        "Sortie" => Color32::from_rgb(190, 60, 60),
+    if category == label_of("category.channels") {
+        Color32::from_rgb(40, 138, 84)
+    } else if category == label_of("category.ableton") {
+        Color32::from_rgb(196, 66, 118)
+    } else if category == label_of("category.audio") {
+        Color32::from_rgb(34, 140, 150)
+    } else if category == label_of("theme.category.3d") {
+        Color32::from_rgb(112, 92, 204)
+    } else if category == label_of("category.component") {
+        Color32::from_rgb(86, 98, 122)
+    } else if category == label_of("category.output") {
+        Color32::from_rgb(190, 60, 60)
+    } else {
         // Texture and unknown.
-        _ => Color32::from_rgb(196, 112, 36),
+        Color32::from_rgb(196, 112, 36)
     }
 }
 
@@ -133,10 +158,10 @@ pub fn color_port(t: PortType) -> Color32 {
 
 pub fn name_type(t: PortType) -> &'static str {
     match t {
-        PortType::Texture => "Texture",
-        PortType::Channels => "Canaux",
-        PortType::Geometry => "Géométrie",
-        PortType::Value => "Valeur",
+        PortType::Texture => label_of("theme.port_type.texture"),
+        PortType::Channels => label_of("theme.port_type.channels"),
+        PortType::Geometry => label_of("theme.port_type.geometry"),
+        PortType::Value => label_of("theme.port_type.value"),
     }
 }
 
@@ -277,10 +302,10 @@ mod tests {
         assert_eq!(category("component", "Composant"), "Composant");
         assert_eq!(category("output.screen", "Sortie"), "Sortie");
         // Each category has its own color.
-        let mut colors: Vec<_> = CATEGORIES.iter().map(|c| color_category(c)).collect();
+        let mut colors: Vec<_> = categories().iter().map(|c| color_category(c)).collect();
         colors.sort_by_key(|c| c.to_array());
         colors.dedup();
-        assert_eq!(colors.len(), CATEGORIES.len());
+        assert_eq!(colors.len(), categories().len());
     }
 
     #[test]

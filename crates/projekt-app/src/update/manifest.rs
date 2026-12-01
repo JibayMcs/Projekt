@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use base64::Engine as _;
 use ring::digest;
 use ring::signature::{ED25519, UnparsedPublicKey};
+use projekt_i18n::t;
 use semver::Version;
 use serde::Deserialize;
 
@@ -67,12 +68,12 @@ pub fn platform() -> Option<&'static str> {
 }
 
 fn read_version(text: &str) -> Result<Version, String> {
-    Version::parse(text.trim().trim_start_matches('v')).map_err(|e| format!("version « {text} » invalide : {e}"))
+    Version::parse(text.trim().trim_start_matches('v')).map_err(|e| t!("update.error.invalid_version", version = text, error = e))
 }
 
 /// Parses the JSON text of a manifest and validates its version.
 pub fn parse(text: &str) -> Result<Manifest, String> {
-    let m: Manifest = serde_json::from_str(text).map_err(|e| format!("manifeste illisible : {e}"))?;
+    let m: Manifest = serde_json::from_str(text).map_err(|e| t!("update.error.unreadable_manifest", error = e))?;
     m.version_semver()?;
     Ok(m)
 }
@@ -95,26 +96,26 @@ pub(super) fn hex(bytes: &[u8]) -> String {
 pub fn decode_key(base64: &str) -> Result<Vec<u8>, String> {
     let key = base64::engine::general_purpose::STANDARD
         .decode(base64.trim())
-        .map_err(|e| format!("clé publique illisible : {e}"))?;
-    if key.len() == 32 { Ok(key) } else { Err(format!("clé publique de {} octets au lieu de 32", key.len())) }
+        .map_err(|e| t!("update.error.unreadable_key", error = e))?;
+    if key.len() == 32 { Ok(key) } else { Err(t!("update.error.key_size", size = key.len())) }
 }
 
 /// Verifies size, SHA-256 then ed25519 signature of the `bytes` of an archive. Nothing is
 /// written: the archive stays unused until this verification has succeeded.
 pub fn verify_archive(bytes: &[u8], archive: &Archive, key_public: &[u8]) -> Result<(), String> {
     if bytes.len() as u64 != archive.size {
-        return Err(format!("taille de l'archive incorrecte : {} octets reçus, {} annoncés", bytes.len(), archive.size));
+        return Err(t!("update.error.archive_size", received = bytes.len(), announced = archive.size));
     }
     let expected = archive.sha256.trim().to_ascii_lowercase();
     if sha256_hex(bytes) != expected {
-        return Err("SHA-256 de l'archive incorrect".into());
+        return Err(t!("update.error.sha256"));
     }
     let signature = base64::engine::general_purpose::STANDARD
         .decode(archive.signature.trim())
-        .map_err(|e| format!("signature illisible : {e}"))?;
+        .map_err(|e| t!("update.error.unreadable_signature", error = e))?;
     UnparsedPublicKey::new(&ED25519, key_public)
         .verify(bytes, &signature)
-        .map_err(|_| "signature de l'archive invalide".to_string())
+        .map_err(|_| t!("update.error.invalid_signature"))
 }
 
 #[cfg(test)]

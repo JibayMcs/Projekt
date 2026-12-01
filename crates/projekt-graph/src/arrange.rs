@@ -127,7 +127,7 @@ pub fn layout(g: &Graph, nodes: &[NodeId]) -> Vec<(NodeId, [f32; 2])> {
         let mut stack = vec![(start, 0usize)];
         while let Some(&(v, k)) = stack.last() {
             if k < outgoing[v].len() {
-                stack.last_mut().expect("pile non vide").1 += 1;
+                stack.last_mut().expect("stack not empty").1 += 1;
                 let w = outgoing[v][k];
                 if state[w] == 0 {
                     state[w] = 1;

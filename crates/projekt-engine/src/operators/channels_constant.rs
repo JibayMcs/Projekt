@@ -10,14 +10,14 @@ struct Constant;
 fn parse_channels(text: &str) -> Result<Vec<(String, f32)>, String> {
     let mut channels = Vec::new();
     for piece in text.split([';', '\n']).map(str::trim).filter(|m| !m.is_empty()) {
-        let (name, value) = piece.split_once('=').ok_or_else(|| format!("canal sans « = » : « {piece} »"))?;
+        let (name, value) = piece.split_once('=').ok_or_else(|| projekt_i18n::t!("engine.channels.constant.missing_equals", piece = piece))?;
         let name = name.trim();
         if name.is_empty() {
-            return Err(format!("canal sans nom : « {piece} »"));
+            return Err(projekt_i18n::t!("engine.channels.constant.missing_name", piece = piece));
         }
-        let value: f32 = value.trim().parse().map_err(|_| format!("valeur illisible : « {piece} »"))?;
+        let value: f32 = value.trim().parse().map_err(|_| projekt_i18n::t!("engine.channels.constant.unreadable_value", piece = piece))?;
         if !value.is_finite() {
-            return Err(format!("valeur non finie : « {piece} »"));
+            return Err(projekt_i18n::t!("engine.channels.constant.not_finite", piece = piece));
         }
         channels.push((name.to_string(), value));
     }

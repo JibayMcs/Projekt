@@ -13,6 +13,7 @@ default = []
 ffmpeg = ["dep:ffmpeg-next"]
 
 [dependencies]
+projekt-i18n = { path = "../projekt-i18n" }
 thiserror.workspace = true
 # ffmpeg-next 9.1 vise FFmpeg 8.x (build partagé BtbN n8.1).
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"], optional = true }

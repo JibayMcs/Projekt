@@ -14,7 +14,7 @@ impl Producer for Merge {
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let parts: Vec<&Geometry> = Self::INPUTS.iter().filter_map(|p| ctx.geometry(p).map(|g| &**g)).collect();
         if parts.is_empty() {
-            return Err("aucune géométrie à fusionner".to_string());
+            return Err(projekt_i18n::t!("engine.geometry.nothing_to_merge"));
         }
         geometry::merge(&parts)
     }

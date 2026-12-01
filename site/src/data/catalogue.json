@@ -1,7 +1,6 @@
 {
   "format": 1,
-  "projekt": "0.3.1",
-  "types_de_noeuds": [
+  "node_types": [
     {
       "category": "Ableton",
       "channels": [
@@ -7473,5 +7472,6 @@
         }
       ]
     }
-  ]
+  ],
+  "projekt": "0.3.1"
 }

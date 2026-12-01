@@ -66,7 +66,7 @@ pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<
         "Projekt",
         options,
         Box::new(move |cc| {
-            let rs = cc.wgpu_render_state.clone().ok_or("le rendu wgpu n'est pas disponible")?;
+            let rs = cc.wgpu_render_state.clone().ok_or(projekt_i18n::t!("error.render.wgpu_unavailable"))?;
             crate::theme::apply(&cc.egui_ctx);
             Ok(Box::new(App::new(rs, path, mcp, without_update, cc.egui_ctx.clone())))
         }),
@@ -346,7 +346,7 @@ impl App {
             match mcp::launch_with_wakeup(projekt_mcp::default_port(), std::sync::Arc::new(move || ctx.request_repaint())) {
                 Ok(m) => Some(m),
                 Err(e) => {
-                    if e.starts_with(mcp::PREFIX_OTHER_INSTANCE) {
+                    if e.starts_with(&mcp::prefix_other_instance()) {
                         ports_occupied.push("MCP");
                     }
                     warnings.push(e);
@@ -629,7 +629,7 @@ impl App {
     fn group_selection(&mut self) {
         let ids = self.nodes_selected();
         if ids.is_empty() {
-            self.report("Sélectionnez des nœuds à grouper");
+            self.report(projekt_i18n::t!("toast.group.select_nodes"));
             return;
         }
         match apply(&mut self.project.history, Command::Group { nodes: ids, name: None }, None) {
@@ -661,7 +661,7 @@ impl App {
         let g = self.project.history.graph();
         let components: Vec<NodeId> = self.nodes_selected().into_iter().filter(|n| g.is_component(*n)).collect();
         if components.is_empty() {
-            self.report("Sélectionnez un composant à dégrouper");
+            self.report(projekt_i18n::t!("toast.ungroup.select_component"));
             return;
         }
         let cmd = Command::Batch(components.iter().map(|c| Command::Ungroup { component: *c }).collect());
@@ -690,7 +690,7 @@ impl App {
             Ok(id) => {
                 self.selection_manual = vec![id];
                 self.selection = vec![id];
-                self.report(format!("Composant importé : {}", file.name()));
+                self.report(projekt_i18n::t!("toast.component.imported", name = file.name()));
             }
             Err(e) => self.report(e),
         }
@@ -727,7 +727,7 @@ impl App {
             Replacement::Open(path) => match Project::open(&path) {
                 Ok(p) => {
                     self.replace_project(p);
-                    self.report(format!("Ouvert : {}", path.display()));
+                    self.report(projekt_i18n::t!("toast.project.opened", path = path.display()));
                 }
                 Err(e) => self.report(e),
             },
@@ -779,7 +779,7 @@ impl App {
             Effect::Fullscreen(on) => {
                 let nodes = self.nodes_output();
                 if nodes.is_empty() {
-                    self.remote.report("plein écran : le projet n'a pas de sortie");
+                    self.remote.report(projekt_i18n::t!("toast.output.fullscreen_no_output"));
                     return;
                 }
                 for n in nodes {
@@ -835,9 +835,9 @@ impl App {
         let Some((number, path, rx)) = self.loading_scene.take() else { return };
         match rx.try_recv() {
             Ok(Ok(graph)) => self.apply_scene(number, path, graph),
-            Ok(Err(e)) => self.remote.report(format!("scène {number} : {e}")),
+            Ok(Err(e)) => self.remote.report(projekt_i18n::t!("toast.scene.error", number = number, e = e)),
             Err(TryRecvError::Empty) => self.loading_scene = Some((number, path, rx)),
-            Err(TryRecvError::Disconnected) => self.remote.report(format!("scène {number} : chargement interrompu")),
+            Err(TryRecvError::Disconnected) => self.remote.report(projekt_i18n::t!("toast.scene.interrupted", number = number)),
         }
     }
 
@@ -848,7 +848,7 @@ impl App {
         self.fixed = None;
         // A project modified during the read is not replaced.
         if self.modified_open() {
-            self.remote.report(format!("scène {number} refusée : projet modifié, enregistrer d'abord"));
+            self.remote.report(projekt_i18n::t!("toast.scene.refused_modified", number = number));
             return;
         }
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -865,16 +865,16 @@ impl App {
         let gray = Color32::GRAY;
         let (text, color, hover) = match (&self.binding, self.engine.ableton()) {
             (None, _) => (
-                "Ableton : réception indisponible".to_string(),
+                projekt_i18n::t!("ableton.status.unavailable"),
                 Color32::from_rgb(230, 120, 120),
                 self.binding_error.clone().unwrap_or_default(),
             ),
             (Some(_), Some(snap)) => {
                 let r = master::summarize(snap, self.main().history.graph().ableton());
                 let color = if r.connected { Color32::from_rgb(140, 220, 140) } else { gray };
-                (master::summary_text(&r), color, "Cliquer : noms des slots et scènes du projet".to_string())
+                (master::summary_text(&r), color, projekt_i18n::t!("ableton.status.click_tooltip"))
             }
-            (Some(_), None) => ("Ableton : en attente de Projekt Link".to_string(), gray, String::new()),
+            (Some(_), None) => (projekt_i18n::t!("ableton.status.waiting_link"), gray, String::new()),
         };
         let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
         let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
@@ -890,7 +890,7 @@ impl App {
         }
         let mut open = true;
         let mut target = None;
-        egui::Window::new("Performance").open(&mut open).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
+        egui::Window::new(projekt_i18n::t!("window.performance.title")).open(&mut open).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
             target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps);
         });
         self.window_performance = open;
@@ -909,10 +909,10 @@ impl App {
         let mut open = true;
         let (mut validate, mut reset, mut load) = (false, false, None);
         egui::Window::new("Ableton").open(&mut open).default_width(440.0).resizable(true).show(ctx, |ui| {
-            ui.strong("Noms des slots");
+            ui.strong(projekt_i18n::t!("ableton.window.slot_names"));
             egui::Grid::new("slot_names").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
                 for s in 1..=SLOTS as u8 {
-                    ui.label(format!("Slot {s}"));
+                    ui.label(projekt_i18n::t!("ableton.window.slot_n", s = s));
                     let mut name = edit.slot_names.get(&s).cloned().unwrap_or_default();
                     if ui.add(egui::TextEdit::singleline(&mut name).desired_width(280.0)).changed() {
                         if name.trim().is_empty() {
@@ -925,15 +925,15 @@ impl App {
                 }
             });
             ui.separator();
-            ui.strong("Scènes (fichiers .projekt, relatifs au dossier du projet)");
+            ui.strong(projekt_i18n::t!("ableton.window.scenes"));
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                 egui::Grid::new("scenes").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
                     for (i, path) in edit.scenes.iter_mut().enumerate() {
                         let n = i as i32 + 1;
-                        ui.label(format!("Scène {n}"));
+                        ui.label(projekt_i18n::t!("ableton.window.scene_n", n = n));
                         let loadable = !path.trim().is_empty();
-                        ui.add(egui::TextEdit::singleline(path).desired_width(280.0).hint_text("aucune"));
-                        if ui.add_enabled(loadable, egui::Button::new("Charger")).clicked() {
+                        ui.add(egui::TextEdit::singleline(path).desired_width(280.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        if ui.add_enabled(loadable, egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
                             load = Some(n);
                         }
                         ui.end_row();
@@ -942,9 +942,9 @@ impl App {
             });
             ui.separator();
             ui.horizontal(|ui| {
-                validate |= ui.button("Appliquer").clicked();
-                reset |= ui.button("Réinitialiser").clicked();
-                ui.weak("Annulable (Ctrl+Z)");
+                validate |= ui.button(projekt_i18n::t!("ableton.window.apply")).clicked();
+                reset |= ui.button(projekt_i18n::t!("ableton.window.reset")).clicked();
+                ui.weak(projekt_i18n::t!("ableton.window.undoable"));
             });
         });
         if reset {
@@ -956,7 +956,7 @@ impl App {
                 settings.scenes.pop();
             }
             match apply(&mut self.main_mut().history, Command::SetAbleton { ableton: settings }, None) {
-                Ok(_) => self.report("Réglages Ableton enregistrés dans le projet"),
+                Ok(_) => self.report(projekt_i18n::t!("ableton.window.saved_in_project")),
                 Err(e) => self.report(e),
             }
             edit = self.main().history.graph().ableton().clone();
@@ -982,16 +982,16 @@ impl App {
             return;
         }
         let (mut save, mut discard, mut undo) = (false, false, false);
-        egui::Window::new("Modifications non enregistrées")
+        egui::Window::new(projekt_i18n::t!("dialog.unsaved.title"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("Le projet a des modifications non enregistrées. Que faire ?");
+                ui.label(projekt_i18n::t!("dialog.unsaved.message"));
                 ui.horizontal(|ui| {
-                    save = ui.button("Enregistrer").clicked();
-                    discard = ui.button("Ne pas enregistrer").clicked();
-                    undo = ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                    save = ui.button(projekt_i18n::t!("dialog.unsaved.save")).clicked();
+                    discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
+                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
                 });
             });
         if save {
@@ -1029,7 +1029,7 @@ impl App {
             self.maj.banner = true;
         } else {
             self.maj.verify(true);
-            self.notify(Level::Info, "Recherche de mises à jour…".to_string());
+            self.notify(Level::Info, projekt_i18n::t!("update.toast.checking"));
         }
     }
 
@@ -1039,9 +1039,9 @@ impl App {
             use crate::update::Event;
             match e {
                 Event::Available(_) => {}
-                Event::UpToDate => self.notify(Level::Success, format!("Projekt est à jour (version {})", crate::version())),
-                Event::Error(e) => self.notify(Level::Warning, format!("Recherche de mises à jour impossible : {e}")),
-                Event::InstallFailed(e) => self.notify(Level::Error, format!("Mise à jour impossible : {e}")),
+                Event::UpToDate => self.notify(Level::Success, projekt_i18n::t!("update.toast.up_to_date", version = crate::version())),
+                Event::Error(e) => self.notify(Level::Warning, projekt_i18n::t!("update.toast.check_failed", e = e)),
+                Event::InstallFailed(e) => self.notify(Level::Error, projekt_i18n::t!("update.toast.failed", e = e)),
                 Event::InstallSucceeded => self.restart_after_install(ctx),
             }
         }
@@ -1070,7 +1070,7 @@ impl App {
 
     fn launch_install(&mut self) {
         if let Err(e) = self.maj.install() {
-            self.notify(Level::Error, format!("Mise à jour impossible : {e}"));
+            self.notify(Level::Error, projekt_i18n::t!("update.toast.failed", e = e));
         }
     }
 
@@ -1082,22 +1082,22 @@ impl App {
         ui.horizontal(|ui| {
             if let Some(p) = self.maj.progress() {
                 ui.spinner();
-                ui.label(format!("Mise à jour vers Projekt {version} : {}", p.step().label()));
+                ui.label(projekt_i18n::t!("update.toast.progress", version = version, step = p.step().label()));
                 if p.step() == crate::update::Step::Download {
                     ui.add(egui::ProgressBar::new(p.fraction()).desired_width(220.0).show_percentage());
                     ui.label(RichText::new(format!("{:.1} Mo", p.bytes_received() as f64 / 1_048_576.0)).color(theme::TEXT_SOFT));
                 }
                 return;
             }
-            ui.label(RichText::new(format!("Projekt {version} est disponible")).color(theme::ACCENT).strong());
-            notes = ui.button("Notes").on_hover_text("Nouveautés de cette version").clicked();
+            ui.label(RichText::new(projekt_i18n::t!("update.banner.available", version = version)).color(theme::ACCENT).strong());
+            notes = ui.button(projekt_i18n::t!("update.banner.notes")).on_hover_text(projekt_i18n::t!("update.banner.whats_new")).clicked();
             if can_install {
-                install = ui.button("Installer et redémarrer").on_hover_text("Télécharge, vérifie la signature, remplace les fichiers, puis relance Projekt avec le même projet").clicked();
+                install = ui.button(projekt_i18n::t!("update.banner.install")).on_hover_text(projekt_i18n::t!("update.banner.install_tooltip")).clicked();
             } else {
-                page = ui.button("Page de téléchargement").on_hover_text("Cette installation ne peut pas être mise à jour sur place").clicked();
+                page = ui.button(projekt_i18n::t!("update.banner.download_page")).on_hover_text(projekt_i18n::t!("update.banner.download_page_tooltip")).clicked();
             }
-            later = ui.button("Plus tard").clicked();
-            ignore = ui.button("Ignorer cette version").on_hover_text("Le bandeau ne reviendra pas pour cette version").clicked();
+            later = ui.button(projekt_i18n::t!("update.banner.later")).clicked();
+            ignore = ui.button(projekt_i18n::t!("update.banner.ignore")).on_hover_text(projekt_i18n::t!("update.banner.ignore_tooltip")).clicked();
         });
         if notes {
             self.maj.notes_open = !self.maj.notes_open;
@@ -1126,13 +1126,13 @@ impl App {
             return;
         };
         let mut open = true;
-        egui::Window::new(format!("Notes de Projekt {}", m.version)).open(&mut open).default_width(460.0).show(ctx, |ui| {
+        egui::Window::new(projekt_i18n::t!("update.notes.title", version = m.version)).open(&mut open).default_width(460.0).show(ctx, |ui| {
             if !m.date.is_empty() {
                 ui.label(RichText::new(&m.date).color(theme::TEXT_SOFT));
             }
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
                 if m.notes.trim().is_empty() {
-                    ui.label("Pas de notes pour cette version.");
+                    ui.label(projekt_i18n::t!("update.notes.empty"));
                 }
                 for line in m.notes.lines() {
                     let t = line.trim_end();
@@ -1157,16 +1157,16 @@ impl App {
             return;
         }
         let (mut save, mut without, mut undo) = (false, false, false);
-        egui::Window::new("Modifications non enregistrées")
+        egui::Window::new(projekt_i18n::t!("dialog.unsaved.title"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label("Le projet a des modifications non enregistrées. Les enregistrer avant d'installer la mise à jour ?");
+                ui.label(projekt_i18n::t!("dialog.update_unsaved.message"));
                 ui.horizontal(|ui| {
-                    save = ui.button("Enregistrer et installer").clicked();
-                    without = ui.button("Installer sans enregistrer").on_hover_text("Les modifications reviennent au redémarrage (enregistrement automatique)").clicked();
-                    undo = ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                    save = ui.button(projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
+                    without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
+                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
                 });
             });
         if save {
@@ -1180,7 +1180,7 @@ impl App {
                 }
                 None => {
                     self.maj_confirmation = false;
-                    self.notify(Level::Warning, "Ce projet n'a pas encore de fichier : Fichier, Enregistrer sous, puis relancer l'installation".to_string());
+                    self.notify(Level::Warning, projekt_i18n::t!("toast.update.needs_file"));
                 }
             }
         } else if without {
@@ -1271,7 +1271,7 @@ impl App {
                 self.component_dialog = Some(ComponentDialog { exported: Some(c), path: base.to_string_lossy().into_owned() });
             }
             Act::SaveComponent(c) => match library::save_in(self.project.history.graph(), c, &self.config.components()) {
-                Ok(p) => self.report(format!("Composant enregistré dans la bibliothèque : {}", p.display())),
+                Ok(p) => self.report(projekt_i18n::t!("toast.component.saved_to_library", path = p.display())),
                 Err(e) => self.report(e),
             },
             Act::Import(p) => self.import_path(&p),
@@ -1322,7 +1322,7 @@ impl App {
     /// Command sent to the audio Player (play, pause, seek to a position in seconds).
     fn command_player(&mut self, n: NodeId, name: &str, value: f32) {
         if let Err(e) = self.engine.command(n, name, value) {
-            self.notify(Level::Warning, format!("Lecteur audio : {e}"));
+            self.notify(Level::Warning, projekt_i18n::t!("toast.audio.player_error", e = e));
         }
     }
 
@@ -1330,7 +1330,7 @@ impl App {
         self.send_code(true);
         // The main project modified during a scene is saved into its own file.
         match save_document(&mut self.project, &mut self.main, Some(path)) {
-            Ok(c) => self.report(format!("Enregistré : {}", c.display())),
+            Ok(c) => self.report(projekt_i18n::t!("toast.project.saved", path = c.display())),
             Err(e) => self.report(e),
         }
     }
@@ -1422,12 +1422,12 @@ impl App {
         match clipboard::copy(self.project.history.graph(), &ids) {
             Some(p) => {
                 ctx.copy_text(p.to_json());
-                self.report(format!("{} nœud(s) copié(s)", p.nodes.len()));
+                self.report(projekt_i18n::t!("toast.copy.copied", count = p.nodes.len()));
                 if cut {
                     self.delete_selection();
                 }
             }
-            None => self.report("Rien à copier : aucun nœud sélectionné"),
+            None => self.report(projekt_i18n::t!("toast.copy.nothing")),
         }
     }
 
@@ -1441,7 +1441,7 @@ impl App {
     /// Pastes a clipboard text: a single batch, hence a single undo.
     fn paste(&mut self, ctx: &egui::Context, text: &str) {
         let Some(clipboard) = Clipboard::from_json(text) else {
-            self.report("Le presse-papiers ne contient pas de nœuds Projekt");
+            self.report(projekt_i18n::t!("toast.paste.not_projekt"));
             return;
         };
         let anchor = self.point_graph(ctx);
@@ -1472,13 +1472,13 @@ impl App {
 
     fn wrap_selection(&mut self) {
         let ids = self.nodes_selected();
-        match sync::command_wrap(self.project.history.graph(), &ids, "Cadre") {
+        match sync::command_wrap(self.project.history.graph(), &ids, &projekt_i18n::t!("editor.frame.default_name")) {
             Some(cmd) => {
                 if let Err(e) = apply(&mut self.project.history, cmd, None) {
                     self.report(e);
                 }
             }
-            None => self.report("Sélectionnez des nœuds à encadrer"),
+            None => self.report(projekt_i18n::t!("toast.frame.select_nodes")),
         }
     }
 
@@ -1545,35 +1545,35 @@ impl App {
     fn menu(&mut self, ui: &mut egui::Ui) -> Vec<Act> {
         let mut actions = vec![];
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("Fichier", |ui| {
-                for (t, a) in [("Nouveau", Act::New), ("Ouvrir…", Act::Open), ("Enregistrer", Act::Save), ("Enregistrer sous…", Act::SaveUnder)] {
+            ui.menu_button(projekt_i18n::t!("menu.file.title"), |ui| {
+                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open), (projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
                     if ui.button(t).clicked() {
                         actions.push(a);
                         ui.close();
                     }
                 }
             });
-            ui.menu_button("Édition", |ui| {
-                if ui.add_enabled(self.project.history.can_undo(), egui::Button::new("Annuler  (Ctrl+Z)")).clicked() {
+            ui.menu_button(projekt_i18n::t!("menu.edit.title"), |ui| {
+                if ui.add_enabled(self.project.history.can_undo(), egui::Button::new(projekt_i18n::t!("menu.edit.undo"))).clicked() {
                     actions.push(Act::Undo);
                     ui.close();
                 }
-                if ui.add_enabled(self.project.history.can_redo(), egui::Button::new("Rétablir  (Ctrl+Maj+Z)")).clicked() {
+                if ui.add_enabled(self.project.history.can_redo(), egui::Button::new(projekt_i18n::t!("menu.edit.redo"))).clicked() {
                     actions.push(Act::Redo);
                     ui.close();
                 }
                 ui.separator();
                 let has_selection = !self.selection.is_empty();
                 for (t, a, active) in [
-                    ("Copier  (Ctrl+C)", Act::Copy, has_selection),
-                    ("Couper  (Ctrl+X)", Act::Cut, has_selection),
-                    ("Coller  (Ctrl+V)", Act::Paste, true),
-                    ("Dupliquer  (Ctrl+D)", Act::Duplicate, has_selection),
-                    ("Tout sélectionner  (Ctrl+A)", Act::AllSelect, true),
-                    ("Ranger les nœuds  (Ctrl+R)", Act::Arrange, true),
-                    ("Encadrer la sélection", Act::Wrap, has_selection),
-                    ("Ajouter une note", Act::AddComment(CommentKind::Note), true),
-                    ("Ajouter un cadre", Act::AddComment(CommentKind::Frame), true),
+                    (projekt_i18n::t!("menu.edit.copy"), Act::Copy, has_selection),
+                    (projekt_i18n::t!("menu.edit.cut"), Act::Cut, has_selection),
+                    (projekt_i18n::t!("menu.edit.paste"), Act::Paste, true),
+                    (projekt_i18n::t!("menu.edit.duplicate"), Act::Duplicate, has_selection),
+                    (projekt_i18n::t!("menu.edit.select_all"), Act::AllSelect, true),
+                    (projekt_i18n::t!("menu.edit.arrange"), Act::Arrange, true),
+                    (projekt_i18n::t!("menu.edit.frame_selection"), Act::Wrap, has_selection),
+                    (projekt_i18n::t!("menu.edit.add_note"), Act::AddComment(CommentKind::Note), true),
+                    (projekt_i18n::t!("menu.edit.add_frame"), Act::AddComment(CommentKind::Frame), true),
                 ] {
                     if ui.add_enabled(active, egui::Button::new(t)).clicked() {
                         actions.push(a);
@@ -1581,19 +1581,19 @@ impl App {
                     }
                 }
             });
-            ui.menu_button("Vue", |ui| {
-                ui.checkbox(&mut self.mep.left_open, "Panneau de gauche")
-                    .on_hover_text("Bibliothèque et arborescence");
+            ui.menu_button(projekt_i18n::t!("menu.view.title"), |ui| {
+                ui.checkbox(&mut self.mep.left_open, projekt_i18n::t!("menu.view.left_panel.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.left_panel.tooltip"));
                 for (t, a, help) in [
                     (
-                        "Bibliothèque de nœuds  (Ctrl+B)",
+                        projekt_i18n::t!("menu.view.library.label"),
                         Act::Library,
-                        "Ouvre la bibliothèque et sa recherche",
+                        projekt_i18n::t!("menu.view.library.tooltip"),
                     ),
                     (
-                        "Arborescence  (Ctrl+E)",
+                        projekt_i18n::t!("menu.view.tree.label"),
                         Act::TreeDisplayed,
-                        "Ouvre l'arbre du projet",
+                        projekt_i18n::t!("menu.view.tree.tooltip"),
                     ),
                 ] {
                     if ui.button(t).on_hover_text(help).clicked() {
@@ -1601,22 +1601,22 @@ impl App {
                         ui.close();
                     }
                 }
-                ui.checkbox(&mut self.show_costs, "Coût GPU sur les nœuds")
-                    .on_hover_text("Petit badge de temps GPU mesuré sur chaque nœud, coloré selon sa part du budget d'une image");
-                ui.checkbox(&mut self.window_performance, "Panneau Performance")
-                    .on_hover_text("Temps GPU par image et par nœud, trié par coût");
+                ui.checkbox(&mut self.show_costs, projekt_i18n::t!("menu.view.gpu_cost.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.gpu_cost.tooltip"));
+                ui.checkbox(&mut self.window_performance, projekt_i18n::t!("menu.view.performance_panel.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
                 ui.separator();
-                for (t, a) in [("Cadrer la sélection  (F)", Act::Frame), ("Tout cadrer  (Accueil)", Act::All)] {
+                for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
                     if ui.button(t).clicked() {
                         actions.push(a);
                         ui.close();
                     }
                 }
             });
-            ui.menu_button("Aide", |ui| {
+            ui.menu_button(projekt_i18n::t!("menu.help.title"), |ui| {
                 if ui
-                    .button("Raccourcis clavier  (F1)")
-                    .on_hover_text("Liste des raccourcis par thème")
+                    .button(projekt_i18n::t!("menu.help.shortcuts.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.help.shortcuts.tooltip"))
                     .clicked()
                 {
                     actions.push(Act::Help);
@@ -1624,8 +1624,8 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(!self.maj.check_in_progress() && !self.maj.installing(), egui::Button::new("Rechercher des mises à jour…"))
-                    .on_hover_text("Interroge projekt.jibaymcs.fr et dit si une version plus récente existe")
+                    .add_enabled(!self.maj.check_in_progress() && !self.maj.installing(), egui::Button::new(projekt_i18n::t!("menu.help.check_updates.label")))
+                    .on_hover_text(projekt_i18n::t!("menu.help.check_updates.tooltip"))
                     .clicked()
                 {
                     actions.push(Act::SearchUpdate);
@@ -1633,8 +1633,8 @@ impl App {
                 }
                 let mut verify = self.maj.prefs.verify;
                 if ui
-                    .checkbox(&mut verify, "Vérifier les mises à jour au démarrage")
-                    .on_hover_text("Contacte projekt.jibaymcs.fr au lancement, en arrière-plan. Sans accès réseau, rien ne s'affiche.")
+                    .checkbox(&mut verify, projekt_i18n::t!("menu.help.auto_check.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.help.auto_check.tooltip"))
                     .changed()
                     && let Err(e) = self.maj.set_check(verify)
                 {
@@ -1643,16 +1643,16 @@ impl App {
                 ui.separator();
                 ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT));
             });
-            ui.menu_button("Composant", |ui| {
+            ui.menu_button(projekt_i18n::t!("menu.component.title"), |ui| {
                 let g = self.project.history.graph();
                 let selection = self.nodes_selected();
                 let component = selection.iter().copied().find(|n| g.is_component(*n));
-                let inputs: [(&str, Option<Act>); 5] = [
-                    ("Grouper la sélection  (Ctrl+G)", (!selection.is_empty()).then_some(Act::Group)),
-                    ("Dégrouper  (Ctrl+Maj+G)", component.map(|_| Act::Ungroup)),
-                    ("Entrer dans le composant", component.map(|c| Act::Level(Some(c)))),
-                    ("Enregistrer dans la bibliothèque", component.map(Act::SaveComponent)),
-                    ("Exporter dans un fichier…", component.map(Act::ExportComponent)),
+                let inputs: [(String, Option<Act>); 5] = [
+                    (projekt_i18n::t!("menu.component.group"), (!selection.is_empty()).then_some(Act::Group)),
+                    (projekt_i18n::t!("menu.component.ungroup"), component.map(|_| Act::Ungroup)),
+                    (projekt_i18n::t!("menu.component.enter"), component.map(|c| Act::Level(Some(c)))),
+                    (projekt_i18n::t!("menu.component.save_to_library"), component.map(Act::SaveComponent)),
+                    (projekt_i18n::t!("menu.component.export"), component.map(Act::ExportComponent)),
                 ];
                 for (t, a) in inputs {
                     let active = a.is_some();
@@ -1663,15 +1663,15 @@ impl App {
                         ui.close();
                     }
                 }
-                if self.level().is_some() && ui.button("Remonter au niveau parent").clicked() {
+                if self.level().is_some() && ui.button(projekt_i18n::t!("menu.component.go_up")).clicked() {
                     actions.push(Act::Level(self.level().and_then(|c| self.project.history.graph().parent_of(c))));
                     ui.close();
                 }
                 ui.separator();
-                ui.label("Bibliothèque");
+                ui.label(projekt_i18n::t!("menu.component.library"));
                 let list = library::list(&self.config.components());
                 if list.is_empty() {
-                    ui.weak("Vide (Enregistrer dans la bibliothèque)");
+                    ui.weak(projekt_i18n::t!("menu.component.library_empty"));
                 }
                 for e in list {
                     if ui.button(&e.name).on_hover_text(e.path.display().to_string()).clicked() {
@@ -1679,17 +1679,17 @@ impl App {
                         ui.close();
                     }
                 }
-                if ui.button("Importer un fichier…").clicked() {
+                if ui.button(projekt_i18n::t!("menu.component.import")).clicked() {
                     actions.push(Act::ImportFile);
                     ui.close();
                 }
             });
-            ui.menu_button("Sortie", |ui| {
+            ui.menu_button(projekt_i18n::t!("menu.output.title"), |ui| {
                 let g = self.project.history.graph();
                 let outputs = self.nodes_output();
-                ui.label("Fenêtres de sortie (une par nœud Sortie écran)");
+                ui.label(projekt_i18n::t!("menu.output.windows.tooltip"));
                 if outputs.is_empty() {
-                    ui.weak("Aucun nœud Sortie écran dans le projet");
+                    ui.weak(projekt_i18n::t!("menu.output.no_screen_node"));
                 }
                 for n in &outputs {
                     let f = self.outputs.get(n).copied().unwrap_or_default();
@@ -1700,7 +1700,7 @@ impl App {
                             actions.push(Act::ToggleOutput(*n));
                         }
                         let mut full = f.fullscreen;
-                        if ui.checkbox(&mut full, "Plein écran").changed() {
+                        if ui.checkbox(&mut full, projekt_i18n::t!("menu.output.fullscreen")).changed() {
                             actions.push(Act::FullscreenOutput(*n));
                         }
                         if let Some(i) = choice_screen(ui, ("screen-menu", n.0), &self.screens, self.screen_of(*n)) {
@@ -1709,24 +1709,24 @@ impl App {
                     });
                 }
                 if !outputs.is_empty() {
-                    if ui.button("Ouvrir toutes les sorties").clicked() {
+                    if ui.button(projekt_i18n::t!("menu.output.open_all")).clicked() {
                         actions.push(Act::OpenOutputs);
                     }
-                    if ui.button("Plein écran  (F11)").clicked() {
+                    if ui.button(projekt_i18n::t!("menu.output.fullscreen_shortcut")).clicked() {
                         actions.push(Act::Fullscreen);
                     }
                 }
                 ui.separator();
-                ui.label("Écrans détectés");
+                ui.label(projekt_i18n::t!("menu.output.detected_screens"));
                 for e in &self.screens {
                     ui.weak(e.label());
                 }
-                if ui.button("Détecter les écrans").clicked() {
+                if ui.button(projekt_i18n::t!("menu.output.detect_screens")).clicked() {
                     actions.push(Act::Redetect);
                 }
                 ui.separator();
                 let current = g.resolution();
-                ui.label(format!("Résolution du projet ({}x{})", current[0], current[1]));
+                ui.label(projekt_i18n::t!("menu.output.project_resolution", width = current[0], height = current[1]));
                 for r in RESOLUTIONS {
                     if ui.radio(current == r, format!("{}x{}", r[0], r[1])).clicked() && current != r {
                         actions.push(Act::Resolution(r));
@@ -1744,55 +1744,52 @@ impl App {
                 r.on_hover_text(t);
             };
             tip(
-                ui.label(RichText::new("Révision").color(theme::TEXT_SOFT)),
-                "Numéro de révision du graphe : augmente à chaque modification",
+                ui.label(RichText::new(projekt_i18n::t!("status.revision.label")).color(theme::TEXT_SOFT)),
+                &projekt_i18n::t!("status.revision.tooltip"),
             );
             tip(
                 ui.label(RichText::new(format!("{}", g.revision())).monospace()),
-                "Numéro de révision du graphe",
+                &projekt_i18n::t!("status.revision.tooltip_short"),
             );
             ui.separator();
             tip(
-                ui.label(format!("{} nœuds", g.nodes().count())),
-                "Nœuds du projet, tous niveaux confondus",
+                ui.label(projekt_i18n::t!("status.nodes.label", count = g.nodes().count())),
+                &projekt_i18n::t!("status.nodes.tooltip"),
             );
             tip(
                 ui.label(
-                    RichText::new(format!("{} liens", g.links().count())).color(theme::TEXT_SOFT),
+                    RichText::new(projekt_i18n::t!("status.links.label", count = g.links().count())).color(theme::TEXT_SOFT),
                 ),
-                "Fils entre les nœuds",
+                &projekt_i18n::t!("status.links.tooltip"),
             );
             ui.separator();
             tip(
                 ui.label(RichText::new(&self.adapter).color(theme::TEXT_SOFT)),
-                "Carte graphique et API utilisées pour le rendu",
+                &projekt_i18n::t!("status.gpu.tooltip"),
             );
             ui.separator();
             self.indicator_gpu(ui);
             ui.separator();
             if self.source_effective() == SourceTransport::Audio {
                 tip(
-                    ui.label(RichText::new("Transport : lecteur audio").color(theme::TEXT_SOFT)),
-                    "Le transport affiché dans la barre d'outils est le lecteur audio",
+                    ui.label(RichText::new(projekt_i18n::t!("status.transport.audio_player.label")).color(theme::TEXT_SOFT)),
+                    &projekt_i18n::t!("status.transport.audio_player.tooltip"),
                 );
             } else {
                 self.indicator_ableton(ui);
             }
             if !self.ports_occupied.is_empty() {
                 ui.separator();
-                let text = format!(
-                    "Autre instance : port {} occupé",
-                    self.ports_occupied.join(", ")
-                );
+                let text = projekt_i18n::t!("status.port.busy.label", ports = self.ports_occupied.join(", "));
                 tip(
                     ui.label(RichText::new(text).color(theme::WARNING)),
-                    "Un autre Projekt tient déjà ce port réseau : cette instance ne le reçoit pas",
+                    &projekt_i18n::t!("status.port.busy.tooltip"),
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 tip(
                     ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT)),
-                    "Version de Projekt",
+                    &projekt_i18n::t!("status.version.tooltip"),
                 );
             });
         });
@@ -1805,22 +1802,17 @@ impl App {
             (true, Some(d)) => {
                 let ms = d.as_secs_f32() * 1000.0;
                 // Current frame entirely reused (pause, static scene): old value.
-                let old = if self.engine.gpu_frame_current() { "" } else { " (dernière mesure)" };
+                let old = if self.engine.gpu_frame_current() { String::new() } else { projekt_i18n::t!("status.gpu.last_measure") };
                 ui.label(
-                    RichText::new(format!("GPU {ms:5.2} ms{old} · sortie {output:3.0} i/s"))
+                    RichText::new(projekt_i18n::t!("status.gpu.measure", ms = format!("{ms:5.2}"), old = old, output = format!("{output:3.0}")))
                         .monospace()
                         .color(crate::performance::color_part(crate::performance::part_budget(ms))),
                 )
             }
-            (true, None) => ui.label(RichText::new("GPU … · sortie").monospace().color(theme::TEXT_SOFT)),
-            (false, _) => ui.label(RichText::new(format!("GPU n/d · sortie {output:3.0} i/s")).monospace().color(theme::TEXT_SOFT)),
+            (true, None) => ui.label(RichText::new(projekt_i18n::t!("status.gpu.measuring")).monospace().color(theme::TEXT_SOFT)),
+            (false, _) => ui.label(RichText::new(projekt_i18n::t!("status.gpu.unavailable", output = format!("{output:3.0}"))).monospace().color(theme::TEXT_SOFT)),
         };
-        let response = response.on_hover_text(format!(
-            "GPU des nœuds recalculés (dernière image qui en a recalculé, « dernière mesure » si l'image courante n'a rien recalculé) plus la réduction des aperçus, hors présentation egui (lecture différée, sans attente du GPU), et cadence réelle de la sortie : \
-             nouvelles images produites par seconde, distincte des {:.0} i/s de l'interface.\nMode : {}. Clic : panneau Performance.",
-            self.fps,
-            self.engine.gpu_timing_mode()
-        ));
+        let response = response.on_hover_text(projekt_i18n::t!("status.gpu.tooltip_long", fps = format!("{:.0}", self.fps), mode = self.engine.gpu_timing_mode()));
         if response.interact(egui::Sense::click()).clicked() {
             self.window_performance = !self.window_performance;
         }
@@ -1832,7 +1824,7 @@ impl App {
     fn tree(&mut self, ui: &mut egui::Ui) {
         ui.add(
             egui::TextEdit::singleline(&mut self.search_tree)
-                .hint_text("Rechercher un nœud…")
+                .hint_text(projekt_i18n::t!("editor.search.hint"))
                 .desired_width(f32::INFINITY),
         );
         ui.separator();
@@ -1846,7 +1838,7 @@ impl App {
         let gui_test = self.gui_test.is_some();
         egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
             if filter.is_empty() {
-                let r = ui.selectable_label(current.is_none(), egui::RichText::new("Projet").strong());
+                let r = ui.selectable_label(current.is_none(), egui::RichText::new(projekt_i18n::t!("panel.tree.project")).strong());
                 if r.clicked() {
                     root = true;
                 }
@@ -1859,7 +1851,7 @@ impl App {
                     .collect();
                 found.sort_by(|a, b| a.1.cmp(&b.1));
                 if found.is_empty() {
-                    ui.weak("Aucun résultat.");
+                    ui.weak(projekt_i18n::t!("panel.tree.no_result"));
                 }
                 for (id, path) in found {
                     let r = ui.selectable_label(selection.contains(&id), path.clone());
@@ -1901,7 +1893,7 @@ impl App {
                         ui.horizontal(|ui| {
                             theme::icon_component(ui, theme::ACCENT);
                             ui.label(egui::RichText::new(&name).strong());
-                            ui.button("Remonter").on_hover_text("Sortir du composant (Retour arrière ou Échap)")
+                            ui.button(projekt_i18n::t!("panel.tree.go_up.label")).on_hover_text(projekt_i18n::t!("panel.tree.go_up.tooltip"))
                         })
                         .inner
                     })
@@ -1971,7 +1963,7 @@ impl App {
             let g = self.project.history.graph();
             let state = gui_test::State {
                 panel: self.panel_node().and_then(|n| g.node(n)).map(|n| n.name.clone()),
-                level: self.level().and_then(|c| g.node(c)).map_or_else(|| "Projet".to_string(), |n| n.name.clone()),
+                level: self.level().and_then(|c| g.node(c)).map_or_else(|| projekt_i18n::t!("panel.tree.project"), |n| n.name.clone()),
                 frames,
                 tree: self.lines_tree.clone(),
                 up: self.rect_up,
@@ -2057,7 +2049,7 @@ impl App {
 
     fn viewer(&self, ui: &mut egui::Ui) {
         let Some(n) = self.selection.last().copied() else {
-            ui.centered_and_justified(|ui| ui.label("Sélectionnez un nœud dans l'éditeur pour l'afficher ici."));
+            ui.centered_and_justified(|ui| ui.label(projekt_i18n::t!("panel.viewer.select_node")));
             return;
         };
         let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
@@ -2074,14 +2066,14 @@ impl App {
                 ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
-                ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, "Ce nœud n'a pas de texture", egui::FontId::proportional(14.0), Color32::GRAY);
+                ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, projekt_i18n::t!("panel.viewer.no_texture"), egui::FontId::proportional(14.0), Color32::GRAY);
             }
         }
     }
 
     fn panel_params(&mut self, ui: &mut egui::Ui) {
         self.rect_source_audio = None;
-        ui.heading("Paramètres");
+        ui.heading(projekt_i18n::t!("panel.params.title"));
         if self.fixed.is_some_and(|f| self.project.history.graph().node(f).is_none()) {
             self.fixed = None;
         }
@@ -2093,7 +2085,7 @@ impl App {
             }
         }
         let Some(n) = self.panel_node() else {
-            ui.label("Aucun nœud sélectionné : cliquez sur un nœud, n'importe où.");
+            ui.label(projekt_i18n::t!("panel.params.no_selection"));
             return;
         };
         let Some(node) = self.project.history.graph().node(n).cloned() else { return };
@@ -2118,19 +2110,19 @@ impl App {
                 });
                 self.field_name(ui, n, &node.name);
                 let mut pinned = self.fixed == Some(n);
-                let help = "Épingler : le panneau garde ce nœud, même si vous cliquez ailleurs.";
-                if ui.toggle_value(&mut pinned, "Épingler le nœud dans le panneau").on_hover_text(help).changed() {
+                let help = projekt_i18n::t!("panel.params.pin.tooltip");
+                if ui.toggle_value(&mut pinned, projekt_i18n::t!("panel.params.pin.label")).on_hover_text(help).changed() {
                     self.fixed = pinned.then_some(n);
                 }
                 if let Some(path) = self.project.history.graph().path(n).filter(|c| c.contains('/')) {
-                    ui.label(egui::RichText::new(format!("Chemin : {path}")).small().color(theme::TEXT_SOFT));
+                    ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.node_path", path = path)).small().color(theme::TEXT_SOFT));
                 }
             });
         ui.add_space(4.0);
         if self.produces_texture(n) {
             let mut pinned = self.pinned.contains(&n);
-            let help = "Garde cet aperçu animé dans les modes Sortie seule et Figés (Tous l'anime déjà, Au survol le suit à la souris).";
-            if ui.checkbox(&mut pinned, "Aperçu en temps réel").on_hover_text(help).changed() {
+            let help = projekt_i18n::t!("panel.params.live_preview.tooltip");
+            if ui.checkbox(&mut pinned, projekt_i18n::t!("panel.params.live_preview.label")).on_hover_text(help).changed() {
                 if pinned {
                     self.pinned.insert(n);
                 } else {
@@ -2144,18 +2136,18 @@ impl App {
             return;
         }
         if let Some(e) = self.engine.error(n) {
-            diagnostic(ui, "Erreur", e, theme::ERROR, theme::ERROR_TEXT);
+            diagnostic(ui, &projekt_i18n::t!("panel.params.error"), e, theme::ERROR, theme::ERROR_TEXT);
         }
         if let Some(i) = self.engine.info(n) {
             ui.weak(i);
         }
         if let Some(a) = self.engine.warning(n) {
-            diagnostic(ui, "Avertissement", a, theme::WARNING, theme::WARNING);
+            diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), a, theme::WARNING, theme::WARNING);
         }
         // Modulations: parameters bound to a channel, summarized at the top of the panel.
         if !node.bindings.is_empty() {
             let g = self.project.history.graph();
-            egui::CollapsingHeader::new(egui::RichText::new(format!("Modulations ({})", node.bindings.len())).strong().color(theme::MODULATION))
+            egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.modulations", count = node.bindings.len())).strong().color(theme::MODULATION))
                 .id_salt(("modulations", n.0))
                 .default_open(true)
                 .show(ui, |ui| {
@@ -2200,9 +2192,9 @@ impl App {
                 if params.is_empty() {
                     continue;
                 }
-                egui::CollapsingHeader::new(egui::RichText::new(group).strong())
+                egui::CollapsingHeader::new(egui::RichText::new(group_title(group)).strong())
                     .id_salt(("group", n.0, group))
-                    .default_open(group != "Résolution")
+                    .default_open(group != "resolution")
                     .show(ui, |ui| {
                 for p in params {
                     // Width and height are only used with a fixed resolution.
@@ -2212,7 +2204,7 @@ impl App {
                     if p.id == resolution::PARAM_RESOLUTION {
                         ui.separator();
                         if let Some((l, h)) = self.engine.size(n) {
-                            ui.weak(format!("Texture : {l}x{h}"));
+                            ui.weak(projekt_i18n::t!("panel.params.texture_size", width = l, height = h));
                         }
                     }
                     let current = node.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
@@ -2239,11 +2231,11 @@ impl App {
                         let f = self.outputs.get(&n).copied().unwrap_or_default();
                         ui.horizontal(|ui| {
                             let mut open = f.open;
-                            if ui.checkbox(&mut open, "Fenêtre de sortie").changed() {
+                            if ui.checkbox(&mut open, projekt_i18n::t!("panel.params.output_window")).changed() {
                                 output_actions.push(Act::ToggleOutput(n));
                             }
                             let mut full = f.fullscreen;
-                            if ui.checkbox(&mut full, "Plein écran").changed() {
+                            if ui.checkbox(&mut full, projekt_i18n::t!("panel.params.fullscreen")).changed() {
                                 output_actions.push(Act::FullscreenOutput(n));
                             }
                         });
@@ -2273,17 +2265,17 @@ impl App {
                             ParamValue::Text(t) => t.clone(),
                             _ => String::new(),
                         };
-                        ui.label("Son à analyser");
+                        ui.label(projekt_i18n::t!("panel.params.audio.analyzed_sound"));
                         let (choice, rect) = ui
                             .add_enabled_ui(!bound, |ui| choice_source_audio(ui, n, &current, file, &self.audio_devices))
                             .inner;
                         self.rect_source_audio = self.gui_test.is_some().then_some(rect);
-                        ui.add(egui::Label::new(egui::RichText::new(HELP_SOURCE_AUDIO).small().color(theme::TEXT_SOFT)).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(help_source_audio()).small().color(theme::TEXT_SOFT)).wrap());
                         if !file && let Some(level) = self.engine.channels(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
                             crate::audio_diagnostics::level_meter(ui, ui.available_width(), level, 8.0);
                             if self.silences.alert(n, Instant::now()) {
                                 let message = crate::audio_diagnostics::message_alert(&current);
-                                diagnostic(ui, "Aucun son", &message, theme::WARNING, theme::WARNING);
+                                diagnostic(ui, &projekt_i18n::t!("panel.params.audio.no_sound"), &message, theme::WARNING, theme::WARNING);
                             }
                         }
                         ui.add_space(4.0);
@@ -2330,12 +2322,12 @@ impl App {
                     if let Some(c) = parent {
                         match exposes.get(&p.id) {
                             Some(name) => {
-                                if ui.small_button(format!("Exposé sur le composant ({name}) : masquer")).clicked() {
+                                if ui.small_button(projekt_i18n::t!("panel.params.exposed.hide_tooltip", name = name)).clicked() {
                                     exposures.push(Command::HideParam { component: c, name: name.clone() });
                                 }
                             }
                             None => {
-                                if ui.small_button("Exposer sur le composant").clicked() {
+                                if ui.small_button(projekt_i18n::t!("panel.params.exposed.expose")).clicked() {
                                     let name = format!("{} {}", node.name, p.label);
                                     exposures.push(Command::ExposeParam { component: c, node: n, param: p.id.clone(), name: Some(name) });
                                 }
@@ -2388,14 +2380,14 @@ impl App {
         let extensions = extensions_file(kind);
         let param = param.to_string();
         std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title("Choisir un fichier");
+            let mut d = rfd::FileDialog::new().set_title(projekt_i18n::t!("file.dialog.choose"));
             if let Some(folder) = folder {
                 d = d.set_directory(folder);
             }
             if !extensions.is_empty() {
-                d = d.add_filter("Fichiers pris en charge", extensions);
+                d = d.add_filter(projekt_i18n::t!("file.dialog.supported"), extensions);
             }
-            d = d.add_filter("Tous les fichiers", &["*"]);
+            d = d.add_filter(projekt_i18n::t!("file.dialog.all"), &["*"]);
             let _ = tx.send((n, param, d.pick_file()));
         });
         self.browse = Some(rx);
@@ -2423,7 +2415,7 @@ impl App {
     /// Multiple selection: common parameters (same id and same type) are
     /// editable together; a change applies to all the nodes.
     fn panel_multiple(&mut self, ui: &mut egui::Ui, ids: &[NodeId]) {
-        ui.label(egui::RichText::new(format!("{} nœuds sélectionnés", ids.len())).strong());
+        ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.multi.title", count = ids.len())).strong());
         let g = self.project.history.graph();
         let nodes: Vec<projekt_graph::Node> = ids.iter().filter_map(|n| g.node(*n).cloned()).collect();
         let defs: Vec<&projekt_graph::NodeKindDef> = nodes.iter().filter_map(|n| registry().get(&n.kind)).collect();
@@ -2443,12 +2435,12 @@ impl App {
             .collect();
         ui.separator();
         if common.is_empty() {
-            ui.label("Aucun paramètre commun à ces nœuds.");
+            ui.label(projekt_i18n::t!("panel.params.multi.none"));
             return;
         }
         let mut changes: Vec<(String, ParamValue)> = Vec::new();
         egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::CollapsingHeader::new(egui::RichText::new("Paramètres communs").strong()).id_salt("common").default_open(true).show(ui, |ui| {
+            egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.common")).strong()).id_salt("common").default_open(true).show(ui, |ui| {
                 for p in common {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
@@ -2459,7 +2451,7 @@ impl App {
                         changes.push((p.id.clone(), v));
                     }
                     if different {
-                        ui.weak("Valeurs différentes : une modification les aligne toutes.");
+                        ui.weak(projekt_i18n::t!("panel.params.multi.differs"));
                     }
                 }
             });
@@ -2501,24 +2493,24 @@ impl App {
     fn panel_component(&mut self, ui: &mut egui::Ui, c: NodeId) {
         let mut actions = vec![];
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Entrer").clicked() {
+            if ui.button(projekt_i18n::t!("panel.component.enter")).clicked() {
                 actions.push(Act::Level(Some(c)));
             }
-            if ui.button("Dégrouper").clicked() {
+            if ui.button(projekt_i18n::t!("panel.component.ungroup")).clicked() {
                 actions.push(Act::Ungroup);
             }
-            if ui.button("Enregistrer dans la bibliothèque").clicked() {
+            if ui.button(projekt_i18n::t!("panel.component.save_to_library")).clicked() {
                 actions.push(Act::SaveComponent(c));
             }
-            if ui.button("Exporter…").clicked() {
+            if ui.button(projekt_i18n::t!("panel.component.export")).clicked() {
                 actions.push(Act::ExportComponent(c));
             }
         });
         ui.separator();
-        ui.label(egui::RichText::new("Paramètres exposés").strong());
+        ui.label(egui::RichText::new(projekt_i18n::t!("panel.component.exposed.label")).strong());
         let exposes = self.project.history.graph().exposed_params(c);
         if exposes.is_empty() {
-            ui.weak("Aucun. Entrez dans le composant et cliquez sur « Exposer sur le composant » sous un paramètre.");
+            ui.weak(projekt_i18n::t!("panel.component.exposed.none"));
         }
         let mut errors = vec![];
         let mut hide = vec![];
@@ -2535,7 +2527,7 @@ impl App {
                     {
                         errors.push(e);
                     }
-                    if ui.small_button("Masquer").clicked() {
+                    if ui.small_button(projekt_i18n::t!("panel.component.hide")).clicked() {
                         hide.push(name.clone());
                     }
                 });
@@ -2550,8 +2542,8 @@ impl App {
         ui.separator();
         let g = self.project.history.graph();
         let ports = |v: Vec<projekt_graph::PortDef>| v.iter().map(|p| format!("{} ({:?})", p.name, p.type_)).collect::<Vec<_>>().join(", ");
-        ui.weak(format!("Entrées : {}", ports(g.inputs_of(c))));
-        ui.weak(format!("Sorties : {}", ports(g.outputs_of(c))));
+        ui.weak(projekt_i18n::t!("panel.component.inputs", ports = ports(g.inputs_of(c))));
+        ui.weak(projekt_i18n::t!("panel.component.outputs", ports = ports(g.outputs_of(c))));
         for e in errors {
             self.report(e);
         }
@@ -2568,9 +2560,9 @@ impl App {
     fn editor_code(&mut self, ui: &mut egui::Ui, n: NodeId, now: Instant, glsl: bool) {
         self.buffer_code.sync(&mut self.project.history, n, now);
         if glsl {
-            ui.label("Code GLSL 450 : vec4 image(vec2 uv, float t), p1 à p4, iTime, iResolution, iChannel0 et iChannel1");
+            ui.label(projekt_i18n::t!("panel.code.glsl.hint"));
         } else {
-            ui.label("Code WGSL : fn image(uv: vec2<f32>, t: f32) -> vec4<f32>, paramètres p1 à p4, textures a et b");
+            ui.label(projekt_i18n::t!("panel.code.wgsl.hint"));
         }
         let r = egui::ScrollArea::vertical()
             .id_salt("code")
@@ -2589,17 +2581,17 @@ impl App {
             self.buffer_code.modified(now);
         }
         if self.buffer_code.pending() {
-            ui.weak("Compilation en attente…");
+            ui.weak(projekt_i18n::t!("panel.code.pending"));
         }
         match self.engine.error(n) {
             Some(e) => {
-                ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur de compilation");
+                ui.colored_label(Color32::from_rgb(255, 130, 130), projekt_i18n::t!("panel.code.error"));
                 egui::ScrollArea::vertical().id_salt("error").max_height(120.0).show(ui, |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(e).monospace().color(Color32::from_rgb(255, 150, 150))).wrap());
                 });
             }
             None => {
-                ui.colored_label(Color32::from_rgb(120, 200, 140), "Compilé");
+                ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
             }
         }
     }
@@ -2608,22 +2600,22 @@ impl App {
         let mut validate = false;
         let mut undo = false;
         if let Some(d) = &mut self.dialog {
-            egui::Window::new(if d.open { "Ouvrir un projet" } else { "Enregistrer le projet sous" })
+            egui::Window::new(if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") })
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.label("Chemin du fichier *.projekt");
+                    ui.label(projekt_i18n::t!("dialog.project.path_hint"));
                     let r = ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(480.0));
                     r.request_focus();
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         validate = true;
                     }
                     ui.horizontal(|ui| {
-                        if ui.button(if d.open { "Ouvrir" } else { "Enregistrer" }).clicked() {
+                        if ui.button(if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked() {
                             validate = true;
                         }
-                        if ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        if ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             undo = true;
                         }
                     });
@@ -2632,7 +2624,7 @@ impl App {
         if validate {
             self.validate_dialog();
         } else if undo && self.dialog.take().is_some_and(|d| d.then.is_some()) {
-            self.report("Enregistrement annulé : le projet n'a pas été remplacé");
+            self.report(projekt_i18n::t!("toast.project.save_cancelled"));
         }
     }
 
@@ -2681,15 +2673,15 @@ impl App {
     fn window_component(&mut self, ctx: &egui::Context) {
         let Some(d) = &mut self.component_dialog else { return };
         let (mut validate, mut undo) = (false, false);
-        let title = if d.exported.is_some() { "Exporter le composant" } else { "Importer un composant" };
+        let title = if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_title") } else { projekt_i18n::t!("dialog.component.import_title") };
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            ui.label("Chemin du fichier *.projekt-comp");
+            ui.label(projekt_i18n::t!("dialog.component.path_hint"));
             let r = ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(480.0));
             r.request_focus();
             validate = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.horizontal(|ui| {
-                validate |= ui.button(if d.exported.is_some() { "Exporter" } else { "Importer" }).clicked();
-                undo = ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+                validate |= ui.button(if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
             });
         });
         if undo {
@@ -2699,7 +2691,7 @@ impl App {
             let path = PathBuf::from(d.path.trim());
             match d.exported {
                 Some(c) => match library::export_component(self.project.history.graph(), c, &path) {
-                    Ok(p) => self.report(format!("Composant exporté : {}", p.display())),
+                    Ok(p) => self.report(projekt_i18n::t!("toast.component.exported", path = p.display())),
                     Err(e) => self.report(e),
                 },
                 None => self.import_path(&path),
@@ -2718,7 +2710,7 @@ impl App {
             let tex = self.previews.id(n);
             let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
             let ratio = l as f32 / h as f32;
-            let title = format!("Projekt - Sortie : {}", self.project.history.graph().path(n).unwrap_or_default());
+            let title = projekt_i18n::t!("window.output.title", path = self.project.history.graph().path(n).unwrap_or_default());
             let mut builder = ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]).with_fullscreen(f.fullscreen);
             if f.fullscreen {
                 // A screen change becomes a `SetMonitor` (egui compares the builders).
@@ -2788,7 +2780,7 @@ fn line_tree(
                 state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
                 theme::icon_component(ui, if open_here { theme::ACCENT } else { theme::TEXT_SOFT });
                 let text = if open_here { egui::RichText::new(&n.name).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.name) };
-                ui.selectable_label(open_here, text).on_hover_text("Entrer dans le composant")
+                ui.selectable_label(open_here, text).on_hover_text(projekt_i18n::t!("menu.component.enter"))
             });
             if gui_test {
                 lines.push((n.id, n.name.clone(), r.inner.rect));
@@ -2817,7 +2809,7 @@ fn line_tree(
 fn choice_screen(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, screens: &[Screen], current: Option<usize>) -> Option<i32> {
     let text = |e: Option<usize>| match e.and_then(|i| screens.get(i)) {
         Some(x) => x.label(),
-        None => "Écran de la fenêtre".to_string(),
+        None => projekt_i18n::t!("window.output.screen"),
     };
     let mut chosen = current;
     egui::ComboBox::from_id_salt(id).selected_text(text(current)).show_ui(ui, |ui| {
@@ -3063,11 +3055,11 @@ impl eframe::App for App {
         self.mep.right = r.response.rect.width();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Editor, "Éditeur")
-                    .on_hover_text("Éditeur de nœuds");
-                ui.selectable_value(&mut self.tab, Tab::Viewer, "Visionneuse")
-                    .on_hover_text("Affiche la texture du nœud sélectionné en grand");
-                ui.weak("Tab : ajouter un nœud  |  Ctrl+B : bibliothèque  |  F1 : raccourcis");
+                ui.selectable_value(&mut self.tab, Tab::Editor, projekt_i18n::t!("tabs.editor.label"))
+                    .on_hover_text(projekt_i18n::t!("tabs.editor.tooltip"));
+                ui.selectable_value(&mut self.tab, Tab::Viewer, projekt_i18n::t!("tabs.viewer.label"))
+                    .on_hover_text(projekt_i18n::t!("tabs.viewer.tooltip"));
+                ui.weak(projekt_i18n::t!("editor.shortcuts_hint"));
             });
             match self.tab {
                 Tab::Editor => {
@@ -3199,7 +3191,7 @@ pub fn adjust(area: Rect, ratio: f32) -> Rect {
 }
 
 fn menu_search(ui: &mut egui::Ui, text: &mut Search, in_component: bool) -> Option<String> {
-    ui.label("Ajouter un nœud");
+    ui.label(projekt_i18n::t!("editor.add_node"));
     view::menu_add(ui, text, true, in_component)
 }
 
@@ -3210,9 +3202,9 @@ fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(
         _ => 0,
     };
     let name = |v: i32| match nodes.iter().find(|(id, _)| id.0 as i64 == v as i64) {
-        _ if v == 0 => "Aucun (sa propre entrée)".to_string(),
+        _ if v == 0 => projekt_i18n::t!("param.input.default"),
         Some((id, name)) => format!("{name} (#{})", id.0),
-        None => format!("#{v} (introuvable)"),
+        None => projekt_i18n::t!("param.input.missing", id = v),
     };
     ui.label(&p.label);
     let mut x = current;
@@ -3227,16 +3219,25 @@ fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(
 }
 
 /// Collapsible groups of the parameters panel, in display order.
-const GROUPS: [&str; 3] = ["Paramètres", "Résolution", "Code"];
+const GROUPS: [&str; 3] = ["params", "resolution", "code"];
+
+/// Displayed title of a parameter group (see [`GROUPS`]).
+fn group_title(group: &str) -> String {
+    match group {
+        "resolution" => projekt_i18n::t!("panel.params.resolution"),
+        "code" => projekt_i18n::t!("panel.params.code"),
+        _ => projekt_i18n::t!("panel.params.title"),
+    }
+}
 
 /// Group of a parameter: resolution and code (shader) have their own.
 fn group_of(kind: &str, p: &ParamDef) -> &'static str {
     if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT {
-        "Résolution"
+        "resolution"
     } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl") {
-        "Code"
+        "code"
     } else {
-        "Paramètres"
+        "params"
     }
 }
 
@@ -3376,7 +3377,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
                     .horizontal(|ui| {
                         let width = (ui.available_width() - 104.0).max(60.0);
                         let r = ui.add(egui::TextEdit::singleline(&mut x).desired_width(width));
-                        if ui.button("Parcourir…").on_hover_text("Choisir un fichier").clicked() {
+                        if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(projekt_i18n::t!("file.dialog.choose")).clicked() {
                             *browse = true;
                         }
                         r.changed()
@@ -3393,7 +3394,9 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
 }
 
 /// Help under the "Audio source" list: the external sound card case.
-const HELP_SOURCE_AUDIO: &str = "Pour une carte son externe, choisissez la sortie vers laquelle part le son (ex. sortie : … UMC404HD) ; sortie système = sortie par défaut de Windows.";
+fn help_source_audio() -> String {
+    projekt_i18n::t!("param.audio.device.tooltip")
+}
 
 /// Choice made in the "Audio source" list of an `audio.analysis`.
 enum ChoiceAudio {
@@ -3426,17 +3429,17 @@ fn groups_source(list: &[(String, DeviceKind)]) -> (Vec<&str>, Vec<&str>) {
 /// the output it designates; a truly unknown name stays selected, marked "unavailable".
 /// Returns the choice made on this frame, if any.
 fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: bool, list: &[(String, DeviceKind)]) -> (Option<ChoiceAudio>, Rect) {
-    const INPUT_DEFAULT: &str = "entrée par défaut du système";
+    let input_default = projekt_i18n::t!("param.audio.device.default_input");
     let input = input_source(current, list, projekt_audio::display_name);
     let known = current.is_empty() || input.is_some();
     let text = if file {
-        "Fichier audio".to_string()
+        projekt_i18n::t!("param.audio.source.file.label")
     } else if current.is_empty() {
-        INPUT_DEFAULT.to_string()
+        input_default.clone()
     } else if let Some(name) = &input {
         name.clone()
     } else {
-        format!("{current} (indisponible)")
+        projekt_i18n::t!("param.audio.device.unavailable", current = current)
     };
     // List entry that designates the value (old name included): the only one selected.
     let designated = input.as_deref().filter(|_| !file);
@@ -3444,15 +3447,15 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
     let width = (ui.available_width() - 8.0).max(80.0);
     let mut chosen = None;
     let list_displayed = egui::ComboBox::from_id_salt(("device", node.0)).selected_text(text).width(width).show_ui(ui, |ui| {
-        ui.label(egui::RichText::new("Son joué par la machine").strong());
+        ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.source.output")).strong());
         for name in outputs {
             if ui.selectable_label(designated == Some(name), name).clicked() {
                 chosen = Some(ChoiceAudio::Device(name.to_string()));
             }
         }
         ui.separator();
-        ui.label(egui::RichText::new("Entrées (micro, carte son)").strong());
-        if ui.selectable_label(!file && current.is_empty(), INPUT_DEFAULT).clicked() {
+        ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.source.inputs")).strong());
+        if ui.selectable_label(!file && current.is_empty(), &input_default).clicked() {
             chosen = Some(ChoiceAudio::Device(String::new()));
         }
         for name in inputs {
@@ -3462,12 +3465,12 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
         }
         if !known {
             ui.separator();
-            ui.label(egui::RichText::new("Indisponible").strong());
-            ui.add_enabled(false, egui::Button::selectable(!file, format!("{current} (indisponible)")));
+            ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.device.unavailable_label")).strong());
+            ui.add_enabled(false, egui::Button::selectable(!file, projekt_i18n::t!("param.audio.device.unavailable", current = current)));
         }
         ui.separator();
-        let help = "Analyser un fichier mp3, wav, flac ou ogg, choisi avec « Parcourir… » ci-dessous";
-        if ui.selectable_label(file, "Fichier audio…").on_hover_text(help).clicked() {
+        let help = projekt_i18n::t!("param.audio.source.file.tooltip");
+        if ui.selectable_label(file, projekt_i18n::t!("param.audio.source.file.entry")).on_hover_text(help).clicked() {
             chosen = Some(ChoiceAudio::File);
         }
     });

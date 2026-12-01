@@ -4,6 +4,7 @@
 //!
 //! Nothing is written to the application folder before the archive is verified.
 
+use projekt_i18n::t;
 use std::fs;
 use std::io::{self, Cursor};
 use std::path::{Path, PathBuf};
@@ -74,7 +75,7 @@ impl Drop for Cleanup {
 /// Downloads, verifies and installs `archive` into `folder_app`.
 pub fn install(archive: &Archive, key_public: &[u8], folder_app: &Path, progress: &Progress) -> Result<(), String> {
     progress.advance_to(Step::Preparation);
-    let temp = create_folder_temp(folder_app).ok_or("dossier de l'application non inscriptible")?;
+    let temp = create_folder_temp(folder_app).ok_or_else(|| t!("update.error.folder_not_writable"))?;
     let _cleanup = Cleanup(temp.clone());
 
     progress.advance_to(Step::Download);
@@ -97,7 +98,7 @@ pub fn install_from_bytes(
 
     progress.advance_to(Step::Extraction);
     let content = temp.join("content");
-    fs::create_dir_all(&content).map_err(|e| format!("création de {} : {e}", content.display()))?;
+    fs::create_dir_all(&content).map_err(|e| t!("io.create", path = content.display(), error = e))?;
     extract(bytes, &content)?;
     let root = content_root(&content)?;
 
@@ -114,18 +115,18 @@ pub fn extract(bytes: &[u8], folder: &Path) -> Result<(), String> {
     } else if bytes.starts_with(&[0x1f, 0x8b]) {
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(bytes));
         tar.set_preserve_permissions(true);
-        tar.unpack(folder).map_err(|e| format!("extraction de l'archive tar.gz : {e}"))
+        tar.unpack(folder).map_err(|e| t!("update.error.extract_tar", error = e))
     } else {
-        Err("format d'archive inconnu (zip ou tar.gz attendu)".into())
+        Err(t!("update.error.unknown_archive"))
     }
 }
 
 fn extract_zip(bytes: &[u8], folder: &Path) -> Result<(), String> {
-    let error = |e: &dyn std::fmt::Display| format!("extraction de l'archive zip : {e}");
+    let error = |e: &dyn std::fmt::Display| t!("update.error.extract_zip", error = e);
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| error(&e))?;
     for i in 0..zip.len() {
         let mut input = zip.by_index(i).map_err(|e| error(&e))?;
-        let relative = input.enclosed_name().ok_or_else(|| format!("chemin dangereux dans l'archive : {}", input.name()))?;
+        let relative = input.enclosed_name().ok_or_else(|| t!("update.error.unsafe_path", path = input.name()))?;
         let target = folder.join(relative);
         if input.is_dir() {
             fs::create_dir_all(&target).map_err(|e| error(&e))?;
@@ -151,14 +152,14 @@ fn content_root(extracted: &Path) -> Result<PathBuf, String> {
         return Ok(extracted.to_path_buf());
     }
     let subfolders: Vec<PathBuf> = fs::read_dir(extracted)
-        .map_err(|e| format!("lecture de {} : {e}", extracted.display()))?
+        .map_err(|e| t!("io.read", path = extracted.display(), error = e))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.is_dir())
         .collect();
     subfolders
         .into_iter()
         .find(|d| d.join(name_executable()).is_file())
-        .ok_or_else(|| format!("l'archive ne contient pas {}", name_executable()))
+        .ok_or_else(|| t!("update.error.missing_executable", name = name_executable()))
 }
 
 /// A placed file: where, and the old content set aside (to roll back).
@@ -181,7 +182,7 @@ pub fn replace_files(source: &Path, target: &Path) -> Result<(), String> {
     let mut placed = vec![];
     if let Err(e) = copy_folder(source, target, &mut placed) {
         roll_back(&placed);
-        return Err(format!("{e} (ancienne version rétablie)"));
+        return Err(t!("update.error.rolled_back", error = e));
     }
     let leftovers: Vec<PathBuf> = placed
         .iter()
@@ -196,8 +197,8 @@ pub fn replace_files(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 fn copy_folder(source: &Path, target: &Path, placed: &mut Vec<Placed>) -> Result<(), String> {
-    fs::create_dir_all(target).map_err(|e| format!("création de {} : {e}", target.display()))?;
-    let inputs = fs::read_dir(source).map_err(|e| format!("lecture de {} : {e}", source.display()))?;
+    fs::create_dir_all(target).map_err(|e| t!("io.create", path = target.display(), error = e))?;
+    let inputs = fs::read_dir(source).map_err(|e| t!("io.read", path = source.display(), error = e))?;
     for input in inputs {
         let input = input.map_err(|e| e.to_string())?;
         let src = input.path();
@@ -215,11 +216,11 @@ fn copy_folder(source: &Path, target: &Path, placed: &mut Vec<Placed>) -> Result
 fn place_file(src: &Path, dest: &Path, link: bool, placed: &mut Vec<Placed>) -> Result<(), String> {
     let new = with_suffix(dest, ".new");
     let _ = fs::remove_file(&new);
-    let failure = |what: &str, e: io::Error| format!("{what} {} : {e}", dest.display());
+    let failure = |what: String, e: io::Error| format!("{what} {} : {e}", dest.display());
     if link {
-        copy_link(src, &new).map_err(|e| failure("création du lien", e))?;
+        copy_link(src, &new).map_err(|e| failure(t!("update.step.create_link"), e))?;
     } else {
-        fs::copy(src, &new).map_err(|e| failure("copie vers", e))?;
+        fs::copy(src, &new).map_err(|e| failure(t!("update.step.copy_to"), e))?;
         #[cfg(unix)]
         if dest.file_name().is_some_and(|n| n == name_executable() || n.to_string_lossy().ends_with(".sh")) {
             use std::os::unix::fs::PermissionsExt;
@@ -231,7 +232,7 @@ fn place_file(src: &Path, dest: &Path, link: bool, placed: &mut Vec<Placed>) -> 
         let _ = fs::remove_file(&old);
         if let Err(e) = fs::rename(dest, &old) {
             let _ = fs::remove_file(&new);
-            return Err(failure("remplacement de", e));
+            return Err(failure(t!("update.step.replace"), e));
         }
         Some(old)
     } else {
@@ -242,7 +243,7 @@ fn place_file(src: &Path, dest: &Path, link: bool, placed: &mut Vec<Placed>) -> 
             let _ = fs::rename(a, dest);
         }
         let _ = fs::remove_file(&new);
-        return Err(failure("pose de", e));
+        return Err(failure(t!("update.step.place"), e));
     }
     placed.push(Placed { target: dest.to_path_buf(), old });
     Ok(())

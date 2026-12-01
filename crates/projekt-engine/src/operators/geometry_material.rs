@@ -11,7 +11,7 @@ struct ApplyMaterial;
 
 impl Operator for ApplyMaterial {
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
-        let input = ctx.geometry("geometry").ok_or("l'entrée n'a pas de géométrie")?;
+        let input = ctx.geometry("geometry").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let p = ctx.params;
         let e = p.color("emission_color");
         let k = p.float("emission_intensity").max(0.0);

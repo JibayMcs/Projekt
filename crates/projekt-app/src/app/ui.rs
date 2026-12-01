@@ -197,17 +197,17 @@ impl App {
             ui.spacing_mut().item_spacing.x = 6.0;
             // Project time.
             let paused = self.settings.clock.paused();
-            let help = if paused { "Reprendre le temps du projet (Espace)" } else { "Mettre le temps du projet en pause (Espace). La sortie reste affichée." };
-            if button_icon(ui, if paused { Icon::Playback } else { Icon::Pause }, paused, theme::WARNING, help).clicked() {
+            let help = if paused { projekt_i18n::t!("toolbar.time.play.tooltip") } else { projekt_i18n::t!("toolbar.time.pause.tooltip") };
+            if button_icon(ui, if paused { Icon::Playback } else { Icon::Pause }, paused, theme::WARNING, &help).clicked() {
                 actions.push(Act::TogglePause);
             }
             let t = self.settings.clock.time(Instant::now());
             ui.label(RichText::new(format!("{}:{:04.1}", (t as u32) / 60, t % 60.0)).monospace().color(if paused { theme::WARNING } else { theme::TEXT }))
-                .on_hover_text("Temps du projet (les nœuds temporels et la rétroaction suivent ce temps)");
+                .on_hover_text(projekt_i18n::t!("toolbar.time.label.tooltip"));
             separator(ui);
 
             // Preview mode.
-            ui.label(RichText::new("Aperçus").color(theme::TEXT_SOFT)).on_hover_text("Quelles miniatures sont calculées en temps réel");
+            ui.label(RichText::new(projekt_i18n::t!("toolbar.previews.label")).color(theme::TEXT_SOFT)).on_hover_text(projekt_i18n::t!("toolbar.previews.tooltip"));
             egui::Frame::new().fill(theme::BACKGROUND_HOLLOW).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for m in PreviewMode::ALL {
@@ -219,8 +219,8 @@ impl App {
             separator(ui);
 
             // Render frame rate limit (engine and outputs).
-            ui.label(RichText::new("Cadence").color(theme::TEXT_SOFT)).on_hover_text(
-                "Limite de cadence de rendu : moteur et sorties. Illimitée : aucune attente, la présentation ne se synchronise pas sur l'écran. Synchro écran : une image par rafraîchissement.",
+            ui.label(RichText::new(projekt_i18n::t!("toolbar.frame_rate.label")).color(theme::TEXT_SOFT)).on_hover_text(
+                projekt_i18n::t!("toolbar.frame_rate.tooltip"),
             );
             egui::ComboBox::from_id_salt("frame_rate_limit").selected_text(self.limit_frame_rate.label()).width(104.0).show_ui(ui, |ui| {
                 for l in crate::frame_rate::FrameLimit::ALL {
@@ -232,14 +232,14 @@ impl App {
             // Output.
             let a_output = !self.nodes_output().is_empty();
             ui.add_enabled_ui(a_output, |ui| {
-                let help_full = if a_output { "Plein écran des sorties (F11)" } else { "Aucun nœud Sortie écran dans le projet" };
+                let help_full = if a_output { projekt_i18n::t!("toolbar.fullscreen.label") } else { projekt_i18n::t!("toolbar.output.no_screen_node") };
                 let full = self.outputs.values().any(|f| f.fullscreen);
-                if button_icon(ui, Icon::Fullscreen, full, theme::ACCENT, help_full).clicked() {
+                if button_icon(ui, Icon::Fullscreen, full, theme::ACCENT, &help_full).clicked() {
                     actions.push(Act::Fullscreen);
                 }
-                let help_windows = if a_output { "Ouvrir les fenêtres de sortie" } else { "Aucun nœud Sortie écran dans le projet" };
+                let help_windows = if a_output { projekt_i18n::t!("toolbar.output.open_windows") } else { projekt_i18n::t!("toolbar.output.no_screen_node") };
                 let open = self.outputs.values().any(|f| f.open);
-                if button_icon(ui, Icon::Windows, open, theme::ACCENT, help_windows).clicked() {
+                if button_icon(ui, Icon::Windows, open, theme::ACCENT, &help_windows).clicked() {
                     actions.push(Act::OpenOutputs);
                 }
             });
@@ -247,12 +247,12 @@ impl App {
 
             // Transport source.
             let source = self.source_effective();
-            ui.label(RichText::new("Transport").color(theme::TEXT_SOFT)).on_hover_text("Ce qui pilote le temps musical : Ableton Live (Projekt Link) ou le Lecteur audio du projet");
+            ui.label(RichText::new(projekt_i18n::t!("toolbar.transport.label")).color(theme::TEXT_SOFT)).on_hover_text(projekt_i18n::t!("toolbar.transport.source.tooltip"));
             egui::Frame::new().fill(theme::BACKGROUND_HOLLOW).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 for (s, t, help) in [
-                    (SourceTransport::Ableton, "Ableton", "Transport reçu d'Ableton Live par Projekt Link"),
-                    (SourceTransport::Audio, "Lecteur audio", "Fichier joué par un nœud Lecteur audio du projet"),
+                    (SourceTransport::Ableton, "Ableton".to_string(), projekt_i18n::t!("toolbar.transport.ableton.tooltip")),
+                    (SourceTransport::Audio, projekt_i18n::t!("toolbar.transport.audio_player.label"), projekt_i18n::t!("toolbar.transport.audio_player.tooltip")),
                 ] {
                     if ui.selectable_label(source == s, t).on_hover_text(help).clicked() {
                         self.source_transport = Some(s);
@@ -277,8 +277,8 @@ impl App {
     /// Play, pause, position and time of the project's audio player.
     fn transport_audio(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Act>) {
         let Some(n) = self.main_player() else {
-            ui.label(RichText::new("Aucun lecteur audio").color(theme::TEXT_SOFT))
-                .on_hover_text("Déposez un fichier audio dans l'éditeur, ou ajoutez un nœud Lecteur audio depuis la bibliothèque");
+            ui.label(RichText::new(projekt_i18n::t!("toolbar.audio.none.label")).color(theme::TEXT_SOFT))
+                .on_hover_text(projekt_i18n::t!("toolbar.audio.none.tooltip"));
             return;
         };
         let plays = self.channel_player(n, "playing") > 0.5;
@@ -298,23 +298,23 @@ impl App {
             Icon::Start,
             false,
             theme::ACCENT,
-            "Revenir au début du fichier",
+            &projekt_i18n::t!("toolbar.audio.restart.tooltip"),
         )
         .clicked()
         {
             actions.push(Act::PlayerGo(n, 0.0));
         }
         let help = if plays {
-            "Mettre le lecteur audio en pause"
+            projekt_i18n::t!("toolbar.audio.pause.tooltip")
         } else {
-            "Lire le fichier audio"
+            projekt_i18n::t!("toolbar.audio.play.tooltip")
         };
         if button_icon(
             ui,
             if plays { Icon::Pause } else { Icon::Playback },
             plays,
             theme::OK,
-            help,
+            &help,
         )
         .clicked()
         {
@@ -333,9 +333,7 @@ impl App {
             duration > 0.0,
             egui::Slider::new(&mut value, 0.0..=duration.max(0.001)).show_value(false),
         );
-        let rep = rep.on_hover_text(format!(
-            "Position dans « {name} » : cliquer ou glisser pour se déplacer"
-        ));
+        let rep = rep.on_hover_text(projekt_i18n::t!("toolbar.audio.position.tooltip", name = name));
         if rep.dragged() {
             self.seek = Some((n, value));
         } else if rep.drag_stopped() || rep.changed() {
@@ -343,7 +341,7 @@ impl App {
             self.seek = None;
         }
         ui.label(RichText::new(format!("{} / {}", mmss(value), mmss(duration))).monospace())
-            .on_hover_text("Position et durée du fichier");
+            .on_hover_text(projekt_i18n::t!("toolbar.audio.position_duration.tooltip"));
     }
 
     /// Frame rate (fps) and evaluation load (bar: share of the per-frame budget at 60 fps).
@@ -363,10 +361,7 @@ impl App {
         } else {
             theme::ERROR_TEXT
         };
-        let help = format!(
-            "Cadence de l'interface : {:.0} i/s.\nCoût de l'évaluation et des aperçus : {:.2} ms par image (la barre montre la part du budget de 16,7 ms à 60 i/s).",
-            self.fps, self.time_rendered_ms
-        );
+        let help = projekt_i18n::t!("toolbar.performance.tooltip", fps = format!("{:.0}", self.fps), ms = format!("{:.2}", self.time_rendered_ms));
         let (area, rep) = ui.allocate_exact_size(vec2(58.0, 12.0), Sense::hover());
         rep.on_hover_text(help.clone());
         ui.painter().rect_filled(area, 3.0, theme::BACKGROUND_HOLLOW);
@@ -395,13 +390,13 @@ impl App {
             for (g, t, help) in [
                 (
                     Left::Library,
-                    "Bibliothèque",
-                    "Types de nœuds par catégorie (Ctrl+B)",
+                    projekt_i18n::t!("panel.library.title"),
+                    projekt_i18n::t!("panel.library.tooltip"),
                 ),
                 (
                     Left::Tree,
-                    "Arborescence",
-                    "Arbre du projet : composants et nœuds (Ctrl+E)",
+                    projekt_i18n::t!("panel.tree.title"),
+                    projekt_i18n::t!("panel.tree.tooltip"),
                 ),
             ] {
                 if ui
@@ -540,14 +535,14 @@ impl App {
             self.notify(
                 Level::Success,
                 if created.len() == 1 {
-                    "Nœud créé depuis le fichier déposé".to_string()
+                    projekt_i18n::t!("toast.drop.one_node")
                 } else {
-                    format!("{} nœuds créés depuis les fichiers déposés", created.len())
+                    projekt_i18n::t!("toast.drop.many_nodes", count = created.len())
                 },
             );
         }
         if ignored > 0 {
-            self.notify(Level::Warning, format!("{ignored} fichier(s) non pris en charge (vidéo, image, audio, glTF et .projekt-comp)"));
+            self.notify(Level::Warning, projekt_i18n::t!("toast.drop.unsupported", ignored = ignored));
         }
         if let Some(p) = project_to_open {
             self.request_replacement(Replacement::Open(p));
@@ -611,7 +606,7 @@ impl App {
             painter.text(
                 area.center() - vec2(0.0, 14.0),
                 egui::Align2::CENTER_CENTER,
-                "Déposer pour créer",
+                projekt_i18n::t!("editor.drop.hint"),
                 egui::FontId::proportional(22.0),
                 theme::TEXT_HEADER,
             );
@@ -700,8 +695,8 @@ impl App {
                 .map(|x| x.name.clone())
                 .unwrap_or_else(|| "?".into())
         };
-        let title = format!("{} vers {}", name(of.0), name(to.0));
-        let detail = format!("{} vers {}", of.1, to.1);
+        let title = projekt_i18n::t!("link.menu.endpoints", from = name(of.0), to = name(to.0));
+        let detail = projekt_i18n::t!("link.menu.endpoints", from = of.1, to = to.1);
         let mut close = false;
         let mut unlink = false;
         let mut go = None;
@@ -716,22 +711,22 @@ impl App {
                     ui.separator();
                     ui.with_layout(Layout::top_down_justified(Align::LEFT), |ui| {
                         if ui
-                            .button("Délier")
-                            .on_hover_text("Retire ce fil (annulable avec Ctrl+Z)")
+                            .button(projekt_i18n::t!("link.menu.unlink.label"))
+                            .on_hover_text(projekt_i18n::t!("link.menu.unlink.tooltip"))
                             .clicked()
                         {
                             unlink = true;
                         }
                         if ui
-                            .button("Aller au nœud source")
-                            .on_hover_text("Sélectionne et cadre le nœud d'où part le fil")
+                            .button(projekt_i18n::t!("link.menu.goto_source.label"))
+                            .on_hover_text(projekt_i18n::t!("link.menu.goto_source.tooltip"))
                             .clicked()
                         {
                             go = Some(of.0);
                         }
                         if ui
-                            .button("Aller au nœud destination")
-                            .on_hover_text("Sélectionne et cadre le nœud où arrive le fil")
+                            .button(projekt_i18n::t!("link.menu.goto_target.label"))
+                            .on_hover_text(projekt_i18n::t!("link.menu.goto_target.tooltip"))
                             .clicked()
                         {
                             go = Some(to.0);

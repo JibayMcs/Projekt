@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use projekt_i18n::t;
 use projekt_graph::{ComponentFile, Graph, NodeId, component};
 
 /// Library component: displayed name and file.
@@ -22,9 +23,9 @@ pub fn export_component(g: &Graph, c: NodeId, path: &Path) -> Result<PathBuf, St
         path.set_file_name(name);
     }
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("création de {} : {e}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|e| t!("io.create", path = parent.display(), error = e))?;
     }
-    std::fs::write(&path, file.to_json()).map_err(|e| format!("écriture de {} : {e}", path.display()))?;
+    std::fs::write(&path, file.to_json()).map_err(|e| t!("io.write", path = path.display(), error = e))?;
     Ok(path)
 }
 
@@ -37,7 +38,7 @@ pub fn save_in(g: &Graph, c: NodeId, folder: &Path) -> Result<PathBuf, String> {
 
 /// Reads a component file.
 pub fn read(path: &Path) -> Result<ComponentFile, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("lecture de {} : {e}", path.display()))?;
+    let text = std::fs::read_to_string(path).map_err(|e| t!("io.read", path = path.display(), error = e))?;
     ComponentFile::from_json(&text).map_err(|e| format!("{} : {e}", path.display()))
 }
 

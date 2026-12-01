@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use egui::{Color32, RichText, Sense, vec2};
 use projekt_graph::{NodeKindDef, component, registry};
 
+use projekt_i18n::t;
+
 use crate::theme;
 
 /// Payload carried by a drag from the library: the node type identifier.
@@ -32,85 +34,10 @@ pub struct Catalog {
 /// Readable description of a node type: hand-written text for known nodes, otherwise
 /// derived from its ports.
 pub fn description(def: &NodeKindDef) -> String {
-    let known = match def.id.as_str() {
-        "texture.noise" => {
-            "Bruit procédural animé (Perlin, cellules...). Source d'images pour tout le reste."
-        }
-        "texture.color" => "Aplat d'une couleur unie.",
-        "texture.gradient" => "Dégradé linéaire ou radial entre deux couleurs.",
-        "texture.image" => {
-            "Charge une image (PNG, JPEG, WebP). Déposez un fichier dans l'éditeur pour la créer."
-        }
-        "texture.video" => {
-            "Lit une vidéo en boucle (décodage matériel si possible). Déposez un fichier pour la créer."
-        }
-        "texture.blur" => "Flou gaussien d'une texture.",
-        "texture.mix" => "Mélange deux textures (fondu, addition, multiplication...).",
-        "texture.composite" => "Superpose plusieurs textures avec un mode de fusion.",
-        "texture.outlines" => "Détection de contours (filtre de Sobel).",
-        "texture.threshold" => "Seuil noir et blanc à partir de la luminosité.",
-        "texture.levels" => "Niveaux, contraste et gamma.",
-        "texture.transform" => "Déplace, tourne et met à l'échelle une texture.",
-        "texture.crop" => "Recadre une texture par proportions retirées de chaque bord.",
-        "texture.displace" => "Déforme une texture avec une carte de déplacement.",
-        "texture.chromatic_shift" => {
-            "Sépare les canaux rouge, vert et bleu (aberration chromatique)."
-        }
-        "texture.color_map" => "Remappe la luminosité d'une texture sur une palette.",
-        "texture.mask" => "Applique un masque (image ou luminosité) à une texture.",
-        "texture.chroma_key" => "Incrustation sur fond coloré (fond vert).",
-        "texture.luma_key" => {
-            "Incrustation par la luminosité (noir ou blanc transparent)."
-        }
-        "texture.feedback" => "Réinjecte l'image précédente : traînées, échos, tunnels.",
-        "texture.particles" => "Système de particules piloté par les canaux.",
-        "texture.datamosh" => "Effet de compression cassée (datamoshing) sur une vidéo.",
-        "texture.glsl" => "Fragment shader GLSL écrit dans le panneau de paramètres.",
-        "texture.shader" => "Fragment shader WGSL écrit dans le panneau de paramètres.",
-        "texture.lidar" => "Nuage de points 3D issu d'une image et d'une carte de profondeur.",
-        "texture.relief3d" => "Relief 3D d'une texture vue d'une caméra orbitale.",
-        "texture.render3d" => {
-            "Dessine une scène 3D (géométries, lumières, caméra) dans une texture."
-        }
-        "channels.constant" => "Valeur constante, réglable et modulable.",
-        "channels.noise" => "Bruit lissé : un canal qui varie doucement.",
-        "channels.clock" => "Temps, battements et mesures calculés d'un tempo fixe.",
-        "channels.smoothing" => "Lisse les variations d'un canal (attaque et relâche).",
-        "channels.math" => "Opérations sur des canaux (somme, produit, min, max...).",
-        "channels.trigger" => "Transforme un canal en impulsion au franchissement d'un seuil.",
-        "channels.camera3d" => "Canaux d'une caméra orbitale (position, cible) pour le rendu 3D.",
-        "value.lfo" => "Oscillateur basse fréquence : sinus, triangle, carré...",
-        "audio.player" => {
-            "Joue un fichier audio (mp3, wav, flac, ogg) et publie transport et analyse. Déposez un fichier pour le créer."
-        }
-        "audio.analysis" => {
-            "Analyse le son d'une entrée audio (basses, médiums, aigus, niveau, attaques)."
-        }
-        "ableton.transport" => {
-            "Transport d'Ableton Live reçu par Projekt Link : tempo, temps, mesures."
-        }
-        "ableton.macros" => "Les huit macros d'un rack Ableton.",
-        "ableton.level" => "Niveau de sortie d'une piste Ableton.",
-        "ableton.notes" => "Notes MIDI jouées sur une piste Ableton.",
-        "ableton.presence" => "Présence d'un son sur une piste Ableton.",
-        "geometry.cube" => "Cube : un maillage 3D de base.",
-        "geometry.sphere" => "Sphère : un maillage 3D de base.",
-        "geometry.plane" => "Plan : un maillage 3D de base.",
-        "geometry.cylinder" => "Cylindre : un maillage 3D de base.",
-        "geometry.torus" => "Tore : un maillage 3D de base.",
-        "geometry.import_gltf" => {
-            "Importe un modèle glTF ou GLB. Déposez un fichier dans l'éditeur pour le créer."
-        }
-        "geometry.transform" => "Déplace, tourne et met à l'échelle une géométrie 3D.",
-        "geometry.merge" => "Réunit plusieurs géométries en une seule scène.",
-        "geometry.instances" => "Répète une géométrie en grille, cercle ou aléatoire.",
-        "geometry.material" => "Couleur, rugosité et métal d'une géométrie.",
-        "geometry.light" => "Lumière (directionnelle, ponctuelle) pour le rendu 3D.",
-        "output.screen" => "Fenêtre de sortie projecteur : plein écran, choix de l'écran.",
-        _ => "",
-    };
+    let key = format!("node.{}.description", def.id);
+    let known = if projekt_i18n::has(&key) { projekt_i18n::translate(&key, &[]) } else { String::new() };
     if !known.is_empty() {
-        return known.to_string();
+        return known;
     }
     let ports = |v: &[projekt_graph::PortDef]| {
         v.iter()
@@ -119,18 +46,18 @@ pub fn description(def: &NodeKindDef) -> String {
             .join(", ")
     };
     match (def.inputs.is_empty(), def.outputs.is_empty()) {
-        (true, false) => format!("Source. Sorties : {}.", ports(&def.outputs)),
-        (false, true) => format!("Entrées : {}.", ports(&def.inputs)),
-        (false, false) => format!(
-            "Entrées : {}. Sorties : {}.",
-            ports(&def.inputs),
-            ports(&def.outputs)
+        (true, false) => t!("catalog.description.source", outputs = ports(&def.outputs)),
+        (false, true) => t!("catalog.description.sink", inputs = ports(&def.inputs)),
+        (false, false) => t!(
+            "catalog.description.through",
+            inputs = ports(&def.inputs),
+            outputs = ports(&def.outputs)
         ),
         (true, true) => def.label.clone(),
     }
 }
 
-/// Offered types, grouped by display category (order of `theme::CATEGORIES`), filtered by
+/// Offered types, grouped by display category (order of `theme::categories()`), filtered by
 /// the search (label, identifier, category and description). An empty category is omitted.
 pub fn groups<'a>(
     search: &str,
@@ -145,7 +72,7 @@ pub fn groups<'a>(
         defs
     } else {
         let mut v = crate::search::search(q, defs.iter().copied());
-        // The description counts too: "fichier", "vidéo", "particules".
+        // The description counts too (a word of the description finds the node).
         let folded = q.to_lowercase();
         for d in &defs {
             if !v.iter().any(|x| x.id == d.id) && description(d).to_lowercase().contains(&folded) {
@@ -155,7 +82,7 @@ pub fn groups<'a>(
         v
     };
     let mut groups: Vec<(&'static str, Vec<&NodeKindDef>)> = Vec::new();
-    for category in theme::CATEGORIES {
+    for category in theme::categories() {
         let mut v: Vec<&NodeKindDef> = found
             .iter()
             .copied()
@@ -177,19 +104,17 @@ impl Catalog {
         let mut request = None;
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.search)
-                .hint_text("Rechercher un nœud…")
+                .hint_text(t!("catalog.search.hint"))
                 .desired_width(f32::INFINITY),
         );
-        field.clone().on_hover_text(
-            "Cherche dans les noms, catégories et descriptions (Ctrl+B pour y revenir)",
-        );
+        field.clone().on_hover_text(t!("catalog.search.tooltip"));
         if self.focus_search {
             self.focus_search = false;
             field.request_focus();
         }
         ui.add_space(2.0);
         ui.label(
-            RichText::new("Glissez un nœud vers l'éditeur, ou double-cliquez")
+            RichText::new(t!("catalog.drag_hint"))
                 .small()
                 .color(theme::TEXT_SOFT),
         );
@@ -201,7 +126,7 @@ impl Catalog {
             .show(ui, |ui| {
                 if groups.is_empty() {
                     ui.add_space(8.0);
-                    ui.weak("Aucun nœud ne correspond.");
+                    ui.weak(t!("catalog.no_match"));
                 }
                 for (category, defs) in &groups {
                     let color = theme::color_category(category);
@@ -258,9 +183,9 @@ impl Catalog {
                     );
                     if rep
                         .on_hover_text(if open {
-                            "Replier la catégorie"
+                            t!("catalog.category.collapse")
                         } else {
-                            "Déplier la catégorie"
+                            t!("catalog.category.expand")
                         })
                         .clicked()
                         && !search
@@ -329,14 +254,14 @@ fn line(ui: &mut egui::Ui, def: &NodeKindDef, color: Color32) -> Option<Request>
             };
             if !def.inputs.is_empty() {
                 ui.label(
-                    RichText::new(format!("Entrées : {}", ports(&def.inputs)))
+                    RichText::new(t!("catalog.tooltip.inputs", ports = ports(&def.inputs)))
                         .small()
                         .color(theme::TEXT_SOFT),
                 );
             }
             if !def.outputs.is_empty() {
                 ui.label(
-                    RichText::new(format!("Sorties : {}", ports(&def.outputs)))
+                    RichText::new(t!("catalog.tooltip.outputs", ports = ports(&def.outputs)))
                         .small()
                         .color(theme::TEXT_SOFT),
                 );
@@ -351,7 +276,7 @@ fn ghost(ctx: &egui::Context, label: &str, color: Color32) {
     let Some(pos) = ctx.pointer_latest_pos() else {
         return;
     };
-    egui::Area::new(egui::Id::unique("projekt-fantome-noeud"))
+    egui::Area::new(egui::Id::unique("projekt-node-ghost"))
         .order(egui::Order::Tooltip)
         .fixed_pos(pos + vec2(14.0, 10.0))
         .interactable(false)
@@ -381,7 +306,7 @@ mod tests {
         for def in registry().list() {
             assert!(!description(def).is_empty(), "{}", def.id);
             let c = theme::category(&def.id, &def.category);
-            assert!(theme::CATEGORIES.contains(&c), "{} : {c}", def.id);
+            assert!(theme::categories().contains(&c), "{} : {c}", def.id);
         }
     }
 
@@ -389,7 +314,7 @@ mod tests {
     fn groups_follow_the_category_order_and_omit_empty_ones() {
         let g = groups("", registry().list(), false);
         let names: Vec<&str> = g.iter().map(|(c, _)| *c).collect();
-        let mut expected: Vec<&str> = theme::CATEGORIES.to_vec();
+        let mut expected: Vec<&str> = theme::categories().to_vec();
         expected.retain(|c| names.contains(c));
         assert_eq!(names, expected);
         assert!(names.contains(&"3D") && names.contains(&"Audio") && names.contains(&"Texture"));

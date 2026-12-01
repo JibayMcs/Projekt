@@ -3,32 +3,29 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("audio.analysis", "Analyse audio", "Canaux").with_channel("bass").with_channel("mids").with_channel("treble").with_channel("level").with_channel("bass_attack").with_channel("mids_attack").with_channel("treble_attack")
+    NodeKindDef::new("audio.analysis", "channels").with_channel("bass").with_channel("mids").with_channel("treble").with_channel("level").with_channel("bass_attack").with_channel("mids_attack").with_channel("treble_attack")
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new(
             "device",
-            "Périphérique (sortie système = son joué par la machine ; vide = entrée par défaut)",
             // Same name as `projekt_audio::SYSTEM_OUTPUT` (this crate does not depend on projekt-audio).
             ParamValue::Text("sortie système".into()),
         ))
-        .with_param(ParamDef::new("gain", "Gain", ParamValue::Float(1.0)).range(0.0, 8.0))
+        .with_param(ParamDef::new("gain", ParamValue::Float(1.0)).range(0.0, 8.0))
         .with_param(
-            ParamDef::new("smoothing", "Lissage", ParamValue::Float(0.0)).range(0.0, 0.99),
+            ParamDef::new("smoothing", ParamValue::Float(0.0)).range(0.0, 0.99),
         )
         // Source: 0 = device (default, existing projects), 1 = file.
         .with_param(
-            ParamDef::new("source", "Source", ParamValue::Int(0)).choices(&["Périphérique", "Fichier"]),
+            ParamDef::new("source", ParamValue::Int(0)).choices(2),
         )
         .with_param(ParamDef::new(
             "file",
-            "Fichier audio (source Fichier ; chemin relatif au projet)",
             ParamValue::Text(String::new()),
         ))
-        .with_param(ParamDef::new("playing", "Lecture (source Fichier)", ParamValue::Bool(true)))
-        .with_param(ParamDef::new("loop", "Boucle (source Fichier)", ParamValue::Bool(true)))
+        .with_param(ParamDef::new("playing", ParamValue::Bool(true)))
+        .with_param(ParamDef::new("loop", ParamValue::Bool(true)))
         .with_param(ParamDef::new(
             "muted",
-            "Muet (source Fichier : analyse seule, sans son)",
             ParamValue::Bool(false),
         ))
 }

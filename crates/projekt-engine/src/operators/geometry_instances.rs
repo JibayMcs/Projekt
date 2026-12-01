@@ -174,10 +174,10 @@ impl Producer for Instances {
     const INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
-        let input = ctx.geometry("input").ok_or("l'entrée n'a pas de géométrie")?;
+        let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let r = Settings::from_params(&ctx.params);
         if r.total().saturating_mul(input.instances.len()) > MAX_INSTANCES {
-            return Err(format!("trop d'instances ({} copies, maximum {MAX_INSTANCES})", r.total() * input.instances.len()));
+            return Err(projekt_i18n::t!("engine.geometry.too_many_instances", count = r.total() * input.instances.len(), max = MAX_INSTANCES));
         }
         let mut instances = Vec::with_capacity(r.total() * input.instances.len());
         for new_instance in placements(&r, ctx.time) {

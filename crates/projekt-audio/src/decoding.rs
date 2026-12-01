@@ -32,9 +32,9 @@ impl Track {
     }
 }
 
-/// Decodes the whole file. Errors are French messages, ready to be displayed.
+/// Decodes the whole file. Errors are texts of the catalog, ready to be displayed.
 pub fn decode_file(path: &Path) -> Result<Track, String> {
-    let file = File::open(path).map_err(|e| format!("lecture de {} impossible : {e}", path.display()))?;
+    let file = File::open(path).map_err(|e| projekt_i18n::t!("audio.decode.read_failed", path = path.display(), e = e))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -43,17 +43,17 @@ pub fn decode_file(path: &Path) -> Result<Track, String> {
     let format_opts = FormatOptions { enable_gapless: true, ..Default::default() };
     let probed = symphonia::default::get_probe()
         .format(&hint, stream, &format_opts, &MetadataOptions::default())
-        .map_err(|e| format!("format audio non reconnu ({e})"))?;
+        .map_err(|e| projekt_i18n::t!("audio.decode.unknown_format", e = e))?;
     let mut format = probed.format;
     let track = format
         .tracks()
         .iter()
         .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or("aucune piste audio dans le fichier")?;
+        .ok_or_else(|| projekt_i18n::t!("audio.decode.no_track"))?;
     let id = track.id;
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
-        .map_err(|e| format!("codec audio non géré ({e})"))?;
+        .map_err(|e| projekt_i18n::t!("audio.decode.unsupported_codec", e = e))?;
 
     let mut sample_rate = track.codec_params.sample_rate.unwrap_or(0);
     let mut frames: Vec<[f32; 2]> = Vec::new();
@@ -63,7 +63,7 @@ pub fn decode_file(path: &Path) -> Result<Track, String> {
             Ok(p) => p,
             Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(Error::ResetRequired) => break,
-            Err(e) => return Err(format!("décodage interrompu : {e}")),
+            Err(e) => return Err(projekt_i18n::t!("audio.decode.interrupted", e = e)),
         };
         if packet.track_id() != id {
             continue;
@@ -72,7 +72,7 @@ pub fn decode_file(path: &Path) -> Result<Track, String> {
             Ok(d) => d,
             // Corrupted packet: skip it, the rest of the file stays readable.
             Err(Error::DecodeError(_)) => continue,
-            Err(e) => return Err(format!("décodage impossible : {e}")),
+            Err(e) => return Err(projekt_i18n::t!("audio.decode.failed", e = e)),
         };
         let spec = *decoded.spec();
         sample_rate = spec.rate;
@@ -88,7 +88,7 @@ pub fn decode_file(path: &Path) -> Result<Track, String> {
         }
     }
     if frames.is_empty() || sample_rate == 0 {
-        return Err("le fichier ne contient aucun échantillon audio".into());
+        return Err(projekt_i18n::t!("audio.decode.no_samples"));
     }
     Ok(Track { sample_rate, frames })
 }

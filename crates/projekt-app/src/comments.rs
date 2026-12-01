@@ -93,8 +93,8 @@ pub fn show(
             if note {
                 p.rect(rect, 4.0 * scale, color(c.color, 215), Stroke::new(1.0, Color32::from_black_alpha(120)), StrokeKind::Inside);
                 let margin = 6.0 * scale;
-                let text = if c.text.is_empty() { "Note vide (double-clic pour écrire)" } else { &c.text };
-                let gallery = p.layout(text.to_string(), font.clone(), Color32::from_gray(25), (rect.width() - 2.0 * margin).max(10.0));
+                let text = if c.text.is_empty() { projekt_i18n::t!("comments.note.empty") } else { c.text.clone() };
+                let gallery = p.layout(text, font.clone(), Color32::from_gray(25), (rect.width() - 2.0 * margin).max(10.0));
                 p.with_clip_rect(rect.shrink(1.0)).galley(rect.min + vec2(margin, margin), gallery, Color32::from_gray(25));
             } else {
                 p.rect_filled(rect, 6.0 * scale, color(c.color, 110));
@@ -117,11 +117,11 @@ pub fn show(
             actions.push(Action::Edit(c.id));
         }
         rep.context_menu(|ui| {
-            if ui.button("Modifier…").clicked() {
+            if ui.button(projekt_i18n::t!("comments.menu.edit")).clicked() {
                 actions.push(Action::Edit(c.id));
                 ui.close();
             }
-            if ui.button("Supprimer").clicked() {
+            if ui.button(projekt_i18n::t!("comments.menu.delete")).clicked() {
                 actions.push(Action::Delete(c.id));
                 ui.close();
             }
@@ -192,19 +192,19 @@ pub fn show(
 pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsState) -> Vec<String> {
     let Some(e) = &mut state.edit else { return vec![] };
     let (mut apply_, mut undo, mut delete) = (false, false, false);
-    let title = if e.kind == CommentKind::Note { "Modifier la note" } else { "Modifier le cadre" };
+    let title = if e.kind == CommentKind::Note { projekt_i18n::t!("comments.edit.note_title") } else { projekt_i18n::t!("comments.edit.frame_title") };
     egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         if e.kind == CommentKind::Frame {
-            ui.label("Nom du cadre");
+            ui.label(projekt_i18n::t!("comments.edit.frame_name"));
             let r = ui.add(egui::TextEdit::singleline(&mut e.title).desired_width(320.0));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 apply_ = true;
             }
         } else {
-            ui.label("Texte de la note");
+            ui.label(projekt_i18n::t!("comments.edit.note_text"));
             ui.add(egui::TextEdit::multiline(&mut e.text).desired_width(320.0).desired_rows(5));
         }
-        ui.label("Couleur");
+        ui.label(projekt_i18n::t!("comments.edit.color"));
         ui.horizontal(|ui| {
             for c in PALETTE {
                 let (r, rep) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
@@ -222,9 +222,9 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
             }
         });
         ui.horizontal(|ui| {
-            apply_ |= ui.button("Appliquer").clicked();
-            undo = ui.button("Annuler").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
-            delete = ui.button("Supprimer").clicked();
+            apply_ |= ui.button(projekt_i18n::t!("comments.edit.apply")).clicked();
+            undo = ui.button(projekt_i18n::t!("comments.edit.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+            delete = ui.button(projekt_i18n::t!("comments.edit.delete")).clicked();
         });
     });
     let mut errors = vec![];

@@ -67,7 +67,8 @@ impl ParamValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParamDef {
     pub id: String,
-    /// Displayed label (French).
+    /// Displayed label, looked up in the catalog when the parameter is attached to a node
+    /// kind (see [`ParamDef::localized`]).
     pub label: String,
     #[serde(rename = "type")]
     pub type_: ParamKind,
@@ -82,10 +83,12 @@ pub struct ParamDef {
 }
 
 impl ParamDef {
-    pub fn new(id: &str, label: &str, default: ParamValue) -> Self {
+    /// Parameter without a label: the label and the choices come from the catalog, with the
+    /// keys of [`ParamDef::localized`], when the parameter is added to a node kind.
+    pub fn new(id: &str, default: ParamValue) -> Self {
         Self {
             id: id.into(),
-            label: label.into(),
+            label: String::new(),
             type_: default.kind(),
             default,
             min: None,
@@ -95,11 +98,37 @@ impl ParamDef {
         }
     }
 
-    /// Choice `Int` parameter: value between 0 and `labels.len() - 1`, inclusive.
-    pub fn choices(mut self, labels: &[&str]) -> Self {
-        self.choices = labels.iter().map(|l| l.to_string()).collect();
+    /// Choice `Int` parameter with `count` values, from 0 to `count - 1`: the labels of the
+    /// values come from the catalog (see [`ParamDef::localized`]).
+    pub fn choices(mut self, count: usize) -> Self {
+        self.choices = vec![String::new(); count];
         self.min = Some(0.0);
-        self.max = Some(labels.len().saturating_sub(1) as f32);
+        self.max = Some(count.saturating_sub(1) as f32);
+        self
+    }
+
+    /// Fills the label and the choice labels from the catalog. For the parameter `id` of the
+    /// node kind `kind`, the keys are `node.<kind>.param.<id>.label` and
+    /// `node.<kind>.param.<id>.choice.<n>`; when a node has no specific text, the shared keys
+    /// `param.<id>.label` and `param.<id>.choice.<n>` apply. `None` as kind: shared keys only.
+    pub fn localized(mut self, kind: Option<&str>) -> Self {
+        use projekt_i18n::{has, translate};
+        let pick = |tail: &str| {
+            let specific = kind.map(|k| format!("node.{k}.param.{}.{tail}", self.id));
+            let shared = format!("param.{}.{tail}", self.id);
+            match specific {
+                Some(s) if has(&s) || !has(&shared) => s,
+                _ => shared,
+            }
+        };
+        if self.label.is_empty() {
+            self.label = translate(&pick("label"), &[]);
+        }
+        for i in 0..self.choices.len() {
+            if self.choices[i].is_empty() {
+                self.choices[i] = translate(&pick(&format!("choice.{i}")), &[]);
+            }
+        }
         self
     }
 

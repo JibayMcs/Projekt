@@ -76,7 +76,7 @@ pub fn launch_projekt(path: &str, status: &StatusShared) -> Result<LaunchOutcome
     }
     let wine = is_wine();
     let path = match path.trim() {
-        "" => default_path().ok_or_else(|| "Chemin de Projekt introuvable : renseignez-le dans le plugin.".to_string())?,
+        "" => default_path().ok_or_else(|| projekt_i18n::t!("plugin.launch.path_not_found"))?,
         p => p.to_string(),
     };
     let spec = build_spec(&path, wine);
@@ -90,7 +90,7 @@ pub fn launch_projekt(path: &str, status: &StatusShared) -> Result<LaunchOutcome
     }
     match cmd.spawn() {
         Ok(_) => Ok(LaunchOutcome::Launched),
-        Err(e) => Err(format!("Impossible de lancer {path} : {e}")),
+        Err(e) => Err(projekt_i18n::t!("plugin.launch.failed", path = path, e = e)),
     }
 }
 

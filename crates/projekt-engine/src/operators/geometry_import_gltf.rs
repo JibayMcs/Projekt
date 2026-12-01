@@ -39,7 +39,7 @@ impl Producer for ImportGltf {
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let text = ctx.params.text("file");
         if text.trim().is_empty() {
-            return Err("aucun fichier glTF choisi".to_string());
+            return Err(projekt_i18n::t!("engine.gltf.no_file"));
         }
         let path = resolve_path(&text, ctx.project_folder);
         let seen = fingerprint(&path);
@@ -69,7 +69,7 @@ impl Producer for ImportGltf {
 operator!("geometry.import_gltf", GeometryNode<ImportGltf>);
 
 fn load(path: &Path) -> Result<Loaded, String> {
-    let error = |e: &dyn std::fmt::Display| format!("lecture de {} : {e}", path.display());
+    let error = |e: &dyn std::fmt::Display| projekt_i18n::t!("engine.gltf.read_failed", path = path.display(), e = e);
     let gltf_file = gltf::Gltf::open(path).map_err(|e| error(&e))?;
     let gltf::Gltf { document, blob } = gltf_file;
     let base = path.parent();
@@ -122,7 +122,7 @@ fn load(path: &Path) -> Result<Loaded, String> {
             };
             for t in index_values.chunks_exact(3) {
                 if t.iter().any(|&i| i as usize >= positions.len()) {
-                    return Err(error(&"indice hors du maillage"));
+                    return Err(error(&projekt_i18n::t!("engine.gltf.index_out_of_mesh")));
                 }
                 let (a, b, c) = (base_vertex + t[0], base_vertex + t[1], base_vertex + t[2]);
                 indices.extend(if mirrored { [a, c, b] } else { [a, b, c] });
@@ -139,7 +139,7 @@ fn load(path: &Path) -> Result<Loaded, String> {
         }
     }
     if vertices.is_empty() || indices.is_empty() {
-        return Err(error(&"aucun maillage de triangles dans le fichier"));
+        return Err(error(&projekt_i18n::t!("engine.gltf.no_triangles")));
     }
     if missing_normals {
         compute_normals(&mut vertices, &indices);

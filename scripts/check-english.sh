@@ -10,8 +10,11 @@
 #   - identifiers declared with fn, let, struct, enum, mod, trait, const, static, type, and
 #     struct fields, enum variants and parameters written one per line
 #   - comments (`//`, `///`, `//!`): accented letters or common French function words
-# String literals are ignored on purpose (user interface texts stay in French), and so are
-# raw strings, attributes and `use` lines.
+# The identifier and comment checks ignore string literals, raw strings, attributes and `use`
+# lines. String literals are checked apart, by the `french_literals` test of the `projekt-i18n`
+# crate (run through cargo on the same paths): the texts the user reads are French, and they
+# must live in the catalog (`crates/projekt-i18n/locales/fr/`, see docs/dev/i18n.md), not in
+# the Rust code. It lists `file:line: string literal "text"` for each French literal left.
 #
 # Exit status: 0 when nothing is found, 1 when something is listed, 2 on a usage error.
 # It is a heuristic: a few false positives and misses are expected. To add a French word that is
@@ -262,6 +265,24 @@ while IFS= read -r file; do
 done < "$tmp.files" >> "$tmp"
 rm -f "$tmp.files"
 
+# ---- French string literals (the test of the translation crate) ---------------------------
+if [ -f crates/projekt-i18n/Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
+    scan_paths=""
+    for p in "$@"; do
+        scan_paths="$scan_paths $(cd "$(dirname "$p")" && pwd)/$(basename "$p")"
+    done
+    if literal_out=$(PROJEKT_I18N_PATHS="$scan_paths" cargo test --quiet -p projekt-i18n --test french_literals no_french_literal_outside_the_catalog 2>&1); then
+        :
+    else
+        printf '%s\n' "$literal_out" | grep -E '^[^ ]+:[0-9]+: "' | sort -u | sed -E 's/^([^ ]+:[0-9]+): /\1: string literal /' >> "$tmp"
+        if ! grep -q 'string literal' "$tmp"; then
+            echo "check-english: the french_literals test failed to run:" >&2
+            printf '%s\n' "$literal_out" | tail -20 >&2
+            exit 2
+        fi
+    fi
+fi
+
 sort -t: -k1,1 -k2,2n -s "$tmp" > "$tmp.sorted"
 if [ "$quiet" -eq 0 ]; then
     cat "$tmp.sorted"
@@ -271,9 +292,10 @@ awk '
 {
     if ($0 ~ /: file name \(/) k = "file names"
     else if ($0 ~ /: comment: /) k = "comments"
+    else if ($0 ~ /: string literal /) k = "string literals"
     else k = "identifiers"
     c[k]++
 }
-END { printf "check-english: %d file name(s), %d identifier(s), %d comment(s) still look French\n", c["file names"], c["identifiers"], c["comments"] }' "$tmp.sorted" >&2
+END { printf "check-english: %d file name(s), %d identifier(s), %d comment(s), %d string literal(s) still look French\n", c["file names"], c["identifiers"], c["comments"], c["string literals"] }' "$tmp.sorted" >&2
 rm -f "$tmp.sorted"
 [ "$total" -eq 0 ]

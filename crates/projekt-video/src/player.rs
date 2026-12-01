@@ -251,7 +251,7 @@ impl Player {
                             Err(RecvTimeoutError::Timeout) => break,
                             Err(RecvTimeoutError::Disconnected) => {
                                 if self.error.is_none() {
-                                    self.error = Some("le fil de décodage s'est arrêté".into());
+                                    self.error = Some(projekt_i18n::t!("video.decode_thread_stopped"));
                                 }
                                 break;
                             }

@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new(crate::component::KIND_COMPONENT, "Composant", "Composant").structural()
+    NodeKindDef::new(crate::component::KIND_COMPONENT, "component").structural()
 }
 
 define_node!(definition);

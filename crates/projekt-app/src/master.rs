@@ -9,10 +9,13 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use projekt_graph::{Ableton, Graph};
+use projekt_i18n::t;
 use projekt_link::{Control, LinkSnapshot, SLOTS, StatusInfo};
 
 /// Message returned to the Master for `capture`, `export` and `export_cancel` (step 6 of the plan).
-pub const MESSAGE_CAPTURE: &str = "capture et export : étape 6, pas encore disponibles";
+pub fn message_capture() -> String {
+    t!("master.message.capture")
+}
 
 /// Effect requested from the application by a command.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,7 +57,7 @@ impl Remote {
             Control::Fullscreen(on) => Some(Effect::Fullscreen(on)),
             Control::Scene(n) => self.scene_requested(n, table, folder, modified),
             Control::Capture(_) | Control::Export { .. } | Control::ExportCancel => {
-                self.message = MESSAGE_CAPTURE.into();
+                self.message = message_capture();
                 None
             }
         }
@@ -68,29 +71,27 @@ impl Remote {
         let number = match u8::try_from(n) {
             Ok(k) if (1..=Ableton::SCENES_MAX as u8).contains(&k) => k,
             _ => {
-                self.message = format!("scène {n} hors de 1 à {}", Ableton::SCENES_MAX);
+                self.message = t!("master.scene.out_of_range", n = n, max = Ableton::SCENES_MAX);
                 return None;
             }
         };
         let Some(relative) = table.scene(number) else {
-            self.message = format!("scène {number} : aucun fichier dans la table des scènes");
+            self.message = t!("master.scene.no_file", number = number);
             return None;
         };
         if !path_relative_valid(relative) {
-            self.message = format!(
-                "scène {number} refusée : « {relative} » doit être relatif au dossier du projet (sans « .. », ni chemin absolu)"
-            );
+            self.message = t!("master.scene.not_relative", number = number, relative = relative);
             return None;
         }
         let Some(folder) = folder else {
-            self.message = format!("scène {number} : enregistrer le projet avant de charger une scène");
+            self.message = t!("master.scene.save_first", number = number);
             return None;
         };
         if modified {
-            self.message = format!("scène {number} refusée : projet modifié, enregistrer d'abord");
+            self.message = t!("master.scene.modified", number = number);
             return None;
         }
-        self.message = format!("chargement de la scène {number}...");
+        self.message = t!("master.scene.loading", number = number);
         Some(Effect::Scene { number, path: folder.join(relative) })
     }
 
@@ -98,7 +99,7 @@ impl Remote {
     pub fn load(&mut self, number: u8, name: &str) {
         self.scene = Some(number);
         self.scene_name = name.to_string();
-        self.message = format!("scène {number} : {name}");
+        self.message = t!("master.scene.loaded", number = number, name = name);
     }
 
     /// Error or status message to display and to return to the Master.
@@ -127,7 +128,7 @@ pub fn read_scene(path: PathBuf) -> Receiver<Result<Graph, String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         let result = std::fs::read_to_string(&path)
-            .map_err(|e| format!("lecture de {} : {e}", path.display()))
+            .map_err(|e| t!("master.scene.read_error", path = path.display(), error = e))
             .and_then(|text| Graph::from_json(&text).map_err(|e| format!("{} : {e}", path.display())));
         let _ = tx.send(result);
     });
@@ -137,11 +138,9 @@ pub fn read_scene(path: PathBuf) -> Receiver<Result<Graph, String>> {
 /// Status bar message when Projekt Link reception fails to start (port in use...).
 pub fn message_error_binding(port: u16, error: &io::Error) -> String {
     if error.kind() == io::ErrorKind::AddrInUse {
-        return format!(
-            "une autre instance de Projekt utilise déjà le port Projekt Link {port} (port occupé) ; réception Ableton désactivée. Fermez l'autre instance ou changez PROJEKT_LINK_PORT."
-        );
+        return t!("master.link.port_busy", port = port);
     }
-    format!("Projekt Link : impossible d'écouter sur le port {port} ({error}) ; réception Ableton désactivée. Libérez le port ou changez PROJEKT_LINK_PORT.")
+    t!("master.link.listen_error", port = port, error = error)
 }
 
 /// Present slot, as seen by the status indicator.
@@ -197,18 +196,18 @@ pub fn summarize(snap: &LinkSnapshot, table: &Ableton) -> Summary {
 /// Status bar text for a summary.
 pub fn summary_text(r: &Summary) -> String {
     if !r.connected {
-        return "Ableton : en attente de Projekt Link".into();
+        return t!("master.summary.waiting");
     }
     let mut s = String::from("Ableton");
     if let Some(bpm) = r.bpm {
-        let state = if r.playback { "lecture" } else { "arrêt" };
-        s += &format!(" : {bpm:.1} bpm, {state}");
+        let state = if r.playback { t!("master.summary.playing") } else { t!("master.summary.stopped") };
+        s += &t!("master.summary.tempo", bpm = format!("{bpm:.1}"), state = state);
         if let Some(pos) = r.position {
-            s += &format!(", position {pos:.2}");
+            s += &t!("master.summary.position", position = format!("{pos:.2}"));
         }
     }
     for a in &r.slots {
-        s += &format!(" | {} {} ({}, {} tenues)", a.slot, a.name, a.kind, a.held_notes);
+        s += &t!("master.summary.slot", slot = a.slot, name = a.name, kind = a.kind, held = a.held_notes);
     }
     s
 }
@@ -293,7 +292,7 @@ mod tests {
         let mut p = Remote::default();
         for c in [Control::Capture(true), Control::Export { width: 1920, height: 1080, fps: 30 }, Control::ExportCancel] {
             assert_eq!(p.process(c, &table(), None, false), None);
-            assert_eq!(p.message, MESSAGE_CAPTURE);
+            assert_eq!(p.message, message_capture());
         }
     }
 
@@ -305,7 +304,7 @@ mod tests {
         p.process(Control::ExportCancel, &table(), None, false);
         assert_eq!(
             p.status(),
-            StatusInfo { scene: "intro".into(), capture: 0, export_progress: -1.0, message: MESSAGE_CAPTURE.into() }
+            StatusInfo { scene: "intro".into(), capture: 0, export_progress: -1.0, message: message_capture() }
         );
         assert_eq!(p.scene, Some(2));
     }

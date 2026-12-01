@@ -53,22 +53,20 @@ impl PreviewMode {
     /// Toolbar label.
     pub fn label(self) -> &'static str {
         match self {
-            PreviewMode::All => "Tous en temps réel",
-            PreviewMode::Output => "Sortie seule",
-            PreviewMode::Hover => "Au survol",
-            PreviewMode::Frozen => "Figés",
+            PreviewMode::All => crate::theme::label_of("preview_mode.all.label"),
+            PreviewMode::Output => crate::theme::label_of("preview_mode.output.label"),
+            PreviewMode::Hover => crate::theme::label_of("preview_mode.hover.label"),
+            PreviewMode::Frozen => crate::theme::label_of("preview_mode.frozen.label"),
         }
     }
 
     /// Explanation shown when hovering the button.
     pub fn description(self) -> &'static str {
         match self {
-            PreviewMode::All => "Tous les nœuds sont calculés et toutes les miniatures sont animées. Le plus coûteux.",
-            PreviewMode::Output => {
-                "Seules les sorties et la visionneuse sont calculées en continu. Les miniatures restent figées sur leur dernière image."
-            }
-            PreviewMode::Hover => "La miniature d'un nœud s'anime quand la souris le survole ou qu'il est sélectionné.",
-            PreviewMode::Frozen => "Les miniatures sont figées. Seules les sorties sont calculées (projecteur).",
+            PreviewMode::All => crate::theme::label_of("preview_mode.all.description"),
+            PreviewMode::Output => crate::theme::label_of("preview_mode.output.description"),
+            PreviewMode::Hover => crate::theme::label_of("preview_mode.hover.description"),
+            PreviewMode::Frozen => crate::theme::label_of("preview_mode.frozen.description"),
         }
     }
 }

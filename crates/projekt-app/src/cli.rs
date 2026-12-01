@@ -10,6 +10,8 @@ use projekt_graph::{Graph, NodeId};
 use projekt_mcp::Instant as SnapshotInstant;
 use projekt_link::{LinkSnapshot, LinkState, TransportSnapshot};
 
+use projekt_i18n::t;
+
 use crate::gpu;
 
 #[derive(Debug, PartialEq)]
@@ -42,62 +44,49 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             let file = match it.next() {
                 None => None,
                 Some(f) if !f.starts_with('-') => Some(PathBuf::from(f)),
-                Some(other) => return Err(format!("option inconnue : {other} (voir --help)")),
+                Some(other) => return Err(t!("cli.error.unknown_option", option = other)),
             };
             match it.next() {
                 None => Ok(Command::Catalog { file }),
-                Some(_) => Err(USAGE_CATALOG.into()),
+                Some(_) => Err(usage_catalog()),
             }
         }
         Some("--help" | "-h") => Ok(Command::Help),
         Some("--version" | "-V") => Ok(Command::Version),
         Some("--snapshot") => {
             let (Some(p), Some(o)) = (it.next(), it.next()) else {
-                return Err(USAGE_SNAPSHOT.into());
+                return Err(usage_snapshot());
             };
             let position = match it.next() {
                 None => None,
                 Some("--snapshot-position") => Some(position_parsed(it.next())?),
-                Some(other) => return Err(format!("option inconnue : {other} (voir --help)")),
+                Some(other) => return Err(t!("cli.error.unknown_option", option = other)),
             };
             Ok(Command::Snapshot { project: p.into(), png: o.into(), position })
         }
-        Some(o) if o.starts_with('-') => Err(format!("option inconnue : {o} (voir --help)")),
+        Some(o) if o.starts_with('-') => Err(t!("cli.error.unknown_option", option = o)),
         Some(path) => Ok(Command::Interface { project: Some(path.into()), without_mcp, without_update }),
     }
 }
 
-const USAGE_CATALOG: &str = "usage : projekt --catalog-json [fichier.json]";
+fn usage_catalog() -> String {
+    t!("cli.usage.catalog")
+}
 
-const USAGE_SNAPSHOT: &str = "usage : projekt --snapshot <projet.projekt> <sortie.png> [--snapshot-position <noires>]";
+fn usage_snapshot() -> String {
+    t!("cli.usage.snapshot")
+}
 
 /// Position given to `--snapshot-position`: a finite, non-negative number of quarter notes.
 fn position_parsed(value: Option<&str>) -> Result<f64, String> {
-    let error = || "--snapshot-position attend une position en noires (nombre positif ou nul)".to_string();
+    let error = || t!("cli.error.snapshot_position");
     let v: f64 = value.ok_or_else(error)?.parse().map_err(|_| error())?;
     if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(error()) }
 }
 
-const HELP: &str = "Projekt, création visuelle temps réel
-
-Usage :
-  projekt [projet.projekt]                   ouvre l'interface
-  projekt --info                             affiche l'adaptateur GPU choisi, puis quitte
-  projekt --snapshot <projet> <sortie.png> [--snapshot-position <noires>]
-                                             rend la sortie sans fenêtre, puis quitte ;
-                                             avec --snapshot-position, le transport Ableton
-                                             simulé est arrêté à cette position (en noires)
-  projekt --catalog-json [fichier.json]    écrit le catalogue de tous les types de nœuds (JSON)
-                                             sur la sortie standard ou dans le fichier, puis quitte
-                                             (aucune fenêtre, aucun GPU)
-  --no-mcp                                 ne démarre pas le serveur MCP (127.0.0.1:47811)
-  --no-update                         ne cherche pas de nouvelle version au démarrage
-  --version                                  affiche la version, puis quitte
-
-Environnement : PROJEKT_BACKEND=vulkan|dx12|metal|gl force le backend graphique.
-                PROJEKT_MCP=0 désactive le serveur MCP ; PROJEKT_MCP_PORT change son port.
-                PROJEKT_UPDATE=0 désactive la vérification des mises à jour ;
-                PROJEKT_UPDATE_URL change l'adresse du manifeste (voir docs/mises-a-jour.md).";
+fn help_text() -> String {
+    t!("cli.help")
+}
 
 /// Runs the command and returns the process exit code.
 pub fn launch(args: Vec<String>) -> i32 {
@@ -110,11 +99,11 @@ pub fn launch(args: Vec<String>) -> i32 {
     };
     let r = match cmd {
         Command::Help => {
-            println!("{HELP}");
+            println!("{}", help_text());
             Ok(())
         }
         Command::Version => {
-            println!("Projekt {}", crate::version());
+            println!("{}", t!("cli.version", version = crate::version()));
             Ok(())
         }
         Command::Info => info(),
@@ -130,7 +119,7 @@ pub fn launch(args: Vec<String>) -> i32 {
     match r {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("erreur : {e}");
+            eprintln!("{}", t!("cli.error.prefix", error = e));
             1
         }
     }
@@ -146,12 +135,12 @@ fn info() -> Result<(), String> {
 /// Creates neither a window nor a GPU engine: the registry is enough.
 fn catalog(file: Option<&Path>) -> Result<(), String> {
     let text = serde_json::to_string_pretty(&projekt_mcp::catalog_json(crate::version(), crate::catalog::description))
-        .map_err(|e| format!("catalogue : {e}"))?;
+        .map_err(|e| t!("cli.error.catalog", error = e))?;
     match file {
         None => println!("{text}"),
         Some(path) => {
-            std::fs::write(path, format!("{text}\n")).map_err(|e| format!("écriture de {} : {e}", path.display()))?;
-            println!("{} écrit", path.display());
+            std::fs::write(path, format!("{text}\n")).map_err(|e| t!("cli.error.write", path = path.display(), error = e))?;
+            println!("{}", t!("cli.written", path = path.display()));
         }
     }
     Ok(())
@@ -242,12 +231,12 @@ fn render_images_with(
 ) -> Result<image::RgbaImage, String> {
     let output = match node {
         Some(n) if graph.node(n).is_some() => n,
-        Some(n) => return Err(format!("nœud {} introuvable", n.0)),
+        Some(n) => return Err(t!("cli.error.node_not_found", id = n.0)),
         None => {
             graph
                 .nodes()
                 .find(|n| n.kind == "output.screen")
-                .ok_or("le projet n'a pas de nœud output.screen")?
+                .ok_or_else(|| t!("cli.error.no_output_node"))?
                 .id
         }
     };
@@ -275,7 +264,7 @@ fn render_images_with(
         if started.elapsed() >= FIRST_FRAME_TIMEOUT {
             for name in &waiting {
                 eprintln!(
-                    "warning: node « {name} »: first frame not decoded after {} s, the render may be black",
+                    "warning: node \u{ab} {name} \u{bb}: first frame not decoded after {} s, the render may be black",
                     FIRST_FRAME_TIMEOUT.as_secs()
                 );
             }
@@ -289,21 +278,21 @@ fn render_images_with(
     // on stderr, like on its panel. A project can thus render with a fallback.
     for n in graph.nodes() {
         if let Some(e) = engine.error(n.id) {
-            eprintln!("warning: node « {} » in error: {e}", n.name);
+            eprintln!("warning: node \u{ab} {} \u{bb} in error: {e}", n.name);
         }
     }
     engine.read_rgba8(output).map_err(|e| e.to_string())
 }
 
 fn snapshot(project: &Path, png: &Path, position: Option<f64>) -> Result<(), String> {
-    let text = std::fs::read_to_string(project).map_err(|e| format!("lecture de {} : {e}", project.display()))?;
-    let graph = Graph::from_json(&text).map_err(|e| format!("{} : {e}", project.display()))?;
+    let text = std::fs::read_to_string(project).map_err(|e| t!("cli.error.read", path = project.display(), error = e))?;
+    let graph = Graph::from_json(&text).map_err(|e| t!("cli.error.read_project", path = project.display(), error = e))?;
     let img = match position {
         Some(p) => render_at_position(&graph, p, project.parent())?,
         None => render_from(&graph, 1.0, project.parent())?,
     };
-    img.save(png).map_err(|e| format!("écriture de {} : {e}", png.display()))?;
-    println!("{} écrit ({}x{})", png.display(), img.width(), img.height());
+    img.save(png).map_err(|e| t!("cli.error.write", path = png.display(), error = e))?;
+    println!("{}", t!("cli.written_size", path = png.display(), width = img.width(), height = img.height()));
     Ok(())
 }
 

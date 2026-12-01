@@ -2,6 +2,8 @@
 //! function is blocking: it always runs in a background thread.
 
 use std::io::Read;
+
+use projekt_i18n::t;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -27,12 +29,12 @@ pub enum Step {
 impl Step {
     pub fn label(self) -> &'static str {
         match self {
-            Step::Preparation => "Préparation",
-            Step::Download => "Téléchargement",
-            Step::Check => "Vérification de l'archive",
-            Step::Extraction => "Extraction",
-            Step::Replacement => "Remplacement des fichiers",
-            Step::Finished => "Terminé",
+            Step::Preparation => crate::theme::label_of("update.step.preparation"),
+            Step::Download => crate::theme::label_of("update.step.download"),
+            Step::Check => crate::theme::label_of("update.step.check"),
+            Step::Extraction => crate::theme::label_of("update.step.extraction"),
+            Step::Replacement => crate::theme::label_of("update.step.replacement"),
+            Step::Finished => crate::theme::label_of("update.step.finished"),
         }
     }
 
@@ -85,7 +87,7 @@ pub fn url_allowed(url: &str) -> Result<(), String> {
             return Ok(());
         }
     }
-    Err(format!("adresse refusée (HTTPS requis) : {url}"))
+    Err(t!("update.error.https_required", url = url))
 }
 
 fn agent(global: Option<Duration>) -> ureq::Agent {
@@ -121,14 +123,14 @@ pub fn download_bytes(url: &str, size: u64, progress: &Progress) -> Result<Vec<u
     let mut bytes = Vec::with_capacity(size.min(1 << 30) as usize);
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
-        let n = reader.read(&mut buffer).map_err(|e| format!("téléchargement interrompu : {e}"))?;
+        let n = reader.read(&mut buffer).map_err(|e| t!("update.error.download_interrupted", error = e))?;
         if n == 0 {
             break;
         }
         bytes.extend_from_slice(&buffer[..n]);
         progress.received.store(bytes.len() as u64, Ordering::Relaxed);
         if bytes.len() as u64 > size {
-            return Err(format!("l'archive dépasse la taille annoncée ({size} octets)"));
+            return Err(t!("update.error.archive_too_big", size = size));
         }
     }
     Ok(bytes)

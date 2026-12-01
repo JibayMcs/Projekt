@@ -67,7 +67,7 @@ impl AudioPlayer {
         });
         match spawned {
             Ok(_) => self.loading = Some(Loading { file: file.to_string(), received: rx }),
-            Err(e) => self.failure = Some(format!("thread de décodage impossible : {e}")),
+            Err(e) => self.failure = Some(projekt_i18n::t!("engine.audio.decode_thread_failed", e = e)),
         }
     }
 
@@ -79,12 +79,12 @@ impl AudioPlayer {
                 self.loading = None;
             }
             Ok(Err(e)) => {
-                self.failure = Some(format!("{} : {e}", c.file));
+                self.failure = Some(projekt_i18n::t!("engine.audio.player_file_error", file = c.file, e = e));
                 self.loading = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.failure = Some(format!("{} : décodage interrompu", c.file));
+                self.failure = Some(projekt_i18n::t!("engine.audio.player_decode_interrupted", file = c.file));
                 self.loading = None;
             }
         }
@@ -176,24 +176,24 @@ impl Operator for AudioPlayer {
 
     fn info(&self) -> Option<String> {
         if self.loading.is_some() {
-            return Some("chargement du fichier...".into());
+            return Some(projekt_i18n::t!("engine.audio.loading_file"));
         }
         let l = self.player.as_ref()?;
         let output = match (l.is_output_open(), l.output_error()) {
-            (true, _) => "sortie audio".to_string(),
-            (false, Some(e)) => format!("sans son, horloge interne ({e})"),
-            (false, None) => "sans son, horloge interne".to_string(),
+            (true, _) => projekt_i18n::t!("engine.audio.output_open"),
+            (false, Some(e)) => projekt_i18n::t!("engine.audio.silent_clock_error", e = e),
+            (false, None) => projekt_i18n::t!("engine.audio.silent_clock"),
         };
         Some(format!("{:.1} s, {} Hz, {output}", l.duration(), l.sample_rate()))
     }
 
     fn command(&mut self, name: &str, value: f32) -> Result<(), String> {
-        let l = self.player.as_mut().ok_or("aucun fichier audio chargé dans ce nœud")?;
+        let l = self.player.as_mut().ok_or_else(|| projekt_i18n::t!("engine.audio.no_file_loaded"))?;
         match name {
             "play" => l.play(),
             "pause" => l.pause(),
             "seek" => l.seek(f64::from(value)),
-            other => return Err(format!("commande inconnue : {other} (play, pause, seek)")),
+            other => return Err(projekt_i18n::t!("engine.audio.unknown_command", other = other)),
         }
         Ok(())
     }

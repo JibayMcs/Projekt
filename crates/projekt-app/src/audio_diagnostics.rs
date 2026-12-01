@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, Vec2};
 use projekt_graph::{NodeId, ParamValue};
+use projekt_i18n::t;
 
 use crate::theme;
 
@@ -30,16 +31,12 @@ pub fn mode_file(source: Option<&ParamValue>) -> bool {
 
 /// Name shown for a device source (empty: the system default input).
 pub fn name_source(device: &str) -> &str {
-    if device.is_empty() { "l'entrée par défaut du système" } else { device }
+    if device.is_empty() { theme::label_of("audio.diagnostics.default_input") } else { device }
 }
 
 /// Message of the "no sound" alert for the device `device`.
 pub fn message_alert(device: &str) -> String {
-    format!(
-        "aucun son capté depuis {} s sur {} ; si de la musique joue, vérifiez qu'elle part vers ce périphérique",
-        DELAY_ALERT.as_secs(),
-        name_source(device)
-    )
+    t!("audio.diagnostics.no_sound", seconds = DELAY_ALERT.as_secs(), device = name_source(device))
 }
 
 /// Since when each node has been capturing from an open device without sound.

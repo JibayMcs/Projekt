@@ -404,7 +404,7 @@ impl Render3d {
                     with_emission(&source, halo, OBJECT_EMISSION)
                 })
                 .map_err(|e| {
-                    if code.is_some() { format!("matériau de l'objet {} : {e}", index + 1) } else { e }
+                    if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e }
                 })?;
             let (color_tex, emission_tex, displacement_tex) = (
                 m.color_texture.clone().or_else(|| g.mesh.texture_view(device, ctx.queue).cloned()),
@@ -558,12 +558,12 @@ impl Render3d {
             }
             ctx.draw(&p_composite, &output.view, &Uniforms::p([r.halo, 0.0, 0.0, 0.0]), &[&scene.view, &blur[1].view]);
         }
-        self.info = Some(format!(
-            "{} objets, {} instances, {} lumières{}",
-            draws.len(),
-            instances,
-            lights.len(),
-            if halo { ", halo" } else { "" }
+        self.info = Some(projekt_i18n::t!(
+            "engine.render3d.info",
+            objects = draws.len(),
+            instances = instances,
+            lights = lights.len(),
+            halo = if halo { projekt_i18n::t!("engine.render3d.info_halo") } else { String::new() }
         ));
         Ok(())
     }

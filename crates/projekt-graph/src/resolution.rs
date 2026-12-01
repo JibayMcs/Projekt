@@ -84,16 +84,12 @@ pub struct TextureOutput {
 
 /// The parameters common to all Texture nodes, with their default values.
 pub fn common_params() -> Vec<ParamDef> {
-    let side = |id: &str, label: &str, v: u32| {
-        ParamDef::new(id, label, ParamValue::Int(v as i32)).range(1.0, SIDE_MAX as f32).unit("px")
-    };
+    let side = |id: &str, v: u32| ParamDef::new(id, ParamValue::Int(v as i32)).range(1.0, SIDE_MAX as f32).unit("px");
     vec![
-        ParamDef::new(PARAM_RESOLUTION, "Résolution", ParamValue::Int(ResolutionMode::Inherited as i32))
-            .choices(&["Héritée de l'entrée", "Projet", "Fixée"]),
-        side(PARAM_WIDTH, "Largeur", DEFAULT_PROJECT_RESOLUTION[0]),
-        side(PARAM_HEIGHT, "Hauteur", DEFAULT_PROJECT_RESOLUTION[1]),
-        ParamDef::new(PARAM_FORMAT, "Format", ParamValue::Int(TextureFormat::Rgba16Float as i32))
-            .choices(&["RGBA 16 bits flottant", "RGBA 8 bits"]),
+        ParamDef::new(PARAM_RESOLUTION, ParamValue::Int(ResolutionMode::Inherited as i32)).choices(3).localized(None),
+        side(PARAM_WIDTH, DEFAULT_PROJECT_RESOLUTION[0]).localized(None),
+        side(PARAM_HEIGHT, DEFAULT_PROJECT_RESOLUTION[1]).localized(None),
+        ParamDef::new(PARAM_FORMAT, ParamValue::Int(TextureFormat::Rgba16Float as i32)).choices(2).localized(None),
     ]
 }
 

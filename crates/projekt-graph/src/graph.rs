@@ -56,7 +56,7 @@ impl Comment {
     pub fn new(kind: CommentKind, position: [f32; 2], size: [f32; 2]) -> Self {
         let (title, color) = match kind {
             CommentKind::Note => (String::new(), [250, 220, 90, 255]),
-            CommentKind::Frame => ("Cadre".to_string(), [90, 150, 240, 255]),
+            CommentKind::Frame => (projekt_i18n::t!("graph.comment.frame_title"), [90, 150, 240, 255]),
         };
         Self { id: CommentId(0), kind, title, text: String::new(), position, size, color, parent: None }
     }
@@ -351,7 +351,7 @@ impl Graph {
     }
 
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("graphe sérialisable")
+        serde_json::to_string_pretty(self).expect("graph serializes")
     }
 
     /// Reloads a graph and checks its consistency.
@@ -416,7 +416,7 @@ impl Graph {
         }
         for (id, p, l) in bindings {
             g.check_binding(id, &p, &l)?;
-            g.nodes.get_mut(&id).expect("nœud").bindings.insert(p, l);
+            g.nodes.get_mut(&id).expect("node exists").bindings.insert(p, l);
         }
         Ok(g)
     }
@@ -503,7 +503,7 @@ impl Graph {
                 }
                 for (p, l) in &node.bindings {
                     self.check_binding(id, p, l)?;
-                    self.nodes.get_mut(&id).expect("nœud").bindings.insert(p.clone(), l.clone());
+                    self.nodes.get_mut(&id).expect("node exists").bindings.insert(p.clone(), l.clone());
                     touched.push(l.source);
                 }
                 (Command::RestoreNode { node, links }, Command::RemoveNode { node: id }, touched)
@@ -527,7 +527,7 @@ impl Graph {
                 } else {
                     self.links.iter().filter(|l| l.from.node == node || l.to.node == node).cloned().collect()
                 };
-                let n = self.nodes.remove(&node).expect("nœud");
+                let n = self.nodes.remove(&node).expect("node exists");
                 for l in &links {
                     self.links.remove(l);
                     touched.push(l.from.node);
@@ -582,10 +582,10 @@ impl Graph {
                 // Changing the type of a component port: its links must stay compatible.
                 if port {
                     for l in self.port_links(node) {
-                        let (de, vers) = (self.port_def(&l.from, true)?, self.port_def(&l.to, false)?);
-                        if de != vers {
-                            self.nodes.get_mut(&node).expect("nœud").params.insert(param.clone(), previous);
-                            return Err(GraphError::IncompatibleTypes { de, vers });
+                        let (from, to) = (self.port_def(&l.from, true)?, self.port_def(&l.to, false)?);
+                        if from != to {
+                            self.nodes.get_mut(&node).expect("node exists").params.insert(param.clone(), previous);
+                            return Err(GraphError::IncompatibleTypes { from, to });
                         }
                     }
                 }
@@ -629,7 +629,7 @@ impl Graph {
                     let mut renamed = n.clone();
                     renamed.name = name.clone();
                     self.check_placement(&renamed)?;
-                    let c = n.parent.expect("port dans un composant");
+                    let c = n.parent.expect("port is inside a component");
                     let outside: Vec<Link> = self
                         .links
                         .iter()
@@ -647,7 +647,7 @@ impl Graph {
                         self.links.insert(l);
                     }
                 }
-                let previous = std::mem::replace(&mut self.nodes.get_mut(&node).expect("nœud").name, name.clone());
+                let previous = std::mem::replace(&mut self.nodes.get_mut(&node).expect("node exists").name, name.clone());
                 (Command::RenameNode { node, name }, Command::RenameNode { node, name: previous }, touched)
             }
             Command::SetResolution { resolution } => {
@@ -764,7 +764,7 @@ impl Graph {
         let output = self.port_def(from, true)?;
         let input = self.port_def(to, false)?;
         if output != input {
-            return Err(GraphError::IncompatibleTypes { de: output, vers: input });
+            return Err(GraphError::IncompatibleTypes { from: output, to: input });
         }
         if self.links.iter().any(|l| l.to == *to) {
             return Err(GraphError::InputOccupied { node: to.node, port: to.port.clone() });

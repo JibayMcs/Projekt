@@ -45,7 +45,7 @@ interface Noeud {
 interface Catalogue {
   format: number;
   projekt: string;
-  types_de_noeuds: Noeud[];
+  node_types: Noeud[];
 }
 
 const catalogue = JSON.parse(
@@ -263,7 +263,7 @@ function pageIndex(noeuds: Noeud[]): string {
 
 /** Ajoute à la collection `docs` les pages de la référence, rendues avec le Markdown du site. */
 async function chargerReference(ctx: LoaderContext): Promise<void> {
-  const noeuds = catalogue.types_de_noeuds;
+  const noeuds = catalogue.node_types;
   const ecrire = async (id: string, titre: string, description: string, markdown: string) => {
     const rendu = await ctx.renderMarkdown(markdown);
     ctx.store.set({

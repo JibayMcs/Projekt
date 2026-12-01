@@ -82,7 +82,7 @@ impl Operator for Trigger {
         let channel = p.text("channel");
         let value = ctx
             .channel("input", &channel)
-            .ok_or_else(|| format!("canal « {channel} » absent de l'entrée"))?;
+            .ok_or_else(|| projekt_i18n::t!("engine.channels.trigger.channel_missing", channel = channel))?;
         let threshold = p.float("threshold");
         advance(&mut self.phase, t, &p);
         if self.previous.is_some_and(|prev| prev < threshold) && value >= threshold {

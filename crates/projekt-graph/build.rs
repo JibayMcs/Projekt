@@ -17,7 +17,7 @@ fn main() {
         let name = f.file_stem().unwrap().to_string_lossy();
         assert!(
             name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()),
-            "nom de fichier de nœud invalide (lettres, chiffres et _ seulement) : {}",
+            "invalid node file name (letters, digits and _ only): {}",
             f.display()
         );
         code.push_str(&format!("#[path = {:?}]\nmod {name};\n", f.display().to_string()));

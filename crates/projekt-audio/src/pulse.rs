@@ -26,17 +26,17 @@ const FRAMES_PER_BLOCK: usize = 480;
 /// Outputs of the PulseAudio / PipeWire server: (monitor source of the sink, readable description of the sink).
 pub fn monitors() -> Result<Vec<(String, String)>, String> {
     let ml = Rc::new(RefCell::new(
-        Mainloop::new().ok_or("boucle PulseAudio impossible")?,
+        Mainloop::new().ok_or_else(|| projekt_i18n::t!("audio.pulse.loop_failed"))?,
     ));
-    let mut ctx = Context::new(&*ml.borrow(), "Projekt").ok_or("contexte PulseAudio impossible")?;
+    let mut ctx = Context::new(&*ml.borrow(), "Projekt").ok_or_else(|| projekt_i18n::t!("audio.pulse.context_failed"))?;
     ctx.connect(None, ContextFlags::NOFLAGS, None)
-        .map_err(|e| format!("connexion PulseAudio : {e}"))?;
+        .map_err(|e| projekt_i18n::t!("audio.pulse.connect_failed", e = e))?;
     loop {
         iterate_loop(&ml)?;
         match ctx.get_state() {
             ContextState::Ready => break,
             ContextState::Failed | ContextState::Terminated => {
-                return Err("connexion PulseAudio refusée".into());
+                return Err(projekt_i18n::t!("audio.pulse.connect_refused"));
             }
             _ => {}
         }
@@ -70,7 +70,7 @@ fn iterate_loop(ml: &Rc<RefCell<Mainloop>>) -> Result<(), String> {
     match ml.borrow_mut().iterate(true) {
         IterateResult::Success(_) => Ok(()),
         IterateResult::Quit(_) | IterateResult::Err(_) => {
-            Err("boucle PulseAudio interrompue".into())
+            Err(projekt_i18n::t!("audio.pulse.loop_interrupted"))
         }
     }
 }
@@ -87,12 +87,12 @@ pub fn open(source: &str) -> Result<Simple, String> {
         "Projekt",
         Direction::Record,
         Some(source),
-        "Analyse audio",
+        &projekt_i18n::t!("audio.pulse.stream_description"),
         &spec,
         None,
         None,
     )
-    .map_err(|e| format!("capture PulseAudio « {source} » : {e}"))
+    .map_err(|e| projekt_i18n::t!("audio.pulse.capture_failed", source = source, e = e))
 }
 
 /// Reads the stream and sends mono blocks until the receiver is dropped (returns `Ok`) or a
@@ -102,7 +102,7 @@ pub fn read_stream(stream: Simple, tx: SyncSender<Vec<f32>>) -> Result<(), Strin
     let mut bytes = vec![0u8; FRAMES_PER_BLOCK * channels * 4];
     loop {
         stream.read(&mut bytes)
-            .map_err(|e| format!("lecture PulseAudio : {e}"))?;
+            .map_err(|e| projekt_i18n::t!("audio.pulse.read_failed", e = e))?;
         let mono: Vec<f32> = bytes
             .chunks_exact(channels * 4)
             .map(|frame| {

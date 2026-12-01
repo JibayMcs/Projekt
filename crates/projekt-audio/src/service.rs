@@ -401,7 +401,7 @@ fn raw_outputs() -> Result<Vec<(String, String)>, String> {
 fn raw_outputs() -> Result<Vec<(String, String)>, String> {
     let outputs = cpal::default_host()
         .output_devices()
-        .map_err(|e| format!("liste des sorties audio impossible : {e}"))?;
+        .map_err(|e| projekt_i18n::t!("audio.output.list_failed", e = e))?;
     Ok(outputs
         .map(|d| {
             let name = backend_device_name(&d);
@@ -428,7 +428,7 @@ fn run_capture(device: &str, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     if let Some(stream) = stream.as_ref()
         && let Err(e) = stream.play()
     {
-        shared.signal_error(format!("démarrage du flux audio impossible : {e}"));
+        shared.signal_error(projekt_i18n::t!("audio.stream.start_failed", e = e));
         return;
     }
     shared.open.store(true, Ordering::Release);
@@ -460,21 +460,21 @@ fn open_source(device: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
         Source::DefaultInput => {
             let audio_device = cpal::default_host()
                 .default_input_device()
-                .ok_or("aucune entrée audio par défaut")?;
+                .ok_or_else(|| projekt_i18n::t!("audio.input.no_default"))?;
             let config = audio_device
                 .default_input_config()
-                .map_err(|e| format!("configuration d'entrée : {e}"))?;
+                .map_err(|e| projekt_i18n::t!("audio.input.config_failed", e = e))?;
             backend_stream(&audio_device, config, shared)
         }
         Source::Input(name) => {
             let audio_device = cpal::default_host()
                 .input_devices()
-                .map_err(|e| format!("liste des entrées audio impossible : {e}"))?
+                .map_err(|e| projekt_i18n::t!("audio.input.list_failed", e = e))?
                 .find(|d| backend_device_name(d) == name)
-                .ok_or_else(|| format!("périphérique d'entrée introuvable : {name}"))?;
+                .ok_or_else(|| projekt_i18n::t!("audio.input.not_found", name = name))?;
             let config = audio_device
                 .default_input_config()
-                .map_err(|e| format!("configuration d'entrée : {e}"))?;
+                .map_err(|e| projekt_i18n::t!("audio.input.config_failed", e = e))?;
             backend_stream(&audio_device, config, shared)
         }
     }
@@ -492,10 +492,10 @@ fn open_system_output(shared: &Arc<Shared>) -> Result<Opening, String> {
 fn open_system_output(shared: &Arc<Shared>) -> Result<Opening, String> {
     let audio_device = cpal::default_host()
         .default_output_device()
-        .ok_or("aucune sortie audio par défaut")?;
+        .ok_or_else(|| projekt_i18n::t!("audio.output.no_default"))?;
     let config = audio_device
         .default_output_config()
-        .map_err(|e| format!("configuration de la sortie : {e}"))?;
+        .map_err(|e| projekt_i18n::t!("audio.output.config_failed", e = e))?;
     backend_stream(&audio_device, config, shared)
 }
 
@@ -503,9 +503,9 @@ fn open_system_output(shared: &Arc<Shared>) -> Result<Opening, String> {
 /// the monitor of the matching sink.
 #[cfg(target_os = "linux")]
 fn open_output(name: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
-    let outputs = raw_outputs().map_err(|e| format!("sortie « {name} » : {e}"))?;
+    let outputs = raw_outputs().map_err(|e| projekt_i18n::t!("audio.output.named_failed", name = name, e = e))?;
     let rank = output_index(name, &outputs)
-        .ok_or_else(|| format!("périphérique de sortie introuvable : {name}"))?;
+        .ok_or_else(|| projekt_i18n::t!("audio.output.device_not_found", name = name))?;
     open_pulse(&outputs[rank].0, shared)
 }
 
@@ -515,7 +515,7 @@ fn open_output(name: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
 fn open_output(name: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
     let audio_devices: Vec<cpal::Device> = cpal::default_host()
         .output_devices()
-        .map_err(|e| format!("liste des sorties audio impossible : {e}"))?
+        .map_err(|e| projekt_i18n::t!("audio.output.list_failed", e = e))?
         .collect();
     let outputs: Vec<(String, String)> = audio_devices
         .iter()
@@ -525,11 +525,11 @@ fn open_output(name: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
         })
         .collect();
     let rank = output_index(name, &outputs)
-        .ok_or_else(|| format!("périphérique de sortie introuvable : {name}"))?;
+        .ok_or_else(|| projekt_i18n::t!("audio.output.device_not_found", name = name))?;
     let audio_device = &audio_devices[rank];
     let config = audio_device
         .default_output_config()
-        .map_err(|e| format!("configuration de la sortie « {name} » : {e}"))?;
+        .map_err(|e| projekt_i18n::t!("audio.output.named_config_failed", name = name, e = e))?;
     backend_stream(audio_device, config, shared)
 }
 
@@ -546,13 +546,13 @@ fn open_pulse(source: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
                 p.signal_error(e);
             }
         })
-        .map_err(|e| format!("thread de capture impossible : {e}"))?;
+        .map_err(|e| projekt_i18n::t!("audio.capture.thread_failed", e = e))?;
     Ok((None, rx, pulse::SAMPLE_RATE))
 }
 
 #[cfg(not(target_os = "linux"))]
 fn open_pulse(source: &str, _partage: &Arc<Shared>) -> Result<Opening, String> {
-    Err(format!("« {source} » : les sources PulseAudio n'existent que sous Linux"))
+    Err(projekt_i18n::t!("audio.pulse.linux_only", source = source))
 }
 
 /// cpal stream on `audio_device` (input, or output for the loopback), with the given configuration.
@@ -571,7 +571,7 @@ fn backend_stream(
         SampleFormat::I16 => build_stream::<i16>(audio_device, &config, channels, tx, shared.clone()),
         SampleFormat::U16 => build_stream::<u16>(audio_device, &config, channels, tx, shared.clone()),
         SampleFormat::I32 => build_stream::<i32>(audio_device, &config, channels, tx, shared.clone()),
-        other => Err(format!("format d'échantillon non géré : {other:?}")),
+        other => Err(projekt_i18n::t!("audio.sample_format_unsupported", other = format!("{other:?}"))),
     }?;
     Ok((Some(stream), rx, sample_rate))
 }
@@ -597,10 +597,10 @@ where
         let _ = tx.try_send(mono);
     };
     let error =
-        move |e: cpal::Error| shared.signal_error(format!("flux audio interrompu : {e}"));
+        move |e: cpal::Error| shared.signal_error(projekt_i18n::t!("audio.stream.interrupted", e = e));
     audio_device
         .build_input_stream(config.clone(), data, error, None)
-        .map_err(|e| format!("ouverture du flux audio impossible : {e}"))
+        .map_err(|e| projekt_i18n::t!("audio.stream.open_failed", e = e))
 }
 
 #[cfg(test)]

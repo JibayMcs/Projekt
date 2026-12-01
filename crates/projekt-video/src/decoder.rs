@@ -172,7 +172,7 @@ fn create_device(dev: ffi::AVHWDeviceType) -> Result<*mut ffi::AVBufferRef, Stri
         }
         last_error = r;
     }
-    Err(format!("av_hwdevice_ctx_create a échoué : {}", ff::Error::from(last_error)))
+    Err(projekt_i18n::t!("video.hw_device_failed", error = ff::Error::from(last_error)))
 }
 
 /// Decoder of a video file.
@@ -221,7 +221,7 @@ impl VideoDecoder {
             // Motion vectors only exist with software decoding.
             _ if opts.motion => {
                 if opts.hw != HwBackend::Software && opts.hw != HwBackend::Auto {
-                    notes.push(format!("{} ignoré : les vecteurs de mouvement exigent le décodage logiciel", opts.hw));
+                    notes.push(projekt_i18n::t!("video.motion_needs_software", backend = opts.hw));
                 }
                 vec![HwBackend::Software]
             }
@@ -237,7 +237,7 @@ impl VideoDecoder {
             match Self::open_with(path, b, opts) {
                 Ok(mut d) => {
                     if !notes.is_empty() && !opts.motion {
-                        notes.push("repli sur le décodage logiciel".to_string());
+                        notes.push(projekt_i18n::t!("video.software_fallback"));
                     }
                     notes.append(&mut d.info.notes);
                     d.info.notes = notes;
@@ -283,11 +283,11 @@ impl VideoDecoder {
             let p = ctx.as_mut_ptr();
             match hw_params(backend) {
                 Some((dev, fmt)) => {
-                    let codec = ff::decoder::find(ctx.id()).ok_or_else(|| err("codec introuvable"))?;
+                    let codec = ff::decoder::find(ctx.id()).ok_or_else(|| err(projekt_i18n::t!("video.codec_not_found")))?;
                     if !codec_supported(codec.as_ptr(), dev) {
                         return Err(VideoError::AcceleratorUnavailable(
                             backend,
-                            "codec non pris en charge par cet accélérateur".into(),
+                            projekt_i18n::t!("video.codec_unsupported_by_accelerator"),
                         ));
                     }
                     hw_device = create_device(dev).map_err(|m| VideoError::AcceleratorUnavailable(backend, m))?;
@@ -350,10 +350,10 @@ impl VideoDecoder {
         // detected here rather than in the middle of playback).
         if backend != HwBackend::Software {
             if !d.advance()? {
-                return Err(err("aucune image décodée"));
+                return Err(err(projekt_i18n::t!("video.no_frame_decoded")));
             }
             if !d.on_gpu {
-                return Err(VideoError::AcceleratorUnavailable(backend, "le décodeur a rendu des images système".into()));
+                return Err(VideoError::AcceleratorUnavailable(backend, projekt_i18n::t!("video.decoder_returned_system_frames")));
             }
             d.pending = true;
         }

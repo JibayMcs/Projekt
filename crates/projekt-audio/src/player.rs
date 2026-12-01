@@ -315,14 +315,14 @@ pub fn outputs() -> Vec<String> {
 fn open_stream(output_name: &str, track: Arc<Track>, state: Arc<State>) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
     let device = if output_name.is_empty() {
-        host.default_output_device().ok_or("aucune sortie audio par défaut")?
+        host.default_output_device().ok_or_else(|| projekt_i18n::t!("audio.output.no_default"))?
     } else {
         host.output_devices()
-            .map_err(|e| format!("liste des sorties audio impossible : {e}"))?
+            .map_err(|e| projekt_i18n::t!("audio.output.list_failed", e = e))?
             .find(|d| device_name(d) == output_name)
-            .ok_or_else(|| format!("sortie audio introuvable : {output_name}"))?
+            .ok_or_else(|| projekt_i18n::t!("audio.output.not_found", output_name = output_name))?
     };
-    let config = device.default_output_config().map_err(|e| format!("configuration de la sortie : {e}"))?;
+    let config = device.default_output_config().map_err(|e| projekt_i18n::t!("audio.output.config_failed", e = e))?;
     let sample_rate = config.sample_rate();
     let channels = usize::from(config.channels()).max(1);
     let format = config.sample_format();
@@ -332,9 +332,9 @@ fn open_stream(output_name: &str, track: Arc<Track>, state: Arc<State>) -> Resul
         SampleFormat::I16 => build::<i16>(&device, &config, channels, sample_rate, track, state),
         SampleFormat::U16 => build::<u16>(&device, &config, channels, sample_rate, track, state),
         SampleFormat::I32 => build::<i32>(&device, &config, channels, sample_rate, track, state),
-        other => Err(format!("format d'échantillon non géré : {other:?}")),
+        other => Err(projekt_i18n::t!("audio.sample_format_unsupported", other = format!("{other:?}"))),
     }?;
-    stream.play().map_err(|e| format!("démarrage de la sortie impossible : {e}"))?;
+    stream.play().map_err(|e| projekt_i18n::t!("audio.output.start_failed", e = e))?;
     Ok(stream)
 }
 
@@ -356,7 +356,7 @@ where
     let on_error = move |_: cpal::Error| state_error.output_alive.store(false, Ordering::Release);
     device
         .build_output_stream(config.clone(), data, on_error, None)
-        .map_err(|e| format!("ouverture de la sortie audio impossible : {e}"))
+        .map_err(|e| projekt_i18n::t!("audio.output.open_failed", e = e))
 }
 
 /// Body of the audio callback: writes the next block and advances the position.

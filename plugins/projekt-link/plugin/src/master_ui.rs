@@ -15,11 +15,11 @@ pub const HEIGHT: u32 = 300;
 pub const EXPORT_FORMATS: [(&str, i32, i32, i32); 3] =
     [("4K 60", 3840, 2160, 60), ("1440p 60", 2560, 1440, 60), ("1080p 60", 1920, 1080, 60)];
 
-pub fn capture_label(capture: i32) -> &'static str {
+pub fn capture_label(capture: i32) -> String {
     match capture {
-        1 => "Armée",
-        2 => "Enregistre",
-        _ => "Désarmée",
+        1 => projekt_i18n::t!("plugin.master.capture_armed"),
+        2 => projekt_i18n::t!("plugin.master.capture_recording"),
+        _ => projekt_i18n::t!("plugin.master.capture_disarmed"),
     }
 }
 
@@ -46,26 +46,26 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                 // En-tete
                 ui.horizontal(|ui| {
                     let (color, tip) = if st.connected {
-                        (Color32::from_rgb(70, 200, 90), "Projekt connecté")
+                        (Color32::from_rgb(70, 200, 90), projekt_i18n::t!("plugin.master.connected"))
                     } else {
-                        (Color32::from_gray(120), "Projekt déconnecté")
+                        (Color32::from_gray(120), projekt_i18n::t!("plugin.master.disconnected"))
                     };
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
                     ui.painter().circle_filled(rect.center(), 6.0, color);
                     resp.on_hover_text(tip);
-                    ui.label(RichText::new("Projekt Link").strong());
+                    ui.label(RichText::new(projekt_i18n::t!("plugin.master.title")).strong());
                     ui.separator();
-                    let scene = if st.connected && !st.scene.is_empty() { st.scene.as_str() } else { "Aucune scène" };
+                    let scene = if st.connected && !st.scene.is_empty() { st.scene.clone() } else { projekt_i18n::t!("plugin.master.no_scene") };
                     ui.label(scene);
                 });
 
                 // Launch and path
                 ui.horizontal(|ui| {
-                    let launch = ui.add_enabled(!st.connected && api.is_some(), egui::Button::new("Lancer Projekt"));
+                    let launch = ui.add_enabled(!st.connected && api.is_some(), egui::Button::new(projekt_i18n::t!("plugin.master.launch")));
                     let mut path = params.projekt_path.read().map(|p| p.clone()).unwrap_or_default();
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut path)
-                            .hint_text("Chemin de Projekt (vide : par défaut)")
+                            .hint_text(projekt_i18n::t!("plugin.master.path_hint"))
                             .desired_width(f32::INFINITY),
                     );
                     if edit.changed() {
@@ -76,20 +76,20 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                     if launch.clicked() {
                         if let Some(api) = &api {
                             ui_state.local_message = match api.launch_projekt(&path) {
-                                Ok(_) => "Lancement de Projekt demandé.".to_string(),
-                                Err(e) => format!("Lancement impossible : {e}"),
+                                Ok(_) => projekt_i18n::t!("plugin.master.launch_requested"),
+                                Err(e) => projekt_i18n::t!("plugin.master.launch_failed", e = e),
                             };
                         }
                     }
                 });
 
                 // Full screen (local toggle: Projekt does not send this state back)
-                let label = if ui_state.fullscreen { "Quitter le plein écran" } else { "Projecteur plein écran" };
+                let label = if ui_state.fullscreen { projekt_i18n::t!("plugin.master.fullscreen_exit") } else { projekt_i18n::t!("plugin.master.fullscreen_enter") };
                 if ui.add_enabled(api.is_some(), egui::Button::new(label)).clicked() {
                     ui_state.fullscreen = !ui_state.fullscreen;
                     if let Some(api) = &api {
                         if let Err(e) = api.fullscreen(ui_state.fullscreen) {
-                            ui_state.local_message = format!("Envoi impossible : {e}");
+                            ui_state.local_message = projekt_i18n::t!("plugin.master.send_failed", e = e);
                         }
                     }
                 }
@@ -98,13 +98,13 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
 
                 // Parametres lies a nih-plug (automatisables, refletent l'automation)
                 egui::Grid::new("params").num_columns(2).spacing([10.0, 5.0]).show(ui, |ui| {
-                    ui.label("Scène (0 = inchangée)");
+                    ui.label(projekt_i18n::t!("plugin.master.scene_label"));
                     ui.add(ParamSlider::for_param(&params.scene, setter).with_width(180.0));
                     ui.end_row();
-                    ui.label("Noir");
+                    ui.label(projekt_i18n::t!("plugin.param.black"));
                     ui.add(ParamSlider::for_param(&params.black, setter).with_width(180.0));
                     ui.end_row();
-                    ui.label("Capture");
+                    ui.label(projekt_i18n::t!("plugin.param.capture"));
                     ui.horizontal(|ui| {
                         let mut on = params.capture.value();
                         if ui.checkbox(&mut on, "").changed() {
@@ -127,7 +127,7 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                 // Export
                 let exporting = st.export_progress >= 0.0;
                 ui.horizontal(|ui| {
-                    ui.label("Export");
+                    ui.label(projekt_i18n::t!("plugin.master.export_label"));
                     egui::ComboBox::from_id_salt("format")
                         .selected_text(EXPORT_FORMATS[ui_state.format].0)
                         .show_ui(ui, |ui| {
@@ -136,16 +136,16 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                             }
                         });
                     let can = api.is_some() && st.connected && !exporting;
-                    if ui.add_enabled(can, egui::Button::new("Exporter le clip")).clicked() {
+                    if ui.add_enabled(can, egui::Button::new(projekt_i18n::t!("plugin.master.export_clip"))).clicked() {
                         let (_, w, h, f) = EXPORT_FORMATS[ui_state.format];
                         ui_state.local_message.clear();
                         if let Some(Err(e)) = api.as_ref().map(|a| a.export(w, h, f)) {
-                            ui_state.local_message = format!("Envoi impossible : {e}");
+                            ui_state.local_message = projekt_i18n::t!("plugin.master.send_failed", e = e);
                         }
                     }
-                    if ui.add_enabled(exporting, egui::Button::new("Annuler")).clicked() {
+                    if ui.add_enabled(exporting, egui::Button::new(projekt_i18n::t!("plugin.master.cancel"))).clicked() {
                         if let Some(Err(e)) = api.as_ref().map(|a| a.export_cancel()) {
-                            ui_state.local_message = format!("Envoi impossible : {e}");
+                            ui_state.local_message = projekt_i18n::t!("plugin.master.send_failed", e = e);
                         }
                     }
                 });

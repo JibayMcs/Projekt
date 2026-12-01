@@ -25,6 +25,41 @@ fn round_trip(g: &mut Graph, cmd: Command) {
     assert_eq!(*g, before);
 }
 
+/// Every label, category, parameter and choice of the registry is in the catalog.
+#[test]
+fn registry_texts_are_all_in_the_catalog() {
+    for k in registry().list() {
+        assert!(!k.label.is_empty() && !k.category.is_empty(), "{}", k.id);
+        for p in &k.params {
+            assert!(!p.label.is_empty(), "{}.{}", k.id, p.id);
+            assert!(p.choices.iter().all(|c| !c.is_empty()), "{}.{}", k.id, p.id);
+        }
+    }
+    let _ = crate::component::type_param();
+    assert!(projekt_i18n::missing().is_empty(), "missing keys: {:?}", projekt_i18n::missing());
+}
+
+/// Every error has its message (a missing key would show the key).
+#[test]
+fn graph_errors_have_a_french_message() {
+    let id = crate::NodeId(1);
+    let errors = [
+        GraphError::UnknownNodeKind("x".into()),
+        GraphError::UnknownNode(id),
+        GraphError::IncompatibleTypes { from: PortType::Texture, to: PortType::Value },
+        GraphError::InvalidResolution([0, 9000]),
+        GraphError::Cycle,
+        GraphError::LegacyFormat(2),
+    ];
+    for e in errors {
+        assert!(!e.to_string().starts_with("error.graph."), "{e:?}");
+    }
+    assert_eq!(GraphError::Cycle.to_string(), "ce lien créerait un cycle");
+    assert_eq!(GraphError::InvalidResolution([0, 9000]).to_string(), "résolution invalide : 0x9000 (chaque côté entre 1 et 8192)");
+    assert_eq!(GraphError::UnknownNode(id).to_string(), "nœud inconnu : NodeId(1)");
+    assert!(projekt_i18n::missing().is_empty());
+}
+
 #[test]
 fn registry_is_queryable() {
     let r = registry();
