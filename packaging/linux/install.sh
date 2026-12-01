@@ -42,14 +42,16 @@ SRC=$(cd "$(dirname "$0")" && pwd)
   exit 1
 }
 
-# Copy next to the target then swap, so a running or half-copied install is never mixed.
+# Copy the whole package (share/ included) next to the target, then swap, so a running or
+# half-copied install is never mixed. SRC may be the installed folder itself (relaunch from
+# ~/.local/opt/projekt): everything is read from the new copy after the swap.
 mkdir -p "$(dirname "$OPT")" "$BIN" "$APPS"
 NEW="$OPT.nouveau.$$"
 rm -rf "$NEW"
 mkdir -p "$NEW"
 for item in "$SRC"/* "$SRC"/.[!.]*; do
   [ -e "$item" ] || continue
-  case $(basename "$item") in install.sh|share) continue ;; esac
+  case $(basename "$item") in install.sh) continue ;; esac
   cp -a "$item" "$NEW/"
 done
 # Keep a copy so `sh ~/.local/opt/projekt/install.sh --uninstall` works without the archive.
@@ -67,12 +69,13 @@ LANCEUR
 chmod +x "$BIN/projekt"
 
 # Desktop entry with an absolute Exec, so it works even when ~/.local/bin is not on the PATH.
-sed "s|^Exec=.*|Exec=$BIN/projekt %f|" "$SRC/share/applications/projekt.desktop" > "$DESKTOP"
+# Read from the installed copy (share/ is part of it), not from SRC which may be gone after the swap.
+sed "s|^Exec=.*|Exec=$BIN/projekt %f|" "$OPT/share/applications/projekt.desktop" > "$DESKTOP"
 
 # Icons.
-for f in "$SRC"/share/icons/hicolor/*/apps/*; do
+for f in "$OPT"/share/icons/hicolor/*/apps/*; do
   [ -f "$f" ] || continue
-  rel=${f#"$SRC"/share/icons/hicolor/}
+  rel=${f#"$OPT"/share/icons/hicolor/}
   mkdir -p "$ICONS/$(dirname "$rel")"
   cp "$f" "$ICONS/$rel"
 done
