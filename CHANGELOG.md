@@ -4,6 +4,21 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.3.1] - 2026-12-01
+
+Première version publiée sur https://projekt.jibaymcs.fr.
+
+### Nouveautés
+- Mises à jour automatiques : Projekt vérifie au démarrage s'il existe une nouvelle version
+  (désactivable dans le menu Aide), la télécharge, contrôle son empreinte et sa signature,
+  remplace ses fichiers et redémarre sur le même projet. « Rechercher des mises à jour » dans
+  le menu Aide, et `--version`.
+- Documentation en ligne : bien démarrer, musique et Ableton, Claude et MCP, référence des
+  nœuds générée depuis l'application, une documentation par version.
+- `projekt --catalogue-json` : catalogue de tous les types de nœuds en JSON.
+- Releases construites et signées par la CI : Windows (avec le dossier Claude et Projekt
+  Link) et Linux (lanceur `projekt.sh`, ffmpeg LGPL fourni).
+
 ## [0.3.0] - 2026-11-29
 
 Premier état publié de la v3 (réécriture complète en Rust natif).
