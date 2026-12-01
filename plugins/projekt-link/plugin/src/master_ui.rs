@@ -1,5 +1,5 @@
-//! Interface egui du plugin Master (environ 420 x 300) : etat de Projekt, lancement, plein ecran,
-//! parametres automatisables (Scene, Noir, Capture) et export du clip.
+//! egui interface of the Master plugin (about 420 x 300): Projekt state, launch, full screen,
+//! automatable parameters (Scene, Noir, Capture) and clip export.
 
 use crate::{MasterHandle, MasterParams};
 use nih_plug::prelude::*;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 pub const WIDTH: u32 = 420;
 pub const HEIGHT: u32 = 300;
 
-/// Formats d'export proposes (nom, largeur, hauteur, images par seconde). Le premier est le defaut du contrat.
+/// Export formats offered (name, width, height, frames per second). The first is the contract default.
 pub const EXPORT_FORMATS: [(&str, i32, i32, i32); 3] =
     [("4K 60", 3840, 2160, 60), ("1440p 60", 2560, 1440, 60), ("1080p 60", 1920, 1080, 60)];
 
@@ -23,11 +23,11 @@ pub fn capture_label(capture: i32) -> &'static str {
     }
 }
 
-/// Etat propre a la fenetre (non persiste).
+/// State specific to the window (not persisted).
 struct UiState {
     format: usize,
     fullscreen: bool,
-    /// Dernier retour d'une action locale (lancement, erreur d'envoi).
+    /// Last result of a local action (launch, send error).
     local_message: String,
 }
 
@@ -59,7 +59,7 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                     ui.label(scene);
                 });
 
-                // Lancement et chemin
+                // Launch and path
                 ui.horizontal(|ui| {
                     let launch = ui.add_enabled(!st.connected && api.is_some(), egui::Button::new("Lancer Projekt"));
                     let mut path = params.projekt_path.read().map(|p| p.clone()).unwrap_or_default();
@@ -83,7 +83,7 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                     }
                 });
 
-                // Plein ecran (bascule locale : Projekt ne renvoie pas cet etat)
+                // Full screen (local toggle: Projekt does not send this state back)
                 let label = if ui_state.fullscreen { "Quitter le plein écran" } else { "Projecteur plein écran" };
                 if ui.add_enabled(api.is_some(), egui::Button::new(label)).clicked() {
                     ui_state.fullscreen = !ui_state.fullscreen;

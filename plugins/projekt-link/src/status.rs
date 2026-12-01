@@ -1,21 +1,21 @@
-//! Etat de Projekt lu par l'interface, ecrit par le thread reseau a la reception de `/projekt/status`.
-//! Un verrou ici est sans danger : ni le thread audio ni `process()` n'y touchent.
+//! Projekt state read by the interface, written by the network thread on reception of `/projekt/status`.
+//! A lock here is harmless: neither the audio thread nor `process()` touches it.
 
 use crate::osc::Status;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Sans `status` depuis ce delai, Projekt est considere deconnecte.
+/// Without a `status` for this delay, Projekt is considered disconnected.
 pub const CONNECTED_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusSnapshot {
     pub connected: bool,
     pub scene: String,
-    /// 0 desarmee, 1 armee, 2 enregistre
+    /// 0 disarmed, 1 armed, 2 recording
     pub capture: i32,
-    /// -1 aucun export, 0 a 1 en cours
+    /// -1 no export, 0 to 1 in progress
     pub export_progress: f32,
     pub message: String,
 }
@@ -33,7 +33,7 @@ struct Inner {
 
 pub struct StatusShared {
     inner: Mutex<Inner>,
-    /// Dernier `capture` recu, lisible sans verrou par le thread audio.
+    /// Last `capture` received, readable without a lock by the audio thread.
     capture: Arc<AtomicI32>,
 }
 
@@ -48,7 +48,7 @@ impl StatusShared {
         Self { inner: Mutex::new(Inner { last: None, snap: StatusSnapshot::default() }), capture: Arc::new(AtomicI32::new(0)) }
     }
 
-    /// Atomique du dernier `capture` recu (0 desarmee, 1 armee, 2 enregistre).
+    /// Atomic of the last `capture` received (0 disarmed, 1 armed, 2 recording).
     pub fn capture_flag(&self) -> Arc<AtomicI32> {
         self.capture.clone()
     }
@@ -74,7 +74,7 @@ impl StatusShared {
         self.snapshot_at(Instant::now())
     }
 
-    /// Instantane ; `connected` vaut faux si le dernier status date de 5 s ou plus (ou n'existe pas).
+    /// Snapshot; `connected` is false if the last status is 5 s old or more (or does not exist).
     pub fn snapshot_at(&self, now: Instant) -> StatusSnapshot {
         let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = g.snap.clone();
@@ -96,12 +96,12 @@ mod tests {
     }
 
     #[test]
-    fn deconnecte_au_depart() {
+    fn disconnected_at_start() {
         assert!(!StatusShared::new().snapshot().connected);
     }
 
     #[test]
-    fn connecte_moins_de_5_s() {
+    fn connected_under_5_s() {
         let sh = StatusShared::new();
         let t0 = Instant::now();
         sh.update_at(st(), t0);

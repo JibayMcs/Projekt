@@ -1,4 +1,4 @@
-//! File SPSC (un producteur, un consommateur) a capacite fixe, sans verrou ni allocation apres creation.
+//! SPSC queue (one producer, one consumer) with fixed capacity, no lock and no allocation after creation.
 
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
@@ -8,11 +8,11 @@ use std::sync::Arc;
 struct Ring<T> {
     buf: Box<[UnsafeCell<MaybeUninit<T>>]>,
     mask: usize,
-    head: AtomicUsize, // prochain a lire (ecrit par le consommateur)
-    tail: AtomicUsize, // prochain a ecrire (ecrit par le producteur)
+        head: AtomicUsize, // next to read (written by the consumer)
+        tail: AtomicUsize, // next to write (written by the producer)
 }
 
-// Les acces a chaque case sont separes par head/tail (acquire/release).
+// Accesses to each slot are separated by head/tail (acquire/release).
 unsafe impl<T: Send> Sync for Ring<T> {}
 unsafe impl<T: Send> Send for Ring<T> {}
 
@@ -23,7 +23,7 @@ pub struct Consumer<T: Copy> {
     ring: Arc<Ring<T>>,
 }
 
-/// Cree une file de `capacity` elements (arrondie a la puissance de 2 superieure).
+/// Creates a queue of `capacity` elements (rounded up to the next power of 2).
 pub fn channel<T: Copy + Send>(capacity: usize) -> (Producer<T>, Consumer<T>) {
     let cap = capacity.max(2).next_power_of_two();
     let buf: Vec<_> = (0..cap).map(|_| UnsafeCell::new(MaybeUninit::uninit())).collect();
@@ -37,7 +37,7 @@ pub fn channel<T: Copy + Send>(capacity: usize) -> (Producer<T>, Consumer<T>) {
 }
 
 impl<T: Copy> Producer<T> {
-    /// Pousse un element ; renvoie `false` (et abandonne l'element) si la file est pleine.
+    /// Pushes an element; returns `false` (and drops the element) if the queue is full.
     pub fn push(&mut self, value: T) -> bool {
         let r = &*self.ring;
         let tail = r.tail.load(Ordering::Relaxed);
@@ -70,7 +70,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fifo_et_pleine() {
+    fn fifo_and_full() {
         let (mut p, mut c) = channel::<u32>(4);
         for i in 0..4 {
             assert!(p.push(i));
@@ -85,7 +85,7 @@ mod tests {
     }
 
     #[test]
-    fn entre_threads() {
+    fn between_threads() {
         let (mut p, mut c) = channel::<u32>(64);
         let t = std::thread::spawn(move || {
             let mut i = 0u32;

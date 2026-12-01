@@ -1,5 +1,5 @@
-//! Thread d'envoi : vide la file, encode en OSC, envoie en UDP. Emet aussi `/projekt/hello`
-//! au demarrage puis toutes les 2 s.
+//! Sending thread: drains the queue, encodes as OSC, sends over UDP. Also emits `/projekt/hello`
+//! at startup then every 2 s.
 
 use crate::osc::{decode_status, encode_audio, encode_control, encode_event, encode_hello};
 use crate::queue::Consumer;
@@ -31,7 +31,7 @@ impl Kind {
     }
 }
 
-/// Arrete et attend le thread d'envoi a la destruction.
+/// Stops and joins the sending thread on drop.
 pub struct SenderHandle {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -40,7 +40,7 @@ pub struct SenderHandle {
 }
 
 impl SenderHandle {
-    /// Envoie une commande depuis le thread appelant (interface, jamais le thread audio).
+    /// Sends a command from the calling thread (interface, never the audio thread).
     pub fn send_control(&self, c: &Control) -> std::io::Result<()> {
         let mut buf = Vec::with_capacity(96);
         encode_control(&mut buf, c);
@@ -48,7 +48,7 @@ impl SenderHandle {
     }
 }
 
-/// Pieces propres au Master : file audio et etat partage ecrit par la reception de `/projekt/status`.
+/// Master-specific parts: audio queue and shared state written by the reception of `/projekt/status`.
 pub struct MasterParts {
     pub audio: Consumer<AudioBlock>,
     pub status: Arc<StatusShared>,
@@ -71,7 +71,7 @@ pub fn spawn(
     master: Option<MasterParts>,
 ) -> std::io::Result<SenderHandle> {
     let socket = Arc::new(UdpSocket::bind(("127.0.0.1", 0))?);
-    // Lecture sans blocage : le meme socket envoie et recoit (Projekt repond a la source du hello).
+    // Non-blocking read: the same socket sends and receives (Projekt replies to the hello source).
     socket.set_nonblocking(true)?;
     let socket2 = socket.clone();
     let stop = Arc::new(AtomicBool::new(false));
@@ -111,7 +111,7 @@ pub fn spawn(
                                     m.status.update(st);
                                 }
                             }
-                            // Windows signale par cette erreur qu'un envoi precedent est reste sans ecoute.
+                            // Windows reports through this error that a previous send went unanswered.
                             Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => continue,
                             Err(_) => break,
                         }
@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn bouclage_udp() {
+    fn udp_loopback() {
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
         rx.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let dest = rx.local_addr().unwrap();
@@ -146,12 +146,12 @@ mod tests {
         let slot = Arc::new(AtomicU8::new(7));
         let handle = spawn(dest, Kind::Notes, slot, c, None).unwrap();
 
-        // 1) hello au demarrage
+        // 1) hello at startup
         let mut expected = Vec::new();
         osc::encode_hello(&mut expected, 7, "notes", crate::VERSION);
         assert_eq!(recv(&rx), expected);
 
-        // 2) les evenements arrivent dans l'ordre, octet par octet
+        // 2) events arrive in order, byte by byte
         let evs = [
             Event::Note { slot: 7, note: 64, velocity: 0.5, channel: 2 },
             Event::Macro { slot: 7, index: 3, value: 0.75 },

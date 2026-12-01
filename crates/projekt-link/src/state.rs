@@ -1,16 +1,16 @@
-//! État Ableton : mis à jour par les messages OSC, lu par instantané.
+//! Ableton state: updated by OSC messages, read through snapshots.
 
 use projekt_link_core::{Event, osc::Incoming};
 use std::time::{Duration, Instant};
 
 pub const SLOTS: usize = 16;
 pub const MACROS: usize = 8;
-/// Un slot est présent si son dernier `hello` a moins de 5 s.
+/// A slot is present if its last `hello` is less than 5 s old.
 pub const PRESENCE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Nombre maximal de notes suivies par slot (les plus anciennes inactives sont oubliées).
+/// Maximum number of notes tracked per slot (the oldest inactive ones are forgotten).
 const MAX_TRACKS: usize = 32;
 
-/// Note tenue.
+/// Held note.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HeldNote {
     pub note: u8,
@@ -18,7 +18,7 @@ pub struct HeldNote {
     pub channel: u8,
 }
 
-/// Dernière attaque d'une note.
+/// Last attack of a note.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Attack {
     pub note: u8,
@@ -36,7 +36,7 @@ struct Track {
     off_at: Option<Instant>,
 }
 
-/// État d'un slot.
+/// Slot state.
 #[derive(Clone, Debug)]
 pub struct SlotSnapshot {
     tracks: Vec<Track>,
@@ -52,7 +52,7 @@ impl SlotSnapshot {
         Self { tracks: Vec::new(), macros: [0.0; MACROS], rms: 0.0, peak: 0.0, last_hello: None, kind: String::new() }
     }
 
-    /// Notes actuellement tenues.
+    /// Notes currently held.
     pub fn held(&self) -> Vec<HeldNote> {
         self.tracks
             .iter()
@@ -61,7 +61,7 @@ impl SlotSnapshot {
             .collect()
     }
 
-    /// Dernières attaques horodatées (une par note, la plus récente en dernier).
+    /// Latest timestamped attacks (one per note, the most recent last).
     pub fn attacks(&self) -> Vec<Attack> {
         let mut v: Vec<Attack> = self
             .tracks
@@ -86,7 +86,7 @@ impl SlotSnapshot {
             self.tracks[i] = t;
         } else {
             if self.tracks.len() >= MAX_TRACKS {
-                // oublie d'abord une note relâchée, la plus ancienne
+                // first forget a released note, the oldest one
                 let victim = self
                     .tracks
                     .iter()
@@ -108,7 +108,7 @@ impl SlotSnapshot {
     }
 }
 
-/// Transport tel que reçu, avec l'instant de réception.
+/// Transport as received, with the reception instant.
 #[derive(Clone, Copy, Debug)]
 pub struct TransportSnapshot {
     pub playing: bool,
@@ -126,7 +126,7 @@ impl Default for TransportSnapshot {
 }
 
 impl TransportSnapshot {
-    /// Position en noires, extrapolée : position + temps écoulé × bpm / 60 (si lecture).
+    /// Position in quarter notes, extrapolated: position + elapsed time × bpm / 60 (when playing).
     pub fn beats_at(&self, now: Instant) -> f64 {
         match (self.playing, self.received_at) {
             (true, Some(r)) => self.beats + now.saturating_duration_since(r).as_secs_f64() * self.bpm as f64 / 60.0,
@@ -134,13 +134,13 @@ impl TransportSnapshot {
         }
     }
 
-    /// Longueur d'une mesure en noires.
+    /// Length of a bar in quarter notes.
     pub fn bar_len(&self) -> f64 {
         if self.num > 0 && self.den > 0 { self.num as f64 * 4.0 / self.den as f64 } else { 4.0 }
     }
 }
 
-/// État complet. Les méthodes `*_at` prennent l'instant courant (tests déterministes).
+/// Full state. The `*_at` methods take the current instant (deterministic tests).
 #[derive(Clone, Debug)]
 pub struct LinkState {
     pub slots: Vec<SlotSnapshot>,
@@ -158,7 +158,7 @@ impl LinkState {
         &mut self.slots[(slot as usize - 1).min(SLOTS - 1)]
     }
 
-    /// Applique un message décodé. Les commandes de contrôle ne touchent pas l'état (file à part).
+    /// Applies a decoded message. Control commands do not touch the state (separate queue).
     pub fn apply(&mut self, msg: &Incoming, now: Instant) {
         match msg {
             Incoming::Hello { slot, kind, .. } => {
@@ -197,7 +197,7 @@ impl LinkState {
     }
 }
 
-/// Instantané lisible sans verrou : copie de l'état à l'instant `at`, avec les fonctions d'enveloppe.
+/// Lock-free readable snapshot: copy of the state at instant `at`, with the envelope functions.
 #[derive(Clone, Debug)]
 pub struct LinkSnapshot {
     pub state: LinkState,
@@ -217,7 +217,7 @@ impl LinkSnapshot {
         self.slot(slot).is_some_and(|s| s.present(self.at))
     }
 
-    /// Macro `index` (1-8) du slot, 0 si hors bornes.
+    /// Macro `index` (1-8) of the slot, 0 if out of range.
     pub fn macro_value(&self, slot: u8, index: u8) -> f32 {
         let i = index as usize;
         self.slot(slot).filter(|_| (1..=MACROS).contains(&i)).map_or(0.0, |s| s.macros[i - 1])
@@ -235,30 +235,30 @@ impl LinkSnapshot {
         &self.state.transport
     }
 
-    /// Position du transport en noires, extrapolée.
+    /// Transport position in quarter notes, extrapolated.
     pub fn position(&self) -> f64 {
         self.state.transport.beats_at(self.at)
     }
 
-    /// Phase dans la noire, 0 à 1.
+    /// Phase within the beat, 0 to 1.
     pub fn beat(&self) -> f32 {
         frac(self.position()) as f32
     }
 
-    /// Phase dans la mesure, 0 à 1.
+    /// Phase within the bar, 0 to 1.
     pub fn bar(&self) -> f32 {
         frac(self.position() / self.state.transport.bar_len()) as f32
     }
 
-    /// 1 à chaque temps puis décroissance linéaire en `release` secondes.
+    /// 1 on each beat then linear decay over `release` seconds.
     pub fn pulse(&self, release: f32) -> f32 {
         let bpm = self.state.transport.bpm.max(1.0) as f64;
         let since = frac(self.position()) * 60.0 / bpm;
         decay(since, release)
     }
 
-    /// Enveloppe de note (`note` -1 = toutes) : monte en `attack` s, tient, redescend en `release` s,
-    /// multipliée par la vélocité. Maximum sur les notes concernées.
+    /// Note envelope (`note` -1 = all): rises over `attack` s, holds, falls over `release` s,
+    /// multiplied by the velocity. Maximum over the notes concerned.
     pub fn note(&self, slot: u8, note: i32, attack: f32, release: f32) -> f32 {
         let Some(s) = self.slot(slot) else { return 0.0 };
         let ramp = |dt: f64| if attack <= 0.0 { 1.0 } else { (dt / attack as f64).clamp(0.0, 1.0) as f32 };
@@ -276,7 +276,7 @@ impl LinkSnapshot {
             .fold(0.0, f32::max)
     }
 
-    /// 1 (× vélocité) à chaque note on, puis décroissance en `release` s, même si la note est tenue.
+    /// 1 (× velocity) on each note on, then decay over `release` s, even if the note is held.
     pub fn hit(&self, slot: u8, note: i32, release: f32) -> f32 {
         let Some(s) = self.slot(slot) else { return 0.0 };
         s.matching(note).map(|t| t.velocity * decay(secs(self.at, t.on_at), release)).fold(0.0, f32::max)
@@ -309,13 +309,13 @@ mod tests {
     }
 
     #[test]
-    fn extrapolation_du_transport() {
+    fn transport_extrapolation() {
         let t0 = Instant::now();
         let mut st = LinkState::default();
         st.apply(&transport(true, 120.0, 10.0, 4, 4), t0);
         let s = snap(st.clone(), t0 + Duration::from_millis(500));
         assert!((s.position() - 11.0).abs() < 1e-9);
-        // à l'arrêt : pas d'extrapolation
+        // stopped: no extrapolation
         st.apply(&transport(false, 120.0, 10.0, 4, 4), t0);
         assert_eq!(snap(st, t0 + Duration::from_secs(3)).position(), 10.0);
     }
@@ -327,16 +327,16 @@ mod tests {
         st.apply(&transport(true, 120.0, 5.5, 3, 4), t0);
         let s = snap(st.clone(), t0);
         assert!(near(s.beat(), 0.5));
-        assert!(near(s.bar(), 5.5 / 3.0 - 1.0)); // mesure de 3 noires
-        // 120 bpm : une noire = 0,5 s ; à mi-noire, 0,25 s écoulée, release 0,5 => 0,5
+        assert!(near(s.bar(), 5.5 / 3.0 - 1.0)); // 3-beat bar
+        // 120 bpm: one beat = 0.5 s; at mid-beat, 0.25 s elapsed, release 0.5 => 0.5
         assert!(near(s.pulse(0.5), 0.5));
         st.apply(&transport(true, 120.0, 6.0, 6, 8), t0);
-        assert!(near(snap(st.clone(), t0).bar(), 0.0)); // 6/8 = 3 noires, 6.0 = 2 mesures
+        assert!(near(snap(st.clone(), t0).bar(), 0.0)); // 6/8 = 3 beats, 6.0 = 2 bars
         assert!(near(snap(st, t0).pulse(0.5), 1.0));
     }
 
     #[test]
-    fn enveloppe_note() {
+    fn note_envelope() {
         let t0 = Instant::now();
         let mut st = LinkState::default();
         st.apply(&note(2, 60, 0.5), t0);
@@ -347,7 +347,7 @@ mod tests {
         assert!(near(at(2000).note(2, -1, 1.0, 1.0), 0.5));
         assert!(near(at(2000).note(2, 61, 1.0, 1.0), 0.0));
         assert!(near(at(2000).note(3, 60, 1.0, 1.0), 0.0));
-        // relâchement après 2 s : redescend en 1 s
+        // release after 2 s: falls back down over 1 s
         st.apply(&note(2, 60, 0.0), t0 + Duration::from_secs(2));
         let at = |ms| snap(st.clone(), t0 + Duration::from_millis(ms));
         assert!(near(at(2500).note(2, 60, 1.0, 1.0), 0.25));
@@ -356,20 +356,20 @@ mod tests {
     }
 
     #[test]
-    fn enveloppe_hit() {
+    fn hit_envelope() {
         let t0 = Instant::now();
         let mut st = LinkState::default();
         st.apply(&note(1, 36, 1.0), t0);
         let at = |ms| snap(st.clone(), t0 + Duration::from_millis(ms));
         assert!(near(at(0).hit(1, 36, 0.4), 1.0));
         assert!(near(at(200).hit(1, -1, 0.4), 0.5));
-        assert!(near(at(400).hit(1, 36, 0.4), 0.0)); // même tenue
+        assert!(near(at(400).hit(1, 36, 0.4), 0.0)); // same held note
         assert_eq!(at(0).slot(1).unwrap().held().len(), 1);
         assert_eq!(at(0).slot(1).unwrap().attacks()[0].note, 36);
     }
 
     #[test]
-    fn macros_niveau_presence() {
+    fn macros_level_presence() {
         let t0 = Instant::now();
         let mut st = LinkState::default();
         st.apply(&Incoming::Event(Event::Macro { slot: 3, index: 8, value: 0.75 }), t0);

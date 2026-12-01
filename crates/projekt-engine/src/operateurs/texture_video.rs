@@ -1,7 +1,7 @@
 //! `texture.video` : lecture d'un fichier vidéo.
 //!
 //! - Le décodage (NVDEC, VAAPI, D3D11VA ou logiciel, voir `HwBackend::Auto`) tourne dans un
-//!   fil dédié (`projekt_video::Lecteur`) qui remplit une file d'images bornée : le fil de
+//!   fil dédié (`projekt_video::Player`) qui remplit une file d'images bornée : le fil de
 //!   rendu ne décode jamais, il choisit seulement l'image à afficher.
 //! - Les images arrivent en NV12 (8 bits 4:2:0) et sont téléversées en deux textures (Y en R8,
 //!   UV en RG8) ; un shader les convertit en RGB (matrice et plage du flux). Les vidéos plus
@@ -19,7 +19,7 @@
 mod lecture {
     use std::time::{Duration, Instant};
 
-    use projekt_video::{FrameFormat, HwBackend, Lecteur, Matrice, VideoFrame};
+    use projekt_video::{FrameFormat, HwBackend, Player, YuvMatrix, VideoFrame};
 
     use crate::fichiers::{Ajustement, WGSL_AJUSTEMENT, resoudre_chemin};
     use crate::{Contexte, Operateur, Params, Resultat, TextureNoeud, Uniformes, entete, operateur};
@@ -176,7 +176,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     }
 
     pub struct Video {
-        lecteur: Option<Lecteur>,
+        lecteur: Option<Player>,
         /// Fichier et accélérateur du lecteur en cours.
         ouvert: Option<(std::path::PathBuf, i32, bool)>,
         plans: Option<Planes>,
@@ -193,7 +193,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
         plage_complete: bool,
         /// Disposition et paramètres de conversion de l'image courante.
         unite: f32,
-        matrice: Matrice,
+        matrice: YuvMatrix,
         /// Rotation (degrés, sens inverse des aiguilles) et rapport d'aspect des pixels.
         rotation: i32,
         sar: f64,
@@ -216,7 +216,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 dessine: None,
                 plage_complete: false,
                 unite: 256.0,
-                matrice: Matrice::default(),
+                matrice: YuvMatrix::default(),
                 rotation: 0,
                 sar: 1.0,
                 mouvement: None,
@@ -230,7 +230,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             1 => HwBackend::Cuda,
             2 => HwBackend::D3d11va,
             3 => HwBackend::Vaapi,
-            4 => HwBackend::Aucun,
+            4 => HwBackend::Software,
             _ => HwBackend::Auto,
         }
     }
@@ -240,7 +240,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             HwBackend::Cuda => "NVDEC (CUDA)",
             HwBackend::D3d11va => "D3D11VA",
             HwBackend::Vaapi => "VAAPI",
-            HwBackend::Aucun => "logiciel",
+            HwBackend::Software => "logiciel",
             HwBackend::Auto => "auto",
         }
     }
@@ -254,7 +254,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             };
             let (lc, hc) = match disposition {
                 Disposition::Nv12 => (l.div_ceil(2), h.div_ceil(2)),
-                Disposition::Yuv16 => (f.chroma_largeur, f.chroma_hauteur),
+                Disposition::Yuv16 => (f.uv_width, f.uv_height),
             };
             let identique = |p: &Planes| {
                 (p.largeur, p.hauteur, p.chroma_largeur, p.chroma_hauteur, p.disposition) == (l, h, lc, hc, disposition)
@@ -318,16 +318,16 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(lc * octets_uv), rows_per_image: Some(hc) },
                 wgpu::Extent3d { width: lc, height: hc, depth_or_array_layers: 1 },
             );
-            self.plage_complete = f.plage_complete;
-            self.unite = f.unite;
-            self.matrice = f.matrice;
+            self.plage_complete = f.full_range;
+            self.unite = f.unit;
+            self.matrice = f.matrix;
             Ok(())
         }
 
         /// Téléverse le champ de mouvement de l'image (RG16Float, un texel par cellule).
         fn televerser_mouvement(&mut self, ctx: &Contexte<'_>, f: &VideoFrame) {
-            let Some(champ) = &f.mouvement else { return };
-            let (l, h) = (champ.largeur, champ.hauteur);
+            let Some(champ) = &f.motion else { return };
+            let (l, h) = (champ.width, champ.height);
             if self.mouvement.as_ref().is_none_or(|t| (t.largeur, t.hauteur) != (l, h)) {
                 let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("projekt.video.mouvement"),
@@ -346,7 +346,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             let t = self.mouvement.as_ref().unwrap();
             ctx.queue.write_texture(
                 t.texture.as_image_copy(),
-                &champ.en_f16(),
+                &champ.to_f16(),
                 wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(l * 4), rows_per_image: Some(h) },
                 wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
             );
@@ -398,7 +398,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
         fn texte_info(&self) -> Option<String> {
             let l = self.lecteur.as_ref()?;
             let Some(i) = l.info() else {
-                return l.erreur().is_none().then(|| "ouverture...".to_string());
+                return l.error().is_none().then(|| "ouverture...".to_string());
             };
             let cadence = if self.cadence.valeur > 0.0 { format!("{:.1}", self.cadence.valeur) } else { "--".into() };
             let mut t = format!(
@@ -417,7 +417,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             if i.rotation != 0 {
                 t.push_str(&format!(" | rotation {} deg", i.rotation));
             }
-            if i.mouvement {
+            if i.motion {
                 t.push_str(" | vecteurs de mouvement");
             }
             if !i.notes.is_empty() {
@@ -432,7 +432,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             // L'ouverture et l'arrivée des premières images se font dans le fil de décodage.
             params.booleen("lecture")
                 || params.entier("mode_temps") == 1
-                || self.lecteur.as_ref().is_some_and(|l| l.en_ouverture() || l.courante().is_none())
+                || self.lecteur.as_ref().is_some_and(|l| l.is_opening() || l.current().is_none())
         }
 
         fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
@@ -455,7 +455,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 // reprend à la position où elle en était.
                 let meme_fichier = self.ouvert.as_ref().is_some_and(|(c, _, _)| *c == chemin);
                 let reprise = self.derniere_position;
-                self.lecteur = Some(Lecteur::ouvrir_avec(chemin.clone(), accelerateur(choix_hw), mouvement));
+                self.lecteur = Some(Player::open_with(chemin.clone(), accelerateur(choix_hw), mouvement));
                 self.ouvert = Some((chemin, choix_hw, mouvement));
                 self.plans = None;
                 self.dessine = None;
@@ -469,15 +469,15 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 self.mouvement = None;
             }
             let cale = ctx.params.entier("mode_temps") == 1;
-            let duree = self.lecteur.as_ref().map_or(0.0, |l| l.duree());
+            let duree = self.lecteur.as_ref().map_or(0.0, |l| l.duration());
             let position = self.position(ctx, duree);
             self.derniere_position = Some(position);
 
             let lecteur = self.lecteur.as_mut().unwrap();
-            lecteur.definir_boucle(ctx.params.booleen("boucle"));
+            lecteur.set_looping(ctx.params.booleen("boucle"));
             // En mode calé, le moteur attend l'image voulue (ouverture comprise).
-            let nouvelle = lecteur.avancer_vers(position, cale.then_some(ATTENTE_CALE));
-            if let Some(e) = lecteur.erreur() {
+            let nouvelle = lecteur.advance_to(position, cale.then_some(ATTENTE_CALE));
+            if let Some(e) = lecteur.error() {
                 let e = e.to_string();
                 self.info = None;
                 return Err(e);
@@ -490,14 +490,14 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             if let Some(i) = lecteur.info() {
                 (self.rotation, self.sar) = (i.rotation, i.sar);
             }
-            let televersement = match lecteur.courante() {
+            let televersement = match lecteur.current() {
                 Some(f) if nouvelle => {
                     self.televerser_mouvement(ctx, f);
                     self.televerser(ctx, f)
                 }
                 _ => Ok(()),
             };
-            let pts = lecteur.courante().and_then(|f| f.pts_secondes).map(|s| (s * 1e6) as u64);
+            let pts = lecteur.current().and_then(|f| f.pts_seconds).map(|s| (s * 1e6) as u64);
             self.lecteur = Some(lecteur);
             televersement?;
             self.info = self.texte_info();
@@ -540,7 +540,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
         /// Prêt dès qu'une image est affichable, ou en erreur (pas d'attente possible), ou sans
         /// fichier : tant que le décodeur n'a pas fourni sa première image, le nœud ne l'est pas.
         fn pret(&self) -> bool {
-            self.plans.is_some() || self.lecteur.as_ref().is_none_or(|l| l.erreur().is_some())
+            self.plans.is_some() || self.lecteur.as_ref().is_none_or(|l| l.error().is_some())
         }
 
         fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {

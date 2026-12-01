@@ -41,7 +41,7 @@ use crate::master::{self, Effet, Pilotage};
 use crate::projet::{Configuration, Projet, enregistrer_document, poser_scene};
 use crate::sync::{self, Miroir, appliquer};
 use crate::theme;
-use projekt_audio::Genre;
+use projekt_audio::DeviceKind;
 use crate::toasts::{Niveau, Toasts};
 use crate::vue::{self, Recherche, Vue};
 
@@ -269,7 +269,7 @@ pub struct App {
     edition_ableton: Option<Ableton>,
     /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
     /// Périphériques proposés par `audio.analyse`, avec leur catégorie (son joué ou entrée).
-    peripheriques_audio: Vec<(String, projekt_audio::Genre)>,
+    peripheriques_audio: Vec<(String, projekt_audio::DeviceKind)>,
     /// Depuis quand chaque nœud `audio.analyse` capte un périphérique ouvert sans son.
     silences: crate::diagnostic_audio::Silences,
     peripheriques_maj: Option<Instant>,
@@ -2099,7 +2099,7 @@ impl App {
         let Some(noeud) = self.projet.history.graph().node(n).cloned() else { return };
         let Some(def) = registry().get(&noeud.kind) else { return };
         if noeud.kind == "audio.analyse" && self.peripheriques_maj.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
-            self.peripheriques_audio = projekt_audio::peripheriques_par_genre();
+            self.peripheriques_audio = projekt_audio::devices_by_kind();
             self.peripheriques_maj = Some(Instant::now());
         }
         let categorie = theme::categorie(&def.id, &def.categorie);
@@ -3406,7 +3406,7 @@ enum ChoixAudio {
 /// Entrée de la liste « Son à analyser » désignée par la valeur enregistrée `courant` : le nom lui-même
 /// s'il est proposé, sinon l'entrée équivalente d'un ancien nom (« xxx.monitor » devient
 /// « sortie : <description> », voir `equivalent`). `None` : nom inconnu, affiché « (indisponible) ».
-fn entree_source(courant: &str, liste: &[(String, Genre)], equivalent: impl Fn(&str) -> Option<String>) -> Option<String> {
+fn entree_source(courant: &str, liste: &[(String, DeviceKind)], equivalent: impl Fn(&str) -> Option<String>) -> Option<String> {
     if liste.iter().any(|(nom, _)| nom == courant) {
         return Some(courant.to_string());
     }
@@ -3415,9 +3415,9 @@ fn entree_source(courant: &str, liste: &[(String, Genre)], equivalent: impl Fn(&
 
 /// Entrées de la liste « Son à analyser » regroupées : (sorties, entrées), chacune dans l'ordre de la liste.
 /// La sortie système, en tête, fait partie des sorties.
-fn groupes_source(liste: &[(String, Genre)]) -> (Vec<&str>, Vec<&str>) {
-    let sorties = liste.iter().filter(|(_, g)| *g != Genre::Entree).map(|(nom, _)| nom.as_str()).collect();
-    let entrees = liste.iter().filter(|(_, g)| *g == Genre::Entree).map(|(nom, _)| nom.as_str()).collect();
+fn groupes_source(liste: &[(String, DeviceKind)]) -> (Vec<&str>, Vec<&str>) {
+    let sorties = liste.iter().filter(|(_, g)| *g != DeviceKind::Input).map(|(nom, _)| nom.as_str()).collect();
+    let entrees = liste.iter().filter(|(_, g)| *g == DeviceKind::Input).map(|(nom, _)| nom.as_str()).collect();
     (sorties, entrees)
 }
 
@@ -3425,9 +3425,9 @@ fn groupes_source(liste: &[(String, Genre)]) -> (Vec<&str>, Vec<&str>) {
 /// les entrées (micro, carte son), puis le mode Fichier. Un ancien nom de monitor est affiché comme
 /// la sortie qu'il désigne ; un nom vraiment inconnu reste sélectionné, marqué « indisponible ».
 /// Renvoie le choix fait à cette image, s'il y en a un.
-fn choix_source_audio(ui: &mut egui::Ui, noeud: NodeId, courant: &str, fichier: bool, liste: &[(String, Genre)]) -> (Option<ChoixAudio>, Rect) {
+fn choix_source_audio(ui: &mut egui::Ui, noeud: NodeId, courant: &str, fichier: bool, liste: &[(String, DeviceKind)]) -> (Option<ChoixAudio>, Rect) {
     const ENTREE_DEFAUT: &str = "entrée par défaut du système";
-    let entree = entree_source(courant, liste, projekt_audio::nom_affiche);
+    let entree = entree_source(courant, liste, projekt_audio::display_name);
     let connu = courant.is_empty() || entree.is_some();
     let texte = if fichier {
         "Fichier audio".to_string()
@@ -3484,21 +3484,21 @@ mod tests {
     }
 
     /// Liste de test : sortie système, une sortie précise, une entrée et une seconde entrée.
-    fn liste_test() -> Vec<(String, Genre)> {
+    fn liste_test() -> Vec<(String, DeviceKind)> {
         vec![
-            ("Micro".to_string(), Genre::Entree),
-            (projekt_audio::SORTIE_SYSTEME.to_string(), Genre::SortieSysteme),
-            ("sortie : Carte USB".to_string(), Genre::SortieLoopback),
-            ("Carte son".to_string(), Genre::Entree),
+            ("Micro".to_string(), DeviceKind::Input),
+            (projekt_audio::SYSTEM_OUTPUT.to_string(), DeviceKind::SystemOutput),
+            ("sortie : Carte USB".to_string(), DeviceKind::LoopbackOutput),
+            ("Carte son".to_string(), DeviceKind::Input),
         ]
     }
 
-    /// Équivalent d'un ancien nom de monitor, comme `projekt_audio::nom_affiche` le fait pour
+    /// Équivalent d'un ancien nom de monitor, comme `projekt_audio::display_name` le fait pour
     /// une sortie connue (ici : une seule, « Carte USB »).
     fn equivalent_test(nom: &str) -> Option<String> {
         match nom {
             "alsa_output.usb.monitor" => Some("sortie : Carte USB".into()),
-            "@DEFAULT_MONITOR@" => Some(projekt_audio::SORTIE_SYSTEME.into()),
+            "@DEFAULT_MONITOR@" => Some(projekt_audio::SYSTEM_OUTPUT.into()),
             _ => None,
         }
     }
@@ -3507,7 +3507,7 @@ mod tests {
     fn la_liste_regroupe_les_sorties_puis_les_entrees() {
         let liste = liste_test();
         let (sorties, entrees) = groupes_source(&liste);
-        assert_eq!(sorties, [projekt_audio::SORTIE_SYSTEME, "sortie : Carte USB"]);
+        assert_eq!(sorties, [projekt_audio::SYSTEM_OUTPUT, "sortie : Carte USB"]);
         assert_eq!(entrees, ["Micro", "Carte son"]);
     }
 
@@ -3521,7 +3521,7 @@ mod tests {
         );
         assert_eq!(
             entree_source("@DEFAULT_MONITOR@", &liste, equivalent_test).as_deref(),
-            Some(projekt_audio::SORTIE_SYSTEME)
+            Some(projekt_audio::SYSTEM_OUTPUT)
         );
         // Un nom déjà proposé reste tel quel, sans passer par l'équivalence.
         assert_eq!(entree_source("Micro", &liste, equivalent_test).as_deref(), Some("Micro"));

@@ -1,5 +1,5 @@
 //! `audio.lecteur` : lit un fichier audio (mp3, wav, flac, ogg), le joue sur une sortie audio
-//! et publie transport et analyse du son du fichier (voir `projekt_audio::LecteurFichier`).
+//! et publie transport et analyse du son du fichier (voir `projekt_audio::FilePlayer`).
 //!
 //! Canaux : `playing` (0/1), `bpm`, `beats`, `beat`, `bar`, `pulse` (mêmes noms et mêmes
 //! sens que `ableton.transport`, le nœud peut le remplacer dans un graphe), `position` et
@@ -18,7 +18,7 @@
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use projekt_audio::{LecteurFichier, NOMS_CANAUX, Piste};
+use projekt_audio::{FilePlayer, CHANNEL_NAMES, Track};
 
 use crate::fichiers::resoudre_chemin;
 use crate::{Contexte, Operateur, Params, Resultat, operateur};
@@ -30,12 +30,12 @@ const CANAUX_TRANSPORT: [&str; 8] = ["playing", "bpm", "beats", "beat", "bar", "
 
 struct Chargement {
     fichier: String,
-    recu: Receiver<Result<Piste, String>>,
+    recu: Receiver<Result<Track, String>>,
 }
 
 #[derive(Default)]
 struct LecteurAudio {
-    lecteur: Option<LecteurFichier>,
+    lecteur: Option<FilePlayer>,
     /// Fichier (valeur du paramètre) du lecteur chargé ou en cours de chargement.
     fichier: String,
     chargement: Option<Chargement>,
@@ -63,7 +63,7 @@ impl LecteurAudio {
         let chemin = resoudre_chemin(fichier, ctx.dossier_projet);
         let (tx, rx) = mpsc::channel();
         let lance = std::thread::Builder::new().name("projekt-audio-decodage".into()).spawn(move || {
-            let _ = tx.send(projekt_audio::decoder(&chemin));
+            let _ = tx.send(projekt_audio::decode_file(&chemin));
         });
         match lance {
             Ok(_) => self.chargement = Some(Chargement { fichier: fichier.to_string(), recu: rx }),
@@ -75,7 +75,7 @@ impl LecteurAudio {
         let Some(c) = self.chargement.as_ref() else { return };
         match c.recu.try_recv() {
             Ok(Ok(piste)) => {
-                self.lecteur = Some(LecteurFichier::depuis_piste(piste));
+                self.lecteur = Some(FilePlayer::from_track(piste));
                 self.chargement = None;
             }
             Ok(Err(e)) => {
@@ -110,40 +110,40 @@ impl Operateur for LecteurAudio {
         let vitesse = f64::from(ctx.params.float("vitesse").max(0.0));
         let Some(lecteur) = self.lecteur.as_mut() else {
             return Ok(Resultat::Canaux(
-                CANAUX_TRANSPORT.iter().chain(NOMS_CANAUX.iter()).map(|n| (n.to_string(), 0.0)).collect(),
+                CANAUX_TRANSPORT.iter().chain(CHANNEL_NAMES.iter()).map(|n| (n.to_string(), 0.0)).collect(),
             ));
         };
 
         let device = ctx.params.texte("device");
         let a_changer = self.device.as_ref().is_none_or(|d| *d != device);
-        let a_reessayer = !lecteur.sortie_ouverte()
+        let a_reessayer = !lecteur.is_output_open()
             && self.derniere_tentative.is_none_or(|t| maintenant.saturating_duration_since(t) >= DELAI_NOUVEL_ESSAI);
         if a_changer || a_reessayer {
             // L'échec n'est pas une erreur du nœud : l'horloge interne prend le relais.
-            let _ = lecteur.sortie(&device);
+            let _ = lecteur.open_output(&device);
             self.device = Some(device);
             self.derniere_tentative = Some(maintenant);
         }
 
-        lecteur.set_boucle(ctx.params.booleen("boucle"));
-        lecteur.set_vitesse(vitesse as f32);
+        lecteur.set_loop(ctx.params.booleen("boucle"));
+        lecteur.set_speed(vitesse as f32);
         lecteur.set_volume(ctx.params.float("volume"));
-        lecteur.set_muet(ctx.params.booleen("muet"));
+        lecteur.set_muted(ctx.params.booleen("muet"));
         let depart = ctx.params.float("depart");
         if self.depart_prec != Some(depart) {
-            lecteur.aller_a(f64::from(depart));
+            lecteur.seek(f64::from(depart));
             self.depart_prec = Some(depart);
         }
         let lecture = ctx.params.booleen("lecture");
         if self.lecture_prec != Some(lecture) {
             if lecture {
-                lecteur.lire();
+                lecteur.play();
             } else {
                 lecteur.pause();
             }
             self.lecture_prec = Some(lecture);
         }
-        lecteur.mettre_a_jour(maintenant);
+        lecteur.update(maintenant);
 
         let (beats, beat, bar, pulse) = projekt_audio::transport(
             lecteur.position(),
@@ -154,20 +154,20 @@ impl Operateur for LecteurAudio {
             vitesse,
         );
         let transport = [
-            if lecteur.lecture() { 1.0 } else { 0.0 },
+            if lecteur.is_playing() { 1.0 } else { 0.0 },
             (bpm * vitesse) as f32,
             beats as f32,
             beat,
             bar,
             pulse,
             lecteur.position() as f32,
-            lecteur.duree() as f32,
+            lecteur.duration() as f32,
         ];
-        let analyse = lecteur.analyse().valeurs();
+        let analyse = lecteur.analyze().values();
         Ok(Resultat::Canaux(
             CANAUX_TRANSPORT
                 .iter()
-                .chain(NOMS_CANAUX.iter())
+                .chain(CHANNEL_NAMES.iter())
                 .zip(transport.into_iter().chain(analyse))
                 .map(|(nom, v)| (nom.to_string(), v))
                 .collect(),
@@ -179,20 +179,20 @@ impl Operateur for LecteurAudio {
             return Some("chargement du fichier...".into());
         }
         let l = self.lecteur.as_ref()?;
-        let sortie = match (l.sortie_ouverte(), l.erreur_sortie()) {
+        let sortie = match (l.is_output_open(), l.output_error()) {
             (true, _) => "sortie audio".to_string(),
             (false, Some(e)) => format!("sans son, horloge interne ({e})"),
             (false, None) => "sans son, horloge interne".to_string(),
         };
-        Some(format!("{:.1} s, {} Hz, {sortie}", l.duree(), l.frequence()))
+        Some(format!("{:.1} s, {} Hz, {sortie}", l.duration(), l.sample_rate()))
     }
 
     fn commande(&mut self, nom: &str, valeur: f32) -> Result<(), String> {
         let l = self.lecteur.as_mut().ok_or("aucun fichier audio chargé dans ce nœud")?;
         match nom {
-            "lecture" => l.lire(),
+            "lecture" => l.play(),
             "pause" => l.pause(),
-            "aller_a" => l.aller_a(f64::from(valeur)),
+            "aller_a" => l.seek(f64::from(valeur)),
             autre => return Err(format!("commande inconnue : {autre} (lecture, pause, aller_a)")),
         }
         Ok(())

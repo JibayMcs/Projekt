@@ -1,4 +1,4 @@
-//! Thread de réception UDP et poignée côté application.
+//! UDP receiving thread and application-side handle.
 
 use crate::state::{LinkSnapshot, LinkState};
 use projekt_link_core::osc::{Incoming, Status, decode_incoming, encode_status};
@@ -10,16 +10,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// Nombre maximal de commandes en attente (les plus anciennes sont perdues au-delà).
+/// Maximum number of pending commands (the oldest are dropped beyond it).
 const MAX_CONTROLS: usize = 256;
 
-/// Ce que l'application fournit à Projekt Link Master dans `/projekt/status`.
+/// What the application provides to Projekt Link Master in `/projekt/status`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusInfo {
     pub scene: String,
-    /// 0 désarmée, 1 armée, 2 enregistre (toujours 0 pour l'instant)
+    /// 0 disarmed, 1 armed, 2 recording (always 0 for now)
     pub capture: i32,
-    /// -1 aucun export, 0 à 1 en cours
+    /// -1 no export, 0 to 1 in progress
     pub export_progress: f32,
     pub message: String,
 }
@@ -35,7 +35,7 @@ struct Shared {
     state: LinkState,
     controls: VecDeque<Control>,
     status: StatusInfo,
-    /// adresse source du dernier `hello` de kind master
+    /// source address of the last `hello` of kind master
     master: Option<SocketAddr>,
 }
 
@@ -58,7 +58,7 @@ fn status_bytes(info: &StatusInfo) -> Vec<u8> {
     buf
 }
 
-/// Poignée de la réception : arrête le thread à la destruction.
+/// Receiving handle: stops the thread when dropped.
 pub struct LinkHandle {
     shared: Arc<Mutex<Shared>>,
     socket: UdpSocket,
@@ -67,12 +67,12 @@ pub struct LinkHandle {
 }
 
 impl LinkHandle {
-    /// Écoute sur 127.0.0.1, port `PROJEKT_LINK_PORT` ou 47810.
+    /// Listens on 127.0.0.1, port `PROJEKT_LINK_PORT` or 47810.
     pub fn start() -> std::io::Result<Self> {
         Self::start_on(SocketAddr::from(([127, 0, 0, 1], projekt_link_core::port_from_env())))
     }
 
-    /// Écoute sur l'adresse donnée (port 0 : choisi par le système, voir `local_addr`).
+    /// Listens on the given address (port 0: chosen by the system, see `local_addr`).
     pub fn start_on(addr: SocketAddr) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
@@ -90,7 +90,7 @@ impl LinkHandle {
         self.socket.local_addr()
     }
 
-    /// Copie de l'état à l'instant présent (verrou tenu le temps de la copie).
+    /// Copy of the current state (lock held only for the duration of the copy).
     pub fn snapshot(&self) -> LinkSnapshot {
         self.snapshot_at(Instant::now())
     }
@@ -99,12 +99,12 @@ impl LinkHandle {
         LinkSnapshot { state: lock(&self.shared).state.clone(), at }
     }
 
-    /// Vide la file des commandes du Master (scene, black, fullscreen, capture, export, export_cancel).
+    /// Drains the Master command queue (scene, black, fullscreen, capture, export, export_cancel).
     pub fn drain_controls(&self) -> Vec<Control> {
         lock(&self.shared).controls.drain(..).collect()
     }
 
-    /// Fournit l'état à annoncer au Master ; renvoyé tout de suite s'il a changé.
+    /// Provides the state to announce to the Master; sent right away if it changed.
     pub fn set_status(&self, info: StatusInfo) {
         let target = {
             let mut sh = lock(&self.shared);
@@ -119,7 +119,7 @@ impl LinkHandle {
         }
     }
 
-    /// Raccourci : scène, avancement d'export (-1 aucun) et message ; capture reste à 0.
+    /// Shortcut: scene, export progress (-1 none) and message; capture stays at 0.
     pub fn set_status_parts(&self, scene: &str, export_progress: f32, message: &str) {
         let mut info = lock(&self.shared).status.clone();
         info.scene = scene.into();
@@ -187,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn reception_de_tous_les_messages() {
+    fn receives_all_messages() {
         let h = handle();
         let dest = h.local_addr().unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -209,7 +209,7 @@ mod tests {
             encode_event(&mut b, &ev);
             tx.send_to(&b, dest).unwrap();
         }
-        // octets invalides ignorés
+        // invalid bytes ignored
         tx.send_to(b"n'importe quoi", dest).unwrap();
         assert!(wait_for(|| h.snapshot().transport().playing));
         let s = h.snapshot();
@@ -241,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn reponse_status_au_master() {
+    fn status_reply_to_master() {
         let h = handle();
         let dest = h.local_addr().unwrap();
         h.set_status_parts("Intro", -1.0, "pret");
@@ -257,7 +257,7 @@ mod tests {
             st,
             Status { connected: true, scene: "Intro".into(), capture: 0, export_progress: -1.0, message: "pret".into() }
         );
-        // changement d'état : renvoyé sans nouveau hello
+        // state change: sent again without a new hello
         h.set_status_parts("Drop", 0.5, "export");
         let n = master.recv(&mut rx).unwrap();
         let st = decode_status(&rx[..n]).unwrap();
@@ -265,7 +265,7 @@ mod tests {
     }
 
     #[test]
-    fn pas_de_reponse_hors_master() {
+    fn no_reply_outside_master() {
         let h = handle();
         let dest = h.local_addr().unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
