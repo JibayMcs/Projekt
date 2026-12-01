@@ -1,5 +1,5 @@
-//! Cote Master : demarrage du thread reseau (envoi, audio, reception de status) et API interne
-//! non audio que l'interface appelle (plein ecran, export, lancement de Projekt).
+//! Master side: starting the network thread (send, audio, status reception) and the internal
+//! non-audio API the interface calls (full screen, export, launching Projekt).
 
 use crate::emitter::Emitter;
 use crate::launch::{launch_projekt, LaunchOutcome};
@@ -19,20 +19,20 @@ struct Inner {
     lost: Arc<AtomicU64>,
 }
 
-/// Poignee clonable pour l'interface. Le thread reseau s'arrete quand la derniere copie
-/// (et l'emetteur) est detruite. Aucune de ces methodes n'est a appeler depuis `process()`.
+/// Cloneable handle for the interface. The network thread stops when the last copy
+/// (and the emitter) is dropped. None of these methods may be called from `process()`.
 #[derive(Clone)]
 pub struct MasterApi {
     inner: Arc<Inner>,
 }
 
 impl MasterApi {
-    /// Etat de Projekt (connecte si un status est arrive il y a moins de 5 s).
+    /// Projekt state (connected if a status arrived less than 5 s ago).
     pub fn status(&self) -> StatusSnapshot {
         self.inner.status.snapshot()
     }
 
-    /// Nombre de blocs audio perdus parce que la file etait pleine.
+    /// Number of audio blocks lost because the queue was full.
     pub fn lost_blocks(&self) -> u64 {
         self.inner.lost.load(Ordering::Relaxed)
     }
@@ -49,7 +49,7 @@ impl MasterApi {
         self.send(Control::Export { width, height, fps })
     }
 
-    /// Export avec les valeurs par defaut du contrat (3840 x 2160, 60 i/s).
+    /// Export with the contract default values (3840 x 2160, 60 fps).
     pub fn export_default(&self) -> std::io::Result<()> {
         let (w, h, f) = DEFAULT_EXPORT;
         self.export(w, h, f)
@@ -59,13 +59,13 @@ impl MasterApi {
         self.send(Control::ExportCancel)
     }
 
-    /// Lance Projekt (chemin vide = chemin par defaut), sauf s'il repond deja.
+    /// Launches Projekt (empty path = default path), unless it already responds.
     pub fn launch_projekt(&self, path: &str) -> Result<LaunchOutcome, String> {
         launch_projekt(path, &self.inner.status)
     }
 }
 
-/// Demarre le Master vers 127.0.0.1:port (variable `PROJEKT_LINK_PORT`).
+/// Starts the Master towards 127.0.0.1:port (variable `PROJEKT_LINK_PORT`).
 pub fn start_master(initial_slot: u8) -> std::io::Result<(Emitter, MasterApi)> {
     let addr = SocketAddr::from(([127, 0, 0, 1], crate::port_from_env()));
     start_master_to(addr, initial_slot)
@@ -109,19 +109,19 @@ mod tests {
     }
 
     #[test]
-    fn bouclage_control_audio_et_status() {
+    fn loopback_control_audio_and_status() {
         let projekt = UdpSocket::bind("127.0.0.1:0").unwrap();
         projekt.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let (mut em, api) = start_master_to(projekt.local_addr().unwrap(), 16).unwrap();
 
-        // hello kind master, slot 16
+        // hello of kind master, slot 16
         let (hello, from) = recv(&projekt);
         let mut e = Vec::new();
         osc::encode_hello(&mut e, 16, "master", crate::VERSION);
         assert_eq!(hello, e);
 
-        // control : commandes automatisees. Le premier bloc n'envoie pas `capture` (etat initial non
-        // synchronise) : il est envoye au changement, au bloc suivant.
+        // control: automated commands. The first block does not send `capture` (initial state not
+        // synchronized): it is sent on change, at the next block.
         em.process(&frame(MasterState { scene: 5, black: 0.25, capture: false }));
         em.process(&frame(MasterState { scene: 5, black: 0.25, capture: true }));
         let mut got_control = Vec::new();
@@ -144,7 +144,7 @@ mod tests {
         }
         assert_eq!(got_control, want);
 
-        // control : API interne de l'interface (partie non audio)
+        // control: internal interface API (non-audio part)
         api.fullscreen(true).unwrap();
         api.export(1920, 1080, 30).unwrap();
         api.export_cancel().unwrap();
@@ -163,7 +163,7 @@ mod tests {
             }
         }
 
-        // audio : un bloc de 512 trames pendant la capture
+        // audio: one block of 512 frames during the capture
         let l = vec![0.25f32; 512];
         let r = vec![-0.25f32; 512];
         em.capture_audio(&l, &r, 96000, 4.0, 120.0, 48000.0, true, true);
@@ -186,7 +186,7 @@ mod tests {
             }
         }
 
-        // status : Projekt repond a la source du hello, l'etat partage est mis a jour
+        // status: Projekt replies to the hello source, the shared state is updated
         assert!(!api.status().connected);
         let st = osc::Status {
             connected: true,
@@ -211,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn lancement_ignore_si_projekt_repond() {
+    fn launch_ignored_if_projekt_responds() {
         let projekt = UdpSocket::bind("127.0.0.1:0").unwrap();
         projekt.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
         let (_em, api) = start_master_to(projekt.local_addr().unwrap(), 16).unwrap();

@@ -1,5 +1,5 @@
-//! Encodage OSC 1.0 a la main (un message par datagramme, pas de bundle).
-//! `i` = int32 big-endian, `f` = float32 big-endian, `s` = chaine terminee par NUL, alignee sur 4 octets.
+//! Hand-written OSC 1.0 encoding (one message per datagram, no bundle).
+//! `i` = int32 big-endian, `f` = float32 big-endian, `s` = NUL-terminated string, aligned on 4 bytes.
 
 use crate::{AudioBlock, Control, Event};
 
@@ -23,8 +23,8 @@ fn put_d(out: &mut Vec<u8>, v: f64) {
 fn put_h(out: &mut Vec<u8>, v: i64) {
     out.extend_from_slice(&v.to_be_bytes());
 }
-#[allow(dead_code)] // le flux audio ecrit son blob sans copie intermediaire ; put_b sert de reference testee
-/// Blob : int32 taille, octets, complete a un multiple de 4 par des zeros.
+#[allow(dead_code)] // the audio stream writes its blob without an intermediate copy; put_b is a tested reference
+/// Blob: int32 size, bytes, padded to a multiple of 4 with zeros.
 fn put_b(out: &mut Vec<u8>, bytes: &[u8]) {
     put_i(out, bytes.len() as i32);
     out.extend_from_slice(bytes);
@@ -43,7 +43,7 @@ pub fn encode_hello(out: &mut Vec<u8>, slot: u8, kind: &str, version: &str) {
     put_str(out, version);
 }
 
-/// `/projekt/control` : `s action` puis les arguments de l'action (voir le contrat, version 2).
+/// `/projekt/control`: `s action` then the action arguments (see the contract, version 2).
 pub fn encode_control(out: &mut Vec<u8>, c: &Control) {
     out.clear();
     put_str(out, "/projekt/control");
@@ -82,7 +82,7 @@ pub fn encode_control(out: &mut Vec<u8>, c: &Control) {
     }
 }
 
-/// `/projekt/audio ,hdiib samplePos beats sampleRate channels pcm` (pcm : int16 little-endian entrelace).
+/// `/projekt/audio ,hdiib samplePos beats sampleRate channels pcm` (pcm: interleaved little-endian int16).
 pub fn encode_audio(out: &mut Vec<u8>, b: &AudioBlock) {
     out.clear();
     put_str(out, "/projekt/audio");
@@ -101,7 +101,7 @@ pub fn encode_audio(out: &mut Vec<u8>, b: &AudioBlock) {
     }
 }
 
-/// `/projekt/status ,isifs connected scene capture exportProgress message` (cote Projekt, utile aux tests).
+/// `/projekt/status ,isifs connected scene capture exportProgress message` (Projekt side, useful for tests).
 pub fn encode_status(out: &mut Vec<u8>, s: &Status) {
     out.clear();
     put_str(out, "/projekt/status");
@@ -113,14 +113,14 @@ pub fn encode_status(out: &mut Vec<u8>, s: &Status) {
     put_str(out, &s.message);
 }
 
-/// Contenu d'un message `/projekt/status`.
+/// Content of a `/projekt/status` message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Status {
     pub connected: bool,
     pub scene: String,
-    /// 0 desarmee, 1 armee, 2 enregistre
+    /// 0 disarmed, 1 armed, 2 recording
     pub capture: i32,
-    /// -1 aucun export, 0 a 1 en cours
+    /// -1 no export, 0 to 1 in progress
     pub export_progress: f32,
     pub message: String,
 }
@@ -142,7 +142,7 @@ fn take_str(buf: &[u8], pos: &mut usize) -> Option<String> {
     Some(s)
 }
 
-/// Decode un datagramme `/projekt/status`. `None` pour toute autre adresse ou un message mal forme.
+/// Decodes a `/projekt/status` datagram. `None` for any other address or a malformed message.
 pub fn decode_status(buf: &[u8]) -> Option<Status> {
     let mut pos = 0;
     if take_str(buf, &mut pos)? != "/projekt/status" {
@@ -159,7 +159,7 @@ pub fn decode_status(buf: &[u8]) -> Option<Status> {
     Some(Status { connected, scene, capture, export_progress, message })
 }
 
-/// Argument OSC decode (types `i`, `f`, `s`, `h`, `d`, `b` du contrat).
+/// Decoded OSC argument (types `i`, `f`, `s`, `h`, `d`, `b` of the contract).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Arg {
     I(i32),
@@ -170,7 +170,7 @@ pub enum Arg {
     B(Vec<u8>),
 }
 
-/// Decode un datagramme OSC (message simple) en adresse et arguments. `None` si mal forme.
+/// Decodes an OSC datagram (single message) into address and arguments. `None` if malformed.
 pub fn decode_message(buf: &[u8]) -> Option<(String, Vec<Arg>)> {
     let mut pos = 0;
     let addr = take_str(buf, &mut pos)?;
@@ -198,16 +198,16 @@ pub fn decode_message(buf: &[u8]) -> Option<(String, Vec<Arg>)> {
     Some((addr, args))
 }
 
-/// Message recu par Projekt (cote reception).
+/// Message received by Projekt (reception side).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Incoming {
     Hello { slot: u8, kind: String, version: String },
     Event(Event),
-    /// `/projekt/audio` et autres adresses connues mais sans etat a tenir
+    /// `/projekt/audio` and other known addresses without any state to keep
     Ignored,
 }
 
-/// Decode un datagramme du plugin vers Projekt. `None` pour une adresse inconnue ou un message mal forme.
+/// Decodes a datagram from the plugin to Projekt. `None` for an unknown address or a malformed message.
 pub fn decode_incoming(buf: &[u8]) -> Option<Incoming> {
     let (addr, a) = decode_message(buf)?;
     let slot = |v: &Arg| match v {
@@ -259,7 +259,7 @@ pub fn decode_incoming(buf: &[u8]) -> Option<Incoming> {
     }
 }
 
-/// Encode un evenement dans `out` (vide d'abord).
+/// Encodes an event into `out` (cleared first).
 pub fn encode_event(out: &mut Vec<u8>, ev: &Event) {
     out.clear();
     match *ev {
@@ -303,7 +303,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_incoming_aller_retour() {
+    fn decode_incoming_round_trip() {
         let mut b = Vec::new();
         encode_hello(&mut b, 4, "master", "0.2");
         assert_eq!(decode_incoming(&b), Some(Incoming::Hello { slot: 4, kind: "master".into(), version: "0.2".into() }));
@@ -349,7 +349,7 @@ mod tests {
     }
 
     #[test]
-    fn hello_fx_chaine_alignee() {
+    fn hello_fx_aligned_string() {
         let mut v = Vec::new();
         encode_hello(&mut v, 16, "fx", "1.2.3-x");
         let mut e = Vec::new();
@@ -375,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn note_off_velocite_zero() {
+    fn note_off_zero_velocity() {
         let v = enc(Event::Note { slot: 2, note: 127, velocity: 0.0, channel: 16 });
         assert_eq!(&v[v.len() - 12..], &[0, 0, 0, 127, 0, 0, 0, 0, 0, 0, 0, 16]);
     }
@@ -421,7 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn types_d_h_b() {
+    fn types_d_h_b_decoded() {
         let mut o = Vec::new();
         put_d(&mut o, 1.5);
         assert_eq!(o, [0x3f, 0xf8, 0, 0, 0, 0, 0, 0]);
@@ -512,16 +512,16 @@ mod tests {
         e.extend_from_slice(b"/projekt/audio\0\0");
         e.extend_from_slice(b",hdiib\0\0");
         e.extend_from_slice(&[0, 0, 0, 1, 2, 3, 4, 5]);
-        e.extend_from_slice(&[0x40, 0, 0, 0, 0, 0, 0, 0]); // 2.0 en float64
+        e.extend_from_slice(&[0x40, 0, 0, 0, 0, 0, 0, 0]); // 2.0 as float64
         e.extend_from_slice(&[0, 0, 0xbb, 0x80]); // 48000
         e.extend_from_slice(&[0, 0, 0, 2]);
-        e.extend_from_slice(&[0, 0, 0, 8]); // 2 trames * 2 canaux * 2 octets
+        e.extend_from_slice(&[0, 0, 0, 8]); // 2 frames * 2 channels * 2 bytes
         e.extend_from_slice(&[1, 0, 0xff, 0xff, 0x34, 0x12, 0x00, 0x80]);
         assert_eq!(v, e);
     }
 
     #[test]
-    fn status_aller_retour_et_octets() {
+    fn status_round_trip_and_bytes() {
         let s = Status {
             connected: true,
             scene: "Scene 3".into(),
@@ -544,7 +544,7 @@ mod tests {
     }
 
     #[test]
-    fn status_refuse_le_reste() {
+    fn status_rejects_the_rest() {
         assert_eq!(decode_status(b"/projekt/hello\0\0,iss\0\0\0\0"), None);
         assert_eq!(decode_status(&[]), None);
         let mut v = Vec::new();

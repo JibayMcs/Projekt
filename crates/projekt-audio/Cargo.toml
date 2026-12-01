@@ -1,6 +1,6 @@
 [package]
 name = "projekt-audio"
-description = "Capture d'une entrée audio (cpal) et analyse hors rendu : bandes basses, médiums, aigus, niveau et attaques"
+description = "Capture of an audio input (cpal) and analysis outside the render: bass, mids, treble bands, level and attacks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

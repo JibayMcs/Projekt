@@ -1,10 +1,10 @@
-//! Projekt Link : trois plugins VST3 dans un seul binaire.
-//! - "Projekt Link Notes" (instrument, entree MIDI, sortie silencieuse)
-//! - "Projekt Link FX" (effet audio stereo, signal inchange, envoie RMS et crete)
-//! - "Projekt Link Master" (effet audio stereo pour la piste Master : scene, noir, capture, flux audio)
+//! Projekt Link: three VST3 plugins in a single binary.
+//! - "Projekt Link Notes" (instrument, MIDI input, silent output)
+//! - "Projekt Link FX" (stereo audio effect, signal unchanged, sends RMS and peak)
+//! - "Projekt Link Master" (stereo audio effect for the Master track: scene, black, capture, audio stream)
 //!
-//! Dans `process()` : aucune allocation, aucun verrou, aucun reseau. Tout passe par
-//! `projekt_link_core::Emitter` (file SPSC a capacite fixe) vers un thread d'envoi UDP.
+//! In `process()`: no allocation, no lock, no network. Everything goes through
+//! `projekt_link_core::Emitter` (fixed-capacity SPSC queue) to a UDP sending thread.
 
 use nih_plug::prelude::*;
 use projekt_link_core::{Emitter, Frame, Kind, MasterApi, MasterState, SenderHandle, TransportSnapshot};
@@ -71,7 +71,7 @@ impl LinkParams {
     }
 }
 
-/// Etat commun aux deux plugins.
+/// State shared by both plugins.
 struct Link {
     params: Arc<LinkParams>,
     emitter: Option<Emitter>,
@@ -84,7 +84,7 @@ impl Link {
         Self { params: Arc::new(LinkParams::default()), emitter: None, _sender: None, sample_rate: 44100.0 }
     }
 
-    /// Demarre le thread d'envoi (port lu dans PROJEKT_LINK_PORT a ce moment).
+    /// Starts the sending thread (port read from PROJEKT_LINK_PORT at this moment).
     fn start(&mut self, kind: Kind, sample_rate: f32) {
         self.sample_rate = sample_rate;
         if self.emitter.is_none() {
@@ -160,7 +160,7 @@ impl Plugin for ProjektLinkNotes {
     fn process(
         &mut self,
         buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
+        _auxiliary: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let slot = self.link.params.slot.value() as u8;
@@ -168,7 +168,7 @@ impl Plugin for ProjektLinkNotes {
             if let Some(e) = self.link.emitter.as_mut() {
                 match event {
                     NoteEvent::NoteOn { channel, note, velocity, .. } => {
-                        // velocite 0 = note off dans le contrat : un note on a vitesse nulle reste un off
+                        // velocity 0 = note off in the contract: a note on with zero velocity stays an off
                         e.note(slot, note, velocity, channel + 1)
                     }
                     NoteEvent::NoteOff { channel, note, .. } => e.note(slot, note, 0.0, channel + 1),
@@ -176,7 +176,7 @@ impl Plugin for ProjektLinkNotes {
                 }
             }
         }
-        // Sort du silence.
+        // Comes out of silence.
         for channel in buffer.as_slice() {
             channel.fill(0.0);
         }
@@ -240,13 +240,13 @@ impl Plugin for ProjektLinkFx {
     fn process(
         &mut self,
         buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
+        _auxiliary: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let samples = buffer.samples();
         let frame = self.link.frame(samples, context.transport());
         if let Some(e) = self.link.emitter.as_mut() {
-            // Le signal passe inchange : on ne fait que le lire.
+            // The signal passes through unchanged: we only read it.
             let ch = buffer.as_slice();
             if ch.len() >= 2 {
                 for i in 0..samples {
@@ -290,16 +290,16 @@ pub struct MasterParams {
     pub macro7: FloatParam,
     #[id = "macro8"]
     pub macro8: FloatParam,
-    /// 0 = ne rien changer ; 1 a 16 = charger la scene correspondante
+    /// 0 = change nothing; 1 to 16 = load the matching scene
     #[id = "scene"]
     pub scene: IntParam,
-    /// fondu au noir de la sortie, 0 a 1
+    /// fade to black of the output, 0 to 1
     #[id = "black"]
     pub black: FloatParam,
     /// capture armee
     #[id = "capture"]
     pub capture: BoolParam,
-    /// Chemin de Projekt, conserve avec le Set (vide = chemin par defaut).
+    /// Projekt path, kept with the Set (empty = default path).
     #[persist = "projekt_path"]
     pub projekt_path: RwLock<String>,
     #[persist = "editor_state"]
@@ -342,8 +342,8 @@ impl MasterParams {
     }
 }
 
-/// Acces a l'API non audio du Master (rempli quand l'hote initialise le plugin) : c'est ce que
-/// l'interface appelle pour le plein ecran, l'export et le lancement de Projekt.
+/// Access to the Master's non-audio API (filled when the host initializes the plugin): this is what
+/// the interface calls for full screen, export and launching Projekt.
 #[derive(Clone, Default)]
 pub struct MasterHandle(Arc<Mutex<Option<MasterApi>>>);
 
@@ -374,12 +374,12 @@ impl Default for ProjektLinkMaster {
 }
 
 impl ProjektLinkMaster {
-    /// Poignee pour l'interface.
+    /// Handle for the interface.
     pub fn handle(&self) -> MasterHandle {
         self.handle.clone()
     }
 
-    /// Lance Projekt avec le chemin conserve dans l'etat du plugin (vide = chemin par defaut).
+    /// Launches Projekt with the path kept in the plugin state (empty = default path).
     pub fn launch_projekt(&self) -> Result<projekt_link_core::LaunchOutcome, String> {
         let path = self.params.projekt_path.read().map(|p| p.clone()).unwrap_or_default();
         match self.handle.api() {
@@ -436,7 +436,7 @@ impl Plugin for ProjektLinkMaster {
     fn process(
         &mut self,
         buffer: &mut Buffer,
-        _aux: &mut AuxiliaryBuffers,
+        _auxiliary: &mut AuxiliaryBuffers,
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let samples = buffer.samples();
@@ -463,7 +463,7 @@ impl Plugin for ProjektLinkMaster {
             master: MasterState { scene: p.scene.value(), black: p.black.value(), capture },
         };
         if let Some(e) = self.emitter.as_mut() {
-            // Le signal passe inchange : on ne fait que le lire.
+            // The signal passes through unchanged: we only read it.
             let ch = buffer.as_slice();
             if ch.len() >= 2 {
                 e.capture_audio(&ch[0][..samples], &ch[1][..samples], sample_pos, beats, bpm, self.sample_rate, capture, t.playing);

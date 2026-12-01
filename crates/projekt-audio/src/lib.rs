@@ -1,34 +1,35 @@
-//! Capture d'une entrée audio (cpal : ALSA ou PipeWire sous Linux, WASAPI sous Windows) et
-//! analyse hors du rendu : FFT, trois bandes basses / médiums / aigus à gain automatique doux,
-//! niveau RMS et attaques par bande (flux spectral à seuil adaptatif).
+//! Capture of an audio input (cpal: ALSA or PipeWire on Linux, WASAPI on Windows) and analysis
+//! outside the render: FFT, three bass / mids / treble bands with a smooth automatic gain, RMS
+//! level and attacks per band (spectral flux with an adaptive threshold).
 //!
-//! - [`Analyseur`] : l'analyse seule, sur des échantillons mono (aucun périphérique requis, c'est
-//!   ce qui est testé).
-//! - [`partage`] : l'entrée d'un périphérique, démarrée au premier usage et partagée entre les
-//!   nœuds qui la demandent ; [`EntreeAudio::instantane`] se lit sans bloquer.
-//! - [`LecteurFichier`] : lecture d'un fichier mp3, wav, flac ou ogg (décodage Rust pur), avec ou
-//!   sans sortie audio, et son analyse.
-//! - [`SORTIE_SYSTEME`] : le son joué par la machine (monitor de la sortie par défaut sous Linux,
-//!   loopback WASAPI sous Windows), proposé en tête de [`peripheriques`], suivi des sorties précises « sortie : <nom> » captées en
-//!   loopback ([`Genre`] distingue les catégories).
+//! - [`Analyzer`]: the analysis alone, on mono samples (no device required, this is what is
+//!   tested).
+//! - [`shared`]: the input of a device, started on first use and shared between the nodes that
+//!   ask for it; [`AudioInput::snapshot`] is read without blocking.
+//! - [`FilePlayer`]: playback of an mp3, wav, flac or ogg file (pure Rust decoding), with or
+//!   without audio output, and its analysis.
+//! - [`SYSTEM_OUTPUT`]: the sound played by the machine (monitor of the default output on Linux,
+//!   WASAPI loopback on Windows), offered first in [`devices`], followed by the specific outputs
+//!   "sortie : <name>" captured in loopback ([`DeviceKind`] tells the categories apart).
 
-mod analyse;
-mod decodage;
-mod lecteur;
+mod analysis;
+mod decoding;
+mod player;
 #[cfg(target_os = "linux")]
 mod pulse;
 mod service;
 
-pub use analyse::{Analyseur, FENETRE, Mesure, PAS};
-pub use decodage::{Piste, decoder};
-pub use lecteur::{LecteurFichier, sorties, transport};
+pub use analysis::{Analyzer, Measure, STEP, WINDOW};
+pub use decoding::{Track, decode_file};
+pub use player::{FilePlayer, outputs, transport};
 pub use service::{
-    EntreeAudio, Genre, Instantane, PREFIXE_SORTIE, SORTIE_SYSTEME, genre_de, nom_affiche, partage,
-    peripheriques, peripheriques_par_genre,
+    AudioInput, DeviceKind, OUTPUT_PREFIX, SYSTEM_OUTPUT, Snapshot, devices, devices_by_kind, display_name,
+    kind_of, shared,
 };
 
-/// Noms des canaux publiés par une entrée, dans l'ordre de [`Instantane::valeurs`].
-pub const NOMS_CANAUX: [&str; 7] = [
+/// Names of the channels published by an input, in the order of [`Snapshot::values`].
+// These are still the old French contract names: the graph/engine task renames them with the node kinds.
+pub const CHANNEL_NAMES: [&str; 7] = [
     "basses",
     "mediums",
     "aigus",

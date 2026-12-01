@@ -1,9 +1,9 @@
-//! Décodage vidéo de Projekt.
+//! Video decoding for Projekt.
 //!
-//! Sans la feature cargo `ffmpeg`, le crate n'expose que les types (images, accélérateurs,
-//! erreurs). Avec la feature, le module [`decoder`] ouvre un fichier, choisit un accélérateur
-//! matériel (NVDEC, D3D11VA, VAAPI), décode, rapatrie les images en mémoire et les convertit
-//! en RGBA ou NV12. Le zéro-copie vers wgpu est hors périmètre (voir docs/video-v3.md).
+//! Without the `ffmpeg` cargo feature, the crate only exposes the types (frames, accelerators,
+//! errors). With the feature, the [`decoder`] module opens a file, picks a hardware accelerator
+//! (NVDEC, D3D11VA, VAAPI), decodes, brings the frames back to memory and converts them
+//! to RGBA or NV12. Zero-copy to wgpu is out of scope (see docs/video-v3.md).
 
 use std::fmt;
 use std::str::FromStr;
@@ -11,43 +11,43 @@ use std::str::FromStr;
 #[cfg(feature = "ffmpeg")]
 pub mod decoder;
 #[cfg(feature = "ffmpeg")]
-pub mod lecteur;
+pub mod player;
 #[cfg(feature = "ffmpeg")]
-pub use lecteur::Lecteur;
+pub use player::Player;
 #[cfg(feature = "ffmpeg")]
 pub use decoder::{DecodeStage, DecoderOptions, StreamInfo, VideoDecoder};
 
-/// Accélérateur matériel demandé pour le décodage.
+/// Hardware accelerator requested for decoding.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HwBackend {
-    /// Choisit le meilleur disponible selon la plateforme, puis le logiciel.
+    /// Picks the best available one for the platform, then software.
     Auto,
-    /// NVDEC via CUDA (cartes NVIDIA, Linux et Windows).
+    /// NVDEC through CUDA (NVIDIA cards, Linux and Windows).
     Cuda,
     /// Direct3D 11 Video Acceleration (Windows).
     D3d11va,
     /// VA-API (Linux : Intel, AMD).
     Vaapi,
-    /// Décodage logiciel uniquement.
-    Aucun,
+    /// Software decoding only.
+    Software,
 }
 
 impl HwBackend {
-    /// Nom court utilisé en ligne de commande et dans les rapports.
-    pub fn nom(self) -> &'static str {
+    /// Short name used on the command line and in reports.
+    pub fn name(self) -> &'static str {
         match self {
             HwBackend::Auto => "auto",
             HwBackend::Cuda => "cuda",
             HwBackend::D3d11va => "d3d11va",
             HwBackend::Vaapi => "vaapi",
-            HwBackend::Aucun => "aucun",
+            HwBackend::Software => "aucun",
         }
     }
 }
 
 impl fmt::Display for HwBackend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.nom())
+        f.write_str(self.name())
     }
 }
 
@@ -59,168 +59,168 @@ impl FromStr for HwBackend {
             "cuda" | "nvdec" => Ok(HwBackend::Cuda),
             "d3d11va" | "d3d11" => Ok(HwBackend::D3d11va),
             "vaapi" => Ok(HwBackend::Vaapi),
-            "aucun" | "none" | "logiciel" | "cpu" => Ok(HwBackend::Aucun),
-            autre => Err(VideoError::AcceleraterInconnu(autre.to_string())),
+            "aucun" | "none" | "logiciel" | "cpu" => Ok(HwBackend::Software),
+            autre => Err(VideoError::UnknownAccelerator(autre.to_string())),
         }
     }
 }
 
-/// Format des pixels d'une [`VideoFrame`].
+/// Pixel format of a [`VideoFrame`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameFormat {
-    /// 4 octets par pixel (R, G, B, A), lignes sans remplissage.
+    /// 4 bytes per pixel (R, G, B, A), rows without padding.
     Rgba,
-    /// Plan Y (largeur x hauteur) suivi du plan UV entrelacé (largeur x hauteur/2, arrondi
-    /// au-dessus), lignes sans remplissage.
+    /// Y plane (width x height) followed by the interleaved UV plane (width x height/2, rounded
+    /// up), rows without padding.
     Nv12,
-    /// Vidéo « large » : plus de 8 bits par composante (HEVC 10 bits, ProRes), ou chroma pleine
-    /// ou à moitié résolution seulement en largeur (4:2:2, 4:4:4). Plan Y (largeur x hauteur
-    /// échantillons de 16 bits petit-boutiens), suivi du plan UV **entrelacé** (U puis V pour
-    /// chaque position de chroma, voir [`VideoFrame::chroma_largeur`] et
-    /// [`VideoFrame::chroma_hauteur`]), toujours en 16 bits petit-boutiens, sans remplissage de
-    /// lignes. [`VideoFrame::unite`] donne la valeur brute qui représente 1,0.
+    /// «Wide» video: more than 8 bits per component (10-bit HEVC, ProRes), or chroma at full
+    /// resolution or at half resolution in width only (4:2:2, 4:4:4). Y plane (width x height
+    /// 16-bit little-endian samples), followed by the **interleaved** UV plane (U then V for
+    /// each chroma position, see [`VideoFrame::uv_width`] and
+    /// [`VideoFrame::uv_height`]), always 16-bit little-endian, without row padding.
+    /// [`VideoFrame::unit`] gives the raw value that represents 1.0.
     Yuv16,
 }
 
 impl FrameFormat {
-    /// Taille en octets d'une image de ce format.
-    pub fn taille(self, largeur: u32, hauteur: u32) -> usize {
-        let (l, h) = (largeur as usize, hauteur as usize);
+    /// Size in bytes of a frame of this format.
+    pub fn byte_size(self, width: u32, height: u32) -> usize {
+        let (l, h) = (width as usize, height as usize);
         match self {
             FrameFormat::Rgba => l * h * 4,
             FrameFormat::Nv12 => l * h + (l.div_ceil(2) * 2) * h.div_ceil(2),
-            // Borne supérieure (4:4:4) : la taille exacte dépend de la chroma de l'image.
+            // Upper bound (4:4:4): the exact size depends on the frame's chroma.
             FrameFormat::Yuv16 => l * h * 2 * 3,
         }
     }
 }
 
-/// Une image décodée en mémoire système.
+/// A decoded frame in system memory.
 #[derive(Clone, Debug)]
 pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub format: FrameFormat,
-    /// Horodatage de présentation en secondes, s'il est connu.
-    pub pts_secondes: Option<f64>,
-    /// Vrai si les valeurs YUV occupent toute la plage 0 à 255 (sinon plage limitée, 16 à
-    /// 235 pour Y et 16 à 240 pour UV). Sans effet pour le RGBA.
-    pub plage_complete: bool,
-    /// Pixels, lignes contiguës (voir [`FrameFormat`]).
+    /// Presentation timestamp in seconds, if known.
+    pub pts_seconds: Option<f64>,
+    /// True if the YUV values use the whole 0 to 255 range (otherwise limited range, 16 to
+    /// 235 for Y and 16 to 240 for UV). No effect for RGBA.
+    pub full_range: bool,
+    /// Pixels, contiguous rows (see [`FrameFormat`]).
     pub data: Vec<u8>,
-    /// Dimensions du plan de chroma (formats YUV : NV12 et `Yuv16`).
-    pub chroma_largeur: u32,
-    pub chroma_hauteur: u32,
-    /// `Yuv16` seulement : valeur brute (échantillon de 16 bits) qui représente 1,0 :
-    /// `1 << profondeur` pour des valeurs alignées à droite (yuv420p10 : 1024), `65536` pour
-    /// des valeurs alignées à gauche (P010). Sans objet pour les autres formats (256).
-    pub unite: f32,
-    /// Vecteurs de mouvement de l'image (décodage logiciel avec l'option demandée).
-    pub mouvement: Option<Box<ChampMouvement>>,
-    /// Matrice de conversion YUV vers RGB annoncée par le flux (BT.709 si elle n'est pas dite).
-    pub matrice: Matrice,
+    /// Dimensions of the chroma plane (YUV formats: NV12 and `Yuv16`).
+    pub uv_width: u32,
+    pub uv_height: u32,
+    /// `Yuv16` only: raw value (16-bit sample) that represents 1.0:
+    /// `1 << depth` for right-aligned values (yuv420p10: 1024), `65536` for
+    /// left-aligned values (P010). Meaningless for the other formats (256).
+    pub unit: f32,
+    /// Motion vectors of the frame (software decoding with the option requested).
+    pub motion: Option<Box<MotionField>>,
+    /// YUV to RGB conversion matrix announced by the stream (BT.709 if it does not say).
+    pub matrix: YuvMatrix,
 }
 
 /// Matrice de conversion YUV vers RGB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Matrice {
-    /// BT.601 (définition standard).
+pub enum YuvMatrix {
+    /// BT.601 (standard definition).
     Bt601,
-    /// BT.709 (HD, UHD SDR) : valeur par défaut quand le flux ne précise rien.
+    /// BT.709 (HD, SDR UHD): default value when the stream says nothing.
     #[default]
     Bt709,
     /// BT.2020 (UHD HDR, couleurs larges).
     Bt2020,
 }
 
-impl Matrice {
-    /// Coefficients (Kr, Kb) de la matrice.
+impl YuvMatrix {
+    /// Coefficients (Kr, Kb) of the matrix.
     pub fn coefficients(self) -> (f32, f32) {
         match self {
-            Matrice::Bt601 => (0.299, 0.114),
-            Matrice::Bt709 => (0.2126, 0.0722),
-            Matrice::Bt2020 => (0.2627, 0.0593),
+            YuvMatrix::Bt601 => (0.299, 0.114),
+            YuvMatrix::Bt709 => (0.2126, 0.0722),
+            YuvMatrix::Bt2020 => (0.2627, 0.0593),
         }
     }
 }
 
-/// Côté, en pixels, d'une cellule d'un [`ChampMouvement`].
-pub const CELLULE_MOUVEMENT: u32 = 8;
+/// Side, in pixels, of a cell of a [`MotionField`].
+pub const MOTION_CELL: u32 = 8;
 
-/// Déplacement par bloc d'une image, étalé sur une grille de cellules de
-/// [`CELLULE_MOUVEMENT`] pixels couvrant toute l'image (un bloc rempli toutes les cellules
-/// qu'il recouvre ; une cellule hors de tout bloc, ou intra, vaut zéro).
+/// Per-block displacement of a frame, spread over a grid of cells of
+/// [`MOTION_CELL`] pixels covering the whole frame (a block fills all the cells
+/// it covers; a cell outside any block, or intra, is zero).
 #[derive(Clone, Debug, PartialEq)]
-pub struct ChampMouvement {
-    /// Dimensions de la grille, en cellules.
-    pub largeur: u32,
-    pub hauteur: u32,
-    /// (dx, dy) en pixels de la vidéo par cellule, ligne par ligne : `2 * largeur * hauteur`
-    /// valeurs. Positif vers la droite et vers le bas : c'est le déplacement du contenu depuis
-    /// son image de référence vers cette image.
-    pub vecteurs: Vec<f32>,
+pub struct MotionField {
+    /// Dimensions of the grid, in cells.
+    pub width: u32,
+    pub height: u32,
+    /// (dx, dy) in video pixels per cell, row by row: `2 * width * height`
+    /// values. Positive towards the right and the bottom: this is the displacement of the content from
+    /// its reference frame to this frame.
+    pub vectors: Vec<f32>,
 }
 
-impl ChampMouvement {
-    /// Champ nul pour une image de `largeur` x `hauteur` pixels.
-    pub fn nul(largeur: u32, hauteur: u32) -> Self {
-        let (l, h) = (largeur.div_ceil(CELLULE_MOUVEMENT).max(1), hauteur.div_ceil(CELLULE_MOUVEMENT).max(1));
-        Self { largeur: l, hauteur: h, vecteurs: vec![0.0; (l * h * 2) as usize] }
+impl MotionField {
+    /// Zero field for a frame of `width` x `height` pixels.
+    pub fn zero(width: u32, height: u32) -> Self {
+        let (l, h) = (width.div_ceil(MOTION_CELL).max(1), height.div_ceil(MOTION_CELL).max(1));
+        Self { width: l, height: h, vectors: vec![0.0; (l * h * 2) as usize] }
     }
 
-    /// Remplit les cellules recouvertes par le bloc de coin (`x`, `y`) et de taille `l` x `h`.
-    pub fn remplir(&mut self, x: i32, y: i32, l: i32, h: i32, dx: f32, dy: f32) {
-        let c = CELLULE_MOUVEMENT as i32;
+    /// Fills the cells covered by the block with corner (`x`, `y`) and size `l` x `h`.
+    pub fn fill(&mut self, x: i32, y: i32, l: i32, h: i32, dx: f32, dy: f32) {
+        let c = MOTION_CELL as i32;
         let (x0, y0) = (x.div_euclid(c).max(0), y.div_euclid(c).max(0));
-        let (x1, y1) = (((x + l + c - 1).div_euclid(c)).min(self.largeur as i32), ((y + h + c - 1).div_euclid(c)).min(self.hauteur as i32));
+        let (x1, y1) = (((x + l + c - 1).div_euclid(c)).min(self.width as i32), ((y + h + c - 1).div_euclid(c)).min(self.height as i32));
         for cy in y0..y1 {
             for cx in x0..x1 {
-                let i = ((cy as u32 * self.largeur + cx as u32) * 2) as usize;
-                self.vecteurs[i] = dx;
-                self.vecteurs[i + 1] = dy;
+                let i = ((cy as u32 * self.width + cx as u32) * 2) as usize;
+                self.vectors[i] = dx;
+                self.vectors[i + 1] = dy;
             }
         }
     }
 
-    /// Les vecteurs en flottants 16 bits (RG16Float), prêts pour un téléversement GPU.
-    pub fn en_f16(&self) -> Vec<u8> {
-        self.vecteurs.iter().flat_map(|v| f32_vers_f16(*v).to_le_bytes()).collect()
+    /// The vectors as 16-bit floats (RG16Float), ready for a GPU upload.
+    pub fn to_f16(&self) -> Vec<u8> {
+        self.vectors.iter().flat_map(|v| f32_to_f16(*v).to_le_bytes()).collect()
     }
 }
 
-/// Conversion f32 vers f16 (arrondi vers le bas, saturation à l'infini).
-pub fn f32_vers_f16(v: f32) -> u16 {
+/// f32 to f16 conversion (rounds down, saturates to infinity).
+pub fn f32_to_f16(v: f32) -> u16 {
     let b = v.to_bits();
-    let signe = ((b >> 16) & 0x8000) as u16;
+    let sign = ((b >> 16) & 0x8000) as u16;
     let exp = ((b >> 23) & 0xff) as i32;
     let mant = b & 0x007f_ffff;
     if exp == 0xff {
-        return signe | 0x7c00 | if mant != 0 { 0x200 } else { 0 };
+        return sign | 0x7c00 | if mant != 0 { 0x200 } else { 0 };
     }
     let e = exp - 127 + 15;
     if e >= 0x1f {
-        signe | 0x7c00
+        sign | 0x7c00
     } else if e <= 0 {
         if e < -10 {
-            signe
+            sign
         } else {
             let m = (mant | 0x0080_0000) >> (14 - e);
-            signe | m as u16
+            sign | m as u16
         }
     } else {
-        signe | ((e as u16) << 10) | (mant >> 13) as u16
+        sign | ((e as u16) << 10) | (mant >> 13) as u16
     }
 }
 
-/// Erreurs du décodage vidéo.
+/// Video decoding errors.
 #[derive(Debug, thiserror::Error)]
 pub enum VideoError {
     #[error("accélérateur inconnu : {0}")]
-    AcceleraterInconnu(String),
+    UnknownAccelerator(String),
     #[error("aucun flux vidéo dans le fichier")]
-    AucunFluxVideo,
+    NoVideoStream,
     #[error("accélérateur {0} indisponible : {1}")]
-    AccelerateurIndisponible(HwBackend, String),
+    AcceleratorUnavailable(HwBackend, String),
     #[error("ffmpeg : {0}")]
     Ffmpeg(String),
 }
@@ -230,39 +230,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn analyse_des_accelerateurs() {
+    fn accelerator_parsing() {
         assert_eq!("cuda".parse::<HwBackend>().unwrap(), HwBackend::Cuda);
-        assert_eq!("AUCUN".parse::<HwBackend>().unwrap(), HwBackend::Aucun);
+        assert_eq!("AUCUN".parse::<HwBackend>().unwrap(), HwBackend::Software);
         assert!("xyz".parse::<HwBackend>().is_err());
     }
 
     #[test]
-    fn conversion_f16() {
-        assert_eq!(f32_vers_f16(0.0), 0);
-        assert_eq!(f32_vers_f16(1.0), 0x3c00);
-        assert_eq!(f32_vers_f16(-2.0), 0xc000);
-        assert_eq!(f32_vers_f16(-3.5), 0xc300);
-        assert_eq!(f32_vers_f16(1e9), 0x7c00);
+    fn f16_conversion() {
+        assert_eq!(f32_to_f16(0.0), 0);
+        assert_eq!(f32_to_f16(1.0), 0x3c00);
+        assert_eq!(f32_to_f16(-2.0), 0xc000);
+        assert_eq!(f32_to_f16(-3.5), 0xc300);
+        assert_eq!(f32_to_f16(1e9), 0x7c00);
     }
 
     #[test]
-    fn bloc_de_mouvement_etale_sur_les_cellules() {
-        let mut c = ChampMouvement::nul(64, 32);
-        assert_eq!((c.largeur, c.hauteur), (8, 4));
-        c.remplir(16, 8, 16, 16, 3.0, -2.0);
-        let v = |c: &ChampMouvement, cx: usize, cy: usize| (c.vecteurs[(cy * 8 + cx) * 2], c.vecteurs[(cy * 8 + cx) * 2 + 1]);
+    fn motion_block_spreads_over_cells() {
+        let mut c = MotionField::zero(64, 32);
+        assert_eq!((c.width, c.height), (8, 4));
+        c.fill(16, 8, 16, 16, 3.0, -2.0);
+        let v = |c: &MotionField, cx: usize, cy: usize| (c.vectors[(cy * 8 + cx) * 2], c.vectors[(cy * 8 + cx) * 2 + 1]);
         assert_eq!(v(&c, 2, 1), (3.0, -2.0));
         assert_eq!(v(&c, 3, 2), (3.0, -2.0));
         assert_eq!(v(&c, 4, 1), (0.0, 0.0));
         assert_eq!(v(&c, 2, 3), (0.0, 0.0));
-        // Hors image : rogné sans paniquer.
-        c.remplir(56, 24, 32, 32, 1.0, 1.0);
+        // Outside the frame: clipped without panicking.
+        c.fill(56, 24, 32, 32, 1.0, 1.0);
         assert_eq!(v(&c, 7, 3), (1.0, 1.0));
     }
 
     #[test]
-    fn taille_des_formats() {
-        assert_eq!(FrameFormat::Rgba.taille(4, 2), 32);
-        assert_eq!(FrameFormat::Nv12.taille(4, 2), 8 + 4);
+    fn format_sizes() {
+        assert_eq!(FrameFormat::Rgba.byte_size(4, 2), 32);
+        assert_eq!(FrameFormat::Nv12.byte_size(4, 2), 8 + 4);
     }
 }

@@ -9,7 +9,7 @@
 //!   toutes les [`DELAI_NOUVEL_ESSAI`] tant qu'elle n'est pas ouverte. Tant qu'elle ne l'est pas,
 //!   les canaux ne sont pas fournis et les liens vers ces canaux gardent leur valeur de base.
 //! - `Fichier` : un fichier audio (`fichier`, chemin relatif au projet) analysé par
-//!   [`projekt_audio::LecteurFichier`]. Il est décodé dans un fil de fond (le rendu n'attend
+//!   [`projekt_audio::FilePlayer`]. Il est décodé dans un fil de fond (le rendu n'attend
 //!   pas), joué sur la sortie audio par défaut si `muet` est faux, et analysé sur une horloge
 //!   interne sinon (analyse seule, la musique jouée ailleurs). `lecture` et `boucle` règlent le
 //!   transport. Les commandes `lecture`, `pause` et `aller_a` (voir `Engine::commande`) agissent
@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use projekt_audio::{EntreeAudio, LecteurFichier, NOMS_CANAUX, Piste};
+use projekt_audio::{AudioInput, FilePlayer, CHANNEL_NAMES, Track};
 
 use crate::fichiers::resoudre_chemin;
 use crate::{Contexte, Operateur, Params, Resultat, operateur};
@@ -32,9 +32,9 @@ use crate::{Contexte, Operateur, Params, Resultat, operateur};
 const CONTINUS: usize = 4;
 
 /// Nombre de canaux publiés par une analyse (bandes, niveau, attaques).
-const NB_CANAUX: usize = NOMS_CANAUX.len();
+const NB_CANAUX: usize = CHANNEL_NAMES.len();
 
-/// Rang du canal `niveau` dans [`NOMS_CANAUX`].
+/// Rang du canal `niveau` dans [`CHANNEL_NAMES`].
 const INDICE_NIVEAU: usize = 3;
 
 /// Valeur du paramètre `source` pour un fichier (0 = périphérique, valeur par défaut).
@@ -50,14 +50,14 @@ pub fn nouvel_essai_du(derniere: Option<Instant>, maintenant: Instant) -> bool {
 }
 
 /// Fichier analysé (source Fichier) : décodé dans un fil de fond, puis lu par un
-/// [`LecteurFichier`].
+/// [`FilePlayer`].
 #[derive(Default)]
 struct FichierAnalyse {
     /// Valeur du paramètre `fichier` chargée ou en cours de chargement.
     nom: String,
     /// Résultat du décodage, attendu sans bloquer le rendu.
-    chargement: Option<Receiver<Result<Piste, String>>>,
-    lecteur: Option<LecteurFichier>,
+    chargement: Option<Receiver<Result<Track, String>>>,
+    lecteur: Option<FilePlayer>,
     /// Raison de l'échec de décodage (fichier absent ou illisible), gardée jusqu'au prochain
     /// changement de `fichier`.
     echec: Option<String>,
@@ -74,7 +74,7 @@ impl FichierAnalyse {
         let chemin = resoudre_chemin(nom, dossier_projet);
         let (tx, rx) = mpsc::channel();
         let lance = std::thread::Builder::new().name("projekt-audio-analyse-decodage".into()).spawn(move || {
-            let _ = tx.send(projekt_audio::decoder(&chemin));
+            let _ = tx.send(projekt_audio::decode_file(&chemin));
         });
         match lance {
             Ok(_) => self.chargement = Some(rx),
@@ -88,7 +88,7 @@ impl FichierAnalyse {
         let recu = rx.try_recv();
         match recu {
             Ok(Ok(piste)) => {
-                self.lecteur = Some(LecteurFichier::depuis_piste(piste));
+                self.lecteur = Some(FilePlayer::from_track(piste));
                 self.chargement = None;
             }
             Ok(Err(e)) => {
@@ -107,7 +107,7 @@ impl FichierAnalyse {
 #[derive(Default)]
 struct AnalyseAudio {
     /// Périphérique demandé et son entrée partagée (`None` : en attente d'un nouvel essai).
-    entree: Option<(String, Arc<EntreeAudio>)>,
+    entree: Option<(String, Arc<AudioInput>)>,
     /// Dernière tentative d'ouverture de l'entrée.
     derniere_tentative: Option<Instant>,
     /// Raison du dernier échec d'ouverture, affichée sur le nœud jusqu'à la prochaine réussite.
@@ -131,14 +131,14 @@ impl AnalyseAudio {
         // Entrée en échec : on la lâche (un nouvel essai ouvre une entrée neuve, voir `partage`)
         // et on garde la raison pour le panneau.
         if let Some((_, e)) = self.entree.as_ref()
-            && !e.ouvert()
-            && let Some(motif) = e.erreur()
+            && !e.is_open()
+            && let Some(motif) = e.error()
         {
             self.echec = Some(motif);
             self.entree = None;
         }
         if self.entree.is_none() && nouvel_essai_du(self.derniere_tentative, maintenant) {
-            let entree = projekt_audio::partage(peripherique);
+            let entree = projekt_audio::shared(peripherique);
             self.entree = Some((peripherique.to_string(), entree));
             self.derniere_tentative = Some(maintenant);
         }
@@ -150,11 +150,11 @@ impl AnalyseAudio {
             let motif = self.echec.as_deref().unwrap_or("ouverture impossible");
             return Err(format!("entrée audio « {nom} » : {motif} ; nouvel essai dans {prochain:.0} s"));
         };
-        if !entree.ouvert() {
+        if !entree.is_open() {
             return Err(format!("entrée audio « {nom} » : ouverture en cours"));
         }
         self.echec = None;
-        Ok(entree.instantane().valeurs())
+        Ok(entree.snapshot().values())
     }
 
     /// Valeurs du fichier (source Fichier) : décodage en fond, sortie audio si `muet` est faux,
@@ -175,26 +175,26 @@ impl AnalyseAudio {
             return Err(format!("fichier audio « {nom} » : chargement en cours"));
         };
 
-        lecteur.set_boucle(ctx.params.booleen("boucle"));
+        lecteur.set_loop(ctx.params.booleen("boucle"));
         if ctx.params.booleen("muet") {
             // Analyse seule : l'horloge interne fait avancer le fichier, sans son.
-            lecteur.fermer_sortie();
-        } else if !lecteur.sortie_ouverte() && nouvel_essai_du(self.fichier.derniere_sortie, maintenant) {
+            lecteur.close_output();
+        } else if !lecteur.is_output_open() && nouvel_essai_du(self.fichier.derniere_sortie, maintenant) {
             // Sortie par défaut ; sans carte son, l'horloge interne prend le relais.
-            let _ = lecteur.sortie("");
+            let _ = lecteur.open_output("");
             self.fichier.derniere_sortie = Some(maintenant);
         }
         let lecture = ctx.params.booleen("lecture");
         if self.fichier.lecture_prec != Some(lecture) {
             if lecture {
-                lecteur.lire();
+                lecteur.play();
             } else {
                 lecteur.pause();
             }
             self.fichier.lecture_prec = Some(lecture);
         }
-        lecteur.mettre_a_jour(maintenant);
-        Ok(lecteur.analyse().valeurs())
+        lecteur.update(maintenant);
+        Ok(lecteur.analyze().values())
     }
 }
 
@@ -227,7 +227,7 @@ impl Operateur for AnalyseAudio {
         };
 
         let mut canaux = Vec::with_capacity(NB_CANAUX);
-        for (i, (nom, v)) in NOMS_CANAUX.iter().zip(valeurs).enumerate() {
+        for (i, (nom, v)) in CHANNEL_NAMES.iter().zip(valeurs).enumerate() {
             let rendu = if i < CONTINUS {
                 let cible = (v * gain).clamp(0.0, 1.0);
                 self.lisse[i] = lissage * self.lisse[i] + (1.0 - lissage) * cible;
@@ -249,12 +249,12 @@ impl Operateur for AnalyseAudio {
             return Some("chargement du fichier...".into());
         }
         let l = self.fichier.lecteur.as_ref()?;
-        let sortie = match (l.sortie_ouverte(), l.erreur_sortie()) {
+        let sortie = match (l.is_output_open(), l.output_error()) {
             (true, _) => "sortie audio".to_string(),
             (false, Some(e)) => format!("sans son, horloge interne ({e})"),
             (false, None) => "sans son, horloge interne".to_string(),
         };
-        Some(format!("{:.1} s, {} Hz, {sortie}", l.duree(), l.frequence()))
+        Some(format!("{:.1} s, {} Hz, {sortie}", l.duration(), l.sample_rate()))
     }
 
     fn commande(&mut self, nom: &str, valeur: f32) -> Result<(), String> {
@@ -264,9 +264,9 @@ impl Operateur for AnalyseAudio {
             .as_mut()
             .ok_or("aucun fichier audio chargé dans ce nœud (source Fichier requise)")?;
         match nom {
-            "lecture" => l.lire(),
+            "lecture" => l.play(),
             "pause" => l.pause(),
-            "aller_a" => l.aller_a(f64::from(valeur)),
+            "aller_a" => l.seek(f64::from(valeur)),
             autre => return Err(format!("commande inconnue : {autre} (lecture, pause, aller_a)")),
         }
         Ok(())
