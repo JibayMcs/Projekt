@@ -3397,6 +3397,11 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
                     })
                     .inner;
                 change.then_some(ParamValue::Text(x))
+            } else if p.id == "keys" {
+                // Keys of `channels.keyframes`: JSON text and its small curve editor.
+                let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
+                change |= crate::keyframes_editor::show(ui, &mut x);
+                change.then_some(ParamValue::Text(x))
             } else {
                 ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
             }

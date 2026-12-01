@@ -36,6 +36,8 @@ projekt-audio = { path = "../projekt-audio" }
 midir = "=0.11.1"
 # OSC encoding and decoding (`channels.osc_in`, `channels.osc_out`).
 rosc = "0.11"
+# Keyframes of `channels.keyframes`: stored as JSON text in a parameter.
+serde_json.workspace = true
 
 [dev-dependencies]
 # Messages OSC simulés pour les tests des nœuds Ableton (`tests::ableton_simule`).
