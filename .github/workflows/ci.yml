@@ -55,5 +55,15 @@ jobs:
           workspaces: |
             . -> target
             plugins/projekt-link -> target
+      # ffmpeg partagé (build LGPL de BtbN, empreinte épinglée) : ffmpeg-sys-next le cherche par
+      # pkg-config, comme dans le workflow de release.
+      - name: ffmpeg (LGPL partagé)
+        run: |
+          set -eu
+          bash scripts/ffmpeg-dev.sh linux-lgpl > "$RUNNER_TEMP/ffmpeg.env"
+          cat "$RUNNER_TEMP/ffmpeg.env"
       - name: scripts/check-rust.sh
-        run: xvfb-run -a sh scripts/check-rust.sh
+        run: |
+          set -eu
+          . "$RUNNER_TEMP/ffmpeg.env"
+          xvfb-run -a sh scripts/check-rust.sh
