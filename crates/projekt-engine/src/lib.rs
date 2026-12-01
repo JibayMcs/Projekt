@@ -628,6 +628,18 @@ impl Engine {
         op.ok_or_else(|| projekt_i18n::t!("engine.error.node_not_evaluated"))?.command(name, value)
     }
 
+    /// Offline rendering (video export, see `docs/export-video.md`): the players follow the
+    /// project time instead of the wall clock and open no audio output.
+    pub fn set_offline(&mut self, offline: bool) {
+        self.resources.offline = offline;
+    }
+
+    /// Instant of the project time 0 in offline rendering (base of [`Context::now`]): the
+    /// simulated Ableton transport of an export is dated from it.
+    pub fn offline_origin(&self) -> Instant {
+        self.resources.origin
+    }
+
     /// Provides the keyboard and mouse state for the next frames (the default is empty: no key,
     /// no pointer). The application fills it every frame; tests inject simulated events.
     pub fn set_input(&mut self, input: InputFrame) {

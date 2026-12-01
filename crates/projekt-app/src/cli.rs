@@ -1,5 +1,6 @@
 //! Command line: `--info`, `--snapshot <project> <png> [--snapshot-position <quarter notes>]`,
-//! `--catalog-json [file]` (node catalog, no window or GPU), otherwise the interface.
+//! `--catalog-json [file]` (node catalog, no window or GPU), `--export <project> <output> ...`
+//! (offline video export, see `crate::export`), `--codecs`, otherwise the interface.
 //! `--no-mcp` (or PROJEKT_MCP=0) prevents the built-in MCP server from starting.
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,10 @@ pub enum Command {
     Snapshot { project: PathBuf, png: PathBuf, position: Option<f64> },
     /// Node type catalog as JSON: on standard output if `file` is absent.
     Catalog { file: Option<PathBuf> },
+    /// Deterministic offline video export (`--export`, see `crate::export`).
+    Export { project: PathBuf, job: crate::export::ExportJob },
+    /// Video encoders available on this machine (`--codecs`).
+    Codecs,
     Help,
     Version,
 }
@@ -51,6 +56,12 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
                 Some(_) => Err(usage_catalog()),
             }
         }
+        Some("--export") => {
+            let rest: Vec<&str> = it.collect();
+            let (project, job) = crate::export::parse(&rest)?;
+            Ok(Command::Export { project, job })
+        }
+        Some("--codecs") => Ok(Command::Codecs),
         Some("--help" | "-h") => Ok(Command::Help),
         Some("--version" | "-V") => Ok(Command::Version),
         Some("--snapshot") => {
@@ -85,7 +96,7 @@ fn position_parsed(value: Option<&str>) -> Result<f64, String> {
 }
 
 fn help_text() -> String {
-    t!("cli.help")
+    format!("{}\n{}", t!("cli.help"), t!("export.cli.help"))
 }
 
 /// Runs the command and returns the process exit code.
@@ -109,6 +120,11 @@ pub fn launch(args: Vec<String>) -> i32 {
         Command::Info => info(),
         Command::Snapshot { project, png, position } => snapshot(&project, &png, position),
         Command::Catalog { file } => catalog(file.as_deref()),
+        Command::Export { project, job } => crate::export::command(&project, &job),
+        Command::Codecs => {
+            crate::export::codecs();
+            Ok(())
+        }
         Command::Interface { project, without_mcp, without_update } => {
             let mcp_env = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
             let update_env = std::env::var(crate::update::VARIABLE_ACTIVATION).ok();
@@ -324,6 +340,12 @@ mod tests {
         );
         assert!(parse_args(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(parse_args(&a(&["--bogus"])).is_err());
+        assert_eq!(parse_args(&a(&["--codecs"])), Ok(Command::Codecs));
+        assert!(matches!(
+            parse_args(&a(&["--export", "p.projekt", "o.mp4", "--duration", "2", "--fps", "30", "--size", "640x360"])),
+            Ok(Command::Export { .. })
+        ));
+        assert!(parse_args(&a(&["--export", "p.projekt"])).is_err());
         assert_eq!(parse_args(&a(&["x.projekt"])), Ok(Command::Interface { project: Some("x.projekt".into()), without_mcp: false, without_update: false }));
     }
 
