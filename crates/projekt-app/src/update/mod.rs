@@ -5,6 +5,7 @@
 //! The logic has no interface: the [`Controller`] is polled every frame by the application,
 //! which displays the banner, the notes and the progress.
 
+pub mod indicator;
 pub mod install;
 pub mod manifest;
 pub mod network;
