@@ -3485,9 +3485,16 @@ dependencies = [
  "libpulse-binding",
  "libpulse-simple-binding",
  "log",
+ "projekt-dsp",
  "projekt-i18n",
- "realfft",
  "symphonia",
+]
+
+[[package]]
+name = "projekt-dsp"
+version = "0.4.0"
+dependencies = [
+ "realfft",
 ]
 
 [[package]]
@@ -3543,6 +3550,7 @@ dependencies = [
 name = "projekt-link-core"
 version = "0.1.0"
 dependencies = [
+ "projekt-dsp",
  "projekt-i18n",
 ]
 

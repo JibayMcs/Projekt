@@ -5,7 +5,7 @@
 //! waiting: if the analysis lags behind, the extra blocks are dropped rather than blocking the
 //! audio stream.
 
-use crate::analysis::{Analyzer, Measure};
+use projekt_dsp::{Analyzer, Measure};
 use crate::diagnostic::{self, LevelWatch, TARGET, XrunLog};
 #[cfg(target_os = "linux")]
 use crate::pulse;

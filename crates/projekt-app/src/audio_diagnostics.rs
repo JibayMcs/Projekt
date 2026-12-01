@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, Vec2};
-use projekt_graph::{NodeId, ParamValue};
+use projekt_graph::{Ableton, NodeId, ParamValue};
+use projekt_link::LinkSnapshot;
 use projekt_i18n::t;
 
 use crate::theme;
@@ -24,9 +25,46 @@ pub const SOURCE_DEVICE: i32 = 0;
 /// Value of the `source` parameter of an `audio.analysis`: file.
 pub const SOURCE_FILE: i32 = 1;
 
+/// Value of the `source` parameter of an `audio.analysis`: the analysis sent by Projekt Link FX.
+pub const SOURCE_LINK: i32 = 2;
+
 /// True if the `audio.analysis` node reads a file. A missing parameter means the default (device).
 pub fn mode_file(source: Option<&ParamValue>) -> bool {
     matches!(source, Some(ParamValue::Int(v)) if *v == SOURCE_FILE)
+}
+
+/// True if the `audio.analysis` node reads the analysis of Projekt Link FX (Ableton source).
+pub fn mode_link(source: Option<&ParamValue>) -> bool {
+    matches!(source, Some(ParamValue::Int(v)) if *v == SOURCE_LINK)
+}
+
+/// True if Ableton is connected through Projekt Link right now (a plugin said hello less than
+/// 5 s ago, or sends its analysis).
+pub fn ableton_detected(snapshot: Option<&LinkSnapshot>) -> bool {
+    snapshot.is_some_and(|s| !s.seen_slots().is_empty())
+}
+
+/// Slots offered in the Ableton group of the "Audio source" list: the slots seen, named after
+/// the project's slot table when it names them, with the kind of plugin when it is not the FX.
+pub fn ableton_slots(snapshot: Option<&LinkSnapshot>, table: &Ableton) -> Vec<(u8, String)> {
+    let Some(s) = snapshot else { return Vec::new() };
+    s.seen_slots()
+        .into_iter()
+        .map(|n| {
+            let kind = s.slot(n).map(|x| x.kind.clone()).unwrap_or_default();
+            (n, slot_label(n, table.slot_name(n), &kind, s.analysis(n).is_some()))
+        })
+        .collect()
+}
+
+/// Text of a slot in the list: "Ableton, slot 3 : Basse", with a remark when the plugin of the
+/// slot sends no analysis (Notes or Master, an older plugin, or the analysis off).
+pub fn slot_label(slot: u8, name: Option<&str>, kind: &str, analysis: bool) -> String {
+    let base = match name {
+        Some(name) => t!("audio.source.ableton_slot_named", slot = slot, name = name),
+        None => t!("audio.source.ableton_slot", slot = slot),
+    };
+    if analysis || kind.is_empty() { base } else { t!("audio.source.ableton_slot_no_analysis", base = base, kind = kind) }
 }
 
 /// Text shown for a device name. The projects store the system output and the specific outputs in
@@ -46,9 +84,12 @@ pub fn name_source(device: &str) -> String {
     if device.is_empty() { theme::label_of("audio.diagnostics.default_input").to_string() } else { device_label(device) }
 }
 
-/// Message of the "no sound" alert for the device `device`.
-pub fn message_alert(device: &str) -> String {
-    t!("audio.diagnostics.no_sound", seconds = DELAY_ALERT.as_secs(), device = name_source(device))
+/// Message of the "no sound" alert for the device `device`. When Ableton is connected through
+/// Projekt Link (`ableton`), it also offers the Ableton source: with an ASIO driver, the loopback
+/// capture never hears Ableton.
+pub fn message_alert(device: &str, ableton: bool) -> String {
+    let message = t!("audio.diagnostics.no_sound", seconds = DELAY_ALERT.as_secs(), device = name_source(device));
+    if ableton { t!("audio.diagnostics.no_sound_ableton", message = message) } else { message }
 }
 
 /// Since when each node has been capturing from an open device without sound.
@@ -133,12 +174,47 @@ mod tests {
     #[test]
     fn the_message_names_the_source_without_blaming() {
         assert_eq!(
-            message_alert("output: Speakers (UMC404HD)"),
+            message_alert("output: Speakers (UMC404HD)", false),
             "aucun son capté depuis 4 s sur sortie : Speakers (UMC404HD) ; si de la musique joue, vérifiez qu'elle part vers ce périphérique"
         );
         // The system output is also covered: this is the case of the Windows tester.
-        assert!(message_alert("system output").contains("sur sortie système ;"));
-        assert!(message_alert("").contains("entrée par défaut du système"));
+        assert!(message_alert("system output", false).contains("sur sortie système ;"));
+        assert!(message_alert("", false).contains("entrée par défaut du système"));
+        assert!(!message_alert("system output", false).contains("Ableton"));
+    }
+
+    #[test]
+    fn with_ableton_connected_the_message_offers_the_ableton_source() {
+        let m = message_alert("system output", true);
+        assert!(m.starts_with("aucun son capté depuis 4 s sur sortie système ;"), "{m}");
+        assert!(m.contains("« Ableton (Projekt Link) »") && m.contains("ASIO"), "{m}");
+    }
+
+    #[test]
+    fn ableton_detection_and_slots_offered() {
+        use projekt_link_core::{Event, osc::Incoming};
+        let t0 = Instant::now();
+        let mut state = projekt_link::LinkState::default();
+        assert!(!ableton_detected(None));
+        assert!(!ableton_detected(Some(&LinkSnapshot { state: state.clone(), at: t0 })));
+        state.apply(&Incoming::Hello { slot: 1, kind: "notes".into(), version: "0.1.0".into() }, t0);
+        state.apply(&Incoming::Event(Event::Analysis { slot: 3, values: [0.0; 7] }), t0);
+        let snapshot = LinkSnapshot { state, at: t0 };
+        assert!(ableton_detected(Some(&snapshot)));
+        let mut table = Ableton::default();
+        table.slot_names.insert(3, "Basse".into());
+        let slots = ableton_slots(Some(&snapshot), &table);
+        assert_eq!(slots.iter().map(|(n, _)| *n).collect::<Vec<_>>(), vec![1, 3]);
+        assert_eq!(slots[1].1, "Ableton, slot 3 : Basse");
+        assert!(slots[0].1.starts_with("Ableton, slot 1") && slots[0].1.contains("notes"), "{}", slots[0].1);
+    }
+
+    #[test]
+    fn link_mode_follows_the_source_parameter() {
+        assert!(mode_link(Some(&ParamValue::Int(2))));
+        assert!(!mode_link(Some(&ParamValue::Int(1))));
+        assert!(!mode_link(None));
+        assert!(!mode_file(Some(&ParamValue::Int(2))));
     }
 
     #[test]

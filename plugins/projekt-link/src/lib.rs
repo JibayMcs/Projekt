@@ -18,6 +18,8 @@ pub use queue::{channel, Consumer, Producer};
 pub use master::{start_master, MasterApi};
 pub use sender::{Kind, SenderHandle};
 pub use status::{StatusShared, StatusSnapshot};
+/// The shared analysis, so that the plugin crate uses the same version as this core.
+pub use projekt_dsp;
 
 pub const DEFAULT_PORT: u16 = 47810;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -29,6 +31,9 @@ pub const AUDIO_BLOCK_FRAMES: usize = 512;
 pub const AUDIO_BLOCK_MAX_FRAMES: usize = 1024;
 /// Audio blocks preallocated in the queue (~2.7 s at 48 kHz with blocks of 512 frames).
 pub const AUDIO_QUEUE_BLOCKS: usize = 256;
+
+/// Number of values of a `/projekt/analysis` message.
+pub const ANALYSIS_VALUES: usize = projekt_dsp::VALUE_COUNT;
 
 /// `/projekt/control` command (see the contract, version 2).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,6 +71,9 @@ pub enum Event {
     Note { slot: u8, note: u8, velocity: f32, channel: u8 },
     Macro { slot: u8, index: u8, value: f32 },
     Level { slot: u8, rms: f32, peak: f32 },
+    /// `/projekt/analysis` (contract version 4): the shared analysis of the track sound, in the
+    /// order of `projekt_dsp::CHANNEL_NAMES` (bass, mids, treble, level, then the three attacks).
+    Analysis { slot: u8, values: [f32; ANALYSIS_VALUES] },
     Transport { playing: bool, bpm: f32, beats: f32, num: i32, den: i32 },
     Control(Control),
 }

@@ -11,9 +11,25 @@ NAME="Projekt Link"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static-libgcc -C link-arg=-static"
 
+# CARGO_TARGET_DIR (shared by several worktrees): one subdirectory per checkout, as in
+# scripts/check-rust.sh, so that another worktree's DLL is never picked up.
+if [ -n "${CARGO_TARGET_DIR:-}" ]; then
+  case "$CARGO_TARGET_DIR" in
+    */by-checkout/*) ;;
+    *) CARGO_TARGET_DIR="$CARGO_TARGET_DIR/by-checkout/$(basename "$(cd ../.. && pwd -P)")"; export CARGO_TARGET_DIR ;;
+  esac
+  # A relative CARGO_TARGET_DIR is read by cargo from plugin/, where it runs.
+  case "$CARGO_TARGET_DIR" in
+    /*) CARGO_OUT="$CARGO_TARGET_DIR" ;;
+    *) CARGO_OUT="plugin/$CARGO_TARGET_DIR" ;;
+  esac
+else
+  CARGO_OUT="plugin/target"
+fi
+
 (cd plugin && cargo build --release --target "$TARGET")
 
-DLL="plugin/target/$TARGET/release/projekt_link.dll"
+DLL="$CARGO_OUT/$TARGET/release/projekt_link.dll"
 [ -f "$DLL" ] || { echo "DLL introuvable : $DLL" >&2; exit 1; }
 
 OUT="dist/$NAME.vst3/Contents/x86_64-win"

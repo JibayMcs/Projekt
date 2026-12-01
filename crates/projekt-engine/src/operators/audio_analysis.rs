@@ -1,7 +1,7 @@
 //! `audio.analysis`: channels of an audio input (see `projekt_audio`). Channels: `bass`,
 //! `mids`, `treble`, `level`, `bass_attack`, `mids_attack`, `treble_attack`.
 //!
-//! Two sources, chosen by the `source` parameter:
+//! Three sources, chosen by the `source` parameter:
 //! - `Device` (default, existing projects): the input is only opened at the first
 //!   evaluation of a node of this type: with no node, no microphone is opened. It is shared
 //!   between the nodes that ask for the same device. With no usable device (absent,
@@ -14,8 +14,13 @@
 //!   internal clock otherwise (analysis only, the music is played elsewhere). `readback` and `loop` set the
 //!   transport. The `play`, `pause` and `seek` commands (see `Engine::command`) act
 //!   on the file. A missing or unreadable file puts the node in error.
+//! - `Ableton`: the analysis computed in Ableton by the Projekt Link FX plugin of the `slot`
+//!   parameter (message `/projekt/analysis`, see docs/projekt-link.md), the same algorithm as the
+//!   two other sources (`projekt-dsp`). This is the source to use when Ableton plays through an
+//!   ASIO driver, which the loopback capture never hears. Without a fresh analysis on that slot,
+//!   the node is in error and says which plugin it waits for.
 //!
-//! `gain` and `smoothing` apply to the bands and the level in both sources; the attacks
+//! `gain` and `smoothing` apply to the bands and the level in every source; the attacks
 //! are returned as they are (they already decay on their own).
 
 use std::path::Path;
@@ -25,6 +30,7 @@ use std::time::{Duration, Instant};
 
 use projekt_audio::{AudioInput, FilePlayer, CHANNEL_NAMES, Track};
 
+use crate::ableton::slot;
 use crate::files::resolve_path;
 use crate::{Context, Operator, Params, OpResult, operator};
 
@@ -39,6 +45,25 @@ const LEVEL_INDEX: usize = 3;
 
 /// Value of the `source` parameter for a file (0 = device, the default value).
 const FILE_SOURCE: i32 = 1;
+
+/// Value of the `source` parameter for the analysis sent by Projekt Link FX.
+pub const LINK_SOURCE: i32 = 2;
+
+/// Values of the Ableton source: the analysis of `slot` in the Ableton snapshot, or the reason
+/// why there is none (no Projekt Link receiver, no plugin, a plugin that sends no analysis).
+pub fn link_values(ableton: Option<&projekt_link::LinkSnapshot>, slot: u8) -> Result<[f32; CHANNEL_COUNT], String> {
+    let waiting = projekt_i18n::t!("engine.audio.link_waiting", slot = slot);
+    let Some(snapshot) = ableton else {
+        return Err(projekt_i18n::t!("engine.audio.link_unavailable", waiting = waiting));
+    };
+    if let Some(values) = snapshot.analysis(slot) {
+        return Ok(values);
+    }
+    match snapshot.slot(slot).filter(|s| snapshot.present(slot) && !s.kind.is_empty()) {
+        Some(s) => Err(projekt_i18n::t!("engine.audio.link_no_analysis", waiting = waiting, kind = s.kind)),
+        None => Err(waiting),
+    }
+}
 
 /// Delay between two attempts to open an input that is not open.
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
@@ -210,7 +235,16 @@ impl Operator for AudioAnalysis {
                 // Reset: stays `Some` only if the input really captures during this evaluation.
         self.raw_level = None;
 
-        let values = if ctx.params.int("source") == FILE_SOURCE {
+        let source = ctx.params.int("source");
+        let values = if source == LINK_SOURCE {
+            // Nothing is captured here: the device and the file are let go.
+            self.input = None;
+            self.last_attempt = None;
+            if !self.file.name.is_empty() {
+                self.file = AnalyzedFile::default();
+            }
+            link_values(ctx.ableton, slot(&ctx.params))?
+        } else if source == FILE_SOURCE {
                         // The microphone is no longer held in File source.
             self.input = None;
             self.last_attempt = None;
@@ -404,6 +438,134 @@ mod tests {
         assert!(reported, "error expected on the node");
         assert!(e.error(n).unwrap().contains("absent-analyse.mp3"), "{:?}", e.error(n));
         assert!(e.channels(n).is_empty(), "no channels without a file");
+    }
+
+    fn snapshot_with(messages: &[projekt_link_core::osc::Incoming]) -> projekt_link::LinkSnapshot {
+        let t0 = Instant::now();
+        let timed: Vec<_> = messages.iter().map(|m| (Duration::ZERO, m.clone())).collect();
+        simulated_ableton(t0, &timed, Duration::from_millis(10))
+    }
+
+    #[test]
+    fn ableton_source_reads_the_slot_or_says_what_it_waits_for() {
+        use projekt_link_core::{Event, osc::Incoming};
+        let values = [0.9, 0.5, 0.25, 0.4, 0.0, 0.0, 0.0];
+        let s = snapshot_with(&[msg_hello(3), Incoming::Event(Event::Analysis { slot: 3, values })]);
+        assert_eq!(link_values(Some(&s), 3), Ok(values));
+        // Nobody on slot 5.
+        assert_eq!(link_values(Some(&s), 5).unwrap_err(), "en attente du plugin Projekt Link FX sur le slot 5");
+        // An older plugin (or the analysis off) on slot 4: present, but no analysis.
+        let s = snapshot_with(&[msg_hello(4), msg_level(4, 0.2, 0.3)]);
+        let e = link_values(Some(&s), 4).unwrap_err();
+        assert!(e.starts_with("en attente du plugin Projekt Link FX sur le slot 4 : le plugin « fx »"), "{e}");
+        assert!(e.contains("réinstallez"), "{e}");
+        // No Projekt Link receiver at all.
+        assert!(link_values(None, 1).unwrap_err().contains("n'écoute pas"));
+    }
+
+    #[test]
+    fn ableton_source_gives_the_channels_with_gain_and_smoothing() {
+        let Some(mut e) = engine() else { return };
+        use projekt_link_core::{Event, osc::Incoming};
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "audio.analysis");
+        param(&mut g, n, "source", ParamValue::Int(LINK_SOURCE));
+        param(&mut g, n, "slot", ParamValue::Int(2));
+        param(&mut g, n, "gain", ParamValue::Float(2.0));
+        e.evaluate(g.graph(), 0.0, &[n]).unwrap();
+        assert!(e.error(n).is_some_and(|m| m.contains("slot 2")), "{:?}", e.error(n));
+        let values = [0.3, 0.6, 0.1, 0.2, 1.0, 0.0, 0.5];
+        e.set_ableton(Some(snapshot_with(&[Incoming::Event(Event::Analysis { slot: 2, values })])));
+        e.evaluate(g.graph(), 0.1, &[n]).unwrap();
+        assert_eq!(e.error(n), None);
+        let ch: Vec<f32> = e.channels(n).iter().map(|(_, v)| *v).collect();
+        let names: Vec<&str> = e.channels(n).iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(names, CHANNEL_NAMES);
+        // Gain on the bands and the level (clamped to 1), attacks as received (decayed 10 ms).
+        for (got, want) in ch[..4].iter().zip([0.6, 1.0, 0.2, 0.4]) {
+            assert!((got - want).abs() < 1e-5, "{ch:?}");
+        }
+        assert!(ch[4] > 0.9 && ch[4] <= 1.0 && ch[5] == 0.0 && ch[6] > 0.45, "{ch:?}");
+        assert_eq!(e.captured_level(n), None, "no silence diagnostic on the Ableton source");
+    }
+
+    /// End to end: a simulated Projekt Link FX (the plugin core, emitter and UDP sending thread)
+    /// sends the analysis of a known sound to a Projekt Link receiver on an ephemeral port; the
+    /// node reads the values the local analysis computes on the same sound.
+    #[test]
+    fn plugin_to_node_over_osc_on_an_ephemeral_port() {
+        use projekt_link_core::{Emitter, Frame, Kind, MasterState, TransportSnapshot, channel, sender};
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicU8;
+
+        let receiver = projekt_link::LinkHandle::start_on("127.0.0.1:0".parse().unwrap()).unwrap();
+        let (producer, consumer) = channel(projekt_link_core::QUEUE_CAPACITY);
+        let slot = Arc::new(AtomicU8::new(7));
+        let _sender = sender::spawn(receiver.local_addr().unwrap(), Kind::Fx, slot.clone(), consumer, None).unwrap();
+        let mut plugin = Emitter::new(producer, slot, true);
+        plugin.enable_analysis(48000.0);
+        // The local analysis of Projekt (Device and File sources).
+        let mut local = projekt_audio::Analyzer::new(48000);
+        let frame = |samples| Frame {
+            samples,
+            sample_rate: 48000.0,
+            slot: 7,
+            macros: [0.0; 8],
+            transport: TransportSnapshot::default(),
+            master: MasterState::default(),
+            analysis: true,
+        };
+        // 1.05 s of a 60 Hz bass with an attack every 0.25 s (the last one 50 ms before the
+        // end), in host blocks of 480 samples.
+        for k in 0..105 {
+            let block: Vec<f32> = (0..480)
+                .map(|i| {
+                    let t = (k * 480 + i) as f32 / 48000.0;
+                    0.5 * (-(t % 0.25) * 12.0).exp() * (2.0 * std::f32::consts::PI * 60.0 * t).sin()
+                })
+                .collect();
+            plugin.analyze(&block, &block);
+            local.push(&block);
+            plugin.process(&frame(480));
+            // Leave the sending thread some time: the queue is drained every 2 ms.
+            if k % 10 == 9 {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        // A block without new samples: the last measure is sent once more, as it is.
+        plugin.process(&frame(800));
+        let expected = local.measure().values();
+        assert!(expected[0] > 0.3, "the bass must be heard: {expected:?}");
+        let mut got = None;
+        for _ in 0..300 {
+            let s = receiver.snapshot();
+            if let Some(v) = s.analysis(7)
+                && v[..4] == expected[..4]
+            {
+                got = Some((s, v));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (snapshot, values) = got.expect("the analysis of slot 7 must reach Projekt");
+        for k in 4..7 {
+            assert!(values[k] <= expected[k] && values[k] >= expected[k] * 0.5, "attack {k}: {values:?} vs {expected:?}");
+        }
+        assert_eq!(snapshot.seen_slots(), vec![7]);
+        assert_eq!(link_values(Some(&snapshot), 7).map(|v| v[..4].to_vec()), Ok(expected[..4].to_vec()));
+
+        // Through the node, when a GPU is available.
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "audio.analysis");
+        param(&mut g, n, "source", ParamValue::Int(LINK_SOURCE));
+        param(&mut g, n, "slot", ParamValue::Int(7));
+        e.set_ableton(Some(snapshot));
+        e.evaluate(g.graph(), 0.0, &[n]).unwrap();
+        assert_eq!(e.error(n), None);
+        for (k, (_, v)) in e.channels(n).iter().take(4).enumerate() {
+            assert!((v - expected[k]).abs() < 1e-6, "channel {k}: {v} vs {}", expected[k]);
+        }
     }
 
         /// With no file chosen, the File source reports what is missing (no decoding).

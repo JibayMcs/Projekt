@@ -1,6 +1,7 @@
 //! Projekt Link: three VST3 plugins in a single binary.
 //! - "Projekt Link Notes" (instrument, MIDI input, silent output)
-//! - "Projekt Link FX" (stereo audio effect, signal unchanged, sends RMS and peak)
+//! - "Projekt Link FX" (stereo audio effect, signal unchanged, sends RMS and peak, and the band
+//!   analysis of the track sound when its "analysis" parameter is on)
 //! - "Projekt Link Master" (stereo audio effect for the Master track: scene, black, capture, audio stream)
 //!
 //! In `process()`: no allocation, no lock, no network. Everything goes through
@@ -56,6 +57,26 @@ impl Default for LinkParams {
     }
 }
 
+/// Parameters of the FX: those of Notes (same ids, so saved Sets are restored as before) and the
+/// switch of the band analysis.
+#[derive(Params)]
+pub struct FxParams {
+    #[nested]
+    pub link: Arc<LinkParams>,
+    /// Sends `/projekt/analysis` (on by default).
+    #[id = "analysis"]
+    pub analysis: BoolParam,
+}
+
+impl Default for FxParams {
+    fn default() -> Self {
+        Self {
+            link: Arc::new(LinkParams::default()),
+            analysis: BoolParam::new(projekt_i18n::t!("plugin.param.analysis"), true),
+        }
+    }
+}
+
 impl LinkParams {
     fn macros(&self) -> [f32; 8] {
         [
@@ -81,7 +102,11 @@ struct Link {
 
 impl Link {
     fn new() -> Self {
-        Self { params: Arc::new(LinkParams::default()), emitter: None, _sender: None, sample_rate: 44100.0 }
+        Self::with_params(Arc::new(LinkParams::default()))
+    }
+
+    fn with_params(params: Arc<LinkParams>) -> Self {
+        Self { params, emitter: None, _sender: None, sample_rate: 44100.0 }
     }
 
     /// Starts the sending thread (port read from PROJEKT_LINK_PORT at this moment).
@@ -109,6 +134,7 @@ impl Link {
                 den: t.time_sig_denominator.unwrap_or(4),
             },
             master: MasterState::default(),
+            analysis: false,
         }
     }
 }
@@ -196,12 +222,14 @@ impl Vst3Plugin for ProjektLinkNotes {
 // ---------------------------------------------------------------- FX
 
 pub struct ProjektLinkFx {
+    params: Arc<FxParams>,
     link: Link,
 }
 
 impl Default for ProjektLinkFx {
     fn default() -> Self {
-        Self { link: Link::new() }
+        let params = Arc::new(FxParams::default());
+        Self { link: Link::with_params(params.link.clone()), params }
     }
 }
 
@@ -224,7 +252,7 @@ impl Plugin for ProjektLinkFx {
     type BackgroundTask = ();
 
     fn params(&self) -> Arc<dyn Params> {
-        self.link.params.clone()
+        self.params.clone()
     }
 
     fn initialize(
@@ -234,6 +262,10 @@ impl Plugin for ProjektLinkFx {
         _context: &mut impl InitContext<Self>,
     ) -> bool {
         self.link.start(Kind::Fx, config.sample_rate);
+        // The analyzer allocates its buffers here, outside the audio thread.
+        if let Some(e) = self.link.emitter.as_mut() {
+            e.enable_analysis(config.sample_rate);
+        }
         true
     }
 
@@ -244,7 +276,8 @@ impl Plugin for ProjektLinkFx {
         context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let samples = buffer.samples();
-        let frame = self.link.frame(samples, context.transport());
+        let mut frame = self.link.frame(samples, context.transport());
+        frame.analysis = self.params.analysis.value();
         if let Some(e) = self.link.emitter.as_mut() {
             // The signal passes through unchanged: we only read it.
             let ch = buffer.as_slice();
@@ -252,9 +285,15 @@ impl Plugin for ProjektLinkFx {
                 for i in 0..samples {
                     e.accumulate(ch[0][i], ch[1][i]);
                 }
+                if frame.analysis {
+                    e.analyze(&ch[0][..samples], &ch[1][..samples]);
+                }
             } else if ch.len() == 1 {
                 for i in 0..samples {
                     e.accumulate(ch[0][i], ch[0][i]);
+                }
+                if frame.analysis {
+                    e.analyze(&ch[0][..samples], &ch[0][..samples]);
                 }
             }
             e.process(&frame);
@@ -461,6 +500,7 @@ impl Plugin for ProjektLinkMaster {
                 den: t.time_sig_denominator.unwrap_or(4),
             },
             master: MasterState { scene: p.scene.value(), black: p.black.value(), capture },
+            analysis: false,
         };
         if let Some(e) = self.emitter.as_mut() {
             // The signal passes through unchanged: we only read it.

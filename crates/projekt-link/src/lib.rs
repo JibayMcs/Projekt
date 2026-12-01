@@ -6,8 +6,8 @@
 mod server;
 mod state;
 
-pub use projekt_link_core::{Control, DEFAULT_PORT, parse_port, port_from_env};
+pub use projekt_link_core::{ANALYSIS_VALUES, Control, DEFAULT_PORT, parse_port, port_from_env};
 pub use server::{LinkHandle, StatusInfo};
 pub use state::{
-    Attack, HeldNote, LinkSnapshot, LinkState, MACROS, PRESENCE_TIMEOUT, SLOTS, SlotSnapshot, TransportSnapshot,
+    ANALYSIS_TIMEOUT, Attack, HeldNote, LinkSnapshot, LinkState, MACROS, PRESENCE_TIMEOUT, SLOTS, SlotSnapshot, TransportSnapshot,
 };

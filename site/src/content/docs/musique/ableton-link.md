@@ -18,7 +18,7 @@ Le fichier `Projekt Link.vst3` contient trois plugins :
 | Plugin | Type | Rôle |
 | --- | --- | --- |
 | **Projekt Link Notes** | instrument | reçoit les notes MIDI d'une piste et les envoie à Projekt (il ne produit aucun son) |
-| **Projekt Link FX** | effet audio | laisse passer le son tel quel et envoie le niveau de la piste |
+| **Projekt Link FX** | effet audio | laisse passer le son tel quel et envoie le niveau de la piste, et son analyse (basses, médiums, aigus, attaques) |
 | **Projekt Link Master** | effet audio | à poser **une seule fois sur la piste Master** : scène, noir, capture, export |
 
 Tous ont un paramètre **Slot** (1 à 16), 8 macros automatisables (`Macro 1` à `Macro 8`) et envoient la position du transport.
@@ -45,7 +45,7 @@ Chaque instance de plugin a un **Slot** : c'est l'identité de la piste côté P
 1. Sur la piste audio, glissez **Projekt Link FX** dans la chaîne d'effets.
 2. Réglez son **Slot**.
 
-Le son n'est pas modifié. Projekt reçoit le niveau de la piste.
+Le son n'est pas modifié. Projekt reçoit le niveau de la piste et, tant que le paramètre **Analyse audio** est actif (par défaut), son analyse par bandes : voir plus bas.
 
 ### Notes d'une piste (Notes)
 
@@ -102,6 +102,22 @@ Le niveau de la piste du slot choisi (il faut un Projekt Link FX sur cette piste
 
 Canaux : `value` (l'enveloppe, multipliée par la vélocité), `velocity` et `note` (la hauteur jouée, -1 si aucune).
 
+## Ableton en ASIO : analyser le son dans Ableton
+
+Avec un pilote **ASIO** (fréquent avec une carte son externe), Ableton envoie le son directement à la carte, sans passer par Windows : le nœud **Analyse audio** réglé sur une sortie de la machine ne l'entend jamais (voir [Carte son externe](../carte-son-externe/)). La solution : laisser le plugin **Projekt Link FX** analyser le son **dans Ableton** et envoyer le résultat à Projekt. Le pilote de la carte n'a alors plus d'importance, et les valeurs sont les mêmes qu'avec les autres sources (même calcul).
+
+1. **Réinstaller le plugin** : l'analyse demande la version de Projekt Link fournie avec cette version de Projekt. Relancez l'installateur Windows de Projekt et cochez la case **« Plugin VST3 Projekt Link »**, puis redémarrez Ableton (ou rescannez les plug-ins).
+2. Dans Ableton, **posez Projekt Link FX** sur la piste **Master** (tout le morceau) ou sur une piste précise (la batterie, la basse...). Il laisse passer le son tel quel et analyse le son à l'endroit où il est posé.
+3. **Choisissez son slot** (paramètre **Slot**, 1 à 16). Laissez actif son paramètre **Analyse audio** (il l'est par défaut).
+4. Dans Projekt, sur le nœud **Analyse audio**, ouvrez la liste **« Son à analyser »** et choisissez, dans le groupe **« Ableton (Projekt Link) »**, la ligne de votre slot (« Ableton, slot 1 », avec son nom si vous l'avez nommé).
+5. Lancez la lecture : les canaux bougent. Le **lissage** et le **gain** du nœud s'appliquent comme d'habitude.
+
+:::note
+Si le nœud affiche « en attente du plugin Projekt Link FX sur le slot N », aucun plugin n'envoie d'analyse sur ce slot : vérifiez le slot du plugin, qu'il s'agit bien de Projekt Link FX (pas Notes ni Master) et que son paramètre « Analyse audio » est actif. Si le message dit que le plugin du slot « n'envoie pas d'analyse », réinstallez le plugin (étape 1).
+:::
+
+Quand une source silencieuse attend du son alors qu'Ableton est connecté, l'alerte « aucun son capté » du nœud propose directement cette source.
+
 ## Exemple : un flash sur le kick
 
 1. Dans Ableton, posez **Projekt Link Notes** sur la piste MIDI du kick (Instrument Rack, ou piste dédiée dont l'entrée MIDI est le kick), avec le **Slot 1**.
@@ -114,7 +130,7 @@ Variante sans plugin Notes : réglez un nœud **Ableton niveau** sur le slot du 
 
 ## Tester sans Ableton
 
-Le projet fournit un simulateur, `projekt-link-sim`, qui envoie un tempo à 120 bpm, une note par temps sur le slot 1, les 8 macros et un niveau sur le slot 2. Utile pour construire un graphe avant le concert.
+Le projet fournit un simulateur, `projekt-link-sim`, qui envoie un tempo à 120 bpm, une note par temps sur le slot 1, les 8 macros, un niveau et une analyse par bandes sur le slot 2. Utile pour construire un graphe avant le concert.
 
 ## Dépannage
 
@@ -124,4 +140,5 @@ Le projet fournit un simulateur, `projekt-link-sim`, qui envoie un tempo à 120 
 | Rien ne bouge dans Projekt | Projekt doit être lancé. Vérifiez la pastille verte dans la fenêtre du Master. Les messages sont en local (port 47810). |
 | Pas de notes reçues | Le plugin Notes doit recevoir le MIDI de la piste (Instrument Rack ou MIDI From), pas être placé comme un effet audio. |
 | Un nœud reste à 0 | Le `slot` du nœud ne correspond pas à celui du plugin. |
+| Analyse audio « en attente du plugin » | Pas de Projekt Link FX avec « Analyse audio » actif sur ce slot, ou plugin d'une version antérieure : réinstallez-le (case Projekt Link de l'installateur Windows). |
 | Autre port | Définir la variable `PROJEKT_LINK_PORT` à la fois pour Projekt et pour Live (avant son lancement). |
