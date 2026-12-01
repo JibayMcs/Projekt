@@ -1,1 +1,14 @@
 # French texts of the P1 nodes (nodes_time): one `key = "value"` line per text.
+
+node.texture.switch.label = "Sélecteur de textures"
+node.texture.switch.description = "Montre l'une de huit entrées, choisie par un index modulable, avec un fondu enchaîné optionnel."
+node.texture.switch.param.index.label = "Entrée choisie (0 à 7)"
+node.texture.switch.param.fade.label = "Durée du fondu enchaîné"
+node.texture.time_cache.label = "Cache temporel"
+node.texture.time_cache.description = "Garde les dernières images sur le GPU et rend une image passée : retard, échos, slit-scan avec une carte de retard."
+node.texture.time_cache.param.frames.label = "Images en mémoire"
+node.texture.time_cache.param.cache_scale.label = "Résolution du cache (fraction de la sortie)"
+node.texture.time_cache.param.delay.label = "Retard (images ; maximum avec une carte)"
+node.texture.time_cache.param.interpolate.label = "Interpoler entre deux images"
+node.texture.time_cache.param.freeze.label = "Geler l'enregistrement"
+node.texture.time_cache.info = "{frames}/{capacity} images, {size}, mémoire du cache : {memory} Mo"
