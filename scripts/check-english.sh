@@ -265,6 +265,18 @@ while IFS= read -r file; do
 done < "$tmp.files" >> "$tmp"
 rm -f "$tmp.files"
 
+# Cargo names the artifacts of workspace crates by a hash that ignores the checkout path: when
+# several worktrees share one CARGO_TARGET_DIR they overwrite each other's artifacts, and Cargo's
+# mtime-based freshness check can then reuse another worktree's build (old catalog, foreign nodes,
+# baked paths of a deleted worktree). Same isolation as
+# scripts/check-rust.sh: give each checkout its own subdirectory of the shared one.
+if [ -n "$CARGO_TARGET_DIR" ]; then
+  case "$CARGO_TARGET_DIR" in
+    */by-checkout/*) ;;
+    *) CARGO_TARGET_DIR="$CARGO_TARGET_DIR/by-checkout/$(basename "$(pwd -P)")"; export CARGO_TARGET_DIR ;;
+  esac
+fi
+
 # ---- French string literals (the test of the translation crate) ---------------------------
 if [ -f crates/projekt-i18n/Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
     scan_paths=""
