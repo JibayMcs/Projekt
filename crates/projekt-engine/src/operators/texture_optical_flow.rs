@@ -1227,20 +1227,8 @@ mod tests {
     /// NVIDIA GeForce RTX 4070 Laptop (Vulkan, default settings, window radius 2, 3 iterations,
     /// 4 levels): 1920x1080 about 0.7 ms at 1/4 and 0.7 ms at 1/2; 3840x2160 about 1.1 ms at 1/4
     /// and 2.7 ms at 1/2. Budgets below leave room for a shared GPU.
-    ///
-    /// Other tests share the GPU while this one runs: the cost is the best of three
-    /// measurements, which filters out contention without loosening the budgets.
     fn cost(width: u32, height: u32, working: i32) -> Option<Duration> {
-        let mut best: Option<Duration> = None;
-        for _ in 0..3 {
-            let c = cost_once(width, height, working)?;
-            best = Some(best.map_or(c, |b| b.min(c)));
-        }
-        best
-    }
-
-    fn cost_once(width: u32, height: u32, working: i32) -> Option<Duration> {
-        let mut e = engine()?;
+        let mut e = exclusive_engine()?;
         if !e.gpu_timing_available() {
             eprintln!("test skipped: GPU timing queries unavailable");
             return None;

@@ -113,7 +113,7 @@ mod tests {
     /// queries; the budget is not checked on a software adapter.
     #[test]
     fn luma_blur_cost_in_uhd() {
-        let Some(mut e) = engine() else { return };
+        let Some(mut e) = exclusive_engine() else { return };
         if !e.gpu_timing_available() {
             eprintln!("test skipped: GPU timing queries unavailable");
             return;
