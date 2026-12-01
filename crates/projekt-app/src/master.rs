@@ -1,8 +1,8 @@
-//! Commandes du Master Projekt Link et état Ableton de l'interface, sans fenêtre.
+//! Projekt Link Master commands and the interface's Ableton state, without a window.
 //!
-//! [`Pilotage::traiter`] transforme une commande reçue en réglage (fondu au noir) ou en
-//! [`Effet`] que l'application exécute (plein écran, chargement d'une scène). Ainsi la logique
-//! se teste sur un état factice, sans GPU ni fenêtre.
+//! [`Remote::process`] turns a received command into a setting (fade to black) or an
+//! [`Effect`] that the application runs (fullscreen, loading a scene). The logic can thus
+//! be tested on a fake state, without GPU or window.
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -11,48 +11,48 @@ use std::sync::mpsc::{self, Receiver};
 use projekt_graph::{Ableton, Graph};
 use projekt_link::{Control, LinkSnapshot, SLOTS, StatusInfo};
 
-/// Message renvoyé au Master pour `capture`, `export` et `export_cancel` (étape 6 du plan).
+/// Message returned to the Master for `capture`, `export` and `export_cancel` (step 6 of the plan).
 pub const MESSAGE_CAPTURE: &str = "capture et export : étape 6, pas encore disponibles";
 
-/// Effet demandé à l'application par une commande.
+/// Effect requested from the application by a command.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Effet {
-    /// Ouvre (`true`) les sorties en plein écran, ou les ferme (`false`).
-    PleinEcran(bool),
-    /// Charge la scène `numero` (1 à 16) depuis le fichier `chemin`, en tâche de fond.
-    Scene { numero: u8, chemin: PathBuf },
+pub enum Effect {
+    /// Opens (`true`) the outputs fullscreen, or closes them (`false`).
+    Fullscreen(bool),
+    /// Loads scene `number` (1 to 16) from file `path`, in the background.
+    Scene { number: u8, path: PathBuf },
 }
 
-/// Réglages de séance et dernier état lisible du Master.
+/// Session settings and the Master's last readable state.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Pilotage {
-    /// Fondu au noir des fenêtres de sortie : 0 image normale, 1 noir total. Réglage de séance,
-    /// non enregistré dans le projet.
-    pub noir: f32,
-    /// Numéro de la scène chargée (1 à 16), `None` si aucune.
+pub struct Remote {
+    /// Fade to black of the output windows: 0 normal image, 1 full black. Session setting,
+    /// not saved in the project.
+    pub black: f32,
+    /// Number of the loaded scene (1 to 16), `None` if none.
     pub scene: Option<u8>,
-    /// Nom de la scène chargée (nom de son fichier sans extension), vide si aucune.
-    pub nom_scene: String,
-    /// Dernier message, renvoyé dans le status du Master et affiché dans la barre d'état.
+    /// Name of the loaded scene (its file name without extension), empty if none.
+    pub scene_name: String,
+    /// Last message, returned in the Master's status and shown in the status bar.
     pub message: String,
 }
 
-impl Pilotage {
-    /// Traite une commande du Master.
+impl Remote {
+    /// Handles a Master command.
     ///
-    /// `table` : réglages Ableton du projet (table des scènes). `dossier` : dossier du projet,
-    /// `None` s'il n'est pas enregistré. `modifie` : le projet a des changements non enregistrés
-    /// (un changement de scène les remplacerait, il est donc refusé).
-    pub fn traiter(&mut self, c: Control, table: &Ableton, dossier: Option<&Path>, modifie: bool) -> Option<Effet> {
+    /// `table`: the project's Ableton settings (scene table). `folder`: the project folder,
+    /// `None` if it is not saved. `modified`: the project has unsaved changes
+    /// (a scene change would replace them, so it is refused).
+    pub fn process(&mut self, c: Control, table: &Ableton, folder: Option<&Path>, modified: bool) -> Option<Effect> {
         match c {
             Control::Black(v) => {
                 if v.is_finite() {
-                    self.noir = v.clamp(0.0, 1.0);
+                    self.black = v.clamp(0.0, 1.0);
                 }
                 None
             }
-            Control::Fullscreen(on) => Some(Effet::PleinEcran(on)),
-            Control::Scene(n) => self.scene_demandee(n, table, dossier, modifie),
+            Control::Fullscreen(on) => Some(Effect::Fullscreen(on)),
+            Control::Scene(n) => self.scene_requested(n, table, folder, modified),
             Control::Capture(_) | Control::Export { .. } | Control::ExportCancel => {
                 self.message = MESSAGE_CAPTURE.into();
                 None
@@ -60,155 +60,155 @@ impl Pilotage {
         }
     }
 
-    fn scene_demandee(&mut self, n: i32, table: &Ableton, dossier: Option<&Path>, modifie: bool) -> Option<Effet> {
-        // 0 : ne rien changer.
+    fn scene_requested(&mut self, n: i32, table: &Ableton, folder: Option<&Path>, modified: bool) -> Option<Effect> {
+        // 0: change nothing.
         if n == 0 {
             return None;
         }
-        let numero = match u8::try_from(n) {
+        let number = match u8::try_from(n) {
             Ok(k) if (1..=Ableton::SCENES_MAX as u8).contains(&k) => k,
             _ => {
                 self.message = format!("scène {n} hors de 1 à {}", Ableton::SCENES_MAX);
                 return None;
             }
         };
-        let Some(relatif) = table.scene(numero) else {
-            self.message = format!("scène {numero} : aucun fichier dans la table des scènes");
+        let Some(relative) = table.scene(number) else {
+            self.message = format!("scène {number} : aucun fichier dans la table des scènes");
             return None;
         };
-        if !chemin_relatif_valide(relatif) {
+        if !path_relative_valid(relative) {
             self.message = format!(
-                "scène {numero} refusée : « {relatif} » doit être relatif au dossier du projet (sans « .. », ni chemin absolu)"
+                "scène {number} refusée : « {relative} » doit être relatif au dossier du projet (sans « .. », ni chemin absolu)"
             );
             return None;
         }
-        let Some(dossier) = dossier else {
-            self.message = format!("scène {numero} : enregistrer le projet avant de charger une scène");
+        let Some(folder) = folder else {
+            self.message = format!("scène {number} : enregistrer le projet avant de charger une scène");
             return None;
         };
-        if modifie {
-            self.message = format!("scène {numero} refusée : projet modifié, enregistrer d'abord");
+        if modified {
+            self.message = format!("scène {number} refusée : projet modifié, enregistrer d'abord");
             return None;
         }
-        self.message = format!("chargement de la scène {numero}...");
-        Some(Effet::Scene { numero, chemin: dossier.join(relatif) })
+        self.message = format!("chargement de la scène {number}...");
+        Some(Effect::Scene { number, path: folder.join(relative) })
     }
 
-    /// Enregistre la scène chargée (après lecture réussie).
-    pub fn charge(&mut self, numero: u8, nom: &str) {
-        self.scene = Some(numero);
-        self.nom_scene = nom.to_string();
-        self.message = format!("scène {numero} : {nom}");
+    /// Records the loaded scene (after a successful read).
+    pub fn load(&mut self, number: u8, name: &str) {
+        self.scene = Some(number);
+        self.scene_name = name.to_string();
+        self.message = format!("scène {number} : {name}");
     }
 
-    /// Message d'erreur ou d'état à afficher et à renvoyer au Master.
-    pub fn signaler(&mut self, texte: impl Into<String>) {
-        self.message = texte.into();
+    /// Error or status message to display and to return to the Master.
+    pub fn report(&mut self, text: impl Into<String>) {
+        self.message = text.into();
     }
 
-    /// État renvoyé à Projekt Link Master dans `/projekt/status`. La capture reste désarmée et
-    /// l'export sans avancement tant que l'étape 6 n'est pas faite.
-    pub fn statut(&self) -> StatusInfo {
-        StatusInfo { scene: self.nom_scene.clone(), capture: 0, export_progress: -1.0, message: self.message.clone() }
+    /// State returned to Projekt Link Master in `/projekt/status`. Capture stays disarmed and
+    /// export without progress until step 6 is done.
+    pub fn status(&self) -> StatusInfo {
+        StatusInfo { scene: self.scene_name.clone(), capture: 0, export_progress: -1.0, message: self.message.clone() }
     }
 }
 
-/// Vrai si `relatif` reste dans le dossier du projet : ni chemin absolu, ni racine, ni lettre de
-/// lecteur, ni composante « .. ». Seuls les noms et « . » sont admis.
-pub fn chemin_relatif_valide(relatif: &str) -> bool {
-    let chemin = Path::new(relatif);
-    !chemin.is_absolute()
-        && !chemin.has_root()
-        && chemin.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+/// True if `relative` stays within the project folder: no absolute path, no root, no drive
+/// letter, no « .. » component. Only names and « . » are allowed.
+pub fn path_relative_valid(relative: &str) -> bool {
+    let path = Path::new(relative);
+    !path.is_absolute()
+        && !path.has_root()
+        && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
-/// Lit et décode une scène en tâche de fond : le rendu n'attend pas le disque.
-pub fn lire_scene(chemin: PathBuf) -> Receiver<Result<Graph, String>> {
+/// Reads and decodes a scene in the background: rendering does not wait for the disk.
+pub fn read_scene(path: PathBuf) -> Receiver<Result<Graph, String>> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let resultat = std::fs::read_to_string(&chemin)
-            .map_err(|e| format!("lecture de {} : {e}", chemin.display()))
-            .and_then(|texte| Graph::from_json(&texte).map_err(|e| format!("{} : {e}", chemin.display())));
-        let _ = tx.send(resultat);
+        let result = std::fs::read_to_string(&path)
+            .map_err(|e| format!("lecture de {} : {e}", path.display()))
+            .and_then(|text| Graph::from_json(&text).map_err(|e| format!("{} : {e}", path.display())));
+        let _ = tx.send(result);
     });
     rx
 }
 
-/// Message de la barre d'état quand la réception Projekt Link ne démarre pas (port occupé...).
-pub fn message_erreur_liaison(port: u16, erreur: &io::Error) -> String {
-    if erreur.kind() == io::ErrorKind::AddrInUse {
+/// Status bar message when Projekt Link reception fails to start (port in use...).
+pub fn message_error_binding(port: u16, error: &io::Error) -> String {
+    if error.kind() == io::ErrorKind::AddrInUse {
         return format!(
             "une autre instance de Projekt utilise déjà le port Projekt Link {port} (port occupé) ; réception Ableton désactivée. Fermez l'autre instance ou changez PROJEKT_LINK_PORT."
         );
     }
-    format!("Projekt Link : impossible d'écouter sur le port {port} ({erreur}) ; réception Ableton désactivée. Libérez le port ou changez PROJEKT_LINK_PORT.")
+    format!("Projekt Link : impossible d'écouter sur le port {port} ({error}) ; réception Ableton désactivée. Libérez le port ou changez PROJEKT_LINK_PORT.")
 }
 
-/// Slot présent, vu par l'indicateur d'état.
+/// Present slot, as seen by the status indicator.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SlotActif {
+pub struct ActiveSlot {
     pub slot: u8,
-    /// Nom donné dans le projet, ou « slot n ».
-    pub nom: String,
-    /// Kind annoncé par le plugin (`notes`, `fx`).
+    /// Name given in the project, or « slot n ».
+    pub name: String,
+    /// Kind announced by the plugin (`notes`, `fx`).
     pub kind: String,
-    /// Notes tenues en ce moment sur ce slot.
-    pub notes_tenues: usize,
+    /// Notes currently held on this slot.
+    pub held_notes: usize,
 }
 
-/// Ce que l'indicateur d'état Ableton montre, tiré d'un instantané.
+/// What the Ableton status indicator shows, derived from a snapshot.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Resume {
-    /// Un slot répond ou le transport a été reçu.
-    pub connecte: bool,
-    /// Tempo, s'il a été reçu.
+pub struct Summary {
+    /// A slot responds or the transport has been received.
+    pub connected: bool,
+    /// Tempo, if received.
     pub bpm: Option<f32>,
-    /// Position du transport en noires, extrapolée.
+    /// Transport position in quarter notes, extrapolated.
     pub position: Option<f64>,
-    pub lecture: bool,
-    pub slots: Vec<SlotActif>,
+    pub playback: bool,
+    pub slots: Vec<ActiveSlot>,
 }
 
-/// Résume un instantané Ableton pour l'interface, avec les noms de slots du projet.
-pub fn resume(snap: &LinkSnapshot, table: &Ableton) -> Resume {
-    let slots: Vec<SlotActif> = (1..=SLOTS as u8)
+/// Summarizes an Ableton snapshot for the interface, with the project's slot names.
+pub fn summarize(snap: &LinkSnapshot, table: &Ableton) -> Summary {
+    let slots: Vec<ActiveSlot> = (1..=SLOTS as u8)
         .filter(|&s| snap.present(s))
         .map(|s| {
             let kind = snap.slot(s).map(|x| x.kind.clone()).unwrap_or_default();
-            SlotActif {
+            ActiveSlot {
                 slot: s,
-                nom: table.slot_name(s).map_or_else(|| format!("slot {s}"), str::to_string),
+                name: table.slot_name(s).map_or_else(|| format!("slot {s}"), str::to_string),
                 kind,
-                notes_tenues: snap.slot(s).map_or(0, |x| x.held().len()),
+                held_notes: snap.slot(s).map_or(0, |x| x.held().len()),
             }
         })
         .collect();
     let t = snap.transport();
-    let recu = t.received_at.is_some();
-    Resume {
-        connecte: recu || !slots.is_empty(),
-        bpm: recu.then_some(t.bpm),
-        position: recu.then(|| snap.position()),
-        lecture: t.playing,
+    let received = t.received_at.is_some();
+    Summary {
+        connected: received || !slots.is_empty(),
+        bpm: received.then_some(t.bpm),
+        position: received.then(|| snap.position()),
+        playback: t.playing,
         slots,
     }
 }
 
-/// Texte de la barre d'état pour un résumé.
-pub fn texte_resume(r: &Resume) -> String {
-    if !r.connecte {
+/// Status bar text for a summary.
+pub fn summary_text(r: &Summary) -> String {
+    if !r.connected {
         return "Ableton : en attente de Projekt Link".into();
     }
     let mut s = String::from("Ableton");
     if let Some(bpm) = r.bpm {
-        let etat = if r.lecture { "lecture" } else { "arrêt" };
-        s += &format!(" : {bpm:.1} bpm, {etat}");
+        let state = if r.playback { "lecture" } else { "arrêt" };
+        s += &format!(" : {bpm:.1} bpm, {state}");
         if let Some(pos) = r.position {
             s += &format!(", position {pos:.2}");
         }
     }
     for a in &r.slots {
-        s += &format!(" | {} {} ({}, {} tenues)", a.slot, a.nom, a.kind, a.notes_tenues);
+        s += &format!(" | {} {} ({}, {} tenues)", a.slot, a.name, a.kind, a.held_notes);
     }
     s
 }
@@ -230,112 +230,112 @@ mod tests {
         }
     }
 
-    fn dossier() -> PathBuf {
-        PathBuf::from("/projet")
+    fn folder() -> PathBuf {
+        PathBuf::from("/project")
     }
 
     #[test]
-    fn le_fondu_au_noir_est_borne_et_ne_touche_pas_le_projet() {
-        let mut p = Pilotage::default();
-        assert_eq!(p.traiter(Control::Black(0.5), &table(), None, false), None);
-        assert_eq!(p.noir, 0.5);
-        p.traiter(Control::Black(3.0), &table(), None, false);
-        assert_eq!(p.noir, 1.0);
-        p.traiter(Control::Black(-1.0), &table(), None, false);
-        assert_eq!(p.noir, 0.0);
-        p.traiter(Control::Black(f32::NAN), &table(), None, false);
-        assert_eq!(p.noir, 0.0, "valeur non finie ignorée");
+    fn fade_to_black_is_clamped_and_leaves_the_project_alone() {
+        let mut p = Remote::default();
+        assert_eq!(p.process(Control::Black(0.5), &table(), None, false), None);
+        assert_eq!(p.black, 0.5);
+        p.process(Control::Black(3.0), &table(), None, false);
+        assert_eq!(p.black, 1.0);
+        p.process(Control::Black(-1.0), &table(), None, false);
+        assert_eq!(p.black, 0.0);
+        p.process(Control::Black(f32::NAN), &table(), None, false);
+        assert_eq!(p.black, 0.0, "non-finite value ignored");
     }
 
     #[test]
-    fn le_plein_ecran_est_un_effet_pour_l_application() {
-        let mut p = Pilotage::default();
-        assert_eq!(p.traiter(Control::Fullscreen(true), &table(), None, false), Some(Effet::PleinEcran(true)));
-        assert_eq!(p.traiter(Control::Fullscreen(false), &table(), None, false), Some(Effet::PleinEcran(false)));
+    fn fullscreen_is_an_effect_for_the_application() {
+        let mut p = Remote::default();
+        assert_eq!(p.process(Control::Fullscreen(true), &table(), None, false), Some(Effect::Fullscreen(true)));
+        assert_eq!(p.process(Control::Fullscreen(false), &table(), None, false), Some(Effect::Fullscreen(false)));
     }
 
     #[test]
-    fn la_scene_vient_de_la_table_relative_au_projet() {
-        let mut p = Pilotage::default();
-        let e = p.traiter(Control::Scene(3), &table(), Some(&dossier()), false);
-        assert_eq!(e, Some(Effet::Scene { numero: 3, chemin: dossier().join("scenes/drop.projekt") }));
+    fn scene_comes_from_the_project_relative_table() {
+        let mut p = Remote::default();
+        let e = p.process(Control::Scene(3), &table(), Some(&folder()), false);
+        assert_eq!(e, Some(Effect::Scene { number: 3, path: folder().join("scenes/drop.projekt") }));
     }
 
     #[test]
-    fn les_scenes_impossibles_sont_signalees_sans_effet() {
-        let mut p = Pilotage::default();
-        assert_eq!(p.traiter(Control::Scene(0), &table(), Some(&dossier()), false), None);
-        assert!(p.message.is_empty(), "0 ne change rien");
-        assert_eq!(p.traiter(Control::Scene(2), &table(), Some(&dossier()), false), None);
+    fn impossible_scenes_are_reported_without_effect() {
+        let mut p = Remote::default();
+        assert_eq!(p.process(Control::Scene(0), &table(), Some(&folder()), false), None);
+        assert!(p.message.is_empty(), "0 changes nothing");
+        assert_eq!(p.process(Control::Scene(2), &table(), Some(&folder()), false), None);
         assert!(p.message.contains("aucun fichier"));
-        assert_eq!(p.traiter(Control::Scene(17), &table(), Some(&dossier()), false), None);
+        assert_eq!(p.process(Control::Scene(17), &table(), Some(&folder()), false), None);
         assert!(p.message.contains("hors de 1 à 16"));
-        assert_eq!(p.traiter(Control::Scene(3), &table(), None, false), None);
+        assert_eq!(p.process(Control::Scene(3), &table(), None, false), None);
         assert!(p.message.contains("enregistrer le projet"));
-        assert_eq!(p.traiter(Control::Scene(3), &table(), Some(&dossier()), true), None);
+        assert_eq!(p.process(Control::Scene(3), &table(), Some(&folder()), true), None);
         assert!(p.message.contains("refusée"));
     }
 
     #[test]
-    fn une_scene_hors_du_dossier_du_projet_est_refusee() {
-        let mut p = Pilotage::default();
-        for mauvais in ["/etc/scene.projekt", "../autre/scene.projekt", "scenes/../../scene.projekt"] {
-            let table = Ableton { scenes: vec![mauvais.into()], slot_names: Default::default() };
-            assert_eq!(p.traiter(Control::Scene(1), &table, Some(&dossier()), false), None, "{mauvais}");
+    fn scene_outside_the_project_folder_is_refused() {
+        let mut p = Remote::default();
+        for bad in ["/etc/scene.projekt", "../other/scene.projekt", "scenes/../../scene.projekt"] {
+            let table = Ableton { scenes: vec![bad.into()], slot_names: Default::default() };
+            assert_eq!(p.process(Control::Scene(1), &table, Some(&folder()), false), None, "{bad}");
             assert!(p.message.contains("refusée") && p.message.contains("relatif"), "{}", p.message);
         }
         let ok = Ableton { scenes: vec!["./scenes/intro.projekt".into()], slot_names: Default::default() };
-        assert!(p.traiter(Control::Scene(1), &ok, Some(&dossier()), false).is_some());
+        assert!(p.process(Control::Scene(1), &ok, Some(&folder()), false).is_some());
     }
 
     #[test]
-    fn capture_et_export_repondent_etape_6() {
-        let mut p = Pilotage::default();
+    fn capture_and_export_answer_step_6() {
+        let mut p = Remote::default();
         for c in [Control::Capture(true), Control::Export { width: 1920, height: 1080, fps: 30 }, Control::ExportCancel] {
-            assert_eq!(p.traiter(c, &table(), None, false), None);
+            assert_eq!(p.process(c, &table(), None, false), None);
             assert_eq!(p.message, MESSAGE_CAPTURE);
         }
     }
 
     #[test]
-    fn le_statut_renvoie_scene_capture_export_et_message() {
-        let mut p = Pilotage::default();
-        assert_eq!(p.statut(), StatusInfo { scene: String::new(), capture: 0, export_progress: -1.0, message: String::new() });
-        p.charge(2, "intro");
-        p.traiter(Control::ExportCancel, &table(), None, false);
+    fn status_returns_scene_capture_export_and_message() {
+        let mut p = Remote::default();
+        assert_eq!(p.status(), StatusInfo { scene: String::new(), capture: 0, export_progress: -1.0, message: String::new() });
+        p.load(2, "intro");
+        p.process(Control::ExportCancel, &table(), None, false);
         assert_eq!(
-            p.statut(),
+            p.status(),
             StatusInfo { scene: "intro".into(), capture: 0, export_progress: -1.0, message: MESSAGE_CAPTURE.into() }
         );
         assert_eq!(p.scene, Some(2));
     }
 
     #[test]
-    fn une_scene_se_lit_sans_bloquer_et_une_erreur_arrive_dans_le_canal() {
+    fn scene_reads_without_blocking_and_an_error_arrives_in_the_channel() {
         let d = std::env::temp_dir().join(format!("projekt-master-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let ok = d.join("intro.projekt");
         std::fs::write(&ok, Graph::new().to_json()).unwrap();
-        let g = lire_scene(ok).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let g = read_scene(ok).recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(g, Graph::new());
-        let bad = d.join("absent.projekt");
-        let e = lire_scene(bad).recv_timeout(Duration::from_secs(5)).unwrap();
+        let bad = d.join("missing.projekt");
+        let e = read_scene(bad).recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(e.unwrap_err().contains("lecture de"));
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn un_port_occupe_donne_un_message_clair() {
-        let occupe = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let addr = occupe.local_addr().unwrap();
-        let erreur = LinkHandle::start_on(addr).err().expect("port occupé");
-        let m = message_erreur_liaison(addr.port(), &erreur);
+    fn busy_port_gives_a_clear_message() {
+        let occupied = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = occupied.local_addr().unwrap();
+        let error = LinkHandle::start_on(addr).err().expect("busy port");
+        let m = message_error_binding(addr.port(), &error);
         assert!(m.contains(&addr.port().to_string()));
         assert!(m.contains("réception Ableton désactivée"));
     }
 
     #[test]
-    fn l_indicateur_montre_le_tempo_les_slots_et_les_notes() {
+    fn indicator_shows_tempo_slots_and_notes() {
         let h = LinkHandle::start_on("127.0.0.1:0".parse().unwrap()).unwrap();
         let dest = h.local_addr().unwrap();
         let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -346,45 +346,45 @@ mod tests {
         tx.send_to(&b, dest).unwrap();
         encode_event(&mut b, &Event::Note { slot: 1, note: 36, velocity: 0.8, channel: 1 });
         tx.send_to(&b, dest).unwrap();
-        let attendu = |h: &LinkHandle| {
-            let r = resume(&h.snapshot(), &table());
-            r.bpm == Some(120.0) && r.slots.first().is_some_and(|s| s.notes_tenues == 1)
+        let expected = |h: &LinkHandle| {
+            let r = summarize(&h.snapshot(), &table());
+            r.bpm == Some(120.0) && r.slots.first().is_some_and(|s| s.held_notes == 1)
         };
         let mut r = None;
         for _ in 0..200 {
-            if attendu(&h) {
-                r = Some(resume(&h.snapshot(), &table()));
+            if expected(&h) {
+                r = Some(summarize(&h.snapshot(), &table()));
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let r = r.expect("l'état Ableton arrive par UDP");
-        assert!(r.connecte && r.lecture);
-        assert_eq!(r.slots[0].nom, "Kick");
+        let r = r.expect("the Ableton state arrives over UDP");
+        assert!(r.connected && r.playback);
+        assert_eq!(r.slots[0].name, "Kick");
         assert_eq!(r.slots[0].kind, "notes");
-        let texte = texte_resume(&r);
-        assert!(texte.contains("120.0 bpm, lecture"), "{texte}");
-        assert!(texte.contains("1 Kick (notes, 1 tenues)"), "{texte}");
+        let text = summary_text(&r);
+        assert!(text.contains("120.0 bpm, lecture"), "{text}");
+        assert!(text.contains("1 Kick (notes, 1 tenues)"), "{text}");
 
-        // Une note relâchée : le nœud n'est plus tenu, l'indicateur le suit.
+        // A released note: the node is no longer held, the indicator follows.
         encode_event(&mut b, &Event::Note { slot: 1, note: 36, velocity: 0.0, channel: 1 });
         tx.send_to(&b, dest).unwrap();
-        let mut vide = false;
+        let mut empty = false;
         for _ in 0..200 {
-            if resume(&h.snapshot(), &table()).slots[0].notes_tenues == 0 {
-                vide = true;
+            if summarize(&h.snapshot(), &table()).slots[0].held_notes == 0 {
+                empty = true;
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(vide);
+        assert!(empty);
     }
 
     #[test]
-    fn sans_slot_ni_transport_l_indicateur_attend() {
+    fn without_slot_or_transport_the_indicator_waits() {
         let h = LinkHandle::start_on("127.0.0.1:0".parse().unwrap()).unwrap();
-        let r = resume(&h.snapshot(), &table());
-        assert!(!r.connecte);
-        assert_eq!(texte_resume(&r), "Ableton : en attente de Projekt Link");
+        let r = summarize(&h.snapshot(), &table());
+        assert!(!r.connected);
+        assert_eq!(summary_text(&r), "Ableton : en attente de Projekt Link");
     }
 }

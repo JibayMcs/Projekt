@@ -14,7 +14,7 @@ Ce script compile le workspace (`cargo build --workspace --all-targets`), lance 
 passer avant tout commit.
 
 Les tests qui ont besoin d'un GPU échouent s'il n'y en a pas. Sur une machine sans GPU, définissez
-`PROJEKT_SANS_GPU=1` : ces tests sont alors sautés, en le signalant.
+`PROJEKT_NO_GPU=1` : ces tests sont alors sautés, en le signalant.
 
 ## Rendre un projet sans fenêtre
 
@@ -25,16 +25,16 @@ projekt --snapshot examples/v3/pendules-ableton.projekt rendu.png --snapshot-pos
 
 `--snapshot` rend la sortie d'un projet dans un PNG, sans ouvrir de fenêtre, puis quitte.
 `--snapshot-position` fixe le transport Ableton simulé à une position, en noires. Le rendu est
-alors déterministe. `--catalogue-json [fichier]` écrit le catalogue des types de nœuds, sans
+alors déterministe. `--catalog-json [fichier]` écrit le catalogue des types de nœuds, sans
 fenêtre ni GPU.
 
 ## Le banc d'essai de l'éditeur
 
-`scripts/essai-gui.sh` lance Projekt sous un serveur X privé (Xvfb), joue un scénario avec
+`scripts/gui-test.sh` lance Projekt sous un serveur X privé (Xvfb), joue un scénario avec
 xdotool et enregistre une capture PNG après chaque étape :
 
 ```sh
-sh scripts/essai-gui.sh scripts/essai-gui/zoom.essai
+sh scripts/gui-test.sh scripts/gui-test/zoom.scenario
 ```
 
 Il sert à vérifier l'éditeur de nœuds sans toucher à l'écran de l'utilisateur ni à sa session.
@@ -46,9 +46,9 @@ le scénario est incorrect.
 Prérequis : `xvfb-run`, `xdotool` (paquets `xvfb` et `xdotool`), `import` (ImageMagick) et
 `python3`, plus le binaire `cargo build --release -p projekt-app`.
 
-Chaque action d'un scénario est une ligne : `clic-noeud <nom>`, `zoom-vers <zoom> <x> <y>`,
-`verifier-noeud <nom>`, `touche <combinaison>`, etc. Le détail des actions et des variables est
-dans `docs/essai-gui.md` du dépôt.
+Chaque action d'un scénario est une ligne : `click-node <nom>`, `zoom-to <zoom> <x> <y>`,
+`check-node <nom>`, `key <combinaison>`, etc. Le détail des actions et des variables est
+dans `docs/gui-test.md` du dépôt.
 
 ## Ports réseau pendant les essais
 

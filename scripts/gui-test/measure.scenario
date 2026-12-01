@@ -1,0 +1,12 @@
+# Measures the per-frame cost during repeated zooms (see docs/gui-test.md, PROJEKT_PROFILE=1).
+project examples/v3/soleil.projekt
+wait 3
+key Home
+wait 2
+zoom-to 0.5 700 400
+zoom-to 3 700 400
+zoom-to 0.5 700 400
+zoom-to 3 700 400
+zoom-to 0.5 700 400
+zoom-to 1 700 400
+wait 3

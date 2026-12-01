@@ -1,0 +1,35 @@
+# UX redesign: context menus (background, node, wire), help, library and drag to the editor.
+project examples/v3/scene-3d-audio.projekt
+wait 4
+right-click 700 200
+wait 1
+# 01: background menu
+click 650 160
+wait 1
+move 490 345
+wait 0.5
+right-click 490 345
+wait 1
+# 03: menu of the node Matière chaude
+click 650 160
+wait 1
+move 427 388
+wait 0.7
+right-click 427 388
+wait 1
+# 05: menu of the wire Anneau to Matière chaude
+click 650 160
+wait 1
+key F1
+wait 1
+# 07: help window
+key Escape
+key ctrl+b
+key s
+key p
+key h
+wait 1
+# 10: search "sph" in the library
+drag 70 230 700 650
+wait 2
+# 11: the sphere is created where it is dropped

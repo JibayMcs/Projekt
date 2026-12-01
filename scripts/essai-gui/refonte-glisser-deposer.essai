@@ -1,9 +1,0 @@
-# Refonte UX : projet vide (état d'accueil), dépôt de fichiers, glisser depuis la bibliothèque.
-projet scripts/essai-gui/refonte-vide.projekt
-attendre 3
-deplacer 640 420
-deposer examples/v3/audio/ton.wav
-attendre 2
-deplacer 700 560
-deposer examples/coin/mask.png
-attendre 2

@@ -1,0 +1,16 @@
+# Parameters panel of the audio analyses: the "Son à analyser" list opens and is captured
+# (grouping of sound played by the machine / inputs / File mode, help under the list, level meter).
+# Minimal project: two analyses, the second keeps an output missing from this machine ("indisponible").
+# The captures of the click-audio-source steps show the opened lists.
+project scripts/gui-test/params-audio-source.projekt
+wait 1.5
+wait-node Analyse audio (sortie système)
+click-node Analyse audio (sortie système)
+check-panel Analyse audio (sortie système)
+click-audio-source
+wait 1
+key Escape
+click-node Analyse audio (carte externe)
+check-panel Analyse audio (carte externe)
+click-audio-source
+wait 1

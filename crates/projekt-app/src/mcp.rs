@@ -1,10 +1,10 @@
-//! Serveur MCP intégré : démarrage, et hôte qui agit sur le projet pour les outils.
+//! Built-in MCP server: startup, and the host that acts on the project for the tools.
 //!
-//! [`HoteMcp`] ne dépend pas de l'interface : l'application le construit à chaque image avec
-//! son projet et son moteur, puis traite les requêtes en attente (voir `app.rs`). Toute
-//! modification passe par `History`, donc apparaît dans l'éditeur à l'image suivante. Elle est
-//! marquée comme venant du MCP : un agent ne peut annuler qu'une modification de même origine
-//! (voir [`projekt_mcp::annuler_depuis_mcp`]).
+//! [`McpHost`] does not depend on the interface: the application builds it every frame with
+//! its project and its engine, then handles the pending requests (see `app.rs`). Every
+//! change goes through `History`, so it shows up in the editor on the next frame. It is
+//! marked as coming from the MCP: an agent can only undo a change of the same origin
+//! (see [`projekt_mcp::undo_from_mcp`]).
 
 use std::path::{Path, PathBuf};
 
@@ -18,160 +18,160 @@ use projekt_mcp::{
 };
 use serde_json::{Value, json};
 
-use crate::modes_apercu::{ModeApercu, ReglagesApercu};
-use crate::projet::{Projet, enregistrer_document};
+use crate::preview_modes::{PreviewMode, PreviewSettings};
+use crate::project::{Project, save_document};
 
-/// Variable d'environnement : `0`, `false`, `off` ou `no` désactivent le serveur MCP.
+/// Environment variable: `0`, `false`, `off` or `no` disable the MCP server.
 pub const VARIABLE_ACTIVATION: &str = "PROJEKT_MCP";
 
-/// Décide si le serveur MCP démarre au lancement : non si `--sans-mcp` est donné ou si la
-/// variable [`VARIABLE_ACTIVATION`] le désactive.
-pub fn demande_active(sans_mcp: bool, variable: Option<&str>) -> bool {
-    if sans_mcp {
+/// Decides whether the MCP server starts at launch: no if `--no-mcp` is given or if the
+/// [`VARIABLE_ACTIVATION`] variable disables it.
+pub fn request_active(without_mcp: bool, env_value: Option<&str>) -> bool {
+    if without_mcp {
         return false;
     }
-    !matches!(variable.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "false" | "off" | "no"))
+    !matches!(env_value.map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("0" | "false" | "off" | "no"))
 }
 
-/// Extension des fichiers de projet que le MCP lit ou écrit (sans point, sans tenir compte de la casse).
-pub const EXTENSION_PROJET: &str = "projekt";
+/// Extension of the project files the MCP reads or writes (no dot, case-insensitive).
+pub const EXTENSION_PROJECT: &str = "projekt";
 
-/// Refuse un chemin qui n'est pas un fichier `.projekt` : le MCP ne lit ni n'écrit d'autre type de fichier.
-pub fn verifier_fichier_projet(chemin: &Path) -> Result<(), String> {
-    if chemin.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION_PROJET)) {
+/// Refuses a path that is not a `.projekt` file: the MCP neither reads nor writes any other file type.
+pub fn verify_file_project(path: &Path) -> Result<(), String> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(EXTENSION_PROJECT)) {
         Ok(())
     } else {
-        Err(format!("path refused: {} is not a .projekt file", chemin.display()))
+        Err(format!("path refused: {} is not a .projekt file", path.display()))
     }
 }
 
-/// Vérifie la cible d'un `save_project` donné avec un chemin : fichier `.projekt`, dossier parent
-/// existant, et pas d'écrasement d'un autre fichier sans `overwrite`. `ouverts` : les fichiers du
-/// projet ouvert (le projet courant, et le projet principal pendant une scène), qu'on peut réécrire.
-pub fn verifier_cible_enregistrement(cible: &Path, ouverts: &[&Path], ecraser: bool) -> Result<(), String> {
-    verifier_fichier_projet(cible)?;
-    let dossier = match cible.parent() {
+/// Checks the target of a `save_project` given a path: `.projekt` file, existing parent folder,
+/// and no overwriting of another file without `overwrite`. `open`: the files of the open
+/// project (the current project, and the main project during a scene), which may be rewritten.
+pub fn verify_target_saving(target: &Path, open: &[&Path], overwrite: bool) -> Result<(), String> {
+    verify_file_project(target)?;
+    let folder = match target.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
     };
-    if !dossier.is_dir() {
-        return Err(format!("save refused: the folder {} does not exist", dossier.display()));
+    if !folder.is_dir() {
+        return Err(format!("save refused: the folder {} does not exist", folder.display()));
     }
-    if cible.exists() && !ecraser && !ouverts.iter().any(|o| meme_fichier(cible, o)) {
+    if target.exists() && !overwrite && !open.iter().any(|o| same_file(target, o)) {
         return Err(format!(
             "save refused: {} already exists and is not the open project (overwrite=true to overwrite it)",
-            cible.display()
+            target.display()
         ));
     }
     Ok(())
 }
 
-/// Vrai si les deux chemins désignent le même fichier (chemins canoniques quand ils existent).
-fn meme_fichier(a: &Path, b: &Path) -> bool {
+/// True if both paths designate the same file (canonical paths when they exist).
+fn same_file(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(x), Ok(y)) => x == y,
         _ => a == b,
     }
 }
 
-/// Serveur en marche et son pont, à traiter une fois par image.
+/// Running server and its bridge, to be handled once per frame.
 pub struct Mcp {
-    pub serveur: McpServer,
-    pub pont: Bridge,
+    pub server: McpServer,
+    pub bridge: Bridge,
 }
 
-/// Début du message d'un port MCP déjà tenu par une autre instance de Projekt.
-pub const PREFIXE_AUTRE_INSTANCE: &str = "une autre instance de Projekt utilise déjà le port MCP";
+/// Start of the message for an MCP port already held by another Projekt instance.
+pub const PREFIX_OTHER_INSTANCE: &str = "une autre instance de Projekt utilise déjà le port MCP";
 
-/// Démarre le serveur sur `127.0.0.1:port`, sans réveil particulier (voir [`lancer_avec_reveil`]).
-pub fn lancer(port: u16) -> Result<Mcp, String> {
-    lancer_avec_reveil(port, std::sync::Arc::new(|| {}))
+/// Starts the server on `127.0.0.1:port`, with no particular wakeup (see [`launch_with_wakeup`]).
+pub fn launch(port: u16) -> Result<Mcp, String> {
+    launch_with_wakeup(port, std::sync::Arc::new(|| {}))
 }
 
-/// Démarre le serveur sur `127.0.0.1:port`. `reveil` est appelé à chaque requête pour réveiller
-/// l'interface, même réduite ou cachée. Un port occupé donne un message, pas une erreur fatale :
-/// en général une autre instance de Projekt tient déjà le port, ce que le message dit, sur la
-/// sortie standard comme dans la fenêtre (barre d'état).
-pub fn lancer_avec_reveil(port: u16, reveil: projekt_mcp::Wakeup) -> Result<Mcp, String> {
-    match start_with_wakeup(port, reveil) {
-        Ok((serveur, pont)) => Ok(Mcp { serveur, pont }),
+/// Starts the server on `127.0.0.1:port`. `wakeup` is called on every request to wake the
+/// interface, even minimized or hidden. A busy port gives a message, not a fatal error:
+/// usually another Projekt instance already holds the port, which the message says, on
+/// standard output as in the window (status bar).
+pub fn launch_with_wakeup(port: u16, wakeup: projekt_mcp::Wakeup) -> Result<Mcp, String> {
+    match start_with_wakeup(port, wakeup) {
+        Ok((server, bridge)) => Ok(Mcp { server, bridge }),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            let texte = format!(
-                "{PREFIXE_AUTRE_INSTANCE} 127.0.0.1:{port} (port occupé) : serveur MCP non démarré (PROJEKT_MCP_PORT change le port, --sans-mcp le désactive)"
+            let text = format!(
+                "{PREFIX_OTHER_INSTANCE} 127.0.0.1:{port} (port occupé) : serveur MCP non démarré (PROJEKT_MCP_PORT change le port, --no-mcp le désactive)"
             );
-            println!("{texte}");
-            Err(texte)
+            println!("{text}");
+            Err(text)
         }
         Err(e) => Err(format!("serveur MCP non démarré sur 127.0.0.1:{port} : {e}")),
     }
 }
 
-/// Hôte du serveur : le projet ouvert (et le projet principal quand une scène est chargée), le
-/// moteur de rendu s'il existe, le composant affiché et l'instant d'évaluation. Sans moteur (pas
-/// de GPU), les outils de rendu répondent par une erreur claire, et les modifications, l'annulation
-/// et l'enregistrement restent disponibles.
-pub struct HoteMcp<'a> {
-    pub projet: &'a mut Projet,
-    /// Projet principal mis de côté pendant une scène (voir `projet::poser_scene`).
-    pub principal: &'a mut Option<Projet>,
-    pub moteur: Option<&'a mut Engine>,
-    /// Composant ouvert dans l'éditeur (`None` : racine).
-    pub composant: Option<NodeId>,
-    /// Temps de l'image en cours (secondes) : les lectures évaluent à cet instant, donc ne font
-    /// pas avancer les nœuds temporels (rétroaction) au-delà de l'image.
-    pub temps: f32,
-    /// Mis à vrai par `ouvrir` : l'application doit réinitialiser le document affiché.
-    pub projet_remplace: bool,
-    /// Réglages des aperçus (mode, pause), absents hors de l'application (tests) : l'outil
-    /// `set_preview_mode` répond alors par une erreur.
-    pub reglages: Option<&'a mut ReglagesApercu>,
+/// Server host: the open project (and the main project when a scene is loaded), the render
+/// engine if there is one, the displayed component and the evaluation instant. Without an engine
+/// (no GPU), the render tools answer with a clear error, while edits, undo and saving
+/// remain available.
+pub struct McpHost<'a> {
+    pub project: &'a mut Project,
+    /// Main project set aside during a scene (see `project::put_scene`).
+    pub main: &'a mut Option<Project>,
+    pub engine: Option<&'a mut Engine>,
+    /// Component open in the editor (`None`: root).
+    pub component: Option<NodeId>,
+    /// Time of the current frame (seconds): reads evaluate at this instant, so they do not
+    /// advance temporal nodes (feedback) beyond the frame.
+    pub time: f32,
+    /// Set to true by `open`: the application must reset the displayed document.
+    pub project_replaces: bool,
+    /// Preview settings (mode, pause), absent outside the application (tests): the
+    /// `set_preview_mode` tool then answers with an error.
+    pub settings: Option<&'a mut PreviewSettings>,
 }
 
-impl HoteMcp<'_> {
-    fn etat_historique(&self, effectue: bool) -> HistoryResult {
+impl McpHost<'_> {
+    fn state_history(&self, done: bool) -> HistoryResult {
         HistoryResult {
-            done: effectue,
-            can_undo: self.projet.history.can_undo(),
-            can_redo: self.projet.history.can_redo(),
-            revision: self.projet.history.graph().revision(),
+            done: done,
+            can_undo: self.project.history.can_undo(),
+            can_redo: self.project.history.can_redo(),
+            revision: self.project.history.graph().revision(),
         }
     }
 }
 
-/// Premier nœud `output.screen` du graphe : la sortie rendue par défaut.
-fn sortie_par_defaut(graphe: &projekt_graph::Graph) -> Option<NodeId> {
-    graphe.nodes().find(|n| n.kind == "output.screen").map(|n| n.id)
+/// First `output.screen` node of the graph: the output rendered by default.
+fn output_by_default(graph: &projekt_graph::Graph) -> Option<NodeId> {
+    graph.nodes().find(|n| n.kind == "output.screen").map(|n| n.id)
 }
 
-impl Host for HoteMcp<'_> {
+impl Host for McpHost<'_> {
     fn graph(&mut self) -> GraphState {
         GraphState {
-            path: self.projet.chemin.clone(),
-            graph: self.projet.history.graph().clone(),
-            current_component: self.composant,
-            can_undo: self.projet.history.can_undo(),
-            can_redo: self.projet.history.can_redo(),
+            path: self.project.path.clone(),
+            graph: self.project.history.graph().clone(),
+            current_component: self.component,
+            can_undo: self.project.history.can_undo(),
+            can_redo: self.project.history.can_redo(),
         }
     }
 
     fn apply(&mut self, commands: Vec<McpCommand>) -> Result<BatchResult, Vec<CommandError>> {
-        self.projet.history.with_origin(Origin::Mcp, |h| apply_commands(h, commands))
+        self.project.history.with_origin(Origin::Mcp, |h| apply_commands(h, commands))
     }
 
     fn errors(&mut self) -> ErrorReport {
-        let Some(moteur) = self.moteur.as_deref_mut() else {
-            return ErrorReport { errors: vec![], note: Some(SANS_GPU.into()) };
+        let Some(engine) = self.engine.as_deref_mut() else {
+            return ErrorReport { errors: vec![], note: Some(WITHOUT_GPU.into()) };
         };
-        // Évaluation des nœuds comme à chaque image, pour que les erreurs soient à jour.
-        let graphe = self.projet.history.graph();
-        let ids: Vec<NodeId> = graphe.nodes().map(|n| n.id).collect();
-        if let Err(e) = moteur.evaluate(graphe, self.temps, &ids) {
+        // Evaluate the nodes as on every frame, so the errors are up to date.
+        let graph = self.project.history.graph();
+        let ids: Vec<NodeId> = graph.nodes().map(|n| n.id).collect();
+        if let Err(e) = engine.evaluate(graph, self.time, &ids) {
             return ErrorReport { errors: vec![], note: Some(e.to_string()) };
         }
-        let errors = graphe
+        let errors = graph
             .nodes()
             .filter_map(|n| {
-                moteur.error(n.id).map(|m| NodeError {
+                engine.error(n.id).map(|m| NodeError {
                     node: n.id.0,
                     kind: n.kind.clone(),
                     name: n.name.clone(),
@@ -182,146 +182,145 @@ impl Host for HoteMcp<'_> {
         ErrorReport { errors, note: None }
     }
 
-    /// Image d'un nœud, évaluée au temps de la dernière image. Le temps est celui de l'image, et
-    /// l'évaluation ne refait que les nœuds dont les entrées ont changé : un nœud aval qui ne mène
-    /// à aucune sortie, ou un nœud de rétroaction déjà évalué dans l'image, n'avance donc pas d'un
-    /// pas de plus.
-    fn preview(&mut self, demande: PreviewRequest) -> Result<PreviewState, String> {
-        let Some(reglages) = self.reglages.as_deref_mut() else {
+    /// Preview of a node, evaluated at the last frame's time. The time is the frame's, and
+    /// evaluation only redoes nodes whose inputs changed: a downstream node that leads to no
+    /// output, or a feedback node already evaluated in the frame, thus does not advance by an
+    /// extra step.
+    fn preview(&mut self, request: PreviewRequest) -> Result<PreviewState, String> {
+        let Some(settings) = self.settings.as_deref_mut() else {
             return Err("preview modes are not available in this instance".into());
         };
-        if let Some(nom) = demande.mode {
-            reglages.mode = ModeApercu::depuis_nom(&nom)
-                .ok_or_else(|| format!("unknown preview mode \"{nom}\" (values: {})", ModeApercu::noms()))?;
+        if let Some(name) = request.mode {
+            settings.mode = PreviewMode::from_name(&name)
+                .ok_or_else(|| format!("unknown preview mode \"{name}\" (values: {})", PreviewMode::names()))?;
         }
-        if let Some(pause) = demande.pause {
-            reglages.horloge.fixer_pause(pause, std::time::Instant::now());
+        if let Some(pause) = request.pause {
+            settings.clock.set_paused(pause, std::time::Instant::now());
         }
         Ok(PreviewState {
-            mode: reglages.mode.nom().into(),
-            modes: ModeApercu::TOUS.iter().map(|m| m.nom().into()).collect(),
-            pause: reglages.horloge.en_pause(),
+            mode: settings.mode.name().into(),
+            modes: PreviewMode::ALL.iter().map(|m| m.name().into()).collect(),
+            pause: settings.clock.paused(),
         })
     }
 
-    fn snapshot(&mut self, noeud: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String> {
-        let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
-        let graphe = self.projet.history.graph();
-        let cible = match noeud {
-            Some(n) if graphe.node(n).is_some() => n,
+    fn snapshot(&mut self, node: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String> {
+        let Some(engine) = self.engine.as_deref_mut() else { return Err(WITHOUT_GPU.into()) };
+        let graph = self.project.history.graph();
+        let target = match node {
+            Some(n) if graph.node(n).is_some() => n,
             Some(n) => return Err(format!("node {} not found", n.0)),
-            None => sortie_par_defaut(graphe)
+            None => output_by_default(graph)
                 .ok_or("the project has no output.screen node: give the node to look at (node)")?,
         };
-        moteur.evaluate(graphe, self.temps, &[cible]).map_err(|e| e.to_string())?;
-        if let Some(e) = moteur.error(cible) {
+        engine.evaluate(graph, self.time, &[target]).map_err(|e| e.to_string())?;
+        if let Some(e) = engine.error(target) {
             return Err(format!("node in error: {e}"));
         }
-        let image = moteur.read_rgba8(cible).map_err(|e| e.to_string())?;
+        let image = engine.read_rgba8(target).map_err(|e| e.to_string())?;
         bounded_png(&image, max_size)
     }
 
     fn undo(&mut self, force: bool) -> Result<HistoryResult, String> {
-        let effectue = undo_from_mcp(&mut self.projet.history, force)?;
-        Ok(self.etat_historique(effectue))
+        let done = undo_from_mcp(&mut self.project.history, force)?;
+        Ok(self.state_history(done))
     }
 
     fn redo(&mut self, force: bool) -> Result<HistoryResult, String> {
-        let effectue = redo_from_mcp(&mut self.projet.history, force)?;
-        Ok(self.etat_historique(effectue))
+        let done = redo_from_mcp(&mut self.project.history, force)?;
+        Ok(self.state_history(done))
     }
 
-    /// Valeurs lues dans le moteur, telles que la dernière image les a produites (aucune
-    /// évaluation : les nœuds temporels ne bougent pas).
-    fn channels(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NodeChannels>, String> {
-        let Some(moteur) = self.moteur.as_deref() else { return Err(SANS_GPU.into()) };
-        channels_report(self.projet.history.graph(), noeuds.as_deref(), |n| moteur.channels(n).to_vec())
+    /// Values read from the engine, as the last frame produced them (no evaluation:
+    /// temporal nodes do not move).
+    fn channels(&mut self, nodes: Option<Vec<NodeId>>) -> Result<Vec<NodeChannels>, String> {
+        let Some(engine) = self.engine.as_deref() else { return Err(WITHOUT_GPU.into()) };
+        channels_report(self.project.history.graph(), nodes.as_deref(), |n| engine.channels(n).to_vec())
     }
 
-    /// Un chemin donné doit être un `.projekt` dans un dossier existant, et ne remplace pas un
-    /// autre fichier sans `overwrite` (voir [`verifier_cible_enregistrement`]).
-    fn save(&mut self, chemin: Option<PathBuf>, ecraser: bool) -> Result<PathBuf, String> {
-        if let Some(cible) = &chemin {
-            let ouverts: Vec<&Path> = [self.projet.chemin.as_deref(), self.principal.as_ref().and_then(|p| p.chemin.as_deref())]
+    /// A given path must be a `.projekt` in an existing folder, and does not replace another
+    /// file without `overwrite` (see [`verify_target_saving`]).
+    fn save(&mut self, path: Option<PathBuf>, overwrite: bool) -> Result<PathBuf, String> {
+        if let Some(target) = &path {
+            let open: Vec<&Path> = [self.project.path.as_deref(), self.main.as_ref().and_then(|p| p.path.as_deref())]
                 .into_iter()
                 .flatten()
                 .collect();
-            verifier_cible_enregistrement(cible, &ouverts, ecraser)?;
+            verify_target_saving(target, &open, overwrite)?;
         }
-        enregistrer_document(&mut *self.projet, &mut *self.principal, chemin.as_deref())
+        save_document(&mut *self.project, &mut *self.main, path.as_deref())
     }
 
-    /// Refusé si le fichier n'est pas un `.projekt`, ou si le projet courant a des modifications
-    /// non enregistrées : l'ouverture ne doit jamais effacer un travail qui n'est que dans la copie
-    /// de session.
-    fn open(&mut self, chemin: PathBuf) -> Result<PathBuf, String> {
-        verifier_fichier_projet(&chemin)?;
-        if self.projet.modifie() || self.principal.as_ref().is_some_and(Projet::modifie) {
+    /// Refused if the file is not a `.projekt`, or if the current project has unsaved
+    /// changes: opening must never erase work that exists only in the session copy.
+    fn open(&mut self, path: PathBuf) -> Result<PathBuf, String> {
+        verify_file_project(&path)?;
+        if self.project.modified() || self.main.as_ref().is_some_and(Project::modified) {
             return Err(
                 "open refused: the current project has unsaved changes (save first with save_project)"
                     .into(),
             );
         }
-        let projet = Projet::ouvrir(&chemin)?;
-        *self.principal = None;
-        *self.projet = projet;
-        self.projet_remplace = true;
-        Ok(chemin)
+        let project = Project::open(&path)?;
+        *self.main = None;
+        *self.project = project;
+        self.project_replaces = true;
+        Ok(path)
     }
 
     fn ableton(&mut self) -> Option<Value> {
-        self.moteur.as_deref().and_then(Engine::ableton).map(etat_ableton)
+        self.engine.as_deref().and_then(Engine::ableton).map(state_ableton)
     }
 
-    /// Rendu à part (moteur neuf, voir `cli::rendre_cadrage`) : l'état visible ne bouge pas.
-    fn snapshot_at(&mut self, demande: SnapshotRequest) -> Result<Vec<u8>, String> {
-        let graphe = self.projet.history.graph();
-        if let Some(n) = demande.node
-            && graphe.node(n).is_none()
+    /// Separate render (fresh engine, see `cli::render_framing`): the visible state does not move.
+    fn snapshot_at(&mut self, request: SnapshotRequest) -> Result<Vec<u8>, String> {
+        let graph = self.project.history.graph();
+        if let Some(n) = request.node
+            && graph.node(n).is_none()
         {
             return Err(format!("node {} not found", n.0));
         }
-        let dossier = self.projet.chemin.as_deref().and_then(Path::parent);
-        let image = crate::cli::rendre_cadrage(graphe, demande.node, demande.instant, dossier)?;
-        bounded_png(&image, demande.max_size)
+        let folder = self.project.path.as_deref().and_then(Path::parent);
+        let image = crate::cli::render_framing(graph, request.node, request.instant, folder)?;
+        bounded_png(&image, request.max_size)
     }
 
-    /// Commande du transport d'un nœud `audio.player`, par le moteur visible (nœud évalué).
-    fn transport(&mut self, demande: TransportRequest) -> Result<Value, String> {
-        let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
-        let commande = demande.action.command();
-        moteur.command(demande.node, commande, demande.position.unwrap_or(0.0))?;
-        Ok(json!({ "node": demande.node.0, "action": commande, "position": demande.position }))
+    /// Transport command of an `audio.player` node, through the visible engine (evaluated node).
+    fn transport(&mut self, request: TransportRequest) -> Result<Value, String> {
+        let Some(engine) = self.engine.as_deref_mut() else { return Err(WITHOUT_GPU.into()) };
+        let command = request.action.command();
+        engine.command(request.node, command, request.position.unwrap_or(0.0))?;
+        Ok(json!({ "node": request.node.0, "action": command, "position": request.position }))
     }
 
     fn performance(&mut self) -> Result<Value, String> {
-        let Some(moteur) = self.moteur.as_deref() else { return Err(SANS_GPU.into()) };
-        Ok(crate::performance::rapport(self.projet.history.graph(), moteur))
+        let Some(engine) = self.engine.as_deref() else { return Err(WITHOUT_GPU.into()) };
+        Ok(crate::performance::report(self.project.history.graph(), engine))
     }
 
     fn examples_folder(&self) -> Option<PathBuf> {
-        dossier_exemples_par_defaut()
+        folder_examples_by_default()
     }
 }
 
-/// Variable qui indique le dossier des projets d'exemple (sinon, le dossier `examples` du dépôt,
-/// quand l'application tourne depuis un dépôt).
-pub const VARIABLE_EXEMPLES: &str = "PROJEKT_EXEMPLES";
+/// Variable giving the folder of the example projects (otherwise, the repository's `examples`
+/// folder, when the application runs from a repository).
+pub const VARIABLE_EXAMPLES: &str = "PROJEKT_EXAMPLES";
 
-/// Dossier des exemples : `PROJEKT_EXEMPLES`, ou `examples` à la racine du dépôt (dépôt de
-/// développement). `None` si aucun n'existe.
-pub fn dossier_exemples_par_defaut() -> Option<PathBuf> {
-    if let Some(d) = std::env::var_os(VARIABLE_EXEMPLES).map(PathBuf::from) {
+/// Examples folder: `PROJEKT_EXAMPLES`, or `examples` at the repository root (development
+/// repository). `None` if neither exists.
+pub fn folder_examples_by_default() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os(VARIABLE_EXAMPLES).map(PathBuf::from) {
         return d.is_dir().then_some(d);
     }
-    let depot = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    depot.is_dir().then(|| depot.canonicalize().unwrap_or(depot))
+    let drop = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    drop.is_dir().then(|| drop.canonicalize().unwrap_or(drop))
 }
 
-const SANS_GPU: &str = "rendering unavailable: no GPU adapter";
+const WITHOUT_GPU: &str = "rendering unavailable: no GPU adapter";
 
-/// Instantané Ableton (Projekt Link) lisible par un agent : tempo, position, slots présents.
-pub fn etat_ableton(s: &LinkSnapshot) -> Value {
+/// Ableton snapshot (Projekt Link) readable by an agent: tempo, position, present slots.
+pub fn state_ableton(s: &LinkSnapshot) -> Value {
     let t = s.transport();
     let slots: Vec<Value> = (0..SLOTS as u8)
         .filter(|&i| s.present(i))
@@ -350,29 +349,29 @@ mod tests {
     use projekt_graph::{Command, Graph, History, ParamValue};
     use projekt_mcp::{McpNode, McpPort};
 
-    fn projet_vide() -> (Projet, Option<Projet>) {
-        (Projet::depuis_graphe(Graph::new(), None), None)
+    fn project_empty() -> (Project, Option<Project>) {
+        (Project::from_graph(Graph::new(), None), None)
     }
 
-    fn hote<'a>(p: &'a mut Projet, principal: &'a mut Option<Projet>) -> HoteMcp<'a> {
-        HoteMcp { projet: p, principal, moteur: None, composant: None, temps: 0.0, projet_remplace: false, reglages: None }
-    }
-
-    #[test]
-    fn la_demande_suit_l_option_et_la_variable() {
-        assert!(demande_active(false, None));
-        assert!(demande_active(false, Some("1")));
-        assert!(!demande_active(true, None));
-        assert!(!demande_active(false, Some("0")));
-        assert!(!demande_active(false, Some(" OFF ")));
-        assert!(!demande_active(false, Some("false")));
+    fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None }
     }
 
     #[test]
-    fn un_ajout_par_lot_s_annule_par_undo() {
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
-        let commandes = vec![
+    fn request_follows_the_option_and_the_variable() {
+        assert!(request_active(false, None));
+        assert!(request_active(false, Some("1")));
+        assert!(!request_active(true, None));
+        assert!(!request_active(false, Some("0")));
+        assert!(!request_active(false, Some(" OFF ")));
+        assert!(!request_active(false, Some("false")));
+    }
+
+    #[test]
+    fn batch_add_is_undone_by_one_undo() {
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
+        let commands = vec![
             McpCommand::AddNode {
                 kind: "texture.color".into(),
                 position: [0.0, 0.0],
@@ -392,38 +391,38 @@ mod tests {
                 to: McpPort { node: McpNode::Ref("s".into()), port: "input".into() },
             },
         ];
-        let r = h.apply(commandes).expect("lot valide");
+        let r = h.apply(commands).expect("valid batch");
         assert_eq!(r.created_ids.len(), 2);
         assert_eq!(h.graph().graph.nodes().count(), 2);
-        let annule = h.undo(false).unwrap();
-        assert!(annule.done && annule.can_redo && !annule.can_undo);
-        assert_eq!(h.graph().graph.nodes().count(), 0, "un seul undo annule le lot entier");
-        assert!(!h.undo(false).unwrap().done, "rien à annuler");
+        let cancelled = h.undo(false).unwrap();
+        assert!(cancelled.done && cancelled.can_redo && !cancelled.can_undo);
+        assert_eq!(h.graph().graph.nodes().count(), 0, "a single undo reverts the whole batch");
+        assert!(!h.undo(false).unwrap().done, "nothing to undo");
         assert!(h.redo(false).unwrap().done);
         assert_eq!(h.graph().graph.nodes().count(), 2);
     }
 
     #[test]
-    fn annuler_refuse_un_geste_de_l_utilisateur_sauf_avec_force() {
-        let (mut p, mut principal) = projet_vide();
-        // Un déplacement fait à l'écran (origine utilisateur), puis un lot du MCP.
+    fn undo_rejects_a_user_gesture_unless_forced() {
+        let (mut p, mut main) = project_empty();
+        // A move made on screen (user origin), then an MCP batch.
         p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let id = p.history.graph().nodes().next().unwrap().id;
         p.history.apply(Command::MoveNode { node: id, position: [50.0, 60.0] }).unwrap();
-        let mut h = hote(&mut p, &mut principal);
-        let refus = h.undo(false).unwrap_err();
-        assert!(refus.contains("user") && refus.contains("force=true"), "{refus}");
-        assert_eq!(h.graph().graph.node(id).unwrap().position, [50.0, 60.0], "rien n'a été annulé");
+        let mut h = host(&mut p, &mut main);
+        let refusal = h.undo(false).unwrap_err();
+        assert!(refusal.contains("user") && refusal.contains("force=true"), "{refusal}");
+        assert_eq!(h.graph().graph.node(id).unwrap().position, [50.0, 60.0], "nothing was undone");
         let r = h.undo(true).unwrap();
         assert!(r.done);
         assert_eq!(h.graph().graph.node(id).unwrap().position, [0.0, 0.0]);
     }
 
     #[test]
-    fn annuler_annule_une_modification_du_mcp_sans_force() {
-        let (mut p, mut principal) = projet_vide();
+    fn undo_reverts_an_mcp_change_without_force() {
+        let (mut p, mut main) = project_empty();
         p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
-        let mut h = hote(&mut p, &mut principal);
+        let mut h = host(&mut p, &mut main);
         let r = h.apply(vec![McpCommand::AddNode {
             kind: "texture.color".into(),
             position: [0.0, 0.0],
@@ -433,16 +432,16 @@ mod tests {
         }]);
         assert!(r.is_ok());
         assert_eq!(h.graph().graph.nodes().count(), 2);
-        assert!(h.undo(false).unwrap().done, "la dernière modification vient du MCP");
-        assert_eq!(h.graph().graph.nodes().count(), 1, "seule la modification du MCP est annulée");
+        assert!(h.undo(false).unwrap().done, "the last change comes from the MCP");
+        assert_eq!(h.graph().graph.nodes().count(), 1, "only the MCP change is undone");
     }
 
     #[test]
-    fn une_commande_invalide_n_modifie_rien() {
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
+    fn invalid_command_changes_nothing() {
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
         let r = h.apply(vec![McpCommand::AddNode {
-            kind: "n.inexistant".into(),
+            kind: "n.nonexistent".into(),
             position: [0.0, 0.0],
             name: None,
             ref_: None,
@@ -454,9 +453,9 @@ mod tests {
     }
 
     #[test]
-    fn sans_gpu_les_outils_de_rendu_repondent_clairement() {
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
+    fn without_gpu_render_tools_answer_clearly() {
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
         assert!(h.snapshot(None, 64).is_err());
         assert!(h.errors().note.is_some());
         assert!(h.channels(None).is_err());
@@ -464,14 +463,14 @@ mod tests {
     }
 
     #[test]
-    fn la_valeur_d_un_parametre_passe_par_history() {
+    fn parameter_value_goes_through_history() {
         let mut history = History::new(Graph::new());
         history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let id = history.graph().nodes().next().unwrap().id;
-        let mut p = Projet::depuis_graphe(history.graph().clone(), None);
+        let mut p = Project::from_graph(history.graph().clone(), None);
         p.history = history;
-        let mut principal = None;
-        let mut h = hote(&mut p, &mut principal);
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
         let r = h.apply(vec![McpCommand::SetParam {
             node: McpNode::Id(id.0),
             param: "color".into(),
@@ -482,96 +481,96 @@ mod tests {
         assert!(matches!(v, Some(ParamValue::Color(_))), "{v:?}");
     }
 
-    fn dossier_mcp(nom: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("projekt-mcp-{nom}-{}", std::process::id()));
+    fn mcp_folder(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("projekt-mcp-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
     #[test]
-    fn save_project_refuse_un_fichier_qui_n_est_pas_un_projekt() {
-        let d = dossier_mcp("extension");
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
-        let cible = d.join("note.txt");
-        let refus = h.save(Some(cible.clone()), true).unwrap_err();
-        assert!(refus.contains(".projekt"), "{refus}");
-        assert!(!cible.exists(), "rien n'a été écrit");
-        assert!(h.save(Some(d.join("sans-extension")), false).is_err());
-        assert!(h.save(Some(d.join("MAJ.PROJEKT")), false).is_ok(), "l'extension ne tient pas compte de la casse");
+    fn save_project_rejects_a_file_not_projekt() {
+        let d = mcp_folder("extension");
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
+        let target = d.join("note.txt");
+        let refusal = h.save(Some(target.clone()), true).unwrap_err();
+        assert!(refusal.contains(".projekt"), "{refusal}");
+        assert!(!target.exists(), "nothing was written");
+        assert!(h.save(Some(d.join("no-extension")), false).is_err());
+        assert!(h.save(Some(d.join("UPPER.PROJEKT")), false).is_ok(), "the extension is case-insensitive");
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn save_project_refuse_un_dossier_parent_inexistant() {
-        let d = dossier_mcp("parent");
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
-        let dossier = d.join("absent");
-        let refus = h.save(Some(dossier.join("a.projekt")), false).unwrap_err();
-        assert!(refus.contains("does not exist"), "{refus}");
-        assert!(!dossier.exists(), "le dossier n'est pas créé");
+    fn save_project_rejects_a_missing_parent_folder() {
+        let d = mcp_folder("parent");
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
+        let folder = d.join("missing");
+        let refusal = h.save(Some(folder.join("a.projekt")), false).unwrap_err();
+        assert!(refusal.contains("does not exist"), "{refusal}");
+        assert!(!folder.exists(), "the folder is not created");
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn save_project_n_ecrase_un_autre_fichier_que_avec_ecraser() {
-        let d = dossier_mcp("ecraser");
-        let autre = d.join("autre.projekt");
-        Projet::vide().enregistrer_sous(&autre).unwrap();
-        let octets = std::fs::read(&autre).unwrap();
-        let (mut p, mut principal) = projet_vide();
+    fn save_project_overwrites_another_file_only_with_overwrite() {
+        let d = mcp_folder("overwrite");
+        let other = d.join("other.projekt");
+        Project::empty().save_under(&other).unwrap();
+        let bytes = std::fs::read(&other).unwrap();
+        let (mut p, mut main) = project_empty();
         p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
-        let mut h = hote(&mut p, &mut principal);
-        let refus = h.save(Some(autre.clone()), false).unwrap_err();
-        assert!(refus.contains("overwrite=true"), "{refus}");
-        assert_eq!(std::fs::read(&autre).unwrap(), octets, "le fichier existant est intact");
-        assert_eq!(h.save(Some(autre.clone()), true).unwrap(), autre);
-        assert_ne!(std::fs::read(&autre).unwrap(), octets, "écrasé avec ecraser=true");
+        let mut h = host(&mut p, &mut main);
+        let refusal = h.save(Some(other.clone()), false).unwrap_err();
+        assert!(refusal.contains("overwrite=true"), "{refusal}");
+        assert_eq!(std::fs::read(&other).unwrap(), bytes, "the existing file is intact");
+        assert_eq!(h.save(Some(other.clone()), true).unwrap(), other);
+        assert_ne!(std::fs::read(&other).unwrap(), bytes, "overwritten with overwrite=true");
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn save_project_reecrit_le_projet_ouvert_sans_ecraser() {
-        let d = dossier_mcp("ouvert");
-        let courant = d.join("courant.projekt");
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
-        h.save(Some(courant.clone()), false).unwrap();
-        assert_eq!(h.save(Some(courant.clone()), false).unwrap(), courant, "le projet ouvert se réécrit");
+    fn save_project_rewrites_the_open_project_without_overwrite() {
+        let d = mcp_folder("open");
+        let current = d.join("current.projekt");
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
+        h.save(Some(current.clone()), false).unwrap();
+        assert_eq!(h.save(Some(current.clone()), false).unwrap(), current, "the open project is rewritten");
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn open_project_refuse_un_fichier_qui_n_est_pas_un_projekt() {
-        let d = dossier_mcp("ouvrir-extension");
-        let fichier = d.join("donnees.json");
-        Projet::vide().enregistrer_sous(&d.join("ok.projekt")).unwrap();
-        std::fs::copy(d.join("ok.projekt"), &fichier).unwrap();
-        let (mut p, mut principal) = projet_vide();
-        let mut h = hote(&mut p, &mut principal);
-        let refus = h.open(fichier).unwrap_err();
-        assert!(refus.contains(".projekt"), "{refus}");
-        assert!(!h.projet_remplace, "le projet courant est intact");
+    fn open_project_rejects_a_file_not_projekt() {
+        let d = mcp_folder("open-extension");
+        let file = d.join("data.json");
+        Project::empty().save_under(&d.join("ok.projekt")).unwrap();
+        std::fs::copy(d.join("ok.projekt"), &file).unwrap();
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
+        let refusal = h.open(file).unwrap_err();
+        assert!(refusal.contains(".projekt"), "{refusal}");
+        assert!(!h.project_replaces, "the current project is intact");
         let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
-    fn une_ouverture_refusee_si_le_projet_courant_est_modifie() {
-        let d = std::env::temp_dir().join(format!("projekt-mcp-ouvrir-{}", std::process::id()));
+    fn open_refused_if_the_current_project_is_modified() {
+        let d = std::env::temp_dir().join(format!("projekt-mcp-open-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let fichier = d.join("autre.projekt");
-        Projet::vide().enregistrer_sous(&fichier).unwrap();
-        let (mut p, mut principal) = projet_vide();
+        let file = d.join("other.projekt");
+        Project::empty().save_under(&file).unwrap();
+        let (mut p, mut main) = project_empty();
         p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
-        let mut h = hote(&mut p, &mut principal);
-        assert!(h.open(fichier.clone()).is_err(), "modifié : refusé");
-        assert!(!h.projet_remplace);
-        h.save(Some(d.join("courant.projekt")), false).unwrap();
-        assert_eq!(h.open(fichier.clone()).unwrap(), fichier);
-        assert!(h.projet_remplace);
-        assert_eq!(h.graph().graph.nodes().count(), 0, "le projet ouvert a remplacé le courant");
+        let mut h = host(&mut p, &mut main);
+        assert!(h.open(file.clone()).is_err(), "modified: refused");
+        assert!(!h.project_replaces);
+        h.save(Some(d.join("current.projekt")), false).unwrap();
+        assert_eq!(h.open(file.clone()).unwrap(), file);
+        assert!(h.project_replaces);
+        assert_eq!(h.graph().graph.nodes().count(), 0, "the opened project replaced the current one");
         let _ = std::fs::remove_dir_all(d);
     }
 }

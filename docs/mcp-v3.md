@@ -224,7 +224,7 @@ le premier Lecteur audio du projet. La position se lit ensuite dans `get_channel
 
 `list_examples` renvoie `{"folder": ..., "examples": ["v3/demo.projekt", ...]}`. `open_example` prend
 `{"name": "v3/demo.projekt"}` : un chemin relatif du dossier (refusé s'il sort du dossier, s'il est absent
-ou s'il n'est pas un fichier). Le dossier est `PROJEKT_EXEMPLES` (devenu `PROJEKT_EXAMPLES`) s'il est défini, sinon `examples` à la
+ou s'il n'est pas un fichier). Le dossier est `PROJEKT_EXAMPLES` (devenu `PROJEKT_EXAMPLES`) s'il est défini, sinon `examples` à la
 racine du dépôt (lancement depuis un dépôt de développement). Sans dossier, l'outil répond par une erreur.
 
 ### Rendu à un instant donné (`snapshot_at`)

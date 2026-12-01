@@ -1,9 +1,0 @@
-# Fil d'Ariane, nœud en erreur (Soleil (vidéo) : ffmpeg ne trouve pas le média) et icône de
-# composant, dans le composant « Source (Soleil ou repli) » de soleil.projekt.
-projet examples/v3/soleil.projekt
-attendre 3
-double-clic-noeud Source (Soleil ou repli)
-attendre-noeud Bruit de repli
-attendre 1
-glisser-maj 40 450 280 640
-attendre 1

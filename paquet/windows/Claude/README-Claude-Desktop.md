@@ -91,6 +91,6 @@ Chaque modification de Claude s'annule avec **Ctrl+Z** dans Projekt (un lot = un
 | --- | --- |
 | `projekt` absent des outils | Claude Desktop pas relancé complètement, ou JSON invalide (virgule en trop). Voir Paramètres, Développeur, journaux. |
 | Erreur `spawn npx ENOENT` | Node.js absent, ou `cmd /c` oublié. |
-| Connexion refusée | Projekt n'est pas lancé, ou lancé avec `--sans-mcp`, ou une autre instance tient déjà le port 47811. |
+| Connexion refusée | Projekt n'est pas lancé, ou lancé avec `--no-mcp`, ou une autre instance tient déjà le port 47811. |
 | Autre port | Lancer Projekt avec `PROJEKT_MCP_PORT=5000` et changer l'URL dans la configuration. |
 | Pare-feu | Rien à ouvrir : tout reste sur `127.0.0.1`. |

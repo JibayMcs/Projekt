@@ -6,4 +6,4 @@
 set -eu
 
 cd "$(dirname "$0")/../.."
-cargo run --release --quiet -p projekt-app -- --catalogue-json site/src/data/catalogue.json
+cargo run --release --quiet -p projekt-app -- --catalog-json site/src/data/catalogue.json

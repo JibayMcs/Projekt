@@ -1,0 +1,13 @@
+# Click anywhere on a node (header, body, preview): the parameters panel shows that node,
+# without an explicit selection (criterion: panel up to date).
+project examples/v3/soleil.projekt
+wait 3
+double-click-node Source (Soleil ou repli)
+wait-node Bruit de repli
+check-level Source (Soleil ou repli)
+click-body Bruit de repli
+check-panel Bruit de repli
+click-body Repli orangé
+check-panel Repli orangé
+click-node Bruit de repli
+check-panel Bruit de repli

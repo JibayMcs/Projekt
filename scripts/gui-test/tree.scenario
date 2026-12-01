@@ -1,0 +1,19 @@
+# Navigation without breadcrumb: Tree panel, floating Up button, Escape.
+project examples/v3/soleil.projekt
+wait 3
+# Ctrl+E: shows the tree (the left panel shows the library by default).
+key ctrl+e
+wait 1
+check-level Projet
+click-tree Source (Soleil ou repli)
+wait-node Bruit de repli
+check-level Source (Soleil ou repli)
+click-up
+wait-node Source (Soleil ou repli)
+check-level Projet
+double-click-node Source (Soleil ou repli)
+wait-node Bruit de repli
+check-level Source (Soleil ou repli)
+key Escape
+wait-node Source (Soleil ou repli)
+check-level Projet

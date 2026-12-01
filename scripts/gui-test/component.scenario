@@ -1,0 +1,12 @@
+# Enters the component "Source (Soleil ou repli)" of the Sun example: its nodes must be visible
+# in the editor (regression of the black editor, fixed by 3e8d809).
+project examples/v3/soleil.projekt
+wait 3
+check-node Source (Soleil ou repli)
+double-click-node Source (Soleil ou repli)
+wait-node Bruit de repli
+check-node Bruit de repli
+check-node Repli orangé
+check-node Soleil (vidéo)
+check-node Vidéo sur le repli
+check-node mouvement

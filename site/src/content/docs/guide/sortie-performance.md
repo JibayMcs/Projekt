@@ -53,8 +53,8 @@ Projekt se lance aussi depuis un terminal (une invite de commandes sous Windows)
 | `projekt --info` | affiche la carte graphique choisie et le moteur, puis quitte |
 | `projekt --snapshot projet.projekt image.png` | rend la sortie dans un fichier PNG, sans ouvrir de fenêtre |
 | `projekt --snapshot projet.projekt image.png --snapshot-position 300` | idem, en simulant Ableton arrêté à la position 300 (en noires) |
-| `projekt --sans-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
-| `projekt --aide` | affiche cette aide |
+| `projekt --no-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
+| `projekt --help` | affiche cette aide |
 
 Sous Linux, remplacez `projekt` par `./projekt.sh` dans toutes ces commandes (le lanceur règle l'accès aux bibliothèques ffmpeg de l'archive, voir son `README.txt`).
 

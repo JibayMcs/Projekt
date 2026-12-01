@@ -1,39 +1,39 @@
-//! Application Projekt v3 : éditeur de nœuds egui, aperçus wgpu et fenêtre de sortie.
+//! Projekt v3 application: egui node editor, wgpu previews and output window.
 //!
-//! La logique sans fenêtre (synchronisation éditeur vers commandes, projet, code) est
-//! testable seule ; [`app`] contient l'interface eframe.
+//! The windowless logic (editor to commands synchronization, project, code) is
+//! testable on its own; [`app`] holds the eframe interface.
 
-pub mod aide;
-pub mod apercus;
+pub mod help;
+pub mod previews;
 pub mod app;
-pub mod bibliotheque;
-pub mod cadence;
-pub mod catalogue;
+pub mod library;
+pub mod frame_rate;
+pub mod catalog;
 pub mod cli;
 pub mod code;
-pub mod commentaires;
-pub mod courbes;
-pub mod deposer;
-pub mod diagnostic_audio;
-pub mod ecrans;
-pub mod essai;
+pub mod comments;
+pub mod curves;
+pub mod drop;
+pub mod audio_diagnostics;
+pub mod screens;
+pub mod gui_test;
 pub mod gpu;
-pub mod liaison;
+pub mod binding;
 pub mod master;
 pub mod mcp;
-pub mod mise_a_jour;
-pub mod mise_en_page;
-pub mod modes_apercu;
+pub mod update;
+pub mod layout;
+pub mod preview_modes;
 pub mod performance;
-pub mod presse_papiers;
-pub mod projet;
-pub mod recherche;
+pub mod clipboard;
+pub mod project;
+pub mod search;
 pub mod sync;
 pub mod theme;
 pub mod toasts;
-pub mod vue;
+pub mod view;
 
-/// Version de Projekt, lue depuis le workspace.
+/// Projekt version, read from the workspace.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -41,7 +41,7 @@ pub fn version() -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn la_version_est_renseignee() {
+    fn the_version_is_set() {
         assert!(!super::version().is_empty());
     }
 }

@@ -8,7 +8,7 @@ import { docsSchema } from '@astrojs/starlight/schema';
 /*
  * Référence des nœuds : les pages `reference/*` ne sont pas écrites à la main. Elles sont
  * produites au build à partir de `src/data/catalogue.json`, que `site/scripts/catalogue.sh`
- * extrait du binaire projekt (`projekt --catalogue-json`). Le loader ajoute à la collection
+ * extrait du binaire projekt (`projekt --catalog-json`). Le loader ajoute à la collection
  * `docs` une entrée par catégorie et une pour l'index ; la barre latérale autogénérée les
  * prend comme les autres pages du dossier `reference/`.
  */
