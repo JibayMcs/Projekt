@@ -13,6 +13,7 @@ de la release.
 - Journal `projekt.log` tournant (5 fichiers de 2 Mo) dans le dossier de configuration, niveau réglable par `PROJEKT_LOG`, sans donnée sensible ; diagnostic audio détaillé (hôtes, périphériques, formats, xruns, silence prolongé en loopback avec l'explication du cas ASIO).
 - Menu Aide : « Ouvrir le journal » et « Copier le diagnostic audio ».
 - MCP : `describe_node` d'un `audio.analysis` ou d'un `audio.player` liste les sources avec la valeur exacte de `device`.
+- Analyse audio dans Ableton : le plugin Projekt Link FX analyse le son de sa piste (même code que l'analyse locale, nouvelle crate `projekt-dsp`) et l'envoie par le nouveau message `/projekt/analysis` (contrat Projekt Link version 4, rétrocompatible ; paramètre « Analyse audio », actif par défaut). Le nœud `audio.analysis` gagne la source « Ableton (Projekt Link) » (`source` = 2, paramètre `slot`), proposée dans « Son à analyser » et par l'alerte de silence quand Ableton est connecté : la solution quand Ableton joue par un pilote ASIO. Réinstallez le plugin (case Projekt Link de l'installateur Windows).
 
 ## [0.4.0] - 2026-12-01
 

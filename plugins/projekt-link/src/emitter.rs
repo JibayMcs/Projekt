@@ -3,6 +3,7 @@
 
 use crate::queue::Producer;
 use crate::{AudioBlock, Control, Event, AUDIO_BLOCK_FRAMES};
+use projekt_dsp::Analyzer;
 use std::sync::atomic::{AtomicI32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
@@ -50,6 +51,8 @@ pub struct Frame {
     pub macros: [f32; 8],
     pub transport: TransportSnapshot,
     pub master: MasterState,
+    /// Send `/projekt/analysis` (fx with analysis enabled, see `Emitter::enable_analysis`).
+    pub analysis: bool,
 }
 
 /// Audio part of the Master: preallocated work block and queue to the sending thread.
@@ -88,6 +91,10 @@ pub struct Emitter {
     transport_timer: f32,
     last_playing: Option<bool>,
     level_timer: f32,
+    /// Shared band analysis of the track sound (fx), built outside the audio thread.
+    analyzer: Option<Box<Analyzer>>,
+    analysis_rate: u32,
+    analysis_timer: f32,
     sum_sq: f64,
     count: u64,
     peak: f32,
@@ -113,6 +120,9 @@ impl Emitter {
             transport_timer: 0.0,
             last_playing: None,
             level_timer: 0.0,
+            analyzer: None,
+            analysis_rate: 0,
+            analysis_timer: 0.0,
             sum_sq: 0.0,
             count: 0,
             peak: 0.0,
@@ -132,6 +142,25 @@ impl Emitter {
         self.master = true;
         self.audio = Some(AudioPush { producer: audio, lost, stage: Box::new(AudioBlock::empty()), next_pos: 0 });
         self
+    }
+
+    /// Prepares the band analysis for a stream at `sample_rate` Hz. Allocates: call it from
+    /// `initialize`, never from the audio thread. Nothing is rebuilt if the rate did not change.
+    pub fn enable_analysis(&mut self, sample_rate: f32) {
+        let rate = sample_rate.max(1.0).round() as u32;
+        if self.analyzer.is_none() || self.analysis_rate != rate {
+            self.analyzer = Some(Box::new(Analyzer::new(rate)));
+            self.analysis_rate = rate;
+        }
+    }
+
+    /// Feeds the band analysis with a stereo block (after processing), averaged to mono like the
+    /// local analysis of Projekt. No allocation; nothing happens before `enable_analysis`.
+    pub fn analyze(&mut self, left: &[f32], right: &[f32]) {
+        let Some(a) = self.analyzer.as_mut() else { return };
+        for (l, r) in left.iter().zip(right) {
+            a.push_sample((l + r) * 0.5);
+        }
     }
 
     /// Capture state announced by Projekt: audio is also sent when it is 1 or more.
@@ -289,6 +318,17 @@ impl Emitter {
                 self.count = 0;
                 self.peak = 0.0;
             }
+            // Analysis: ~60 Hz, the last measure as it is (the smoothing is done by Projekt).
+            match self.analyzer.as_ref() {
+                Some(a) if f.analysis => {
+                    self.analysis_timer += dt;
+                    if self.analysis_timer >= 1.0 / RATE_HZ {
+                        self.analysis_timer = (self.analysis_timer - 1.0 / RATE_HZ).min(1.0 / RATE_HZ);
+                        let _ = self.producer.push(Event::Analysis { slot, values: a.measure().values() });
+                    }
+                }
+                _ => self.analysis_timer = 0.0,
+            }
         }
     }
 }
@@ -310,6 +350,7 @@ mod tests {
             macros,
             transport: TransportSnapshot { playing, ..Default::default() },
             master: MasterState::default(),
+            analysis: true,
         }
     }
     fn drain(c: &mut Consumer<Event>) -> Vec<Event> {
@@ -378,6 +419,83 @@ mod tests {
         let (mut e2, mut c2) = setup(false);
         e2.process(&frame(800, m, false));
         assert!(!drain(&mut c2).iter().any(|x| matches!(x, Event::Level { .. })));
+    }
+
+    fn analyses(evs: &[Event]) -> Vec<[f32; 7]> {
+        evs.iter().filter_map(|e| if let Event::Analysis { values, .. } = e { Some(*values) } else { None }).collect()
+    }
+
+    /// Stereo test signal: a kick every 0.5 s on the left, a chord on the right.
+    fn stereo(n: usize, offset: usize) -> (Vec<f32>, Vec<f32>) {
+        let sr = 48000.0;
+        let at = |i: usize| (offset + i) as f32 / sr;
+        let left = (0..n)
+            .map(|i| 0.6 * (-(at(i) % 0.5) * 20.0).exp() * (2.0 * std::f32::consts::PI * 55.0 * at(i)).sin())
+            .collect();
+        let right = (0..n).map(|i| 0.2 * (2.0 * std::f32::consts::PI * 660.0 * at(i)).sin()).collect();
+        (left, right)
+    }
+
+    /// The plugin analysis is the local analysis of Projekt (projekt_dsp::Analyzer on the mono
+    /// average), sent as it is about 60 times per second.
+    #[test]
+    fn analysis_60hz_with_the_values_of_the_local_analysis() {
+        let (mut e, mut c) = setup(true);
+        e.enable_analysis(48000.0);
+        let mut local = projekt_dsp::Analyzer::new(48000);
+        let m = [0.0; 8];
+        let mut sent = 0;
+        let mut loud = false;
+        for k in 0..94 {
+            let (l, r) = stereo(512, k * 512);
+            e.analyze(&l, &r);
+            let mono: Vec<f32> = l.iter().zip(&r).map(|(a, b)| (a + b) * 0.5).collect();
+            local.push(&mono);
+            e.process(&frame(512, m, true));
+            for values in analyses(&drain(&mut c)) {
+                sent += 1;
+                assert_eq!(values, local.measure().values(), "block {k}");
+                loud |= values[0] > 0.5;
+            }
+        }
+        assert!((55..=62).contains(&sent), "sent = {sent}");
+        assert!(loud, "the bass of the kick must be seen");
+    }
+
+    #[test]
+    fn analysis_off_or_not_enabled_sends_nothing() {
+        let m = [0.0; 8];
+        let (l, r) = stereo(800, 0);
+        // Parameter off.
+        let (mut e, mut c) = setup(true);
+        e.enable_analysis(48000.0);
+        let mut f = frame(800, m, false);
+        f.analysis = false;
+        for _ in 0..10 {
+            e.analyze(&l, &r);
+            e.process(&f);
+        }
+        assert!(analyses(&drain(&mut c)).is_empty());
+        // Never enabled (Notes and Master), even with the flag.
+        for fx in [true, false] {
+            let (mut e, mut c) = setup(fx);
+            for _ in 0..10 {
+                e.analyze(&l, &r);
+                e.process(&frame(800, m, false));
+            }
+            assert!(analyses(&drain(&mut c)).is_empty());
+        }
+    }
+
+    #[test]
+    fn analysis_rebuilt_only_on_a_new_rate() {
+        let (mut e, _c) = setup(true);
+        e.enable_analysis(48000.0);
+        let first = e.analyzer.as_deref().map(|a| a as *const _);
+        e.enable_analysis(48000.0);
+        assert_eq!(e.analyzer.as_deref().map(|a| a as *const _), first);
+        e.enable_analysis(44100.0);
+        assert_eq!(e.analysis_rate, 44100);
     }
 
     #[test]

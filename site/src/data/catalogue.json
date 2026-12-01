@@ -273,14 +273,15 @@
         {
           "choices": [
             "Périphérique",
-            "Fichier"
+            "Fichier",
+            "Ableton (Projekt Link)"
           ],
           "default": {
             "Int": 0
           },
           "id": "source",
           "label": "Source",
-          "max": 1.0,
+          "max": 2.0,
           "min": 0.0,
           "type": "Int",
           "unit": null
@@ -327,6 +328,17 @@
           "max": null,
           "min": null,
           "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "slot",
+          "label": "Slot Ableton (source Ableton : celui du plugin Projekt Link FX)",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
           "unit": null
         }
       ]

@@ -235,6 +235,14 @@ pub fn decode_incoming(buf: &[u8]) -> Option<Incoming> {
             Some(Incoming::Event(Event::Macro { slot: slot(s)?, index: index as u8, value: flt(v)? }))
         }
         ("/projekt/level", [s, r, p]) => Some(Incoming::Event(Event::Level { slot: slot(s)?, rms: flt(r)?, peak: flt(p)? })),
+        // Version 4. Extra trailing arguments are tolerated, so that a later version may append some.
+        ("/projekt/analysis", [s, rest @ ..]) if rest.len() >= crate::ANALYSIS_VALUES => {
+            let mut values = [0.0; crate::ANALYSIS_VALUES];
+            for (v, a) in values.iter_mut().zip(rest) {
+                *v = flt(a)?;
+            }
+            Some(Incoming::Event(Event::Analysis { slot: slot(s)?, values }))
+        }
         ("/projekt/transport", [p, b, t, n, d]) => Some(Incoming::Event(Event::Transport {
             playing: int(p)? != 0,
             bpm: flt(b)?,
@@ -285,6 +293,14 @@ pub fn encode_event(out: &mut Vec<u8>, ev: &Event) {
             put_f(out, rms);
             put_f(out, peak);
         }
+        Event::Analysis { slot, values } => {
+            put_str(out, "/projekt/analysis");
+            put_str(out, ",ifffffff");
+            put_i(out, slot as i32);
+            for v in values {
+                put_f(out, v);
+            }
+        }
         Event::Control(c) => encode_control(out, &c),
         Event::Transport { playing, bpm, beats, num, den } => {
             put_str(out, "/projekt/transport");
@@ -311,6 +327,7 @@ mod tests {
             Event::Note { slot: 1, note: 60, velocity: 0.5, channel: 3 },
             Event::Macro { slot: 2, index: 8, value: 0.25 },
             Event::Level { slot: 16, rms: 0.1, peak: 0.2 },
+            Event::Analysis { slot: 3, values: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7] },
             Event::Transport { playing: true, bpm: 120.0, beats: 3.5, num: 4, den: 4 },
             Event::Control(Control::Scene(2)),
             Event::Control(Control::Black(0.5)),
@@ -402,6 +419,61 @@ mod tests {
         e.extend_from_slice(&[0x3e, 0x80, 0, 0]); // 0.25f
         e.extend_from_slice(&[0x3f, 0x80, 0, 0]);
         assert_eq!(v, e);
+    }
+
+    #[test]
+    fn analysis() {
+        let v = enc(Event::Analysis { slot: 7, values: [1.0, 0.5, 0.25, 0.0, 1.0, 0.0, 0.5] });
+        let mut e = Vec::new();
+        e.extend_from_slice(b"/projekt/analysis\0\0\0"); // 17 + NUL = 18 -> 20
+        e.extend_from_slice(b",ifffffff\0\0\0"); // 9 + NUL = 10 -> 12
+        e.extend_from_slice(&[0, 0, 0, 7]);
+        for f in [[0x3f, 0x80, 0, 0], [0x3f, 0, 0, 0], [0x3e, 0x80, 0, 0], [0, 0, 0, 0], [0x3f, 0x80, 0, 0], [0, 0, 0, 0], [0x3f, 0, 0, 0]] {
+            e.extend_from_slice(&f);
+        }
+        assert_eq!(v, e);
+        assert_eq!(v.len(), 64);
+    }
+
+    #[test]
+    fn analysis_rejects_bad_slots_and_short_messages() {
+        let mut b = Vec::new();
+        encode_event(&mut b, &Event::Analysis { slot: 0, values: [0.0; 7] });
+        assert_eq!(decode_incoming(&b), None);
+        encode_event(&mut b, &Event::Analysis { slot: 17, values: [0.0; 7] });
+        assert_eq!(decode_incoming(&b), None);
+        // Six floats only: malformed.
+        let mut short = Vec::new();
+        put_str(&mut short, "/projekt/analysis");
+        put_str(&mut short, ",iffffff");
+        put_i(&mut short, 1);
+        for _ in 0..6 {
+            put_f(&mut short, 0.5);
+        }
+        assert_eq!(decode_incoming(&short), None);
+        // A later version appending an argument is still read.
+        let mut longer = Vec::new();
+        put_str(&mut longer, "/projekt/analysis");
+        put_str(&mut longer, ",iffffffffi");
+        put_i(&mut longer, 2);
+        for k in 0..8 {
+            put_f(&mut longer, k as f32 / 10.0);
+        }
+        put_i(&mut longer, 9);
+        assert_eq!(
+            decode_incoming(&longer),
+            Some(Incoming::Event(Event::Analysis { slot: 2, values: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6] }))
+        );
+    }
+
+    /// Version 1 to 3 stream (no `/projekt/analysis`): every message is still decoded as before.
+    #[test]
+    fn stream_without_analysis_still_accepted() {
+        let mut b = Vec::new();
+        encode_hello(&mut b, 2, "fx", "0.1.0");
+        assert!(matches!(decode_incoming(&b), Some(Incoming::Hello { slot: 2, .. })));
+        encode_event(&mut b, &Event::Level { slot: 2, rms: 0.3, peak: 0.6 });
+        assert_eq!(decode_incoming(&b), Some(Incoming::Event(Event::Level { slot: 2, rms: 0.3, peak: 0.6 })));
     }
 
     #[test]

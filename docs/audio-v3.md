@@ -1,20 +1,23 @@
 # Audio v3 : sources de `audio.analysis`
 
 `audio.analysis` (catégorie Canaux) analyse une entrée audio et publie sept canaux : `basses`,
-`mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`. Il a deux
-sources, au choix du paramètre `source`. Le lecteur de fichier (`audio.player`) est décrit dans
+`mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`. Il a trois
+sources, au choix du paramètre `source` : un périphérique de la machine, un fichier, ou l'analyse
+faite dans Ableton par le plugin Projekt Link FX. Les trois calculent les mêmes valeurs avec le même
+code (crate `crates/projekt-dsp`, partagée avec le plugin). Le lecteur de fichier (`audio.player`) est décrit dans
 `docs/lecteur-audio.md` ; la différence est résumée plus bas.
 
 ## Paramètres
 
 | Id | Rôle |
 |---|---|
-| `source` | `Périphérique` (0, défaut des projets existants) ou `Fichier` (1) |
+| `source` | `Périphérique` (0, défaut des projets existants), `Fichier` (1) ou `Ableton (Projekt Link)` (2) |
 | `device` | source Périphérique : entrée ou sortie à écouter (vide : entrée par défaut) |
 | `fichier` | source Fichier : chemin du fichier, relatif au projet (ou absolu) |
 | `lecture`, `boucle` | source Fichier : transport (lecture en cours, reprise en boucle) |
 | `muet` | source Fichier : analyse seule, sans son |
-| `gain`, `lissage` | appliqués aux bandes et au niveau dans les deux sources |
+| `slot` | source Ableton : slot (1 à 16) du plugin Projekt Link FX dont on lit l'analyse |
+| `gain`, `lissage` | appliqués aux bandes et au niveau dans toutes les sources |
 
 ## Source Périphérique
 
@@ -108,6 +111,13 @@ faite à ce jour est celle de la compilation croisée et des tests sous Linux ; 
   généré par ffmpeg, sauté si ffmpeg manque), `fichier_absent_donne_une_erreur_sans_bloquer`,
   `source_fichier_sans_nom_donne_une_erreur`.
 - `cargo test -p projekt-audio` : décodage (wav, mp3, flac, ogg), transport et analyse du lecteur.
+- `cargo test -p projekt-dsp` : l'analyse partagée (bandes, niveau, attaques), la FFT écrite à la
+  main comparée à `realfft`, et `same_measures_as_the_former_realfft_analysis` (équivalence avec
+  l'analyse d'avant l'extraction sur un signal connu).
+- Source Ableton : `cargo test -p projekt-engine audio_analysis` (`plugin_to_node_over_osc_on_an_ephemeral_port` :
+  le coeur du plugin envoie l'analyse d'un son connu à un récepteur Projekt Link sur un port
+  éphémère, le nœud lit les valeurs de l'analyse locale) ; `cargo test` dans `plugins/projekt-link`
+  (encodage de `/projekt/analysis`, cadence, mêmes valeurs que l'analyse locale).
 
 Les descriptions MCP (`describe_capabilities`, `describe_node`) sont lues dans le registre de
 nœuds : les paramètres `source`, `fichier`, `lecture`, `boucle` et `muet` y figurent sans code
@@ -143,5 +153,47 @@ Si Ableton Live (ou un autre logiciel de musique) envoie le son à la carte par 
 
 1. **Entrée de la carte, retour par câble** : reliez une sortie de la carte à une de ses entrées par un câble (OUT vers IN), envoyez la musique d'Ableton sur cette sortie, puis choisissez l'**entrée de la carte** (par exemple « IN 1-2 (...) ») dans la liste « Son à analyser ».
 2. **Pilote Windows au lieu d'ASIO** : dans Ableton, choisissez le pilote WASAPI ou MME (au prix d'une latence plus grande) : le loopback voit alors le son.
-3. **Source Ableton (Projekt Link)** : la version suivante analysera directement le son d'Ableton par le plugin Projekt Link, sans passer par la carte.
+3. **Source Ableton (Projekt Link)** : le plugin Projekt Link FX analyse directement le son dans Ableton, sans passer par la carte (section suivante). C'est la solution recommandée.
+
+## Ableton en ASIO : analyser le son dans Ableton
+
+Le plugin **Projekt Link FX** calcule l'analyse (basses, médiums, aigus, niveau, attaques) sur le son
+de la piste où il est posé, dans Ableton, et l'envoie à Projekt par Projekt Link (message
+`/projekt/analysis`, voir `docs/projekt-link.md`). Le pilote de la carte n'a plus d'importance :
+ASIO, WASAPI ou autre.
+
+1. **Réinstaller le plugin** si besoin : l'analyse demande la version de Projekt Link livrée avec
+   cette version de Projekt. Relancer l'installateur Windows de Projekt en cochant la case
+   **« Plugin VST3 Projekt Link »** (décochée par défaut), puis redémarrer Ableton (ou rescanner les plugins).
+2. Dans Ableton, **poser Projekt Link FX** sur la piste **Master** (tout le morceau) ou sur une
+   piste précise (la batterie seule, la basse seule...). Il laisse passer le son tel quel ; il
+   analyse le son à l'endroit où il est posé, après les effets qui le précèdent.
+3. **Choisir son slot** (paramètre **Slot**, 1 à 16) : un numéro libre, différent de celui des
+   autres plugins Projekt Link s'ils doivent rester distincts. Le paramètre **Analyse audio** doit
+   rester actif (il l'est par défaut).
+4. Dans Projekt, sur le nœud `audio.analysis`, ouvrir la liste « Son à analyser » et choisir, dans
+   le groupe **« Ableton (Projekt Link) »**, la ligne du slot (« Ableton, slot 3 », avec le nom du
+   slot s'il est nommé dans la fenêtre Ableton). La liste montre les slots vus ; le slot réglé sur
+   le nœud reste visible, « en attente du plugin », tant qu'aucun plugin ne s'y annonce.
+5. Contrôler : les canaux bougent avec la musique. Le **lissage** et le **gain** du nœud
+   s'appliquent comme pour les autres sources (le plugin envoie les valeurs brutes, ~60 fois par
+   seconde).
+
+Messages d'erreur du nœud :
+
+- « en attente du plugin Projekt Link FX sur le slot N » : aucun plugin n'envoie d'analyse sur ce
+  slot depuis plus d'une seconde (plugin absent, autre slot, Ableton fermé ou qui ne traite plus la
+  piste).
+- « ... le plugin « notes » (ou « fx », « master ») de ce slot n'envoie pas d'analyse » : un plugin
+  Projekt Link est bien là, mais ce n'est pas un FX, son paramètre « Analyse audio » est éteint, ou
+  c'est une version antérieure : réinstaller le plugin (étape 1).
+- « ... Projekt Link n'écoute pas » : Projekt n'a pas pu ouvrir le port de Projekt Link (voir
+  l'indicateur Ableton de la barre d'état).
+
+Quand une source Périphérique reste silencieuse alors qu'Ableton est connecté par Projekt Link,
+l'alerte « aucun son capté » du nœud propose directement cette source.
+
+Par MCP : `set_params` avec `source` = 2 et `slot` = le slot du plugin ; `describe_node` d'un
+`audio.analysis` liste dans `details.ableton.slots` les slots vus et indique pour chacun s'il envoie
+son analyse (`sends_analysis`).
 

@@ -198,6 +198,7 @@ mod tests {
             Event::Note { slot: 5, note: 64, velocity: 0.8, channel: 2 },
             Event::Macro { slot: 5, index: 2, value: 0.4 },
             Event::Level { slot: 5, rms: 0.1, peak: 0.3 },
+            Event::Analysis { slot: 6, values: [0.9, 0.4, 0.2, 0.5, 1.0, 0.0, 0.0] },
             Event::Transport { playing: true, bpm: 140.0, beats: 8.0, num: 3, den: 4 },
             Event::Control(Control::Scene(3)),
             Event::Control(Control::Black(0.5)),
@@ -219,6 +220,8 @@ mod tests {
         assert_eq!(s.slot(5).unwrap().held()[0].channel, 2);
         assert_eq!(s.macro_value(5, 2), 0.4);
         assert_eq!((s.level_rms(5), s.level_peak(5)), (0.1, 0.3));
+        assert_eq!(s.analysis(6).map(|v| v[..4].to_vec()), Some(vec![0.9, 0.4, 0.2, 0.5]));
+        assert_eq!(s.analysis(5), None, "slot 5 sends no analysis");
         assert_eq!((s.transport().bpm, s.transport().num, s.transport().den), (140.0, 3, 4));
         assert!(wait_for(|| h.snapshot().transport().beats == 8.0));
         let mut controls = Vec::new();
@@ -262,6 +265,24 @@ mod tests {
         let n = master.recv(&mut rx).unwrap();
         let st = decode_status(&rx[..n]).unwrap();
         assert_eq!((st.scene.as_str(), st.export_progress), ("Drop", 0.5));
+    }
+
+    /// Contract version 1 to 3 (an older plugin): no `/projekt/analysis`, everything else works.
+    #[test]
+    fn stream_without_analysis_still_accepted() {
+        let h = handle();
+        let dest = h.local_addr().unwrap();
+        let tx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut b = Vec::new();
+        encode_hello(&mut b, 3, "fx", "0.1.0");
+        tx.send_to(&b, dest).unwrap();
+        encode_event(&mut b, &Event::Level { slot: 3, rms: 0.25, peak: 0.5 });
+        tx.send_to(&b, dest).unwrap();
+        assert!(wait_for(|| h.snapshot().level_peak(3) == 0.5));
+        let s = h.snapshot();
+        assert!(s.present(3));
+        assert_eq!(s.analysis(3), None);
+        assert_eq!(s.seen_slots(), vec![3]);
     }
 
     #[test]

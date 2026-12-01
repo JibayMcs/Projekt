@@ -156,6 +156,7 @@ mod tests {
             Event::Note { slot: 7, note: 64, velocity: 0.5, channel: 2 },
             Event::Macro { slot: 7, index: 3, value: 0.75 },
             Event::Level { slot: 7, rms: 0.1, peak: 0.9 },
+            Event::Analysis { slot: 7, values: [0.9, 0.5, 0.1, 0.3, 1.0, 0.0, 0.2] },
             Event::Transport { playing: true, bpm: 128.0, beats: 16.5, num: 4, den: 4 },
         ];
         for e in evs {

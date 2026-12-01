@@ -17,7 +17,7 @@ use std::time::Instant;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 
-use crate::analysis::{Analyzer, WINDOW, STEP};
+use projekt_dsp::{Analyzer, STEP, WINDOW};
 use crate::decoding::{Track, decode_file};
 use crate::diagnostic::{self, TARGET, XrunLog};
 use crate::service::{Snapshot, is_transient};

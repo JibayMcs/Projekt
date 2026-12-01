@@ -1,12 +1,16 @@
 //! Ableton state: updated by OSC messages, read through snapshots.
 
-use projekt_link_core::{Event, osc::Incoming};
+use projekt_link_core::projekt_dsp::{ATTACK_DECAY_S, FIRST_ATTACK};
+use projekt_link_core::{ANALYSIS_VALUES, Event, osc::Incoming};
 use std::time::{Duration, Instant};
 
 pub const SLOTS: usize = 16;
 pub const MACROS: usize = 8;
 /// A slot is present if its last `hello` is less than 5 s old.
 pub const PRESENCE_TIMEOUT: Duration = Duration::from_secs(5);
+/// An analysis (`/projekt/analysis`, sent ~60 times per second) older than this is no longer
+/// used: the plugin was removed, disabled, or the host stopped processing the track.
+pub const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(1);
 /// Maximum number of notes tracked per slot (the oldest inactive ones are forgotten).
 const MAX_TRACKS: usize = 32;
 
@@ -45,11 +49,41 @@ pub struct SlotSnapshot {
     pub peak: f32,
     pub last_hello: Option<Instant>,
     pub kind: String,
+    /// Last band analysis received (order of `projekt_dsp::CHANNEL_NAMES`) and its reception instant.
+    pub analysis: [f32; ANALYSIS_VALUES],
+    pub analysis_at: Option<Instant>,
 }
 
 impl SlotSnapshot {
     fn new() -> Self {
-        Self { tracks: Vec::new(), macros: [0.0; MACROS], rms: 0.0, peak: 0.0, last_hello: None, kind: String::new() }
+        Self {
+            tracks: Vec::new(),
+            macros: [0.0; MACROS],
+            rms: 0.0,
+            peak: 0.0,
+            last_hello: None,
+            kind: String::new(),
+            analysis: [0.0; ANALYSIS_VALUES],
+            analysis_at: None,
+        }
+    }
+
+    /// True if an analysis was received less than [`ANALYSIS_TIMEOUT`] before `now`.
+    pub fn analysis_fresh(&self, now: Instant) -> bool {
+        self.analysis_at.is_some_and(|t| now.saturating_duration_since(t) < ANALYSIS_TIMEOUT)
+    }
+
+    /// Analysis extrapolated to `now`: the bands and the level hold their last value, the
+    /// attacks keep decaying as in the analyzer (time constant `ATTACK_DECAY_S`), so that
+    /// they stay smooth between two messages. `None` if the analysis is not fresh.
+    pub fn analysis_at(&self, now: Instant) -> Option<[f32; ANALYSIS_VALUES]> {
+        let received = self.analysis_at.filter(|_| self.analysis_fresh(now))?;
+        let decay = (-secs(now, received) as f32 / ATTACK_DECAY_S).exp();
+        let mut v = self.analysis;
+        for a in &mut v[FIRST_ATTACK..] {
+            *a *= decay;
+        }
+        Some(v)
     }
 
     /// Notes currently held.
@@ -182,6 +216,12 @@ impl LinkState {
                 s.rms = *rms;
                 s.peak = *peak;
             }
+            Incoming::Event(Event::Analysis { slot, values }) => {
+                let s = self.slot_mut(*slot);
+                // Values out of 0..=1 (or NaN) from a faulty sender are brought back in range.
+                s.analysis = values.map(|v| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) });
+                s.analysis_at = Some(now);
+            }
             Incoming::Event(Event::Transport { playing, bpm, beats, num, den }) => {
                 self.transport = TransportSnapshot {
                     playing: *playing,
@@ -229,6 +269,19 @@ impl LinkSnapshot {
 
     pub fn level_peak(&self, slot: u8) -> f32 {
         self.slot(slot).map_or(0.0, |s| s.peak)
+    }
+
+    /// Band analysis of the slot sent by Projekt Link FX, extrapolated to the snapshot instant
+    /// (see [`SlotSnapshot::analysis_at`]). `None` if no fresh analysis was received.
+    pub fn analysis(&self, slot: u8) -> Option<[f32; ANALYSIS_VALUES]> {
+        self.slot(slot)?.analysis_at(self.at)
+    }
+
+    /// Slots seen (present, or with a fresh analysis), in increasing order.
+    pub fn seen_slots(&self) -> Vec<u8> {
+        (1..=SLOTS as u8)
+            .filter(|&n| self.slot(n).is_some_and(|s| s.present(self.at) || s.analysis_fresh(self.at)))
+            .collect()
     }
 
     pub fn transport(&self) -> &TransportSnapshot {
@@ -366,6 +419,31 @@ mod tests {
         assert!(near(at(400).hit(1, 36, 0.4), 0.0)); // same held note
         assert_eq!(at(0).slot(1).unwrap().held().len(), 1);
         assert_eq!(at(0).slot(1).unwrap().attacks()[0].note, 36);
+    }
+
+    fn analysis(slot: u8, values: [f32; ANALYSIS_VALUES]) -> Incoming {
+        Incoming::Event(Event::Analysis { slot, values })
+    }
+
+    #[test]
+    fn analysis_held_attacks_extrapolated_and_timeout() {
+        let t0 = Instant::now();
+        let mut st = LinkState::default();
+        st.apply(&analysis(4, [0.8, 0.5, 0.2, 0.3, 1.0, 0.5, 0.0]), t0);
+        let at = |ms| snap(st.clone(), t0 + Duration::from_millis(ms));
+        assert_eq!(at(0).analysis(4), Some([0.8, 0.5, 0.2, 0.3, 1.0, 0.5, 0.0]));
+        // 150 ms later: bands and level held, attacks divided by e (time constant 0.15 s).
+        let v = at(150).analysis(4).unwrap();
+        assert_eq!(&v[..4], &[0.8, 0.5, 0.2, 0.3]);
+        assert!(near(v[4], (-1.0f32).exp()) && near(v[5], 0.5 * (-1.0f32).exp()) && v[6] == 0.0, "{v:?}");
+        assert_eq!(at(150).seen_slots(), vec![4]);
+        // No analysis on the other slots, and none past the timeout.
+        assert_eq!(at(0).analysis(3), None);
+        assert_eq!(at(1000).analysis(4), None);
+        assert!(at(1000).seen_slots().is_empty());
+        // Out of range values are clamped.
+        st.apply(&analysis(4, [2.0, -1.0, f32::NAN, 0.5, 0.0, 0.0, 0.0]), t0);
+        assert_eq!(snap(st, t0).analysis(4).unwrap()[..4], [1.0, 0.0, 0.0, 0.5]);
     }
 
     #[test]

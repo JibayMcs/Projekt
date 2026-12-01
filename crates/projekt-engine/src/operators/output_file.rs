@@ -389,14 +389,22 @@ mod tests {
         e.evaluate(g.graph(), t, &[out]).unwrap();
         let info = e.info(out).unwrap_or_default().to_string();
         assert!(info.contains("images"), "{info}");
-        // The thread closes the sequence on its own.
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let frames: usize = std::fs::read_dir(&folder)
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|d| d.path().is_dir())
-            .map(|d| std::fs::read_dir(d.path()).map_or(0, |r| r.count()))
-            .sum();
+        // The thread closes the sequence on its own: wait for it (up to 5 s on a loaded machine).
+        let count = || -> usize {
+            std::fs::read_dir(&folder)
+                .map(|r| {
+                    r.filter_map(Result::ok)
+                        .filter(|d| d.path().is_dir())
+                        .map(|d| std::fs::read_dir(d.path()).map_or(0, |r| r.count()))
+                        .sum()
+                })
+                .unwrap_or(0)
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while count() < 5 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let frames = count();
         assert!(frames >= 5, "{frames} frames written ({info})");
         let _ = std::fs::remove_dir_all(&folder);
     }

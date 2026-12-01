@@ -5,7 +5,7 @@ Plugin VST3 pour Windows x64, écrit en Rust avec [nih-plug](https://github.com/
 Le binaire `Projekt Link.vst3` contient trois plugins :
 
 - **Projekt Link Notes** (instrument) : reçoit les notes MIDI et sort du silence en stéréo.
-- **Projekt Link FX** (effet audio stéréo) : laisse passer le son tel quel et envoie le niveau RMS et la crête de la piste.
+- **Projekt Link FX** (effet audio stéréo) : laisse passer le son tel quel et envoie le niveau RMS et la crête de la piste, ainsi que son analyse par bandes (`/projekt/analysis` : basses, médiums, aigus, niveau, attaques, ~60 fois par seconde), calculée par le même code que l'analyse locale de Projekt (crate `crates/projekt-dsp`). Paramètre **Analyse audio** (actif par défaut) pour l'éteindre.
 
 - **Projekt Link Master** (effet audio stéréo) : à poser **une seule fois, sur la piste Master**. Il laisse passer le son, porte les commandes de scène, de noir et de capture, et envoie le son du master à Projekt pendant une capture.
 
@@ -24,7 +24,7 @@ Les trois ont le paramètre **Slot**, les macros **Macro 1** à **Macro 8**, et 
 3. **Notes** : Ableton ne transmet pas le MIDI aux effets audio VST, d'où l'instrument. Deux possibilités :
    - sur la piste MIDI à suivre, mettre le synthé et Projekt Link Notes dans deux chaînes parallèles d'un **Instrument Rack** ;
    - ou créer une piste MIDI dédiée avec Projekt Link Notes et régler son entrée **MIDI From** sur la piste à suivre.
-4. **FX** : poser Projekt Link FX sur les pistes audio dont on veut le niveau. Le son n'est pas modifié.
+4. **FX** : poser Projekt Link FX sur les pistes audio dont on veut le niveau ou l'analyse (sur le Master pour analyser tout le morceau, indispensable quand Ableton joue par un pilote ASIO). Le son n'est pas modifié.
 5. **Master** : poser « Projekt Link Master » (effets) sur la piste Master, une seule fois.
 
 ## Notion de Slot

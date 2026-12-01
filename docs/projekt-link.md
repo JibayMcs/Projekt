@@ -28,6 +28,7 @@ Deux instances peuvent partager un slot (leurs messages se mélangent).
 | `/projekt/macro` | `i slot`, `i index` (1-8), `f value` (0-1) | à chaque changement (seuil 0.001), et toutes les 500 ms pour resynchroniser |
 | `/projekt/level` | `i slot`, `f rms`, `f peak` (0-1, linéaire) | ~60 fois par seconde, plugin `fx` seulement |
 | `/projekt/transport` | `i playing` (0/1), `f bpm`, `f beats` (position en noires depuis le début), `i num`, `i den` (signature) | ~60 fois par seconde, et à chaque start/stop |
+| `/projekt/analysis` | `i slot`, `f bass`, `f mids`, `f treble`, `f level`, `f bass_attack`, `f mids_attack`, `f treble_attack` (0-1) | ~60 fois par seconde, plugin `fx` avec le paramètre « Analyse audio » actif (version 4, voir plus bas) |
 
 ## Deux plugins dans le même binaire
 
@@ -138,4 +139,38 @@ La crate `crates/projekt-link` reçoit ce protocole. Elle réutilise le décodag
 - `handle.drain_controls()` vide la file des commandes du Master (`scene`, `black`, `fullscreen`, `capture`, `export`, `export_cancel`) ; l'application l'appelle à chaque image.
 - `handle.set_status(StatusInfo { scene, capture, export_progress, message })` (ou `set_status_parts`) fournit l'état renvoyé en `/projekt/status` à la source du dernier `hello` de kind `master`, à chaque `hello` du master et à chaque changement. `capture` reste à 0 et `export_progress` à -1 tant que l'application ne les fournit pas.
 
-Pour tester sans Ableton : `cargo run -p projekt-link --bin projekt-link-sim [secondes]` envoie un transport à 120 bpm, une note par temps sur le slot 1, ses 8 macros et un niveau sur le slot 2.
+Pour tester sans Ableton : `cargo run -p projekt-link --bin projekt-link-sim [secondes]` envoie un transport à 120 bpm, une note par temps sur le slot 1, ses 8 macros, un niveau et une analyse par bandes sur le slot 2.
+
+## Version 4 : analyse audio dans le plugin (`/projekt/analysis`)
+
+Avec un pilote **ASIO** (cas courant d'une carte son externe comme la Behringer UMC404HD), Ableton
+envoie le son directement à la carte, sans passer par le mélangeur de Windows : la capture en
+loopback de Projekt (`audio.analysis` sur `sortie : ...`) ne l'entend jamais. L'analyse se fait donc
+**dans le plugin**, sur le son de la piste, et passe par Projekt Link.
+
+Ajout rétrocompatible : un ancien Projekt ignore l'adresse inconnue `/projekt/analysis`, un ancien
+plugin n'envoie simplement pas ce message (le nœud reste en attente, les autres messages ne changent pas).
+
+| Adresse | Arguments | Quand |
+|---|---|---|
+| `/projekt/analysis` | `i slot`, `f bass`, `f mids`, `f treble`, `f level`, `f bass_attack`, `f mids_attack`, `f treble_attack` (étiquette `,ifffffff`) | ~60 fois par seconde, plugin FX seulement, paramètre « Analyse audio » actif |
+
+- **Même algorithme que l'analyse locale** : le code est celui de la crate `crates/projekt-dsp`
+  (FFT de 1024 échantillons, fenêtre de Hann, une mesure tous les 256 échantillons ; bandes 20-250 Hz,
+  250-2500 Hz et 2500-16000 Hz avec gain automatique ; niveau RMS ; attaques par flux spectral à seuil
+  adaptatif), utilisée aussi par `projekt-audio`. Le plugin analyse le son de la piste **après
+  traitement**, à l'endroit où il est posé (comme `/projekt/level`), moyenné en mono.
+- **Sans lissage côté plugin** : chaque message porte la dernière mesure telle quelle. Le lissage et
+  le gain restent des paramètres du nœud `audio.analysis` dans Projekt.
+- Toutes les valeurs sont dans 0-1 (Projekt ramène dans cet intervalle une valeur hors bornes). Les
+  attaques valent 1 à l'attaque puis décroissent (constante de temps 0,15 s).
+- L'analyse tourne dans le fil audio du plugin, sur des tampons alloués à l'initialisation (aucune
+  allocation ni verrou ensuite) ; l'envoi passe par la même file sans verrou que les autres messages.
+- Paramètre du plugin FX **« Analyse audio »** (interrupteur, actif par défaut) : éteint, ni analyse ni message.
+- Un récepteur doit accepter des arguments supplémentaires après les sept valeurs (extension future).
+
+Côté Projekt (`crates/projekt-link`), l'instantané garde la dernière analyse de chaque slot et son
+instant de réception : `snapshot.analysis(slot)` renvoie les sept valeurs, bandes et niveau tenus,
+attaques extrapolées (décroissance continue entre deux messages), ou rien si la dernière analyse
+date de plus d'une seconde (`ANALYSIS_TIMEOUT`). Le nœud `audio.analysis` s'en sert avec sa source
+**« Ableton (Projekt Link) »** (`source` = 2) et son paramètre `slot` (voir `docs/audio-v3.md`).
