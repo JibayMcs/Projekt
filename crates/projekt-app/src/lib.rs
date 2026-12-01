@@ -19,6 +19,7 @@ pub mod channels_input;
 pub mod drop;
 pub mod audio_diagnostics;
 pub mod camera_input;
+pub mod share_input;
 pub mod screens;
 pub mod gui_test;
 pub mod gpu;

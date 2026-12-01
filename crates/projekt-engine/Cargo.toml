@@ -40,6 +40,27 @@ rosc = "0.11"
 # Keyframes of `channels.keyframes`: stored as JSON text in a parameter.
 serde_json.workspace = true
 
+# NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
+# starts without it and says clearly what to install.
+libloading = "0.8.9"
+
+# v4l2loopback output (`share::v4l2`): open, ioctl and write on /dev/videoN.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
+
+# Spout (`share::spout`): DX11 shared texture and the shared memory of the Spout sender list.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 # Messages OSC simulés pour les tests des nœuds Ableton (`tests::ableton_simule`).
 projekt-link-core = { path = "../../plugins/projekt-link" }

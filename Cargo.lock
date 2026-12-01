@@ -3498,6 +3498,8 @@ dependencies = [
  "gltf",
  "image",
  "inventory",
+ "libc",
+ "libloading 0.8.9",
  "midir",
  "naga",
  "pollster 0.4.0",
@@ -3511,6 +3513,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "wgpu",
+ "windows",
 ]
 
 [[package]]
