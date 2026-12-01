@@ -23,7 +23,7 @@ mod lecture {
 
     use crate::fichiers::{Ajustement, WGSL_AJUSTEMENT, resoudre_chemin};
     use crate::{Contexte, Operateur, Params, Resultat, TextureNoeud, Uniformes, entete, operateur};
-    use projekt_graph::FormatTexture;
+    use projekt_graph::TextureFormat;
 
     /// Attente maximale de l'image voulue en mode calé.
     const ATTENTE_CALE: Duration = Duration::from_secs(10);
@@ -341,7 +341,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 });
                 let vue = texture.create_view(&Default::default());
                 // Le format est indicatif : la texture est du RG16Float (voir `textures_secondaires`).
-                self.mouvement = Some(TextureNoeud { texture, vue, largeur: l, hauteur: h, format: FormatTexture::Rgba16Float });
+                self.mouvement = Some(TextureNoeud { texture, vue, largeur: l, hauteur: h, format: TextureFormat::Rgba16Float });
             }
             let t = self.mouvement.as_ref().unwrap();
             ctx.queue.write_texture(
@@ -370,10 +370,10 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 
         /// Position voulue dans la vidéo (secondes), selon le mode de temps.
         fn position(&mut self, ctx: &Contexte<'_>, duree: f64) -> f64 {
-            let lecture = ctx.params.booleen("lecture");
-            let vitesse = ctx.params.float("vitesse") as f64;
-            let decalage = ctx.params.float("decalage") as f64;
-            let cale = ctx.params.entier("mode_temps") == 1;
+            let lecture = ctx.params.booleen("playing");
+            let vitesse = ctx.params.float("speed") as f64;
+            let decalage = ctx.params.float("offset") as f64;
+            let cale = ctx.params.entier("time_mode") == 1;
             let maintenant = Instant::now();
             let dt = self.dernier_instant.map_or(0.0, |t| maintenant.duration_since(t).as_secs_f64());
             self.dernier_instant = Some(maintenant);
@@ -390,7 +390,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 decalage + self.horloge
             };
             if duree > 0.0 {
-                pos = if ctx.params.booleen("boucle") { pos.rem_euclid(duree) } else { pos.clamp(0.0, duree) };
+                pos = if ctx.params.booleen("loop") { pos.rem_euclid(duree) } else { pos.clamp(0.0, duree) };
             }
             pos.max(0.0)
         }
@@ -430,14 +430,14 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     impl Operateur for Video {
         fn temporel(&self, params: &Params<'_>) -> bool {
             // L'ouverture et l'arrivée des premières images se font dans le fil de décodage.
-            params.booleen("lecture")
-                || params.entier("mode_temps") == 1
+            params.booleen("playing")
+                || params.entier("time_mode") == 1
                 || self.lecteur.as_ref().is_some_and(|l| l.is_opening() || l.current().is_none())
         }
 
         fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
             let sortie = ctx.texture_sortie()?;
-            let fichier = ctx.params.texte("fichier");
+            let fichier = ctx.params.texte("file");
             if fichier.trim().is_empty() {
                 self.lecteur = None;
                 self.ouvert = None;
@@ -449,7 +449,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             }
             let chemin = resoudre_chemin(&fichier, ctx.dossier_projet);
             let choix_hw = ctx.params.entier("acceleration");
-            let mouvement = ctx.params.booleen("vecteurs_mouvement");
+            let mouvement = ctx.params.booleen("motion_vectors");
             if self.ouvert.as_ref() != Some(&(chemin.clone(), choix_hw, mouvement)) {
                 // Même fichier (seuls l'accélérateur ou les vecteurs changent) : la lecture
                 // reprend à la position où elle en était.
@@ -459,7 +459,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 self.ouvert = Some((chemin, choix_hw, mouvement));
                 self.plans = None;
                 self.dessine = None;
-                self.horloge = if meme_fichier { reprise.unwrap_or(0.0) - ctx.params.float("decalage") as f64 } else { 0.0 };
+                self.horloge = if meme_fichier { reprise.unwrap_or(0.0) - ctx.params.float("offset") as f64 } else { 0.0 };
                 self.dernier_instant = None;
                 self.derniere_position = if meme_fichier { reprise } else { None };
                 self.cadence = Cadence::nouvelle();
@@ -468,13 +468,13 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
             if !mouvement {
                 self.mouvement = None;
             }
-            let cale = ctx.params.entier("mode_temps") == 1;
+            let cale = ctx.params.entier("time_mode") == 1;
             let duree = self.lecteur.as_ref().map_or(0.0, |l| l.duration());
             let position = self.position(ctx, duree);
             self.derniere_position = Some(position);
 
             let lecteur = self.lecteur.as_mut().unwrap();
-            lecteur.set_looping(ctx.params.booleen("boucle"));
+            lecteur.set_looping(ctx.params.booleen("loop"));
             // En mode calé, le moteur attend l'image voulue (ouverture comprise).
             let nouvelle = lecteur.advance_to(position, cale.then_some(ATTENTE_CALE));
             if let Some(e) = lecteur.error() {
@@ -505,7 +505,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
                 // Pas encore d'image (ouverture en cours) : sortie transparente.
                 return Ok(Resultat::Inchange);
             };
-            let ajustement = Ajustement::depuis_entier(ctx.params.entier("ajustement"));
+            let ajustement = Ajustement::depuis_entier(ctx.params.entier("fit"));
             let echelle = ajustement.echelle(self.taille_affichee(p.largeur, p.hauteur), (sortie.largeur, sortie.hauteur));
             let courant = Dessin {
                 sortie: sortie.texture.clone(),
@@ -544,7 +544,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
         }
 
         fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {
-            self.mouvement.iter().map(|t| ("mouvement".to_string(), t.clone())).collect()
+            self.mouvement.iter().map(|t| ("motion".to_string(), t.clone())).collect()
         }
     }
 
@@ -606,13 +606,13 @@ mod tests {
 
     fn noeud_video(g: &mut History, fichier: &Path, acceleration: i32, cale: bool, l: i32, h: i32) -> NodeId {
         let n = ajouter(g, "texture.video");
-        param(g, n, "fichier", ParamValue::Texte(fichier.to_string_lossy().into_owned()));
+        param(g, n, "file", ParamValue::Text(fichier.to_string_lossy().into_owned()));
         param(g, n, "acceleration", ParamValue::Int(acceleration));
-        param(g, n, "mode_temps", ParamValue::Int(cale as i32));
-        param(g, n, "boucle", ParamValue::Bool(false));
+        param(g, n, "time_mode", ParamValue::Int(cale as i32));
+        param(g, n, "loop", ParamValue::Bool(false));
         param(g, n, "tex_resolution", ParamValue::Int(2));
-        param(g, n, "tex_largeur", ParamValue::Int(l));
-        param(g, n, "tex_hauteur", ParamValue::Int(h));
+        param(g, n, "tex_width", ParamValue::Int(l));
+        param(g, n, "tex_height", ParamValue::Int(h));
         param(g, n, "tex_format", ParamValue::Int(1)); // RGBA 8 bits : comparaisons exactes
         n
     }
@@ -709,7 +709,7 @@ mod tests {
         let n = ajouter(&mut g, "texture.video");
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_eq!(e.erreur(n), None); // pas de fichier : sortie transparente
-        param(&mut g, n, "fichier", ParamValue::Texte("/introuvable/x.mp4".into()));
+        param(&mut g, n, "file", ParamValue::Text("/introuvable/x.mp4".into()));
         for i in 0..200 {
             e.evaluate(g.graph(), i as f32 * 0.01, &[n]).unwrap();
             if e.erreur(n).is_some() {
@@ -842,7 +842,7 @@ mod tests {
             let reference = reference_rgb(&tourne, &d, l, h);
             let mut g = History::new(Graph::new());
             let n = noeud_video(&mut g, &tourne, 4, true, l as i32, h as i32);
-            param(&mut g, n, "ajustement", ParamValue::Int(2)); // étirer : toute l'image affichée
+            param(&mut g, n, "fit", ParamValue::Int(2)); // étirer : toute l'image affichée
             e.evaluate(g.graph(), 0.0, &[n]).unwrap();
             assert_eq!(e.erreur(n), None);
             let lu = e.read_rgba8(n).unwrap();
@@ -856,7 +856,7 @@ mod tests {
     #[test]
     fn la_sortie_mouvement_est_exposee_avec_l_option() {
         let Some(mut e) = moteur() else { return };
-        let d = dossier("mouvement");
+        let d = dossier("motion");
         let video = d.join("mv.mp4");
         // Une mire qui défile de 10 pixels vers la droite à chaque image.
         if !ffmpeg_ok(&[
@@ -871,20 +871,20 @@ mod tests {
         let n = noeud_video(&mut g, &video, 0, true, 320, 180);
         // Option désactivée : la sortie « mouvement » n'a pas de texture.
         e.evaluate(g.graph(), 0.2, &[n]).unwrap();
-        assert!(e.texture_port(n, "mouvement").is_none());
-        assert!(e.texture_port(n, "sortie").is_some());
+        assert!(e.texture_port(n, "motion").is_none());
+        assert!(e.texture_port(n, "output").is_some());
         // Activée : texture RG16Float, une cellule de 8 pixels par texel, étalée sur l'image.
-        param(&mut g, n, "vecteurs_mouvement", ParamValue::Bool(true));
+        param(&mut g, n, "motion_vectors", ParamValue::Bool(true));
         for i in 1..=8 {
             e.evaluate(g.graph(), 0.2 + i as f32 / 25.0, &[n]).unwrap();
         }
         assert_eq!(e.erreur(n), None);
         let info = e.info(n).unwrap();
         assert!(info.contains("logiciel") && info.contains("vecteurs de mouvement"), "{info}");
-        let tex = e.texture_port(n, "mouvement").expect("sortie mouvement");
+        let tex = e.texture_port(n, "motion").expect("sortie mouvement");
         assert_eq!(tex.texture.format(), wgpu::TextureFormat::Rg16Float);
         assert_eq!((tex.largeur, tex.hauteur), (40, 23));
-        let (l, h, valeurs) = e.read_rg16f(n, "mouvement").unwrap();
+        let (l, h, valeurs) = e.read_rg16f(n, "motion").unwrap();
         assert_eq!((l, h), (40, 23));
         let non_nuls: Vec<f32> = valeurs.chunks_exact(2).filter(|v| v[0] != 0.0 || v[1] != 0.0).map(|v| v[0]).collect();
         assert!(non_nuls.len() > 20, "{} cellules en mouvement", non_nuls.len());
@@ -895,9 +895,9 @@ mod tests {
 
         // Un nœud en aval relié au port « mouvement » reçoit le champ, pas l'image.
         let m = ajouter(&mut g, "texture.mix");
-        g.apply(projekt_graph::Command::Connect { from: (n, "mouvement".into()), to: (m, "a".into()) }).unwrap();
-        g.apply(projekt_graph::Command::Connect { from: (n, "mouvement".into()), to: (m, "b".into()) }).unwrap();
-        param(&mut g, m, "facteur", ParamValue::Float(0.0));
+        g.apply(projekt_graph::Command::Connect { from: (n, "motion".into()), to: (m, "a".into()) }).unwrap();
+        g.apply(projekt_graph::Command::Connect { from: (n, "motion".into()), to: (m, "b".into()) }).unwrap();
+        param(&mut g, m, "factor", ParamValue::Float(0.0));
         param(&mut g, m, "tex_format", ParamValue::Int(1));
         e.evaluate(g.graph(), 0.2 + 8.0 / 25.0, &[m]).unwrap();
         let img = e.read_rgba8(m).unwrap();
@@ -911,14 +911,14 @@ mod tests {
     #[test]
     fn la_boucle_du_noeud_enchaine_sans_trou() {
         let Some(mut e) = moteur() else { return };
-        let d = dossier("boucle");
+        let d = dossier("loop");
         let Some(video) = mire_encodee(&d, "boucle.mp4", "160x90", 25, 1.0, H264_8) else {
             eprintln!("test sauté : ffmpeg absent");
             return;
         };
         let mut g = History::new(Graph::new());
         let n = noeud_video(&mut g, &video, 4, true, 160, 90);
-        param(&mut g, n, "boucle", ParamValue::Bool(true));
+        param(&mut g, n, "loop", ParamValue::Bool(true));
         let mut precedente: Option<image::RgbaImage> = None;
         for i in 0..80 {
             e.evaluate(g.graph(), i as f32 / 25.0, &[n]).unwrap();
@@ -956,7 +956,7 @@ mod tests {
                 for (acceleration, accel) in [(0, "auto"), (4, "logiciel")] {
                     let mut g = History::new(Graph::new());
                     let n = noeud_video(&mut g, &video, acceleration, true, 1920, 1080);
-                    param(&mut g, n, "boucle", ParamValue::Bool(true));
+                    param(&mut g, n, "loop", ParamValue::Bool(true));
                     param(&mut g, n, "tex_format", ParamValue::Int(0));
                     let t0 = std::time::Instant::now();
                     e.evaluate(g.graph(), 0.0, &[n]).unwrap();

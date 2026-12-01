@@ -8,7 +8,7 @@ use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
 use egui_snarl::ui::{PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
-use projekt_graph::{Command, Commentaire, GenreCommentaire, History, NodeId, ParamValue, PortRef, PortType, composant, registry};
+use projekt_graph::{Command, Comment, CommentKind, History, NodeId, ParamValue, PortRef, PortType, component, registry};
 
 use crate::apercus::Apercus;
 use crate::courbes::{self, HistoriqueCanaux};
@@ -22,9 +22,9 @@ pub const MINIATURE: egui::Vec2 = egui::vec2(168.0, 94.5);
 
 /// Nœud calculé montré par un composant : la source de sa première sortie Texture.
 pub fn apercu_de_composant(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
-    let p = g.sorties_de(c).into_iter().find(|p| p.type_ == PortType::Texture)?;
-    let s = g.port_du_composant(c, &p.nom, false)?;
-    g.source_effective(&PortRef { node: s, port: composant::PORT_SORTIE_INTERNE.into() })
+    let p = g.outputs_of(c).into_iter().find(|p| p.type_ == PortType::Texture)?;
+    let s = g.component_port(c, &p.name, false)?;
+    g.effective_source(&PortRef { node: s, port: component::PORT_INNER_OUTPUT.into() })
 }
 
 /// Plage du zoom de l'éditeur (pixels d'écran par unité du graphe).
@@ -198,7 +198,7 @@ pub fn menu_ajout(ui: &mut egui::Ui, recherche: &mut Recherche, focus: bool, dan
     if r.changed() {
         recherche.index = 0;
     }
-    let trouves = rechercher(&recherche.texte, registry().list().filter(|k| dans_composant || !composant::est_kind_port(&k.id)));
+    let trouves = rechercher(&recherche.texte, registry().list().filter(|k| dans_composant || !component::is_port_kind(&k.id)));
     let (bas, haut, entree) = ui.input_mut(|i| {
         (
             i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
@@ -224,11 +224,11 @@ pub fn menu_ajout(ui: &mut egui::Ui, recherche: &mut Recherche, focus: bool, dan
         .show(ui, |ui| {
             let mut categorie_courante = "";
             for (i, def) in trouves.iter().enumerate() {
-                let couleur = theme::couleur_categorie(theme::categorie(&def.id, &def.categorie));
-                if par_categorie && def.categorie != categorie_courante {
-                    categorie_courante = &def.categorie;
+                let couleur = theme::couleur_categorie(theme::categorie(&def.id, &def.category));
+                if par_categorie && def.category != categorie_courante {
+                    categorie_courante = &def.category;
                     ui.label(
-                        egui::RichText::new(&def.categorie)
+                        egui::RichText::new(&def.category)
                             .small()
                             .strong()
                             .color(couleur),
@@ -239,10 +239,10 @@ pub fn menu_ajout(ui: &mut egui::Ui, recherche: &mut Recherche, focus: bool, dan
                     let (pastille, _) =
                         ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
                     ui.painter().circle_filled(pastille.center(), 3.5, couleur);
-                    let rep = ui.selectable_label(choisi, &def.libelle);
+                    let rep = ui.selectable_label(choisi, &def.label);
                     if !par_categorie {
                         ui.label(
-                            egui::RichText::new(&def.categorie)
+                            egui::RichText::new(&def.category)
                                 .small()
                                 .color(theme::TEXTE_DOUX),
                         );
@@ -329,7 +329,7 @@ pub struct Vue<'a> {
     pub epingles: &'a std::collections::BTreeSet<NodeId>,
     /// Badge de coût GPU sur chaque nœud (menu Vue).
     pub afficher_couts: bool,
-    /// Depuis quand chaque nœud `audio.analyse` capte un périphérique ouvert sans son.
+    /// Depuis quand chaque nœud `audio.analysis` capte un périphérique ouvert sans son.
     pub silences: &'a crate::diagnostic_audio::Silences,
 }
 
@@ -474,10 +474,10 @@ impl Vue<'_> {
         let mini = MINIATURE * k;
         // Contenu à largeur fixe : le nœud ne dépend plus de la longueur d'un texte.
         ui.set_width(mini.x);
-        if self.history.graph().est_composant(id) {
+        if self.history.graph().is_component(id) {
             let g = self.history.graph();
-            let interne = g.enfants(Some(id)).filter(|n| !composant::est_kind_port(&n.kind)).count();
-            let exposes = g.parametres_exposes(id).len();
+            let interne = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
+            let exposes = g.exposed_params(id).len();
             texte_fixe(ui, mini.x, egui::RichText::new(format!("{interne} nœud(s), {exposes} paramètre(s) exposé(s)")).small().color(theme::TEXTE_DOUX));
             let tex = self.apercu_composant(id).and_then(|s| self.apercus.id_miniature(s));
             let aspect = self.apercu_composant(id).and_then(|s| self.moteur.taille(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
@@ -494,13 +494,13 @@ impl Vue<'_> {
         }
         let veut_image = self
             .kind_de(id)
-            .is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture) || k.id == "sortie.ecran");
+            .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen");
         if veut_image {
             let aspect = self.moteur.taille(id).map(|(l, h)| h as f32 / l.max(1) as f32);
             cadre_apercu(ui, self.apercus.id_miniature(id), aspect, mini, k);
         }
         let kind = self.kind_de(id);
-        if kind.is_some_and(|d| d.id == "audio.lecteur") {
+        if kind.is_some_and(|d| d.id == "audio.player") {
             let canal = |nom: &str| {
                 self.moteur
                     .canaux(id)
@@ -512,11 +512,11 @@ impl Vue<'_> {
                 ui,
                 mini.x,
                 canal("position"),
-                canal("duree"),
+                canal("duration"),
                 canal("playing") > 0.5,
                 k,
             );
-            let (pos, dur) = (canal("position"), canal("duree"));
+            let (pos, dur) = (canal("position"), canal("duration"));
             let temps = |s: f32| format!("{}:{:02}", (s as u32) / 60, (s as u32) % 60);
             texte_fixe(
                 ui,
@@ -539,15 +539,15 @@ impl Vue<'_> {
             texte_fixe(ui, mini.x, egui::RichText::new(i).small().color(theme::TEXTE_DOUX));
         }
         // Source Périphérique d'une analyse audio : vumètre du niveau capté, alerte sans son.
-        if kind.is_some_and(|d| d.id == "audio.analyse")
+        if kind.is_some_and(|d| d.id == "audio.analysis")
             && self.history.graph().node(id).is_some_and(|n| !crate::diagnostic_audio::mode_fichier(n.params.get("source")))
             && !self.moteur.canaux(id).is_empty()
         {
-            let niveau = self.moteur.canaux(id).iter().find(|(n, _)| n == "niveau").map_or(0.0, |(_, v)| *v);
+            let niveau = self.moteur.canaux(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
             crate::diagnostic_audio::vumetre(ui, mini.x, niveau, 6.0 * k);
             if self.silences.alerte(id, Instant::now()) {
                 let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
-                    Some(ParamValue::Texte(t)) => t.clone(),
+                    Some(ParamValue::Text(t)) => t.clone(),
                     _ => String::new(),
                 };
                 let message = crate::diagnostic_audio::message_alerte(&device);
@@ -556,7 +556,7 @@ impl Vue<'_> {
         }
         // Pastille de modulation : « param <- Source.canal » et valeur courante animée.
         if let Some(n) = self.history.graph().node(id) {
-            for (param, l) in &n.liaisons {
+            for (param, l) in &n.bindings {
                 let valeur = self.moteur.valeur_liee(id, param).map(crate::liaison::texte_valeur).unwrap_or_default();
                 let texte = crate::liaison::resume(self.history.graph(), param, l);
                 pastille_modulation(ui, mini.x, &texte, &valeur, k);
@@ -594,12 +594,12 @@ impl Vue<'_> {
 
 impl SnarlViewer<NodeId> for Vue<'_> {
     fn title(&mut self, node: &NodeId) -> String {
-        self.history.graph().node(*node).map(|n| n.nom.clone()).unwrap_or_else(|| "?".into())
+        self.history.graph().node(*node).map(|n| n.name.clone()).unwrap_or_else(|| "?".into())
     }
 
     fn show_header(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         let id = snarl[node];
-        let est_composant = self.history.graph().est_composant(id);
+        let est_composant = self.history.graph().is_component(id);
         let titre = self.title(&id);
         let nom_essai = self.titres.is_some().then(|| titre.clone());
         // L'entête occupe toute la largeur du nœud (largeur connue de l'image précédente).
@@ -676,7 +676,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         if self.moteur.erreur(id).is_some() {
             return default.fill(theme::ERREUR);
         }
-        let categorie = self.kind_de(id).map_or("Texture", |d| theme::categorie(&d.id, &d.categorie));
+        let categorie = self.kind_de(id).map_or("Texture", |d| theme::categorie(&d.id, &d.category));
         default.fill(theme::couleur_categorie(categorie))
     }
 
@@ -706,24 +706,24 @@ impl SnarlViewer<NodeId> for Vue<'_> {
             }
         }
         if let Some(cadres) = self.cadres.as_mut() {
-            let nom = self.history.graph().node(id).map(|n| n.nom.clone()).unwrap_or_default();
+            let nom = self.history.graph().node(id).map(|n| n.name.clone()).unwrap_or_default();
             cadres.push((id, nom, global));
         }
     }
 
     fn inputs(&mut self, node: &NodeId) -> usize {
-        self.history.graph().entrees_de(*node).len()
+        self.history.graph().inputs_of(*node).len()
     }
 
     fn outputs(&mut self, node: &NodeId) -> usize {
-        self.history.graph().sorties_de(*node).len()
+        self.history.graph().outputs_of(*node).len()
     }
 
     fn show_input(&mut self, pin: &InPin, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) -> impl egui_snarl::ui::SnarlPin + 'static {
-        let def = self.history.graph().entrees_de(snarl[pin.id.node]).into_iter().nth(pin.id.input);
+        let def = self.history.graph().inputs_of(snarl[pin.id.node]).into_iter().nth(pin.id.input);
         match def {
             Some(p) => {
-                let nom = if p.optionnel { format!("{} (opt.)", p.nom) } else { p.nom.clone() };
+                let nom = if p.optional { format!("{} (opt.)", p.name) } else { p.name.clone() };
                 etiquette_port(ui, &nom, p.type_, true);
                 info_port(p.type_)
             }
@@ -732,10 +732,10 @@ impl SnarlViewer<NodeId> for Vue<'_> {
     }
 
     fn show_output(&mut self, pin: &OutPin, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) -> impl egui_snarl::ui::SnarlPin + 'static {
-        let def = self.history.graph().sorties_de(snarl[pin.id.node]).into_iter().nth(pin.id.output);
+        let def = self.history.graph().outputs_of(snarl[pin.id.node]).into_iter().nth(pin.id.output);
         match def {
             Some(p) => {
-                etiquette_port(ui, &p.nom, p.type_, false);
+                etiquette_port(ui, &p.name, p.type_, false);
                 info_port(p.type_)
             }
             None => PinInfo::circle(),
@@ -744,10 +744,10 @@ impl SnarlViewer<NodeId> for Vue<'_> {
 
     fn has_body(&mut self, node: &NodeId) -> bool {
         self.kind_de(*node).is_some_and(|k| {
-            k.sorties.iter().any(|p| p.type_ == PortType::Texture) || k.id == "sortie.ecran" || k.sorties.iter().any(|p| p.type_ == PortType::Canaux)
-        }) || self.history.graph().est_composant(*node)
+            k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen" || k.outputs.iter().any(|p| p.type_ == PortType::Channels)
+        }) || self.history.graph().is_component(*node)
             || self.moteur.erreur(*node).is_some()
-            || self.history.graph().node(*node).is_some_and(|n| !n.liaisons.is_empty())
+            || self.history.graph().node(*node).is_some_and(|n| !n.bindings.is_empty())
     }
 
     fn show_body(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
@@ -765,7 +765,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let pos = (pos.to_vec2() / ECHELLE_EDITEUR).to_pos2();
         ui.label("Ajouter un nœud");
         if let Some(kind) = menu_ajout(ui, self.recherche, true, self.niveau.is_some()) {
-            match self.history.graph().commande_ajouter(&kind, [pos.x, pos.y], self.niveau) {
+            match self.history.graph().add_command(&kind, [pos.x, pos.y], self.niveau) {
                 Ok(cmd) => self.essayer(cmd),
                 Err(e) => *self.message = Some(e.to_string()),
             }
@@ -774,17 +774,17 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         }
         ui.separator();
         for (texte, genre, taille) in [
-            ("Ajouter une note", GenreCommentaire::Note, [220.0, 120.0]),
-            ("Ajouter un cadre", GenreCommentaire::Cadre, [420.0, 280.0]),
+            ("Ajouter une note", CommentKind::Note, [220.0, 120.0]),
+            ("Ajouter un cadre", CommentKind::Frame, [420.0, 280.0]),
         ] {
             if ui
                 .button(texte)
                 .on_hover_text("Annotation libre dans l'éditeur (double-clic pour la modifier)")
                 .clicked()
             {
-                let mut commentaire = Commentaire::nouveau(genre, [pos.x, pos.y], taille);
+                let mut commentaire = Comment::new(genre, [pos.x, pos.y], taille);
                 commentaire.parent = self.niveau;
-                self.essayer(Command::AddComment { commentaire });
+                self.essayer(Command::AddComment { comment: commentaire });
                 ui.close();
             }
         }
@@ -832,7 +832,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
             .unwrap_or_default();
         let a_texture = registry()
             .get(&kind)
-            .is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture));
+            .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture));
         let item = |ui: &mut egui::Ui,
                     texte: &str,
                     aide: &str,
@@ -843,7 +843,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
                 ui.close();
             }
         };
-        if self.history.graph().est_composant(id) {
+        if self.history.graph().is_component(id) {
             if ui
                 .button("Entrer dans le composant")
                 .on_hover_text("Double-clic sur le titre")
@@ -857,12 +857,12 @@ impl SnarlViewer<NodeId> for Vue<'_> {
                 .on_hover_text("Remplace le composant par son contenu")
                 .clicked()
             {
-                self.essayer(Command::Ungroup { composant: id });
+                self.essayer(Command::Ungroup { component: id });
                 ui.close();
             }
             ui.separator();
         }
-        if kind == "sortie.ecran" {
+        if kind == "output.screen" {
             item(
                 ui,
                 "Ouvrir / fermer la fenêtre",
@@ -879,7 +879,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
             );
             ui.separator();
         }
-        if kind == "audio.lecteur" {
+        if kind == "audio.player" {
             item(
                 ui,
                 "Lecture / pause",

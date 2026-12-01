@@ -14,32 +14,32 @@ import { docsSchema } from '@astrojs/starlight/schema';
  */
 
 interface Port {
-  nom: string;
+  name: string;
   type: string;
-  optionnel: boolean;
+  optional: boolean;
 }
 
 interface Parametre {
   id: string;
-  libelle: string;
+  label: string;
   type: string;
-  defaut: Record<string, unknown>;
+  default: Record<string, unknown>;
   min: number | null;
   max: number | null;
-  unite: string | null;
-  choix?: string[];
+  unit: string | null;
+  choices?: string[];
 }
 
 interface Noeud {
   id: string;
-  libelle: string;
-  categorie: string;
+  label: string;
+  category: string;
   description: string;
-  entrees: Port[];
-  sorties: Port[];
-  parametres: Parametre[];
-  canaux?: string[];
-  structurel?: boolean;
+  inputs: Port[];
+  outputs: Port[];
+  params: Parametre[];
+  channels?: string[];
+  structural?: boolean;
 }
 
 interface Catalogue {
@@ -86,9 +86,9 @@ const CATEGORIES: Record<string, { titre: string; resume: string }> = {
 
 const TYPES_PORT: Record<string, string> = {
   Texture: 'Texture',
-  Canaux: 'Canaux',
-  Geometrie: 'Géométrie',
-  Valeur: 'Valeur',
+  Channels: 'Canaux',
+  Geometry: 'Géométrie',
+  Value: 'Valeur',
 };
 
 const TYPES_PARAMETRE: Record<string, string> = {
@@ -97,8 +97,8 @@ const TYPES_PARAMETRE: Record<string, string> = {
   Bool: 'booléen',
   Vec2: 'vecteur à 2 composantes',
   Vec3: 'vecteur à 3 composantes',
-  Couleur: 'couleur RGBA',
-  Texte: 'texte',
+  Color: 'couleur RGBA',
+  Text: 'texte',
 };
 
 const normaliser = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -117,12 +117,12 @@ const cellule = (texte: string): string => texte.replace(/\|/g, '\\|').replace(/
 const oui = (b: boolean): string => (b ? 'oui' : 'non');
 
 function valeurParDefaut(p: Parametre): string {
-  const [genre, valeur] = Object.entries(p.defaut)[0] ?? ['', ''];
+  const [genre, valeur] = Object.entries(p.default)[0] ?? ['', ''];
   if (genre === 'Bool') return oui(Boolean(valeur));
-  if (genre === 'Texte') return valeur === '' ? '(vide)' : `\`${String(valeur)}\``;
+  if (genre === 'Text') return valeur === '' ? '(vide)' : `\`${String(valeur)}\``;
   if (Array.isArray(valeur)) return `(${valeur.map((x) => nombre(Number(x))).join(', ')})`;
   if (typeof valeur === 'number') {
-    const libelle = p.choix?.[valeur];
+    const libelle = p.choices?.[valeur];
     return libelle ?? nombre(valeur);
   }
   return String(valeur);
@@ -137,18 +137,18 @@ function bornes(p: Parametre): string {
 
 function tableauPorts(noeud: Noeud): string {
   const lignes = [
-    ...noeud.entrees.map((p) => `| Entrée | \`${cellule(p.nom)}\` | ${TYPES_PORT[p.type] ?? p.type} | ${oui(!p.optionnel)} |`),
-    ...noeud.sorties.map((p) => `| Sortie | \`${cellule(p.nom)}\` | ${TYPES_PORT[p.type] ?? p.type} | ${oui(!p.optionnel)} |`),
+    ...noeud.inputs.map((p) => `| Entrée | \`${cellule(p.name)}\` | ${TYPES_PORT[p.type] ?? p.type} | ${oui(!p.optional)} |`),
+    ...noeud.outputs.map((p) => `| Sortie | \`${cellule(p.name)}\` | ${TYPES_PORT[p.type] ?? p.type} | ${oui(!p.optional)} |`),
   ];
   if (lignes.length === 0) return 'Ce nœud n’a ni entrée ni sortie.';
   return ['| Sens | Nom | Type | Obligatoire |', '| --- | --- | --- | --- |', ...lignes].join('\n');
 }
 
 function tableauParametres(noeud: Noeud): string {
-  if (noeud.parametres.length === 0) return 'Ce nœud n’a pas de paramètre.';
-  const lignes = noeud.parametres.map((p) => {
-    const choix = p.choix?.length ? p.choix.map((c, i) => `${i} = ${c}`).join(' ; ') : '-';
-    return `| ${cellule(p.libelle)} | \`${p.id}\` | ${TYPES_PARAMETRE[p.type] ?? p.type} | ${cellule(valeurParDefaut(p))} | ${bornes(p)} | ${p.unite ? cellule(p.unite) : '-'} | ${cellule(choix)} |`;
+  if (noeud.params.length === 0) return 'Ce nœud n’a pas de paramètre.';
+  const lignes = noeud.params.map((p) => {
+    const choix = p.choices?.length ? p.choices.map((c, i) => `${i} = ${c}`).join(' ; ') : '-';
+    return `| ${cellule(p.label)} | \`${p.id}\` | ${TYPES_PARAMETRE[p.type] ?? p.type} | ${cellule(valeurParDefaut(p))} | ${bornes(p)} | ${p.unit ? cellule(p.unit) : '-'} | ${cellule(choix)} |`;
   });
   return [
     '| Libellé | Identifiant | Type | Défaut | Bornes | Unité | Choix |',
@@ -159,10 +159,10 @@ function tableauParametres(noeud: Noeud): string {
 
 /** Section des canaux publiés, ou `''` si le nœud n'en publie pas (rien à afficher). */
 function sectionCanaux(noeud: Noeud): string {
-  if (noeud.canaux?.length) {
-    return ['### Canaux publiés', '', ...noeud.canaux.map((c) => `- \`${c}\``)].join('\n');
+  if (noeud.channels?.length) {
+    return ['### Canaux publiés', '', ...noeud.channels.map((c) => `- \`${c}\``)].join('\n');
   }
-  if (noeud.categorie === 'Canaux') {
+  if (noeud.category === 'Canaux') {
     return [
       '### Canaux publiés',
       '',
@@ -174,12 +174,12 @@ function sectionCanaux(noeud: Noeud): string {
 
 /** Section Markdown d'un nœud : une ancre (pour les liens de l'index), puis ports, paramètres et canaux. */
 function sectionNoeud(noeud: Noeud): string {
-  const note = noeud.structurel ? ' Nœud structurel : il organise le graphe et n’est jamais évalué.' : '';
+  const note = noeud.structural ? ' Nœud structurel : il organise le graphe et n’est jamais évalué.' : '';
   const canaux = sectionCanaux(noeud);
   return [
     `<a id="${noeud.id}"></a>`,
     '',
-    `## ${noeud.libelle}`,
+    `## ${noeud.label}`,
     '',
     `${noeud.description}${note}`,
     '',
@@ -224,18 +224,18 @@ const SCRIPT_RECHERCHE = [
 ].join('\n');
 
 function pageIndex(noeuds: Noeud[]): string {
-  const categories = [...new Set(noeuds.map((n) => n.categorie))].sort((a, b) =>
+  const categories = [...new Set(noeuds.map((n) => n.category))].sort((a, b) =>
     titreCategorie(a).localeCompare(titreCategorie(b), 'fr'),
   );
   const liensCategories = categories.map((c) => {
-    const nombreNoeuds = noeuds.filter((n) => n.categorie === c).length;
+    const nombreNoeuds = noeuds.filter((n) => n.category === c).length;
     return `- [${titreCategorie(c)}](${slugCategorie(c)}/) : ${nombreNoeuds} nœud${nombreNoeuds > 1 ? 's' : ''}`;
   });
   const items = [...noeuds]
-    .sort((a, b) => a.libelle.localeCompare(b.libelle, 'fr'))
+    .sort((a, b) => a.label.localeCompare(b.label, 'fr'))
     .map((n) => {
-      const cherche = normaliser(`${n.libelle} ${n.id}`).replace(/"/g, '&quot;');
-      return `<li data-cherche="${cherche}"><a href="${slugCategorie(n.categorie)}/#${n.id}">${n.libelle}</a> <code>${n.id}</code>, ${titreCategorie(n.categorie)}</li>`;
+      const cherche = normaliser(`${n.label} ${n.id}`).replace(/"/g, '&quot;');
+      return `<li data-cherche="${cherche}"><a href="${slugCategorie(n.category)}/#${n.id}">${n.label}</a> <code>${n.id}</code>, ${titreCategorie(n.category)}</li>`;
     });
   return [
     `Cette référence décrit les ${noeuds.length} types de nœuds de Projekt ${catalogue.projekt}, tels que l’application les déclare : ports, paramètres et canaux publiés. Elle se régénère à chaque version.`,
@@ -284,9 +284,9 @@ async function chargerReference(ctx: LoaderContext): Promise<void> {
     pageIndex(noeuds),
   );
 
-  const categories = [...new Set(noeuds.map((n) => n.categorie))];
+  const categories = [...new Set(noeuds.map((n) => n.category))];
   for (const categorie of categories) {
-    const du = noeuds.filter((n) => n.categorie === categorie);
+    const du = noeuds.filter((n) => n.category === categorie);
     await ecrire(
       `reference/${slugCategorie(categorie)}`,
       titreCategorie(categorie),

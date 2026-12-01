@@ -1,4 +1,4 @@
-//! `texture.flou` : flou gaussien séparable en deux passes (horizontale puis verticale),
+//! `texture.blur` : flou gaussien séparable en deux passes (horizontale puis verticale),
 //! ou flou directionnel en une passe le long d'un angle.
 
 use crate::{Contexte, Operateur, Params, Resultat, TextureNoeud, Uniformes, entete, operateur};
@@ -16,7 +16,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     for (var i = -n; i <= n; i++) {
         let t = f32(i) / f32(n);
         let w = exp(-4.5 * t * t);
-        let c = textureSampleLevel(entree, smp, in.uv + f32(i) * u.p.xy, 0.0);
+        let c = textureSampleLevel(input, smp, in.uv + f32(i) * u.p.xy, 0.0);
         rgb += w * c.rgb * c.a;
         alpha += w * c.a;
         poids += w;
@@ -46,12 +46,12 @@ impl Operateur for Flou {
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
-        let pipeline = ctx.pipeline("texture.flou", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
-        let rayon = ctx.params.float("rayon").max(0.0);
-        let n = ECHANTILLONS[ctx.params.entier("qualite").clamp(0, 3) as usize];
-        let entree = ctx.vue_ou_vide("entree");
+        let pipeline = ctx.pipeline("texture.blur", &["input"], || format!("{}{}", entete(&["input"]), FRAGMENT))?;
+        let rayon = ctx.params.float("radius").max(0.0);
+        let n = ECHANTILLONS[ctx.params.entier("quality").clamp(0, 3) as usize];
+        let entree = ctx.vue_ou_vide("input");
         let (l, h) = (sortie.largeur, sortie.hauteur);
-        if ctx.params.booleen("directionnel") {
+        if ctx.params.booleen("directional") {
             let a = ctx.params.float("angle").to_radians();
             let u = Uniformes::p(pas(rayon, n, [a.cos(), -a.sin()], l, h));
             ctx.dessiner(&pipeline, &sortie.vue, &u, &[&entree]);
@@ -68,7 +68,7 @@ impl Operateur for Flou {
     }
 }
 
-operateur!("texture.flou", Flou);
+operateur!("texture.blur", Flou);
 
 #[cfg(test)]
 mod tests {
@@ -82,7 +82,7 @@ mod tests {
             g,
             s,
             "code",
-            ParamValue::Texte(
+            ParamValue::Text(
                 "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { let d = abs(uv - vec2<f32>(0.5)); \
                  let v = select(0.0, 1.0, d.x < 1.0 / 64.0 && d.y < 1.0 / 36.0); return vec4<f32>(v, v, v, 1.0); }"
                     .into(),
@@ -100,9 +100,9 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let p = point(&mut g);
-        let f = ajouter(&mut g, "texture.flou");
-        param(&mut g, f, "rayon", ParamValue::Float(6.0));
-        lier(&mut g, p, f, "entree");
+        let f = ajouter(&mut g, "texture.blur");
+        param(&mut g, f, "radius", ParamValue::Float(6.0));
+        lier(&mut g, p, f, "input");
         e.evaluate(g.graph(), 0.0, &[p, f]).unwrap();
         assert_eq!(e.erreur(f), None);
         let net = e.read_rgba8(p).unwrap();
@@ -123,9 +123,9 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let p = point(&mut g);
-        let f = ajouter(&mut g, "texture.flou");
-        param(&mut g, f, "rayon", ParamValue::Float(0.0));
-        lier(&mut g, p, f, "entree");
+        let f = ajouter(&mut g, "texture.blur");
+        param(&mut g, f, "radius", ParamValue::Float(0.0));
+        lier(&mut g, p, f, "input");
         e.evaluate(g.graph(), 0.0, &[p, f]).unwrap();
         assert_eq!(e.read_rgba8(p).unwrap(), e.read_rgba8(f).unwrap());
     }
@@ -135,10 +135,10 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let p = point(&mut g);
-        let f = ajouter(&mut g, "texture.flou");
-        param(&mut g, f, "rayon", ParamValue::Float(6.0));
-        param(&mut g, f, "directionnel", ParamValue::Bool(true));
-        lier(&mut g, p, f, "entree");
+        let f = ajouter(&mut g, "texture.blur");
+        param(&mut g, f, "radius", ParamValue::Float(6.0));
+        param(&mut g, f, "directional", ParamValue::Bool(true));
+        lier(&mut g, p, f, "input");
         e.evaluate(g.graph(), 0.0, &[f]).unwrap();
         let h = e.read_rgba8(f).unwrap();
         assert!(rouge(&h, 28, 17) > 0 && rouge(&h, 31, 14) == 0, "angle 0 : horizontal seulement");

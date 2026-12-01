@@ -79,44 +79,44 @@ impl Operateur for Lidar {
         let sortie = ctx.texture_sortie()?;
         let (l, h) = (sortie.largeur, sortie.hauteur);
         let vue_profondeur = ctx
-            .texture("profondeur")
+            .texture("depth")
             .ok_or("entrée « profondeur » non reliée")?
             .vue
             .clone();
         let vue_couleur = ctx
-            .texture("couleur")
+            .texture("color")
             .map_or_else(|| vue_profondeur.clone(), |t| t.vue.clone());
         let (n, m) = scene_3d::grille(ctx);
         let vp = scene_3d::camera(ctx, l as f32 / h as f32).vue_projection();
-        let fond = ctx.params.couleur("fond");
+        let fond = ctx.params.couleur("background");
         let champs: [[f32; 4]; CHAMPS] = [
             [
                 n as f32,
                 m as f32,
                 ctx.params.float("relief"),
-                ctx.params.float("taille"),
+                ctx.params.float("size"),
             ],
             [
-                ctx.params.entier("forme") as f32,
+                ctx.params.entier("shape") as f32,
                 0.0,
-                ctx.params.float("taille_point"),
+                ctx.params.float("point_size"),
                 ctx.temps,
             ],
             [
                 l as f32,
                 h as f32,
-                ctx.params.float("bruit"),
-                ctx.params.float("balayage"),
+                ctx.params.float("noise"),
+                ctx.params.float("sweep"),
             ],
             [
-                ctx.params.float("persistance"),
-                ctx.params.entier("source_couleur").clamp(0, 1) as f32,
+                ctx.params.float("persistence"),
+                ctx.params.entier("color_source").clamp(0, 1) as f32,
                 0.0,
                 0.0,
             ],
             fond,
-            ctx.params.couleur("proche"),
-            ctx.params.couleur("loin"),
+            ctx.params.couleur("near"),
+            ctx.params.couleur("far"),
         ];
         let tampon = scene_3d::tampon(&vp, &champs);
         let mut config = ConfigRendu3d::new(ctx.format_sortie());
@@ -167,11 +167,11 @@ mod tests {
     fn le_balayage_revele_les_points_selon_sa_position() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let d = ajouter(&mut g, "texture.degrade");
+        let d = ajouter(&mut g, "texture.gradient");
         let l = ajouter(&mut g, "texture.lidar");
-        lier(&mut g, d, l, "profondeur");
-        param(&mut g, l, "balayage", ParamValue::Float(1.0));
-        param(&mut g, l, "persistance", ParamValue::Float(0.2));
+        lier(&mut g, d, l, "depth");
+        param(&mut g, l, "sweep", ParamValue::Float(1.0));
+        param(&mut g, l, "persistence", ParamValue::Float(0.2));
         e.evaluate(g.graph(), 0.0, &[l]).unwrap();
         assert!(e.erreur(l).is_none(), "{:?}", e.erreur(l));
         let debut = points(&e.read_rgba8(l).unwrap());

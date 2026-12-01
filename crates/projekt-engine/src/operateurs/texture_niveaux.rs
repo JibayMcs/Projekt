@@ -1,4 +1,4 @@
-//! `texture.niveaux` : niveaux d'entrée, gamma, luminosité, contraste, saturation, teinte,
+//! `texture.levels` : niveaux d'entrée, gamma, luminosité, contraste, saturation, teinte,
 //! inversion et opacité.
 
 use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
@@ -6,13 +6,13 @@ use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
 struct Niveaux;
 
 impl PleinEcran for Niveaux {
-    const ENTREES: &'static [&'static str] = &["entree"];
+    const ENTREES: &'static [&'static str] = &["input"];
     // u.p = (luminosité, contraste, gamma, saturation), u.q = (teinte en radians,
     // inversion 0 ou 1, opacité, noir d'entrée), u.r.x = blanc d'entrée.
     const FRAGMENT: &'static str = r#"
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    let e = textureSampleLevel(entree, smp, in.uv, 0.0);
+    let e = textureSampleLevel(input, smp, in.uv, 0.0);
     let plage = max(u.r.x - u.q.w, 0.0001);
     var c = clamp((e.rgb - vec3<f32>(u.q.w)) / plage, vec3<f32>(0.0), vec3<f32>(1.0));
     c = pow(c, vec3<f32>(1.0 / max(u.p.z, 0.0001)));
@@ -37,20 +37,20 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
         let p = &ctx.params;
         Uniformes {
-            p: [p.float("luminosite"), p.float("contraste"), p.float("gamma"), p.float("saturation")],
+            p: [p.float("brightness"), p.float("contrast"), p.float("gamma"), p.float("saturation")],
             q: [
-                p.float("teinte").to_radians(),
-                if p.booleen("inversion") { 1.0 } else { 0.0 },
-                p.float("opacite"),
-                p.float("noir"),
+                p.float("hue").to_radians(),
+                if p.booleen("invert") { 1.0 } else { 0.0 },
+                p.float("opacity"),
+                p.float("black"),
             ],
-            r: [p.float("blanc"), 0.0, 0.0, 0.0],
+            r: [p.float("white"), 0.0, 0.0, 0.0],
             ..Default::default()
         }
     }
 }
 
-plein_ecran!("texture.niveaux", Niveaux);
+plein_ecran!("texture.levels", Niveaux);
 
 #[cfg(test)]
 mod tests {
@@ -61,12 +61,12 @@ mod tests {
     fn inversion_et_opacite() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "texture.couleur");
-        param(&mut g, c, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        let n = ajouter(&mut g, "texture.niveaux");
-        lier(&mut g, c, n, "entree");
-        param(&mut g, n, "inversion", ParamValue::Bool(true));
-        param(&mut g, n, "opacite", ParamValue::Float(0.5));
+        let c = ajouter(&mut g, "texture.color");
+        param(&mut g, c, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        let n = ajouter(&mut g, "texture.levels");
+        lier(&mut g, c, n, "input");
+        param(&mut g, n, "invert", ParamValue::Bool(true));
+        param(&mut g, n, "opacity", ParamValue::Float(0.5));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         let p = e.read_rgba8(n).unwrap().get_pixel(3, 3).0;
         // Rouge inversé donne cyan ; l'opacité de 0,5 donne un alpha de 128.

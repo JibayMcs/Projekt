@@ -161,7 +161,7 @@ fn catalogue(fichier: Option<&Path>) -> Result<(), String> {
 /// (rétroaction) ont ainsi le temps de s'établir. La dernière image est à l'instant demandé.
 pub const IMAGES_SNAPSHOT: u32 = 30;
 
-/// Rend le premier nœud `sortie.ecran` du projet, sans fenêtre, à l'instant `temps`, après
+/// Rend le premier nœud `output.screen` du projet, sans fenêtre, à l'instant `temps`, après
 /// [`IMAGES_SNAPSHOT`] images (à 30 images par seconde, la dernière à `temps`).
 pub fn rendre(graphe: &Graph, temps: f32) -> Result<image::RgbaImage, String> {
     rendre_depuis(graphe, temps, None)
@@ -246,8 +246,8 @@ fn rendre_images_avec(
         None => {
             graphe
                 .nodes()
-                .find(|n| n.kind == "sortie.ecran")
-                .ok_or("le projet n'a pas de nœud sortie.ecran")?
+                .find(|n| n.kind == "output.screen")
+                .ok_or("le projet n'a pas de nœud output.screen")?
                 .id
         }
     };
@@ -268,7 +268,7 @@ fn rendre_images_avec(
         let attente: Vec<String> = moteur
             .en_attente_de_donnees()
             .into_iter()
-            .filter_map(|id| graphe.nodes().find(|n| n.id == id).map(|n| n.nom.clone()))
+            .filter_map(|id| graphe.nodes().find(|n| n.id == id).map(|n| n.name.clone()))
             .collect();
         if attente.is_empty() {
             break;
@@ -290,7 +290,7 @@ fn rendre_images_avec(
     // sur stderr, comme sur son panneau. Un projet peut ainsi se rendre avec un repli.
     for n in graphe.nodes() {
         if let Some(e) = moteur.erreur(n.id) {
-            eprintln!("avertissement : nœud « {} » en erreur : {e}", n.nom);
+            eprintln!("avertissement : nœud « {} » en erreur : {e}", n.name);
         }
     }
     moteur.read_rgba8(sortie).map_err(|e| e.to_string())
@@ -361,7 +361,7 @@ mod tests {
         assert!(types.len() > 40, "{} types", types.len());
         for t in types {
             assert!(t["id"].as_str().is_some_and(|id| !id.is_empty()), "kind manquant : {t}");
-            assert!(t["libelle"].is_string() && t["categorie"].is_string(), "{t}");
+            assert!(t["label"].is_string() && t["category"].is_string(), "{t}");
         }
         let _ = std::fs::remove_dir_all(&dossier);
     }
@@ -425,7 +425,7 @@ mod tests {
         }
         for mode in [0, 1] {
             let json = format!(
-                r#"{{"version":1,"next_id":3,"nodes":{{"1":{{"id":1,"kind":"texture.video","nom":"Vidéo","position":[0.0,0.0],"params":{{"fichier":{{"Texte":"{}"}},"mode_temps":{{"Int":{mode}}},"lecture":{{"Bool":true}}}}}},"2":{{"id":2,"kind":"sortie.ecran","nom":"Sortie","position":[300.0,0.0],"params":{{}}}}}},"links":[{{"from":{{"node":1,"port":"sortie"}},"to":{{"node":2,"port":"entree"}}}}],"resolution":[320,180]}}"#,
+                r#"{{"version":2,"next_id":3,"nodes":{{"1":{{"id":1,"kind":"texture.video","name":"Vidéo","position":[0.0,0.0],"params":{{"file":{{"Text":"{}"}},"time_mode":{{"Int":{mode}}},"playing":{{"Bool":true}}}}}},"2":{{"id":2,"kind":"output.screen","name":"Sortie","position":[300.0,0.0],"params":{{}}}}}},"links":[{{"from":{{"node":1,"port":"output"}},"to":{{"node":2,"port":"input"}}}}],"resolution":[320,180]}}"#,
                 mp4.display()
             );
             let g = Graph::from_json(&json).unwrap();

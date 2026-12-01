@@ -37,11 +37,11 @@ Une scène 3D se compose comme une scène de théâtre : des objets, des lumièr
 
 | Rôle | Nœud |
 |---|---|
-| Un objet | **Sphère** (`geometrie.sphere`), **Transformation 3D** (`geometrie.transformation`), **Instances** (`geometrie.instances`), **Fusion** (`geometrie.fusion`), ou **Import glTF** pour un modèle |
-| Sa matière | **Matériau** (`geometrie.materiau`) |
-| Une lumière | **Lumière** (`geometrie.lumiere`) |
-| La caméra | **Caméra 3D** (`canaux.camera3d`) |
-| La photo | **Rendu 3D** (`texture.rendu3d`) : sort une image (Texture) |
+| Un objet | **Sphère** (`geometry.sphere`), **Transformation 3D** (`geometry.transform`), **Instances** (`geometry.instances`), **Fusion** (`geometry.merge`), ou **Import glTF** pour un modèle |
+| Sa matière | **Matériau** (`geometry.material`) |
+| Une lumière | **Lumière** (`geometry.light`) |
+| La caméra | **Caméra 3D** (`channels.camera3d`) |
+| La photo | **Rendu 3D** (`texture.render3d`) : sort une image (Texture) |
 
 **Exemple : une planète qui brille.**
 
@@ -61,7 +61,7 @@ Des Instances permettent d'afficher des centaines de copies d'un objet pour pres
 
 ## Rétroaction
 
-Le nœud **Rétroaction** (`texture.retroaction`) donne l'image **précédente**. En la mélangeant à l'image actuelle, on crée des traînées, des échos, des tunnels.
+Le nœud **Rétroaction** (`texture.feedback`) donne l'image **précédente**. En la mélangeant à l'image actuelle, on crée des traînées, des échos, des tunnels.
 
 Les réglages : `persistance` (en secondes, la durée des traînées, de 0 à 10), `reinitialiser` (efface l'historique) et `cible`.
 

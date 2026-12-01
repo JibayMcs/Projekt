@@ -4,14 +4,14 @@ Un type de nœud tient en deux fichiers, sans modifier aucune liste centrale :
 
 | Quoi | Où | Déclaré par |
 |---|---|---|
-| Définition (ports, paramètres, libellés) | `crates/projekt-graph/src/noeuds/<fichier>.rs` | `definir_noeud!(fonction)` |
+| Définition (ports, paramètres, libellés) | `crates/projekt-graph/src/nodes/<fichier>.rs` | `define_node!(fonction)` |
 | Opérateur (calcul GPU ou CPU) | `crates/projekt-engine/src/operateurs/<fichier>.rs` | `operateur!("kind", Type)` ou `plein_ecran!("kind", Type)` |
 
 Comment ça marche :
 
 - un `build.rs` dans chacun des deux crates fait de chaque fichier `*.rs` de ces dossiers un
   module : il n'y a pas de ligne `mod ...;` à ajouter ;
-- les macros `definir_noeud!` et `operateur!` déposent la définition et la fabrique dans des
+- les macros `define_node!` et `operateur!` déposent la définition et la fabrique dans des
   registres distribués (crate `inventory`, qui marche sous Linux et sous Windows gnu) ;
   `Registry::builtin()` et `projekt_engine::fabrique(kind)` les retrouvent au démarrage ;
 - le moteur (`Engine::evaluate`) ne connaît aucun nom de nœud : il crée une instance de
@@ -23,8 +23,8 @@ une définition n'a pas d'opérateur, ou l'inverse.
 
 ## Conventions
 
-- **Identifiant (`kind`)** : `famille.nom` en minuscules sans accents (`texture.flou`,
-  `valeur.lfo`). Il est écrit dans les fichiers `*.projekt` : une fois publié, il ne change
+- **Identifiant (`kind`)** : `famille.nom` en minuscules sans accents (`texture.blur`,
+  `value.lfo`). Il est écrit dans les fichiers `*.projekt` : une fois publié, il ne change
   plus, pas plus que les identifiants de ports et de paramètres.
 - **Nom des fichiers** : le kind avec `_` à la place du point (`texture_flou.rs`), le même
   dans les deux crates. Lettres, chiffres et `_` seulement (le `build.rs` le vérifie).
@@ -38,41 +38,41 @@ une définition n'a pas d'opérateur, ou l'inverse.
 
 ## 1. La définition (projekt-graph)
 
-Exemple réel, `crates/projekt-graph/src/noeuds/texture_mix.rs` :
+Exemple réel, `crates/projekt-graph/src/nodes/texture_mix.rs` :
 
 ```rust
 //! Mélange de deux textures.
 
-use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
+use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
     NodeKindDef::new("texture.mix", "Mélange", "Texture")
-        .avec_entree("a", PortType::Texture)
-        .avec_entree("b", PortType::Texture)
-        .avec_sortie("sortie", PortType::Texture)
-        .avec_parametre(ParamDef::new("facteur", "Facteur", ParamValue::Float(0.5)).plage(0.0, 1.0))
+        .with_input("a", PortType::Texture)
+        .with_input("b", PortType::Texture)
+        .with_output("output", PortType::Texture)
+        .with_param(ParamDef::new("factor", "Facteur", ParamValue::Float(0.5)).range(0.0, 1.0))
 }
 
-definir_noeud!(definition);
+define_node!(definition);
 ```
 
 Ce qu'offre `NodeKindDef` :
 
-- `avec_entree(nom, type)` : entrée obligatoire. Non reliée, l'édition l'accepte mais
+- `with_input(nom, type)` : entrée obligatoire. Non reliée, l'édition l'accepte mais
   l'évaluation met le nœud en erreur (« entrée non reliée : ... ») et il garde sa dernière
   image ; l'opérateur n'est pas appelé ;
-- `avec_entree_optionnelle(nom, type)` : l'opérateur est appelé même sans lien (une entrée
+- `with_optional_input(nom, type)` : l'opérateur est appelé même sans lien (une entrée
   Texture non reliée vaut alors une texture vide 1x1 transparente) ;
-- `avec_sortie(nom, type)` : la sortie principale d'un nœud Texture s'appelle `sortie` ;
-- `avec_parametre(ParamDef)` : `ParamDef::new(id, libelle, defaut)` puis, au besoin,
-  `.plage(min, max)` (vérifiée à chaque modification et au chargement), `.unite("Hz")`,
-  `.choix(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante, plage
+- `with_output(nom, type)` : la sortie principale d'un nœud Texture s'appelle `output` ;
+- `with_param(ParamDef)` : `ParamDef::new(id, libelle, defaut)` puis, au besoin,
+  `.range(min, max)` (vérifiée à chaque modification et au chargement), `.unit("Hz")`,
+  `.choices(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante, plage
   fixée de 0 au nombre de choix moins 1).
 
-Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Couleur` (RGBA linéaire),
-`Texte`.
+Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire),
+`Text`.
 
-`.structurel()` est réservé aux nœuds qui organisent le graphe sans calcul (composant,
+`.structural()` est réservé aux nœuds qui organisent le graphe sans calcul (composant,
 entrée et sortie de composant) : ils n'ont pas d'opérateur et ne sont jamais évalués.
 
 ### Résolution et format : rien à faire
@@ -175,7 +175,7 @@ vidéo, pipeline compilé...). L'enregistrement : `operateur!("kind", Type)` si
   par `ctx.valeur(port)`, et par `Engine::valeur`) ;
 - `Ok(Resultat::Canaux(vec![(nom, v), ...]))` : canaux nommés d'un nœud Canaux (lus en aval
   par `ctx.canaux(port)` et `ctx.canal(port, nom)`, et par `Engine::canaux`) ;
-- `Ok(Resultat::Relais(port))` : le nœud montre la texture de cette entrée (`sortie.ecran`) ;
+- `Ok(Resultat::Relais(port))` : le nœud montre la texture de cette entrée (`output.screen`) ;
 - `Ok(Resultat::Inchange)` : rien de neuf, les dépendants ne sont pas recalculés ;
 - `Err(message)` : erreur portée par le nœud (`Engine::erreur`, affichée dans l'éditeur),
   le rendu continue et le nœud garde sa dernière image valide (transparente s'il n'en a
@@ -215,7 +215,7 @@ impl Operateur for Couleur {
     }
 }
 
-operateur!("texture.couleur", Couleur);
+operateur!("texture.color", Couleur);
 ```
 
 Autres exemples réels : `valeur_lfo.rs` (valeur CPU, temporel), `sortie_ecran.rs` (relais),
@@ -250,7 +250,7 @@ struct Flou {
 impl Operateur for Flou {
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
-        let pipeline = ctx.pipeline("texture.flou", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
+        let pipeline = ctx.pipeline("texture.blur", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
         let meme = |t: &TextureNoeud| (t.largeur, t.hauteur, t.format) == (sortie.largeur, sortie.hauteur, sortie.format);
         if !self.travail.as_ref().is_some_and(meme) {
             self.travail = Some(ctx.creer_texture(sortie.largeur, sortie.hauteur, sortie.format));
@@ -266,7 +266,7 @@ impl Operateur for Flou {
     }
 }
 
-operateur!("texture.flou", Flou);
+operateur!("texture.blur", Flou);
 ```
 
 Chaque appel à `dessiner` a son propre tampon d'uniformes : les passes d'une même image
@@ -277,7 +277,7 @@ l'usage `COPY_SRC`, ajoutez `COPY_DST` si vous créez la vôtre à la main).
 
 ### Lire un autre nœud : la rétroaction sans cycle
 
-Le graphe interdit les cycles ; une rétroaction (`texture.retroaction`) n'en crée pas. Elle
+Le graphe interdit les cycles ; une rétroaction (`texture.feedback`) n'en crée pas. Elle
 a une entrée normale et un paramètre `cible` (identifiant d'un nœud, choisi dans une liste
 de l'éditeur), qui n'est **pas** un lien : l'évaluation ne le voit pas comme une dépendance.
 
@@ -427,11 +427,11 @@ anti-horaires, origine des `uv` en haut à gauche, couture dédoublée (pas de s
 
 | Nœud | Rôle |
 |---|---|
-| `geometrie.sphere`, `plan`, `cube`, `tore`, `cylindre` | primitives (subdivisions réglables) |
-| `geometrie.transformation` | position, rotation (degrés, X puis Y puis Z), échelle ; tous les paramètres sont des `Float` modulables |
-| `geometrie.instances` | copies sur une grille, un cercle, une sphère, au hasard, ou en orbites (rayon, pas de rayon, vitesse, loi de Képler, inclinaison par copie, mouvement pendule) |
-| `geometrie.fusion` | réunit jusqu'à 4 géométries en un maillage (instances cuites, couleurs perdues) |
-| `geometrie.import_gltf` | `.gltf` / `.glb` : scène par défaut cuite, primitives triangulaires, facteur et texture de couleur de base, rechargé à chaud |
+| `geometry.sphere`, `plan`, `cube`, `tore`, `cylindre` | primitives (subdivisions réglables) |
+| `geometry.transform` | position, rotation (degrés, X puis Y puis Z), échelle ; tous les paramètres sont des `Float` modulables |
+| `geometry.instances` | copies sur une grille, un cercle, une sphère, au hasard, ou en orbites (rayon, pas de rayon, vitesse, loi de Képler, inclinaison par copie, mouvement pendule) |
+| `geometry.merge` | réunit jusqu'à 4 géométries en un maillage (instances cuites, couleurs perdues) |
+| `geometry.import_gltf` | `.gltf` / `.glb` : scène par défaut cuite, primitives triangulaires, facteur et texture de couleur de base, rechargé à chaud |
 
 Ces nœuds ont une sortie `sortie` (Geometrie) et une sortie `apercu` (Texture, 256 x 256 en
 8 bits par défaut, réglable par les paramètres `tex_*`) : l'éditeur montre l'aperçu sur le nœud
@@ -491,19 +491,19 @@ qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'image
 - Dans un shader utilisateur, une décroissance par image à 60 i/s devient
   `decroissance = pow(d, dt * 60.0)` : `d` est le facteur voulu pour une image à 60 i/s, et
   le rendu reste le même à 144 i/s.
-- Les nœuds temporels intégrés l'utilisent : `canaux.lissage` (constantes de temps en
-  secondes), `texture.particules` (dt borné à 0,1 s), `texture.datamosh` (taux `figer` et
+- Les nœuds temporels intégrés l'utilisent : `channels.smoothing` (constantes de temps en
+  secondes), `texture.particles` (dt borné à 0,1 s), `texture.datamosh` (taux `figer` et
   `injection` ramenés à la durée : `1 - (1 - x)^(dt * 60)`). Un test vérifie que
-  `canaux.lissage` donne la même valeur à 60 et à 144 i/s (`meme_rendu_a_60_et_144_images_par_seconde`).
+  `channels.smoothing` donne la même valeur à 60 et à 144 i/s (`meme_rendu_a_60_et_144_images_par_seconde`).
 - Shaders utilisateurs (`texture.shader`, GLSL, WGSL) : tout ce qui s'accumule d'une image à
   l'autre (traînée, décroissance, intégration d'une vitesse) doit employer `u.globales.w` (dt,
   `iDt` en GLSL), jamais un pas fixe par image : `mix(a, b, 1.0 - pow(1.0 - x, dt * 60.0))` ou
   `a * exp(-dt / duree)`. Sinon le rendu change avec la cadence (30, 60, 144 i/s).
-- `texture.retroaction` : avec « Persistance (secondes) » > 0, l'image précédente est
+- `texture.feedback` : avec « Persistance (secondes) » > 0, l'image précédente est
   multipliée par `exp(-dt / persistance)` ; une traînée dure alors le même temps à toute
   cadence (test `la_persistance_donne_la_meme_trainee_a_30_et_60_images_par_seconde`). Les
   nœuds en aval ne doivent plus atténuer par image (composite « Éclaircir » ou « Addition »
-  à opacité 1, pas de `texture.niveaux` dans la boucle). À 0 (défaut, anciens projets), aucune
+  à opacité 1, pas de `texture.levels` dans la boucle). À 0 (défaut, anciens projets), aucune
   atténuation : la traînée dépend de l'opacité des nœuds en aval, donc du nombre d'images.
 
 ## 3. Les tests
@@ -524,8 +524,8 @@ mod tests {
     fn mix_a_un_demi() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let a = ajouter(&mut g, "texture.couleur");
-        let b = ajouter(&mut g, "texture.couleur");
+        let a = ajouter(&mut g, "texture.color");
+        let b = ajouter(&mut g, "texture.color");
         param(&mut g, a, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
         param(&mut g, b, "couleur", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
         let m = ajouter(&mut g, "texture.mix");
@@ -551,13 +551,13 @@ résolution héritée ou fixée) couvrent automatiquement tout nouveau nœud.
 
 ## Récapitulatif
 
-1. `crates/projekt-graph/src/noeuds/<famille>_<nom>.rs` : `fn definition() -> NodeKindDef`
-   et `definir_noeud!(definition);`.
+1. `crates/projekt-graph/src/nodes/<famille>_<nom>.rs` : `fn definition() -> NodeKindDef`
+   et `define_node!(definition);`.
 2. `crates/projekt-engine/src/operateurs/<famille>_<nom>.rs` : une `struct` qui implémente
    `PleinEcran` (puis `plein_ecran!`) ou `Operateur` (puis `operateur!`), avec ses tests.
 3. `cargo test -p projekt-graph -p projekt-engine` puis `sh scripts/check-rust.sh`.
 
-## Annexe : le nœud Particules (`texture.particules`)
+## Annexe : le nœud Particules (`texture.particles`)
 
 Exemple complet de nœud compute + rendu 3D avec état GPU persistant
 (`operateurs/texture_particules.rs`, définition dans `noeuds/texture_particules.rs`).
@@ -574,7 +574,7 @@ Exemple complet de nœud compute + rendu 3D avec état GPU persistant
   libres (chaque emplacement mort tente avec la probabilité `taux * dt / nombre`).
 - **Explosion** : le paramètre `explosion` déclenche une rafale de `explosion_nombre`
   particules rapides en passant au-dessus de 0,5 ; relié à une attaque de kick
-  (`canaux.declencheur`, `ableton.notes`...), il fait exploser les zones lumineuses au coup.
+  (`channels.trigger`, `ableton.notes`...), il fait exploser les zones lumineuses au coup.
 - **Passe 2 (rendu additif)** : un quad par particule vivante (`ConfigRendu3d::additif`), points
   durs ou sprites doux, taille et fondu selon l'âge. Les particules mortes sont rejetées
   hors écran par le vertex shader.

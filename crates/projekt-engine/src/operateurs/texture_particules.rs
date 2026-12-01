@@ -1,4 +1,4 @@
-//! `texture.particules` : particules GPU dans un tampon de stockage persistant.
+//! `texture.particles` : particules GPU dans un tampon de stockage persistant.
 //!
 //! Deux passes par image :
 //! 1. une passe compute fait vieillir et déplacer les particules vivantes (bruit curl animé,
@@ -27,7 +27,7 @@ const SIMULATION: &str = r#"
 @group(0) @binding(0) var<uniform> u: array<vec4<f32>, 8>;
 @group(0) @binding(1) var<storage, read_write> ps: array<P>;
 @group(0) @binding(2) var emission: texture_2d<f32>;
-@group(0) @binding(3) var champ: texture_2d<f32>;
+@group(0) @binding(3) var field: texture_2d<f32>;
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -79,10 +79,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let d = vec2<f32>(u[4].z, u[4].w) - p.pos;
         a += d / max(length(d), 0.05) * u[5].x;
         a += curl(p.pos, u[0].y) * u[3].x;
-        let cd = vec2<f32>(textureDimensions(champ));
+        let cd = vec2<f32>(textureDimensions(field));
         let c = vec2<i32>(clamp(p.pos, vec2<f32>(0.0), vec2<f32>(0.9999)) * cd);
         if p.pos.x >= 0.0 && p.pos.x < 1.0 && p.pos.y >= 0.0 && p.pos.y < 1.0 {
-            a += (textureLoad(champ, c, 0).xy - vec2<f32>(u[5].z)) * u[5].y;
+            a += (textureLoad(field, c, 0).xy - vec2<f32>(u[5].z)) * u[5].y;
         }
         p.vel += a * dt;
         p.vel *= exp(-u[3].w * dt);
@@ -185,7 +185,7 @@ impl Operateur for Particules {
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
         let p = &ctx.params;
-        let nombre = p.entier("nombre").clamp(1, 1_000_000) as u32;
+        let nombre = p.entier("count").clamp(1, 1_000_000) as u32;
         let (largeur, hauteur) = (sortie.largeur as f32, sortie.hauteur as f32);
 
         let dt = match self.dernier_temps {
@@ -200,22 +200,22 @@ impl Operateur for Particules {
         self.explosion_precedente = explosion;
 
         let nombre_f = nombre as f32;
-        let proba = (p.float("taux") * dt / nombre_f).clamp(0.0, 1.0);
-        let proba_explosion = if declenchee { (p.entier("explosion_nombre").max(0) as f32 / nombre_f).clamp(0.0, 1.0) } else { 0.0 };
+        let proba = (p.float("rate") * dt / nombre_f).clamp(0.0, 1.0);
+        let proba_explosion = if declenchee { (p.entier("explosion_count").max(0) as f32 / nombre_f).clamp(0.0, 1.0) } else { 0.0 };
         let graine = f32::from_bits(self.image);
         let sim: [f32; 32] = [
             dt, ctx.temps, nombre_f, graine,
-            proba, proba_explosion, p.float("contraste"), p.float("seuil"),
-            p.float("vie"), p.float("vie_alea"), p.float("vitesse"), p.float("explosion_vitesse"),
-            p.float("bruit_force"), p.float("bruit_echelle"), p.float("bruit_vitesse"), p.float("trainee"),
-            p.float("gravite_x"), p.float("gravite_y"), p.float("attracteur_x"), p.float("attracteur_y"),
-            p.float("attraction"), p.float("champ_force"), p.float("champ_decalage"), largeur / hauteur,
-            p.float("vitesse_alea"), 1.0, 0.0, 0.0,
+            proba, proba_explosion, p.float("contrast"), p.float("threshold"),
+            p.float("life"), p.float("life_random"), p.float("speed"), p.float("explosion_speed"),
+            p.float("noise_strength"), p.float("noise_scale"), p.float("noise_speed"), p.float("trail"),
+            p.float("gravity_x"), p.float("gravity_y"), p.float("attractor_x"), p.float("attractor_y"),
+            p.float("attraction"), p.float("force_field"), p.float("field_offset"), largeur / hauteur,
+            p.float("speed_random"), 1.0, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0,
         ];
         let rendu: [f32; 16] = [
-            nombre_f, p.entier("rendu") as f32, p.float("taille_debut"), p.float("taille_fin"),
-            p.float("fondu_entree"), p.float("fondu_sortie"), p.float("intensite"), 0.0,
+            nombre_f, p.entier("render") as f32, p.float("start_size"), p.float("end_size"),
+            p.float("fade_in"), p.float("fade_out"), p.float("intensity"), 0.0,
             largeur, hauteur, 0.0, 0.0,
             0.0, 0.0, 0.0, 0.0,
         ];
@@ -227,7 +227,7 @@ impl Operateur for Particules {
         );
 
         let pipeline_sim = ctx.pipeline_compute(
-            "texture.particules.simulation",
+            "texture.particles.simulation",
             "main",
             &[
                 TypeLiaison::Uniforme,
@@ -238,7 +238,7 @@ impl Operateur for Particules {
             || format!("{COMMUN}{SIMULATION}"),
         )?;
         let emission = ctx.vue_ou_vide("emission");
-        let champ = ctx.vue_ou_vide("champ");
+        let champ = ctx.vue_ou_vide("field");
         ctx.calculer(
             &pipeline_sim,
             &[
@@ -254,7 +254,7 @@ impl Operateur for Particules {
         config.profondeur = false;
         config.additif = true;
         config.liaisons = vec![TypeLiaison::Uniforme, TypeLiaison::Stockage { lecture_seule: true }];
-        let pipeline_rendu = ctx.pipeline_3d("texture.particules.rendu", &config, || format!("{COMMUN}{RENDU}"))?;
+        let pipeline_rendu = ctx.pipeline_3d("texture.particles.rendu", &config, || format!("{COMMUN}{RENDU}"))?;
         ctx.dessiner_3d(
             &pipeline_rendu,
             &Cible3d { couleur: &sortie.vue, profondeur: None, fond: [0.0, 0.0, 0.0, 0.0] },
@@ -265,7 +265,7 @@ impl Operateur for Particules {
     }
 }
 
-operateur!("texture.particules", Particules);
+operateur!("texture.particles", Particules);
 
 #[cfg(test)]
 mod tests {
@@ -273,19 +273,19 @@ mod tests {
     use projekt_graph::{Graph, History, NodeId, ParamValue};
 
     fn scene(g: &mut History, couleur: [f32; 4]) -> (NodeId, NodeId) {
-        let src = ajouter(g, "texture.couleur");
-        param(g, src, "couleur", ParamValue::Couleur(couleur));
-        let part = ajouter(g, "texture.particules");
+        let src = ajouter(g, "texture.color");
+        param(g, src, "color", ParamValue::Color(couleur));
+        let part = ajouter(g, "texture.particles");
         lier_emission(g, src, part);
-        param(g, part, "nombre", ParamValue::Int(5000));
-        param(g, part, "taux", ParamValue::Float(2_000_000.0));
-        param(g, part, "vie", ParamValue::Float(10.0));
-        param(g, part, "vie_alea", ParamValue::Float(0.0));
-        param(g, part, "fondu_entree", ParamValue::Float(0.0));
-        param(g, part, "fondu_sortie", ParamValue::Float(0.0));
-        param(g, part, "taille_debut", ParamValue::Float(4.0));
-        param(g, part, "taille_fin", ParamValue::Float(4.0));
-        param(g, part, "intensite", ParamValue::Float(1.0));
+        param(g, part, "count", ParamValue::Int(5000));
+        param(g, part, "rate", ParamValue::Float(2_000_000.0));
+        param(g, part, "life", ParamValue::Float(10.0));
+        param(g, part, "life_random", ParamValue::Float(0.0));
+        param(g, part, "fade_in", ParamValue::Float(0.0));
+        param(g, part, "fade_out", ParamValue::Float(0.0));
+        param(g, part, "start_size", ParamValue::Float(4.0));
+        param(g, part, "end_size", ParamValue::Float(4.0));
+        param(g, part, "intensity", ParamValue::Float(1.0));
         (src, part)
     }
 
@@ -334,7 +334,7 @@ mod tests {
         let avant = lumineux(&mut e, part);
         assert!(avant > 0);
         // La source devient noire : plus aucune naissance, les particules vivantes restent.
-        param(&mut g, src, "couleur", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
+        param(&mut g, src, "color", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
         for i in 5..8 {
             e.evaluate(g.graph(), i as f32 / 60.0, &[part]).unwrap();
         }
@@ -347,8 +347,8 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let (_, part) = scene(&mut g, [1.0, 1.0, 1.0, 1.0]);
-        param(&mut g, part, "taux", ParamValue::Float(0.0));
-        param(&mut g, part, "explosion_nombre", ParamValue::Int(5000));
+        param(&mut g, part, "rate", ParamValue::Float(0.0));
+        param(&mut g, part, "explosion_count", ParamValue::Int(5000));
         e.evaluate(g.graph(), 0.0, &[part]).unwrap();
         e.evaluate(g.graph(), 1.0 / 60.0, &[part]).unwrap();
         assert_eq!(lumineux(&mut e, part), 0);
@@ -368,15 +368,15 @@ mod tests {
         let (src, part) = scene(&mut g, [1.0, 1.0, 1.0, 1.0]);
         for n in [src, part] {
             param(&mut g, n, "tex_resolution", ParamValue::Int(2));
-            param(&mut g, n, "tex_largeur", ParamValue::Int(1920));
-            param(&mut g, n, "tex_hauteur", ParamValue::Int(1080));
+            param(&mut g, n, "tex_width", ParamValue::Int(1920));
+            param(&mut g, n, "tex_height", ParamValue::Int(1080));
         }
-        param(&mut g, part, "nombre", ParamValue::Int(1_000_000));
-        param(&mut g, part, "taux", ParamValue::Float(300_000.0));
-        param(&mut g, part, "vie", ParamValue::Float(4.0));
-        param(&mut g, part, "rendu", ParamValue::Int(1));
-        param(&mut g, part, "taille_debut", ParamValue::Float(3.0));
-        param(&mut g, part, "taille_fin", ParamValue::Float(3.0));
+        param(&mut g, part, "count", ParamValue::Int(1_000_000));
+        param(&mut g, part, "rate", ParamValue::Float(300_000.0));
+        param(&mut g, part, "life", ParamValue::Float(4.0));
+        param(&mut g, part, "render", ParamValue::Int(1));
+        param(&mut g, part, "start_size", ParamValue::Float(3.0));
+        param(&mut g, part, "end_size", ParamValue::Float(3.0));
         // Chauffe : on remplit le tampon (4 s de vie, 300 000 par seconde).
         for i in 0..300 {
             e.evaluate(g.graph(), i as f32 / 60.0, &[part]).unwrap();

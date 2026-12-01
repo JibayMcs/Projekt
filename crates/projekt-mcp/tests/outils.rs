@@ -95,7 +95,7 @@ impl Hote for HoteMemoire {
                 e.erreur(n.id).map(|m| ErreurNoeud {
                     noeud: n.id.0,
                     kind: n.kind.clone(),
-                    nom: n.nom.clone(),
+                    nom: n.name.clone(),
                     message: m.to_string(),
                 })
             })
@@ -109,7 +109,7 @@ impl Hote for HoteMemoire {
         let id = match noeud {
             Some(id) => id,
             None => {
-                let sortie = g.nodes().find(|n| n.kind == "sortie.ecran").ok_or("aucun nœud de sortie dans le graphe")?;
+                let sortie = g.nodes().find(|n| n.kind == "output.screen").ok_or("aucun nœud de sortie dans le graphe")?;
                 g.links().find(|l| l.to.node == sortie.id).map(|l| l.from.node).ok_or("la sortie n'est reliée à rien")?
             }
         };
@@ -159,7 +159,7 @@ impl Hote for HoteMemoire {
         let g = self.history.graph();
         let cible = match d.noeud {
             Some(n) => n,
-            None => g.nodes().find(|n| n.kind == "sortie.ecran").map(|n| n.id).ok_or("aucun nœud de sortie")?,
+            None => g.nodes().find(|n| n.kind == "output.screen").map(|n| n.id).ok_or("aucun nœud de sortie")?,
         };
         let temps = match d.moment {
             Moment::Temps(t) => t,
@@ -170,9 +170,9 @@ impl Hote for HoteMemoire {
         png_borne(&img, d.taille_max)
     }
 
-    /// Le transport est un écho ici : le moteur réel (`audio.lecteur`) est testé à part.
+    /// Le transport est un écho ici : le moteur réel (`audio.player`) est testé à part.
     fn transport(&mut self, d: DemandeTransport) -> Result<Value, String> {
-        Ok(json!({ "noeud": d.noeud.0, "action": d.action.commande(), "position": d.position }))
+        Ok(json!({ "noeud": d.noeud.0, "action": match d.action.commande() { "play" => "lecture", "seek" => "aller_a", autre => autre }, "position": d.position }))
     }
 
     fn dossier_exemples(&self) -> Option<PathBuf> {
@@ -357,9 +357,9 @@ async fn describe_capabilities_vient_du_registre() {
     let types = r["types_de_noeuds"].as_array().unwrap();
     assert_eq!(types.len(), registry().list().count());
     let shader = types.iter().find(|t| t["id"] == "texture.shader").expect("texture.shader");
-    assert_eq!(shader["categorie"], "Texture");
-    assert!(shader["parametres"].as_array().unwrap().iter().any(|p| p["id"] == "code"));
-    assert!(shader["entrees"].as_array().unwrap().iter().any(|p| p["nom"] == "a"));
+    assert_eq!(shader["category"], "Texture");
+    assert!(shader["params"].as_array().unwrap().iter().any(|p| p["id"] == "code"));
+    assert!(shader["inputs"].as_array().unwrap().iter().any(|p| p["name"] == "a"));
     assert!(r["commandes"]["ajouter_noeud"].is_object());
 }
 
@@ -379,10 +379,10 @@ async fn apply_commands_cree_relie_et_regle() {
         &b,
         "apply_commands",
         json!({"commandes": [
-            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [1.0, 0.0, 0.2, 1.0]}},
-            {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s", "position": [200.0, 0.0]},
-            {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}},
-            {"op": "regler_parametre", "noeud": "c", "param": "couleur", "valeur": [0.0, 1.0, 0.0, 1.0]},
+            {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": {"color": [1.0, 0.0, 0.2, 1.0]}},
+            {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s", "position": [200.0, 0.0]},
+            {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": "s", "port": "input"}},
+            {"op": "regler_parametre", "noeud": "c", "param": "color", "valeur": [0.0, 1.0, 0.0, 1.0]},
             {"op": "renommer_noeud", "noeud": "c", "nom": "Fond"}
         ]}),
     )
@@ -396,8 +396,8 @@ async fn apply_commands_cree_relie_et_regle() {
     let g = graphe(&b).await;
     assert_eq!(nb_noeuds(&g), 2);
     let c = &g["nodes"][ids[0]["id"].as_u64().unwrap().to_string()];
-    assert_eq!(c["nom"], "Fond");
-    assert_eq!(c["params"]["couleur"], json!({"Couleur": [0.0, 1.0, 0.0, 1.0]}));
+    assert_eq!(c["name"], "Fond");
+    assert_eq!(c["params"]["color"], json!({"Color": [0.0, 1.0, 0.0, 1.0]}));
     assert_eq!(g["links"].as_array().unwrap().len(), 1);
 }
 
@@ -408,10 +408,10 @@ async fn apply_commands_est_atomique() {
         &b,
         "apply_commands",
         json!({"commandes": [
-            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
+            {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"},
             {"op": "regler_parametre", "noeud": "c", "param": "inexistant", "valeur": 1.0},
             {"op": "ajouter_noeud", "kind": "type.inconnu"},
-            {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": 999, "port": "entree"}}
+            {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": 999, "port": "input"}}
         ]}),
     )
     .await;
@@ -432,7 +432,7 @@ async fn valeur_hors_plage_refusee() {
     let r = appeler(
         &b,
         "apply_commands",
-        json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur", "params": {"couleur": "rouge"}}]}),
+        json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.color", "params": {"color": "rouge"}}]}),
     )
     .await;
     assert!(est_erreur(&r));
@@ -447,22 +447,22 @@ async fn modulation_liee_puis_deliee() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "valeur.lfo", "ref": "l"},
-                {"op": "ajouter_noeud", "kind": "texture.bruit", "ref": "n"},
-                {"op": "lier_modulation", "noeud": "n", "param": "echelle", "source": "l", "canal": "valeur", "echelle": 2.0}
+                {"op": "ajouter_noeud", "kind": "value.lfo", "ref": "l"},
+                {"op": "ajouter_noeud", "kind": "texture.noise", "ref": "n"},
+                {"op": "lier_modulation", "noeud": "n", "param": "scale", "source": "l", "canal": "value", "echelle": 2.0}
             ]}),
         )
         .await,
     );
     assert_eq!(r["applique"], true, "{r}");
     let g = graphe(&b).await;
-    let n = g["nodes"].as_object().unwrap().values().find(|n| n["kind"] == "texture.bruit").unwrap();
-    assert_eq!(n["liaisons"]["echelle"]["canal"], "valeur");
+    let n = g["nodes"].as_object().unwrap().values().find(|n| n["kind"] == "texture.noise").unwrap();
+    assert_eq!(n["bindings"]["scale"]["channel"], "value");
     let r = json_de(
         &appeler(
             &b,
             "apply_commands",
-            json!({"commandes": [{"op": "delier_modulation", "noeud": n["id"], "param": "echelle"}]}),
+            json!({"commandes": [{"op": "delier_modulation", "noeud": n["id"], "param": "scale"}]}),
         )
         .await,
     );
@@ -476,9 +476,9 @@ async fn undo_et_redo_annulent_un_lot_entier() {
         &b,
         "apply_commands",
         json!({"commandes": [
-            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
-            {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
-            {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+            {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"},
+            {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s"},
+            {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": "s", "port": "input"}}
         ]}),
     )
     .await;
@@ -520,8 +520,8 @@ async fn create_shader_wgsl_valide_et_invalide() {
     let g = graphe(&b).await;
     let noeud = &g["nodes"][ok["id"].as_u64().unwrap().to_string()];
     assert_eq!(noeud["kind"], "texture.shader");
-    assert_eq!(noeud["nom"], "Magenta");
-    assert_eq!(noeud["params"]["code"], json!({"Texte": WGSL_OK}));
+    assert_eq!(noeud["name"], "Magenta");
+    assert_eq!(noeud["params"]["code"], json!({"Text": WGSL_OK}));
 
     let ko = json_de(&appeler(&b, "create_shader", json!({"langage": "wgsl", "code": "fn image( {"})).await);
     assert_eq!(ko["cree"], true);
@@ -574,9 +574,9 @@ async fn snapshot_renvoie_une_image_png_bornee() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [1.0, 0.0, 0.0, 1.0]}},
-                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
-                {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": {"color": [1.0, 0.0, 0.0, 1.0]}},
+                {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s"},
+                {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": "s", "port": "input"}}
             ]}),
         )
         .await,
@@ -633,7 +633,7 @@ fn port_par_defaut_et_variable() {
 #[tokio::test(flavor = "multi_thread")]
 async fn undo_refuse_un_geste_de_l_utilisateur_sans_force() {
     let b = banc_avec(false, |h| {
-        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        h.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
     })
     .await;
     assert_eq!(nb_noeuds(&graphe(&b).await), 1);
@@ -650,7 +650,7 @@ async fn undo_refuse_un_geste_de_l_utilisateur_sans_force() {
 #[tokio::test(flavor = "multi_thread")]
 async fn undo_et_redo_annulent_une_modification_du_mcp_sans_force() {
     let b = banc(false).await;
-    appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur"}]})).await;
+    appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.color"}]})).await;
     let annule = json_de(&appeler(&b, "undo", json!({})).await);
     assert_eq!(annule["effectue"], true, "{annule}");
     assert_eq!(nb_noeuds(&graphe(&b).await), 0);
@@ -667,9 +667,9 @@ async fn get_canaux_lit_les_noeuds_canaux_et_refuse_les_autres() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "valeur.lfo", "ref": "lfo", "nom": "LFO grave"},
-                {"op": "ajouter_noeud", "kind": "audio.analyse", "ref": "an", "nom": "Analyse"},
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"}
+                {"op": "ajouter_noeud", "kind": "value.lfo", "ref": "lfo", "nom": "LFO grave"},
+                {"op": "ajouter_noeud", "kind": "audio.analysis", "ref": "an", "nom": "Analyse"},
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"}
             ]}),
         )
         .await,
@@ -688,10 +688,10 @@ async fn get_canaux_lit_les_noeuds_canaux_et_refuse_les_autres() {
     assert_eq!(noeuds.len(), 2, "seuls les nœuds Canaux sont listés : {r}");
     let lfo_n = noeuds.iter().find(|n| n["id"] == lfo).expect("LFO listé");
     assert_eq!(lfo_n["nom"], "LFO grave");
-    assert_eq!(lfo_n["kind"], "valeur.lfo");
-    assert_eq!(lfo_n["canaux"][0]["nom"], "valeur");
+    assert_eq!(lfo_n["kind"], "value.lfo");
+    assert_eq!(lfo_n["canaux"][0]["nom"], "value");
     assert!(lfo_n["canaux"][0]["valeur"].is_number(), "{lfo_n}");
-    // audio.analyse est listé, mais n'a de canaux qu'avec une entrée audio ouverte.
+    // audio.analysis est listé, mais n'a de canaux qu'avec une entrée audio ouverte.
     let analyse_n = noeuds.iter().find(|n| n["id"] == analyse).expect("analyse listé");
     assert_eq!(analyse_n["nom"], "Analyse");
     assert!(analyse_n["canaux"].is_array());
@@ -705,7 +705,7 @@ async fn get_canaux_lit_les_noeuds_canaux_et_refuse_les_autres() {
 async fn snapshot_d_un_noeud_non_relie_renvoie_une_image() {
     let b = banc(false).await;
     let j = json_de(
-        &appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [0.0, 1.0, 0.0, 1.0]}}]}))
+        &appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": {"color": [0.0, 1.0, 0.0, 1.0]}}]}))
             .await,
     );
     let id = j["ids_crees"][0]["id"].as_u64().unwrap();
@@ -727,7 +727,7 @@ async fn save_project_et_open_project_passent_par_le_fichier() {
     std::fs::create_dir_all(&dossier).unwrap();
     let fichier = dossier.join("projet.projekt");
     let b = banc(false).await;
-    appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur"}]})).await;
+    appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.color"}]})).await;
     let enregistre = json_de(&appeler(&b, "save_project", json!({"chemin": fichier.to_string_lossy()})).await);
     assert_eq!(enregistre["enregistre"], true, "{enregistre}");
     assert!(fichier.exists());
@@ -758,12 +758,12 @@ async fn describe_node_decrit_parametres_ports_et_modulation() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "valeur.lfo", "ref": "l"},
-                {"op": "ajouter_noeud", "kind": "geometrie.transformation", "ref": "t"},
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
-                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
-                {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}},
-                {"op": "lier_modulation", "noeud": "t", "param": "position_x", "source": "l", "canal": "valeur", "echelle": 2.0}
+                {"op": "ajouter_noeud", "kind": "value.lfo", "ref": "l"},
+                {"op": "ajouter_noeud", "kind": "geometry.transform", "ref": "t"},
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"},
+                {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s"},
+                {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": "s", "port": "input"}},
+                {"op": "lier_modulation", "noeud": "t", "param": "position_x", "source": "l", "canal": "value", "echelle": 2.0}
             ]}),
         )
         .await,
@@ -772,26 +772,26 @@ async fn describe_node_decrit_parametres_ports_et_modulation() {
     let (l, t, c, s) = (ids[0], ids[1], ids[2], ids[3]);
 
     let d = json_de(&appeler(&b, "describe_node", json!({"noeud": t})).await);
-    assert_eq!(d["kind"], "geometrie.transformation");
+    assert_eq!(d["kind"], "geometry.transform");
     assert_eq!(d["libelle_type"], "Transformation 3D");
     let px = d["parametres"].as_array().unwrap().iter().find(|p| p["id"] == "position_x").expect("position_x");
     assert_eq!(px["min"], -1000.0);
     assert_eq!(px["max"], 1000.0);
     assert_eq!(px["valeur"], 0.0);
     assert_eq!(px["modulation"]["source"], l);
-    assert_eq!(px["modulation"]["canal"], "valeur");
+    assert_eq!(px["modulation"]["canal"], "value");
     assert_eq!(px["modulation"]["echelle"], 2.0);
-    let entree = d["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == "entree").expect("entrée");
+    let entree = d["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == "input").expect("entrée");
     assert!(entree["relie"].is_null(), "entrée non reliée : {entree}");
 
     let dc = json_de(&appeler(&b, "describe_node", json!({"noeud": c})).await);
-    let sortie = dc["sorties"].as_array().unwrap().iter().find(|p| p["nom"] == "sortie").expect("sortie");
-    assert_eq!(sortie["relie_a"], json!([format!("{s}.entree")]));
+    let sortie = dc["sorties"].as_array().unwrap().iter().find(|p| p["nom"] == "output").expect("sortie");
+    assert_eq!(sortie["relie_a"], json!([format!("{s}.input")]));
     assert!(dc["erreur"].is_null(), "{dc}");
 
     let ds = json_de(&appeler(&b, "describe_node", json!({"noeud": s})).await);
-    let entree_s = ds["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == "entree").expect("entrée");
-    assert_eq!(entree_s["relie"], format!("{c}.sortie"));
+    let entree_s = ds["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == "input").expect("entrée");
+    assert_eq!(entree_s["relie"], format!("{c}.output"));
 
     // Un nœud Canaux donne ses canaux, ou la raison pour laquelle il ne peut pas les lire.
     let dl = json_de(&appeler(&b, "describe_node", json!({"noeud": l})).await);
@@ -807,8 +807,8 @@ async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
-                {"op": "ajouter_noeud", "kind": "geometrie.transformation", "ref": "t"}
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"},
+                {"op": "ajouter_noeud", "kind": "geometry.transform", "ref": "t"}
             ]}),
         )
         .await,
@@ -820,7 +820,7 @@ async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
             &b,
             "set_params",
             json!({"reglages": [
-                {"noeud": c, "param": "couleur", "valeur": [0.0, 1.0, 0.0, 1.0]},
+                {"noeud": c, "param": "color", "valeur": [0.0, 1.0, 0.0, 1.0]},
                 {"noeud": t, "param": "position_x", "valeur": 3.5}
             ]}),
         )
@@ -828,15 +828,15 @@ async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
     );
     assert_eq!(r["applique"], true, "{r}");
     let g = graphe(&b).await;
-    assert_eq!(g["nodes"][c.to_string()]["params"]["couleur"], json!({"Couleur": [0.0, 1.0, 0.0, 1.0]}));
+    assert_eq!(g["nodes"][c.to_string()]["params"]["color"], json!({"Color": [0.0, 1.0, 0.0, 1.0]}));
     assert_eq!(g["nodes"][t.to_string()]["params"]["position_x"], json!({"Float": 3.5}));
 
     // Un seul undo défait les deux réglages (les deux nœuds restent).
     assert_eq!(json_de(&appeler(&b, "undo", json!({})).await)["effectue"], true);
     let g = graphe(&b).await;
     // Les nœuds créés portent leurs valeurs par défaut : l'annulation y revient.
-    let couleur = &g["nodes"][c.to_string()]["params"]["couleur"];
-    assert!(couleur.is_null() || *couleur == json!({"Couleur": [0.0, 0.0, 0.0, 1.0]}), "{g}");
+    let couleur = &g["nodes"][c.to_string()]["params"]["color"];
+    assert!(couleur.is_null() || *couleur == json!({"Color": [0.0, 0.0, 0.0, 1.0]}), "{g}");
     let px = &g["nodes"][t.to_string()]["params"]["position_x"];
     assert!(px.is_null() || *px == json!({"Float": 0.0}), "{g}");
     assert_eq!(nb_noeuds(&g), 2);
@@ -846,14 +846,14 @@ async fn set_params_regle_plusieurs_parametres_en_un_seul_undo() {
         &b,
         "set_params",
         json!({"reglages": [
-            {"noeud": c, "param": "couleur", "valeur": [1.0, 1.0, 1.0, 1.0]},
+            {"noeud": c, "param": "color", "valeur": [1.0, 1.0, 1.0, 1.0]},
             {"noeud": t, "param": "position_x", "valeur": "texte"}
         ]}),
     )
     .await;
     assert!(est_erreur(&refus));
-    let couleur = graphe(&b).await["nodes"][c.to_string()]["params"]["couleur"].clone();
-    assert_ne!(couleur, json!({"Couleur": [1.0, 1.0, 1.0, 1.0]}), "rien n'est appliqué");
+    let couleur = graphe(&b).await["nodes"][c.to_string()]["params"]["color"].clone();
+    assert_ne!(couleur, json!({"Color": [1.0, 1.0, 1.0, 1.0]}), "rien n'est appliqué");
     assert!(est_erreur(&appeler(&b, "set_params", json!({"reglages": []})).await));
 }
 
@@ -865,22 +865,22 @@ async fn connect_et_disconnect_avec_raccourcis_lisibles() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
-                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"}
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"},
+                {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s"}
             ]}),
         )
         .await,
     );
     let ids = ids_du_lot(&j);
     let (c, s) = (ids[0], ids[1]);
-    let de = format!("{c}.sortie");
-    let vers = format!("{s}.entree");
+    let de = format!("{c}.output");
+    let vers = format!("{s}.input");
     let r = json_de(&appeler(&b, "connect", json!({"de": de, "vers": vers})).await);
     assert_eq!(r["applique"], true, "{r}");
     assert_eq!(graphe(&b).await["links"].as_array().unwrap().len(), 1);
     // Écritures refusées : sans port, ou avec un nœud non numérique.
     assert!(est_erreur(&appeler(&b, "connect", json!({"de": format!("{c}"), "vers": vers})).await));
-    assert!(est_erreur(&appeler(&b, "connect", json!({"de": "c.sortie", "vers": vers})).await));
+    assert!(est_erreur(&appeler(&b, "connect", json!({"de": "c.output", "vers": vers})).await));
     let r = json_de(&appeler(&b, "disconnect", json!({"de": de, "vers": vers})).await);
     assert_eq!(r["applique"], true, "{r}");
     assert_eq!(graphe(&b).await["links"].as_array().unwrap().len(), 0);
@@ -893,7 +893,7 @@ async fn connect_et_disconnect_avec_raccourcis_lisibles() {
 async fn group_nodes_ungroup_et_expose_param() {
     let b = banc(false).await;
     let j = json_de(
-        &appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"}]})).await,
+        &appeler(&b, "apply_commands", json!({"commandes": [{"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"}]})).await,
     );
     let c = ids_du_lot(&j)[0];
 
@@ -901,14 +901,14 @@ async fn group_nodes_ungroup_et_expose_param() {
     assert_eq!(g1["applique"], true, "{g1}");
     let comp = g1["composant"].as_u64().expect("identifiant du composant");
     let g = graphe(&b).await;
-    assert_eq!(g["nodes"][comp.to_string()]["kind"], "composant");
+    assert_eq!(g["nodes"][comp.to_string()]["kind"], "component");
     assert_eq!(g["nodes"][c.to_string()]["parent"], comp);
 
-    let e = json_de(&appeler(&b, "expose_param", json!({"composant": comp, "noeud": c, "param": "couleur", "nom": "Teinte"})).await);
+    let e = json_de(&appeler(&b, "expose_param", json!({"composant": comp, "noeud": c, "param": "color", "nom": "Teinte"})).await);
     assert_eq!(e["applique"], true, "{e}");
     let g = graphe(&b).await;
-    assert_eq!(g["nodes"][comp.to_string()]["exposes"]["Teinte"]["node"], c);
-    assert_eq!(g["nodes"][comp.to_string()]["exposes"]["Teinte"]["param"], "couleur");
+    assert_eq!(g["nodes"][comp.to_string()]["exposed"]["Teinte"]["node"], c);
+    assert_eq!(g["nodes"][comp.to_string()]["exposed"]["Teinte"]["param"], "color");
 
     let u = json_de(&appeler(&b, "ungroup", json!({"composant": comp})).await);
     assert_eq!(u["applique"], true, "{u}");
@@ -964,9 +964,9 @@ async fn snapshot_at_rend_a_un_instant_sans_changer_le_graphe() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [1.0, 0.0, 0.0, 1.0]}},
-                {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
-                {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": {"color": [1.0, 0.0, 0.0, 1.0]}},
+                {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s"},
+                {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": "s", "port": "input"}}
             ]}),
         )
         .await,
@@ -1007,8 +1007,8 @@ async fn transport_commande_le_lecteur_audio() {
             &b,
             "apply_commands",
             json!({"commandes": [
-                {"op": "ajouter_noeud", "kind": "audio.lecteur", "ref": "l"},
-                {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"}
+                {"op": "ajouter_noeud", "kind": "audio.player", "ref": "l"},
+                {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"}
             ]}),
         )
         .await,
@@ -1060,16 +1060,16 @@ async fn create_scene_3d_cree_la_scene_en_un_lot_annulable() {
 
     let d = json_de(&appeler(&b, "describe_node", json!({"noeud": rendu})).await);
     let entree = |nom: &str| d["entrees"].as_array().unwrap().iter().find(|p| p["nom"] == nom).cloned().unwrap();
-    assert_eq!(entree("objet1")["relie"], format!("{}.sortie", objets[0]["materiau"]));
-    assert_eq!(entree("objet2")["relie"], format!("{}.sortie", objets[1]["materiau"]));
-    assert_eq!(entree("camera")["relie"], format!("{camera}.sortie"));
-    assert_eq!(entree("lumiere1")["relie"], format!("{lumiere}.sortie"));
+    assert_eq!(entree("object1")["relie"], format!("{}.output", objets[0]["materiau"]));
+    assert_eq!(entree("object2")["relie"], format!("{}.output", objets[1]["materiau"]));
+    assert_eq!(entree("camera")["relie"], format!("{camera}.output"));
+    assert_eq!(entree("light1")["relie"], format!("{lumiere}.output"));
 
     let m = json_de(&appeler(&b, "describe_node", json!({"noeud": objets[0]["materiau"]})).await);
     let p = |id: &str| m["parametres"].as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap();
-    assert_eq!(p("emission_intensite")["valeur"], 2.0);
+    assert_eq!(p("emission_intensity")["valeur"], 2.0);
     // Valeurs f32 : comparaison à une tolérance près.
-    let couleur: Vec<f64> = p("couleur")["valeur"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+    let couleur: Vec<f64> = p("color")["valeur"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
     assert_eq!(couleur.len(), 4);
     for (obtenu, attendu) in couleur.iter().zip([1.0, 0.5, 0.2, 1.0]) {
         assert!((obtenu - attendu).abs() < 1e-6, "{couleur:?}");
@@ -1137,10 +1137,10 @@ async fn arrange_nodes_range_sans_chevauchement_et_s_annule_en_un_pas() {
         &b,
         "apply_commands",
         json!({"commandes": [
-            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c"},
-            {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "d"},
-            {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s"},
-            {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+            {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c"},
+            {"op": "ajouter_noeud", "kind": "texture.color", "ref": "d"},
+            {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s"},
+            {"op": "relier", "de": {"noeud": "c", "port": "output"}, "vers": {"noeud": "s", "port": "input"}}
         ]}),
     )
     .await;
@@ -1158,7 +1158,7 @@ async fn arrange_nodes_range_sans_chevauchement_et_s_annule_en_un_pas() {
     let boites: Vec<([f32; 2], [f32; 2])> = g
         .nodes()
         .map(|n| {
-            let t = projekt_graph::rangement::taille_estimee(&g, n.id);
+            let t = projekt_graph::arrange::estimated_size(&g, n.id);
             (n.position, [n.position[0] + t[0], n.position[1] + t[1]])
         })
         .collect();
@@ -1170,8 +1170,8 @@ async fn arrange_nodes_range_sans_chevauchement_et_s_annule_en_un_pas() {
     }
 
     // Le flux va de gauche à droite : la sortie est à droite de toutes les sources.
-    let x_sortie = g.nodes().find(|n| n.kind == "sortie.ecran").unwrap().position[0];
-    for n in g.nodes().filter(|n| n.kind == "texture.couleur") {
+    let x_sortie = g.nodes().find(|n| n.kind == "output.screen").unwrap().position[0];
+    for n in g.nodes().filter(|n| n.kind == "texture.color") {
         assert!(n.position[0] < x_sortie, "source {:?} à droite de la sortie", n.position);
     }
 

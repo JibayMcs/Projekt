@@ -3,14 +3,14 @@
 //! déplacé emmène avec lui, dans le même lot, les nœuds qu'il regroupe.
 
 use egui::{Align2, Color32, FontId, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind, emath::TSTransform, pos2, vec2};
-use projekt_graph::{Command, CommentId, Commentaire, GenreCommentaire, History, NodeId};
+use projekt_graph::{Command, CommentId, Comment, CommentKind, History, NodeId};
 
 use crate::sync::{self, appliquer};
 
 /// Commentaire en cours d'édition (modifié ici, appliqué d'un bloc par « Appliquer »).
 pub struct Edition {
     pub id: CommentId,
-    pub genre: GenreCommentaire,
+    pub genre: CommentKind,
     pub titre: String,
     pub texte: String,
     pub couleur: [u8; 4],
@@ -24,8 +24,8 @@ pub struct EtatCommentaires {
 }
 
 impl EtatCommentaires {
-    pub fn editer(&mut self, c: &Commentaire) {
-        self.edition = Some(Edition { id: c.id, genre: c.genre, titre: c.titre.clone(), texte: c.texte.clone(), couleur: c.couleur });
+    pub fn editer(&mut self, c: &Comment) {
+        self.edition = Some(Edition { id: c.id, genre: c.kind, titre: c.title.clone(), texte: c.text.clone(), couleur: c.color });
     }
 }
 
@@ -70,19 +70,19 @@ pub fn afficher(
 ) -> Vec<String> {
     let echelle = to_global.scaling;
     let mut actions: Vec<Action> = vec![];
-    let commentaires: Vec<Commentaire> = h.graph().commentaires().filter(|c| c.parent == niveau).cloned().collect();
+    let commentaires: Vec<Comment> = h.graph().comments().filter(|c| c.parent == niveau).cloned().collect();
     for c in &commentaires {
-        let r = to_global * Rect::from_min_size(pos2(c.position[0], c.position[1]), vec2(c.taille[0], c.taille[1]));
+        let r = to_global * Rect::from_min_size(pos2(c.position[0], c.position[1]), vec2(c.size[0], c.size[1]));
         if !r.intersects(zone) {
             continue;
         }
         let police = FontId::proportional((13.0 * echelle).clamp(5.0, 48.0));
-        let note = c.genre == GenreCommentaire::Note;
+        let note = c.kind == CommentKind::Note;
         let id = Id::NULL.with(("commentaire", c.id.0));
         if !note {
             // Fond du cadre (translucide : les nœuds restent lisibles dessous).
             let p = ctx.layer_painter(LayerId::new(Order::Middle, id.with("fond"))).with_clip_rect(zone);
-            p.rect(r, 6.0 * echelle, couleur(c.couleur, 28), Stroke::new(1.5, couleur(c.couleur, 170)), StrokeKind::Inside);
+            p.rect(r, 6.0 * echelle, couleur(c.color, 28), Stroke::new(1.5, couleur(c.color, 170)), StrokeKind::Inside);
         }
         // Zone interactive : bandeau de titre d'un cadre, ou toute la note.
         let haut = if note { r.height() } else { (HAUTEUR_TITRE * echelle).min(r.height()) };
@@ -91,14 +91,14 @@ pub fn afficher(
             let (rect, rep) = ui.allocate_exact_size(vec2(r.width(), haut), Sense::click_and_drag());
             let p = ui.painter();
             if note {
-                p.rect(rect, 4.0 * echelle, couleur(c.couleur, 215), Stroke::new(1.0, Color32::from_black_alpha(120)), StrokeKind::Inside);
+                p.rect(rect, 4.0 * echelle, couleur(c.color, 215), Stroke::new(1.0, Color32::from_black_alpha(120)), StrokeKind::Inside);
                 let marge = 6.0 * echelle;
-                let texte = if c.texte.is_empty() { "Note vide (double-clic pour écrire)" } else { &c.texte };
+                let texte = if c.text.is_empty() { "Note vide (double-clic pour écrire)" } else { &c.text };
                 let galerie = p.layout(texte.to_string(), police.clone(), Color32::from_gray(25), (rect.width() - 2.0 * marge).max(10.0));
                 p.with_clip_rect(rect.shrink(1.0)).galley(rect.min + vec2(marge, marge), galerie, Color32::from_gray(25));
             } else {
-                p.rect_filled(rect, 6.0 * echelle, couleur(c.couleur, 110));
-                p.text(rect.left_center() + vec2(8.0 * echelle, 0.0), Align2::LEFT_CENTER, &c.titre, police.clone(), Color32::WHITE);
+                p.rect_filled(rect, 6.0 * echelle, couleur(c.color, 110));
+                p.text(rect.left_center() + vec2(8.0 * echelle, 0.0), Align2::LEFT_CENTER, &c.title, police.clone(), Color32::WHITE);
             }
             rep
         });
@@ -132,8 +132,8 @@ pub fn afficher(
             ui.set_clip_rect(zone);
             let (rect, rep) = ui.allocate_exact_size(vec2(taille, taille), Sense::drag());
             let t = rect.shrink(3.0);
-            ui.painter().line_segment([t.right_top(), t.left_bottom()], Stroke::new(1.5, couleur(c.couleur, 220)));
-            ui.painter().line_segment([t.right_center() + vec2(0.0, 2.0), t.center_bottom()], Stroke::new(1.5, couleur(c.couleur, 220)));
+            ui.painter().line_segment([t.right_top(), t.left_bottom()], Stroke::new(1.5, couleur(c.color, 220)));
+            ui.painter().line_segment([t.right_center() + vec2(0.0, 2.0), t.center_bottom()], Stroke::new(1.5, couleur(c.color, 220)));
             rep.on_hover_cursor(egui::CursorIcon::ResizeNwSe)
         });
         if poignee.inner.dragged() {
@@ -148,8 +148,8 @@ pub fn afficher(
             Action::Debut(id) => {
                 let noeuds = h
                     .graph()
-                    .commentaire(id)
-                    .filter(|c| c.genre == GenreCommentaire::Cadre)
+                    .comment(id)
+                    .filter(|c| c.kind == CommentKind::Frame)
                     .map(|c| sync::noeuds_dans_cadre(h.graph(), c))
                     .unwrap_or_default();
                 etat.glisse = Some((id, noeuds));
@@ -166,15 +166,15 @@ pub fn afficher(
                     None => Ok(None),
                 }
             }
-            Action::Redimensionner(id, d) => match h.graph().commentaire(id).cloned() {
+            Action::Redimensionner(id, d) => match h.graph().comment(id).cloned() {
                 Some(mut c) => {
-                    c.taille = [(c.taille[0] + d[0]).max(80.0), (c.taille[1] + d[1]).max(40.0)];
-                    appliquer(h, Command::UpdateComment { commentaire: c }, Some(&format!("taille:{}:{geste}", id.0)))
+                    c.size = [(c.size[0] + d[0]).max(80.0), (c.size[1] + d[1]).max(40.0)];
+                    appliquer(h, Command::UpdateComment { comment: c }, Some(&format!("taille:{}:{geste}", id.0)))
                 }
                 None => Ok(None),
             },
             Action::Editer(id) => {
-                if let Some(c) = h.graph().commentaire(id) {
+                if let Some(c) = h.graph().comment(id) {
                     etat.editer(c);
                 }
                 Ok(None)
@@ -192,9 +192,9 @@ pub fn afficher(
 pub fn fenetre_edition(ctx: &egui::Context, h: &mut History, etat: &mut EtatCommentaires) -> Vec<String> {
     let Some(e) = &mut etat.edition else { return vec![] };
     let (mut appliquer_, mut annuler, mut supprimer) = (false, false, false);
-    let titre = if e.genre == GenreCommentaire::Note { "Modifier la note" } else { "Modifier le cadre" };
+    let titre = if e.genre == CommentKind::Note { "Modifier la note" } else { "Modifier le cadre" };
     egui::Window::new(titre).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-        if e.genre == GenreCommentaire::Cadre {
+        if e.genre == CommentKind::Frame {
             ui.label("Nom du cadre");
             let r = ui.add(egui::TextEdit::singleline(&mut e.titre).desired_width(320.0));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -233,11 +233,11 @@ pub fn fenetre_edition(ctx: &egui::Context, h: &mut History, etat: &mut EtatComm
     let resultat = if supprimer {
         Some(appliquer(h, Command::RemoveComment { id }, None))
     } else if appliquer_ {
-        h.graph().commentaire(id).cloned().map(|mut c| {
-            c.titre = if e.genre == GenreCommentaire::Cadre && e.titre.trim().is_empty() { c.titre.clone() } else { e.titre.clone() };
-            c.texte = e.texte.clone();
-            c.couleur = e.couleur;
-            appliquer(h, Command::UpdateComment { commentaire: c }, None)
+        h.graph().comment(id).cloned().map(|mut c| {
+            c.title = if e.genre == CommentKind::Frame && e.titre.trim().is_empty() { c.title.clone() } else { e.titre.clone() };
+            c.text = e.texte.clone();
+            c.color = e.couleur;
+            appliquer(h, Command::UpdateComment { comment: c }, None)
         })
     } else {
         None

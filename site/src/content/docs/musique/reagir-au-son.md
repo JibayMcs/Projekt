@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-Le nœud **Analyse audio** (`audio.analyse`, catégorie Canaux) écoute un son et le transforme en nombres que vous pouvez brancher sur n'importe quel paramètre : la taille d'une forme, la couleur, l'intensité d'un flou...
+Le nœud **Analyse audio** (`audio.analysis`, catégorie Canaux) écoute un son et le transforme en nombres que vous pouvez brancher sur n'importe quel paramètre : la taille d'une forme, la couleur, l'intensité d'un flou...
 
 ## Les sept canaux
 

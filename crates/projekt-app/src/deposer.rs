@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use projekt_graph::composant;
+use projekt_graph::component;
 
 /// Ce qu'un fichier déposé devient.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +25,7 @@ const GLTF: &[&str] = &["gltf", "glb"];
 pub fn classer(chemin: &Path) -> Option<Depot> {
     let ext = chemin.extension()?.to_string_lossy().to_lowercase();
     let ext = ext.as_str();
-    if ext == composant::EXTENSION {
+    if ext == component::EXTENSION {
         Some(Depot::Composant)
     } else if ext == "projekt" {
         Some(Depot::Projet)
@@ -34,9 +34,9 @@ pub fn classer(chemin: &Path) -> Option<Depot> {
     } else if IMAGE.contains(&ext) {
         Some(Depot::Noeud("texture.image"))
     } else if AUDIO.contains(&ext) {
-        Some(Depot::Noeud("audio.lecteur"))
+        Some(Depot::Noeud("audio.player"))
     } else if GLTF.contains(&ext) {
-        Some(Depot::Noeud("geometrie.import_gltf"))
+        Some(Depot::Noeud("geometry.import_gltf"))
     } else {
         None
     }
@@ -55,7 +55,7 @@ pub fn resume(chemins: &[PathBuf]) -> String {
             Some(Depot::Noeud(kind)) => {
                 let libelle = projekt_graph::registry()
                     .get(kind)
-                    .map_or(kind.to_string(), |k| k.libelle.clone());
+                    .map_or(kind.to_string(), |k| k.label.clone());
                 parties.push(format!("{nom} : nœud « {libelle} »"));
             }
             Some(Depot::Composant) => parties.push(format!("{nom} : composant importé")),
@@ -98,8 +98,8 @@ mod tests {
         let c = |s: &str| classer(Path::new(s));
         assert_eq!(c("a/clip.MP4"), Some(Depot::Noeud("texture.video")));
         assert_eq!(c("photo.jpeg"), Some(Depot::Noeud("texture.image")));
-        assert_eq!(c("son.flac"), Some(Depot::Noeud("audio.lecteur")));
-        assert_eq!(c("modele.glb"), Some(Depot::Noeud("geometrie.import_gltf")));
+        assert_eq!(c("son.flac"), Some(Depot::Noeud("audio.player")));
+        assert_eq!(c("modele.glb"), Some(Depot::Noeud("geometry.import_gltf")));
         assert_eq!(c("flou.projekt-comp"), Some(Depot::Composant));
         assert_eq!(c("soleil.projekt"), Some(Depot::Projet));
         assert_eq!(c("notes.txt"), None);
@@ -115,7 +115,7 @@ mod tests {
             let def = projekt_graph::registry()
                 .get(kind)
                 .unwrap_or_else(|| panic!("{kind}"));
-            assert!(def.parametre("fichier").is_some(), "{kind}");
+            assert!(def.param("file").is_some(), "{kind}");
         }
     }
 

@@ -6,7 +6,7 @@ description: Piloter Projekt (logiciel de visuels temps réel en nœuds, success
 # Projekt par MCP
 
 Projekt est une application native (Rust, wgpu) : un graphe de nœuds (textures, 3D, vidéo,
-canaux audio et Ableton) rendu en temps réel vers une sortie (`sortie.ecran`). Son serveur MCP
+canaux audio et Ableton) rendu en temps réel vers une sortie (`output.screen`). Son serveur MCP
 (`projekt`) donne à Claude le graphe ouvert dans la fenêtre de l'utilisateur. Tout ce que tu
 modifies apparaît immédiatement chez lui et s'annule par Ctrl+Z.
 
@@ -68,13 +68,13 @@ GLSL : `texture.glsl`, même principe.
 
 | Nœud | Canaux |
 | --- | --- |
-| `audio.analyse` (source Périphérique ou Fichier, voir plus bas) | `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus` |
-| `audio.lecteur` (fichier mp3/wav/flac/ogg) | les mêmes, plus `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse`, `position`, `duree` |
+| `audio.analysis` (source Périphérique ou Fichier, voir plus bas) | `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus` |
+| `audio.player` (fichier mp3/wav/flac/ogg) | les mêmes, plus `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse`, `position`, `duree` |
 | `ableton.transport` (Projekt Link) | `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse` |
-| `ableton.niveau` | `rms`, `peak` |
+| `ableton.level` | `rms`, `peak` |
 | `ableton.notes` | `valeur`, `velocite`, `note` |
 
-### `audio.analyse` : source et périphérique
+### `audio.analysis` : source et périphérique
 
 Paramètre `source` : `0` = Périphérique (défaut des projets existants), `1` = Fichier.
 
@@ -91,10 +91,10 @@ Paramètre `source` : `0` = Périphérique (défaut des projets existants), `1` 
 - **Fichier** : paramètre `fichier` (chemin relatif au projet, mp3, wav, flac ou ogg), `lecture`
   (lecture ou pause), `boucle` (reprise en fin de fichier), `muet` (analyse seule, sans son). Sans
   `muet`, le fichier est joué sur la sortie par défaut (`device` n'est pas utilisé). Le transport
-  (outil `transport`) ne vise que `audio.lecteur` : pour un fichier en source Fichier, régler
+  (outil `transport`) ne vise que `audio.player` : pour un fichier en source Fichier, régler
   `lecture` et `boucle` par `set_params`. Un fichier absent met le nœud en erreur (`get_errors`).
-- Différence avec `audio.lecteur` : `audio.lecteur` n'a qu'une sortie choisie et publie aussi le
-  transport (`bpm`, `beats`, `position`...). `audio.analyse` ne publie que les sept canaux
+- Différence avec `audio.player` : `audio.player` n'a qu'une sortie choisie et publie aussi le
+  transport (`bpm`, `beats`, `position`...). `audio.analysis` ne publie que les sept canaux
   d'analyse ci-dessus.
 
 Lissage : paramètre `lissage` du nœud d'analyse (0.35 nerveux, 0.985 très lent, utile pour une
@@ -103,8 +103,8 @@ les à-coups (kick, snare, hat).
 
 ## Rétroaction (traînées, échos)
 
-`texture.retroaction` renvoie l'image précédente d'un nœud : param `cible` = id du nœud visé,
-et une entrée de départ (une `texture.couleur` noire) pour casser le cycle. On la relie à
+`texture.feedback` renvoie l'image précédente d'un nœud : param `cible` = id du nœud visé,
+et une entrée de départ (une `texture.color` noire) pour casser le cycle. On la relie à
 l'entrée `b` du shader, qui mélange `echantillon(b, uv)` avec l'image courante.
 
 ## Performance

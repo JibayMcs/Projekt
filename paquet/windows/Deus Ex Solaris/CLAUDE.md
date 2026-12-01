@@ -23,18 +23,18 @@ français.
 
 | Id | Nœud | Rôle |
 | --- | --- | --- |
-| 1 | `audio.analyse` « Musique (sortie système) » | analyse ce que joue la machine, lissage 0.35 |
-| 44 | `audio.analyse` « Montée (très lissée) » | niveau très lent (lissage 0.985) : l'énergie du morceau |
+| 1 | `audio.analysis` « Musique (sortie système) » | analyse ce que joue la machine, lissage 0.35 |
+| 44 | `audio.analysis` « Montée (très lissée) » | niveau très lent (lissage 0.985) : l'énergie du morceau |
 | 4 | composant « Source (Soleil ou repli) » | vidéo du Soleil (nœud 7) sur un bruit orangé de repli |
 | 11 | composant « Lignes de niveau » | contours de la granulation, sur les médiums |
-| 45 | `texture.couleur` « Noir (départ) » | départ de la rétroaction |
-| 46 | `texture.retroaction` « Vent solaire » | image précédente du nœud 47 |
+| 45 | `texture.color` « Noir (départ) » | départ de la rétroaction |
+| 46 | `texture.feedback` « Vent solaire » | image précédente du nœud 47 |
 | **47** | `texture.shader` « Deus Ex Solaris » | le cœur du clip (a = Soleil, b = vent solaire) |
 | 48 | `texture.composite` | ajoute les lignes de niveau (opacité sur les médiums) |
-| 49 | `texture.particules` « Éjections » | explosions sur `attaque_basses` |
+| 49 | `texture.particles` « Éjections » | explosions sur `attaque_basses` |
 | 50 | `texture.composite` | ajoute les éjections (opacité sur la montée) |
-| 52 | `texture.decalage_chromatique` « Aberration » | sur `attaque_aigus` |
-| 53 | `sortie.ecran` « Projecteur » | la sortie |
+| 52 | `texture.chromatic_shift` « Aberration » | sur `attaque_aigus` |
+| 53 | `output.screen` « Projecteur » | la sortie |
 
 ## Paramètres du shader (nœud 47)
 
@@ -71,7 +71,7 @@ orbites, le nez et les dents l'éteignent, un liseré de feu borde les orbites.
 
 Par défaut, les analyses écoutent la **sortie système** (loopback WASAPI sous Windows) : lancer
 le mp3 dans un lecteur (VLC...) à côté de Projekt. Pour ne pas dépendre de la carte son, on peut
-remplacer la source par un nœud `audio.lecteur` sur `audio/Deus Ex Solaris.mp3` (mêmes canaux,
+remplacer la source par un nœud `audio.player` sur `audio/Deus Ex Solaris.mp3` (mêmes canaux,
 plus `position`) et relier les modulations à ce nœud.
 
 Si la musique sort par une carte son externe, régler le `device` de l'analyse sur
@@ -86,5 +86,5 @@ Si la musique sort par une carte son externe, régler le `device` de l'analyse s
   remettre les modulations.
 - Mettre à jour `deus-ex-solaris.wgsl` quand le code du nœud 47 change.
 - Pistes prévues : caler des moments précis (le crâne qui apparaît sur l'impact de 50 s, l'apogée
-  160 - 180 s) avec `audio.lecteur` et son canal `position`, ou avec le projet Ableton du morceau
+  160 - 180 s) avec `audio.player` et son canal `position`, ou avec le projet Ableton du morceau
   par Projekt Link.

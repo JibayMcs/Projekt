@@ -1,4 +1,4 @@
-//! `geometrie.import_gltf` : maillages d'un fichier glTF (`.gltf` avec ses `.bin` et images,
+//! `geometry.import_gltf` : maillages d'un fichier glTF (`.gltf` avec ses `.bin` et images,
 //! ou `.glb`). Toute la scène par défaut est lue : la hiérarchie des nœuds est cuite dans les
 //! sommets, les primitives triangulaires sont réunies en un seul maillage. Sans normales dans
 //! le fichier, elles sont calculées (lissées). Matériau : le facteur de couleur de base de la
@@ -37,7 +37,7 @@ fn empreinte(chemin: &Path) -> Option<(SystemTime, u64)> {
 
 impl Producteur for ImportGltf {
     fn produire(&mut self, ctx: &Contexte<'_>) -> Result<Geometrie, String> {
-        let texte = ctx.params.texte("fichier");
+        let texte = ctx.params.texte("file");
         if texte.trim().is_empty() {
             return Err("aucun fichier glTF choisi".to_string());
         }
@@ -50,7 +50,7 @@ impl Producteur for ImportGltf {
             self.charge = Some((chemin, vu, charge));
         }
         let (_, _, charge) = self.charge.as_ref().expect("fichier chargé");
-        let e = ctx.params.float("echelle");
+        let e = ctx.params.float("scale");
         Ok(Geometrie::avec_instances(
             Rc::clone(&charge.maillage),
             vec![Instance { matrice: echelle([e, e, e]), couleur: charge.couleur }],
@@ -59,14 +59,14 @@ impl Producteur for ImportGltf {
 
     /// Un fichier modifié sur le disque est relu.
     fn cle(&self, ctx: &Contexte<'_>) -> u64 {
-        let chemin = resoudre_chemin(&ctx.params.texte("fichier"), ctx.dossier_projet);
+        let chemin = resoudre_chemin(&ctx.params.texte("file"), ctx.dossier_projet);
         let mut h = DefaultHasher::new();
         empreinte(&chemin).hash(&mut h);
         h.finish()
     }
 }
 
-operateur!("geometrie.import_gltf", NoeudGeometrie<ImportGltf>);
+operateur!("geometry.import_gltf", NoeudGeometrie<ImportGltf>);
 
 fn charger(chemin: &Path) -> Result<Charge, String> {
     let erreur = |e: &dyn std::fmt::Display| format!("lecture de {} : {e}", chemin.display());
@@ -316,11 +316,11 @@ mod tests {
         let f = d.join("triangle.glb");
         std::fs::write(&f, glb_minimal(true)).unwrap();
         let mut g = nouveau();
-        let n = ajouter(&mut g, "geometrie.import_gltf");
+        let n = ajouter(&mut g, "geometry.import_gltf");
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert!(e.erreur(n).is_some_and(|m| m.contains("aucun fichier")));
-        param(&mut g, n, "fichier", ParamValue::Texte(f.display().to_string()));
-        param(&mut g, n, "echelle", ParamValue::Float(2.0));
+        param(&mut g, n, "file", ParamValue::Text(f.display().to_string()));
+        param(&mut g, n, "scale", ParamValue::Float(2.0));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_eq!(e.erreur(n), None);
         let geo = e.geometrie(n).expect("géométrie");

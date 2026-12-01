@@ -1,286 +1,286 @@
-//! Le graphe, ses commandes et leur application validée.
+//! The graph, its commands and their validated application.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::composant::{KIND_COMPOSANT, KIND_ENTREE, KIND_SORTIE, PARAM_TYPE, ParamExpose, est_kind_port};
-use crate::resolution::{RESOLUTION_HISTORIQUE, RESOLUTION_PROJET_DEFAUT, resolution_valide};
+use crate::component::{KIND_COMPONENT, KIND_INPUT, KIND_OUTPUT, PARAM_TYPE, ExposedParam, is_port_kind};
+use crate::resolution::{LEGACY_RESOLUTION, DEFAULT_PROJECT_RESOLUTION, is_valid_resolution};
 use crate::types::{ParamKind, ParamValue};
 use crate::{GraphError, MODEL_VERSION, registry};
 
-/// Identifiant stable d'un nœud (croissant, jamais réutilisé).
+/// Stable id of a node (increasing, never reused).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct NodeId(pub u64);
 
-/// Identifiant stable d'un commentaire ou d'un cadre (croissant, jamais réutilisé).
+/// Stable id of a comment or a frame (increasing, never reused).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct CommentId(pub u64);
 
-/// Nature d'une annotation de l'éditeur.
+/// Kind of an editor annotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GenreCommentaire {
-    /// Note de texte libre.
+pub enum CommentKind {
+    /// Free text note.
     Note,
-    /// Cadre coloré nommé, qui regroupe visuellement les nœuds qu'il recouvre.
-    Cadre,
+    /// Named colored frame, which visually groups the nodes it covers.
+    Frame,
 }
 
-/// Note ou cadre posé dans l'éditeur. N'a aucun effet sur l'évaluation du graphe.
+/// Note or frame placed in the editor. Has no effect on graph evaluation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Commentaire {
+pub struct Comment {
     pub id: CommentId,
-    pub genre: GenreCommentaire,
-    /// Nom du cadre (vide pour une note).
+    pub kind: CommentKind,
+    /// Name of the frame (empty for a note).
     #[serde(default)]
-    pub titre: String,
-    /// Contenu d'une note.
+    pub title: String,
+    /// Content of a note.
     #[serde(default)]
-    pub texte: String,
-    /// Coin haut gauche, dans le repère du graphe.
+    pub text: String,
+    /// Top-left corner, in graph coordinates.
     pub position: [f32; 2],
-    /// Largeur et hauteur, dans le repère du graphe.
-    pub taille: [f32; 2],
-    /// Couleur RGBA (non prémultipliée).
-    pub couleur: [u8; 4],
-    /// Composant où le commentaire est posé (absent : racine du projet).
+    /// Width and height, in graph coordinates.
+    pub size: [f32; 2],
+    /// RGBA color (not premultiplied).
+    pub color: [u8; 4],
+    /// Component the comment is placed in (absent: project root).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<NodeId>,
 }
 
-impl Commentaire {
-    /// Nouveau commentaire (l'identifiant est attribué par le graphe à l'ajout).
-    pub fn nouveau(genre: GenreCommentaire, position: [f32; 2], taille: [f32; 2]) -> Self {
-        let (titre, couleur) = match genre {
-            GenreCommentaire::Note => (String::new(), [250, 220, 90, 255]),
-            GenreCommentaire::Cadre => ("Cadre".to_string(), [90, 150, 240, 255]),
+impl Comment {
+    /// New comment (the id is assigned by the graph when it is added).
+    pub fn new(kind: CommentKind, position: [f32; 2], size: [f32; 2]) -> Self {
+        let (title, color) = match kind {
+            CommentKind::Note => (String::new(), [250, 220, 90, 255]),
+            CommentKind::Frame => ("Cadre".to_string(), [90, 150, 240, 255]),
         };
-        Self { id: CommentId(0), genre, titre, texte: String::new(), position, taille, couleur, parent: None }
+        Self { id: CommentId(0), kind, title, text: String::new(), position, size, color, parent: None }
     }
 
-    fn valider(&self) -> Result<(), GraphError> {
-        if !self.position.iter().chain(&self.taille).all(|c| c.is_finite()) {
-            return Err(GraphError::NonFinie);
+    fn validate(&self) -> Result<(), GraphError> {
+        if !self.position.iter().chain(&self.size).all(|c| c.is_finite()) {
+            return Err(GraphError::NotFinite);
         }
-        if self.taille.iter().any(|c| *c < 1.0) {
-            return Err(GraphError::TailleInvalide);
+        if self.size.iter().any(|c| *c < 1.0) {
+            return Err(GraphError::InvalidSize);
         }
         Ok(())
     }
 }
 
-/// Extrémité d'un lien : un port d'un nœud.
+/// End of a link: a port of a node.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct PortRef {
     pub node: NodeId,
     pub port: String,
 }
 
-/// Lien d'une sortie (`from`) vers une entrée (`to`).
+/// Link from an output (`from`) to an input (`to`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Link {
     pub from: PortRef,
     pub to: PortRef,
 }
 
-/// Liaison d'un paramètre numérique à un canal d'un nœud Canaux : la valeur du paramètre
-/// devient `canal * echelle + decalage`, bornée par `plage` si elle est donnée. Une liaison
-/// est une dépendance d'évaluation (le nœud source est évalué avant le nœud lié).
+/// Binding of a numeric parameter to a channel of a Channels node: the parameter value
+/// becomes `channel * scale + offset`, clamped by `range` if given. A binding is an
+/// evaluation dependency (the source node is evaluated before the bound node).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Liaison {
-    /// Nœud source (qui doit avoir une sortie Canaux).
+pub struct Binding {
+    /// Source node (which must have a Channels output).
     pub source: NodeId,
-    /// Nom du canal lu sur le nœud source (vérifié à l'évaluation seulement).
-    pub canal: String,
-    pub echelle: f32,
-    pub decalage: f32,
-    /// Bornes `[min, max]` appliquées après échelle et décalage.
+    /// Name of the channel read on the source node (checked at evaluation only).
+    pub channel: String,
+    pub scale: f32,
+    pub offset: f32,
+    /// `[min, max]` bounds applied after scale and offset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub plage: Option<[f32; 2]>,
+    pub range: Option<[f32; 2]>,
 }
 
-impl Liaison {
-    pub fn new(source: NodeId, canal: &str) -> Self {
-        Self { source, canal: canal.into(), echelle: 1.0, decalage: 0.0, plage: None }
+impl Binding {
+    pub fn new(source: NodeId, channel: &str) -> Self {
+        Self { source, channel: channel.into(), scale: 1.0, offset: 0.0, range: None }
     }
 
-    /// Valeur du paramètre pour la valeur `v` du canal.
-    pub fn appliquer(&self, v: f32) -> f32 {
-        let x = v * self.echelle + self.decalage;
-        match self.plage {
+    /// Parameter value for the channel value `v`.
+    pub fn apply(&self, v: f32) -> f32 {
+        let x = v * self.scale + self.offset;
+        match self.range {
             Some([min, max]) => x.clamp(min.min(max), min.max(max)),
             None => x,
         }
     }
 
-    fn valider(&self) -> Result<(), GraphError> {
-        let finis = self.echelle.is_finite()
-            && self.decalage.is_finite()
-            && self.plage.is_none_or(|p| p.iter().all(|c| c.is_finite()));
-        if !finis {
-            return Err(GraphError::NonFinie);
+    fn validate(&self) -> Result<(), GraphError> {
+        let finite = self.scale.is_finite()
+            && self.offset.is_finite()
+            && self.range.is_none_or(|p| p.iter().all(|c| c.is_finite()));
+        if !finite {
+            return Err(GraphError::NotFinite);
         }
-        if self.canal.trim().is_empty() {
-            return Err(GraphError::CanalVide);
+        if self.channel.trim().is_empty() {
+            return Err(GraphError::EmptyChannel);
         }
         Ok(())
     }
 }
 
-/// Un nœud du graphe.
+/// A node of the graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Node {
     pub id: NodeId,
     pub kind: String,
-    pub nom: String,
-    /// Position dans l'éditeur.
+    pub name: String,
+    /// Position in the editor.
     pub position: [f32; 2],
     pub params: BTreeMap<String, ParamValue>,
-    /// Paramètres liés à un canal (absent des anciens fichiers).
+    /// Parameters bound to a channel (absent from old files).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub liaisons: BTreeMap<String, Liaison>,
-    /// Composant qui contient le nœud (absent : racine du projet, et anciens fichiers).
+    pub bindings: BTreeMap<String, Binding>,
+    /// Component that contains the node (absent: project root, and old files).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<NodeId>,
-    /// Paramètres internes exposés sur ce composant, par nom affiché (composants seulement).
+    /// Internal parameters exposed on this component, by displayed name (components only).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub exposes: BTreeMap<String, ParamExpose>,
+    pub exposed: BTreeMap<String, ExposedParam>,
 }
 
-/// Seule voie de modification du graphe.
+/// The only way to modify the graph.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
-    AddNode { kind: String, position: [f32; 2], nom: Option<String> },
+    AddNode { kind: String, position: [f32; 2], name: Option<String> },
     RemoveNode { node: NodeId },
     Connect { from: (NodeId, String), to: (NodeId, String) },
     Disconnect { from: (NodeId, String), to: (NodeId, String) },
     SetParam { node: NodeId, param: String, value: ParamValue },
     MoveNode { node: NodeId, position: [f32; 2] },
-    RenameNode { node: NodeId, nom: String },
-    /// Change la résolution du projet (largeur, hauteur), entre 1 et `resolution::COTE_MAX`.
+    RenameNode { node: NodeId, name: String },
+    /// Changes the project resolution (width, height), between 1 and `resolution::SIDE_MAX`.
     SetResolution { resolution: [u32; 2] },
-    /// Remplace les réglages Ableton du projet (table des scènes, noms des slots).
+    /// Replaces the project's Ableton settings (scene table, slot names).
     SetAbleton { ableton: Ableton },
-    /// Réinsère un nœud (id conservé) avec ses liens : inverse de `RemoveNode` et
-    /// forme canonique de `AddNode` pour rejouer (redo) avec le même identifiant.
+    /// Reinserts a node (id kept) with its links: inverse of `RemoveNode` and canonical
+    /// form of `AddNode` for replaying (redo) with the same id.
     RestoreNode { node: Node, links: Vec<Link> },
-    /// Lie (ou relie) un paramètre numérique à un canal d'un nœud Canaux. L'existence du
-    /// canal n'est vérifiée qu'à l'évaluation.
-    BindParam { node: NodeId, param: String, liaison: Liaison },
-    /// Supprime la liaison d'un paramètre (la valeur de base reprend la main).
+    /// Binds (or rebinds) a numeric parameter to a channel of a Channels node. The channel's
+    /// existence is only checked at evaluation.
+    BindParam { node: NodeId, param: String, binding: Binding },
+    /// Removes a parameter's binding (the base value takes over again).
     UnbindParam { node: NodeId, param: String },
-    /// Ajoute une note ou un cadre (l'identifiant du commentaire donné est ignoré).
-    AddComment { commentaire: Commentaire },
-    /// Réinsère un commentaire (id conservé) : inverse de `RemoveComment` et forme
-    /// canonique de `AddComment` pour rejouer.
-    RestoreComment { commentaire: Commentaire },
+    /// Adds a note or a frame (the id of the given comment is ignored).
+    AddComment { comment: Comment },
+    /// Reinserts a comment (id kept): inverse of `RemoveComment` and canonical form of
+    /// `AddComment` for replaying.
+    RestoreComment { comment: Comment },
     RemoveComment { id: CommentId },
-    /// Remplace un commentaire existant (même id) : texte, couleur, position, taille.
-    UpdateComment { commentaire: Commentaire },
-    /// Déplace des nœuds d'un même niveau dans le composant `parent` (racine si `None`).
-    /// Refusé si un lien ou une liaison de paramètre traverserait la frontière.
+    /// Replaces an existing comment (same id): text, color, position, size.
+    UpdateComment { comment: Comment },
+    /// Moves nodes of the same level into the component `parent` (root if `None`).
+    /// Rejected if a link or a parameter binding would cross the boundary.
     Reparent { nodes: Vec<NodeId>, parent: Option<NodeId> },
-    /// Groupe des nœuds d'un même niveau en un nouveau composant : les liens qui traversent
-    /// la sélection deviennent des ports (une entrée par source, une sortie par sortie
-    /// interne reliée à l'extérieur). Rejoué sous forme de lot de commandes primitives.
-    Group { nodes: Vec<NodeId>, nom: Option<String> },
-    /// Dégroupe un composant : son contenu revient à son niveau, les liens qui passaient
-    /// par ses ports sont rétablis directement, le composant et ses ports disparaissent.
-    Ungroup { composant: NodeId },
-    /// Expose le paramètre `param` du nœud `node` (contenu dans le composant) sur le
-    /// composant, sous le nom `nom` (libellé du paramètre par défaut).
-    ExposeParam { composant: NodeId, node: NodeId, param: String, nom: Option<String> },
-    /// Retire un paramètre exposé du composant (le paramètre interne ne change pas).
-    HideParam { composant: NodeId, nom: String },
-    /// Lot atomique : tout ou rien.
+    /// Groups nodes of the same level into a new component: links that cross the selection
+    /// become ports (one input per source, one output per internal output linked to the
+    /// outside). Replayed as a batch of primitive commands.
+    Group { nodes: Vec<NodeId>, name: Option<String> },
+    /// Ungroups a component: its content returns to its level, links that went through its
+    /// ports are restored directly, and the component and its ports disappear.
+    Ungroup { component: NodeId },
+    /// Exposes the parameter `param` of the node `node` (contained in the component) on the
+    /// component, under the name `name` (the parameter's label by default).
+    ExposeParam { component: NodeId, node: NodeId, param: String, name: Option<String> },
+    /// Removes an exposed parameter from the component (the internal parameter is unchanged).
+    HideParam { component: NodeId, name: String },
+    /// Atomic batch: all or nothing.
     Batch(Vec<Command>),
 }
 
-/// Résultat d'une commande appliquée.
+/// Result of an applied command.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Applied {
-    /// Commande qui annule exactement celle-ci.
+    /// Command that exactly undoes this one.
     pub inverse: Command,
-    /// Forme rejouable à l'identique (les `AddNode` y portent leur id).
+    /// Form that can be replayed identically (`AddNode`s carry their id).
     pub forward: Command,
-    /// Nœud créé par un `AddNode` (le dernier du lot, le cas échéant).
+    /// Node created by an `AddNode` (the last of the batch, if any).
     pub created: Option<NodeId>,
-    /// Nœuds touchés (modifiés, ajoutés, supprimés ou dont un lien a changé).
+    /// Touched nodes (modified, added, removed, or whose link changed).
     pub touched: Vec<NodeId>,
-    /// Révision du graphe après la commande.
+    /// Graph revision after the command.
     pub revision: u64,
 }
 
-/// Réglages Ableton du projet, absents des anciens fichiers : table des scènes (commande
-/// `scene` du Master Projekt Link) et nom donné à chaque slot.
+/// Ableton settings of the project, absent from old files: scene table (`scene` command
+/// of the Master Projekt Link) and the name given to each slot.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Ableton {
-    /// Fichiers `.projekt` des scènes, relatifs au dossier du projet. La scène n (1 à 16) est
-    /// l'entrée n - 1 ; une entrée vide ne désigne aucune scène.
+    /// `.projekt` files of the scenes, relative to the project folder. Scene n (1 to 16) is
+    /// entry n - 1; an empty entry designates no scene.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scenes: Vec<String>,
-    /// Nom de chaque slot (1 à 16), affiché dans l'état Ableton de l'interface.
+    /// Name of each slot (1 to 16), shown in the UI's Ableton state.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub noms_slots: BTreeMap<u8, String>,
+    pub slot_names: BTreeMap<u8, String>,
 }
 
 impl Ableton {
-    /// Nombre maximal de scènes (commande `scene` : 1 à 16).
+    /// Maximum number of scenes (`scene` command: 1 to 16).
     pub const SCENES_MAX: usize = 16;
 
-    /// Chemin relatif de la scène n (1 à 16), s'il y en a un.
+    /// Relative path of scene n (1 to 16), if there is one.
     pub fn scene(&self, n: u8) -> Option<&str> {
         let i = (n as usize).checked_sub(1)?;
         self.scenes.get(i).map(String::as_str).filter(|s| !s.trim().is_empty())
     }
 
-    /// Nom du slot (1 à 16), s'il est renseigné.
-    pub fn nom_slot(&self, slot: u8) -> Option<&str> {
-        self.noms_slots.get(&slot).map(String::as_str).filter(|s| !s.trim().is_empty())
+    /// Name of the slot (1 to 16), if set.
+    pub fn slot_name(&self, slot: u8) -> Option<&str> {
+        self.slot_names.get(&slot).map(String::as_str).filter(|s| !s.trim().is_empty())
     }
 
-    /// Vrai si rien n'est réglé (le fichier n'a alors pas de champ `ableton`).
-    pub fn est_vide(&self) -> bool {
-        self.scenes.is_empty() && self.noms_slots.is_empty()
+    /// True if nothing is set (the file then has no `ableton` field).
+    pub fn is_empty(&self) -> bool {
+        self.scenes.is_empty() && self.slot_names.is_empty()
     }
 }
 
-/// Le graphe de nœuds : une donnée sérialisable.
+/// The node graph: serializable data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Graph {
     pub version: u32,
     next_id: u64,
     pub(crate) nodes: BTreeMap<NodeId, Node>,
     links: BTreeSet<Link>,
-    /// Résolution du projet : celle des nœuds Texture en mode « Projet », et des nœuds en
-    /// mode « Héritée » sans entrée reliée. Absente des anciens fichiers : elle vaut alors
-    /// [`RESOLUTION_HISTORIQUE`], la résolution avec laquelle ils ont été conçus.
-    #[serde(default = "resolution_historique")]
+    /// Project resolution: that of Texture nodes in "Project" mode, and of nodes in
+    /// "Inherited" mode without a linked input. Absent from old files: it then equals
+    /// [`LEGACY_RESOLUTION`], the resolution they were designed with.
+    #[serde(default = "legacy_resolution")]
     resolution: [u32; 2],
-    /// Notes et cadres de l'éditeur (absents des anciens fichiers).
+    /// Editor notes and frames (absent from old files).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    commentaires: BTreeMap<CommentId, Commentaire>,
-    #[serde(default = "un", skip_serializing_if = "est_un")]
+    comments: BTreeMap<CommentId, Comment>,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
     next_comment: u64,
-    /// Table des scènes et noms des slots Ableton (absents des anciens fichiers).
-    #[serde(default, skip_serializing_if = "Ableton::est_vide")]
+    /// Ableton scene table and slot names (absent from old files).
+    #[serde(default, skip_serializing_if = "Ableton::is_empty")]
     ableton: Ableton,
     #[serde(skip)]
     revision: u64,
 }
 
 impl PartialEq for Graph {
-    /// Égalité sur les données (la révision et le journal sont de l'état d'exécution).
+    /// Equality on the data (the revision and the log are runtime state).
     fn eq(&self, o: &Self) -> bool {
         self.version == o.version
             && self.next_id == o.next_id
             && self.nodes == o.nodes
             && self.links == o.links
             && self.resolution == o.resolution
-            && self.commentaires == o.commentaires
+            && self.comments == o.comments
             && self.next_comment == o.next_comment
             && self.ableton == o.ableton
     }
@@ -292,8 +292,8 @@ impl Default for Graph {
     }
 }
 
-// Rétroaction : pas de cycle pour l'instant. Plus tard, un nœud de rétroaction explicite
-// (lecture de l'image précédente) pourra fermer une boucle ; `Connect` l'exemptera alors.
+// Feedback: no cycles for now. Later, an explicit feedback node (reading the previous
+// frame) will be able to close a loop; `Connect` will then exempt it.
 
 impl Graph {
     pub fn new() -> Self {
@@ -302,38 +302,38 @@ impl Graph {
             next_id: 1,
             nodes: BTreeMap::new(),
             links: BTreeSet::new(),
-            resolution: RESOLUTION_PROJET_DEFAUT,
-            commentaires: BTreeMap::new(),
+            resolution: DEFAULT_PROJECT_RESOLUTION,
+            comments: BTreeMap::new(),
             next_comment: 1,
             ableton: Ableton::default(),
             revision: 0,
         }
     }
 
-    /// Résolution du projet (largeur, hauteur).
+    /// Project resolution (width, height).
     pub fn resolution(&self) -> [u32; 2] {
         self.resolution
     }
 
-    /// Réglages Ableton du projet (table des scènes, noms des slots).
+    /// Ableton settings of the project (scene table, slot names).
     pub fn ableton(&self) -> &Ableton {
         &self.ableton
     }
 
-    /// Identifiant que recevra le prochain nœud ajouté (pour préparer un lot qui en crée
-    /// plusieurs et les relie, avec `RestoreNode`).
+    /// Id the next added node will get (to prepare a batch that creates several and links
+    /// them, with `RestoreNode`).
     pub fn next_node_id(&self) -> NodeId {
         NodeId(self.next_id)
     }
-    /// Identifiant que recevra le prochain commentaire ajouté.
+    /// Id the next added comment will get.
     pub fn next_comment_id(&self) -> CommentId {
         CommentId(self.next_comment)
     }
-    pub fn commentaire(&self, id: CommentId) -> Option<&Commentaire> {
-        self.commentaires.get(&id)
+    pub fn comment(&self, id: CommentId) -> Option<&Comment> {
+        self.comments.get(&id)
     }
-    pub fn commentaires(&self) -> impl Iterator<Item = &Commentaire> {
-        self.commentaires.values()
+    pub fn comments(&self) -> impl Iterator<Item = &Comment> {
+        self.comments.values()
     }
 
     pub fn node(&self, id: NodeId) -> Option<&Node> {
@@ -345,7 +345,7 @@ impl Graph {
     pub fn links(&self) -> impl Iterator<Item = &Link> {
         self.links.iter()
     }
-    /// Numéro de révision, incrémenté à chaque commande qui réussit.
+    /// Revision number, incremented on every successful command.
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -354,81 +354,82 @@ impl Graph {
         serde_json::to_string_pretty(self).expect("graphe sérialisable")
     }
 
-    /// Recharge un graphe et vérifie sa cohérence.
+    /// Reloads a graph and checks its consistency.
     pub fn from_json(json: &str) -> Result<Self, GraphError> {
+        reject_legacy(json)?;
         let mut g: Graph = serde_json::from_str(json).map_err(|e| GraphError::Json(e.to_string()))?;
         if g.version == 0 || g.version > MODEL_VERSION {
-            return Err(GraphError::VersionNonSupportee(g.version));
+            return Err(GraphError::UnsupportedVersion(g.version));
         }
-        if !resolution_valide(g.resolution) {
-            return Err(GraphError::ResolutionInvalide(g.resolution));
+        if !is_valid_resolution(g.resolution) {
+            return Err(GraphError::InvalidResolution(g.resolution));
         }
-        for (cle, n) in &g.nodes {
-            if n.id != *cle {
-                return Err(GraphError::IdentifiantIncoherent(*cle));
+        for (key, n) in &g.nodes {
+            if n.id != *key {
+                return Err(GraphError::InconsistentId(*key));
             }
         }
         if let Some(max) = g.nodes.keys().next_back().map(|k| k.0)
             && g.next_id <= max
         {
-            return Err(GraphError::CompteurIncoherent { suivant: g.next_id, max });
+            return Err(GraphError::InconsistentCounter { next: g.next_id, max });
         }
-        for (cle, c) in &g.commentaires {
-            if c.id != *cle {
-                return Err(GraphError::CommentaireIncoherent(*cle));
+        for (key, c) in &g.comments {
+            if c.id != *key {
+                return Err(GraphError::InconsistentComment(*key));
             }
-            c.valider()?;
+            c.validate()?;
         }
-        if let Some(max) = g.commentaires.keys().next_back().map(|k| k.0)
+        if let Some(max) = g.comments.keys().next_back().map(|k| k.0)
             && g.next_comment <= max
         {
-            return Err(GraphError::CompteurIncoherent { suivant: g.next_comment, max });
+            return Err(GraphError::InconsistentCounter { next: g.next_comment, max });
         }
-        g.verifier_arbre()?;
+        g.check_tree()?;
         for n in g.nodes.values() {
-            g.verifier_place(n)?;
+            g.check_placement(n)?;
         }
         for n in g.nodes.values() {
-            if n.nom.trim().is_empty() {
-                return Err(GraphError::NomVide);
+            if n.name.trim().is_empty() {
+                return Err(GraphError::EmptyName);
             }
-            let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+            let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
             for (k, v) in &n.params {
                 let pd = def
-                    .parametre(k)
-                    .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: k.clone() })?;
-                pd.valider(v)?;
+                    .param(k)
+                    .ok_or_else(|| GraphError::UnknownParam { kind: n.kind.clone(), param: k.clone() })?;
+                pd.validate(v)?;
             }
         }
-        // Les liens sont revalidés un à un contre ceux déjà acceptés.
-        let a_valider = std::mem::take(&mut g.links);
-        for l in a_valider {
+        // Links are revalidated one by one against those already accepted.
+        let to_validate = std::mem::take(&mut g.links);
+        for l in to_validate {
             g.check_link(&l.from, &l.to)?;
             g.links.insert(l);
         }
-        // Les liaisons aussi, une à une (types, source, cycle).
-        let mut liaisons = vec![];
+        // Bindings too, one by one (types, source, cycle).
+        let mut bindings = vec![];
         for n in g.nodes.values_mut() {
-            for (p, l) in std::mem::take(&mut n.liaisons) {
-                liaisons.push((n.id, p, l));
+            for (p, l) in std::mem::take(&mut n.bindings) {
+                bindings.push((n.id, p, l));
             }
         }
-        for (id, p, l) in liaisons {
-            g.check_liaison(id, &p, &l)?;
-            g.nodes.get_mut(&id).expect("nœud").liaisons.insert(p, l);
+        for (id, p, l) in bindings {
+            g.check_binding(id, &p, &l)?;
+            g.nodes.get_mut(&id).expect("nœud").bindings.insert(p, l);
         }
         Ok(g)
     }
 
-    /// Applique une commande après validation complète ; renvoie son inverse.
-    /// En cas d'erreur, le graphe est inchangé. Interne au crate : hors du crate, toute
-    /// modification passe par [`crate::History`], unique API publique de commandes.
+    /// Applies a command after full validation; returns its inverse.
+    /// On error, the graph is unchanged. Crate-internal: outside the crate, every
+    /// modification goes through [`crate::History`], the only public command API.
     pub(crate) fn apply(&mut self, cmd: Command) -> Result<Applied, GraphError> {
         let composite = matches!(
             cmd,
             Command::Batch(_) | Command::RestoreNode { .. } | Command::RemoveNode { .. } | Command::Group { .. } | Command::Ungroup { .. }
         );
-        let sauvegarde = composite.then(|| self.clone());
+        let backup = composite.then(|| self.clone());
         match self.exec(cmd) {
             Ok(mut a) => {
                 a.touched.sort();
@@ -438,7 +439,7 @@ impl Graph {
                 Ok(a)
             }
             Err(e) => {
-                if let Some(s) = sauvegarde {
+                if let Some(s) = backup {
                     *self = s;
                 }
                 Err(e)
@@ -449,24 +450,24 @@ impl Graph {
     fn exec(&mut self, cmd: Command) -> Result<Applied, GraphError> {
         let mut created = None;
         let (forward, inverse, touched) = match cmd {
-            Command::AddNode { kind, position, nom } => {
+            Command::AddNode { kind, position, name } => {
                 check_pos(position)?;
-                let def = registry().get(&kind).ok_or_else(|| GraphError::TypeNoeudInconnu(kind.clone()))?;
-                if est_kind_port(&kind) {
-                    return Err(GraphError::PortHorsComposant);
+                let def = registry().get(&kind).ok_or_else(|| GraphError::UnknownNodeKind(kind.clone()))?;
+                if is_port_kind(&kind) {
+                    return Err(GraphError::PortOutsideComponent);
                 }
-                let nom = nom.unwrap_or_else(|| def.libelle.clone());
-                if nom.trim().is_empty() {
-                    return Err(GraphError::NomVide);
+                let name = name.unwrap_or_else(|| def.label.clone());
+                if name.trim().is_empty() {
+                    return Err(GraphError::EmptyName);
                 }
                 let id = NodeId(self.next_id);
                 if self.nodes.contains_key(&id) {
-                    return Err(GraphError::NoeudExistant(id));
+                    return Err(GraphError::NodeExists(id));
                 }
                 self.next_id += 1;
-                let params = def.parametres.iter().map(|p| (p.id.clone(), p.defaut.clone())).collect();
+                let params = def.params.iter().map(|p| (p.id.clone(), p.default.clone())).collect();
                 let node =
-                    Node { id, kind, nom, position, params, liaisons: BTreeMap::new(), parent: None, exposes: BTreeMap::new() };
+                    Node { id, kind, name, position, params, bindings: BTreeMap::new(), parent: None, exposed: BTreeMap::new() };
                 self.nodes.insert(id, node.clone());
                 created = Some(id);
                 (Command::RestoreNode { node, links: vec![] }, Command::RemoveNode { node: id }, vec![id])
@@ -474,25 +475,25 @@ impl Graph {
             Command::RestoreNode { node, links } => {
                 let id = node.id;
                 if self.nodes.contains_key(&id) {
-                    return Err(GraphError::NoeudExistant(id));
+                    return Err(GraphError::NodeExists(id));
                 }
-                if node.nom.trim().is_empty() {
-                    return Err(GraphError::NomVide);
+                if node.name.trim().is_empty() {
+                    return Err(GraphError::EmptyName);
                 }
-                let def = registry().get(&node.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(node.kind.clone()))?;
+                let def = registry().get(&node.kind).ok_or_else(|| GraphError::UnknownNodeKind(node.kind.clone()))?;
                 check_pos(node.position)?;
                 for (k, v) in &node.params {
                     let pd = def
-                        .parametre(k)
-                        .ok_or_else(|| GraphError::ParametreInconnu { kind: node.kind.clone(), param: k.clone() })?;
-                    pd.valider(v)?;
+                        .param(k)
+                        .ok_or_else(|| GraphError::UnknownParam { kind: node.kind.clone(), param: k.clone() })?;
+                    pd.validate(v)?;
                 }
-                self.verifier_place(&node)?;
+                self.check_placement(&node)?;
                 created = Some(id);
                 self.next_id = self.next_id.max(id.0 + 1);
-                let mut sans_liaisons = node.clone();
-                sans_liaisons.liaisons.clear();
-                self.nodes.insert(id, sans_liaisons);
+                let mut without_bindings = node.clone();
+                without_bindings.bindings.clear();
+                self.nodes.insert(id, without_bindings);
                 let mut touched = vec![id];
                 for l in &links {
                     self.check_link(&l.from, &l.to)?;
@@ -500,57 +501,57 @@ impl Graph {
                     touched.push(l.from.node);
                     touched.push(l.to.node);
                 }
-                for (p, l) in &node.liaisons {
-                    self.check_liaison(id, p, l)?;
-                    self.nodes.get_mut(&id).expect("nœud").liaisons.insert(p.clone(), l.clone());
+                for (p, l) in &node.bindings {
+                    self.check_binding(id, p, l)?;
+                    self.nodes.get_mut(&id).expect("nœud").bindings.insert(p.clone(), l.clone());
                     touched.push(l.source);
                 }
                 (Command::RestoreNode { node, links }, Command::RemoveNode { node: id }, touched)
             }
             Command::RemoveNode { node } => {
                 if !self.nodes.contains_key(&node) {
-                    return Err(GraphError::NoeudInconnu(node));
+                    return Err(GraphError::UnknownNode(node));
                 }
-                // Un composant emporte son contenu (et le rétablit à l'annulation).
+                // A component takes its content with it (and restores it on undo).
                 let mut touched = vec![node];
-                let mut contenu = vec![];
-                let enfants: Vec<NodeId> = self.enfants(Some(node)).map(|n| n.id).collect();
-                for e in enfants {
+                let mut content = vec![];
+                let children: Vec<NodeId> = self.children(Some(node)).map(|n| n.id).collect();
+                for e in children {
                     let a = self.exec(Command::RemoveNode { node: e })?;
-                    contenu.push(a.inverse);
+                    content.push(a.inverse);
                     touched.extend(a.touched);
                 }
-                // Un port de composant emporte aussi les liens extérieurs de son port.
-                let liens: Vec<Link> = if self.est_port(node) {
-                    self.liens_du_port(node)
+                // A component port also takes the outside links of its port with it.
+                let links: Vec<Link> = if self.is_port(node) {
+                    self.port_links(node)
                 } else {
                     self.links.iter().filter(|l| l.from.node == node || l.to.node == node).cloned().collect()
                 };
                 let n = self.nodes.remove(&node).expect("nœud");
-                for l in &liens {
+                for l in &links {
                     self.links.remove(l);
                     touched.push(l.from.node);
                     touched.push(l.to.node);
                 }
-                // Les liaisons d'autres nœuds vers celui-ci disparaissent avec lui.
-                let mut orphelines = vec![];
-                for autre in self.nodes.values_mut() {
+                // Bindings from other nodes to this one disappear with it.
+                let mut orphaned = vec![];
+                for other in self.nodes.values_mut() {
                     let sources: Vec<String> =
-                        autre.liaisons.iter().filter(|(_, l)| l.source == node).map(|(p, _)| p.clone()).collect();
+                        other.bindings.iter().filter(|(_, l)| l.source == node).map(|(p, _)| p.clone()).collect();
                     for p in sources {
-                        let l = autre.liaisons.remove(&p).expect("liaison");
-                        orphelines.push(Command::BindParam { node: autre.id, param: p, liaison: l });
-                        touched.push(autre.id);
+                        let l = other.bindings.remove(&p).expect("liaison");
+                        orphaned.push(Command::BindParam { node: other.id, param: p, binding: l });
+                        touched.push(other.id);
                     }
                 }
-                let restaure = Command::RestoreNode { node: n, links: liens };
-                let inverse = if orphelines.is_empty() && contenu.is_empty() {
-                    restaure
+                let restore = Command::RestoreNode { node: n, links: links };
+                let inverse = if orphaned.is_empty() && content.is_empty() {
+                    restore
                 } else {
-                    let mut v = vec![restaure];
-                    contenu.reverse();
-                    v.extend(contenu);
-                    v.extend(orphelines);
+                    let mut v = vec![restore];
+                    content.reverse();
+                    v.extend(content);
+                    v.extend(orphaned);
                     Command::Batch(v)
                 };
                 (Command::RemoveNode { node }, inverse, touched)
@@ -564,180 +565,180 @@ impl Graph {
             Command::Disconnect { from, to } => {
                 let l = Link { from: pref(&from), to: pref(&to) };
                 if !self.links.remove(&l) {
-                    return Err(GraphError::LienIntrouvable);
+                    return Err(GraphError::LinkNotFound);
                 }
                 let t = vec![from.0, to.0];
                 (Command::Disconnect { from: from.clone(), to: to.clone() }, Command::Connect { from, to }, t)
             }
             Command::SetParam { node, param, value } => {
-                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
-                let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
                 let pd = def
-                    .parametre(&param)
-                    .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: param.clone() })?;
-                pd.valider(&value)?;
-                let port = est_kind_port(&n.kind) && param == PARAM_TYPE;
-                let ancien = n.params.insert(param.clone(), value.clone()).unwrap_or_else(|| pd.defaut.clone());
-                // Changer le type d'un port de composant : ses liens doivent rester compatibles.
+                    .param(&param)
+                    .ok_or_else(|| GraphError::UnknownParam { kind: n.kind.clone(), param: param.clone() })?;
+                pd.validate(&value)?;
+                let port = is_port_kind(&n.kind) && param == PARAM_TYPE;
+                let previous = n.params.insert(param.clone(), value.clone()).unwrap_or_else(|| pd.default.clone());
+                // Changing the type of a component port: its links must stay compatible.
                 if port {
-                    for l in self.liens_du_port(node) {
+                    for l in self.port_links(node) {
                         let (de, vers) = (self.port_def(&l.from, true)?, self.port_def(&l.to, false)?);
                         if de != vers {
-                            self.nodes.get_mut(&node).expect("nœud").params.insert(param.clone(), ancien);
-                            return Err(GraphError::TypesIncompatibles { de, vers });
+                            self.nodes.get_mut(&node).expect("nœud").params.insert(param.clone(), previous);
+                            return Err(GraphError::IncompatibleTypes { de, vers });
                         }
                     }
                 }
                 (
                     Command::SetParam { node, param: param.clone(), value },
-                    Command::SetParam { node, param, value: ancien },
+                    Command::SetParam { node, param, value: previous },
                     vec![node],
                 )
             }
-            Command::BindParam { node, param, liaison } => {
-                self.check_liaison(node, &param, &liaison)?;
-                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
-                let ancienne = n.liaisons.insert(param.clone(), liaison.clone());
-                let inverse = match ancienne {
-                    Some(l) => Command::BindParam { node, param: param.clone(), liaison: l },
+            Command::BindParam { node, param, binding } => {
+                self.check_binding(node, &param, &binding)?;
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let previous = n.bindings.insert(param.clone(), binding.clone());
+                let inverse = match previous {
+                    Some(l) => Command::BindParam { node, param: param.clone(), binding: l },
                     None => Command::UnbindParam { node, param: param.clone() },
                 };
-                let touched = vec![node, liaison.source];
-                (Command::BindParam { node, param, liaison }, inverse, touched)
+                let touched = vec![node, binding.source];
+                (Command::BindParam { node, param, binding }, inverse, touched)
             }
             Command::UnbindParam { node, param } => {
-                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
-                let l = n.liaisons.remove(&param).ok_or_else(|| GraphError::LiaisonIntrouvable(param.clone()))?;
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let l = n.bindings.remove(&param).ok_or_else(|| GraphError::BindingNotFound(param.clone()))?;
                 let touched = vec![node, l.source];
-                (Command::UnbindParam { node, param: param.clone() }, Command::BindParam { node, param, liaison: l }, touched)
+                (Command::UnbindParam { node, param: param.clone() }, Command::BindParam { node, param, binding: l }, touched)
             }
             Command::MoveNode { node, position } => {
                 check_pos(position)?;
-                let n = self.nodes.get_mut(&node).ok_or(GraphError::NoeudInconnu(node))?;
-                let ancienne = std::mem::replace(&mut n.position, position);
-                (Command::MoveNode { node, position }, Command::MoveNode { node, position: ancienne }, vec![node])
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let previous = std::mem::replace(&mut n.position, position);
+                (Command::MoveNode { node, position }, Command::MoveNode { node, position: previous }, vec![node])
             }
-            Command::RenameNode { node, nom } => {
-                if nom.trim().is_empty() {
-                    return Err(GraphError::NomVide);
+            Command::RenameNode { node, name } => {
+                if name.trim().is_empty() {
+                    return Err(GraphError::EmptyName);
                 }
-                let n = self.nodes.get(&node).ok_or(GraphError::NoeudInconnu(node))?.clone();
+                let n = self.nodes.get(&node).ok_or(GraphError::UnknownNode(node))?.clone();
                 let mut touched = vec![node];
-                if est_kind_port(&n.kind) && n.nom != nom {
-                    // Le nom d'un port de composant est celui du port : ses liens extérieurs suivent.
-                    let mut renomme = n.clone();
-                    renomme.nom = nom.clone();
-                    self.verifier_place(&renomme)?;
+                if is_port_kind(&n.kind) && n.name != name {
+                    // The name of a component port is the port's name: its outside links follow.
+                    let mut renamed = n.clone();
+                    renamed.name = name.clone();
+                    self.check_placement(&renamed)?;
                     let c = n.parent.expect("port dans un composant");
-                    let exterieurs: Vec<Link> = self
+                    let outside: Vec<Link> = self
                         .links
                         .iter()
                         .filter(|l| {
-                            (n.kind == KIND_ENTREE && l.to.node == c && l.to.port == n.nom)
-                                || (n.kind == KIND_SORTIE && l.from.node == c && l.from.port == n.nom)
+                            (n.kind == KIND_INPUT && l.to.node == c && l.to.port == n.name)
+                                || (n.kind == KIND_OUTPUT && l.from.node == c && l.from.port == n.name)
                         })
                         .cloned()
                         .collect();
-                    for mut l in exterieurs {
+                    for mut l in outside {
                         self.links.remove(&l);
-                        if n.kind == KIND_ENTREE { l.to.port = nom.clone() } else { l.from.port = nom.clone() }
+                        if n.kind == KIND_INPUT { l.to.port = name.clone() } else { l.from.port = name.clone() }
                         touched.push(l.from.node);
                         touched.push(l.to.node);
                         self.links.insert(l);
                     }
                 }
-                let ancien = std::mem::replace(&mut self.nodes.get_mut(&node).expect("nœud").nom, nom.clone());
-                (Command::RenameNode { node, nom }, Command::RenameNode { node, nom: ancien }, touched)
+                let previous = std::mem::replace(&mut self.nodes.get_mut(&node).expect("nœud").name, name.clone());
+                (Command::RenameNode { node, name }, Command::RenameNode { node, name: previous }, touched)
             }
             Command::SetResolution { resolution } => {
-                if !resolution_valide(resolution) {
-                    return Err(GraphError::ResolutionInvalide(resolution));
+                if !is_valid_resolution(resolution) {
+                    return Err(GraphError::InvalidResolution(resolution));
                 }
-                let ancienne = std::mem::replace(&mut self.resolution, resolution);
-                // Tous les nœuds peuvent dépendre de la résolution du projet.
+                let previous = std::mem::replace(&mut self.resolution, resolution);
+                // Every node may depend on the project resolution.
                 let touched = self.nodes.keys().copied().collect();
-                (Command::SetResolution { resolution }, Command::SetResolution { resolution: ancienne }, touched)
+                (Command::SetResolution { resolution }, Command::SetResolution { resolution: previous }, touched)
             }
             Command::SetAbleton { ableton } => {
-                // Rien ne dépend de ces réglages dans le graphe : aucun nœud n'est touché.
-                let ancien = std::mem::replace(&mut self.ableton, ableton.clone());
-                (Command::SetAbleton { ableton }, Command::SetAbleton { ableton: ancien }, Vec::new())
+                // Nothing in the graph depends on these settings: no node is touched.
+                let previous = std::mem::replace(&mut self.ableton, ableton.clone());
+                (Command::SetAbleton { ableton }, Command::SetAbleton { ableton: previous }, Vec::new())
             }
-            Command::AddComment { mut commentaire } => {
-                commentaire.id = CommentId(self.next_comment);
-                self.exec(Command::RestoreComment { commentaire })?.into_parts()
+            Command::AddComment { mut comment } => {
+                comment.id = CommentId(self.next_comment);
+                self.exec(Command::RestoreComment { comment })?.into_parts()
             }
-            Command::RestoreComment { commentaire } => {
-                commentaire.valider()?;
-                let id = commentaire.id;
-                if self.commentaires.contains_key(&id) {
-                    return Err(GraphError::CommentaireExistant(id));
+            Command::RestoreComment { comment } => {
+                comment.validate()?;
+                let id = comment.id;
+                if self.comments.contains_key(&id) {
+                    return Err(GraphError::CommentExists(id));
                 }
                 self.next_comment = self.next_comment.max(id.0 + 1);
-                self.commentaires.insert(id, commentaire.clone());
-                (Command::RestoreComment { commentaire }, Command::RemoveComment { id }, vec![])
+                self.comments.insert(id, comment.clone());
+                (Command::RestoreComment { comment }, Command::RemoveComment { id }, vec![])
             }
             Command::RemoveComment { id } => {
-                let c = self.commentaires.remove(&id).ok_or(GraphError::CommentaireInconnu(id))?;
-                (Command::RemoveComment { id }, Command::RestoreComment { commentaire: c }, vec![])
+                let c = self.comments.remove(&id).ok_or(GraphError::UnknownComment(id))?;
+                (Command::RemoveComment { id }, Command::RestoreComment { comment: c }, vec![])
             }
-            Command::UpdateComment { commentaire } => {
-                commentaire.valider()?;
-                let id = commentaire.id;
-                let ancien = self.commentaires.get_mut(&id).ok_or(GraphError::CommentaireInconnu(id))?;
-                let ancien = std::mem::replace(ancien, commentaire.clone());
-                (Command::UpdateComment { commentaire }, Command::UpdateComment { commentaire: ancien }, vec![])
+            Command::UpdateComment { comment } => {
+                comment.validate()?;
+                let id = comment.id;
+                let slot = self.comments.get_mut(&id).ok_or(GraphError::UnknownComment(id))?;
+                let previous = std::mem::replace(slot, comment.clone());
+                (Command::UpdateComment { comment }, Command::UpdateComment { comment: previous }, vec![])
             }
             Command::Reparent { nodes, parent } => {
-                let ancien = self.reparenter(&nodes, parent)?;
+                let previous = self.reparent(&nodes, parent)?;
                 let touched = nodes.clone();
-                (Command::Reparent { nodes: nodes.clone(), parent }, Command::Reparent { nodes, parent: ancien }, touched)
+                (Command::Reparent { nodes: nodes.clone(), parent }, Command::Reparent { nodes, parent: previous }, touched)
             }
-            Command::Group { nodes, nom } => {
-                let (plan, c) = self.plan_groupe(&nodes, nom)?;
+            Command::Group { nodes, name } => {
+                let (plan, c) = self.group_plan(&nodes, name)?;
                 let a = self.exec(Command::Batch(plan))?;
                 created = Some(c);
                 a.into_parts()
             }
-            Command::Ungroup { composant } => {
-                let plan = self.plan_degroupe(composant)?;
+            Command::Ungroup { component } => {
+                let plan = self.ungroup_plan(component)?;
                 self.exec(Command::Batch(plan))?.into_parts()
             }
-            Command::ExposeParam { composant, node, param, nom } => {
-                let c = self.nodes.get(&composant).ok_or(GraphError::NoeudInconnu(composant))?;
-                if c.kind != KIND_COMPOSANT {
-                    return Err(GraphError::PasUnComposant(composant));
+            Command::ExposeParam { component, node, param, name } => {
+                let c = self.nodes.get(&component).ok_or(GraphError::UnknownNode(component))?;
+                if c.kind != KIND_COMPONENT {
+                    return Err(GraphError::NotAComponent(component));
                 }
-                if !self.est_descendant(node, composant) {
-                    return Err(GraphError::NoeudInconnu(node));
+                if !self.is_descendant(node, component) {
+                    return Err(GraphError::UnknownNode(node));
                 }
-                let n = self.nodes.get(&node).ok_or(GraphError::NoeudInconnu(node))?;
-                let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+                let n = self.nodes.get(&node).ok_or(GraphError::UnknownNode(node))?;
+                let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
                 let pd = def
-                    .parametre(&param)
-                    .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: param.clone() })?;
-                let nom = nom.unwrap_or_else(|| pd.libelle.clone());
-                if nom.trim().is_empty() {
-                    return Err(GraphError::NomVide);
+                    .param(&param)
+                    .ok_or_else(|| GraphError::UnknownParam { kind: n.kind.clone(), param: param.clone() })?;
+                let name = name.unwrap_or_else(|| pd.label.clone());
+                if name.trim().is_empty() {
+                    return Err(GraphError::EmptyName);
                 }
-                let c = self.nodes.get_mut(&composant).expect("composant");
-                if c.exposes.contains_key(&nom) || c.exposes.values().any(|e| e.node == node && e.param == param) {
-                    return Err(GraphError::ParametreDejaExpose);
+                let c = self.nodes.get_mut(&component).expect("composant");
+                if c.exposed.contains_key(&name) || c.exposed.values().any(|e| e.node == node && e.param == param) {
+                    return Err(GraphError::ParamAlreadyExposed);
                 }
-                c.exposes.insert(nom.clone(), ParamExpose { node, param: param.clone() });
+                c.exposed.insert(name.clone(), ExposedParam { node, param: param.clone() });
                 (
-                    Command::ExposeParam { composant, node, param, nom: Some(nom.clone()) },
-                    Command::HideParam { composant, nom },
-                    vec![composant],
+                    Command::ExposeParam { component, node, param, name: Some(name.clone()) },
+                    Command::HideParam { component, name },
+                    vec![component],
                 )
             }
-            Command::HideParam { composant, nom } => {
-                let c = self.nodes.get_mut(&composant).ok_or(GraphError::NoeudInconnu(composant))?;
-                let e = c.exposes.remove(&nom).ok_or_else(|| GraphError::ExpositionIntrouvable(nom.clone()))?;
+            Command::HideParam { component, name } => {
+                let c = self.nodes.get_mut(&component).ok_or(GraphError::UnknownNode(component))?;
+                let e = c.exposed.remove(&name).ok_or_else(|| GraphError::ExposureNotFound(name.clone()))?;
                 (
-                    Command::HideParam { composant, nom: nom.clone() },
-                    Command::ExposeParam { composant, node: e.node, param: e.param, nom: Some(nom) },
-                    vec![composant],
+                    Command::HideParam { component, name: name.clone() },
+                    Command::ExposeParam { component, node: e.node, param: e.param, name: Some(name) },
+                    vec![component],
                 )
             }
             Command::Batch(cmds) => {
@@ -758,135 +759,135 @@ impl Graph {
         Ok(Applied { inverse, forward, created, touched, revision: self.revision })
     }
 
-    /// Valide un lien : ports existants, sens, types, entrée libre, pas de cycle.
+    /// Validates a link: existing ports, direction, types, free input, no cycle.
     fn check_link(&self, from: &PortRef, to: &PortRef) -> Result<(), GraphError> {
-        let sortie = self.port_def(from, true)?;
-        let entree = self.port_def(to, false)?;
-        if sortie != entree {
-            return Err(GraphError::TypesIncompatibles { de: sortie, vers: entree });
+        let output = self.port_def(from, true)?;
+        let input = self.port_def(to, false)?;
+        if output != input {
+            return Err(GraphError::IncompatibleTypes { de: output, vers: input });
         }
         if self.links.iter().any(|l| l.to == *to) {
-            return Err(GraphError::EntreeOccupee { node: to.node, port: to.port.clone() });
+            return Err(GraphError::InputOccupied { node: to.node, port: to.port.clone() });
         }
-        if self.parent_de(from.node) != self.parent_de(to.node) {
-            return Err(GraphError::NiveauxDifferents);
+        if self.parent_of(from.node) != self.parent_of(to.node) {
+            return Err(GraphError::DifferentLevels);
         }
-        // Cycle dans le graphe aplati : à travers les ports de composant.
-        if from.node == to.node || self.atteint(self.arrivee(to), self.depart(from)) {
+        // Cycle in the flattened graph: through component ports.
+        if from.node == to.node || self.reaches(self.arrival(to), self.departure(from)) {
             return Err(GraphError::Cycle);
         }
         Ok(())
     }
 
-    /// Valide la liaison du paramètre `param` de `node` : nœud et paramètre existants,
-    /// paramètre numérique, source avec une sortie Canaux, pas de cycle.
-    fn check_liaison(&self, node: NodeId, param: &str, l: &Liaison) -> Result<(), GraphError> {
-        l.valider()?;
-        let n = self.nodes.get(&node).ok_or(GraphError::NoeudInconnu(node))?;
-        let def = registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
+    /// Validates the binding of parameter `param` of `node`: existing node and parameter,
+    /// numeric parameter, source with a Channels output, no cycle.
+    fn check_binding(&self, node: NodeId, param: &str, l: &Binding) -> Result<(), GraphError> {
+        l.validate()?;
+        let n = self.nodes.get(&node).ok_or(GraphError::UnknownNode(node))?;
+        let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
         let pd = def
-            .parametre(param)
-            .ok_or_else(|| GraphError::ParametreInconnu { kind: n.kind.clone(), param: param.to_string() })?;
-        if !matches!(pd.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Couleur) {
-            return Err(GraphError::ParametreNonLiable(param.to_string()));
+            .param(param)
+            .ok_or_else(|| GraphError::UnknownParam { kind: n.kind.clone(), param: param.to_string() })?;
+        if !matches!(pd.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Color) {
+            return Err(GraphError::ParamNotBindable(param.to_string()));
         }
-        let src = self.nodes.get(&l.source).ok_or(GraphError::NoeudInconnu(l.source))?;
+        let src = self.nodes.get(&l.source).ok_or(GraphError::UnknownNode(l.source))?;
         if src.parent != n.parent {
-            return Err(GraphError::NiveauxDifferents);
+            return Err(GraphError::DifferentLevels);
         }
-        let sdef = registry().get(&src.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(src.kind.clone()))?;
-        if !sdef.sorties.iter().any(|s| s.type_ == crate::PortType::Canaux) {
-            return Err(GraphError::SourceSansCanaux(l.source));
+        let sdef = registry().get(&src.kind).ok_or_else(|| GraphError::UnknownNodeKind(src.kind.clone()))?;
+        if !sdef.outputs.iter().any(|s| s.type_ == crate::PortType::Channels) {
+            return Err(GraphError::SourceWithoutChannels(l.source));
         }
-        // La liaison ajoute l'arête source -> node : cycle si node atteint déjà source.
-        if l.source == node || self.atteint(node, l.source) {
+        // The binding adds the edge source -> node: cycle if node already reaches source.
+        if l.source == node || self.reaches(node, l.source) {
             return Err(GraphError::Cycle);
         }
         Ok(())
     }
 
-    /// Nœuds calculés dont `n` dépend, ports de composant traversés : sources effectives de
-    /// ses entrées et sources de ses liaisons de paramètres.
-    fn amont(&self, n: NodeId) -> Vec<NodeId> {
-        let mut v: Vec<NodeId> = self.entrees_effectives(n).into_values().collect();
-        if let Some(noeud) = self.nodes.get(&n) {
-            v.extend(noeud.liaisons.values().map(|l| l.source));
+    /// Computed nodes `n` depends on, going through component ports: effective sources of
+    /// its inputs and sources of its parameter bindings.
+    fn upstream(&self, n: NodeId) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = self.effective_inputs(n).into_values().collect();
+        if let Some(node) = self.nodes.get(&n) {
+            v.extend(node.bindings.values().map(|l| l.source));
         }
         v
     }
 
-    /// Nœuds qui dépendent directement de `n` dans le graphe aplati : cibles de ses liens
-    /// sortants (l'entrée de composant correspondante quand la cible est un composant),
-    /// cibles extérieures d'une sortie de composant, et nœuds liés à lui.
-    fn aval(&self, n: NodeId) -> Vec<NodeId> {
-        let mut v: Vec<NodeId> = self.links.iter().filter(|l| l.from.node == n).map(|l| self.arrivee(&l.to)).collect();
-        if let Some(noeud) = self.nodes.get(&n)
-            && noeud.kind == KIND_SORTIE
-            && let Some(c) = noeud.parent
+    /// Nodes that directly depend on `n` in the flattened graph: targets of its outgoing
+    /// links (the matching component input when the target is a component), outside
+    /// targets of a component output, and nodes bound to it.
+    fn downstream(&self, n: NodeId) -> Vec<NodeId> {
+        let mut v: Vec<NodeId> = self.links.iter().filter(|l| l.from.node == n).map(|l| self.arrival(&l.to)).collect();
+        if let Some(node) = self.nodes.get(&n)
+            && node.kind == KIND_OUTPUT
+            && let Some(c) = node.parent
         {
-            v.extend(self.links.iter().filter(|l| l.from.node == c && l.from.port == noeud.nom).map(|l| self.arrivee(&l.to)));
+            v.extend(self.links.iter().filter(|l| l.from.node == c && l.from.port == node.name).map(|l| self.arrival(&l.to)));
         }
-        v.extend(self.nodes.values().filter(|x| x.liaisons.values().any(|l| l.source == n)).map(|x| x.id));
+        v.extend(self.nodes.values().filter(|x| x.bindings.values().any(|l| l.source == n)).map(|x| x.id));
         v
     }
 
-    fn port_def(&self, p: &PortRef, sortie: bool) -> Result<crate::PortType, GraphError> {
-        let n = self.nodes.get(&p.node).ok_or(GraphError::NoeudInconnu(p.node))?;
-        registry().get(&n.kind).ok_or_else(|| GraphError::TypeNoeudInconnu(n.kind.clone()))?;
-        let ports = if sortie { self.sorties_de(p.node) } else { self.entrees_de(p.node) };
+    fn port_def(&self, p: &PortRef, output: bool) -> Result<crate::PortType, GraphError> {
+        let n = self.nodes.get(&p.node).ok_or(GraphError::UnknownNode(p.node))?;
+        registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        let ports = if output { self.outputs_of(p.node) } else { self.inputs_of(p.node) };
         ports
             .into_iter()
-            .find(|d| d.nom == p.port)
+            .find(|d| d.name == p.port)
             .map(|d| d.type_)
-            .ok_or_else(|| GraphError::PortInconnu { node: p.node, port: p.port.clone() })
+            .ok_or_else(|| GraphError::UnknownPort { node: p.node, port: p.port.clone() })
     }
 
-    /// Vrai si `cible` est atteignable depuis `depart` en suivant les liens vers l'aval.
-    fn atteint(&self, depart: NodeId, cible: NodeId) -> bool {
-        let mut vus = BTreeSet::new();
-        let mut pile = vec![depart];
-        while let Some(n) = pile.pop() {
-            if n == cible {
+    /// True if `target` is reachable from `start` by following links downstream.
+    fn reaches(&self, start: NodeId, target: NodeId) -> bool {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![start];
+        while let Some(n) = stack.pop() {
+            if n == target {
                 return true;
             }
-            if vus.insert(n) {
-                pile.extend(self.aval(n));
+            if seen.insert(n) {
+                stack.extend(self.downstream(n));
             }
         }
         false
     }
 
-    /// Ordre topologique (amont d'abord) des nœuds calculés nécessaires aux nœuds de sortie
-    /// donnés. Les nœuds structurels (composants et leurs ports) n'y figurent jamais : les
-    /// liens sont suivis à travers eux.
-    pub fn evaluation_order(&self, sorties: &[NodeId]) -> Result<Vec<NodeId>, GraphError> {
-        // 0 = en cours, 1 = terminé
-        fn visite(g: &Graph, n: NodeId, etat: &mut BTreeMap<NodeId, u8>, ordre: &mut Vec<NodeId>) -> Result<(), GraphError> {
+    /// Topological order (upstream first) of the computed nodes needed by the given output
+    /// nodes. Structural nodes (components and their ports) never appear: links are
+    /// followed through them.
+    pub fn evaluation_order(&self, outputs: &[NodeId]) -> Result<Vec<NodeId>, GraphError> {
+        // 0 = in progress, 1 = done
+        fn visit(g: &Graph, n: NodeId, state: &mut BTreeMap<NodeId, u8>, order: &mut Vec<NodeId>) -> Result<(), GraphError> {
             if !g.nodes.contains_key(&n) {
-                return Err(GraphError::NoeudInconnu(n));
+                return Err(GraphError::UnknownNode(n));
             }
-            match etat.get(&n) {
+            match state.get(&n) {
                 Some(1) => return Ok(()),
                 Some(_) => return Err(GraphError::Cycle),
                 None => {}
             }
-            etat.insert(n, 0);
-            let amont = g.amont(n);
-            for a in amont {
-                visite(g, a, etat, ordre)?;
+            state.insert(n, 0);
+            let upstream = g.upstream(n);
+            for a in upstream {
+                visit(g, a, state, order)?;
             }
-            etat.insert(n, 1);
-            ordre.push(n);
+            state.insert(n, 1);
+            order.push(n);
             Ok(())
         }
-        let (mut etat, mut ordre) = (BTreeMap::new(), vec![]);
-        for &s in sorties {
-            if self.nodes.get(&s).is_some_and(|n| registry().get(&n.kind).is_some_and(|d| d.structurel)) {
+        let (mut state, mut order) = (BTreeMap::new(), vec![]);
+        for &s in outputs {
+            if self.nodes.get(&s).is_some_and(|n| registry().get(&n.kind).is_some_and(|d| d.structural)) {
                 continue;
             }
-            visite(self, s, &mut etat, &mut ordre)?;
+            visit(self, s, &mut state, &mut order)?;
         }
-        Ok(ordre)
+        Ok(order)
     }
 }
 
@@ -896,16 +897,16 @@ impl Applied {
     }
 }
 
-fn un() -> u64 {
+fn one() -> u64 {
     1
 }
 
-fn est_un(n: &u64) -> bool {
+fn is_one(n: &u64) -> bool {
     *n == 1
 }
 
-fn resolution_historique() -> [u32; 2] {
-    RESOLUTION_HISTORIQUE
+fn legacy_resolution() -> [u32; 2] {
+    LEGACY_RESOLUTION
 }
 
 fn pref(p: &(NodeId, String)) -> PortRef {
@@ -913,58 +914,72 @@ fn pref(p: &(NodeId, String)) -> PortRef {
 }
 
 fn check_pos(p: [f32; 2]) -> Result<(), GraphError> {
-    if p.iter().all(|c| c.is_finite()) { Ok(()) } else { Err(GraphError::NonFinie) }
+    if p.iter().all(|c| c.is_finite()) { Ok(()) } else { Err(GraphError::NotFinite) }
 }
 
 #[cfg(test)]
 mod tests_ableton {
     use super::*;
 
-    fn reglages() -> Ableton {
+    fn settings() -> Ableton {
         Ableton {
             scenes: vec!["scenes/intro.projekt".into(), String::new(), "scenes/drop.projekt".into()],
-            noms_slots: BTreeMap::from([(1, "Kick".to_string()), (2, "  ".to_string())]),
+            slot_names: BTreeMap::from([(1, "Kick".to_string()), (2, "  ".to_string())]),
         }
     }
 
     #[test]
-    fn la_scene_n_est_l_entree_n_moins_un() {
-        let a = reglages();
+    fn scene_n_is_entry_n_minus_one() {
+        let a = settings();
         assert_eq!(a.scene(1), Some("scenes/intro.projekt"));
         assert_eq!(a.scene(2), None, "entrée vide : aucune scène");
         assert_eq!(a.scene(3), Some("scenes/drop.projekt"));
         assert_eq!(a.scene(0), None);
         assert_eq!(a.scene(4), None);
-        assert_eq!(a.nom_slot(1), Some("Kick"));
-        assert_eq!(a.nom_slot(2), None, "nom blanc : ignoré");
+        assert_eq!(a.slot_name(1), Some("Kick"));
+        assert_eq!(a.slot_name(2), None, "nom blanc : ignoré");
     }
 
     #[test]
-    fn un_graphe_sans_reglages_ne_les_ecrit_pas() {
+    fn graph_without_settings_does_not_write_them() {
         let g = Graph::new();
         assert!(!g.to_json().contains("ableton"));
-        let vieux = Graph::from_json(&g.to_json()).unwrap();
-        assert!(vieux.ableton().est_vide());
+        let old = Graph::from_json(&g.to_json()).unwrap();
+        assert!(old.ableton().is_empty());
     }
 
     #[test]
-    fn les_reglages_font_l_aller_retour_json() {
+    fn settings_round_trip_through_json() {
         let mut g = Graph::new();
-        g.apply(Command::SetAbleton { ableton: reglages() }).unwrap();
+        g.apply(Command::SetAbleton { ableton: settings() }).unwrap();
         let json = g.to_json();
-        let relu = Graph::from_json(&json).unwrap();
-        assert_eq!(relu.ableton(), &reglages());
-        assert_eq!(relu, g);
+        let reloaded = Graph::from_json(&json).unwrap();
+        assert_eq!(reloaded.ableton(), &settings());
+        assert_eq!(reloaded, g);
     }
 
     #[test]
-    fn une_commande_se_defait_et_se_rejoue() {
+    fn a_command_can_be_undone_and_replayed() {
         let mut g = Graph::new();
-        let a = g.apply(Command::SetAbleton { ableton: reglages() }).unwrap();
+        let a = g.apply(Command::SetAbleton { ableton: settings() }).unwrap();
         assert!(a.touched.is_empty());
         g.apply(a.inverse.clone()).unwrap();
-        assert!(g.ableton().est_vide());
+        assert!(g.ableton().is_empty());
         g.apply(a.forward.clone()).unwrap();
-        assert_eq!(g.ableton(), &reglages());
+        assert_eq!(g.ableton(), &settings());
+    }
+}
+
+/// Rejects files of an earlier format version (French JSON fields), before any reading:
+/// they would not load, and the message points to the conversion script.
+pub(crate) fn reject_legacy(json: &str) -> Result<(), GraphError> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Ok(());
+    };
+    let legacy_format = value.get("format").and_then(|f| f.as_str()) == Some("projekt.composant");
+    match value.get("version").and_then(|v| v.as_u64()) {
+        Some(v) if v >= 1 && v < u64::from(MODEL_VERSION) => Err(GraphError::LegacyFormat(v as u32)),
+        _ if legacy_format => Err(GraphError::LegacyFormat(1)),
+        _ => Ok(()),
     }
 }

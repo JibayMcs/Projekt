@@ -1,4 +1,4 @@
-//! `geometrie.transformation` : position, rotation (degrés, X puis Y puis Z) et échelle d'une
+//! `geometry.transform` : position, rotation (degrés, X puis Y puis Z) et échelle d'une
 //! géométrie. Le maillage est partagé avec l'entrée : seules les matrices des instances changent.
 
 use std::rc::Rc;
@@ -12,23 +12,23 @@ use crate::{Contexte, operateur};
 struct Transformation;
 
 impl Producteur for Transformation {
-    const ENTREES: &'static [&'static str] = &["entree"];
+    const ENTREES: &'static [&'static str] = &["input"];
 
     fn produire(&mut self, ctx: &Contexte<'_>) -> Result<Geometrie, String> {
-        let entree = ctx.geometrie("entree").ok_or("l'entrée n'a pas de géométrie")?;
+        let entree = ctx.geometrie("input").ok_or("l'entrée n'a pas de géométrie")?;
         let p = &ctx.params;
-        let e = p.float("echelle");
+        let e = p.float("scale");
         let m = matrice_trs(
             [p.float("position_x"), p.float("position_y"), p.float("position_z")],
             [p.float("rotation_x"), p.float("rotation_y"), p.float("rotation_z")],
-            [e * p.float("echelle_x"), e * p.float("echelle_y"), e * p.float("echelle_z")],
+            [e * p.float("scale_x"), e * p.float("scale_y"), e * p.float("scale_z")],
         );
         let instances = entree.instances.iter().map(|i| Instance { matrice: multiplier(&m, &i.matrice), couleur: i.couleur }).collect();
         Ok(Geometrie::avec_instances(Rc::clone(&entree.maillage), instances).heritant_de(&entree))
     }
 }
 
-operateur!("geometrie.transformation", NoeudGeometrie<Transformation>);
+operateur!("geometry.transform", NoeudGeometrie<Transformation>);
 
 #[cfg(test)]
 mod tests {
@@ -42,12 +42,12 @@ mod tests {
     fn la_transformation_deplace_les_instances_sans_copier_le_maillage() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let cube = ajouter(&mut g, "geometrie.cube");
-        let t = ajouter(&mut g, "geometrie.transformation");
-        lier(&mut g, cube, t, "entree");
+        let cube = ajouter(&mut g, "geometry.cube");
+        let t = ajouter(&mut g, "geometry.transform");
+        lier(&mut g, cube, t, "input");
         param(&mut g, t, "position_x", ParamValue::Float(3.0));
         param(&mut g, t, "rotation_z", ParamValue::Float(90.0));
-        param(&mut g, t, "echelle", ParamValue::Float(2.0));
+        param(&mut g, t, "scale", ParamValue::Float(2.0));
         e.evaluate(g.graph(), 0.0, &[t]).unwrap();
         assert_eq!(e.erreur(t), None);
         let (a, b) = (e.geometrie(cube).unwrap().clone(), e.geometrie(t).unwrap().clone());
@@ -62,7 +62,7 @@ mod tests {
     fn sans_entree_reliee_le_noeud_est_en_erreur() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let t = ajouter(&mut g, "geometrie.transformation");
+        let t = ajouter(&mut g, "geometry.transform");
         e.evaluate(g.graph(), 0.0, &[t]).unwrap();
         assert!(e.erreur(t).is_some_and(|m| m.contains("non reliée")));
     }

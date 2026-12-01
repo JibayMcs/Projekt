@@ -1,5 +1,5 @@
-//! Matériaux et lumières de la scène 3D : ce que portent les nœuds `geometrie.materiau` et
-//! `geometrie.lumiere` jusqu'au nœud `texture.rendu3d`. Ce sont des valeurs de port
+//! Matériaux et lumières de la scène 3D : ce que portent les nœuds `geometry.material` et
+//! `geometry.light` jusqu'au nœud `texture.render3d`. Ce sont des valeurs de port
 //! `Geometrie` (voir [`crate::Geometrie`]) : un matériau est posé sur une géométrie, une
 //! lumière est une géométrie vide.
 

@@ -177,7 +177,7 @@ pub fn resume(snap: &LinkSnapshot, table: &Ableton) -> Resume {
             let kind = snap.slot(s).map(|x| x.kind.clone()).unwrap_or_default();
             SlotActif {
                 slot: s,
-                nom: table.nom_slot(s).map_or_else(|| format!("slot {s}"), str::to_string),
+                nom: table.slot_name(s).map_or_else(|| format!("slot {s}"), str::to_string),
                 kind,
                 notes_tenues: snap.slot(s).map_or(0, |x| x.held().len()),
             }
@@ -226,7 +226,7 @@ mod tests {
     fn table() -> Ableton {
         Ableton {
             scenes: vec!["scenes/intro.projekt".into(), String::new(), "scenes/drop.projekt".into()],
-            noms_slots: BTreeMap::from([(1, "Kick".to_string())]),
+            slot_names: BTreeMap::from([(1, "Kick".to_string())]),
         }
     }
 
@@ -280,11 +280,11 @@ mod tests {
     fn une_scene_hors_du_dossier_du_projet_est_refusee() {
         let mut p = Pilotage::default();
         for mauvais in ["/etc/scene.projekt", "../autre/scene.projekt", "scenes/../../scene.projekt"] {
-            let table = Ableton { scenes: vec![mauvais.into()], noms_slots: Default::default() };
+            let table = Ableton { scenes: vec![mauvais.into()], slot_names: Default::default() };
             assert_eq!(p.traiter(Control::Scene(1), &table, Some(&dossier()), false), None, "{mauvais}");
             assert!(p.message.contains("refusée") && p.message.contains("relatif"), "{}", p.message);
         }
-        let ok = Ableton { scenes: vec!["./scenes/intro.projekt".into()], noms_slots: Default::default() };
+        let ok = Ableton { scenes: vec!["./scenes/intro.projekt".into()], slot_names: Default::default() };
         assert!(p.traiter(Control::Scene(1), &ok, Some(&dossier()), false).is_some());
     }
 

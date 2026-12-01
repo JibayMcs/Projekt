@@ -1,4 +1,4 @@
-//! `texture.degrade` : dégradé linéaire, radial ou angulaire entre deux couleurs
+//! `texture.gradient` : dégradé linéaire, radial ou angulaire entre deux couleurs
 //! (opérateur plein écran, sans entrée).
 
 use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
@@ -37,18 +37,18 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 
     fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
         let p = &ctx.params;
-        let c = p.vec2("centre");
+        let c = p.vec2("center");
         Uniformes {
-            p: [p.entier("forme") as f32, p.entier("repetition") as f32, p.float("angle").to_radians(), p.float("milieu")],
+            p: [p.entier("shape") as f32, p.entier("repeat") as f32, p.float("angle").to_radians(), p.float("midpoint")],
             q: [c[0], c[1], 0.0, 0.0],
-            r: p.couleur("couleur_a"),
-            s: p.couleur("couleur_b"),
+            r: p.couleur("color_a"),
+            s: p.couleur("color_b"),
             ..Default::default()
         }
     }
 }
 
-plein_ecran!("texture.degrade", Degrade);
+plein_ecran!("texture.gradient", Degrade);
 
 #[cfg(test)]
 mod tests {
@@ -59,9 +59,9 @@ mod tests {
     fn degrade_lineaire_de_rouge_a_bleu() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let d = ajouter(&mut g, "texture.degrade");
-        param(&mut g, d, "couleur_a", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        param(&mut g, d, "couleur_b", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+        let d = ajouter(&mut g, "texture.gradient");
+        param(&mut g, d, "color_a", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        param(&mut g, d, "color_b", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
         e.evaluate(g.graph(), 0.0, &[d]).unwrap();
         let img = e.read_rgba8(d).unwrap();
         let gauche = img.get_pixel(0, 18).0;

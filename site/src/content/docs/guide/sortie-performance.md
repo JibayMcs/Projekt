@@ -7,7 +7,7 @@ sidebar:
 
 ## Envoyer l'image sur un écran
 
-Le nœud **Sortie écran** (`sortie.ecran`) est la porte de sortie. Chaque nœud de ce type a sa **propre fenêtre**. Vous pouvez donc avoir une sortie pour le projecteur et une autre pour un écran de contrôle.
+Le nœud **Sortie écran** (`output.screen`) est la porte de sortie. Chaque nœud de ce type a sa **propre fenêtre**. Vous pouvez donc avoir une sortie pour le projecteur et une autre pour un écran de contrôle.
 
 1. Reliez l'image voulue à l'entrée `entree` de la Sortie écran.
 2. Menu **Sortie** : cochez la fenêtre de la sortie. Une fenêtre s'ouvre (« Ouvrir toutes les sorties » les ouvre toutes).

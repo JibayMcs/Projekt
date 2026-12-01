@@ -224,7 +224,7 @@ mod tests {
             &mut g,
             s,
             "code",
-            ParamValue::Texte("vec4 image(vec2 uv, float t) { return vec4(p1, uv.x, 0.0, 1.0); }".into()),
+            ParamValue::Text("vec4 image(vec2 uv, float t) { return vec4(p1, uv.x, 0.0, 1.0); }".into()),
         );
         param(&mut g, s, "p1", ParamValue::Float(1.0));
         e.evaluate(g.graph(), 0.0, &[s]).unwrap();
@@ -240,7 +240,7 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let s = ajouter(&mut g, "texture.glsl");
-        param(&mut g, s, "code", ParamValue::Texte("vec4 image(vec2 uv, float t) { return vec4(0.0, 1.0, 0.0, 1.0); }".into()));
+        param(&mut g, s, "code", ParamValue::Text("vec4 image(vec2 uv, float t) { return vec4(0.0, 1.0, 0.0, 1.0); }".into()));
         e.evaluate(g.graph(), 0.0, &[s]).unwrap();
         assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [0, 255, 0, 255]);
 
@@ -249,7 +249,7 @@ mod tests {
             &mut g,
             s,
             "code",
-            ParamValue::Texte("vec4 image(vec2 uv, float t) {\n    return vec4(inconnue, 1.0, 1.0, 1.0);\n}".into()),
+            ParamValue::Text("vec4 image(vec2 uv, float t) {\n    return vec4(inconnue, 1.0, 1.0, 1.0);\n}".into()),
         );
         e.evaluate(g.graph(), 0.1, &[s]).expect("le rendu ne s'arrête pas");
         let msg = e.erreur(s).expect("erreur rapportée sur le nœud").to_string();
@@ -258,7 +258,7 @@ mod tests {
         assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [0, 255, 0, 255]);
 
         // Correction : l'erreur disparaît et l'image change.
-        param(&mut g, s, "code", ParamValue::Texte("vec4 image(vec2 uv, float t) { return vec4(1.0, 0.0, 0.0, 1.0); }".into()));
+        param(&mut g, s, "code", ParamValue::Text("vec4 image(vec2 uv, float t) { return vec4(1.0, 0.0, 0.0, 1.0); }".into()));
         e.evaluate(g.graph(), 0.2, &[s]).unwrap();
         assert!(e.erreur(s).is_none());
         assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [255, 0, 0, 255]);

@@ -4,22 +4,22 @@
 
 use egui::{Color32, RichText};
 use projekt_engine::Engine;
-use projekt_graph::{Command, Graph, History, Liaison, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
+use projekt_graph::{Command, Graph, History, Binding, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
 
 use crate::sync::appliquer;
 
 /// Vrai si le paramètre peut être lié à un canal (numérique).
 pub fn est_liable(p: &ParamDef) -> bool {
-    p.choix.is_empty() && matches!(p.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Couleur)
+    p.choices.is_empty() && matches!(p.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Color)
 }
 
 /// Nœuds du graphe qui produisent des canaux (sources possibles d'une liaison), au niveau
 /// du nœud `cible` (une liaison ne traverse pas la frontière d'un composant).
 pub fn sources(g: &Graph, cible: NodeId) -> Vec<(NodeId, String)> {
-    let niveau = g.parent_de(cible);
-    g.enfants(niveau)
-        .filter(|n| registry().get(&n.kind).is_some_and(|k| k.sorties.iter().any(|s| s.type_ == PortType::Canaux)))
-        .map(|n| (n.id, n.nom.clone()))
+    let niveau = g.parent_of(cible);
+    g.children(niveau)
+        .filter(|n| registry().get(&n.kind).is_some_and(|k| k.outputs.iter().any(|s| s.type_ == PortType::Channels)))
+        .map(|n| (n.id, n.name.clone()))
         .collect()
 }
 
@@ -30,26 +30,26 @@ pub fn texte_valeur(v: &ParamValue) -> String {
         ParamValue::Int(x) => format!("{x}"),
         ParamValue::Vec2(x) => crate::theme::format_valeur(x[0]),
         ParamValue::Vec3(x) => crate::theme::format_valeur(x[0]),
-        ParamValue::Couleur(x) => crate::theme::format_valeur(x[0]),
+        ParamValue::Color(x) => crate::theme::format_valeur(x[0]),
         _ => String::new(),
     }
 }
 
 /// Résumé d'une liaison pour la pastille du graphe : « param <- Source.canal ».
-pub fn resume(g: &Graph, param: &str, l: &Liaison) -> String {
-    let source = g.node(l.source).map_or("?", |n| n.nom.as_str());
-    format!("{param} <- {source}.{}", l.canal)
+pub fn resume(g: &Graph, param: &str, l: &Binding) -> String {
+    let source = g.node(l.source).map_or("?", |n| n.name.as_str());
+    format!("{param} <- {source}.{}", l.channel)
 }
 
 /// Source d'une liaison : « Source.canal ».
-pub fn source_canal(g: &Graph, l: &Liaison) -> String {
-    format!("{}.{}", g.node(l.source).map_or("?", |n| n.nom.as_str()), l.canal)
+pub fn source_canal(g: &Graph, l: &Binding) -> String {
+    format!("{}.{}", g.node(l.source).map_or("?", |n| n.name.as_str()), l.channel)
 }
 
 /// Ligne de liaison sous le contrôle d'un paramètre. Renvoie un message d'erreur éventuel.
 pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: &ParamDef, geste: u64) -> Option<String> {
     let mut erreur = None;
-    let existante = h.graph().node(n).and_then(|x| x.liaisons.get(&p.id)).cloned();
+    let existante = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).cloned();
     let Some(mut l) = existante else {
         ui.horizontal(|ui| {
             ui.menu_button("Lier à un canal", |ui| {
@@ -65,7 +65,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
                         }
                         for c in canaux {
                             if ui.button(&c).clicked() {
-                                let cmd = Command::BindParam { node: n, param: p.id.clone(), liaison: Liaison::new(src, &c) };
+                                let cmd = Command::BindParam { node: n, param: p.id.clone(), binding: Binding::new(src, &c) };
                                 if let Err(e) = appliquer(h, cmd, None) {
                                     erreur = Some(e);
                                 }
@@ -97,7 +97,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
         });
         // Nœud source et canal.
         let sources = sources(g, n);
-        let nom_source = |id: NodeId| g.node(id).map_or_else(|| "?".to_string(), |x| x.nom.clone());
+        let nom_source = |id: NodeId| g.node(id).map_or_else(|| "?".to_string(), |x| x.name.clone());
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt(("liaison-source", n.0, &p.id))
                 .selected_text(nom_source(l.source))
@@ -110,10 +110,10 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
                     }
                 });
             let canaux: Vec<String> = moteur.canaux(l.source).iter().map(|(c, _)| c.clone()).collect();
-            egui::ComboBox::from_id_salt(("liaison-canal", n.0, &p.id)).selected_text(l.canal.clone()).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(("liaison-canal", n.0, &p.id)).selected_text(l.channel.clone()).show_ui(ui, |ui| {
                 for c in &canaux {
-                    if ui.selectable_label(*c == l.canal, c).clicked() && *c != l.canal {
-                        l.canal = c.clone();
+                    if ui.selectable_label(*c == l.channel, c).clicked() && *c != l.channel {
+                        l.channel = c.clone();
                         a_changer = true;
                     }
                 }
@@ -121,17 +121,17 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
         });
         ui.horizontal(|ui| {
             ui.label("Échelle");
-            a_changer |= ui.add(egui::DragValue::new(&mut l.echelle).speed(0.01)).changed();
+            a_changer |= ui.add(egui::DragValue::new(&mut l.scale).speed(0.01)).changed();
             ui.label("Décalage");
-            a_changer |= ui.add(egui::DragValue::new(&mut l.decalage).speed(0.01)).changed();
+            a_changer |= ui.add(egui::DragValue::new(&mut l.offset).speed(0.01)).changed();
         });
         ui.horizontal(|ui| {
-            let mut bornee = l.plage.is_some();
+            let mut bornee = l.range.is_some();
             if ui.checkbox(&mut bornee, "Borner").changed() {
-                l.plage = bornee.then(|| [p.min.unwrap_or(0.0), p.max.unwrap_or(1.0)]);
+                l.range = bornee.then(|| [p.min.unwrap_or(0.0), p.max.unwrap_or(1.0)]);
                 a_changer = true;
             }
-            if let Some(pl) = &mut l.plage {
+            if let Some(pl) = &mut l.range {
                 a_changer |= ui.add(egui::DragValue::new(&mut pl[0]).speed(0.01)).changed();
                 ui.label("à");
                 a_changer |= ui.add(egui::DragValue::new(&mut pl[1]).speed(0.01)).changed();
@@ -147,7 +147,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
     let cmd = if delier {
         Some(Command::UnbindParam { node: n, param: p.id.clone() })
     } else if a_changer {
-        Some(Command::BindParam { node: n, param: p.id.clone(), liaison: l })
+        Some(Command::BindParam { node: n, param: p.id.clone(), binding: l })
     } else {
         None
     };

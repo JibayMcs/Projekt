@@ -18,7 +18,7 @@
 
 use std::rc::Rc;
 
-use projekt_graph::FormatTexture;
+use projekt_graph::TextureFormat;
 
 use crate::compute::PipelineCompute;
 use crate::etat_gpu::EtatGpu;
@@ -26,7 +26,7 @@ use crate::liaisons::{Liaison, TypeLiaison};
 use crate::{Contexte, Operateur, Resultat, TextureNoeud, Uniformes, entete, operateur};
 
 /// Format des grilles de mouvement estimé et des images réduites (stockage compute, échantillonnable).
-const FORMAT_CHAMP: FormatTexture = FormatTexture::Rgba16Float;
+const FORMAT_CHAMP: TextureFormat = TextureFormat::Rgba16Float;
 
 /// Passe de réduction : luminance de l'image par moyenne de blocs `u.x` x `u.x`. Écrit (l, l, l, 1).
 const REDUCTION: &str = r#"
@@ -179,7 +179,7 @@ fn lisser(@builtin(global_invocation_id) id: vec3<u32>) {
 const COPIE: &str = r#"
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    return textureSampleLevel(entree, smp, in.uv, 0.0);
+    return textureSampleLevel(input, smp, in.uv, 0.0);
 }
 "#;
 
@@ -199,11 +199,11 @@ fn hachage(x: u32) -> u32 {
 
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    let cur = textureSampleLevel(entree, smp, in.uv, 0.0);
+    let cur = textureSampleLevel(input, smp, in.uv, 0.0);
     if (u.q.w > 0.5) {
         return cur;
     }
-    let m = textureSampleLevel(mouvement, smp, in.uv, 0.0).xy * u.p.y * u.q.xy;
+    let m = textureSampleLevel(motion, smp, in.uv, 0.0).xy * u.p.y * u.q.xy;
     let deplacee = textureSampleLevel(moshe, smp, clamp(in.uv - m, vec2<f32>(0.0), vec2<f32>(1.0)), 0.0);
     var r = mix(cur, deplacee, u.p.x);
     if (u.p.w > 0.0) {
@@ -222,7 +222,7 @@ const SORTIE: &str = r#"
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     let m = textureSampleLevel(moshe, smp, in.uv, 0.0);
-    let cur = textureSampleLevel(entree, smp, in.uv, 0.0);
+    let cur = textureSampleLevel(input, smp, in.uv, 0.0);
     return mix(m, cur, u.p.x);
 }
 "#;
@@ -482,28 +482,28 @@ impl Operateur for Datamosh {
     }
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
-        if ctx.texture("entree").is_none() {
+        if ctx.texture("input").is_none() {
             return Err("l'entrée image n'est pas reliée".into());
         }
         let sortie = ctx.texture_sortie()?;
         let (l, h, f) = (sortie.largeur, sortie.hauteur, sortie.format);
         let sortie_vue = sortie.vue.clone();
-        let entree = ctx.vue_ou_vide("entree");
+        let entree = ctx.vue_ou_vide("input");
 
         let p = &ctx.params;
         let (figer, intensite, amplification) = (
-            p.float("figer"),
-            p.float("intensite"),
+            p.float("freeze"),
+            p.float("intensity"),
             p.float("amplification"),
         );
         let (melange, injection, lissage) =
-            (p.float("melange"), p.float("injection"), p.float("lissage"));
-        let bloc = if p.entier("taille_blocs") == 1 {
+            (p.float("blend"), p.float("injection"), p.float("smoothing"));
+        let bloc = if p.entier("block_size") == 1 {
             16u32
         } else {
             8
         };
-        let fine = p.entier("qualite_mouvement") != 1;
+        let fine = p.entier("motion_quality") != 1;
         // Dépendance au temps : `figer` et `injection` sont des taux « par image à 60 i/s ».
         // Pour une cadence différente, on les ramène à la durée écoulée (`k` images de 60 i/s) :
         // 1 - (1 - x)^k. Un dt nul n'avance jamais l'historique existant (voir le gel plus bas) :
@@ -511,14 +511,14 @@ impl Operateur for Datamosh {
         let k = if ctx.dt > 0.0 { ctx.dt * 60.0 } else { 1.0 };
         let (figer, injection) = (par_image(figer, k), par_image(injection, k));
 
-        let p_copie = ctx.pipeline("texture.datamosh.copie", &["entree"], || {
-            format!("{}{COPIE}", entete(&["entree"]))
+        let p_copie = ctx.pipeline("texture.datamosh.copie", &["input"], || {
+            format!("{}{COPIE}", entete(&["input"]))
         })?;
-        let noms = ["entree", "moshe", "mouvement"];
+        let noms = ["input", "moshe", "motion"];
         let p_moshe = ctx.pipeline("texture.datamosh.moshe", &noms, || {
             format!("{}{MOSHE}", entete(&noms))
         })?;
-        let noms_sortie = ["moshe", "entree"];
+        let noms_sortie = ["moshe", "input"];
         let p_sortie = ctx.pipeline("texture.datamosh.sortie", &noms_sortie, || {
             format!("{}{SORTIE}", entete(&noms_sortie))
         })?;
@@ -527,7 +527,7 @@ impl Operateur for Datamosh {
         // (copie, estimation, moshe, sortie) : une erreur laisse les historiques intacts, et
         // l'image suivante lit bien l'image précédente.
         let externe = ctx
-            .texture("mouvement")
+            .texture("motion")
             .map(|t| (t.vue.clone(), t.largeur, t.hauteur));
         // Rien à estimer si le mouvement est fourni, ou si l'image n'est pas figée (figer 0 : la
         // sortie est l'entrée).
@@ -563,9 +563,9 @@ impl Operateur for Datamosh {
         // Historiques : l'image moshée et la copie de l'entrée (pour estimer le mouvement).
         let (hm, moshe_neuf) = self.etat.texture_historique(ctx.device, "moshe", l, h, f);
         let (moshe_prec, moshe_ecr) = (hm.precedente().vue.clone(), hm.ecriture().vue.clone());
-        let (he, entree_neuf) = self.etat.texture_historique(ctx.device, "entree", l, h, f);
+        let (he, entree_neuf) = self.etat.texture_historique(ctx.device, "input", l, h, f);
         let (entree_prec, entree_ecr) = (he.precedente().vue.clone(), he.ecriture().vue.clone());
-        let cle = ctx.params.booleen("reinitialiser") || moshe_neuf || entree_neuf;
+        let cle = ctx.params.booleen("reset") || moshe_neuf || entree_neuf;
 
         // Temps figé (dt = 0) sur un historique existant : une réévaluation au même instant (pause,
         // aperçu) ne doit pas faire couler l'image. La sortie reprend l'image moshée déjà calculée,
@@ -642,7 +642,7 @@ impl Operateur for Datamosh {
             .0
             .permuter();
         self.etat
-            .texture_historique(ctx.device, "entree", l, h, f)
+            .texture_historique(ctx.device, "input", l, h, f)
             .0
             .permuter();
         Ok(Resultat::Image)
@@ -670,20 +670,20 @@ mod tests {
     /// de la sortie 64 pixels de large avec une amplification de 8) ; `figer` à régler.
     fn montage(avec_mouvement: bool, figer: f32) -> (History, NodeId, NodeId) {
         let mut g = History::new(Graph::new());
-        let source = ajouter(&mut g, "texture.degrade");
+        let source = ajouter(&mut g, "texture.gradient");
         let dm = ajouter(&mut g, "texture.datamosh");
-        lier(&mut g, source, dm, "entree");
+        lier(&mut g, source, dm, "input");
         if avec_mouvement {
-            let mv = ajouter(&mut g, "texture.couleur");
+            let mv = ajouter(&mut g, "texture.color");
             param(
                 &mut g,
                 mv,
-                "couleur",
-                ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]),
+                "color",
+                ParamValue::Color([1.0, 0.0, 0.0, 1.0]),
             );
-            lier(&mut g, mv, dm, "mouvement");
+            lier(&mut g, mv, dm, "motion");
         }
-        param(&mut g, dm, "figer", ParamValue::Float(figer));
+        param(&mut g, dm, "freeze", ParamValue::Float(figer));
         param(&mut g, dm, "amplification", ParamValue::Float(8.0));
         (g, source, dm)
     }
@@ -742,7 +742,7 @@ mod tests {
             e.evaluate(g.graph(), t as f32, &[dm, source]).unwrap();
         }
         assert!(!proche(pixel(&e, dm, 20), pixel(&e, source, 20)));
-        param(&mut g, dm, "reinitialiser", ParamValue::Bool(true));
+        param(&mut g, dm, "reset", ParamValue::Bool(true));
         e.evaluate(g.graph(), 3.0, &[dm, source]).unwrap();
         assert!(proche(pixel(&e, dm, 20), pixel(&e, source, 20)));
     }
@@ -784,16 +784,16 @@ mod tests {
                 &mut g,
                 source,
                 "code",
-                ParamValue::Texte(
+                ParamValue::Text(
                     "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { let v = 0.2 * t; return vec4<f32>(v, v, v, 1.0); }"
                         .into(),
                 ),
             );
             let dm = ajouter(&mut g, "texture.datamosh");
-            lier(&mut g, source, dm, "entree");
-            param(&mut g, dm, "figer", ParamValue::Float(0.1));
+            lier(&mut g, source, dm, "input");
+            param(&mut g, dm, "freeze", ParamValue::Float(0.1));
             param(&mut g, dm, "injection", ParamValue::Float(0.0));
-            param(&mut g, dm, "melange", ParamValue::Float(0.0));
+            param(&mut g, dm, "blend", ParamValue::Float(0.0));
             e.evaluate(g.graph(), 0.0, &[dm]).unwrap();
             for i in 1..=cadence {
                 e.evaluate(g.graph(), i as f32 / cadence as f32, &[dm]).unwrap();
@@ -834,17 +834,17 @@ mod tests {
                 &mut g,
                 source,
                 "code",
-                ParamValue::Texte(
+                ParamValue::Text(
                     "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { let x = uv.x * 160.0 - 480.0 * t; let y = uv.y * 112.0; let v = 0.5 + 0.25 * sin(x * 0.21) + 0.25 * sin(x * 0.07 + y * 0.13); return vec4<f32>(v, v, v, 1.0); }"
                         .into(),
                 ),
             );
             let dm = ajouter(&mut g, "texture.datamosh");
-            lier(&mut g, source, dm, "entree");
-            param(&mut g, dm, "figer", ParamValue::Float(0.5));
+            lier(&mut g, source, dm, "input");
+            param(&mut g, dm, "freeze", ParamValue::Float(0.5));
             param(&mut g, dm, "injection", ParamValue::Float(0.0));
-            param(&mut g, dm, "melange", ParamValue::Float(0.0));
-            param(&mut g, dm, "qualite_mouvement", ParamValue::Int(0));
+            param(&mut g, dm, "blend", ParamValue::Float(0.0));
+            param(&mut g, dm, "motion_quality", ParamValue::Int(0));
             e.evaluate(g.graph(), 0.0, &[dm]).unwrap();
             for i in 1..=cadence {
                 e.evaluate(g.graph(), i as f32 / cadence as f32, &[dm]).unwrap();

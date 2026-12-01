@@ -134,14 +134,14 @@ pub(crate) fn source(corps: &str) -> String {
 pub(crate) fn camera(ctx: &Contexte<'_>, aspect: f32) -> Camera {
     let p = ctx.params;
     let lie = |nom: &str| ctx.canal("camera", nom);
-    let azimut = lie("azimut").unwrap_or_else(|| p.float("azimut") + p.float("rotation") * ctx.temps);
+    let azimut = lie("azimuth").unwrap_or_else(|| p.float("azimuth") + p.float("rotation") * ctx.temps);
     let elevation = lie("elevation").unwrap_or_else(|| p.float("elevation"));
     let distance = lie("distance").unwrap_or_else(|| p.float("distance")).max(0.1);
-    let champ = lie("champ").unwrap_or_else(|| p.float("champ")).clamp(5.0, 120.0);
+    let champ = lie("fov").unwrap_or_else(|| p.float("fov")).clamp(5.0, 120.0);
     let cible = [
-        lie("cible_x").unwrap_or_else(|| p.float("cible_x")),
-        lie("cible_y").unwrap_or_else(|| p.float("cible_y")),
-        lie("cible_z").unwrap_or_else(|| p.float("cible_z")),
+        lie("target_x").unwrap_or_else(|| p.float("target_x")),
+        lie("target_y").unwrap_or_else(|| p.float("target_y")),
+        lie("target_z").unwrap_or_else(|| p.float("target_z")),
     ];
     Camera::orbite(cible, distance, azimut, elevation, champ, aspect)
 }
@@ -150,8 +150,8 @@ pub(crate) fn camera(ctx: &Contexte<'_>, aspect: f32) -> Camera {
 pub(crate) fn grille(ctx: &Contexte<'_>) -> (u32, u32) {
     let borner = |v: i32| v.clamp(2, 512) as u32;
     (
-        borner(ctx.params.entier("grille_largeur")),
-        borner(ctx.params.entier("grille_hauteur")),
+        borner(ctx.params.entier("grid_width")),
+        borner(ctx.params.entier("grid_height")),
     )
 }
 

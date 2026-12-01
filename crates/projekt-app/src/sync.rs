@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use egui::pos2;
 use egui_snarl::{InPinId, NodeId as SNode, OutPinId, Snarl};
-use projekt_graph::{Command, CommentId, Commentaire, GenreCommentaire, Graph, History, Link, NodeId, ParamValue};
+use projekt_graph::{Command, CommentId, Comment, CommentKind, Graph, History, Link, NodeId, ParamValue};
 
 /// Écart de position (en unités de graphe) en dessous duquel on ne génère pas de `MoveNode`.
 const SEUIL_DEPLACEMENT: f32 = 0.01;
@@ -80,7 +80,7 @@ impl Miroir {
         self.revision = Some(graphe.revision());
         // Composant affiché disparu (annulation, suppression) : retour au plus proche ancêtre.
         if let Some(c) = self.niveau
-            && !graphe.est_composant(c)
+            && !graphe.is_component(c)
         {
             self.niveau = None;
             self.snarl = Snarl::new();
@@ -95,7 +95,7 @@ impl Miroir {
                 self.snarl.remove_node(s);
             }
         }
-        for n in graphe.enfants(niveau) {
+        for n in graphe.children(niveau) {
             let pos = vers_editeur(n.position);
             match self.ids.get(&n.id) {
                 Some(s) => {
@@ -150,19 +150,19 @@ impl Miroir {
 }
 
 pub fn index_sortie(g: &Graph, n: NodeId, port: &str) -> Option<usize> {
-    g.sorties_de(n).iter().position(|p| p.nom == port)
+    g.outputs_of(n).iter().position(|p| p.name == port)
 }
 
 pub fn index_entree(g: &Graph, n: NodeId, port: &str) -> Option<usize> {
-    g.entrees_de(n).iter().position(|p| p.nom == port)
+    g.inputs_of(n).iter().position(|p| p.name == port)
 }
 
 pub fn nom_sortie(g: &Graph, n: NodeId, index: usize) -> Option<String> {
-    g.sorties_de(n).get(index).map(|p| p.nom.clone())
+    g.outputs_of(n).get(index).map(|p| p.name.clone())
 }
 
 pub fn nom_entree(g: &Graph, n: NodeId, index: usize) -> Option<String> {
-    g.entrees_de(n).get(index).map(|p| p.nom.clone())
+    g.inputs_of(n).get(index).map(|p| p.name.clone())
 }
 
 // ---------------------------------------------------------------------------
@@ -261,11 +261,11 @@ pub fn boite_noeuds(g: &Graph, ids: &[NodeId]) -> Option<([f32; 2], [f32; 2])> {
 }
 
 /// Nœuds dont la position (coin haut gauche) est dans le cadre : ceux qu'il regroupe.
-pub fn noeuds_dans_cadre(g: &Graph, cadre: &Commentaire) -> Vec<NodeId> {
-    g.enfants(cadre.parent)
+pub fn noeuds_dans_cadre(g: &Graph, cadre: &Comment) -> Vec<NodeId> {
+    g.children(cadre.parent)
         .filter(|n| {
-            (cadre.position[0]..=cadre.position[0] + cadre.taille[0]).contains(&n.position[0])
-                && (cadre.position[1]..=cadre.position[1] + cadre.taille[1]).contains(&n.position[1])
+            (cadre.position[0]..=cadre.position[0] + cadre.size[0]).contains(&n.position[0])
+                && (cadre.position[1]..=cadre.position[1] + cadre.size[1]).contains(&n.position[1])
         })
         .map(|n| n.id)
         .collect()
@@ -274,21 +274,21 @@ pub fn noeuds_dans_cadre(g: &Graph, cadre: &Commentaire) -> Vec<NodeId> {
 /// Cadre nommé autour des nœuds donnés (marge de 30, bandeau de titre au-dessus).
 pub fn commande_encadrer(g: &Graph, ids: &[NodeId], titre: &str) -> Option<Command> {
     let (min, max) = boite_noeuds(g, ids)?;
-    let mut c = Commentaire::nouveau(
-        GenreCommentaire::Cadre,
+    let mut c = Comment::new(
+        CommentKind::Frame,
         [min[0] - 30.0, min[1] - 60.0],
         [max[0] - min[0] + 60.0, max[1] - min[1] + 90.0],
     );
-    c.titre = titre.into();
-    c.parent = ids.first().and_then(|n| g.parent_de(*n));
-    Some(Command::AddComment { commentaire: c })
+    c.title = titre.into();
+    c.parent = ids.first().and_then(|n| g.parent_of(*n));
+    Some(Command::AddComment { comment: c })
 }
 
 /// Déplace un cadre de `delta` avec les nœuds qu'il regroupe : un seul lot.
 pub fn commande_deplacer_cadre(g: &Graph, id: CommentId, noeuds: &[NodeId], delta: [f32; 2]) -> Option<Command> {
-    let mut c = g.commentaire(id)?.clone();
+    let mut c = g.comment(id)?.clone();
     c.position = [c.position[0] + delta[0], c.position[1] + delta[1]];
-    let mut cmds = vec![Command::UpdateComment { commentaire: c }];
+    let mut cmds = vec![Command::UpdateComment { comment: c }];
     for n in noeuds.iter().filter_map(|n| g.node(*n)) {
         cmds.push(Command::MoveNode { node: n.id, position: [n.position[0] + delta[0], n.position[1] + delta[1]] });
     }
@@ -300,15 +300,15 @@ mod tests {
     use super::*;
 
     fn ajout(h: &mut History, kind: &str, x: f32) -> NodeId {
-        appliquer(h, Command::AddNode { kind: kind.into(), position: [x, 0.0], nom: None }, None).unwrap().unwrap()
+        appliquer(h, Command::AddNode { kind: kind.into(), position: [x, 0.0], name: None }, None).unwrap().unwrap()
     }
 
     #[test]
     fn le_miroir_suit_le_graphe() {
         let mut h = History::new(Graph::new());
-        let b = ajout(&mut h, "texture.bruit", 0.0);
+        let b = ajout(&mut h, "texture.noise", 0.0);
         let m = ajout(&mut h, "texture.mix", 200.0);
-        { let c = commande_relier(h.graph(), (b, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (b, "output"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
         let mut mi = Miroir::nouveau();
         mi.reconcilier(h.graph());
         assert_eq!(mi.snarl.node_ids().count(), 2);
@@ -331,12 +331,12 @@ mod tests {
     #[test]
     fn le_miroir_n_affiche_que_le_composant_ouvert() {
         let mut h = History::new(Graph::new());
-        let b = ajout(&mut h, "texture.bruit", 0.0);
+        let b = ajout(&mut h, "texture.noise", 0.0);
         let m = ajout(&mut h, "texture.mix", 200.0);
-        let s = ajout(&mut h, "sortie.ecran", 400.0);
-        { let c = commande_relier(h.graph(), (b, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
-        { let c = commande_relier(h.graph(), (m, "sortie"), (s, "entree")); appliquer(&mut h, c, None) }.unwrap();
-        let comp = appliquer(&mut h, Command::Group { nodes: vec![m], nom: None }, None).unwrap().unwrap();
+        let s = ajout(&mut h, "output.screen", 400.0);
+        { let c = commande_relier(h.graph(), (b, "output"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (m, "output"), (s, "input")); appliquer(&mut h, c, None) }.unwrap();
+        let comp = appliquer(&mut h, Command::Group { nodes: vec![m], name: None }, None).unwrap().unwrap();
         let mut mi = Miroir::nouveau();
         mi.reconcilier(h.graph());
         // Racine : bruit, composant, sortie ; les liens passent par les ports du composant.
@@ -358,11 +358,11 @@ mod tests {
     #[test]
     fn relier_une_entree_occupee_remplace_le_lien_en_une_entree_d_historique() {
         let mut h = History::new(Graph::new());
-        let b1 = ajout(&mut h, "texture.bruit", 0.0);
-        let b2 = ajout(&mut h, "texture.bruit", 0.0);
+        let b1 = ajout(&mut h, "texture.noise", 0.0);
+        let b2 = ajout(&mut h, "texture.noise", 0.0);
         let m = ajout(&mut h, "texture.mix", 0.0);
-        { let c = commande_relier(h.graph(), (b1, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
-        { let c = commande_relier(h.graph(), (b2, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (b1, "output"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (b2, "output"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
         let l: Vec<_> = h.graph().links().collect();
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].from.node, b2);
@@ -370,22 +370,22 @@ mod tests {
         assert_eq!(h.graph().links().next().unwrap().from.node, b1);
         // Relier à l'identique ne fait rien.
         let rev = h.graph().revision();
-        { let c = commande_relier(h.graph(), (b1, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (b1, "output"), (m, "a")); appliquer(&mut h, c, None) }.unwrap();
         assert_eq!(h.graph().revision(), rev);
     }
 
     #[test]
     fn un_lien_de_types_incompatibles_est_refuse_par_le_graphe() {
         let mut h = History::new(Graph::new());
-        let lfo = ajout(&mut h, "valeur.lfo", 0.0);
+        let lfo = ajout(&mut h, "value.lfo", 0.0);
         let m = ajout(&mut h, "texture.mix", 0.0);
-        assert!({ let c = commande_relier(h.graph(), (lfo, "sortie"), (m, "a")); appliquer(&mut h, c, None) }.is_err());
+        assert!({ let c = commande_relier(h.graph(), (lfo, "output"), (m, "a")); appliquer(&mut h, c, None) }.is_err());
     }
 
     #[test]
     fn un_deplacement_de_l_editeur_devient_un_move_node_unique_par_geste() {
         let mut h = History::new(Graph::new());
-        let n = ajout(&mut h, "texture.bruit", 10.0);
+        let n = ajout(&mut h, "texture.noise", 10.0);
         let mut mi = Miroir::nouveau();
         mi.reconcilier(h.graph());
         let s = mi.snarl_id(n).unwrap();
@@ -407,25 +407,25 @@ mod tests {
         let n = ajout(&mut h, "texture.mix", 0.0);
         for (i, v) in [0.1, 0.2, 0.3, 0.4].into_iter().enumerate() {
             let _ = i;
-            regler(&mut h, n, "facteur", ParamValue::Float(v), 7).unwrap();
+            regler(&mut h, n, "factor", ParamValue::Float(v), 7).unwrap();
         }
-        assert_eq!(h.graph().node(n).unwrap().params["facteur"], ParamValue::Float(0.4));
+        assert_eq!(h.graph().node(n).unwrap().params["factor"], ParamValue::Float(0.4));
         h.undo().unwrap();
-        assert_eq!(h.graph().node(n).unwrap().params["facteur"], ParamValue::Float(0.5));
+        assert_eq!(h.graph().node(n).unwrap().params["factor"], ParamValue::Float(0.5));
         h.redo().unwrap();
-        assert_eq!(h.graph().node(n).unwrap().params["facteur"], ParamValue::Float(0.4));
+        assert_eq!(h.graph().node(n).unwrap().params["factor"], ParamValue::Float(0.4));
         // Un nouveau geste est une nouvelle entrée.
-        regler(&mut h, n, "facteur", ParamValue::Float(0.9), 8).unwrap();
+        regler(&mut h, n, "factor", ParamValue::Float(0.9), 8).unwrap();
         h.undo().unwrap();
-        assert_eq!(h.graph().node(n).unwrap().params["facteur"], ParamValue::Float(0.4));
+        assert_eq!(h.graph().node(n).unwrap().params["factor"], ParamValue::Float(0.4));
     }
 
     #[test]
     fn supprimer_plusieurs_noeuds_s_annule_d_un_coup() {
         let mut h = History::new(Graph::new());
-        let a = ajout(&mut h, "texture.bruit", 0.0);
+        let a = ajout(&mut h, "texture.noise", 0.0);
         let b = ajout(&mut h, "texture.mix", 0.0);
-        { let c = commande_relier(h.graph(), (a, "sortie"), (b, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (a, "output"), (b, "a")); appliquer(&mut h, c, None) }.unwrap();
         appliquer(&mut h, commande_supprimer(&[a, b]), None).unwrap();
         assert_eq!(h.graph().nodes().count(), 0);
         h.undo().unwrap();
@@ -436,9 +436,9 @@ mod tests {
     #[test]
     fn vider_une_entree_retire_ses_liens() {
         let mut h = History::new(Graph::new());
-        let a = ajout(&mut h, "texture.bruit", 0.0);
+        let a = ajout(&mut h, "texture.noise", 0.0);
         let b = ajout(&mut h, "texture.mix", 0.0);
-        { let c = commande_relier(h.graph(), (a, "sortie"), (b, "a")); appliquer(&mut h, c, None) }.unwrap();
+        { let c = commande_relier(h.graph(), (a, "output"), (b, "a")); appliquer(&mut h, c, None) }.unwrap();
         { let c = commande_vider_entree(h.graph(), b, "a"); appliquer(&mut h, c, None) }.unwrap();
         assert_eq!(h.graph().links().count(), 0);
         // Vide : pas d'entrée d'historique en plus.
@@ -450,7 +450,7 @@ mod tests {
     #[test]
     fn deplacer_un_groupe_est_une_seule_entree_d_historique() {
         let mut h = History::new(Graph::new());
-        let (a, b, c) = (ajout(&mut h, "texture.bruit", 0.0), ajout(&mut h, "texture.bruit", 100.0), ajout(&mut h, "texture.bruit", 200.0));
+        let (a, b, c) = (ajout(&mut h, "texture.noise", 0.0), ajout(&mut h, "texture.noise", 100.0), ajout(&mut h, "texture.noise", 200.0));
         let mut mi = Miroir::nouveau();
         mi.reconcilier(h.graph());
         for dx in [10.0, 25.0, 40.0] {
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn une_selection_manuelle_suit_le_noeud_deplace() {
         let mut h = History::new(Graph::new());
-        let (a, b) = (ajout(&mut h, "texture.bruit", 0.0), ajout(&mut h, "texture.bruit", 100.0));
+        let (a, b) = (ajout(&mut h, "texture.noise", 0.0), ajout(&mut h, "texture.noise", 100.0));
         let mut mi = Miroir::nouveau();
         mi.reconcilier(h.graph());
         mi.snarl.get_node_info_mut(mi.snarl_id(a).unwrap()).unwrap().pos = vers_editeur([30.0, 5.0]);
@@ -486,22 +486,22 @@ mod tests {
     #[test]
     fn un_cadre_regroupe_et_deplace_ses_noeuds_en_un_pas() {
         let mut h = History::new(Graph::new());
-        let a = ajout(&mut h, "texture.bruit", 0.0);
-        let b = ajout(&mut h, "texture.bruit", 100.0);
-        let dehors = ajout(&mut h, "texture.bruit", 2000.0);
+        let a = ajout(&mut h, "texture.noise", 0.0);
+        let b = ajout(&mut h, "texture.noise", 100.0);
+        let dehors = ajout(&mut h, "texture.noise", 2000.0);
         let c = commande_encadrer(h.graph(), &[a, b], "Sources").unwrap();
         appliquer(&mut h, c, None).unwrap();
-        let cadre = h.graph().commentaires().next().unwrap().clone();
-        assert_eq!(cadre.titre, "Sources");
+        let cadre = h.graph().comments().next().unwrap().clone();
+        assert_eq!(cadre.title, "Sources");
         let dedans = noeuds_dans_cadre(h.graph(), &cadre);
         assert_eq!(dedans, vec![a, b]);
         let cmd = commande_deplacer_cadre(h.graph(), cadre.id, &dedans, [50.0, 10.0]).unwrap();
         appliquer(&mut h, cmd, None).unwrap();
         assert_eq!(h.graph().node(a).unwrap().position, [50.0, 10.0]);
         assert_eq!(h.graph().node(dehors).unwrap().position, [2000.0, 0.0]);
-        assert_eq!(h.graph().commentaire(cadre.id).unwrap().position[0], cadre.position[0] + 50.0);
+        assert_eq!(h.graph().comment(cadre.id).unwrap().position[0], cadre.position[0] + 50.0);
         h.undo().unwrap();
         assert_eq!(h.graph().node(a).unwrap().position, [0.0, 0.0]);
-        assert_eq!(h.graph().commentaire(cadre.id).unwrap().position, cadre.position);
+        assert_eq!(h.graph().comment(cadre.id).unwrap().position, cadre.position);
     }
 }

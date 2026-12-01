@@ -1,11 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "next_id": 56,
   "nodes": {
     "1": {
       "id": 1,
-      "kind": "composant",
-      "nom": "Transport : Ableton, lecteur ou clic",
+      "kind": "component",
+      "name": "Transport : Ableton, lecteur ou clic",
       "position": [
         40.0,
         40.0
@@ -15,13 +15,13 @@
     "2": {
       "id": 2,
       "kind": "ableton.transport",
-      "nom": "Ableton Live (Projekt Link)",
+      "name": "Ableton Live (Projekt Link)",
       "position": [
         40.0,
         40.0
       ],
       "params": {
-        "relache": {
+        "release": {
           "Float": 0.25
         }
       },
@@ -29,27 +29,27 @@
     },
     "3": {
       "id": 3,
-      "kind": "audio.lecteur",
-      "nom": "Lecteur audio (media/musique.mp3)",
+      "kind": "audio.player",
+      "name": "Lecteur audio (media/musique.mp3)",
       "position": [
         40.0,
         210.0
       ],
       "params": {
-        "fichier": {
-          "Texte": "media/musique.mp3"
+        "file": {
+          "Text": "media/musique.mp3"
         },
-        "lecture": {
+        "loop": {
           "Bool": true
         },
-        "boucle": {
+        "playing": {
           "Bool": true
-        },
-        "tempo": {
-          "Float": 120.0
         },
         "signature": {
           "Int": 4
+        },
+        "tempo": {
+          "Float": 120.0
         },
         "volume": {
           "Float": 1.0
@@ -59,197 +59,197 @@
     },
     "4": {
       "id": 4,
-      "kind": "canaux.horloge",
-      "nom": "Clic généré (120 BPM)",
+      "kind": "channels.clock",
+      "name": "Clic généré (120 BPM)",
       "position": [
         40.0,
         380.0
       ],
       "params": {
+        "denominator": {
+          "Int": 4
+        },
+        "numerator": {
+          "Int": 4
+        },
         "tempo": {
           "Float": 120.0
-        },
-        "numerateur": {
-          "Int": 4
-        },
-        "denominateur": {
-          "Int": 4
         }
       },
       "parent": 1
     },
     "5": {
       "id": 5,
-      "kind": "canaux.constante",
-      "nom": "Clic : noires par seconde (120 BPM)",
+      "kind": "channels.constant",
+      "name": "Clic : noires par seconde (120 BPM)",
       "position": [
         40.0,
         550.0
       ],
       "params": {
-        "canaux": {
-          "Texte": "beats = 2"
+        "channels": {
+          "Text": "beats = 2"
         }
       },
       "parent": 1
     },
     "6": {
       "id": 6,
-      "kind": "canaux.maths",
-      "nom": "Clic en noires",
+      "kind": "channels.math",
+      "name": "Clic en noires",
       "position": [
         340.0,
         40.0
       ],
       "params": {
+        "operand": {
+          "Float": 1.0
+        },
         "operation": {
           "Int": 2
-        },
-        "operande": {
-          "Float": 1.0
         }
       },
       "parent": 1
     },
     "7": {
       "id": 7,
-      "kind": "canaux.constante",
-      "nom": "Poids Ableton (mettre 1 pour choisir)",
+      "kind": "channels.constant",
+      "name": "Poids Ableton (mettre 1 pour choisir)",
       "position": [
         40.0,
         720.0
       ],
       "params": {
-        "canaux": {
-          "Texte": "beats = 1"
+        "channels": {
+          "Text": "beats = 1"
         }
       },
       "parent": 1
     },
     "8": {
       "id": 8,
-      "kind": "canaux.constante",
-      "nom": "Poids lecteur audio (mettre 1 pour choisir)",
+      "kind": "channels.constant",
+      "name": "Poids lecteur audio (mettre 1 pour choisir)",
       "position": [
         40.0,
         890.0
       ],
       "params": {
-        "canaux": {
-          "Texte": "beats = 0"
+        "channels": {
+          "Text": "beats = 0"
         }
       },
       "parent": 1
     },
     "9": {
       "id": 9,
-      "kind": "canaux.constante",
-      "nom": "Poids clic généré (mettre 1 pour choisir)",
+      "kind": "channels.constant",
+      "name": "Poids clic généré (mettre 1 pour choisir)",
       "position": [
         40.0,
         1060.0
       ],
       "params": {
-        "canaux": {
-          "Texte": "beats = 0"
+        "channels": {
+          "Text": "beats = 0"
         }
       },
       "parent": 1
     },
     "10": {
       "id": 10,
-      "kind": "canaux.maths",
-      "nom": "Ableton pondéré",
+      "kind": "channels.math",
+      "name": "Ableton pondéré",
       "position": [
         340.0,
         210.0
       ],
       "params": {
+        "operand": {
+          "Float": 0.0
+        },
         "operation": {
           "Int": 2
-        },
-        "operande": {
-          "Float": 0.0
         }
       },
       "parent": 1
     },
     "11": {
       "id": 11,
-      "kind": "canaux.maths",
-      "nom": "Lecteur pondéré",
+      "kind": "channels.math",
+      "name": "Lecteur pondéré",
       "position": [
         340.0,
         380.0
       ],
       "params": {
+        "operand": {
+          "Float": 0.0
+        },
         "operation": {
           "Int": 2
-        },
-        "operande": {
-          "Float": 0.0
         }
       },
       "parent": 1
     },
     "12": {
       "id": 12,
-      "kind": "canaux.maths",
-      "nom": "Clic pondéré",
+      "kind": "channels.math",
+      "name": "Clic pondéré",
       "position": [
         640.0,
         40.0
       ],
       "params": {
+        "operand": {
+          "Float": 0.0
+        },
         "operation": {
           "Int": 2
-        },
-        "operande": {
-          "Float": 0.0
         }
       },
       "parent": 1
     },
     "13": {
       "id": 13,
-      "kind": "canaux.maths",
-      "nom": "Somme Ableton + lecteur",
+      "kind": "channels.math",
+      "name": "Somme Ableton + lecteur",
       "position": [
         640.0,
         210.0
       ],
       "params": {
+        "operand": {
+          "Float": 0.0
+        },
         "operation": {
           "Int": 0
-        },
-        "operande": {
-          "Float": 0.0
         }
       },
       "parent": 1
     },
     "14": {
       "id": 14,
-      "kind": "canaux.maths",
-      "nom": "Somme : transport choisi",
+      "kind": "channels.math",
+      "name": "Somme : transport choisi",
       "position": [
         940.0,
         40.0
       ],
       "params": {
+        "operand": {
+          "Float": 0.0
+        },
         "operation": {
           "Int": 0
-        },
-        "operande": {
-          "Float": 0.0
         }
       },
       "parent": 1
     },
     "15": {
       "id": 15,
-      "kind": "composant.sortie",
-      "nom": "transport",
+      "kind": "component.output",
+      "name": "transport",
       "position": [
         1240.0,
         40.0
@@ -263,8 +263,8 @@
     },
     "16": {
       "id": 16,
-      "kind": "composant",
-      "nom": "Soleil : vidéo recolorée",
+      "kind": "component",
+      "name": "Soleil : vidéo recolorée",
       "position": [
         40.0,
         210.0
@@ -274,96 +274,96 @@
     "17": {
       "id": 17,
       "kind": "texture.video",
-      "nom": "Vidéo du Soleil",
+      "name": "Vidéo du Soleil",
       "position": [
         40.0,
         40.0
       ],
       "params": {
-        "fichier": {
-          "Texte": "media/soleil.mp4"
+        "file": {
+          "Text": "media/soleil.mp4"
         },
-        "mode_temps": {
+        "fit": {
           "Int": 0
         },
-        "lecture": {
+        "loop": {
           "Bool": true
         },
-        "boucle": {
+        "motion_vectors": {
+          "Bool": false
+        },
+        "playing": {
           "Bool": true
         },
-        "vitesse": {
+        "speed": {
           "Float": 1.0
         },
-        "ajustement": {
+        "time_mode": {
           "Int": 0
-        },
-        "vecteurs_mouvement": {
-          "Bool": false
         }
       },
       "parent": 16
     },
     "18": {
       "id": 18,
-      "kind": "texture.carte_couleurs",
-      "nom": "Couleurs du Soleil",
+      "kind": "texture.color_map",
+      "name": "Couleurs du Soleil",
       "position": [
         340.0,
         40.0
       ],
       "params": {
-        "nombre": {
-          "Int": 4
-        },
-        "couleur_1": {
-          "Couleur": [
+        "color_1": {
+          "Color": [
             0.02,
             0.0,
             0.0,
             1.0
           ]
         },
-        "couleur_2": {
-          "Couleur": [
+        "color_2": {
+          "Color": [
             0.55,
             0.06,
             0.0,
             1.0
           ]
         },
-        "couleur_3": {
-          "Couleur": [
+        "color_3": {
+          "Color": [
             1.0,
             0.45,
             0.05,
             1.0
           ]
         },
-        "couleur_4": {
-          "Couleur": [
+        "color_4": {
+          "Color": [
             1.0,
             0.92,
             0.6,
             1.0
           ]
         },
-        "decalage": {
+        "count": {
+          "Int": 4
+        },
+        "offset": {
           "Float": 0.0
         },
-        "vitesse": {
-          "Float": 0.02
-        },
-        "posterisation": {
+        "posterize": {
           "Int": 0
+        },
+        "speed": {
+          "Float": 0.02
         }
       },
       "parent": 16
     },
     "19": {
       "id": 19,
-      "kind": "composant.sortie",
-      "nom": "couleur",
+      "kind": "component.output",
+      "name": "couleur",
       "position": [
         640.0,
         40.0
@@ -377,8 +377,8 @@
     },
     "20": {
       "id": 20,
-      "kind": "composant",
-      "nom": "Soleil central : sphère émissive",
+      "kind": "component",
+      "name": "Soleil central : sphère émissive",
       "position": [
         340.0,
         40.0
@@ -387,8 +387,8 @@
     },
     "21": {
       "id": 21,
-      "kind": "composant.entree",
-      "nom": "couleur",
+      "kind": "component.input",
+      "name": "couleur",
       "position": [
         40.0,
         40.0
@@ -402,54 +402,54 @@
     },
     "22": {
       "id": 22,
-      "kind": "geometrie.sphere",
-      "nom": "Surface du Soleil",
+      "kind": "geometry.sphere",
+      "name": "Surface du Soleil",
       "position": [
         40.0,
         210.0
       ],
       "params": {
-        "rayon": {
+        "radius": {
           "Float": 2.4
+        },
+        "rings": {
+          "Int": 48
         },
         "segments": {
           "Int": 96
-        },
-        "anneaux": {
-          "Int": 48
         }
       },
       "parent": 20
     },
     "23": {
       "id": 23,
-      "kind": "geometrie.materiau",
-      "nom": "Matériau du Soleil",
+      "kind": "geometry.material",
+      "name": "Matériau du Soleil",
       "position": [
         340.0,
         40.0
       ],
       "params": {
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             0.0,
             0.0,
             0.0,
             1.0
           ]
         },
-        "emission_couleur": {
-          "Couleur": [
+        "emission_color": {
+          "Color": [
             1.0,
             1.0,
             1.0,
             1.0
           ]
         },
-        "emission_intensite": {
+        "emission_intensity": {
           "Float": 1.3
         },
-        "rugosite": {
+        "roughness": {
           "Float": 1.0
         }
       },
@@ -457,8 +457,8 @@
     },
     "24": {
       "id": 24,
-      "kind": "composant.sortie",
-      "nom": "geometrie",
+      "kind": "component.output",
+      "name": "geometrie",
       "position": [
         640.0,
         40.0
@@ -472,8 +472,8 @@
     },
     "25": {
       "id": 25,
-      "kind": "composant",
-      "nom": "Planètes : orbites",
+      "kind": "component",
+      "name": "Planètes : orbites",
       "position": [
         40.0,
         380.0
@@ -482,104 +482,104 @@
     },
     "26": {
       "id": 26,
-      "kind": "geometrie.sphere",
-      "nom": "Planète",
+      "kind": "geometry.sphere",
+      "name": "Planète",
       "position": [
         40.0,
         40.0
       ],
       "params": {
-        "rayon": {
+        "radius": {
           "Float": 0.35
+        },
+        "rings": {
+          "Int": 16
         },
         "segments": {
           "Int": 32
-        },
-        "anneaux": {
-          "Int": 16
         }
       },
       "parent": 25
     },
     "27": {
       "id": 27,
-      "kind": "geometrie.instances",
-      "nom": "Six planètes sur orbites",
+      "kind": "geometry.instances",
+      "name": "Six planètes sur orbites",
       "position": [
         340.0,
         40.0
       ],
       "params": {
-        "disposition": {
-          "Int": 4
-        },
-        "nombre": {
-          "Int": 6
-        },
-        "rayon": {
-          "Float": 6.0
-        },
-        "pas_rayon": {
-          "Float": 2.1
-        },
-        "vitesse": {
-          "Float": 26.0
-        },
-        "loi_vitesse": {
-          "Float": 1.5
-        },
-        "inclinaison": {
-          "Float": 8.0
-        },
-        "echelle": {
-          "Float": 1.0
-        },
-        "variation_echelle": {
-          "Float": 0.35
-        },
-        "graine": {
-          "Int": 4
-        },
-        "mouvement": {
-          "Int": 0
-        },
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             0.95,
             0.75,
             0.45,
             1.0
           ]
         },
-        "couleur_fin": {
-          "Couleur": [
+        "count": {
+          "Int": 6
+        },
+        "end_color": {
+          "Color": [
             0.45,
             0.7,
             1.0,
             1.0
           ]
+        },
+        "layout": {
+          "Int": 4
+        },
+        "motion": {
+          "Int": 0
+        },
+        "radius": {
+          "Float": 6.0
+        },
+        "radius_step": {
+          "Float": 2.1
+        },
+        "scale": {
+          "Float": 1.0
+        },
+        "scale_variation": {
+          "Float": 0.35
+        },
+        "seed": {
+          "Int": 4
+        },
+        "speed": {
+          "Float": 26.0
+        },
+        "speed_law": {
+          "Float": 1.5
+        },
+        "tilt": {
+          "Float": 8.0
         }
       },
       "parent": 25
     },
     "28": {
       "id": 28,
-      "kind": "geometrie.materiau",
-      "nom": "Matériau des planètes",
+      "kind": "geometry.material",
+      "name": "Matériau des planètes",
       "position": [
         640.0,
         40.0
       ],
       "params": {
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             1.0,
             1.0,
             1.0,
             1.0
           ]
         },
-        "rugosite": {
+        "roughness": {
           "Float": 0.45
         }
       },
@@ -587,8 +587,8 @@
     },
     "29": {
       "id": 29,
-      "kind": "composant.sortie",
-      "nom": "geometrie",
+      "kind": "component.output",
+      "name": "geometrie",
       "position": [
         940.0,
         40.0
@@ -602,8 +602,8 @@
     },
     "30": {
       "id": 30,
-      "kind": "composant",
-      "nom": "Pendules : 34 billes sur orbites",
+      "kind": "component",
+      "name": "Pendules : 34 billes sur orbites",
       "position": [
         40.0,
         550.0
@@ -612,115 +612,115 @@
     },
     "31": {
       "id": 31,
-      "kind": "geometrie.sphere",
-      "nom": "Bille",
+      "kind": "geometry.sphere",
+      "name": "Bille",
       "position": [
         40.0,
         40.0
       ],
       "params": {
-        "rayon": {
+        "radius": {
           "Float": 0.16
+        },
+        "rings": {
+          "Int": 8
         },
         "segments": {
           "Int": 16
-        },
-        "anneaux": {
-          "Int": 8
         }
       },
       "parent": 30
     },
     "32": {
       "id": 32,
-      "kind": "geometrie.instances",
-      "nom": "34 pendules sur orbites",
+      "kind": "geometry.instances",
+      "name": "34 pendules sur orbites",
       "position": [
         340.0,
         40.0
       ],
       "params": {
-        "disposition": {
-          "Int": 4
-        },
-        "nombre": {
-          "Int": 34
-        },
-        "rayon": {
-          "Float": 3.4
-        },
-        "pas_rayon": {
-          "Float": 0.22
-        },
-        "vitesse": {
-          "Float": 40.0
-        },
-        "loi_vitesse": {
-          "Float": 1.5
-        },
-        "inclinaison": {
-          "Float": 12.0
-        },
-        "echelle": {
-          "Float": 1.0
-        },
-        "variation_echelle": {
-          "Float": 0.0
-        },
-        "graine": {
-          "Int": 9
-        },
-        "mouvement": {
-          "Int": 0
-        },
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             0.3,
             0.9,
             1.0,
             1.0
           ]
         },
-        "couleur_fin": {
-          "Couleur": [
+        "count": {
+          "Int": 34
+        },
+        "end_color": {
+          "Color": [
             1.0,
             0.55,
             0.2,
             1.0
           ]
+        },
+        "layout": {
+          "Int": 4
+        },
+        "motion": {
+          "Int": 0
+        },
+        "radius": {
+          "Float": 3.4
+        },
+        "radius_step": {
+          "Float": 0.22
+        },
+        "scale": {
+          "Float": 1.0
+        },
+        "scale_variation": {
+          "Float": 0.0
+        },
+        "seed": {
+          "Int": 9
+        },
+        "speed": {
+          "Float": 40.0
+        },
+        "speed_law": {
+          "Float": 1.5
+        },
+        "tilt": {
+          "Float": 12.0
         }
       },
       "parent": 30
     },
     "33": {
       "id": 33,
-      "kind": "geometrie.materiau",
-      "nom": "Matériau des pendules",
+      "kind": "geometry.material",
+      "name": "Matériau des pendules",
       "position": [
         640.0,
         40.0
       ],
       "params": {
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             1.0,
             1.0,
             1.0,
             1.0
           ]
         },
-        "emission_couleur": {
-          "Couleur": [
+        "emission_color": {
+          "Color": [
             1.0,
             0.85,
             0.6,
             1.0
           ]
         },
-        "emission_intensite": {
+        "emission_intensity": {
           "Float": 0.4
         },
-        "rugosite": {
+        "roughness": {
           "Float": 0.5
         }
       },
@@ -728,8 +728,8 @@
     },
     "34": {
       "id": 34,
-      "kind": "composant.sortie",
-      "nom": "geometrie",
+      "kind": "component.output",
+      "name": "geometrie",
       "position": [
         940.0,
         40.0
@@ -743,8 +743,8 @@
     },
     "35": {
       "id": 35,
-      "kind": "composant",
-      "nom": "Lumière du Soleil",
+      "kind": "component",
+      "name": "Lumière du Soleil",
       "position": [
         40.0,
         720.0
@@ -753,25 +753,22 @@
     },
     "36": {
       "id": 36,
-      "kind": "geometrie.lumiere",
-      "nom": "Lumière ponctuelle",
+      "kind": "geometry.light",
+      "name": "Lumière ponctuelle",
       "position": [
         40.0,
         40.0
       ],
       "params": {
-        "genre": {
-          "Int": 2
-        },
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             1.0,
             0.92,
             0.75,
             1.0
           ]
         },
-        "intensite": {
+        "intensity": {
           "Float": 9.0
         },
         "position": {
@@ -781,16 +778,19 @@
             0.0
           ]
         },
-        "portee": {
+        "range": {
           "Float": 14.0
+        },
+        "type": {
+          "Int": 2
         }
       },
       "parent": 35
     },
     "37": {
       "id": 37,
-      "kind": "composant.sortie",
-      "nom": "lumiere",
+      "kind": "component.output",
+      "name": "lumiere",
       "position": [
         340.0,
         40.0
@@ -804,8 +804,8 @@
     },
     "38": {
       "id": 38,
-      "kind": "composant",
-      "nom": "Champ d'étoiles",
+      "kind": "component",
+      "name": "Champ d'étoiles",
       "position": [
         40.0,
         890.0
@@ -814,50 +814,50 @@
     },
     "39": {
       "id": 39,
-      "kind": "texture.bruit",
-      "nom": "Bruit des étoiles",
+      "kind": "texture.noise",
+      "name": "Bruit des étoiles",
       "position": [
         40.0,
         40.0
       ],
       "params": {
-        "echelle": {
+        "scale": {
           "Float": 90.0
         },
-        "vitesse": {
-          "Float": 0.004
-        },
-        "graine": {
+        "seed": {
           "Int": 11
+        },
+        "speed": {
+          "Float": 0.004
         }
       },
       "parent": 38
     },
     "40": {
       "id": 40,
-      "kind": "texture.seuil",
-      "nom": "Seuil : étoiles",
+      "kind": "texture.threshold",
+      "name": "Seuil : étoiles",
       "position": [
         340.0,
         40.0
       ],
       "params": {
-        "seuil": {
-          "Float": 0.92
+        "channel": {
+          "Int": 0
         },
-        "douceur": {
+        "softness": {
           "Float": 0.02
         },
-        "canal": {
-          "Int": 0
+        "threshold": {
+          "Float": 0.92
         }
       },
       "parent": 38
     },
     "41": {
       "id": 41,
-      "kind": "composant.sortie",
-      "nom": "environnement",
+      "kind": "component.output",
+      "name": "environnement",
       "position": [
         640.0,
         40.0
@@ -871,108 +871,108 @@
     },
     "42": {
       "id": 42,
-      "kind": "audio.analyse",
-      "nom": "Analyse audio (sortie système)",
+      "kind": "audio.analysis",
+      "name": "Analyse audio (sortie système)",
       "position": [
         40.0,
         1060.0
       ],
       "params": {
         "device": {
-          "Texte": "sortie système"
+          "Text": "sortie système"
         },
         "gain": {
           "Float": 1.5
         },
-        "lissage": {
+        "smoothing": {
           "Float": 0.6
         }
       }
     },
     "43": {
       "id": 43,
-      "kind": "canaux.maths",
-      "nom": "Temps en noires",
+      "kind": "channels.math",
+      "name": "Temps en noires",
       "position": [
         340.0,
         210.0
       ],
       "params": {
+        "operand": {
+          "Float": 1.0
+        },
         "operation": {
           "Int": 2
-        },
-        "operande": {
-          "Float": 1.0
         }
       }
     },
     "44": {
       "id": 44,
-      "kind": "canaux.camera3d",
-      "nom": "Caméra du voyage",
+      "kind": "channels.camera3d",
+      "name": "Caméra du voyage",
       "position": [
         40.0,
         1230.0
       ],
       "params": {
-        "azimut": {
+        "azimuth": {
           "Float": 0.0
-        },
-        "elevation": {
-          "Float": 12.0
         },
         "distance": {
           "Float": 30.0
         },
-        "champ": {
+        "elevation": {
+          "Float": 12.0
+        },
+        "fov": {
           "Float": 45.0
-        },
-        "cible_x": {
-          "Float": 0.0
-        },
-        "cible_y": {
-          "Float": 0.0
-        },
-        "cible_z": {
-          "Float": 0.0
         },
         "rotation": {
           "Float": 0.0
+        },
+        "target_x": {
+          "Float": 0.0
+        },
+        "target_y": {
+          "Float": 0.0
+        },
+        "target_z": {
+          "Float": 0.0
         }
       },
-      "liaisons": {
-        "azimut": {
+      "bindings": {
+        "azimuth": {
           "source": 43,
-          "canal": "beats",
-          "echelle": 0.4,
-          "decalage": 0.0
-        },
-        "elevation": {
-          "source": 42,
-          "canal": "mediums",
-          "echelle": 10.0,
-          "decalage": 12.0,
-          "plage": [
-            4.0,
-            30.0
-          ]
+          "channel": "beats",
+          "scale": 0.4,
+          "offset": 0.0
         },
         "distance": {
           "source": 42,
-          "canal": "basses",
-          "echelle": -6.0,
-          "decalage": 30.0,
-          "plage": [
+          "channel": "bass",
+          "scale": -6.0,
+          "offset": 30.0,
+          "range": [
             20.0,
             34.0
           ]
         },
-        "champ": {
+        "elevation": {
           "source": 42,
-          "canal": "attaque_basses",
-          "echelle": 14.0,
-          "decalage": 40.0,
-          "plage": [
+          "channel": "mids",
+          "scale": 10.0,
+          "offset": 12.0,
+          "range": [
+            4.0,
+            30.0
+          ]
+        },
+        "fov": {
+          "source": 42,
+          "channel": "bass_attack",
+          "scale": 14.0,
+          "offset": 40.0,
+          "range": [
             30.0,
             70.0
           ]
@@ -981,20 +981,20 @@
     },
     "45": {
       "id": 45,
-      "kind": "geometrie.transformation",
-      "nom": "Soleil : pulsation sur les basses",
+      "kind": "geometry.transform",
+      "name": "Soleil : pulsation sur les basses",
       "position": [
         640.0,
         40.0
       ],
       "params": {},
-      "liaisons": {
-        "echelle": {
+      "bindings": {
+        "scale": {
           "source": 42,
-          "canal": "basses",
-          "echelle": 0.12,
-          "decalage": 1.0,
-          "plage": [
+          "channel": "bass",
+          "scale": 0.12,
+          "offset": 1.0,
+          "range": [
             0.9,
             1.3
           ]
@@ -1003,26 +1003,26 @@
     },
     "46": {
       "id": 46,
-      "kind": "geometrie.transformation",
-      "nom": "Planètes : rotation suivant le transport",
+      "kind": "geometry.transform",
+      "name": "Planètes : rotation suivant le transport",
       "position": [
         340.0,
         380.0
       ],
       "params": {},
-      "liaisons": {
+      "bindings": {
         "rotation_y": {
           "source": 43,
-          "canal": "beats",
-          "echelle": 0.2,
-          "decalage": 0.0
+          "channel": "beats",
+          "scale": 0.2,
+          "offset": 0.0
         }
       }
     },
     "47": {
       "id": 47,
-      "kind": "geometrie.transformation",
-      "nom": "Pendules : inclinaison et rotation",
+      "kind": "geometry.transform",
+      "name": "Pendules : inclinaison et rotation",
       "position": [
         340.0,
         550.0
@@ -1032,92 +1032,92 @@
           "Float": 15.0
         }
       },
-      "liaisons": {
+      "bindings": {
         "rotation_y": {
           "source": 43,
-          "canal": "beats",
-          "echelle": -0.1,
-          "decalage": 0.0
+          "channel": "beats",
+          "scale": -0.1,
+          "offset": 0.0
         }
       }
     },
     "48": {
       "id": 48,
-      "kind": "geometrie.lumiere",
-      "nom": "Lumière ambiante",
+      "kind": "geometry.light",
+      "name": "Lumière ambiante",
       "position": [
         40.0,
         1400.0
       ],
       "params": {
-        "genre": {
-          "Int": 0
-        },
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             0.5,
             0.6,
             1.0,
             1.0
           ]
         },
-        "intensite": {
+        "intensity": {
           "Float": 0.06
+        },
+        "type": {
+          "Int": 0
         }
       }
     },
     "49": {
       "id": 49,
-      "kind": "texture.rendu3d",
-      "nom": "Rendu de la scène",
+      "kind": "texture.render3d",
+      "name": "Rendu de la scène",
       "position": [
         940.0,
         40.0
       ],
       "params": {
-        "profondeur": {
-          "Bool": true
-        },
-        "proche": {
-          "Float": 0.05
-        },
-        "loin": {
-          "Float": 300.0
-        },
-        "fond": {
-          "Couleur": [
+        "background": {
+          "Color": [
             0.0,
             0.0,
             0.01,
             1.0
           ]
         },
-        "environnement_intensite": {
+        "default_lighting": {
+          "Bool": false
+        },
+        "depth": {
+          "Bool": true
+        },
+        "environment_intensity": {
           "Float": 0.5
         },
-        "brouillard": {
+        "far": {
+          "Float": 300.0
+        },
+        "fog": {
           "Float": 0.0
         },
         "halo": {
           "Float": 1.2
         },
-        "halo_rayon": {
+        "halo_radius": {
           "Float": 18.0
         },
         "msaa": {
           "Int": 1
         },
-        "eclairage_defaut": {
-          "Bool": false
+        "near": {
+          "Float": 0.05
         }
       },
-      "liaisons": {
+      "bindings": {
         "halo": {
           "source": 42,
-          "canal": "basses",
-          "echelle": 5.0,
-          "decalage": 0.6,
-          "plage": [
+          "channel": "bass",
+          "scale": 5.0,
+          "offset": 0.6,
+          "range": [
             0.6,
             6.0
           ]
@@ -1126,105 +1126,105 @@
     },
     "50": {
       "id": 50,
-      "kind": "texture.particules",
-      "nom": "Poussière d'étoiles",
+      "kind": "texture.particles",
+      "name": "Poussière d'étoiles",
       "position": [
         1240.0,
         40.0
       ],
       "params": {
-        "nombre": {
-          "Int": 40000
-        },
-        "taux": {
-          "Float": 3000.0
-        },
-        "seuil": {
-          "Float": 0.3
-        },
-        "contraste": {
-          "Float": 1.2
-        },
-        "vie": {
-          "Float": 4.0
-        },
-        "vie_alea": {
-          "Float": 0.3
-        },
-        "vitesse": {
-          "Float": 0.02
-        },
-        "vitesse_alea": {
-          "Float": 0.5
-        },
-        "bruit_force": {
-          "Float": 0.25
-        },
-        "bruit_echelle": {
-          "Float": 2.5
-        },
-        "bruit_vitesse": {
-          "Float": 0.2
-        },
-        "gravite_x": {
-          "Float": 0.0
-        },
-        "gravite_y": {
-          "Float": 0.0
-        },
-        "attracteur_x": {
-          "Float": 0.5
-        },
-        "attracteur_y": {
-          "Float": 0.5
-        },
         "attraction": {
           "Float": 0.0
         },
-        "trainee": {
-          "Float": 0.3
-        },
-        "champ_force": {
-          "Float": 0.2
-        },
-        "champ_decalage": {
-          "Float": 0.0
-        },
-        "explosion": {
-          "Float": 0.0
-        },
-        "explosion_nombre": {
-          "Int": 8000
-        },
-        "explosion_vitesse": {
+        "attractor_x": {
           "Float": 0.5
         },
-        "rendu": {
-          "Int": 0
+        "attractor_y": {
+          "Float": 0.5
         },
-        "taille_debut": {
-          "Float": 1.5
+        "contrast": {
+          "Float": 1.2
         },
-        "taille_fin": {
+        "count": {
+          "Int": 40000
+        },
+        "end_size": {
           "Float": 1.0
         },
-        "fondu_entree": {
+        "explosion": {
+          "Float": 0.0
+        },
+        "explosion_count": {
+          "Int": 8000
+        },
+        "explosion_speed": {
+          "Float": 0.5
+        },
+        "fade_in": {
           "Float": 0.1
         },
-        "fondu_sortie": {
+        "fade_out": {
           "Float": 0.5
         },
-        "intensite": {
+        "field_offset": {
+          "Float": 0.0
+        },
+        "force_field": {
+          "Float": 0.2
+        },
+        "gravity_x": {
+          "Float": 0.0
+        },
+        "gravity_y": {
+          "Float": 0.0
+        },
+        "intensity": {
           "Float": 0.5
+        },
+        "life": {
+          "Float": 4.0
+        },
+        "life_random": {
+          "Float": 0.3
+        },
+        "noise_scale": {
+          "Float": 2.5
+        },
+        "noise_speed": {
+          "Float": 0.2
+        },
+        "noise_strength": {
+          "Float": 0.25
+        },
+        "rate": {
+          "Float": 3000.0
+        },
+        "render": {
+          "Int": 0
+        },
+        "speed": {
+          "Float": 0.02
+        },
+        "speed_random": {
+          "Float": 0.5
+        },
+        "start_size": {
+          "Float": 1.5
+        },
+        "threshold": {
+          "Float": 0.3
+        },
+        "trail": {
+          "Float": 0.3
         }
       },
-      "liaisons": {
+      "bindings": {
         "explosion": {
           "source": 42,
-          "canal": "attaque_basses",
-          "echelle": 1.0,
-          "decalage": 0.0,
-          "plage": [
+          "channel": "bass_attack",
+          "scale": 1.0,
+          "offset": 0.0,
+          "range": [
             0.0,
             1.0
           ]
@@ -1234,7 +1234,7 @@
     "51": {
       "id": 51,
       "kind": "texture.composite",
-      "nom": "Rendu et poussière",
+      "name": "Rendu et poussière",
       "position": [
         1540.0,
         40.0
@@ -1243,35 +1243,35 @@
         "mode": {
           "Int": 1
         },
-        "opacite": {
+        "opacity": {
           "Float": 1.0
         }
       }
     },
     "52": {
       "id": 52,
-      "kind": "texture.retroaction",
-      "nom": "Traînée (image précédente)",
+      "kind": "texture.feedback",
+      "name": "Traînée (image précédente)",
       "position": [
         1840.0,
         40.0
       ],
       "params": {
-        "cible": {
-          "Int": 54
+        "persistence": {
+          "Float": 0.12
         },
-        "reinitialiser": {
+        "reset": {
           "Bool": false
         },
-        "persistance": {
-          "Float": 0.12
+        "target": {
+          "Int": 54
         }
       }
     },
     "54": {
       "id": 54,
       "kind": "texture.composite",
-      "nom": "Traînées (éclaircir)",
+      "name": "Traînées (éclaircir)",
       "position": [
         2440.0,
         40.0
@@ -1280,15 +1280,15 @@
         "mode": {
           "Int": 7
         },
-        "opacite": {
+        "opacity": {
           "Float": 1.0
         }
       }
     },
     "55": {
       "id": 55,
-      "kind": "sortie.ecran",
-      "nom": "Sortie",
+      "kind": "output.screen",
+      "name": "Sortie",
       "position": [
         2740.0,
         40.0
@@ -1300,7 +1300,7 @@
     {
       "from": {
         "node": 4,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 6,
@@ -1310,7 +1310,7 @@
     {
       "from": {
         "node": 5,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 6,
@@ -1320,7 +1320,7 @@
     {
       "from": {
         "node": 2,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 10,
@@ -1330,7 +1330,7 @@
     {
       "from": {
         "node": 7,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 10,
@@ -1340,7 +1340,7 @@
     {
       "from": {
         "node": 3,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 11,
@@ -1350,7 +1350,7 @@
     {
       "from": {
         "node": 8,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 11,
@@ -1360,7 +1360,7 @@
     {
       "from": {
         "node": 6,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 12,
@@ -1370,7 +1370,7 @@
     {
       "from": {
         "node": 9,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 12,
@@ -1380,7 +1380,7 @@
     {
       "from": {
         "node": 10,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 13,
@@ -1390,7 +1390,7 @@
     {
       "from": {
         "node": 11,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 13,
@@ -1400,7 +1400,7 @@
     {
       "from": {
         "node": 13,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 14,
@@ -1410,7 +1410,7 @@
     {
       "from": {
         "node": 12,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 14,
@@ -1420,37 +1420,37 @@
     {
       "from": {
         "node": 14,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 15,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 17,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 18,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 18,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 19,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 21,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 23,
@@ -1460,111 +1460,111 @@
     {
       "from": {
         "node": 22,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 23,
-        "port": "geometrie"
+        "port": "geometry"
       }
     },
     {
       "from": {
         "node": 23,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 24,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 26,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 27,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 27,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 28,
-        "port": "geometrie"
+        "port": "geometry"
       }
     },
     {
       "from": {
         "node": 28,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 29,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 31,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 32,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 32,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 33,
-        "port": "geometrie"
+        "port": "geometry"
       }
     },
     {
       "from": {
         "node": 33,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 34,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 36,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 37,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 39,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 40,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 40,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 41,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
@@ -1584,7 +1584,7 @@
       },
       "to": {
         "node": 45,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
@@ -1604,7 +1604,7 @@
       },
       "to": {
         "node": 46,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
@@ -1614,37 +1614,37 @@
       },
       "to": {
         "node": 47,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 45,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 49,
-        "port": "objet1"
+        "port": "object1"
       }
     },
     {
       "from": {
         "node": 46,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 49,
-        "port": "objet2"
+        "port": "object2"
       }
     },
     {
       "from": {
         "node": 47,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 49,
-        "port": "objet3"
+        "port": "object3"
       }
     },
     {
@@ -1654,23 +1654,23 @@
       },
       "to": {
         "node": 49,
-        "port": "lumiere1"
+        "port": "light1"
       }
     },
     {
       "from": {
         "node": 48,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 49,
-        "port": "lumiere2"
+        "port": "light2"
       }
     },
     {
       "from": {
         "node": 44,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 49,
@@ -1684,13 +1684,13 @@
       },
       "to": {
         "node": 49,
-        "port": "environnement"
+        "port": "environment"
       }
     },
     {
       "from": {
         "node": 49,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 50,
@@ -1700,61 +1700,61 @@
     {
       "from": {
         "node": 49,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 51,
-        "port": "dessous"
+        "port": "bottom"
       }
     },
     {
       "from": {
         "node": 50,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 51,
-        "port": "dessus"
+        "port": "top"
       }
     },
     {
       "from": {
         "node": 51,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 52,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 51,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 54,
-        "port": "dessous"
+        "port": "bottom"
       }
     },
     {
       "from": {
         "node": 54,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 55,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 52,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 54,
-        "port": "dessus"
+        "port": "top"
       }
     }
   ],

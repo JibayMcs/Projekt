@@ -148,7 +148,7 @@ pub struct Etat {
     pub cadres: Vec<(NodeId, String, Rect)>,
     pub arbre: Vec<(NodeId, String, Rect)>,
     pub remonter: Option<Rect>,
-    /// Liste « Son à analyser » du panneau (nœud `audio.analyse`), si elle est affichée.
+    /// Liste « Son à analyser » du panneau (nœud `audio.analysis`), si elle est affichée.
     pub source_audio: Option<Rect>,
 }
 

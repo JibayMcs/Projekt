@@ -49,7 +49,7 @@ cadrage cadrer cadres calcul calcule calculees calculer cale canal canaux candid
 capacite capte carre carte cas casse categorie celle cellule cellules celui centree cercle
 chacune chaine champ champs changement changements changer chaque charge chargeable
 chargee chargement chargements chargent charger chaud chauffe chemin chemins chercher
-chevauche chevauchement choisi choisir choisis choisit choix chroma chromatique cible
+chevauche chevauchement choisi choisir choisis choisit choix chromatique cible
 cibles ciel cinq clair claire clairement classer classique clavier cle cles clics
 coherents colle collecter coller colonne colonnes coloree colorent commande commandes
 comme commence commencee commencer commentaire commentaires commun communs comparaison

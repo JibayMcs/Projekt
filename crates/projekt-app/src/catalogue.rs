@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use egui::{Color32, RichText, Sense, vec2};
-use projekt_graph::{NodeKindDef, composant, registry};
+use projekt_graph::{NodeKindDef, component, registry};
 
 use crate::recherche::rechercher;
 use crate::theme;
@@ -34,80 +34,80 @@ pub struct Catalogue {
 /// déduite de ses ports.
 pub fn description(def: &NodeKindDef) -> String {
     let connue = match def.id.as_str() {
-        "texture.bruit" => {
+        "texture.noise" => {
             "Bruit procédural animé (Perlin, cellules...). Source d'images pour tout le reste."
         }
-        "texture.couleur" => "Aplat d'une couleur unie.",
-        "texture.degrade" => "Dégradé linéaire ou radial entre deux couleurs.",
+        "texture.color" => "Aplat d'une couleur unie.",
+        "texture.gradient" => "Dégradé linéaire ou radial entre deux couleurs.",
         "texture.image" => {
             "Charge une image (PNG, JPEG, WebP). Déposez un fichier dans l'éditeur pour la créer."
         }
         "texture.video" => {
             "Lit une vidéo en boucle (décodage matériel si possible). Déposez un fichier pour la créer."
         }
-        "texture.flou" => "Flou gaussien d'une texture.",
+        "texture.blur" => "Flou gaussien d'une texture.",
         "texture.mix" => "Mélange deux textures (fondu, addition, multiplication...).",
         "texture.composite" => "Superpose plusieurs textures avec un mode de fusion.",
-        "texture.contours" => "Détection de contours (filtre de Sobel).",
-        "texture.seuil" => "Seuil noir et blanc à partir de la luminosité.",
-        "texture.niveaux" => "Niveaux, contraste et gamma.",
-        "texture.transformation" => "Déplace, tourne et met à l'échelle une texture.",
-        "texture.recadrage" => "Recadre une texture par proportions retirées de chaque bord.",
-        "texture.deplacement" => "Déforme une texture avec une carte de déplacement.",
-        "texture.decalage_chromatique" => {
+        "texture.outlines" => "Détection de contours (filtre de Sobel).",
+        "texture.threshold" => "Seuil noir et blanc à partir de la luminosité.",
+        "texture.levels" => "Niveaux, contraste et gamma.",
+        "texture.transform" => "Déplace, tourne et met à l'échelle une texture.",
+        "texture.crop" => "Recadre une texture par proportions retirées de chaque bord.",
+        "texture.displace" => "Déforme une texture avec une carte de déplacement.",
+        "texture.chromatic_shift" => {
             "Sépare les canaux rouge, vert et bleu (aberration chromatique)."
         }
-        "texture.carte_couleurs" => "Remappe la luminosité d'une texture sur une palette.",
-        "texture.masque" => "Applique un masque (image ou luminosité) à une texture.",
-        "texture.incrustation_couleur" => "Incrustation sur fond coloré (fond vert).",
-        "texture.incrustation_luminance" => {
+        "texture.color_map" => "Remappe la luminosité d'une texture sur une palette.",
+        "texture.mask" => "Applique un masque (image ou luminosité) à une texture.",
+        "texture.chroma_key" => "Incrustation sur fond coloré (fond vert).",
+        "texture.luma_key" => {
             "Incrustation par la luminosité (noir ou blanc transparent)."
         }
-        "texture.retroaction" => "Réinjecte l'image précédente : traînées, échos, tunnels.",
-        "texture.particules" => "Système de particules piloté par les canaux.",
+        "texture.feedback" => "Réinjecte l'image précédente : traînées, échos, tunnels.",
+        "texture.particles" => "Système de particules piloté par les canaux.",
         "texture.datamosh" => "Effet de compression cassée (datamoshing) sur une vidéo.",
         "texture.glsl" => "Fragment shader GLSL écrit dans le panneau de paramètres.",
         "texture.shader" => "Fragment shader WGSL écrit dans le panneau de paramètres.",
         "texture.lidar" => "Nuage de points 3D issu d'une image et d'une carte de profondeur.",
         "texture.relief3d" => "Relief 3D d'une texture vue d'une caméra orbitale.",
-        "texture.rendu3d" => {
+        "texture.render3d" => {
             "Dessine une scène 3D (géométries, lumières, caméra) dans une texture."
         }
-        "canaux.constante" => "Valeur constante, réglable et modulable.",
-        "canaux.bruit" => "Bruit lissé : un canal qui varie doucement.",
-        "canaux.horloge" => "Temps, battements et mesures calculés d'un tempo fixe.",
-        "canaux.lissage" => "Lisse les variations d'un canal (attaque et relâche).",
-        "canaux.maths" => "Opérations sur des canaux (somme, produit, min, max...).",
-        "canaux.declencheur" => "Transforme un canal en impulsion au franchissement d'un seuil.",
-        "canaux.camera3d" => "Canaux d'une caméra orbitale (position, cible) pour le rendu 3D.",
-        "valeur.lfo" => "Oscillateur basse fréquence : sinus, triangle, carré...",
-        "audio.lecteur" => {
+        "channels.constant" => "Valeur constante, réglable et modulable.",
+        "channels.noise" => "Bruit lissé : un canal qui varie doucement.",
+        "channels.clock" => "Temps, battements et mesures calculés d'un tempo fixe.",
+        "channels.smoothing" => "Lisse les variations d'un canal (attaque et relâche).",
+        "channels.math" => "Opérations sur des canaux (somme, produit, min, max...).",
+        "channels.trigger" => "Transforme un canal en impulsion au franchissement d'un seuil.",
+        "channels.camera3d" => "Canaux d'une caméra orbitale (position, cible) pour le rendu 3D.",
+        "value.lfo" => "Oscillateur basse fréquence : sinus, triangle, carré...",
+        "audio.player" => {
             "Joue un fichier audio (mp3, wav, flac, ogg) et publie transport et analyse. Déposez un fichier pour le créer."
         }
-        "audio.analyse" => {
+        "audio.analysis" => {
             "Analyse le son d'une entrée audio (basses, médiums, aigus, niveau, attaques)."
         }
         "ableton.transport" => {
             "Transport d'Ableton Live reçu par Projekt Link : tempo, temps, mesures."
         }
         "ableton.macros" => "Les huit macros d'un rack Ableton.",
-        "ableton.niveau" => "Niveau de sortie d'une piste Ableton.",
+        "ableton.level" => "Niveau de sortie d'une piste Ableton.",
         "ableton.notes" => "Notes MIDI jouées sur une piste Ableton.",
         "ableton.presence" => "Présence d'un son sur une piste Ableton.",
-        "geometrie.cube" => "Cube : un maillage 3D de base.",
-        "geometrie.sphere" => "Sphère : un maillage 3D de base.",
-        "geometrie.plan" => "Plan : un maillage 3D de base.",
-        "geometrie.cylindre" => "Cylindre : un maillage 3D de base.",
-        "geometrie.tore" => "Tore : un maillage 3D de base.",
-        "geometrie.import_gltf" => {
+        "geometry.cube" => "Cube : un maillage 3D de base.",
+        "geometry.sphere" => "Sphère : un maillage 3D de base.",
+        "geometry.plane" => "Plan : un maillage 3D de base.",
+        "geometry.cylinder" => "Cylindre : un maillage 3D de base.",
+        "geometry.torus" => "Tore : un maillage 3D de base.",
+        "geometry.import_gltf" => {
             "Importe un modèle glTF ou GLB. Déposez un fichier dans l'éditeur pour le créer."
         }
-        "geometrie.transformation" => "Déplace, tourne et met à l'échelle une géométrie 3D.",
-        "geometrie.fusion" => "Réunit plusieurs géométries en une seule scène.",
-        "geometrie.instances" => "Répète une géométrie en grille, cercle ou aléatoire.",
-        "geometrie.materiau" => "Couleur, rugosité et métal d'une géométrie.",
-        "geometrie.lumiere" => "Lumière (directionnelle, ponctuelle) pour le rendu 3D.",
-        "sortie.ecran" => "Fenêtre de sortie projecteur : plein écran, choix de l'écran.",
+        "geometry.transform" => "Déplace, tourne et met à l'échelle une géométrie 3D.",
+        "geometry.merge" => "Réunit plusieurs géométries en une seule scène.",
+        "geometry.instances" => "Répète une géométrie en grille, cercle ou aléatoire.",
+        "geometry.material" => "Couleur, rugosité et métal d'une géométrie.",
+        "geometry.light" => "Lumière (directionnelle, ponctuelle) pour le rendu 3D.",
+        "output.screen" => "Fenêtre de sortie projecteur : plein écran, choix de l'écran.",
         _ => "",
     };
     if !connue.is_empty() {
@@ -115,19 +115,19 @@ pub fn description(def: &NodeKindDef) -> String {
     }
     let ports = |v: &[projekt_graph::PortDef]| {
         v.iter()
-            .map(|p| p.nom.as_str())
+            .map(|p| p.name.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     };
-    match (def.entrees.is_empty(), def.sorties.is_empty()) {
-        (true, false) => format!("Source. Sorties : {}.", ports(&def.sorties)),
-        (false, true) => format!("Entrées : {}.", ports(&def.entrees)),
+    match (def.inputs.is_empty(), def.outputs.is_empty()) {
+        (true, false) => format!("Source. Sorties : {}.", ports(&def.outputs)),
+        (false, true) => format!("Entrées : {}.", ports(&def.inputs)),
         (false, false) => format!(
             "Entrées : {}. Sorties : {}.",
-            ports(&def.entrees),
-            ports(&def.sorties)
+            ports(&def.inputs),
+            ports(&def.outputs)
         ),
-        (true, true) => def.libelle.clone(),
+        (true, true) => def.label.clone(),
     }
 }
 
@@ -139,7 +139,7 @@ pub fn groupes<'a>(
     dans_composant: bool,
 ) -> Vec<(&'static str, Vec<&'a NodeKindDef>)> {
     let defs: Vec<&NodeKindDef> = defs
-        .filter(|k| dans_composant || !composant::est_kind_port(&k.id))
+        .filter(|k| dans_composant || !component::is_port_kind(&k.id))
         .collect();
     let q = recherche.trim();
     let trouves: Vec<&NodeKindDef> = if q.is_empty() {
@@ -160,10 +160,10 @@ pub fn groupes<'a>(
         let mut v: Vec<&NodeKindDef> = trouves
             .iter()
             .copied()
-            .filter(|k| theme::categorie(&k.id, &k.categorie) == categorie)
+            .filter(|k| theme::categorie(&k.id, &k.category) == categorie)
             .collect();
         if q.is_empty() {
-            v.sort_by_key(|k| k.libelle.to_lowercase());
+            v.sort_by_key(|k| k.label.to_lowercase());
         }
         if !v.is_empty() {
             groupes.push((categorie, v));
@@ -296,7 +296,7 @@ fn ligne(ui: &mut egui::Ui, def: &NodeKindDef, couleur: Color32) -> Option<Deman
     p.text(
         rect.left_center() + vec2(26.0, 0.0),
         egui::Align2::LEFT_CENTER,
-        &def.libelle,
+        &def.label,
         egui::FontId::proportional(13.5),
         theme::TEXTE,
     );
@@ -309,11 +309,11 @@ fn ligne(ui: &mut egui::Ui, def: &NodeKindDef, couleur: Color32) -> Option<Deman
     }
     if rep.dragged() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        fantome(ui.ctx(), &def.libelle, couleur);
+        fantome(ui.ctx(), &def.label, couleur);
     } else {
         rep.on_hover_ui(|ui| {
             ui.set_max_width(300.0);
-            ui.label(RichText::new(&def.libelle).strong());
+            ui.label(RichText::new(&def.label).strong());
             ui.label(
                 RichText::new(&def.id)
                     .small()
@@ -324,20 +324,20 @@ fn ligne(ui: &mut egui::Ui, def: &NodeKindDef, couleur: Color32) -> Option<Deman
             ui.label(description(def));
             let ports = |v: &[projekt_graph::PortDef]| {
                 v.iter()
-                    .map(|p| format!("{} ({})", p.nom, theme::nom_type(p.type_)))
+                    .map(|p| format!("{} ({})", p.name, theme::nom_type(p.type_)))
                     .collect::<Vec<_>>()
                     .join(", ")
             };
-            if !def.entrees.is_empty() {
+            if !def.inputs.is_empty() {
                 ui.label(
-                    RichText::new(format!("Entrées : {}", ports(&def.entrees)))
+                    RichText::new(format!("Entrées : {}", ports(&def.inputs)))
                         .small()
                         .color(theme::TEXTE_DOUX),
                 );
             }
-            if !def.sorties.is_empty() {
+            if !def.outputs.is_empty() {
                 ui.label(
-                    RichText::new(format!("Sorties : {}", ports(&def.sorties)))
+                    RichText::new(format!("Sorties : {}", ports(&def.outputs)))
                         .small()
                         .color(theme::TEXTE_DOUX),
                 );
@@ -381,7 +381,7 @@ mod tests {
     fn chaque_type_a_une_description_et_une_categorie_coloree() {
         for def in registry().list() {
             assert!(!description(def).is_empty(), "{}", def.id);
-            let c = theme::categorie(&def.id, &def.categorie);
+            let c = theme::categorie(&def.id, &def.category);
             assert!(theme::CATEGORIES.contains(&c), "{} : {c}", def.id);
         }
     }
@@ -399,8 +399,8 @@ mod tests {
             .iter()
             .flat_map(|(_, v)| v.iter().map(|k| k.id.as_str()))
             .collect();
-        assert!(tous.iter().all(|k| !composant::est_kind_port(k)));
-        assert!(tous.contains(&"geometrie.cube") && tous.contains(&"audio.lecteur"));
+        assert!(tous.iter().all(|k| !component::is_port_kind(k)));
+        assert!(tous.contains(&"geometry.cube") && tous.contains(&"audio.player"));
     }
 
     #[test]
@@ -409,12 +409,12 @@ mod tests {
             .iter()
             .flat_map(|(_, v)| v.iter().map(|k| k.id.as_str()))
             .collect();
-        assert!(par_nom.contains(&"texture.flou"));
+        assert!(par_nom.contains(&"texture.blur"));
         let par_desc: Vec<&str> = groupes("glTF", registry().list(), false)
             .iter()
             .flat_map(|(_, v)| v.iter().map(|k| k.id.as_str()))
             .collect();
-        assert!(par_desc.contains(&"geometrie.import_gltf"));
+        assert!(par_desc.contains(&"geometry.import_gltf"));
         assert!(groupes("zzzzqqq", registry().list(), false).is_empty());
     }
 }

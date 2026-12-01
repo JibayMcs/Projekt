@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use projekt_graph::{FormatTexture, Node, NodeId, NodeKindDef, ParamValue};
+use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue};
 
 use crate::compute::PipelineCompute;
 use crate::geometrie::Geometrie;
@@ -57,7 +57,7 @@ pub trait Operateur {
     /// après chaque évaluation ; l'opérateur les crée et les remplit lui-même (le moteur ne
     /// les gère pas). Le `format` d'un [`TextureNoeud`] secondaire est indicatif.
     /// Commande envoyée au nœud depuis l'extérieur (interface, MCP), hors paramètres : par
-    /// exemple `lecture`, `pause` ou `aller_a` pour `audio.lecteur`. Par défaut, aucune.
+    /// exemple `play`, `pause` ou `seek` pour `audio.player`. Par défaut, aucune.
     fn commande(&mut self, nom: &str, _valeur: f32) -> Result<(), String> {
         Err(format!("ce nœud n'a pas de commande « {nom} »"))
     }
@@ -72,14 +72,14 @@ pub trait Operateur {
 pub enum Resultat {
     /// La texture de sortie a été dessinée.
     Image,
-    /// Valeur scalaire (nœud `valeur.lfo`) : elle devient le canal `valeur`.
+    /// Valeur scalaire (nœud `value.lfo`) : elle devient le canal `valeur`.
     Valeur(f32),
     /// Canaux nommés (nœuds Canaux) : `(nom, valeur)`, dans l'ordre de la liste.
     Canaux(Vec<(String, f32)>),
     /// Géométrie produite (nœuds Geometrie) : elle devient la valeur du port de sortie `Geometrie`
     /// pour les nœuds en aval. Le nœud a aussi dessiné son aperçu dans la texture de sortie.
     Geometrie(Rc<Geometrie>),
-    /// Le nœud montre la texture reçue sur cette entrée, sans copie (ex. `sortie.ecran`).
+    /// Le nœud montre la texture reçue sur cette entrée, sans copie (ex. `output.screen`).
     Relais(String),
     /// Rien n'a changé : les dépendants gardent leur résultat.
     Inchange,
@@ -113,7 +113,7 @@ pub fn fabriques() -> impl Iterator<Item = &'static FabriqueOperateur> {
 /// pratique `src/operateurs/<nom>.rs`) :
 ///
 /// ```ignore
-/// operateur!("texture.couleur", Couleur);            // Couleur: Operateur + Default
+/// operateur!("texture.color", Couleur);            // Couleur: Operateur + Default
 /// operateur!("texture.x", fabrique = creer_x);       // fn creer_x() -> Box<dyn Operateur>
 /// ```
 #[macro_export]
@@ -165,7 +165,7 @@ impl<'a> Params<'a> {
             return v.clone();
         }
         self.noeud.params.get(id).cloned().unwrap_or_else(|| {
-            self.def.and_then(|k| k.parametre(id)).map(|p| p.defaut.clone()).unwrap_or(ParamValue::Float(0.0))
+            self.def.and_then(|k| k.param(id)).map(|p| p.default.clone()).unwrap_or(ParamValue::Float(0.0))
         })
     }
 
@@ -208,14 +208,14 @@ impl<'a> Params<'a> {
     /// Couleur RGBA linéaire, noir opaque si le paramètre n'est pas une couleur.
     pub fn couleur(&self, id: &str) -> [f32; 4] {
         match self.valeur(id) {
-            ParamValue::Couleur(c) => c,
+            ParamValue::Color(c) => c,
             _ => [0.0, 0.0, 0.0, 1.0],
         }
     }
 
     pub fn texte(&self, id: &str) -> String {
         match self.valeur(id) {
-            ParamValue::Texte(t) => t,
+            ParamValue::Text(t) => t,
             _ => String::new(),
         }
     }
@@ -228,7 +228,7 @@ pub struct TextureNoeud {
     pub vue: wgpu::TextureView,
     pub largeur: u32,
     pub hauteur: u32,
-    pub format: FormatTexture,
+    pub format: TextureFormat,
 }
 
 /// Ce qui arrive sur une entrée reliée.
@@ -278,10 +278,10 @@ impl Ressources {
 }
 
 /// Format wgpu d'un format de texture de nœud.
-pub fn format_wgpu(f: FormatTexture) -> wgpu::TextureFormat {
+pub fn format_wgpu(f: TextureFormat) -> wgpu::TextureFormat {
     match f {
-        FormatTexture::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
-        FormatTexture::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+        TextureFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
+        TextureFormat::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
     }
 }
 
@@ -482,7 +482,7 @@ impl<'a> Contexte<'a> {
 
     /// Crée une texture de travail (passes intermédiaires, image précédente...), utilisable
     /// comme cible et comme entrée de shader. À garder dans l'état de l'opérateur.
-    pub fn creer_texture(&self, largeur: u32, hauteur: u32, format: FormatTexture) -> TextureNoeud {
+    pub fn creer_texture(&self, largeur: u32, hauteur: u32, format: TextureFormat) -> TextureNoeud {
         crate::creer_texture(self.device, largeur, hauteur, format, "projekt.travail")
     }
 }

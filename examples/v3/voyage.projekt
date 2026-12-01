@@ -1,25 +1,25 @@
 {
-  "version": 1,
+  "version": 2,
   "next_id": 17,
   "nodes": {
     "1": {
       "id": 1,
       "kind": "ableton.transport",
-      "nom": "Transport Ableton",
+      "name": "Transport Ableton",
       "position": [
         0.0,
         0.0
       ],
       "params": {
-        "relache": {
+        "release": {
           "Float": 0.25
         }
       }
     },
     "2": {
       "id": 2,
-      "kind": "ableton.niveau",
-      "nom": "Basse (slot 4)",
+      "kind": "ableton.level",
+      "name": "Basse (slot 4)",
       "position": [
         0.0,
         174.0
@@ -32,8 +32,8 @@
     },
     "3": {
       "id": 3,
-      "kind": "ableton.niveau",
-      "nom": "Pompe (slot 2)",
+      "kind": "ableton.level",
+      "name": "Pompe (slot 2)",
       "position": [
         0.0,
         348.0
@@ -47,13 +47,13 @@
     "4": {
       "id": 4,
       "kind": "ableton.notes",
-      "nom": "Pendules (slot 1)",
+      "name": "Pendules (slot 1)",
       "position": [
         0.0,
         522.0
       ],
       "params": {
-        "attaque": {
+        "attack": {
           "Float": 0.01
         },
         "mode": {
@@ -62,7 +62,7 @@
         "note": {
           "Int": -1
         },
-        "relache": {
+        "release": {
           "Float": 0.35
         },
         "slot": {
@@ -73,13 +73,13 @@
     "5": {
       "id": 5,
       "kind": "ableton.notes",
-      "nom": "Kick (slot 5, C1)",
+      "name": "Kick (slot 5, C1)",
       "position": [
         0.0,
         696.0
       ],
       "params": {
-        "attaque": {
+        "attack": {
           "Float": 0.05
         },
         "mode": {
@@ -88,7 +88,7 @@
         "note": {
           "Int": 36
         },
-        "relache": {
+        "release": {
           "Float": 0.25
         },
         "slot": {
@@ -99,13 +99,13 @@
     "6": {
       "id": 6,
       "kind": "ableton.notes",
-      "nom": "Rim (slot 5, C#1)",
+      "name": "Rim (slot 5, C#1)",
       "position": [
         0.0,
         870.0
       ],
       "params": {
-        "attaque": {
+        "attack": {
           "Float": 0.05
         },
         "mode": {
@@ -114,7 +114,7 @@
         "note": {
           "Int": 37
         },
-        "relache": {
+        "release": {
           "Float": 0.2
         },
         "slot": {
@@ -125,13 +125,13 @@
     "7": {
       "id": 7,
       "kind": "ableton.notes",
-      "nom": "Charleston (slot 5, D1)",
+      "name": "Charleston (slot 5, D1)",
       "position": [
         0.0,
         1044.0
       ],
       "params": {
-        "attaque": {
+        "attack": {
           "Float": 0.05
         },
         "mode": {
@@ -140,7 +140,7 @@
         "note": {
           "Int": 38
         },
-        "relache": {
+        "release": {
           "Float": 0.12
         },
         "slot": {
@@ -151,7 +151,7 @@
     "8": {
       "id": 8,
       "kind": "texture.video",
-      "nom": "Soleil (vidéo)",
+      "name": "Soleil (vidéo)",
       "position": [
         0.0,
         1218.0
@@ -160,55 +160,55 @@
         "acceleration": {
           "Int": 0
         },
-        "ajustement": {
+        "file": {
+          "Text": "media/soleil.mp4"
+        },
+        "fit": {
           "Int": 0
         },
-        "boucle": {
+        "loop": {
           "Bool": true
         },
-        "decalage": {
+        "motion_vectors": {
+          "Bool": false
+        },
+        "offset": {
           "Float": 0.0
         },
-        "fichier": {
-          "Texte": "media/soleil.mp4"
-        },
-        "lecture": {
+        "playing": {
           "Bool": true
         },
-        "mode_temps": {
-          "Int": 0
+        "speed": {
+          "Float": 1.0
         },
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
         },
-        "vecteurs_mouvement": {
-          "Bool": false
+        "tex_width": {
+          "Int": 1920
         },
-        "vitesse": {
-          "Float": 1.0
+        "time_mode": {
+          "Int": 0
         }
       }
     },
     "9": {
       "id": 9,
-      "kind": "texture.couleur",
-      "nom": "Noir (départ)",
+      "kind": "texture.color",
+      "name": "Noir (départ)",
       "position": [
         0.0,
         1458.0
       ],
       "params": {
-        "couleur": {
-          "Couleur": [
+        "color": {
+          "Color": [
             0.0,
             0.0,
             0.0,
@@ -218,57 +218,57 @@
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
+        },
+        "tex_width": {
+          "Int": 1920
         }
       }
     },
     "10": {
       "id": 10,
-      "kind": "texture.retroaction",
-      "nom": "Traînées",
+      "kind": "texture.feedback",
+      "name": "Traînées",
       "position": [
         296.0,
         717.0
       ],
       "params": {
-        "cible": {
-          "Int": 11
-        },
-        "reinitialiser": {
+        "reset": {
           "Bool": false
+        },
+        "target": {
+          "Int": 11
         },
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
+        },
+        "tex_width": {
+          "Int": 1920
         }
       }
     },
     "11": {
       "id": 11,
       "kind": "texture.shader",
-      "nom": "Voyage (système solaire)",
+      "name": "Voyage (système solaire)",
       "position": [
         592.0,
         585.0
       ],
       "params": {
         "c1": {
-          "Couleur": [
+          "Color": [
             1.0,
             0.45,
             0.1,
@@ -276,7 +276,7 @@
           ]
         },
         "c2": {
-          "Couleur": [
+          "Color": [
             0.25,
             0.45,
             1.0,
@@ -284,7 +284,7 @@
           ]
         },
         "code": {
-          "Texte": "// Voyage dans un système solaire, piloté par Ableton (morceau pendulum wave, 898 temps).\n// Entrées : a = vidéo du Soleil (texture des soleils), b = image précédente (traînées).\n// p1 position Ableton (noires), p2 niveau de la basse, p3 kick (frappe), p4 rim (frappe),\n// p5 pendules (enveloppe des notes), p6 niveau de la pompe, p7 charleston (frappe),\n// p8 lecture (1 quand Ableton joue). c1, c2 : palette des soleils et des nébuleuses.\n//\n// Sections (en noires) : A 0-160 approche, B 160-224 break au ras du Soleil, C 224-832 tournée\n// des soleils (un nouveau tous les 64 temps), D 832-898 convergence des pendules, frappe à 898.\n\nconst PI: f32 = 3.14159265;\nconst NB_SOLEILS: i32 = 5;\nconst NB_PENDULES: i32 = 34;\n\nfn h31(p: vec3<f32>) -> f32 { return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453); }\n\nfn bruit3(p: vec3<f32>) -> f32 {\n  let i = floor(p);\n  let f = fract(p);\n  let w = f * f * (3.0 - 2.0 * f);\n  let a0 = mix(h31(i), h31(i + vec3<f32>(1.0, 0.0, 0.0)), w.x);\n  let a1 = mix(h31(i + vec3<f32>(0.0, 1.0, 0.0)), h31(i + vec3<f32>(1.0, 1.0, 0.0)), w.x);\n  let b0 = mix(h31(i + vec3<f32>(0.0, 0.0, 1.0)), h31(i + vec3<f32>(1.0, 0.0, 1.0)), w.x);\n  let b1 = mix(h31(i + vec3<f32>(0.0, 1.0, 1.0)), h31(i + vec3<f32>(1.0, 1.0, 1.0)), w.x);\n  return mix(mix(a0, a1, w.y), mix(b0, b1, w.y), w.z);\n}\n\nfn fbm(p0: vec3<f32>) -> f32 {\n  var p = p0;\n  var s = 0.0;\n  var a = 0.5;\n  for (var i = 0; i < 4; i++) {\n    s += a * bruit3(p);\n    p = p * 2.03 + vec3<f32>(1.7, 9.2, 3.1);\n    a *= 0.5;\n  }\n  return s;\n}\n\n// Rotation de teinte (Rodrigues autour de l'axe gris).\nfn teinte(c: vec3<f32>, h: f32) -> vec3<f32> {\n  let k = vec3<f32>(0.57735);\n  let ca = cos(h);\n  return c * ca + cross(k, c) * sin(h) + k * dot(k, c) * (1.0 - ca);\n}\n\nfn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {\n  let c = cos(a);\n  let s = sin(a);\n  return vec3<f32>(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);\n}\n\nfn position_soleil(i: i32, s: f32) -> vec3<f32> {\n  if (i == 0) { return vec3<f32>(0.0); }\n  let fi = f32(i);\n  let r = 9.0 + fi * 7.0;\n  // Orbites lentes, périodes différentes (en noires).\n  let ang = fi * 2.4 + s * 2.0 * PI / (96.0 * fi);\n  return vec3<f32>(cos(ang) * r, sin(fi * 1.7) * 2.5, sin(ang) * r);\n}\n\nfn rayon_soleil(i: i32) -> f32 {\n  if (i == 0) { return 2.4; }\n  return 0.7 + 0.25 * f32(i % 3);\n}\n\nfn couleur_soleil(i: i32) -> vec3<f32> {\n  if (i == 0) { return vec3<f32>(1.0, 0.75, 0.35); }\n  let fi = f32(i);\n  return teinte(mix(c1.rgb, c2.rgb, fract(fi * 0.37)), fi * 1.3);\n}\n\nfn fenetre(s: f32, a: f32, b: f32, m: f32) -> f32 {\n  return smoothstep(a - m, a + m, s) * (1.0 - smoothstep(b - m, b + m, s));\n}\n\n// Soleil visé pendant la tournée (section C), avec glissement vers le suivant.\nfn cible_tournee(s: f32) -> vec3<f32> {\n  let x = max(s - 224.0, 0.0) / 64.0;\n  let k = floor(x);\n  let f = smoothstep(0.0, 1.0, clamp((fract(x) - 0.7) / 0.3, 0.0, 1.0));\n  let i0 = 1 + i32(k) % (NB_SOLEILS - 1);\n  let i1 = 1 + i32(k + 1.0) % (NB_SOLEILS - 1);\n  return mix(position_soleil(i0, s), position_soleil(i1, s), f);\n}\n\nfn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n  let s = max(p1, 0.0);\n  let basse = clamp(p2 * 2.0, 0.0, 1.5);\n  let kick = clamp(p3, 0.0, 1.0);\n  let rim = clamp(p4, 0.0, 1.0);\n  let pend = clamp(p5, 0.0, 1.0);\n  let pompe = clamp(p6 * 2.0, 0.0, 1.5);\n  let hat = clamp(p7, 0.0, 1.0);\n  let aspect = u.globales.y / max(u.globales.z, 1.0);\n\n  // --- Sections ---\n  let wa = 1.0 - smoothstep(150.0, 170.0, s);\n  let wb = fenetre(s, 160.0, 226.0, 10.0);\n  let wc = fenetre(s, 226.0, 832.0, 10.0);\n  let wd = smoothstep(822.0, 842.0, s);\n  let somme = max(wa + wb + wc + wd, 1e-3);\n\n  // --- Caméra ---\n  let lent = s * 0.03 + t * 0.02;\n  let eye_a = vec3<f32>(sin(lent) * 6.0, 4.0, -70.0 + 58.0 * smoothstep(0.0, 160.0, s));\n  let tgt_a = vec3<f32>(0.0);\n  let eye_b = rot_y(vec3<f32>(0.0, 1.2, -6.2 + 0.6 * basse), s * 0.02);\n  let tgt_b = vec3<f32>(0.0, 0.3, 0.0);\n  let tgt_c = cible_tournee(s);\n  let eye_c = tgt_c + rot_y(vec3<f32>(0.0, 1.8, -5.5 - 1.5 * sin(s * 0.05)), s * 0.04) ;\n  let eye_d = rot_y(vec3<f32>(0.0, 32.0 - 10.0 * smoothstep(842.0, 898.0, s), -30.0), s * 0.01);\n  let tgt_d = vec3<f32>(0.0);\n  let eye = (eye_a * wa + eye_b * wb + eye_c * wc + eye_d * wd) / somme;\n  let tgt = (tgt_a * wa + tgt_b * wb + tgt_c * wc + tgt_d * wd) / somme;\n\n  // Tranches décalées sur le rim.\n  var uv2 = uv;\n  let bande = floor(uv.y * 30.0);\n  uv2.x += (h31(vec3<f32>(bande, floor(t * 15.0), 3.0)) - 0.5) * rim * 0.12;\n  let q = (uv2 - vec2<f32>(0.5)) * vec2<f32>(aspect, -1.0);\n  let fw = normalize(tgt - eye);\n  let rt = normalize(cross(fw, vec3<f32>(0.0, 1.0, 0.0)));\n  let up = cross(rt, fw);\n  let focale = 1.5 + 0.35 * kick;\n  let rd = normalize(fw * focale + rt * q.x + up * q.y);\n\n  // --- Fond : étoiles et nébuleuse ---\n  var col = vec3<f32>(0.0);\n  for (var l = 0; l < 3; l++) {\n    let fl = f32(l);\n    let p = rd * (120.0 + fl * 90.0);\n    let c = floor(p);\n    let f = fract(p) - vec3<f32>(0.5);\n    let h = h31(c + vec3<f32>(fl * 13.0));\n    let etoile = step(0.985, h) * smoothstep(0.35, 0.0, length(f));\n    let scintille = 0.6 + 0.4 * sin(t * 3.0 + h * 50.0) + hat * 0.8;\n    col += vec3<f32>(0.8, 0.85, 1.0) * etoile * scintille * (0.5 + 0.5 * h);\n  }\n  let n = fbm(rd * 2.5 + vec3<f32>(0.0, 0.0, s * 0.004));\n  let neb = pow(clamp(n, 0.0, 1.0), 3.0) * (0.25 + 0.35 * pompe);\n  col += mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, fbm(rd * 1.3 + vec3<f32>(5.0)))) * neb * (0.6 + 0.6 * wc);\n\n  // --- Soleils : surface (vidéo) puis couronnes ---\n  var tmin = 1e9;\n  var surface = vec3<f32>(0.0);\n  for (var i = 0; i < NB_SOLEILS; i++) {\n    let c = position_soleil(i, s);\n    var r = rayon_soleil(i);\n    if (i == 0) { r *= 1.0 + 0.06 * basse; }\n    let oc = eye - c;\n    let b = dot(oc, rd);\n    let h = b * b - (dot(oc, oc) - r * r);\n    if (h > 0.0) {\n      let tt = -b - sqrt(h);\n      if (tt > 0.0 && tt < tmin) {\n        tmin = tt;\n        let nrm = normalize(eye + rd * tt - c);\n        // Projection de face du disque de la vidéo, tournée dans le plan (rotation propre).\n        let loc = vec2<f32>(dot(nrm, rt), dot(nrm, up));\n        let ar = s * 0.004 * (1.0 + f32(i)) + f32(i) * 1.1;\n        let rl = vec2<f32>(loc.x * cos(ar) - loc.y * sin(ar), loc.x * sin(ar) + loc.y * cos(ar));\n        let tuv = vec2<f32>(0.5 + rl.x * 0.43 / aspect, 0.5 - rl.y * 0.43);\n        let video = echantillon(a, tuv).rgb;\n        let lum = dot(video, vec3<f32>(0.3, 0.55, 0.15));\n        var teinte_s = video;\n        if (i > 0) { teinte_s = couleur_soleil(i) * lum * 2.6; }\n        let bord = pow(max(dot(nrm, -rd), 0.0), 0.35);\n        surface = teinte_s * (0.7 + 0.5 * bord) * (1.0 + 0.6 * kick + 0.5 * basse * f32(i == 0));\n      }\n    }\n  }\n  if (tmin < 1e8) { col = surface; }\n  for (var i = 0; i < NB_SOLEILS; i++) {\n    let c = position_soleil(i, s);\n    let r = rayon_soleil(i);\n    let v = c - eye;\n    let tt = dot(v, rd);\n    if (tt > 0.0 && tt < tmin + r) {\n      let d = length(v - rd * tt);\n      let couronne = exp(-max(d - r, 0.0) * 2.2 / r) * (0.35 + 0.9 * basse * f32(i == 0) + 0.25 * pompe);\n      col += couleur_soleil(i) * couronne * step(r * 0.98, d);\n    }\n  }\n\n  // --- Pendules : 34 billes en orbite autour du soleil central (416 + k tours en 898 temps) ---\n  let vis_p = 0.25 + 0.75 * max(wa, wd) + 0.2 * wc;\n  for (var k = 0; k < NB_PENDULES; k++) {\n    let fk = f32(k);\n    let rayon = 3.4 + fk * 0.22;\n    let ang = 2.0 * PI * (416.0 + fk) * s / 898.0;\n    let pos = vec3<f32>(cos(ang) * rayon, sin(ang) * rayon * 0.18, sin(ang) * rayon);\n    let v = pos - eye;\n    let tt = dot(v, rd);\n    if (tt > 0.0 && tt < tmin) {\n      let d = length(v - rd * tt);\n      let taille = 0.035 + 0.03 * pend;\n      let g = taille * taille / (d * d + 1e-5);\n      col += teinte(c1.rgb, fk * 0.11) * min(g, 4.0) * vis_p * (0.5 + 1.2 * pend);\n    }\n  }\n\n  // --- Break : désaturé ; frappe finale ; fin ---\n  let gris = vec3<f32>(dot(col, vec3<f32>(0.3, 0.59, 0.11)));\n  col = mix(col, gris * vec3<f32>(1.0, 0.92, 0.8), wb * 0.6);\n  let flash = select(0.0, exp(-(s - 898.0) * 1.2), s >= 898.0);\n  col += vec3<f32>(1.0, 0.95, 0.85) * flash * 3.0;\n  col *= 1.0 - smoothstep(902.0, 912.0, s) * 0.95;\n\n  // --- Traînées : image précédente légèrement zoomée ---\n  let z = (uv - vec2<f32>(0.5)) * (0.992 - 0.02 * kick) + vec2<f32>(0.5);\n  let prec = echantillon(b, z).rgb;\n  col = max(col, prec * (0.72 + 0.12 * wc + 0.1 * basse));\n  return vec4<f32>(col, 1.0);\n}\n"
+          "Text": "// Voyage dans un système solaire, piloté par Ableton (morceau pendulum wave, 898 temps).\n// Entrées : a = vidéo du Soleil (texture des soleils), b = image précédente (traînées).\n// p1 position Ableton (noires), p2 niveau de la basse, p3 kick (frappe), p4 rim (frappe),\n// p5 pendules (enveloppe des notes), p6 niveau de la pompe, p7 charleston (frappe),\n// p8 lecture (1 quand Ableton joue). c1, c2 : palette des soleils et des nébuleuses.\n//\n// Sections (en noires) : A 0-160 approche, B 160-224 break au ras du Soleil, C 224-832 tournée\n// des soleils (un nouveau tous les 64 temps), D 832-898 convergence des pendules, frappe à 898.\n\nconst PI: f32 = 3.14159265;\nconst NB_SOLEILS: i32 = 5;\nconst NB_PENDULES: i32 = 34;\n\nfn h31(p: vec3<f32>) -> f32 { return fract(sin(dot(p, vec3<f32>(127.1, 311.7, 74.7))) * 43758.5453); }\n\nfn bruit3(p: vec3<f32>) -> f32 {\n  let i = floor(p);\n  let f = fract(p);\n  let w = f * f * (3.0 - 2.0 * f);\n  let a0 = mix(h31(i), h31(i + vec3<f32>(1.0, 0.0, 0.0)), w.x);\n  let a1 = mix(h31(i + vec3<f32>(0.0, 1.0, 0.0)), h31(i + vec3<f32>(1.0, 1.0, 0.0)), w.x);\n  let b0 = mix(h31(i + vec3<f32>(0.0, 0.0, 1.0)), h31(i + vec3<f32>(1.0, 0.0, 1.0)), w.x);\n  let b1 = mix(h31(i + vec3<f32>(0.0, 1.0, 1.0)), h31(i + vec3<f32>(1.0, 1.0, 1.0)), w.x);\n  return mix(mix(a0, a1, w.y), mix(b0, b1, w.y), w.z);\n}\n\nfn fbm(p0: vec3<f32>) -> f32 {\n  var p = p0;\n  var s = 0.0;\n  var a = 0.5;\n  for (var i = 0; i < 4; i++) {\n    s += a * bruit3(p);\n    p = p * 2.03 + vec3<f32>(1.7, 9.2, 3.1);\n    a *= 0.5;\n  }\n  return s;\n}\n\n// Rotation de teinte (Rodrigues autour de l'axe gris).\nfn teinte(c: vec3<f32>, h: f32) -> vec3<f32> {\n  let k = vec3<f32>(0.57735);\n  let ca = cos(h);\n  return c * ca + cross(k, c) * sin(h) + k * dot(k, c) * (1.0 - ca);\n}\n\nfn rot_y(v: vec3<f32>, a: f32) -> vec3<f32> {\n  let c = cos(a);\n  let s = sin(a);\n  return vec3<f32>(c * v.x + s * v.z, v.y, -s * v.x + c * v.z);\n}\n\nfn position_soleil(i: i32, s: f32) -> vec3<f32> {\n  if (i == 0) { return vec3<f32>(0.0); }\n  let fi = f32(i);\n  let r = 9.0 + fi * 7.0;\n  // Orbites lentes, périodes différentes (en noires).\n  let ang = fi * 2.4 + s * 2.0 * PI / (96.0 * fi);\n  return vec3<f32>(cos(ang) * r, sin(fi * 1.7) * 2.5, sin(ang) * r);\n}\n\nfn rayon_soleil(i: i32) -> f32 {\n  if (i == 0) { return 2.4; }\n  return 0.7 + 0.25 * f32(i % 3);\n}\n\nfn couleur_soleil(i: i32) -> vec3<f32> {\n  if (i == 0) { return vec3<f32>(1.0, 0.75, 0.35); }\n  let fi = f32(i);\n  return teinte(mix(c1.rgb, c2.rgb, fract(fi * 0.37)), fi * 1.3);\n}\n\nfn fenetre(s: f32, a: f32, b: f32, m: f32) -> f32 {\n  return smoothstep(a - m, a + m, s) * (1.0 - smoothstep(b - m, b + m, s));\n}\n\n// Soleil visé pendant la tournée (section C), avec glissement vers le suivant.\nfn cible_tournee(s: f32) -> vec3<f32> {\n  let x = max(s - 224.0, 0.0) / 64.0;\n  let k = floor(x);\n  let f = smoothstep(0.0, 1.0, clamp((fract(x) - 0.7) / 0.3, 0.0, 1.0));\n  let i0 = 1 + i32(k) % (NB_SOLEILS - 1);\n  let i1 = 1 + i32(k + 1.0) % (NB_SOLEILS - 1);\n  return mix(position_soleil(i0, s), position_soleil(i1, s), f);\n}\n\nfn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n  let s = max(p1, 0.0);\n  let basse = clamp(p2 * 2.0, 0.0, 1.5);\n  let kick = clamp(p3, 0.0, 1.0);\n  let rim = clamp(p4, 0.0, 1.0);\n  let pend = clamp(p5, 0.0, 1.0);\n  let pompe = clamp(p6 * 2.0, 0.0, 1.5);\n  let hat = clamp(p7, 0.0, 1.0);\n  let aspect = u.globales.y / max(u.globales.z, 1.0);\n\n  // --- Sections ---\n  let wa = 1.0 - smoothstep(150.0, 170.0, s);\n  let wb = fenetre(s, 160.0, 226.0, 10.0);\n  let wc = fenetre(s, 226.0, 832.0, 10.0);\n  let wd = smoothstep(822.0, 842.0, s);\n  let somme = max(wa + wb + wc + wd, 1e-3);\n\n  // --- Caméra ---\n  let lent = s * 0.03 + t * 0.02;\n  let eye_a = vec3<f32>(sin(lent) * 6.0, 4.0, -70.0 + 58.0 * smoothstep(0.0, 160.0, s));\n  let tgt_a = vec3<f32>(0.0);\n  let eye_b = rot_y(vec3<f32>(0.0, 1.2, -6.2 + 0.6 * basse), s * 0.02);\n  let tgt_b = vec3<f32>(0.0, 0.3, 0.0);\n  let tgt_c = cible_tournee(s);\n  let eye_c = tgt_c + rot_y(vec3<f32>(0.0, 1.8, -5.5 - 1.5 * sin(s * 0.05)), s * 0.04) ;\n  let eye_d = rot_y(vec3<f32>(0.0, 32.0 - 10.0 * smoothstep(842.0, 898.0, s), -30.0), s * 0.01);\n  let tgt_d = vec3<f32>(0.0);\n  let eye = (eye_a * wa + eye_b * wb + eye_c * wc + eye_d * wd) / somme;\n  let tgt = (tgt_a * wa + tgt_b * wb + tgt_c * wc + tgt_d * wd) / somme;\n\n  // Tranches décalées sur le rim.\n  var uv2 = uv;\n  let bande = floor(uv.y * 30.0);\n  uv2.x += (h31(vec3<f32>(bande, floor(t * 15.0), 3.0)) - 0.5) * rim * 0.12;\n  let q = (uv2 - vec2<f32>(0.5)) * vec2<f32>(aspect, -1.0);\n  let fw = normalize(tgt - eye);\n  let rt = normalize(cross(fw, vec3<f32>(0.0, 1.0, 0.0)));\n  let up = cross(rt, fw);\n  let focale = 1.5 + 0.35 * kick;\n  let rd = normalize(fw * focale + rt * q.x + up * q.y);\n\n  // --- Fond : étoiles et nébuleuse ---\n  var col = vec3<f32>(0.0);\n  for (var l = 0; l < 3; l++) {\n    let fl = f32(l);\n    let p = rd * (120.0 + fl * 90.0);\n    let c = floor(p);\n    let f = fract(p) - vec3<f32>(0.5);\n    let h = h31(c + vec3<f32>(fl * 13.0));\n    let etoile = step(0.985, h) * smoothstep(0.35, 0.0, length(f));\n    let scintille = 0.6 + 0.4 * sin(t * 3.0 + h * 50.0) + hat * 0.8;\n    col += vec3<f32>(0.8, 0.85, 1.0) * etoile * scintille * (0.5 + 0.5 * h);\n  }\n  let n = fbm(rd * 2.5 + vec3<f32>(0.0, 0.0, s * 0.004));\n  let neb = pow(clamp(n, 0.0, 1.0), 3.0) * (0.25 + 0.35 * pompe);\n  col += mix(c1.rgb, c2.rgb, smoothstep(0.3, 0.7, fbm(rd * 1.3 + vec3<f32>(5.0)))) * neb * (0.6 + 0.6 * wc);\n\n  // --- Soleils : surface (vidéo) puis couronnes ---\n  var tmin = 1e9;\n  var surface = vec3<f32>(0.0);\n  for (var i = 0; i < NB_SOLEILS; i++) {\n    let c = position_soleil(i, s);\n    var r = rayon_soleil(i);\n    if (i == 0) { r *= 1.0 + 0.06 * basse; }\n    let oc = eye - c;\n    let b = dot(oc, rd);\n    let h = b * b - (dot(oc, oc) - r * r);\n    if (h > 0.0) {\n      let tt = -b - sqrt(h);\n      if (tt > 0.0 && tt < tmin) {\n        tmin = tt;\n        let nrm = normalize(eye + rd * tt - c);\n        // Projection de face du disque de la vidéo, tournée dans le plan (rotation propre).\n        let loc = vec2<f32>(dot(nrm, rt), dot(nrm, up));\n        let ar = s * 0.004 * (1.0 + f32(i)) + f32(i) * 1.1;\n        let rl = vec2<f32>(loc.x * cos(ar) - loc.y * sin(ar), loc.x * sin(ar) + loc.y * cos(ar));\n        let tuv = vec2<f32>(0.5 + rl.x * 0.43 / aspect, 0.5 - rl.y * 0.43);\n        let video = echantillon(a, tuv).rgb;\n        let lum = dot(video, vec3<f32>(0.3, 0.55, 0.15));\n        var teinte_s = video;\n        if (i > 0) { teinte_s = couleur_soleil(i) * lum * 2.6; }\n        let bord = pow(max(dot(nrm, -rd), 0.0), 0.35);\n        surface = teinte_s * (0.7 + 0.5 * bord) * (1.0 + 0.6 * kick + 0.5 * basse * f32(i == 0));\n      }\n    }\n  }\n  if (tmin < 1e8) { col = surface; }\n  for (var i = 0; i < NB_SOLEILS; i++) {\n    let c = position_soleil(i, s);\n    let r = rayon_soleil(i);\n    let v = c - eye;\n    let tt = dot(v, rd);\n    if (tt > 0.0 && tt < tmin + r) {\n      let d = length(v - rd * tt);\n      let couronne = exp(-max(d - r, 0.0) * 2.2 / r) * (0.35 + 0.9 * basse * f32(i == 0) + 0.25 * pompe);\n      col += couleur_soleil(i) * couronne * step(r * 0.98, d);\n    }\n  }\n\n  // --- Pendules : 34 billes en orbite autour du soleil central (416 + k tours en 898 temps) ---\n  let vis_p = 0.25 + 0.75 * max(wa, wd) + 0.2 * wc;\n  for (var k = 0; k < NB_PENDULES; k++) {\n    let fk = f32(k);\n    let rayon = 3.4 + fk * 0.22;\n    let ang = 2.0 * PI * (416.0 + fk) * s / 898.0;\n    let pos = vec3<f32>(cos(ang) * rayon, sin(ang) * rayon * 0.18, sin(ang) * rayon);\n    let v = pos - eye;\n    let tt = dot(v, rd);\n    if (tt > 0.0 && tt < tmin) {\n      let d = length(v - rd * tt);\n      let taille = 0.035 + 0.03 * pend;\n      let g = taille * taille / (d * d + 1e-5);\n      col += teinte(c1.rgb, fk * 0.11) * min(g, 4.0) * vis_p * (0.5 + 1.2 * pend);\n    }\n  }\n\n  // --- Break : désaturé ; frappe finale ; fin ---\n  let gris = vec3<f32>(dot(col, vec3<f32>(0.3, 0.59, 0.11)));\n  col = mix(col, gris * vec3<f32>(1.0, 0.92, 0.8), wb * 0.6);\n  let flash = select(0.0, exp(-(s - 898.0) * 1.2), s >= 898.0);\n  col += vec3<f32>(1.0, 0.95, 0.85) * flash * 3.0;\n  col *= 1.0 - smoothstep(902.0, 912.0, s) * 0.95;\n\n  // --- Traînées : image précédente légèrement zoomée ---\n  let z = (uv - vec2<f32>(0.5)) * (0.992 - 0.02 * kick) + vec2<f32>(0.5);\n  let prec = echantillon(b, z).rgb;\n  col = max(col, prec * (0.72 + 0.12 * wc + 0.1 * basse));\n  return vec4<f32>(col, 1.0);\n}\n"
         },
         "p1": {
           "Float": 0.0
@@ -313,186 +313,186 @@
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
+        },
+        "tex_width": {
+          "Int": 1920
         }
       },
-      "liaisons": {
+      "bindings": {
         "p1": {
           "source": 1,
-          "canal": "beats",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "beats",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p2": {
           "source": 2,
-          "canal": "rms",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "rms",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p3": {
           "source": 5,
-          "canal": "valeur",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "value",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p4": {
           "source": 6,
-          "canal": "valeur",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "value",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p5": {
           "source": 4,
-          "canal": "valeur",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "value",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p6": {
           "source": 3,
-          "canal": "rms",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "rms",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p7": {
           "source": 7,
-          "canal": "valeur",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "value",
+          "scale": 1.0,
+          "offset": 0.0
         },
         "p8": {
           "source": 1,
-          "canal": "playing",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "playing",
+          "scale": 1.0,
+          "offset": 0.0
         }
       }
     },
     "12": {
       "id": 12,
-      "kind": "texture.particules",
-      "nom": "Poussière d'étoiles",
+      "kind": "texture.particles",
+      "name": "Poussière d'étoiles",
       "position": [
         888.0,
         690.0
       ],
       "params": {
-        "attracteur_x": {
-          "Float": 0.5
-        },
-        "attracteur_y": {
-          "Float": 0.5
-        },
         "attraction": {
           "Float": 0.0
         },
-        "bruit_echelle": {
-          "Float": 2.0
+        "attractor_x": {
+          "Float": 0.5
         },
-        "bruit_force": {
-          "Float": 0.4
+        "attractor_y": {
+          "Float": 0.5
         },
-        "bruit_vitesse": {
-          "Float": 0.3
-        },
-        "champ_decalage": {
-          "Float": 0.0
-        },
-        "champ_force": {
+        "contrast": {
           "Float": 1.0
         },
-        "contraste": {
+        "count": {
+          "Int": 200000
+        },
+        "end_size": {
           "Float": 1.0
         },
         "explosion": {
           "Float": 0.0
         },
-        "explosion_nombre": {
+        "explosion_count": {
           "Int": 50000
         },
-        "explosion_vitesse": {
+        "explosion_speed": {
           "Float": 0.6
         },
-        "fondu_entree": {
+        "fade_in": {
           "Float": 0.1
         },
-        "fondu_sortie": {
+        "fade_out": {
           "Float": 0.5
         },
-        "gravite_x": {
+        "field_offset": {
           "Float": 0.0
         },
-        "gravite_y": {
-          "Float": 0.0
-        },
-        "intensite": {
-          "Float": 0.6
-        },
-        "nombre": {
-          "Int": 200000
-        },
-        "rendu": {
-          "Int": 1
-        },
-        "seuil": {
-          "Float": 0.5
-        },
-        "taille_debut": {
-          "Float": 2.5
-        },
-        "taille_fin": {
+        "force_field": {
           "Float": 1.0
         },
-        "taux": {
+        "gravity_x": {
+          "Float": 0.0
+        },
+        "gravity_y": {
+          "Float": 0.0
+        },
+        "intensity": {
+          "Float": 0.6
+        },
+        "life": {
+          "Float": 2.5
+        },
+        "life_random": {
+          "Float": 0.3
+        },
+        "noise_scale": {
+          "Float": 2.0
+        },
+        "noise_speed": {
+          "Float": 0.3
+        },
+        "noise_strength": {
+          "Float": 0.4
+        },
+        "rate": {
           "Float": 8000.0
+        },
+        "render": {
+          "Int": 1
+        },
+        "speed": {
+          "Float": 0.02
+        },
+        "speed_random": {
+          "Float": 0.5
+        },
+        "start_size": {
+          "Float": 2.5
         },
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
         },
-        "trainee": {
+        "tex_width": {
+          "Int": 1920
+        },
+        "threshold": {
           "Float": 0.5
         },
-        "vie": {
-          "Float": 2.5
-        },
-        "vie_alea": {
-          "Float": 0.3
-        },
-        "vitesse": {
-          "Float": 0.02
-        },
-        "vitesse_alea": {
+        "trail": {
           "Float": 0.5
         }
       },
-      "liaisons": {
+      "bindings": {
         "explosion": {
           "source": 5,
-          "canal": "valeur",
-          "echelle": 1.0,
-          "decalage": 0.0
+          "channel": "value",
+          "scale": 1.0,
+          "offset": 0.0
         }
       }
     },
     "13": {
       "id": 13,
       "kind": "texture.composite",
-      "nom": "Soleils et poussière",
+      "name": "Soleils et poussière",
       "position": [
         1184.0,
         705.0
@@ -501,27 +501,27 @@
         "mode": {
           "Int": 1
         },
-        "opacite": {
+        "opacity": {
           "Float": 0.6
         },
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
+        },
+        "tex_width": {
+          "Int": 1920
         }
       }
     },
     "14": {
       "id": 14,
       "kind": "texture.datamosh",
-      "nom": "Datamosh (rim)",
+      "name": "Datamosh (rim)",
       "position": [
         1480.0,
         690.0
@@ -530,53 +530,53 @@
         "amplification": {
           "Float": 1.0
         },
-        "figer": {
+        "blend": {
+          "Float": 0.5
+        },
+        "block_size": {
+          "Int": 0
+        },
+        "freeze": {
           "Float": 1.0
         },
         "injection": {
           "Float": 0.0
         },
-        "intensite": {
+        "intensity": {
           "Float": 1.0
         },
-        "lissage": {
-          "Float": 0.5
-        },
-        "melange": {
-          "Float": 0.5
-        },
-        "reinitialiser": {
+        "reset": {
           "Bool": false
         },
-        "taille_blocs": {
-          "Int": 0
+        "smoothing": {
+          "Float": 0.5
         },
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
+        },
+        "tex_width": {
+          "Int": 1920
         }
       },
-      "liaisons": {
-        "figer": {
+      "bindings": {
+        "freeze": {
           "source": 6,
-          "canal": "valeur",
-          "echelle": 0.8,
-          "decalage": 0.0
+          "channel": "value",
+          "scale": 0.8,
+          "offset": 0.0
         }
       }
     },
     "15": {
       "id": 15,
-      "kind": "texture.decalage_chromatique",
-      "nom": "Décalage chromatique",
+      "kind": "texture.chromatic_shift",
+      "name": "Décalage chromatique",
       "position": [
         1776.0,
         702.0
@@ -585,7 +585,7 @@
         "angle": {
           "Float": 0.0
         },
-        "intensite": {
+        "intensity": {
           "Float": 0.002
         },
         "mode": {
@@ -594,35 +594,35 @@
         "tex_format": {
           "Int": 0
         },
-        "tex_hauteur": {
+        "tex_height": {
           "Int": 1080
-        },
-        "tex_largeur": {
-          "Int": 1920
         },
         "tex_resolution": {
           "Int": 0
+        },
+        "tex_width": {
+          "Int": 1920
         }
       },
-      "liaisons": {
-        "intensite": {
+      "bindings": {
+        "intensity": {
           "source": 2,
-          "canal": "rms",
-          "echelle": 0.02,
-          "decalage": 0.002
+          "channel": "rms",
+          "scale": 0.02,
+          "offset": 0.002
         }
       }
     },
     "16": {
       "id": 16,
-      "kind": "sortie.ecran",
-      "nom": "Projecteur",
+      "kind": "output.screen",
+      "name": "Projecteur",
       "position": [
         2072.0,
         729.0
       ],
       "params": {
-        "ecran": {
+        "screen": {
           "Int": 0
         }
       }
@@ -632,7 +632,7 @@
     {
       "from": {
         "node": 8,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 11,
@@ -642,17 +642,17 @@
     {
       "from": {
         "node": 9,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 10,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 10,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 11,
@@ -662,7 +662,7 @@
     {
       "from": {
         "node": 11,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 12,
@@ -672,51 +672,51 @@
     {
       "from": {
         "node": 11,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 13,
-        "port": "dessous"
+        "port": "bottom"
       }
     },
     {
       "from": {
         "node": 12,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 13,
-        "port": "dessus"
+        "port": "top"
       }
     },
     {
       "from": {
         "node": 13,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 14,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 14,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 15,
-        "port": "entree"
+        "port": "input"
       }
     },
     {
       "from": {
         "node": 15,
-        "port": "sortie"
+        "port": "output"
       },
       "to": {
         "node": 16,
-        "port": "entree"
+        "port": "input"
       }
     }
   ],

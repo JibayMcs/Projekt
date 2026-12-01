@@ -1,4 +1,4 @@
-//! `canaux.camera3d` : canaux `azimut` (animé par la rotation automatique), `elevation`,
+//! `channels.camera3d` : canaux `azimut` (animé par la rotation automatique), `elevation`,
 //! `distance`, `champ`, `cible_x`, `cible_y`, `cible_z`. Reliée à l'entrée `camera` d'un nœud 3D,
 //! elle pilote sa caméra ; plusieurs nœuds reliés à la même Caméra 3D regardent la même scène.
 
@@ -16,20 +16,20 @@ impl Operateur for Camera3d {
         let p = ctx.params;
         Ok(Resultat::Canaux(vec![
             (
-                "azimut".to_string(),
-                p.float("azimut") + p.float("rotation") * ctx.temps,
+                "azimuth".to_string(),
+                p.float("azimuth") + p.float("rotation") * ctx.temps,
             ),
             ("elevation".to_string(), p.float("elevation")),
             ("distance".to_string(), p.float("distance")),
-            ("champ".to_string(), p.float("champ")),
-            ("cible_x".to_string(), p.float("cible_x")),
-            ("cible_y".to_string(), p.float("cible_y")),
-            ("cible_z".to_string(), p.float("cible_z")),
+            ("fov".to_string(), p.float("fov")),
+            ("target_x".to_string(), p.float("target_x")),
+            ("target_y".to_string(), p.float("target_y")),
+            ("target_z".to_string(), p.float("target_z")),
         ]))
     }
 }
 
-operateur!("canaux.camera3d", Camera3d);
+operateur!("channels.camera3d", Camera3d);
 
 #[cfg(test)]
 mod tests {
@@ -40,12 +40,12 @@ mod tests {
     fn la_rotation_automatique_anime_l_azimut() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "canaux.camera3d");
-        param(&mut g, c, "azimut", ParamValue::Float(10.0));
+        let c = ajouter(&mut g, "channels.camera3d");
+        param(&mut g, c, "azimuth", ParamValue::Float(10.0));
         param(&mut g, c, "rotation", ParamValue::Float(90.0));
         e.evaluate(g.graph(), 2.0, &[c]).unwrap();
         let canal = |nom: &str| e.canaux(c).iter().find(|(n, _)| n == nom).unwrap().1;
-        assert!((canal("azimut") - 190.0).abs() < 1e-3, "{}", canal("azimut"));
+        assert!((canal("azimuth") - 190.0).abs() < 1e-3, "{}", canal("azimuth"));
         assert!((canal("distance") - 3.0).abs() < 1e-3);
     }
 }

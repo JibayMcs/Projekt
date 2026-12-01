@@ -68,28 +68,28 @@ impl Operateur for Relief3d {
         let sortie = ctx.texture_sortie()?;
         let (l, h) = (sortie.largeur, sortie.hauteur);
         let vue_profondeur = ctx
-            .texture("profondeur")
+            .texture("depth")
             .ok_or("entrée « profondeur » non reliée")?
             .vue
             .clone();
         let vue_couleur = ctx
-            .texture("couleur")
+            .texture("color")
             .map_or_else(|| vue_profondeur.clone(), |t| t.vue.clone());
         let (n, m) = scene_3d::grille(ctx);
         let mode = ctx.params.entier("mode").clamp(0, 2) as u32;
         let vp = scene_3d::camera(ctx, l as f32 / h as f32).vue_projection();
-        let fond = ctx.params.couleur("fond");
+        let fond = ctx.params.couleur("background");
         let champs: [[f32; 4]; CHAMPS] = [
             [
                 n as f32,
                 m as f32,
                 ctx.params.float("relief"),
-                ctx.params.float("taille"),
+                ctx.params.float("size"),
             ],
             [
-                ctx.params.entier("forme") as f32,
+                ctx.params.entier("shape") as f32,
                 mode as f32,
-                ctx.params.float("taille_point"),
+                ctx.params.float("point_size"),
                 ctx.temps,
             ],
             [l as f32, h as f32, 0.0, 0.0],
@@ -150,9 +150,9 @@ mod tests {
     fn un_degrade_donne_un_relief_visible() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let d = ajouter(&mut g, "texture.degrade");
+        let d = ajouter(&mut g, "texture.gradient");
         let r = ajouter(&mut g, "texture.relief3d");
-        lier(&mut g, d, r, "profondeur");
+        lier(&mut g, d, r, "depth");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert!(e.erreur(r).is_none(), "{:?}", e.erreur(r));
         let img = e.read_rgba8(r).unwrap();
@@ -167,21 +167,21 @@ mod tests {
     fn la_camera_pilotee_par_canal_remplace_les_parametres() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let d = ajouter(&mut g, "texture.degrade");
-        let cam = ajouter(&mut g, "canaux.camera3d");
-        param(&mut g, cam, "azimut", ParamValue::Float(90.0));
+        let d = ajouter(&mut g, "texture.gradient");
+        let cam = ajouter(&mut g, "channels.camera3d");
+        param(&mut g, cam, "azimuth", ParamValue::Float(90.0));
         let lie = ajouter(&mut g, "texture.relief3d");
-        lier(&mut g, d, lie, "profondeur");
+        lier(&mut g, d, lie, "depth");
         lier(&mut g, cam, lie, "camera");
         e.evaluate(g.graph(), 0.0, &[lie]).unwrap();
         let par_canal = e.read_rgba8(lie).unwrap();
 
         let Some(mut autre) = moteur() else { return };
         let mut h = History::new(Graph::new());
-        let d2 = ajouter(&mut h, "texture.degrade");
+        let d2 = ajouter(&mut h, "texture.gradient");
         let direct = ajouter(&mut h, "texture.relief3d");
-        lier(&mut h, d2, direct, "profondeur");
-        param(&mut h, direct, "azimut", ParamValue::Float(90.0));
+        lier(&mut h, d2, direct, "depth");
+        param(&mut h, direct, "azimuth", ParamValue::Float(90.0));
         autre.evaluate(h.graph(), 0.0, &[direct]).unwrap();
         assert_eq!(par_canal.as_raw(), autre.read_rgba8(direct).unwrap().as_raw());
     }

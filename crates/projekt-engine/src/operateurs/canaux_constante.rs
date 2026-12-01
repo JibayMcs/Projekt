@@ -1,4 +1,4 @@
-//! `canaux.constante` : plusieurs canaux nommés à valeur fixe. Le paramètre `canaux` suit la
+//! `channels.constant` : plusieurs canaux nommés à valeur fixe. Le paramètre `canaux` suit la
 //! forme `nom = valeur`, séparés par `;` (ou un retour à la ligne).
 
 use crate::{Contexte, Operateur, Resultat, operateur};
@@ -26,11 +26,11 @@ fn parser_canaux(texte: &str) -> Result<Vec<(String, f32)>, String> {
 
 impl Operateur for Constante {
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
-        parser_canaux(&ctx.params.texte("canaux")).map(Resultat::Canaux)
+        parser_canaux(&ctx.params.texte("channels")).map(Resultat::Canaux)
     }
 }
 
-operateur!("canaux.constante", Constante);
+operateur!("channels.constant", Constante);
 
 #[cfg(test)]
 mod tests {
@@ -41,8 +41,8 @@ mod tests {
     fn plusieurs_canaux_nommes() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "canaux.constante");
-        param(&mut g, c, "canaux", ParamValue::Texte("x = 0.5; y = -2 ;\nz=3".into()));
+        let c = ajouter(&mut g, "channels.constant");
+        param(&mut g, c, "channels", ParamValue::Text("x = 0.5; y = -2 ;\nz=3".into()));
         e.evaluate(g.graph(), 0.0, &[c]).unwrap();
         assert_eq!(e.canaux(c), [("x".to_string(), 0.5), ("y".to_string(), -2.0), ("z".to_string(), 3.0)]);
         assert!(e.erreur(c).is_none());
@@ -52,8 +52,8 @@ mod tests {
     fn ligne_invalide_signalee() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "canaux.constante");
-        param(&mut g, c, "canaux", ParamValue::Texte("x = 1; y".into()));
+        let c = ajouter(&mut g, "channels.constant");
+        param(&mut g, c, "channels", ParamValue::Text("x = 1; y".into()));
         e.evaluate(g.graph(), 0.0, &[c]).unwrap();
         assert!(e.erreur(c).unwrap().contains("« = »"));
     }

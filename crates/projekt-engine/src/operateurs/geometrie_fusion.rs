@@ -1,4 +1,4 @@
-//! `geometrie.fusion` : réunit jusqu'à quatre géométries en un seul maillage (instances
+//! `geometry.merge` : réunit jusqu'à quatre géométries en un seul maillage (instances
 //! appliquées aux sommets ; leur couleur n'est pas conservée).
 
 use super::geometrie_commun::{NoeudGeometrie, Producteur};
@@ -20,7 +20,7 @@ impl Producteur for Fusion {
     }
 }
 
-operateur!("geometrie.fusion", NoeudGeometrie<Fusion>);
+operateur!("geometry.merge", NoeudGeometrie<Fusion>);
 
 #[cfg(test)]
 mod tests {
@@ -32,11 +32,11 @@ mod tests {
     fn la_fusion_additionne_les_sommets_des_entrees_reliees() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let cube = ajouter(&mut g, "geometrie.cube");
-        let plan = ajouter(&mut g, "geometrie.plan");
+        let cube = ajouter(&mut g, "geometry.cube");
+        let plan = ajouter(&mut g, "geometry.plane");
         param(&mut g, plan, "divisions_x", ParamValue::Int(2));
         param(&mut g, plan, "divisions_z", ParamValue::Int(2));
-        let f = ajouter(&mut g, "geometrie.fusion");
+        let f = ajouter(&mut g, "geometry.merge");
         lier(&mut g, cube, f, "a");
         e.evaluate(g.graph(), 0.0, &[f]).unwrap();
         assert_eq!(e.geometrie(f).unwrap().nb_sommets(), 24);

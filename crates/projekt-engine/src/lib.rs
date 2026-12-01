@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use projekt_graph::{FormatTexture, Graph, GraphError, NodeId, ParamValue, SortieTexture, registry};
+use projekt_graph::{TextureFormat, Graph, GraphError, NodeId, ParamValue, TextureOutput, registry};
 
 /// État Ableton de l'image (Projekt Link) : une copie figée, voir [`Engine::set_ableton`].
 pub use projekt_link::{LinkSnapshot, LinkState};
@@ -98,13 +98,13 @@ struct EtatNoeud {
     /// Incrémenté à chaque nouveau résultat : les dépendants s'en servent pour détecter un changement.
     version: u64,
     /// Résolution et format résolus de la sortie (nœuds Texture).
-    spec: Option<SortieTexture>,
+    spec: Option<TextureOutput>,
     texture: Option<TextureNoeud>,
     /// Textures des sorties secondaires de l'opérateur, par port (voir [`Operateur::textures_secondaires`]).
     extras: BTreeMap<String, TextureNoeud>,
     /// La texture contient une image produite (sinon elle est effacée en fin d'évaluation).
     image_valide: bool,
-    /// Canaux nommés produits (un seul canal `valeur` pour `valeur.lfo`).
+    /// Canaux nommés produits (un seul canal `valeur` pour `value.lfo`).
     canaux: Vec<(String, f32)>,
     /// Géométrie produite (nœuds Geometrie), partagée avec les nœuds en aval.
     geometrie: Option<Rc<Geometrie>>,
@@ -161,12 +161,12 @@ impl EtatNoeud {
 }
 
 /// Clé du pool de textures : résolution et format.
-type ClePool = (u32, u32, FormatTexture);
+type ClePool = (u32, u32, TextureFormat);
 
 /// Usages d'une texture de nœud : lecture par shader, cible de rendu, copie. `STORAGE_BINDING`
 /// n'est ajouté que si wgpu garantit l'écriture par stockage pour ce format (table
 /// `guaranteed_format_features`, valable sur tout appareil) : sinon la création échouerait.
-pub(crate) fn usages_noeud(format: FormatTexture) -> wgpu::TextureUsages {
+pub(crate) fn usages_noeud(format: TextureFormat) -> wgpu::TextureUsages {
     let base = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
     let stockage = format_wgpu(format)
         .guaranteed_format_features(wgpu::Features::empty())
@@ -180,7 +180,7 @@ pub(crate) fn creer_texture(
     device: &wgpu::Device,
     largeur: u32,
     hauteur: u32,
-    format: FormatTexture,
+    format: TextureFormat,
     label: &str,
 ) -> TextureNoeud {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -277,7 +277,7 @@ impl Engine {
             device,
             queue,
             resolution_forcee: None,
-            resolution: projekt_graph::resolution::RESOLUTION_PROJET_DEFAUT,
+            resolution: projekt_graph::resolution::DEFAULT_PROJECT_RESOLUTION,
             pool: HashMap::new(),
             textures_creees: 0,
             etats: BTreeMap::new(),
@@ -352,7 +352,7 @@ impl Engine {
         self.pool.values().map(Vec::len).sum()
     }
 
-    /// Texture de sortie d'un nœud, en suivant les relais (`sortie.ecran`) jusqu'à la source.
+    /// Texture de sortie d'un nœud, en suivant les relais (`output.screen`) jusqu'à la source.
     fn texture_noeud(&self, node: NodeId) -> Option<&TextureNoeud> {
         texture_de(&self.etats, node)
     }
@@ -366,7 +366,7 @@ impl Engine {
         }
         // Une sortie secondaire que l'opérateur n'a pas (encore) produite n'a pas de texture :
         // elle ne doit pas retomber sur l'image principale.
-        let principale = registry().get(&etat.kind).and_then(|d| d.sorties.first()).is_none_or(|p| p.nom == port);
+        let principale = registry().get(&etat.kind).and_then(|d| d.outputs.first()).is_none_or(|p| p.name == port);
         if principale { self.texture_noeud(node) } else { None }
     }
 
@@ -384,7 +384,7 @@ impl Engine {
     }
 
     /// Format de la texture d'un nœud.
-    pub fn format(&self, node: NodeId) -> Option<FormatTexture> {
+    pub fn format(&self, node: NodeId) -> Option<TextureFormat> {
         self.texture_noeud(node).map(|t| t.format)
     }
 
@@ -482,7 +482,7 @@ impl Engine {
     }
 
     /// Cadence réelle de la sortie (images par seconde) : nombre de nouvelles images produites par
-    /// les nœuds `sortie.ecran` pendant la dernière seconde. Distincte de la cadence de l'interface :
+    /// les nœuds `output.screen` pendant la dernière seconde. Distincte de la cadence de l'interface :
     /// une sortie qui ne change pas ne produit pas de nouvelle image.
     pub fn cadence_sortie(&self) -> f32 {
         let maintenant = Instant::now();
@@ -521,7 +521,7 @@ impl Engine {
         }
     }
 
-    /// Valeur scalaire d'un nœud Valeur (ex. `valeur.lfo`) : premier canal du nœud.
+    /// Valeur scalaire d'un nœud Valeur (ex. `value.lfo`) : premier canal du nœud.
     pub fn valeur(&self, node: NodeId) -> Option<f32> {
         self.canaux(node).first().map(|(_, v)| *v)
     }
@@ -536,12 +536,12 @@ impl Engine {
         self.etats.get(&node).map_or(&[], |e| e.canaux.as_slice())
     }
 
-    fn prendre_texture(&mut self, s: SortieTexture) -> TextureNoeud {
-        if let Some(t) = self.pool.get_mut(&(s.largeur, s.hauteur, s.format)).and_then(Vec::pop) {
+    fn prendre_texture(&mut self, s: TextureOutput) -> TextureNoeud {
+        if let Some(t) = self.pool.get_mut(&(s.width, s.height, s.format)).and_then(Vec::pop) {
             return t;
         }
         self.textures_creees += 1;
-        creer_texture(&self.device, s.largeur, s.hauteur, s.format, "projekt.noeud")
+        creer_texture(&self.device, s.width, s.height, s.format, "projekt.noeud")
     }
 
     fn rendre_texture(&mut self, t: TextureNoeud) {
@@ -556,8 +556,8 @@ impl Engine {
         self.ableton_modifie = true;
     }
 
-    /// Envoie une commande à l'opérateur d'un nœud déjà évalué (`lecture`, `pause`, `aller_a`
-    /// pour `audio.lecteur`, avec la valeur en secondes). C'est l'API de l'interface et du MCP.
+    /// Envoie une commande à l'opérateur d'un nœud déjà évalué (`play`, `pause`, `seek`
+    /// pour `audio.player`, avec la valeur en secondes). C'est l'API de l'interface et du MCP.
     pub fn commande(&mut self, node: NodeId, nom: &str, valeur: f32) -> Result<(), String> {
         let op = self.etats.get_mut(&node).and_then(|e| e.operateur.as_mut());
         op.ok_or_else(|| "nœud non évalué ou sans opérateur".to_string())?.commande(nom, valeur)
@@ -615,41 +615,41 @@ impl Engine {
             // Paramètres liés : valeur du canal source (échelle, décalage, plage), sinon base.
             let mut resolus: BTreeMap<String, ParamValue> = BTreeMap::new();
             let mut avertissements: Vec<String> = Vec::new();
-            for (param, l) in &noeud.liaisons {
+            for (param, l) in &noeud.bindings {
                 let Some(base) = noeud.params.get(param).cloned().or_else(|| {
-                    def.and_then(|k| k.parametre(param)).map(|p| p.defaut.clone())
+                    def.and_then(|k| k.param(param)).map(|p| p.default.clone())
                 }) else {
                     continue;
                 };
                 let canal = self
                     .etats
                     .get(&l.source)
-                    .and_then(|e| e.canaux.iter().find(|(n, _)| *n == l.canal))
+                    .and_then(|e| e.canaux.iter().find(|(n, _)| *n == l.channel))
                     .map(|(_, v)| *v);
                 match canal {
                     Some(v) => {
-                        let pd = def.and_then(|k| k.parametre(param));
-                        resolus.insert(param.clone(), valeur_liee(&base, l.appliquer(v), pd));
+                        let pd = def.and_then(|k| k.param(param));
+                        resolus.insert(param.clone(), valeur_liee(&base, l.apply(v), pd));
                     }
                     None => avertissements.push(format!(
                         "paramètre « {param} » : canal « {} » introuvable sur le nœud {}, valeur de base utilisée",
-                        l.canal, l.source.0
+                        l.channel, l.source.0
                     )),
                 }
             }
             let avertissement = (!avertissements.is_empty()).then(|| avertissements.join(" ; "));
             let params = Params::new(noeud, def).avec_resolus(&resolus);
             // Entrées du graphe aplati : les ports de composant traversés, sans copie.
-            let ports: BTreeMap<String, projekt_graph::PortRef> = graph.entrees_effectives_ports(id);
+            let ports: BTreeMap<String, projekt_graph::PortRef> = graph.effective_input_ports(id);
             let liens: BTreeMap<String, NodeId> = ports.iter().map(|(k, p)| (k.clone(), p.node)).collect();
-            let spec = graph.resoudre_sortie_texture(id, projet, |a| self.etats.get(&a).and_then(|e| e.spec));
+            let spec = graph.resolve_texture_output(id, projet, |a| self.etats.get(&a).and_then(|e| e.spec));
 
             // Signature : type, paramètres, liens entrants, version de chaque amont, sortie.
             let mut h = DefaultHasher::new();
             noeud.kind.hash(&mut h);
             format!("{:?}", noeud.params).hash(&mut h);
             format!("{resolus:?}").hash(&mut h);
-            for l in noeud.liaisons.values() {
+            for l in noeud.bindings.values() {
                 self.etats.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
             }
             for (port, src) in &ports {
@@ -694,7 +694,7 @@ impl Engine {
             let debut = Instant::now();
             // Texture de sortie à la résolution et au format résolus (recyclée si elle change).
             if let Some(s) = spec
-                && etat.texture.as_ref().is_none_or(|t| (t.largeur, t.hauteur, t.format) != (s.largeur, s.hauteur, s.format))
+                && etat.texture.as_ref().is_none_or(|t| (t.largeur, t.hauteur, t.format) != (s.width, s.height, s.format))
             {
                 if let Some(t) = etat.texture.take() {
                     self.rendre_texture(t);
@@ -707,10 +707,10 @@ impl Engine {
             // Entrées obligatoires sans lien : tolérées à l'édition, signalées ici sur le nœud.
             let manquantes: Vec<&str> = def
                 .map(|k| {
-                    k.entrees
+                    k.inputs
                         .iter()
-                        .filter(|p| !p.optionnel && !liens.contains_key(&p.nom))
-                        .map(|p| p.nom.as_str())
+                        .filter(|p| !p.optional && !liens.contains_key(&p.name))
+                        .map(|p| p.name.as_str())
                         .collect()
                 })
                 .unwrap_or_default();
@@ -759,7 +759,7 @@ impl Engine {
                         change = true;
                         match r {
                             Resultat::Image => etat.image_valide = true,
-                            Resultat::Valeur(v) => etat.canaux = vec![("valeur".to_string(), v)],
+                            Resultat::Valeur(v) => etat.canaux = vec![("value".to_string(), v)],
                             Resultat::Canaux(c) => etat.canaux = c,
                             Resultat::Geometrie(g) => {
                                 etat.geometrie = Some(g);
@@ -798,7 +798,7 @@ impl Engine {
             self.etats.insert(id, etat);
             rapport.recalcules.push(id);
         }
-        if rapport.recalcules.iter().any(|id| self.etats.get(id).is_some_and(|e| e.kind == "sortie.ecran")) {
+        if rapport.recalcules.iter().any(|id| self.etats.get(id).is_some_and(|e| e.kind == "output.screen")) {
             let maintenant = Instant::now();
             self.images_sortie.push_back(maintenant);
             while self.images_sortie.front().is_some_and(|t| maintenant.duration_since(*t) > Duration::from_secs(2)) {
@@ -872,8 +872,8 @@ impl Engine {
         let t = self.texture_noeud(node).ok_or(EngineError::PasDeTexture(node))?;
         let (l, h) = (t.largeur, t.hauteur);
         let octets_px = match t.format {
-            FormatTexture::Rgba16Float => 8,
-            FormatTexture::Rgba8 => 4,
+            TextureFormat::Rgba16Float => 8,
+            TextureFormat::Rgba8 => 4,
         };
         let octets_ligne = l * octets_px;
         let ligne_alignee = octets_ligne.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -914,8 +914,8 @@ impl Engine {
             for x in 0..l {
                 let px = &ligne[(x * octets_px) as usize..][..octets_px as usize];
                 let rgba = match t.format {
-                    FormatTexture::Rgba8 => [px[0], px[1], px[2], px[3]],
-                    FormatTexture::Rgba16Float => {
+                    TextureFormat::Rgba8 => [px[0], px[1], px[2], px[3]],
+                    TextureFormat::Rgba16Float => {
                         let c = |i: usize| {
                             let f = f16_vers_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]));
                             (f.clamp(0.0, 1.0) * 255.0).round() as u8
@@ -945,7 +945,7 @@ fn valeur_liee(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) 
         ParamValue::Int(_) => ParamValue::Int(x.round() as i32),
         ParamValue::Vec2(_) => ParamValue::Vec2([x; 2]),
         ParamValue::Vec3(_) => ParamValue::Vec3([x; 3]),
-        ParamValue::Couleur(c) => ParamValue::Couleur([x, x, x, c[3]]),
+        ParamValue::Color(c) => ParamValue::Color([x, x, x, c[3]]),
         autre => autre.clone(),
     }
 }
@@ -1020,8 +1020,8 @@ mod tests_temps_gpu {
     fn ranger_les_mesures_met_a_jour_les_noeuds_et_l_image() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let a = ajouter(&mut g, "texture.couleur");
-        let b = ajouter(&mut g, "texture.couleur");
+        let a = ajouter(&mut g, "texture.color");
+        let b = ajouter(&mut g, "texture.color");
         e.evaluate(g.graph(), 0.0, &[a, b]).unwrap();
         // Mesures réelles éventuelles de cette évaluation ignorées : on part d'un état connu.
         e.gpu = TempsGpu::default();

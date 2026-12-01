@@ -49,11 +49,11 @@ pub const CATEGORIES: [&str; 7] = ["Texture", "Canaux", "Ableton", "Audio", "3D"
 /// Catégorie d'affichage d'un type de nœud (`kind` : identifiant du registre, `categorie` : celle
 /// du registre). Les nœuds 3D et audio sont isolés de leur catégorie d'origine.
 pub fn categorie(kind: &str, categorie: &str) -> &'static str {
-    if kind == projekt_graph::composant::KIND_COMPOSANT {
+    if kind == projekt_graph::component::KIND_COMPONENT {
         "Composant"
-    } else if kind == "sortie.ecran" || categorie == "Sortie" {
+    } else if kind == "output.screen" || categorie == "Sortie" {
         "Sortie"
-    } else if kind.contains("3d") || kind.contains("lidar") || kind.starts_with("geometrie.") {
+    } else if kind.contains("3d") || kind.contains("lidar") || kind.starts_with("geometry.") {
         "3D"
     } else if kind.starts_with("audio.") {
         "Audio"
@@ -125,18 +125,18 @@ pub fn icone_modulation(ui: &mut egui::Ui, couleur: Color32) {
 pub fn couleur_port(t: PortType) -> Color32 {
     match t {
         PortType::Texture => Color32::from_rgb(240, 156, 56),
-        PortType::Canaux => Color32::from_rgb(92, 206, 128),
-        PortType::Geometrie => Color32::from_rgb(98, 160, 248),
-        PortType::Valeur => Color32::from_rgb(196, 198, 208),
+        PortType::Channels => Color32::from_rgb(92, 206, 128),
+        PortType::Geometry => Color32::from_rgb(98, 160, 248),
+        PortType::Value => Color32::from_rgb(196, 198, 208),
     }
 }
 
 pub fn nom_type(t: PortType) -> &'static str {
     match t {
         PortType::Texture => "Texture",
-        PortType::Canaux => "Canaux",
-        PortType::Geometrie => "Géométrie",
-        PortType::Valeur => "Valeur",
+        PortType::Channels => "Canaux",
+        PortType::Geometry => "Géométrie",
+        PortType::Value => "Valeur",
     }
 }
 
@@ -268,14 +268,14 @@ mod tests {
 
     #[test]
     fn les_categories_sont_distinguees() {
-        assert_eq!(categorie("texture.bruit", "Texture"), "Texture");
-        assert_eq!(categorie("canaux.camera3d", "Canaux"), "3D");
+        assert_eq!(categorie("texture.noise", "Texture"), "Texture");
+        assert_eq!(categorie("channels.camera3d", "Canaux"), "3D");
         assert_eq!(categorie("texture.relief3d", "Texture"), "3D");
-        assert_eq!(categorie("geometrie.sphere", "Geometrie"), "3D");
-        assert_eq!(categorie("audio.analyse", "Canaux"), "Audio");
+        assert_eq!(categorie("geometry.sphere", "Geometrie"), "3D");
+        assert_eq!(categorie("audio.analysis", "Canaux"), "Audio");
         assert_eq!(categorie("ableton.notes", "Ableton"), "Ableton");
-        assert_eq!(categorie("composant", "Composant"), "Composant");
-        assert_eq!(categorie("sortie.ecran", "Sortie"), "Sortie");
+        assert_eq!(categorie("component", "Composant"), "Composant");
+        assert_eq!(categorie("output.screen", "Sortie"), "Sortie");
         // Chaque catégorie a sa couleur propre.
         let mut couleurs: Vec<_> = CATEGORIES.iter().map(|c| couleur_categorie(c)).collect();
         couleurs.sort_by_key(|c| c.to_array());

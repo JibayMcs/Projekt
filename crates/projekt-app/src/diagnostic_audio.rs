@@ -1,4 +1,4 @@
-//! Diagnostic de la source d'un nœud `audio.analyse` en source Périphérique : niveau capté
+//! Diagnostic de la source d'un nœud `audio.analysis` en source Périphérique : niveau capté
 //! (vumètre) et alerte quand le périphérique est ouvert sans aucun son depuis quelques secondes.
 //! L'alerte est une invitation à vérifier, pas un constat : une sortie sans musique reste muette
 //! sans qu'il y ait de faute (par exemple une carte son externe dont la musique part ailleurs).
@@ -17,13 +17,13 @@ pub const SEUIL_SILENCE: f32 = 0.001;
 /// Durée sans son, le périphérique étant ouvert, avant d'afficher l'alerte.
 pub const DELAI_ALERTE: Duration = Duration::from_secs(4);
 
-/// Valeur du paramètre `source` d'un `audio.analyse` : périphérique (défaut, projets existants).
+/// Valeur du paramètre `source` d'un `audio.analysis` : périphérique (défaut, projets existants).
 pub const SOURCE_PERIPHERIQUE: i32 = 0;
 
-/// Valeur du paramètre `source` d'un `audio.analyse` : fichier.
+/// Valeur du paramètre `source` d'un `audio.analysis` : fichier.
 pub const SOURCE_FICHIER: i32 = 1;
 
-/// Vrai si le nœud `audio.analyse` lit un fichier. Un paramètre absent vaut le défaut (périphérique).
+/// Vrai si le nœud `audio.analysis` lit un fichier. Un paramètre absent vaut le défaut (périphérique).
 pub fn mode_fichier(source: Option<&ParamValue>) -> bool {
     matches!(source, Some(ParamValue::Int(v)) if *v == SOURCE_FICHIER)
 }

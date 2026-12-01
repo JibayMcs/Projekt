@@ -1,4 +1,4 @@
-//! `texture.bruit` : bruit de valeur 3D (x, y, temps), animé si la vitesse n'est pas nulle.
+//! `texture.noise` : bruit de valeur 3D (x, y, temps), animé si la vitesse n'est pas nulle.
 
 use crate::{Contexte, Params, PleinEcran, Uniformes, plein_ecran};
 
@@ -40,12 +40,12 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 
     fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
         let p = &ctx.params;
-        Uniformes::p([p.float("echelle"), ctx.temps * p.float("vitesse"), p.entier("graine") as f32, 0.0])
+        Uniformes::p([p.float("scale"), ctx.temps * p.float("speed"), p.entier("seed") as f32, 0.0])
     }
 
     fn temporel(params: &Params<'_>) -> bool {
-        params.float("vitesse") != 0.0
+        params.float("speed") != 0.0
     }
 }
 
-plein_ecran!("texture.bruit", Bruit);
+plein_ecran!("texture.noise", Bruit);

@@ -51,7 +51,7 @@ pub fn lignes(graphe: &Graph, moteur: &Engine) -> Vec<LigneCout> {
         .filter_map(|(id, d)| {
             let n = graphe.node(id)?;
             let ms = d.as_secs_f32() * 1000.0;
-            Some(LigneCout { id, nom: n.nom.clone(), kind: n.kind.clone(), ms, part: part_budget(ms) })
+            Some(LigneCout { id, nom: n.name.clone(), kind: n.kind.clone(), ms, part: part_budget(ms) })
         })
         .collect()
 }

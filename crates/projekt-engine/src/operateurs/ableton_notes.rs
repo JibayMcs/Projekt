@@ -33,13 +33,13 @@ impl Operateur for Notes {
         let p = ctx.params;
         let (valeur, velocite, hauteur) = match ctx.ableton {
             Some(s) => {
-                dominante(s, slot(&p), p.entier("note"), p.entier("mode") == 1, p.float("attaque"), p.float("relache"))
+                dominante(s, slot(&p), p.entier("note"), p.entier("mode") == 1, p.float("attack"), p.float("release"))
             }
             None => (0.0, 0.0, -1.0),
         };
         Ok(Resultat::Canaux(vec![
-            ("valeur".to_string(), valeur),
-            ("velocite".to_string(), velocite),
+            ("value".to_string(), valeur),
+            ("velocity".to_string(), velocite),
             ("note".to_string(), hauteur),
         ]))
     }
@@ -65,16 +65,16 @@ mod tests {
     fn montage(g: &mut History, mode: i32) -> NodeId {
         let n = ajouter(g, "ableton.notes");
         crate::tests::entier(g, n, "mode", mode);
-        param(g, n, "attaque", ParamValue::Float(1.0));
-        param(g, n, "relache", ParamValue::Float(1.0));
+        param(g, n, "attack", ParamValue::Float(1.0));
+        param(g, n, "release", ParamValue::Float(1.0));
         n
     }
 
     #[test]
     fn categorie_et_libelle_francais() {
         let k = registry().get("ableton.notes").unwrap();
-        assert_eq!(k.categorie, "Ableton");
-        assert_eq!(k.libelle, "Ableton notes");
+        assert_eq!(k.category, "Ableton");
+        assert_eq!(k.label, "Ableton notes");
     }
 
     #[test]
@@ -95,19 +95,19 @@ mod tests {
         e.set_ableton(Some(etat(Duration::from_millis(500))));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         // Attaque à mi-course : 0,5 × 0,5 = 0,25 ; vélocité et hauteur de la note.
-        assert_proche(canal(&e, n, "valeur"), 0.25);
-        assert_proche(canal(&e, n, "velocite"), 0.5);
+        assert_proche(canal(&e, n, "value"), 0.25);
+        assert_proche(canal(&e, n, "velocity"), 0.5);
         assert_proche(canal(&e, n, "note"), 60.0);
 
         e.set_ableton(Some(etat(Duration::from_secs(2) + Duration::from_millis(500))));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         // Relâchée à t=2 s, redescend en 1 s : à 2,5 s, pic 0,5 × moitié restante 0,5 = 0,25.
-        assert_proche(canal(&e, n, "valeur"), 0.25);
+        assert_proche(canal(&e, n, "value"), 0.25);
         assert_proche(canal(&e, n, "note"), 60.0);
 
         e.set_ableton(Some(etat(Duration::from_secs(3))));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 0.0);
+        assert_proche(canal(&e, n, "value"), 0.0);
         assert_proche(canal(&e, n, "note"), -1.0);
     }
 
@@ -124,15 +124,15 @@ mod tests {
         );
         e.set_ableton(Some(etat.clone()));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 1.0);
+        assert_proche(canal(&e, n, "value"), 1.0);
         // Slot 1 seulement : la note 64 (slot 2) n'apparaît pas.
         param(&mut g, n, "note", ParamValue::Int(64));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 0.0);
+        assert_proche(canal(&e, n, "value"), 0.0);
         assert_proche(canal(&e, n, "note"), -1.0);
         param(&mut g, n, "note", ParamValue::Int(60));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 1.0);
+        assert_proche(canal(&e, n, "value"), 1.0);
         assert_proche(canal(&e, n, "note"), 60.0);
         // Slot 2 : la note 64 est là, la 60 non.
         param(&mut g, n, "slot", ParamValue::Int(2));
@@ -151,11 +151,11 @@ mod tests {
         let etat = ableton_simule(t0, &[(Duration::ZERO, msg_note(1, 36, 1.0))], Duration::from_millis(250));
         e.set_ableton(Some(etat));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 0.75);
-        assert_proche(canal(&e, n, "velocite"), 1.0);
+        assert_proche(canal(&e, n, "value"), 0.75);
+        assert_proche(canal(&e, n, "velocity"), 1.0);
         e.set_ableton(Some(ableton_simule(t0, &[(Duration::ZERO, msg_note(1, 36, 1.0))], Duration::from_secs(2))));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 0.0);
+        assert_proche(canal(&e, n, "value"), 0.0);
     }
 
     #[test]
@@ -164,8 +164,8 @@ mod tests {
         let mut g = History::new(Graph::new());
         let n = montage(&mut g, 0);
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
-        assert_proche(canal(&e, n, "valeur"), 0.0);
-        assert_proche(canal(&e, n, "velocite"), 0.0);
+        assert_proche(canal(&e, n, "value"), 0.0);
+        assert_proche(canal(&e, n, "velocity"), 0.0);
         assert_proche(canal(&e, n, "note"), -1.0);
         assert!(e.erreur(n).is_none());
     }

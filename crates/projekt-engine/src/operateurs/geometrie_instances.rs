@@ -1,4 +1,4 @@
-//! `geometrie.instances` : copie la géométrie d'entrée sur une grille, un cercle, une sphère,
+//! `geometry.instances` : copie la géométrie d'entrée sur une grille, un cercle, une sphère,
 //! des positions aléatoires ou des orbites. Le maillage reste partagé : seules les matrices et
 //! les couleurs des instances sont calculées (et déposées dans un tampon d'instances GPU).
 //!
@@ -54,28 +54,28 @@ impl Reglages {
     fn depuis(p: &Params<'_>) -> Self {
         let n = |id: &str| p.entier(id).max(1) as u32;
         Self {
-            disposition: match p.entier("disposition") {
+            disposition: match p.entier("layout") {
                 1 => Disposition::Cercle,
                 2 => Disposition::Sphere,
                 3 => Disposition::Aleatoire,
                 4 => Disposition::Orbites,
                 _ => Disposition::Grille,
             },
-            nombre: n("nombre"),
-            grille: [n("grille_x"), n("grille_y"), n("grille_z")],
-            espacement: p.float("espacement"),
-            rayon: p.float("rayon"),
-            graine: p.entier("graine").max(0) as u32,
-            echelle: p.float("echelle"),
-            variation_echelle: p.float("variation_echelle"),
+            nombre: n("count"),
+            grille: [n("grid_x"), n("grid_y"), n("grid_z")],
+            espacement: p.float("spacing"),
+            rayon: p.float("radius"),
+            graine: p.entier("seed").max(0) as u32,
+            echelle: p.float("scale"),
+            variation_echelle: p.float("scale_variation"),
             vers_le_centre: p.booleen("orientation"),
-            couleur: p.couleur("couleur"),
-            couleur_fin: p.couleur("couleur_fin"),
-            pendule: p.entier("mouvement") == 1,
-            pas_rayon: p.float("pas_rayon"),
-            vitesse: p.float("vitesse"),
-            loi_vitesse: p.float("loi_vitesse"),
-            inclinaison: p.float("inclinaison"),
+            couleur: p.couleur("color"),
+            couleur_fin: p.couleur("end_color"),
+            pendule: p.entier("motion") == 1,
+            pas_rayon: p.float("radius_step"),
+            vitesse: p.float("speed"),
+            loi_vitesse: p.float("speed_law"),
+            inclinaison: p.float("tilt"),
             amplitude: p.float("amplitude"),
         }
     }
@@ -171,10 +171,10 @@ pub(crate) fn emplacements(r: &Reglages, temps: f32) -> Vec<Instance> {
 struct Instances;
 
 impl Producteur for Instances {
-    const ENTREES: &'static [&'static str] = &["entree"];
+    const ENTREES: &'static [&'static str] = &["input"];
 
     fn produire(&mut self, ctx: &Contexte<'_>) -> Result<Geometrie, String> {
-        let entree = ctx.geometrie("entree").ok_or("l'entrée n'a pas de géométrie")?;
+        let entree = ctx.geometrie("input").ok_or("l'entrée n'a pas de géométrie")?;
         let r = Reglages::depuis(&ctx.params);
         if r.total().saturating_mul(entree.instances.len()) > INSTANCES_MAX {
             return Err(format!("trop d'instances ({} copies, maximum {INSTANCES_MAX})", r.total() * entree.instances.len()));
@@ -193,11 +193,11 @@ impl Producteur for Instances {
 
     /// Les orbites avancent avec le temps ; les autres dispositions sont fixes.
     fn cle(&self, ctx: &Contexte<'_>) -> u64 {
-        if ctx.params.entier("disposition") == 4 { u64::from(ctx.temps.to_bits()) } else { 0 }
+        if ctx.params.entier("layout") == 4 { u64::from(ctx.temps.to_bits()) } else { 0 }
     }
 }
 
-operateur!("geometrie.instances", NoeudGeometrie<Instances>);
+operateur!("geometry.instances", NoeudGeometrie<Instances>);
 
 #[cfg(test)]
 mod tests {
@@ -332,15 +332,15 @@ mod tests {
     fn le_noeud_copie_la_geometrie_et_compose_avec_les_instances_d_entree() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let sphere = ajouter(&mut g, "geometrie.sphere");
-        let a = ajouter(&mut g, "geometrie.instances");
-        lier(&mut g, sphere, a, "entree");
-        param(&mut g, a, "grille_x", ParamValue::Int(3));
-        param(&mut g, a, "grille_z", ParamValue::Int(2));
-        let b = ajouter(&mut g, "geometrie.instances");
-        lier(&mut g, a, b, "entree");
-        param(&mut g, b, "disposition", ParamValue::Int(1));
-        param(&mut g, b, "nombre", ParamValue::Int(5));
+        let sphere = ajouter(&mut g, "geometry.sphere");
+        let a = ajouter(&mut g, "geometry.instances");
+        lier(&mut g, sphere, a, "input");
+        param(&mut g, a, "grid_x", ParamValue::Int(3));
+        param(&mut g, a, "grid_z", ParamValue::Int(2));
+        let b = ajouter(&mut g, "geometry.instances");
+        lier(&mut g, a, b, "input");
+        param(&mut g, b, "layout", ParamValue::Int(1));
+        param(&mut g, b, "count", ParamValue::Int(5));
         e.evaluate(g.graph(), 0.0, &[b]).unwrap();
         assert_eq!(e.erreur(a), None);
         assert_eq!(e.erreur(b), None);
@@ -355,13 +355,13 @@ mod tests {
     fn un_nombre_d_instances_demesure_est_refuse() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let sphere = ajouter(&mut g, "geometrie.sphere");
-        let a = ajouter(&mut g, "geometrie.instances");
-        lier(&mut g, sphere, a, "entree");
-        for p in ["grille_x", "grille_z"] {
+        let sphere = ajouter(&mut g, "geometry.sphere");
+        let a = ajouter(&mut g, "geometry.instances");
+        lier(&mut g, sphere, a, "input");
+        for p in ["grid_x", "grid_z"] {
             param(&mut g, a, p, ParamValue::Int(200));
         }
-        param(&mut g, a, "grille_y", ParamValue::Int(200));
+        param(&mut g, a, "grid_y", ParamValue::Int(200));
         e.evaluate(g.graph(), 0.0, &[a]).unwrap();
         assert!(e.erreur(a).is_some_and(|m| m.contains("trop d'instances")));
     }
@@ -370,14 +370,14 @@ mod tests {
     fn les_orbites_sont_recalculees_avec_le_temps_et_les_autres_non() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let sphere = ajouter(&mut g, "geometrie.sphere");
-        let a = ajouter(&mut g, "geometrie.instances");
-        lier(&mut g, sphere, a, "entree");
+        let sphere = ajouter(&mut g, "geometry.sphere");
+        let a = ajouter(&mut g, "geometry.instances");
+        lier(&mut g, sphere, a, "input");
         e.evaluate(g.graph(), 0.0, &[a]).unwrap();
         let avant = e.geometrie(a).unwrap().clone();
         e.evaluate(g.graph(), 1.0, &[a]).unwrap();
         assert!(Rc::ptr_eq(&avant, e.geometrie(a).unwrap()), "grille : géométrie en cache");
-        param(&mut g, a, "disposition", ParamValue::Int(4));
+        param(&mut g, a, "layout", ParamValue::Int(4));
         e.evaluate(g.graph(), 1.0, &[a]).unwrap();
         let t1 = e.geometrie(a).unwrap().clone();
         e.evaluate(g.graph(), 2.0, &[a]).unwrap();

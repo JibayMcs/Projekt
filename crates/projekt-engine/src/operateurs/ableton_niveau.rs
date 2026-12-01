@@ -1,4 +1,4 @@
-//! `ableton.niveau` : niveaux RMS et crête d'un slot Ableton (canaux `rms` et `peak`, 0 à 1).
+//! `ableton.level` : niveaux RMS et crête d'un slot Ableton (canaux `rms` et `peak`, 0 à 1).
 //! Sans état Ableton, ils valent 0.
 
 use crate::ableton::slot;
@@ -19,7 +19,7 @@ impl Operateur for Niveau {
     }
 }
 
-operateur!("ableton.niveau", Niveau);
+operateur!("ableton.level", Niveau);
 
 #[cfg(test)]
 mod tests {
@@ -40,7 +40,7 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let t0 = Instant::now();
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "ableton.niveau");
+        let n = ajouter(&mut g, "ableton.level");
         crate::tests::entier(&mut g, n, "slot", 2);
         let etat = ableton_simule(t0, &[(Duration::ZERO, msg_niveau(2, 0.2, 0.9))], Duration::ZERO);
         e.set_ableton(Some(etat));
@@ -58,7 +58,7 @@ mod tests {
     fn sans_etat_ableton_valeurs_neutres() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "ableton.niveau");
+        let n = ajouter(&mut g, "ableton.level");
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_proche(canal(&e, n, "rms"), 0.0);
         assert_proche(canal(&e, n, "peak"), 0.0);
