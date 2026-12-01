@@ -50,3 +50,26 @@ white about 6.6:1). Focus is always visible (2px accent outline). Transitions on
 `design/captures/s1/` holds 16 screenshots (4 pages x desktop 1440 px / mobile 390 px x dark /
 light): guide page, external sound card, node reference (Texture), MCP tools list. Taken with
 `google-chrome --headless=new --screenshot` against a local `npm run preview`.
+
+## Home page (custom, `src/pages/index.astro`)
+
+Outside the Starlight template (it replaces `content/docs/index.mdx`): live shader hero, big logo,
+tilted editor capture with a magenta glow, four feature sections (`components/home/Feature.astro`),
+gallery of renders, footer with the logo. Components: `components/home/SiteHeader.astro` (same links
+as the docs header, no public repository link), `Feature.astro`, `LiveShader.astro`. The download
+button reads version and platforms from `public/mises-a-jour/latest.json` (like the Downloads page);
+without that file it points to the Downloads page. A small inline script picks the visitor's platform.
+
+Captures in `design/captures/s5/`: `accueil-bureau.png` (1440 px, full page), `accueil-bureau-haut.png`
+(1440x900, first screen), `accueil-mobile.png` (390 px, full page). Chrome headless against
+`astro preview` on port 4391 (taken with a sample `latest.json`, not committed).
+
+Lighthouse (desktop preset, headless Chrome without GPU, `npx lighthouse`):
+
+| Page | Performance | Accessibility |
+|---|---|---|
+| Home, live shader running (software WebGL, heavy on CPU) | 0.69 | 1.00 |
+| Home with `?shader-still` (still render) | 0.99 | 1.00 |
+
+The performance gap comes from the shader running on a CPU-emulated WebGL in headless Chrome
+(total blocking time 6 s); on a real GPU the shader does not block the main thread.
