@@ -1186,3 +1186,32 @@ async fn arrange_nodes_arranges_without_overlap_and_undoes_in_one_step() {
     call(&b, "undo", json!({})).await;
     assert_eq!(node_count(&graph(&b).await), 0);
 }
+
+/// The 17 nodes of the P1 batch (from TouchDesigner): listed by `describe_capabilities`, and
+/// each one can be created by `apply_commands` (ephemeral port, never 47810/47811).
+const P1_NODES: [&str; 17] = [
+    "texture.bloom", "texture.hsv", "texture.mirror", "texture.text", "texture.shape", "texture.switch",
+    "texture.time_cache", "texture.corner_pin", "texture.to_channels", "channels.envelope", "channels.counter",
+    "channels.logic", "channels.beat", "channels.midi_in", "channels.osc_in", "channels.osc_out", "geometry.deform",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn p1_nodes_are_described_and_creatable() {
+    let b = bench(false).await;
+    let r = json_of(&call(&b, "describe_capabilities", json!({})).await);
+    let types = r["node_types"].as_array().unwrap();
+    for kind in P1_NODES {
+        assert!(types.iter().any(|t| t["id"] == kind), "describe_capabilities does not list {kind}");
+    }
+    let commands: Vec<Value> = P1_NODES
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| json!({"op": "add_node", "kind": kind, "ref": format!("n{i}")}))
+        .collect();
+    let r = call(&b, "apply_commands", json!({ "commands": commands })).await;
+    assert!(!is_error(&r), "{r:?}");
+    let j = json_of(&r);
+    assert_eq!(j["applied"], true);
+    assert_eq!(j["created_ids"].as_array().unwrap().len(), P1_NODES.len());
+    assert_eq!(node_count(&graph(&b).await), P1_NODES.len());
+}

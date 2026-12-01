@@ -23,6 +23,12 @@ de la release.
 ### Nouveautés
 - Table de traduction de l'interface (`projekt-i18n`) : tous les textes affichés sont dans un catalogue français, le code ne contient que des clés anglaises.
 - Documentation, skill `projekt-vj` et paquet Windows mis à jour avec les nouveaux noms.
+- 17 nouveaux nœuds venus de TouchDesigner :
+  - Image : `texture.bloom` (halo), `texture.hsv` (teinte et saturation), `texture.mirror` (symétries et kaléidoscope), `texture.text` (texte avec contour et ombre), `texture.shape` (cercle, rectangle, polygone, étoile, anneau), `texture.switch` (sélecteur de huit textures avec fondu), `texture.time_cache` (cache temporel, retard et slit-scan).
+  - Projection et analyse : `texture.corner_pin` (coin 4 points), `texture.to_channels` (texture vers canaux).
+  - Canaux : `channels.envelope` (ADSR), `channels.counter` (compteur), `channels.logic` (logique), `channels.beat` (tempo sans Ableton), `channels.midi_in` (contrôleurs MIDI), `channels.osc_in` et `channels.osc_out` (OSC).
+  - Géométrie : `geometry.deform` (bruit, torsion, flexion).
+- Nouvel exemple `p1-showcase.projekt` et pages du guide : Lumière et halo, Texte et formes, Temps et sélection, Projection, Logique et tempo, Contrôleurs MIDI et OSC. La référence des nœuds du site est régénérée.
 
 ## [0.3.1] - 2026-12-01
 

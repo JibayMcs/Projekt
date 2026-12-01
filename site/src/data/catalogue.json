@@ -239,7 +239,7 @@
       "params": [
         {
           "default": {
-            "Text": "sortie système"
+            "Text": "system output"
           },
           "id": "device",
           "label": "Périphérique (sortie système = son joué par la machine ; vide = entrée par défaut)",
@@ -499,6 +499,127 @@
     {
       "category": "Canaux",
       "channels": [
+        "bpm",
+        "beat",
+        "bar",
+        "pulse",
+        "phase"
+      ],
+      "description": "Tempo sans Ableton : frappes (bouton ou canal) ou détection d'attaques ; battements, mesures et pulsation.",
+      "id": "channels.beat",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Tempo",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Bouton (frappe)",
+            "Canal (frappes ou attaques)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "source",
+          "label": "Source des frappes",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "tap",
+          "label": "Frappe (bouton)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "valeur"
+          },
+          "id": "channel",
+          "label": "Canal d'attaque",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "threshold",
+          "label": "Seuil d'attaque",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 120.0
+          },
+          "id": "bpm",
+          "label": "Tempo de repli",
+          "max": 400.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "BPM"
+        },
+        {
+          "default": {
+            "Int": 4
+          },
+          "id": "numerator",
+          "label": "Signature : numérateur",
+          "max": 32.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 4
+          },
+          "id": "denominator",
+          "label": "Signature : dénominateur (4 = noire)",
+          "max": 32.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.20000000298023224
+          },
+          "id": "release",
+          "label": "Relâche du pulse",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
         "azimuth",
         "elevation",
         "distance",
@@ -694,6 +815,325 @@
     },
     {
       "category": "Canaux",
+      "channels": [
+        "count",
+        "count_mod"
+      ],
+      "description": "Compte les fronts montants d'un canal, avec remise à zéro et modulo.",
+      "id": "channels.counter",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Channels"
+        },
+        {
+          "name": "reset",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Compteur",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "valeur"
+          },
+          "id": "channel",
+          "label": "Canal compté",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "threshold",
+          "label": "Seuil de front",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "reset_button",
+          "label": "Remise à zéro (bouton)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "reset"
+          },
+          "id": "reset_channel",
+          "label": "Canal de remise à zéro",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "reset_threshold",
+          "label": "Seuil de remise à zéro",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "modulo",
+          "label": "Modulo (0 = désactivé)",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
+        "envelope",
+        "slope",
+        "integral"
+      ],
+      "description": "ADSR déclenché par le franchissement d'un seuil sur un canal, avec sa pente et son cumul borné.",
+      "id": "channels.envelope",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "label": "Enveloppe",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "valeur"
+          },
+          "id": "channel",
+          "label": "Canal suivi",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "threshold",
+          "label": "Seuil de déclenchement",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05000000074505806
+          },
+          "id": "attack",
+          "label": "Attaque",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.20000000298023224
+          },
+          "id": "decay",
+          "label": "Décroissance",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.699999988079071
+          },
+          "id": "sustain",
+          "label": "Maintien (niveau)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "release",
+          "label": "Relâche",
+          "max": 60.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "bound",
+          "label": "Borne du cumul",
+          "max": 1000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
+        "result",
+        "held"
+      ],
+      "description": "Opérations booléennes et comparaisons entre canaux ou avec une constante, avec maintien.",
+      "id": "channels.logic",
+      "inputs": [
+        {
+          "name": "a",
+          "optional": false,
+          "type": "Channels"
+        },
+        {
+          "name": "b",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Logique",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "valeur"
+          },
+          "id": "channel_a",
+          "label": "Canal A",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "valeur"
+          },
+          "id": "channel_b",
+          "label": "Canal B",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Et",
+            "Ou",
+            "Ou exclusif",
+            "Non (A)",
+            "Supérieur à (A > B)",
+            "Inférieur à (A < B)",
+            "Égal à (A == B)",
+            "Entre (B et borne haute)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "operation",
+          "label": "Opération",
+          "max": 7.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "constant",
+          "label": "Constante B (si B non relié)",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "high",
+          "label": "Borne haute (entre)",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0010000000474974513
+          },
+          "id": "tolerance",
+          "label": "Tolérance (égalité)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "hold",
+          "label": "Maintien de la valeur",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
       "description": "Opérations sur des canaux (somme, produit, min, max...).",
       "id": "channels.math",
       "inputs": [
@@ -799,6 +1239,74 @@
     {
       "category": "Canaux",
       "channels": [
+        "note",
+        "velocity",
+        "gate",
+        "pitch_bend",
+        "mod_wheel",
+        "learned"
+      ],
+      "description": "Lit un périphérique MIDI : contrôleurs (cc_<n>, de 0 à 1), notes (note, velocity, gate), molette de hauteur et de modulation.",
+      "id": "channels.midi_in",
+      "inputs": [],
+      "label": "Entrée MIDI",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "device",
+          "label": "Périphérique MIDI (nom ou début du nom, vide pour le premier)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "channel",
+          "label": "Canal MIDI (0 pour tous, 1 à 16)",
+          "max": 16.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "learn",
+          "label": "Apprentissage (le prochain contrôleur reçu est mémorisé)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": -1
+          },
+          "id": "learned_cc",
+          "label": "Contrôleur mémorisé (-1 : aucun, publié sur le canal « learned »)",
+          "max": 127.0,
+          "min": -1.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
         "noise"
       ],
       "description": "Bruit lissé : un canal qui varie doucement.",
@@ -845,6 +1353,110 @@
           "min": 0.0,
           "type": "Int",
           "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "description": "Écoute un port UDP et publie chaque adresse OSC reçue comme canal (/fader/1 devient fader_1).",
+      "id": "channels.osc_in",
+      "inputs": [],
+      "label": "Entrée OSC",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 9000
+          },
+          "id": "port",
+          "label": "Port d'écoute UDP (jamais 47810 ni 47811)",
+          "max": 65535.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "filter",
+          "label": "Filtre d'adresses (préfixe, vide pour tout accepter)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "description": "Envoie les canaux de son entrée vers une adresse et un port OSC, seulement quand une valeur change.",
+      "id": "channels.osc_out",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "label": "Sortie OSC",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "127.0.0.1"
+          },
+          "id": "host",
+          "label": "Hôte de destination",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 9001
+          },
+          "id": "port",
+          "label": "Port de destination (jamais 47810 ni 47811)",
+          "max": 65535.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "/projekt"
+          },
+          "id": "prefix",
+          "label": "Préfixe des adresses (par exemple /projekt)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 60.0
+          },
+          "id": "max_rate",
+          "label": "Cadence maximale",
+          "max": 1000.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "Hz"
         }
       ]
     },
@@ -1345,6 +1957,225 @@
           },
           "id": "tex_format",
           "label": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Déplace les sommets d'une géométrie : bruit 3D (le long de la normale ou libre), torsion et flexion autour d'un axe, gonflement. Les normales sont recalculées.",
+      "id": "geometry.deform",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Déformation 3D",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "noise_amplitude",
+          "label": "Amplitude du bruit",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "noise_scale",
+          "label": "Échelle du bruit (fréquence)",
+          "max": 100.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "noise_speed",
+          "label": "Vitesse du bruit (par seconde)",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "noise_seed",
+          "label": "Graine du bruit",
+          "max": 100000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Le long de la normale",
+            "Libre (vecteur 3D)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "noise_mode",
+          "label": "Mode du bruit",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "twist_angle",
+          "label": "Torsion (angle par unité sur l'axe)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unit": "°/u"
+        },
+        {
+          "choices": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "twist_axis",
+          "label": "Axe de torsion",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "bend_angle",
+          "label": "Flexion (angle par unité sur l'axe)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unit": "°/u"
+        },
+        {
+          "choices": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "bend_axis",
+          "label": "Axe de flexion (plan avec l'axe suivant)",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "inflate",
+          "label": "Gonflement (distance le long de la normale)",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
           "max": 1.0,
           "min": 0.0,
           "type": "Int",
@@ -2733,6 +3564,158 @@
     },
     {
       "category": "Texture",
+      "description": "Fait rayonner les zones lumineuses de l'image par une chaîne de flous à plusieurs échelles.",
+      "id": "texture.bloom",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Bloom",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.800000011920929
+          },
+          "id": "threshold",
+          "label": "Seuil de luminance",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "knee",
+          "label": "Genou (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "intensity",
+          "label": "Intensité du halo",
+          "max": 8.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.699999988079071
+          },
+          "id": "radius",
+          "label": "Rayon du halo (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 6
+          },
+          "id": "levels",
+          "label": "Niveaux de flou (5 à 7)",
+          "max": 7.0,
+          "min": 5.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "hue",
+          "label": "Teinte du halo (tours)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "saturation",
+          "label": "Saturation du halo (0 à 2)",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Flou gaussien d'une texture.",
       "id": "texture.blur",
       "inputs": [
@@ -3458,6 +4441,164 @@
           "max": 1.0,
           "min": 0.0,
           "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Déforme l'image sur un quadrilatère libre défini par ses quatre coins (projection en perspective).",
+      "id": "texture.corner_pin",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Coin 4 points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Vec2": [
+              0.0,
+              0.0
+            ]
+          },
+          "id": "top_left",
+          "label": "Coin haut gauche",
+          "max": 3.0,
+          "min": -2.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              1.0,
+              0.0
+            ]
+          },
+          "id": "top_right",
+          "label": "Coin haut droit",
+          "max": 3.0,
+          "min": -2.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              1.0,
+              1.0
+            ]
+          },
+          "id": "bottom_right",
+          "label": "Coin bas droit",
+          "max": 3.0,
+          "min": -2.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.0,
+              1.0
+            ]
+          },
+          "id": "bottom_left",
+          "label": "Coin bas gauche",
+          "max": 3.0,
+          "min": -2.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Rapide (1 point)",
+            "Moyenne (4 points)",
+            "Haute (16 points)"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "quality",
+          "label": "Qualité de l'échantillonnage",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "mask",
+          "label": "Masquer hors du quadrilatère",
+          "max": null,
+          "min": null,
+          "type": "Bool",
           "unit": null
         },
         {
@@ -4445,6 +5586,125 @@
     },
     {
       "category": "Texture",
+      "description": "Décale la teinte et règle la saturation et la valeur, ou colorise l'image.",
+      "id": "texture.hsv",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Teinte / Saturation",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "hue",
+          "label": "Teinte (décalage en tours)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "saturation",
+          "label": "Saturation (multiplicateur)",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "value",
+          "label": "Valeur (multiplicateur)",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "colorize",
+          "label": "Coloriser",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Charge une image (PNG, JPEG, WebP). Déposez un fichier dans l'éditeur pour la créer.",
       "id": "texture.image",
       "inputs": [],
@@ -5220,6 +6480,134 @@
           "max": null,
           "min": null,
           "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Symétrie horizontale, verticale ou double, et kaléidoscope à plusieurs segments.",
+      "id": "texture.mirror",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Miroir",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Horizontal",
+            "Vertical",
+            "Les deux",
+            "Kaléidoscope"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mode",
+          "label": "Mode",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 6
+          },
+          "id": "segments",
+          "label": "Segments du kaléidoscope",
+          "max": 32.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "angle",
+          "label": "Angle de rotation",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.5,
+              0.5
+            ]
+          },
+          "id": "center",
+          "label": "Centre",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Vec2",
           "unit": null
         },
         {
@@ -6919,6 +8307,600 @@
     },
     {
       "category": "Texture",
+      "description": "Dessine un cercle, un rectangle, un polygone, une étoile ou un anneau.",
+      "id": "texture.shape",
+      "inputs": [],
+      "label": "Forme",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Cercle",
+            "Rectangle",
+            "Polygone régulier",
+            "Étoile",
+            "Anneau"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "shape",
+          "label": "Forme",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.5,
+              0.5
+            ]
+          },
+          "id": "size",
+          "label": "Taille (largeur et hauteur, en hauteur d'image)",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.5,
+              0.5
+            ]
+          },
+          "id": "position",
+          "label": "Position du centre (0 à 1)",
+          "max": 2.0,
+          "min": -1.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "rotation",
+          "label": "Rotation (-360 à 360 degrés)",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "corner_radius",
+          "label": "Coins arrondis du rectangle (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 5
+          },
+          "id": "sides",
+          "label": "Nombre de côtés ou de branches (3 à 32)",
+          "max": 32.0,
+          "min": 3.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "sharpness",
+          "label": "Pointe de l'étoile (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.25
+          },
+          "id": "ring_width",
+          "label": "Épaisseur de l'anneau (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "fill",
+          "label": "Remplissage",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "fill_color",
+          "label": "Couleur du remplissage",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "outline_width",
+          "label": "Épaisseur du contour (en hauteur d'image, 0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "outline_color",
+          "label": "Couleur du contour",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "softness",
+          "label": "Adoucissement des bords (0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Montre l'une de huit entrées, choisie par un index modulable, avec un fondu enchaîné optionnel.",
+      "id": "texture.switch",
+      "inputs": [
+        {
+          "name": "input_0",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_1",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_2",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_3",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_4",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_5",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_6",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_7",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Sélecteur de textures",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "index",
+          "label": "Entrée choisie (0 à 7)",
+          "max": 7.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "fade",
+          "label": "Durée du fondu enchaîné",
+          "max": 30.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Affiche un texte multiligne avec la police de votre choix, un contour et une ombre.",
+      "id": "texture.text",
+      "inputs": [],
+      "label": "Texte",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "Projekt"
+          },
+          "id": "text",
+          "label": "Texte (plusieurs lignes possibles)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "font",
+          "label": "Police (fichier .ttf ou .otf ; chemin relatif au projet, vide pour la police intégrée)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.15000000596046448
+          },
+          "id": "size",
+          "label": "Taille (en hauteur d'image, 0,005 à 2)",
+          "max": 2.0,
+          "min": 0.004999999888241291,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "line_spacing",
+          "label": "Interlignage (0,3 à 4)",
+          "max": 4.0,
+          "min": 0.30000001192092896,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Gauche",
+            "Centré",
+            "Droite"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "align",
+          "label": "Alignement",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.5,
+              0.5
+            ]
+          },
+          "id": "position",
+          "label": "Position du centre (0 à 1)",
+          "max": 2.0,
+          "min": -1.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "color",
+          "label": "Couleur",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "outline_width",
+          "label": "Épaisseur du contour (en hauteur d'image, 0 à 0,1)",
+          "max": 0.10000000149011612,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "outline_color",
+          "label": "Couleur du contour",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.009999999776482582,
+              0.009999999776482582
+            ]
+          },
+          "id": "shadow_offset",
+          "label": "Décalage de l'ombre (en hauteur d'image)",
+          "max": 0.5,
+          "min": -0.5,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "shadow_color",
+          "label": "Couleur de l'ombre",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "antialiasing",
+          "label": "Antialiasing",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Seuil noir et blanc à partir de la luminosité.",
       "id": "texture.threshold",
       "inputs": [
@@ -7061,6 +9043,218 @@
           "min": 0.0,
           "type": "Int",
           "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Garde les dernières images sur le GPU et rend une image passée : retard, échos, slit-scan avec une carte de retard.",
+      "id": "texture.time_cache",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "delay_map",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Cache temporel",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 32
+          },
+          "id": "frames",
+          "label": "Images en mémoire",
+          "max": 128.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "cache_scale",
+          "label": "Résolution du cache (fraction de la sortie)",
+          "max": 1.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "delay",
+          "label": "Retard (images ; maximum avec une carte)",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "interpolate",
+          "label": "Interpoler entre deux images",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "freeze",
+          "label": "Geler l'enregistrement",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "description": "Analyse une zone de l'image sur le GPU et publie sa couleur moyenne, sa luminance et la position du point le plus lumineux (avec une image de retard).",
+      "id": "texture.to_channels",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Texture vers canaux",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "x",
+          "label": "Zone : X",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "y",
+          "label": "Zone : Y",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "width",
+          "label": "Zone : largeur",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "height",
+          "label": "Zone : hauteur",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "smoothing",
+          "label": "Lissage",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
         }
       ]
     },
