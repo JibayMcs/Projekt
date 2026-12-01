@@ -110,15 +110,20 @@ Consulte `describe_capabilities` pour les paramètres exacts. Points d'attention
 Paramètre `source` : `0` = Périphérique (défaut des projets existants), `1` = Fichier.
 
 - **Périphérique** : paramètre `device`, texte exact du périphérique. Valeurs :
-  - `sortie système` : le son joué par la machine (sortie par défaut de Windows) ;
-  - `sortie : <nom>` : une sortie précise, captée en loopback (ce qui est joué sur cette sortie).
+  - `system output` : le son joué par la machine (sortie par défaut de Windows) ;
+  - `output: <nom>` : une sortie précise, captée en loopback (ce qui est joué sur cette sortie).
     C'est le cas d'une **carte son externe** : quand la musique sort par la carte et que la sortie
-    par défaut est autre chose, régler `device` sur `sortie : <nom de la carte>`. Le nœud écoute,
+    par défaut est autre chose, régler `device` sur `output: <nom de la carte>`. Le nœud écoute,
     il n'envoie pas le son vers la carte : c'est le lecteur qui doit jouer sur cette carte ;
   - vide : l'entrée par défaut (micro, entrée de carte son).
-  - Le MCP ne liste pas les sorties de la machine : utiliser le nom affiché dans la liste « Son à
-    analyser » de l'application, ou le demander à l'utilisateur. Un nom absent donne
-    « (indisponible) » et une erreur sur le nœud.
+  - `describe_node` d'un `audio.analysis` (ou d'un `audio.player`) liste dans `details.sources` les
+    sources de la machine avec la **valeur exacte** à écrire dans `device` (sortie système, chaque
+    `output: <nom>`, chaque entrée de la carte son) : choisir dans cette liste, sans deviner. Un nom
+    absent donne « (indisponible) » et une erreur sur le nœud.
+  - Si la musique vient d'Ableton par un pilote **ASIO**, le loopback (`system output`, `output: ...`)
+    ne la voit pas : choisir une **entrée de la carte** reliée à une sortie par un câble, ou la source
+    Ableton (Projekt Link) de la version suivante. Le menu Aide de Projekt a « Ouvrir le journal » et
+    « Copier le diagnostic audio » pour comprendre un silence.
 - **Fichier** : paramètre `file` (chemin relatif au projet, mp3, wav, flac ou ogg), `playing`
   (lecture ou pause), `loop` (reprise en fin de fichier), `muted` (analyse seule, sans son). Sans
   `muted`, le fichier est joué sur la sortie par défaut (`device` n'est pas utilisé). Le transport

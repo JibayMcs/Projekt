@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use projekt_graph::{Graph, NodeId};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use catalog::{CATALOG_FORMAT, catalog_json, node_types};
 pub use channels::{ChannelValue, NodeChannels, channels_report, produces_channels};
@@ -196,6 +196,16 @@ pub trait Host {
     fn node_details(&mut self, _node: NodeId) -> Option<Value> {
         None
     }
+}
+
+/// `details` of a `describe_node` for an audio node (`audio.analysis`, `audio.player`): every
+/// source selectable in the `device` parameter, as `(exact value of `device`, kind)`. Like
+/// `channels.midi_in` does for the MIDI devices, it lets an agent pick a sound card input alone.
+pub fn audio_sources_json(sources: &[(String, &str)]) -> Value {
+    json!({
+        "sources": sources.iter().map(|(device, kind)| json!({ "device": device, "kind": kind })).collect::<Vec<_>>(),
+        "note": "write the `device` value of one source in the `device` parameter; an empty value is the default device of the system",
+    })
 }
 
 /// Request from a tool to the application.

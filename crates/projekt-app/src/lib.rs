@@ -28,6 +28,7 @@ pub mod gpu;
 pub mod binding;
 pub mod master;
 pub mod mcp;
+pub mod journal;
 pub mod update;
 pub mod layout;
 pub mod preview_modes;

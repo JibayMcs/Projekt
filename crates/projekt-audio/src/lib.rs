@@ -14,6 +14,7 @@
 
 mod analysis;
 mod decoding;
+pub mod diagnostic;
 mod player;
 #[cfg(target_os = "linux")]
 mod pulse;
@@ -23,7 +24,7 @@ pub use analysis::{Analyzer, Measure, STEP, WINDOW};
 pub use decoding::{Track, decode_file};
 pub use player::{FilePlayer, outputs, transport};
 pub use service::{
-    AudioInput, DeviceKind, RawCapture, OUTPUT_PREFIX, SYSTEM_OUTPUT, Snapshot, devices, devices_by_kind, display_name,
+    AudioInput, DeviceKind, RawCapture, OUTPUT_PREFIX, SYSTEM_OUTPUT, Snapshot, devices, devices_by_kind, devices_wait, display_name,
     kind_of, shared,
 };
 

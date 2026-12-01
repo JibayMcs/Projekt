@@ -120,12 +120,16 @@ pub fn launch(args: Vec<String>) -> i32 {
         Command::Info => info(),
         Command::Snapshot { project, png, position } => snapshot(&project, &png, position),
         Command::Catalog { file } => catalog(file.as_deref()),
-        Command::Export { project, job } => crate::export::command(&project, &job),
+        Command::Export { project, job } => {
+            crate::journal::init();
+            crate::export::command(&project, &job)
+        }
         Command::Codecs => {
             crate::export::codecs();
             Ok(())
         }
         Command::Interface { project, without_mcp, without_update } => {
+            crate::journal::init();
             let mcp_env = std::env::var(crate::mcp::VARIABLE_ACTIVATION).ok();
             let update_env = std::env::var(crate::update::VARIABLE_ACTIVATION).ok();
             let without_update_check = without_update || update_env.as_deref().map(str::trim) == Some("0");

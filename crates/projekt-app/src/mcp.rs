@@ -305,12 +305,39 @@ impl Host for McpHost<'_> {
 
     fn node_details(&mut self, node: NodeId) -> Option<Value> {
         let kind = self.project.history.graph().node(node)?.kind.clone();
-        if kind != "texture.camera" {
-            return None;
+        match kind.as_str() {
+            "audio.analysis" => return Some(audio_analysis_details(&projekt_audio::devices_wait(std::time::Duration::from_secs(2)))),
+            "audio.player" => return Some(audio_player_details(&projekt_audio::outputs())),
+            "texture.camera" => {}
+            _ => return None,
         }
         let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
         Some(json!({ "devices": camera_devices_json(&projekt_video::camera::device_list()), "info": info }))
     }
+}
+
+/// `details` of an `audio.analysis`: the sources of [`projekt_audio::devices`] (system output,
+/// `output: <name>`, inputs) with their exact value for the `device` parameter.
+pub fn audio_analysis_details(devices: &[String]) -> Value {
+    let sources: Vec<(String, &str)> = devices
+        .iter()
+        .map(|d| {
+            let kind = match projekt_audio::kind_of(d) {
+                projekt_audio::DeviceKind::SystemOutput => "system output (loopback of the default output)",
+                projekt_audio::DeviceKind::LoopbackOutput => "output captured in loopback",
+                projekt_audio::DeviceKind::Input => "input (microphone, line, sound card input)",
+            };
+            (d.clone(), kind)
+        })
+        .collect();
+    projekt_mcp::audio_sources_json(&sources)
+}
+
+/// `details` of an `audio.player`: the empty value (default output), then each output by its name.
+pub fn audio_player_details(outputs: &[String]) -> Value {
+    let mut sources = vec![(String::new(), "default output of the system")];
+    sources.extend(outputs.iter().map(|o| (o.clone(), "output")));
+    projekt_mcp::audio_sources_json(&sources)
 }
 
 /// Capture devices as described to the agents (`describe_node` of a `texture.camera`).
@@ -375,6 +402,21 @@ mod tests {
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
         McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None }
+    }
+
+    #[test]
+    fn audio_nodes_list_their_sources_with_the_exact_device_value() {
+        let simulated = ["system output", "output: OUT 1-2 (BEHRINGER UMC 404HD 192k)", "IN 1-2 (BEHRINGER UMC 404HD 192k)"].map(String::from);
+        let d = audio_analysis_details(&simulated);
+        let sources = d["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0]["device"], "system output");
+        assert_eq!(sources[1]["device"], "output: OUT 1-2 (BEHRINGER UMC 404HD 192k)");
+        assert!(sources[1]["kind"].as_str().unwrap().contains("loopback"));
+        assert!(sources[2]["kind"].as_str().unwrap().starts_with("input"));
+        let p = audio_player_details(&["Speakers".to_string()]);
+        assert_eq!(p["sources"][0]["device"], "");
+        assert_eq!(p["sources"][1]["device"], "Speakers");
     }
 
     #[test]

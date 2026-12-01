@@ -10,7 +10,7 @@
 //!   played, in both cases.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
@@ -19,7 +19,8 @@ use cpal::{FromSample, SampleFormat, SizedSample};
 
 use crate::analysis::{Analyzer, WINDOW, STEP};
 use crate::decoding::{Track, decode_file};
-use crate::service::Snapshot;
+use crate::diagnostic::{self, TARGET, XrunLog};
+use crate::service::{Snapshot, is_transient};
 
 /// State shared with the audio callback. Everything is atomic: the callback never waits.
 struct State {
@@ -34,6 +35,9 @@ struct State {
     muted: AtomicBool,
     /// False as soon as the output stream reports an error.
     output_alive: AtomicBool,
+    /// Buffer underruns reported by the output stream (not fatal).
+    xruns: AtomicU64,
+    xrun_log: Mutex<XrunLog>,
 }
 
 impl State {
@@ -47,6 +51,26 @@ impl State {
             volume: AtomicU32::new(1f32.to_bits()),
             muted: AtomicBool::new(false),
             output_alive: AtomicBool::new(true),
+            xruns: AtomicU64::new(0),
+            xrun_log: Mutex::new(XrunLog::new()),
+        }
+    }
+
+    /// Error reported by the output stream: an xrun (or another transient incident) is counted
+    /// and journaled, the stream stays alive; any other error marks it lost.
+    fn on_error(&self, e: &cpal::Error) {
+        let kind = e.kind();
+        if !is_transient(kind) {
+            log::error!(target: TARGET, "audio output error, the output is considered lost: kind={kind:?} {e}");
+            self.output_alive.store(false, Ordering::Release);
+        } else if kind == cpal::ErrorKind::Xrun {
+            let total = self.xruns.fetch_add(1, Ordering::Relaxed) + 1;
+            let line = self.xrun_log.lock().unwrap_or_else(|p| p.into_inner()).line(Instant::now(), total);
+            if let Some(line) = line {
+                log::warn!(target: TARGET, "output {line}");
+            }
+        } else {
+            log::info!(target: TARGET, "transient output event, the output stays open: kind={kind:?} {e}");
         }
     }
 
@@ -187,6 +211,8 @@ impl FilePlayer {
     pub fn open_output(&mut self, device: &str) -> Result<(), String> {
         self.stream = None;
         self.state.output_alive.store(true, Ordering::Release);
+        log::info!(target: TARGET, "audio player output selected: device={device:?} (empty: default output)");
+        diagnostic::log_inventory();
         match open_stream(device, self.track.clone(), self.state.clone()) {
             Ok(stream) => {
                 self.stream = Some(stream);
@@ -194,10 +220,16 @@ impl FilePlayer {
                 Ok(())
             }
             Err(e) => {
+                log::error!(target: TARGET, "cannot open the audio player output {device:?}: {e}");
                 self.output_error = Some(e.clone());
                 Err(e)
             }
         }
+    }
+
+    /// Number of xruns reported by the output stream since the player exists (not fatal).
+    pub fn xruns(&self) -> u64 {
+        self.state.xruns.load(Ordering::Relaxed)
     }
 
     /// Closes the output: playback continues on the internal clock, without sound.
@@ -326,6 +358,12 @@ fn open_stream(output_name: &str, track: Arc<Track>, state: Arc<State>) -> Resul
     let sample_rate = config.sample_rate();
     let channels = usize::from(config.channels()).max(1);
     let format = config.sample_format();
+    log::info!(
+        target: TARGET,
+        "opening output device \"{}\": {}",
+        device_name(&device),
+        diagnostic::format_text(sample_rate, config.channels(), &format!("{format:?}"))
+    );
     let config: cpal::StreamConfig = config.into();
     let stream = match format {
         SampleFormat::F32 => build::<f32>(&device, &config, channels, sample_rate, track, state),
@@ -353,7 +391,7 @@ where
     let data = move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
         fill(output, channels, output_rate, &track, &state);
     };
-    let on_error = move |_: cpal::Error| state_error.output_alive.store(false, Ordering::Release);
+    let on_error = move |e: cpal::Error| state_error.on_error(&e);
     device
         .build_output_stream(config.clone(), data, on_error, None)
         .map_err(|e| projekt_i18n::t!("audio.output.open_failed", e = e))
@@ -610,5 +648,15 @@ mod tests {
         l.play();
         l.advance(0.25);
         assert!((l.position() - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn output_xrun_keeps_the_output_and_device_loss_drops_it() {
+        let state = State::new();
+        state.on_error(&cpal::Error::new(cpal::ErrorKind::Xrun));
+        assert!(state.output_alive.load(Ordering::Acquire));
+        assert_eq!(state.xruns.load(Ordering::Relaxed), 1);
+        state.on_error(&cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable));
+        assert!(!state.output_alive.load(Ordering::Acquire));
     }
 }
