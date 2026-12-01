@@ -3,9 +3,11 @@
 
 The renames come from docs/dev/rename-map.json (old name -> new name): node kinds, parameters,
 ports (and the links that use them), modulation bindings and their channels, JSON field names and
-typed values (`Couleur` -> `Color`, `Texte` -> `Text`). Contents are never touched: parameter
-values, node and comment texts, shader code, user-defined channel names and component port
-names stay exactly as they are.
+typed values (`Couleur` -> `Color`, `Texte` -> `Text`), the text values that are data (the audio
+device of audio.analysis: `sortie système` -> `system output`, `sortie : ` -> `output: `, see
+`data_values` in the table). Contents are otherwise never touched: parameter values, node and
+comment texts, shader code (unless --rename-shader-api), user-defined channel names and component
+port names stay exactly as they are.
 
 Usage:
   scripts/migrate-projekt.py --check FILE...             say what would change, write nothing
@@ -15,8 +17,9 @@ Usage:
 
 Options:
   --map PATH             rename table (default: docs/dev/rename-map.json next to this script)
-  --rename-shader-api    also rewrite the shader helper names (`echantillon` -> `sample_texture`)
-                         in the `code` parameter of texture.shader / texture.glsl nodes
+  --rename-shader-api    also rewrite the shader names (`echantillon` -> `sample_texture`,
+                         `materiau` -> `material`, `effet` -> `effect`) in the shader code of
+                         texture.shader / texture.glsl (`code`) and geometry.material (`shader`)
   --quiet                only print unknown names and errors
 
 Exit status: 0 when every name was known, 2 when some names are not in the table (the file is
@@ -102,6 +105,10 @@ class Table:
         return name in self.map or name in self.new
 
 
+# Shader code of the parameters that hold user shader code: the old kind -> the parameter name.
+SHADER_PARAMS = {"texture.shader": "code", "texture.glsl": "code", "geometrie.materiau": "shader"}
+
+
 class Migrator:
     def __init__(self, rename_map, shader_api=False):
         m = rename_map
@@ -119,6 +126,8 @@ class Migrator:
         self.dynamic_ports = set(m["dynamic"]["ports_dynamic"])
         self.shader_old = list(m["shader_api"])
         self.shader_map = m["shader_api"]
+        # Text values that are data (saved in the files): `kind.param` -> {"exact": {...}, "prefix": {...}}
+        self.data_values = {k: v for k, v in m.get("data_values", {}).items() if not k.startswith("_")}
 
     # ---- helpers -------------------------------------------------------------------------
 
@@ -261,12 +270,27 @@ class Migrator:
             rep.changed("typed value", variant, new)
         if old == "canaux.declencheur" and pname in ("canal", "channel") and isinstance(payload, str):
             payload = self.trigger_channel(payload, node, ctx, rep)
-        if self.shader_api and old in ("texture.shader", "texture.glsl") and pname == "code" and isinstance(payload, str):
+        if self.shader_api and SHADER_PARAMS.get(old) == pname and isinstance(payload, str):
             for a, b in self.shader_map.items():
                 if re.search(rf"\b{re.escape(a)}\b", payload):
                     rep.changed("shader api", a, b)
                     payload = re.sub(rf"\b{re.escape(a)}\b", b, payload)
+        values = self.data_values.get(f"{old}.{pname}")
+        if values and new == "Text" and isinstance(payload, str):
+            payload = self.data_value(payload, values, rep)
         return OrderedDict([(new, payload)])
+
+    def data_value(self, text, values, rep):
+        """Renames a text value that is data: a whole value (`exact`) or the start of it (`prefix`)."""
+        for old, new in values.get("exact", {}).items():
+            if text == old:
+                rep.changed("data value", old, new)
+                return new
+        for old, new in values.get("prefix", {}).items():
+            if text.startswith(old):
+                rep.changed("data value", old, new)
+                return new + text[len(old):]
+        return text
 
     def trigger_channel(self, name, node, ctx, rep):
         """The `canal` parameter of a trigger names a channel of its input."""

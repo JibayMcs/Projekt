@@ -879,7 +879,7 @@
       ],
       "params": {
         "device": {
-          "Text": "sortie système"
+          "Text": "system output"
         },
         "gain": {
           "Float": 1.5

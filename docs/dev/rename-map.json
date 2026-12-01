@@ -1548,7 +1548,20 @@
     "echantillon": "sample_texture",
     "u.globales": "u.globals",
     "SortieSommet": "VertexOutput",
-    "Uniformes": "Uniforms"
+    "Uniformes": "Uniforms",
+    "materiau": "material",
+    "effet": "effect"
+  },
+  "data_values": {
+    "_readme": "Text values written in the .projekt files that are data, not labels: they are renamed by scripts/migrate-projekt.py. Keys are `old kind.old parameter name`; `exact` renames a whole value, `prefix` renames the start of a value. The interface shows them translated (catalog `audio.device.*`).",
+    "audio.analyse.device": {
+      "exact": {
+        "sortie système": "system output"
+      },
+      "prefix": {
+        "sortie : ": "output: "
+      }
+    }
   },
   "crates_modules_files": {
     "crates": {

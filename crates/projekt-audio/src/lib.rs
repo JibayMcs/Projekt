@@ -10,7 +10,7 @@
 //!   without audio output, and its analysis.
 //! - [`SYSTEM_OUTPUT`]: the sound played by the machine (monitor of the default output on Linux,
 //!   WASAPI loopback on Windows), offered first in [`devices`], followed by the specific outputs
-//!   "sortie : <name>" captured in loopback ([`DeviceKind`] tells the categories apart).
+//!   "output: <name>" captured in loopback ([`DeviceKind`] tells the categories apart).
 
 mod analysis;
 mod decoding;

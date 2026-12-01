@@ -8,7 +8,7 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new(
             "device",
             // Same name as `projekt_audio::SYSTEM_OUTPUT` (this crate does not depend on projekt-audio).
-            ParamValue::Text("sortie système".into()),
+            ParamValue::Text("system output".into()),
         ))
         .with_param(ParamDef::new("gain", ParamValue::Float(1.0)).range(0.0, 8.0))
         .with_param(

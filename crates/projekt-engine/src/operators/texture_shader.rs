@@ -10,7 +10,7 @@ use crate::{Context, Operator, Params, FullscreenPipeline, OpResult, Uniforms, o
 ///
 /// User code contract:
 /// - it defines `fn image(uv: vec2<f32>, t: f32) -> vec4<f32>` (`uv` has its origin at the top
-///   left), like the registry's default code; the legacy `fn effet(uv)` is still accepted
+///   left), like the registry's default code; the legacy `fn effect(uv)` is still accepted
 ///   through [`EFFECT_ADAPTER`];
 /// - `t` is the time in seconds, it is `u.q.x`; the preamble passes it on every frame;
 /// - `p1`..`p8` are the node parameters (`u.p.x`..`u.p.w`, then `u.r.x`..`u.r.w`), `c1` and
@@ -51,9 +51,9 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
 "#;
 
 /// Compatibility: projects saved before the `fn image(uv, t)` contract still carry the
-/// registry's old default code (`fn effet(uv)`); this adapter forwards to it.
+/// registry's old default code (`fn effect(uv)`); this adapter forwards to it.
 const EFFECT_ADAPTER: &str = r#"
-fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return effet(uv); }
+fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return effect(uv); }
 "#;
 
 const INPUTS: &[&str] = &["a", "b"];
@@ -63,7 +63,7 @@ fn shader_source(user_code: &str) -> String {
     let mut s = String::with_capacity(user_code.len() + 1500);
     s.push_str(user_code);
     s.push('\n');
-    if !user_code.contains("fn image") && user_code.contains("fn effet") {
+    if !user_code.contains("fn image") && user_code.contains("fn effect") {
         s.push_str(EFFECT_ADAPTER);
     }
     s.push_str(&header(INPUTS));

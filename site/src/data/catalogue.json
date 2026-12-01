@@ -1993,7 +1993,7 @@
             "Text": ""
           },
           "id": "shader",
-          "label": "Shader WGSL (fn materiau(s: Surface) -> Surface, vide : aucun)",
+          "label": "Shader WGSL (fn material(s: Surface) -> Surface, vide : aucun)",
           "max": null,
           "min": null,
           "type": "Text",

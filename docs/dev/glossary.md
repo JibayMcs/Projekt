@@ -784,6 +784,8 @@ Values: `PROJEKT_MCP` also accepted `non` to disable the server; the English val
 |---|---|
 | `echantillon` | `sample_texture` |
 | `u.globales` | `u.globals` |
+| `materiau` (`fn materiau(s: Surface)`, hook of `geometry.material` and `texture.render3d`) | `material` |
+| `effet` (`fn effet(uv)`, old default code of `texture.shader`) | `effect` |
 | `SortieSommet` | `VertexOutput` |
 | `Uniformes` (WGSL struct of the header) | `Uniforms` |
 
@@ -1277,7 +1279,9 @@ Crate and binary names are already English and do not change.
 
 ### `projekt-engine` surface (operators, context, shared helpers)
 
-Owner-chosen English names of the engine API shared between files (`Type::member` rows list the member, the type name is the new one). The WGSL header built by `header()` (formerly `entete`) declares `struct Uniforms`, `u` (fields `p`, `q`, `r`, `s`, `t`, `globals`), the sampler `smp` and `struct VertexOutput`; `WGSL_FIT` declares `source_uv` and `in_source`; the shared 3D header of `scene_3d.rs` uses `background`, `near`, `far`, `depth`, `color`, `height`, `normal`, `noise`. Kept as is on purpose: the `fn effet` legacy adapter and the `fn materiau(s: Surface)` user hook of `texture.render3d` (user shader code, not renamed yet).
+Owner-chosen English names of the engine API shared between files (`Type::member` rows list the member, the type name is the new one). The WGSL header built by `header()` (formerly `entete`) declares `struct Uniforms`, `u` (fields `p`, `q`, `r`, `s`, `t`, `globals`), the sampler `smp` and `struct VertexOutput`; `WGSL_FIT` declares `source_uv` and `in_source`; the shared 3D header of `scene_3d.rs` uses `background`, `near`, `far`, `depth`, `color`, `height`, `normal`, `noise`. The shader hook `fn material(s: Surface)` (`geometry.material` and `texture.render3d`) and the legacy adapter `fn effect(uv)` of `texture.shader` are renamed too: `scripts/migrate-projekt.py --rename-shader-api` converts them in saved projects.
+
+Data values (text written in the files, not labels): the audio device of `audio.analysis` is `system output` (was `sortie système`) and `output: <name>` (was `sortie : <name>`), converted by the script (`data_values` of the rename table). The interface shows them in French through the catalog (`audio.device.*`).
 
 | Old name | New name |
 |---|---|

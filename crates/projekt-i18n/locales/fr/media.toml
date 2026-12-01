@@ -68,3 +68,5 @@ video.probe.stage_failed = "{name}: ECHEC : {e}"
 
 # Name of the capture stream, shown in the PulseAudio mixer.
 audio.pulse.stream_description = "Analyse audio"
+audio.device.system_output = "sortie système"
+audio.device.output = "sortie : {name}"

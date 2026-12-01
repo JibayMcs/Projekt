@@ -16,7 +16,7 @@
       ],
       "params": {
         "device": {
-          "Text": "sortie système"
+          "Text": "system output"
         }
       }
     },
@@ -30,7 +30,7 @@
       ],
       "params": {
         "device": {
-          "Text": "sortie : Speakers (BEHRINGER UMC 404HD 192k)"
+          "Text": "output: Speakers (BEHRINGER UMC 404HD 192k)"
         }
       }
     }

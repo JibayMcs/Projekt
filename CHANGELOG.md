@@ -12,11 +12,12 @@ de la release.
 - Noms techniques en anglais : types de nœuds (`texture.flou` devient `texture.blur`, `audio.lecteur` devient `audio.player`, `sortie.ecran` devient `output.screen`...), paramètres, ports (`entree` et `sortie` deviennent `input` et `output`), canaux (`basses`, `mediums`, `aigus` deviennent `bass`, `mids`, `treble`), types de ports (`Canaux`, `Geometrie`, `Valeur` deviennent `Channels`, `Geometry`, `Value`) et champs JSON des fichiers `.projekt`.
 - Serveur MCP : outils, opérations de `apply_commands`, champs et réponses renommés (`get_canaux` devient `get_channels`, `ajouter_noeud` devient `add_node`, `relier` devient `connect`, `noeud`, `de` et `vers` deviennent `node`, `from` et `to`). La skill `projekt-vj` et le dossier Claude du paquet Windows sont mis à jour : réinstallez-les.
 - Ligne de commande et environnement : `--sans-mcp`, `--sans-mise-a-jour` et `--catalogue-json` deviennent `--no-mcp`, `--no-update` et `--catalog-json` ; `PROJEKT_SANS_GPU`, `PROJEKT_EXEMPLES`, `PROJEKT_MISE_A_JOUR`... deviennent `PROJEKT_NO_GPU`, `PROJEKT_EXAMPLES`, `PROJEKT_UPDATE`... ; `PROJEKT_MCP=non` devient `PROJEKT_MCP=no`.
-- Shaders : `echantillon` devient `sample_texture`, `u.globales` devient `u.globals`.
+- Shaders : `echantillon` devient `sample_texture`, `u.globales` devient `u.globals`, la fonction `materiau` (matériau de `geometry.material` et `texture.render3d`) devient `material`, et `effet` (ancien code par défaut de `texture.shader`) devient `effect`.
+- Valeurs de données : le périphérique de `audio.analysis` est nommé `system output` (au lieu de `sortie système`) et `output: <nom>` (au lieu de `sortie : <nom>`) dans les fichiers ; l'interface affiche toujours les libellés en français.
 - Plus aucune compatibilité avec l'ancien format : les fichiers de la version 0.3 sont refusés avec un message qui indique la conversion.
 
 ### Migration
-- Les anciens projets (`.projekt` et `.projekt-comp`) se convertissent une fois avec `python3 scripts/migrate-projekt.py --in-place fichier.projekt` (option `--check` pour simuler, `--rename-shader-api` pour le code des shaders). Le contenu (valeurs, noms de nœuds, textes, shaders) n'est pas touché. Voir la page « Migrer un ancien projet » de la documentation.
+- Les anciens projets (`.projekt` et `.projekt-comp`) se convertissent une fois avec `python3 scripts/migrate-projekt.py --in-place fichier.projekt` (option `--check` pour simuler, `--rename-shader-api` pour le code des shaders). Le contenu (noms de nœuds, textes, shaders) n'est pas touché ; seuls les noms de périphériques audio listés plus haut sont convertis. Voir la page « Migrer un ancien projet » de la documentation.
 - Les projets d'exemple livrés sont déjà convertis.
 
 ### Nouveautés
