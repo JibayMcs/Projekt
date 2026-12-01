@@ -1787,12 +1787,25 @@ impl App {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                tip(
-                    ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT)),
-                    &projekt_i18n::t!("status.version.tooltip"),
-                );
+                self.indicator_version(ui);
             });
         });
+    }
+
+    /// Version of the application, at the right of the status bar. A click does what
+    /// Help > "Check for updates" does, and is refused while a check or an installation runs.
+    fn indicator_version(&mut self, ui: &mut egui::Ui) {
+        let busy = self.maj.check_in_progress() || self.maj.installing();
+        let latest = self.maj.available.as_ref().map(|m| m.version.clone());
+        let ind = crate::update::indicator::indicator(crate::version(), latest.as_deref(), busy);
+        let color = if ind.accent { theme::ACCENT } else { theme::TEXT_SOFT };
+        let button = egui::Button::new(RichText::new(ind.text.as_str()).color(color)).frame(false);
+        if ui.add_enabled(ind.clickable, button).on_hover_text(ind.tooltip.as_str()).clicked() {
+            self.search_update();
+        }
+        if ind.busy {
+            ui.spinner();
+        }
     }
 
     /// GPU time per frame and real output frame rate (distinct from the UI's).
