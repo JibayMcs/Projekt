@@ -136,6 +136,15 @@ jobs:
           exec "$ICI/projekt" "$@"
           LANCEUR
           chmod +x "$D/projekt.sh" "$D/projekt"
+          # Desktop integration: .desktop entry and hicolor icons (copy share/ into /usr or ~/.local).
+          S="$D/share"
+          mkdir -p "$S/applications" "$S/icons/hicolor/scalable/apps"
+          cp packaging/linux/projekt.desktop "$S/applications/projekt.desktop"
+          for size in 16 24 32 48 64 128 256 512; do
+            mkdir -p "$S/icons/hicolor/${size}x${size}/apps"
+            cp "crates/projekt-app/assets/icons/projekt-$size.png" "$S/icons/hicolor/${size}x${size}/apps/projekt.png"
+          done
+          cp site/src/assets/brand/projekt-icon.svg "$S/icons/hicolor/scalable/apps/projekt.svg"
           cat > "$D/README.txt" <<'LISEZMOI'
           Projekt v3 - Linux x64
           ======================
@@ -146,6 +155,7 @@ jobs:
             lib/                     ffmpeg (build LGPL, bibliothèques partagées) : lecture vidéo
             LICENSE-ffmpeg.txt       licence de ffmpeg
             examples/v3/             projets d'exemple (sans les médias volumineux)
+            share/                   entrée projekt.desktop et icônes hicolor (à copier dans ~/.local/share)
 
           Utilisation :
             ./projekt.sh --info      affiche l'adaptateur GPU choisi et son backend
