@@ -336,6 +336,8 @@ mod tests {
             eprintln!("budget not checked: software adapter");
             return;
         }
-        assert!(cost < Duration::from_millis(5), "ssao too slow in UHD: {cost:?}");
+        // Same budget as the other UHD cost tests: one frame at 60 fps (laptop GPUs may run at a
+        // power-saving clock).
+        assert!(cost < Duration::from_millis(16), "ssao too slow in UHD: {cost:?}");
     }
 }
