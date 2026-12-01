@@ -1,0 +1,549 @@
+/* Projekt "stage / VJ" theme: component level overrides for Starlight. */
+
+html {
+  background: var(--bg-0);
+}
+body {
+  font-family: var(--font-body);
+  font-feature-settings: 'cv11', 'ss03';
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle stage glow behind the page, dark mode only */
+:root[data-theme='dark'] body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 28rem;
+  pointer-events: none;
+  z-index: -1;
+  background: radial-gradient(60rem 22rem at 70% -8rem, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%);
+}
+
+/* ---------- Focus and selection ---------- */
+:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+  color: var(--text);
+}
+
+/* ---------- Header ---------- */
+header.header {
+  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid var(--line);
+  position: relative;
+}
+header.header::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent), transparent 38%);
+  opacity: 0.7;
+}
+.site-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.site-title img {
+  height: calc(var(--sl-nav-height) - 1.6rem);
+  width: auto;
+}
+.right-group {
+  gap: var(--space-3);
+}
+site-search button[data-open-modal] {
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  color: var(--soft);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+site-search button[data-open-modal]:hover {
+  border-color: var(--accent);
+  box-shadow: var(--glow-soft);
+}
+site-search kbd {
+  font-family: var(--font-code);
+}
+starlight-theme-select select {
+  min-width: 7.5rem;
+}
+starlight-theme-select select,
+.version-select select {
+  background-color: var(--bg-1);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-family: var(--font-body);
+  font-size: var(--step--1);
+}
+starlight-theme-select select:hover,
+.version-select select:hover {
+  border-color: var(--accent);
+}
+.version-select {
+  display: flex;
+  align-items: center;
+}
+.version-select select {
+  padding: 0.3rem 0.6rem;
+  font-family: var(--font-code);
+}
+.social-icons a {
+  color: var(--soft);
+}
+.social-icons a:hover {
+  color: var(--accent-strong);
+}
+
+/* ---------- Sidebar ---------- */
+.sidebar-pane {
+  border-inline-end: 1px solid var(--line);
+}
+.sidebar-content {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.sidebar-content details > summary,
+.sidebar-content .large {
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text);
+}
+.sidebar-content summary .group-label .large::before {
+  content: '';
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-inline-end: 0.55rem;
+  vertical-align: 0.12em;
+  background: var(--accent);
+  border-radius: 1px;
+  box-shadow: 0.55rem 0 0 -0.0rem transparent;
+}
+.sidebar-content a {
+  color: var(--soft);
+  border-radius: var(--radius-sm);
+  font-size: var(--step--1);
+  padding-block: 0.32rem;
+}
+.sidebar-content a:hover {
+  color: var(--text);
+  background: var(--bg-1);
+}
+.sidebar-content a[aria-current='page'] {
+  color: var(--text);
+  background: var(--accent-wash);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+@media (prefers-contrast: more) {
+  .sidebar-content a[aria-current='page'] {
+    outline: 1px solid var(--accent-strong);
+  }
+}
+
+/* ---------- Table of contents ---------- */
+starlight-toc nav,
+mobile-starlight-toc nav {
+  font-size: var(--step--1);
+}
+starlight-toc a {
+  color: var(--muted);
+}
+starlight-toc a:hover {
+  color: var(--text);
+}
+starlight-toc a[aria-current='true'] {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+mobile-starlight-toc summary {
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---------- Page title and headings ---------- */
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3,
+.sl-markdown-content h4,
+h1#_top {
+  font-family: var(--font-display);
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+h1#_top {
+  font-weight: 700;
+  line-height: 1.08;
+  position: relative;
+  padding-top: 1.3rem;
+}
+/* Pixel motif from the logo: three small squares above the page title */
+h1#_top::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0.45rem;
+  height: 0.45rem;
+  background: var(--accent);
+  border-radius: 1px;
+  box-shadow: 0.7rem 0 0 var(--accent), 1.4rem 0 0 color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.sl-markdown-content .sl-heading-wrapper.level-h2 {
+  margin-top: 2.6rem;
+  padding-top: 1.1rem;
+  border-top: 1px solid var(--line);
+}
+.sl-markdown-content .sl-heading-wrapper.level-h2 > h2 {
+  margin-top: 0;
+  font-weight: 700;
+}
+.sl-markdown-content h3 {
+  font-weight: 600;
+}
+.sl-markdown-content h2 a,
+.sl-markdown-content h3 a {
+  color: inherit;
+}
+.sl-anchor-link {
+  color: var(--accent-strong);
+}
+
+/* ---------- Body text, links, lists ---------- */
+.sl-markdown-content {
+  line-height: 1.7;
+}
+.sl-markdown-content a:not(.sl-link-button, .sl-anchor-link, [class*='card']) {
+  color: var(--accent-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.sl-markdown-content a:not(.sl-link-button, .sl-anchor-link, [class*='card']):hover {
+  text-decoration-color: currentColor;
+}
+.sl-markdown-content strong {
+  color: var(--text);
+}
+.sl-markdown-content ul:not(:where(.not-content *)) > li::marker {
+  color: var(--accent);
+}
+.sl-markdown-content ol:not(:where(.not-content *)) > li::marker {
+  color: var(--accent-strong);
+  font-family: var(--font-code);
+  font-weight: 600;
+}
+.sl-markdown-content hr {
+  border: 0;
+  height: 1px;
+  background: linear-gradient(90deg, var(--accent), var(--line) 30%, transparent);
+}
+.sl-markdown-content blockquote {
+  border-inline-start: 3px solid var(--accent);
+  background: var(--bg-1);
+  padding: var(--space-3) var(--space-4);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.sl-markdown-content img:not(.not-content img) {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+}
+.sl-markdown-content :not(pre) > code {
+  font-family: var(--font-code);
+  font-size: 0.86em;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  padding: 0.1em 0.35em;
+  color: var(--text);
+}
+
+/* Numbered steps (<Steps> component) */
+.sl-steps {
+  --bullet-size: 1.75rem;
+}
+.sl-steps > li::before {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--font-code);
+  font-weight: 700;
+  border-radius: 0.3rem;
+  box-shadow: var(--glow-soft);
+}
+.sl-steps > li::after {
+  background: var(--line-strong);
+}
+
+/* ---------- Asides ---------- */
+.starlight-aside {
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--sl-color-asides-text-accent) 35%, var(--line));
+  border-inline-start-width: 4px;
+  background: var(--sl-color-bg-accent-aside, var(--bg-1));
+}
+.starlight-aside__title {
+  font-family: var(--font-display);
+  font-weight: 600;
+}
+
+/* ---------- Tabs ---------- */
+starlight-tabs .tablist-wrapper {
+  border-bottom: 1px solid var(--line);
+}
+starlight-tabs [role='tab'] {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
+}
+starlight-tabs [role='tab'][aria-selected='true'] {
+  color: var(--text);
+  border-color: var(--accent);
+}
+starlight-tabs [role='tab']:hover {
+  color: var(--text);
+}
+
+/* ---------- Cards and link cards ---------- */
+.sl-link-card,
+.card {
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+.sl-link-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--glow-soft);
+}
+.sl-link-card .title,
+.card .title {
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--text);
+}
+.card .icon {
+  background: var(--accent-wash);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  color: var(--accent-strong);
+  border-radius: 0.4rem;
+}
+
+/* ---------- Buttons ---------- */
+.sl-link-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+  font-family: var(--font-display);
+  font-weight: 700;
+  border-radius: var(--radius-md);
+}
+.sl-link-button.primary:hover {
+  box-shadow: var(--glow);
+}
+.sl-link-button.secondary,
+.sl-link-button.minimal {
+  border-radius: var(--radius-md);
+  font-family: var(--font-display);
+}
+
+/* ---------- Tables ---------- */
+.sl-markdown-content table {
+  display: block;
+  max-width: 100%;
+  width: max-content;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--step--1);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.sl-markdown-content :is(th, td) {
+  padding: 0.55rem 0.85rem;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+  text-align: start;
+}
+.sl-markdown-content thead th {
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  position: sticky;
+  top: 0;
+}
+.sl-markdown-content tbody tr:nth-child(even) td {
+  background: var(--bg-1);
+}
+.sl-markdown-content tbody tr:last-child td {
+  border-bottom: 0;
+}
+.sl-markdown-content td code {
+  white-space: nowrap;
+}
+.sl-markdown-content td:first-child {
+  color: var(--text);
+}
+
+/* Port type badges, produced by the rehype plugin in astro.config.mjs */
+.port-badge {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-family: var(--font-code);
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.port-badge::before {
+  content: '';
+  display: inline-block;
+  width: 0.4em;
+  height: 0.4em;
+  margin-inline-end: 0.45em;
+  background: currentColor;
+  border-radius: 1px;
+  vertical-align: 0.05em;
+}
+.port-badge--texture { color: var(--port-texture); }
+.port-badge--channels { color: var(--port-channels); }
+.port-badge--geometry { color: var(--port-geometry); }
+.port-badge--value { color: var(--port-value); }
+:root[data-theme='dark'] .port-badge--texture { color: var(--accent-strong); }
+
+/* Node search field on the reference index */
+#recherche-noeuds {
+  width: 100%;
+  max-width: 28rem;
+  padding: 0.6rem 0.9rem;
+  background: var(--bg-1);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  font: inherit;
+}
+#recherche-noeuds:focus-visible {
+  border-color: var(--accent);
+  box-shadow: var(--glow-soft);
+}
+#liste-noeuds {
+  columns: 16rem;
+  column-gap: var(--space-5);
+  padding-inline-start: 1.2rem;
+}
+
+/* ---------- Code blocks (Expressive Code) ---------- */
+.expressive-code .frame {
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+}
+.expressive-code .frame pre {
+  border-color: var(--line);
+}
+.expressive-code .frame.has-title .header::after,
+.expressive-code .frame .header::before {
+  border-color: var(--line);
+}
+.expressive-code .copy button {
+  border-color: var(--line-strong);
+}
+
+/* ---------- Footer ---------- */
+footer.sl-footer-projekt,
+.projekt-footer {
+  margin-top: var(--space-7);
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  align-items: center;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: var(--step--1);
+}
+.projekt-footer__brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-family: var(--font-display);
+  font-weight: 600;
+  color: var(--soft);
+}
+.pixel-motif {
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  background: var(--accent);
+  border-radius: 1px;
+  box-shadow: 0.6rem 0 0 var(--accent), 1.2rem 0 0 color-mix(in srgb, var(--accent) 40%, transparent),
+    0 0.6rem 0 color-mix(in srgb, var(--accent) 40%, transparent);
+  margin-inline-end: 1.2rem;
+}
+.projekt-footer a {
+  color: var(--soft);
+}
+.projekt-footer a:hover {
+  color: var(--accent-strong);
+}
+.pagination-links a {
+  border-radius: var(--radius-md);
+  border-color: var(--line);
+  background: var(--bg-1);
+}
+.pagination-links a:hover {
+  border-color: var(--accent);
+  box-shadow: var(--glow-soft);
+}
+
+/* ---------- Search modal (Pagefind) ---------- */
+site-search dialog {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--glow);
+}
+
+/* ---------- 404 and hero-less pages ---------- */
+[data-has-hero] .hero h1,
+[data-page-404] h1 {
+  font-family: var(--font-display);
+}
+
+/* ---------- Motion: only for people who accept it ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .sl-link-card,
+  .sidebar-content a,
+  .pagination-links a,
+  .sl-link-button {
+    transition: border-color 0.15s ease, box-shadow 0.2s ease, background-color 0.15s ease, color 0.15s ease;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

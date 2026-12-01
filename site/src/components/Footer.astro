@@ -1,0 +1,28 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+import { docVersion } from '../version';
+
+const version = docVersion();
+---
+
+<Default {...Astro.props}><slot /></Default>
+<div class="projekt-footer">
+  <span class="projekt-footer__brand"><span class="pixel-motif" aria-hidden="true"></span>Projekt {version}</span>
+  <span>Documentation du logiciel de visuels temps réel en nœuds.</span>
+</div>
+
+<script>
+  // Port type badges: a table cell that only holds a port type name becomes a coloured badge.
+  // (Done in the browser because the Markdown processor offers no plugin hook here.)
+  const kinds: Record<string, string> = { Texture: 'texture', Canaux: 'channels', 'Géométrie': 'geometry', Valeur: 'value' };
+  document.querySelectorAll('.sl-markdown-content td').forEach((cell) => {
+    const text = cell.textContent?.trim() ?? '';
+    const kind = kinds[text];
+    if (kind && cell.children.length === 0) {
+      const badge = document.createElement('span');
+      badge.className = `port-badge port-badge--${kind}`;
+      badge.textContent = text;
+      cell.replaceChildren(badge);
+    }
+  });
+</script>
