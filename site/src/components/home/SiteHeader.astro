@@ -1,0 +1,47 @@
+---
+// Same navigation as the docs header: logo, main sections, no public repository link.
+import logo from '../../assets/brand/projekt-dark.svg';
+
+const base = import.meta.env.BASE_URL;
+const links = [
+  ['Bien démarrer', `${base}guide/`],
+  ['Musique', `${base}musique/`],
+  ['Claude et MCP', `${base}ia/`],
+  ['Référence', `${base}reference/`],
+  ['Nouveautés', `${base}nouveautes/`],
+  ['Téléchargements', `${base}telechargements/`],
+];
+---
+
+<header class="site-header">
+  <a class="site-header__logo" href={base} aria-label="Projekt, accueil">
+    <img src={logo.src} width="104" height="40" alt="" />
+  </a>
+  <nav aria-label="Navigation principale">
+    <ul>
+      {links.map(([label, href]) => <li><a href={href}>{label}</a></li>)}
+    </ul>
+  </nav>
+</header>
+
+<style>
+  .site-header {
+    position: absolute;
+    inset: 0 0 auto 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-5);
+    padding: var(--space-4) clamp(1rem, 4vw, 3rem);
+    background: linear-gradient(#0b0b10cc, transparent);
+  }
+  .site-header__logo img { display: block; height: 2.5rem; width: auto; }
+  ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); list-style: none; margin: 0; padding: 0; }
+  nav a { color: var(--soft); text-decoration: none; font-size: var(--step--1); font-weight: 500; padding: var(--space-2) 0; }
+  nav a:hover { color: var(--text); }
+  @media (max-width: 760px) {
+    .site-header { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+    ul { gap: 0 var(--space-4); }
+  }
+</style>
