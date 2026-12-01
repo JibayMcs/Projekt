@@ -17,7 +17,7 @@ Projekt capte, en « loopback », **ce qui est joué sur une sortie précise**. 
 2. **Ouvrez le projet dans Projekt** et sélectionnez le nœud **Analyse audio** (source Périphérique).
 3. **Ouvrez la liste « Son à analyser »** et, dans le groupe « Son joué par la machine », choisissez **`sortie : <nom de votre carte>`**.
 4. **Envoyez la musique vers la carte** : dans VLC, votre navigateur, Ableton ou autre, réglez la sortie audio sur la carte. Windows ne redirige rien tout seul.
-5. **Lancez la musique** et regardez le **vumètre** du panneau : il doit bouger. Les canaux (`basses`, `attaque_basses`...) vivent, et l'image réagit.
+5. **Lancez la musique** et regardez le **vumètre** du panneau : il doit bouger. Les canaux (`bass`, `bass_attack`...) vivent, et l'image réagit.
 
 Le nom de la liste est celui que Windows donne à la sortie (par exemple « Speakers (nom de la carte) »). Si deux cartes portent le même nom, la seconde s'affiche `(2)`.
 
@@ -36,11 +36,11 @@ Le nom de la liste est celui que Windows donne à la sortie (par exemple « Spea
 | La carte n'est pas dans la liste | Elle n'est pas vue par Windows : vérifiez le câble et les pilotes. La liste se rafraîchit toutes les 5 secondes. |
 | Le nom affiche « (indisponible) » | La carte a été débranchée ou renommée. Rebranchez-la, puis choisissez-la à nouveau dans la liste. |
 | Ça marchait, plus rien après un changement de matériel | Le nom de la sortie a changé : reprenez la bonne entrée dans la liste. |
-| L'image réagit mollement | Montez le `gain` du nœud, ou baissez le `lissage`. |
+| L'image réagit mollement | Montez le `gain` du nœud, ou baissez le `smoothing`. |
 | Je ne veux pas dépendre de la carte | Utilisez la source Fichier, ou le [Lecteur audio](../lecteur-audio/). |
 
 :::tip
-Pour tester sans musique externe : passez le nœud en source Fichier avec `muet`. Si l'image réagit, l'analyse fonctionne, et le souci vient du choix de la sortie.
+Pour tester sans musique externe : passez le nœud en source Fichier avec `muted`. Si l'image réagit, l'analyse fonctionne, et le souci vient du choix de la sortie.
 :::
 
 ## Cas du clip Deus Ex Solaris

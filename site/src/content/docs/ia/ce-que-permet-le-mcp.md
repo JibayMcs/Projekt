@@ -39,7 +39,7 @@ Le serveur n'écoute que sur votre machine (`127.0.0.1`) et refuse les requêtes
 | Réglage | Effet |
 | --- | --- |
 | `projekt --no-mcp [projet]` | ne démarre pas le serveur pour cette session |
-| variable `PROJEKT_MCP=0` (ou `false`, `off`, `non`) | ne démarre pas le serveur |
+| variable `PROJEKT_MCP=0` (ou `false`, `off`, `no`) | ne démarre pas le serveur |
 | variable `PROJEKT_MCP_PORT=5000` | écoute sur un autre port (47811 par défaut) |
 
 Si le port est déjà pris (une autre instance de Projekt par exemple), Projekt ne plante pas : la barre d'état indique le port et comment le changer, et l'éditeur fonctionne normalement.

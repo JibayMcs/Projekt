@@ -49,7 +49,7 @@ Un graphe peut être correct sur le papier et laid à l'écran. Demandez toujour
 
 ### Faites des demandes précises
 
-« Rends ça plus beau » donne des résultats au hasard. Préférez : « fais pulser la couleur sur `attaque_basses`, avec un flash court ». Donnez les noms des nœuds ou leurs numéros quand vous les connaissez.
+« Rends ça plus beau » donne des résultats au hasard. Préférez : « fais pulser la couleur sur `bass_attack`, avec un flash court ». Donnez les noms des nœuds ou leurs numéros quand vous les connaissez.
 
 ### Un sujet à la fois
 

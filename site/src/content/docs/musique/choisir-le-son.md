@@ -44,11 +44,11 @@ Si vous avez deux appareils au même nom (deux cartes identiques), le second s'a
 
 | Réglage | Effet |
 | --- | --- |
-| `lecture` | lit le fichier, ou le met en pause |
-| `boucle` | reprend au début en fin de fichier |
-| `muet` | analyse seule, **sans son** : une horloge interne fait avancer le fichier |
+| `playing` | lit le fichier, ou le met en pause |
+| `loop` | reprend au début en fin de fichier |
+| `muted` | analyse seule, **sans son** : une horloge interne fait avancer le fichier |
 
-Sans `muet`, le fichier est joué sur la **sortie audio par défaut** de la machine et l'analyse suit ce son. Le décodage se fait en arrière-plan : l'image n'est jamais bloquée. Un fichier introuvable ou illisible affiche une erreur sur le nœud.
+Sans `muted`, le fichier est joué sur la **sortie audio par défaut** de la machine et l'analyse suit ce son. Le décodage se fait en arrière-plan : l'image n'est jamais bloquée. Un fichier introuvable ou illisible affiche une erreur sur le nœud.
 
 Sans carte son disponible, le nœud fonctionne comme en mode muet et l'indique.
 
@@ -68,7 +68,7 @@ Parcourez cette liste dans l'ordre :
 4. **Micro : l'entrée est-elle la bonne ?** Une entrée vide ou « par défaut » suit le réglage de Windows.
 5. **Le nom affiche-t-il « (indisponible) » ?** L'appareil a été débranché ou renommé. Rebranchez-le, puis resélectionnez-le.
 6. **Le niveau est trop faible ?** Montez le `gain` du nœud (jusqu'à 8). L'alerte « aucun son » mesure le son **avant** le gain : si elle persiste, c'est que rien n'arrive jusqu'à Projekt.
-7. **Essayez la source Fichier avec `muet`.** Si l'image réagit, l'analyse marche et le problème vient du choix de la sortie.
+7. **Essayez la source Fichier avec `muted`.** Si l'image réagit, l'analyse marche et le problème vient du choix de la sortie.
 
 ## Choisir la bonne source en bref
 
@@ -77,5 +77,5 @@ Parcourez cette liste dans l'ordre :
 | Je lance de la musique sur mon ordinateur | `sortie système` |
 | Ma musique sort par une interface audio externe | `sortie : <carte>` |
 | Je veux réagir à un micro ou une entrée ligne | entrée correspondante |
-| Je veux tester sans rien jouer | Fichier + `muet` |
+| Je veux tester sans rien jouer | Fichier + `muted` |
 | Je veux le tempo et la position du morceau | [Lecteur audio](../lecteur-audio/) |

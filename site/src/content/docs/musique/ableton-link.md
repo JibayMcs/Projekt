@@ -76,15 +76,15 @@ Ajoutez ces nœuds (catégorie Ableton) et reliez leurs canaux aux paramètres �
 
 | Nœud | Réglages | Canaux |
 | --- | --- | --- |
-| `ableton.transport` | `relache` (durée de décroissance du `pulse`) | `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse` |
+| `ableton.transport` | `release` (durée de décroissance du `pulse`) | `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse` |
 | `ableton.level` | `slot` | `rms`, `peak` |
-| `ableton.notes` | `slot`, `note`, `mode`, `attaque`, `relache` | `valeur`, `velocite`, `note` |
+| `ableton.notes` | `slot`, `note`, `mode`, `attack`, `release` | `value`, `velocity`, `note` |
 | `ableton.macros` | `slot` | `macro1` à `macro8` |
 | `ableton.presence` | `slot` | `presence` (1 si le plugin du slot répond) |
 
 ### ableton.transport
 
-Le tempo et la position du morceau. `beat` fait un tour de 0 à 1 à chaque temps, `bar` à chaque mesure, `pulse` vaut 1 à chaque temps puis retombe en `relache` secondes.
+Le tempo et la position du morceau. `beat` fait un tour de 0 à 1 à chaque temps, `bar` à chaque mesure, `pulse` vaut 1 à chaque temps puis retombe en `release` secondes.
 
 ### ableton.level
 
@@ -96,18 +96,18 @@ Le niveau de la piste du slot choisi (il faut un Projekt Link FX sur cette piste
 | --- | --- |
 | `slot` | la piste à suivre |
 | `note` | la hauteur à suivre (0 à 127), ou -1 pour toutes les notes |
-| `mode` | **Enveloppe** : monte pendant `attaque`, tient tant que la note est tenue, redescend en `relache`. **Frappe** : saute à 1 à chaque note puis décroît en `relache`, même si la note est tenue. |
-| `attaque` | durée de montée en secondes (mode Enveloppe) |
-| `relache` | durée de descente en secondes |
+| `mode` | **Enveloppe** : monte pendant `attack`, tient tant que la note est tenue, redescend en `release`. **Frappe** : saute à 1 à chaque note puis décroît en `release`, même si la note est tenue. |
+| `attack` | durée de montée en secondes (mode Enveloppe) |
+| `release` | durée de descente en secondes |
 
-Canaux : `valeur` (l'enveloppe, multipliée par la vélocité), `velocite` et `note` (la hauteur jouée, -1 si aucune).
+Canaux : `value` (l'enveloppe, multipliée par la vélocité), `velocity` et `note` (la hauteur jouée, -1 si aucune).
 
 ## Exemple : un flash sur le kick
 
 1. Dans Ableton, posez **Projekt Link Notes** sur la piste MIDI du kick (Instrument Rack, ou piste dédiée dont l'entrée MIDI est le kick), avec le **Slot 1**.
-2. Dans Projekt, ajoutez un nœud **Ableton notes** : `slot` 1, `note` -1 (toutes), `mode` **Frappe**, `relache` 0,15.
+2. Dans Projekt, ajoutez un nœud **Ableton notes** : `slot` 1, `note` -1 (toutes), `mode` **Frappe**, `release` 0,15.
 3. Ajoutez une image (par exemple un nœud couleur ou un shader) relié à une **Sortie écran**.
-4. Sur le paramètre de luminosité, **Lier à un canal** : nœud Ableton notes, canal `valeur`, échelle 1.
+4. Sur le paramètre de luminosité, **Lier à un canal** : nœud Ableton notes, canal `value`, échelle 1.
 5. Lancez la lecture dans Ableton : l'image flashe à chaque kick et retombe en 0,15 s.
 
 Variante sans plugin Notes : réglez un nœud **Ableton niveau** sur le slot du kick et reliez `peak` à la luminosité.
