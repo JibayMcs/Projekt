@@ -44,6 +44,13 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("app", include_str!("../locales/fr/app.toml")),
         ("ui", include_str!("../locales/fr/ui.toml")),
         ("plugin", include_str!("../locales/fr/plugin.toml")),
+        ("nodes_image", include_str!("../locales/fr/nodes_image.toml")),
+        ("nodes_generators", include_str!("../locales/fr/nodes_generators.toml")),
+        ("nodes_time", include_str!("../locales/fr/nodes_time.toml")),
+        ("nodes_projection", include_str!("../locales/fr/nodes_projection.toml")),
+        ("nodes_channels", include_str!("../locales/fr/nodes_channels.toml")),
+        ("nodes_io", include_str!("../locales/fr/nodes_io.toml")),
+        ("nodes_geometry", include_str!("../locales/fr/nodes_geometry.toml")),
     ],
 }];
 
