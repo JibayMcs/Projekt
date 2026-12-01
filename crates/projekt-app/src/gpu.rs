@@ -13,7 +13,7 @@ pub fn configuration_eframe() -> eframe::egui_wgpu::WgpuConfiguration {
     let base = setup.device_descriptor.clone();
     setup.device_descriptor = std::sync::Arc::new(move |adapter| {
         let mut d = base(adapter);
-        d.required_features |= projekt_engine::fonctionnalites_mesure(adapter.features());
+        d.required_features |= projekt_engine::timing_features(adapter.features());
         d
     });
     eframe::egui_wgpu::WgpuConfiguration {

@@ -91,7 +91,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let pend = clamp(p5, 0.0, 1.0);
   let pompe = clamp(p6 * 2.0, 0.0, 1.5);
   let hat = clamp(p7, 0.0, 1.0);
-  let aspect = u.globales.y / max(u.globales.z, 1.0);
+  let aspect = u.globals.y / max(u.globals.z, 1.0);
 
   // --- Sections ---
   let wa = 1.0 - smoothstep(150.0, 170.0, s);
@@ -160,7 +160,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
         let ar = s * 0.004 * (1.0 + f32(i)) + f32(i) * 1.1;
         let rl = vec2<f32>(loc.x * cos(ar) - loc.y * sin(ar), loc.x * sin(ar) + loc.y * cos(ar));
         let tuv = vec2<f32>(0.5 + rl.x * 0.43 / aspect, 0.5 - rl.y * 0.43);
-        let video = echantillon(a, tuv).rgb;
+        let video = sample_texture(a, tuv).rgb;
         let lum = dot(video, vec3<f32>(0.3, 0.55, 0.15));
         var teinte_s = video;
         if (i > 0) { teinte_s = couleur_soleil(i) * lum * 2.6; }
@@ -208,7 +208,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 
   // --- Traînées : image précédente légèrement zoomée ---
   let z = (uv - vec2<f32>(0.5)) * (0.992 - 0.02 * kick) + vec2<f32>(0.5);
-  let prec = echantillon(b, z).rgb;
+  let prec = sample_texture(b, z).rgb;
   col = max(col, prec * (0.72 + 0.12 * wc + 0.1 * basse));
   return vec4<f32>(col, 1.0);
 }

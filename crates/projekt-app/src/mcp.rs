@@ -171,7 +171,7 @@ impl Hote for HoteMcp<'_> {
         let erreurs = graphe
             .nodes()
             .filter_map(|n| {
-                moteur.erreur(n.id).map(|m| ErreurNoeud {
+                moteur.error(n.id).map(|m| ErreurNoeud {
                     noeud: n.id.0,
                     kind: n.kind.clone(),
                     nom: n.name.clone(),
@@ -214,7 +214,7 @@ impl Hote for HoteMcp<'_> {
                 .ok_or("le projet n'a pas de nœud output.screen : indiquez le nœud à voir (noeud)")?,
         };
         moteur.evaluate(graphe, self.temps, &[cible]).map_err(|e| e.to_string())?;
-        if let Some(e) = moteur.erreur(cible) {
+        if let Some(e) = moteur.error(cible) {
             return Err(format!("nœud en erreur : {e}"));
         }
         let image = moteur.read_rgba8(cible).map_err(|e| e.to_string())?;
@@ -235,7 +235,7 @@ impl Hote for HoteMcp<'_> {
     /// évaluation : les nœuds temporels ne bougent pas).
     fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String> {
         let Some(moteur) = self.moteur.as_deref() else { return Err(SANS_GPU.into()) };
-        rapport_canaux(self.projet.history.graph(), noeuds.as_deref(), |n| moteur.canaux(n).to_vec())
+        rapport_canaux(self.projet.history.graph(), noeuds.as_deref(), |n| moteur.channels(n).to_vec())
     }
 
     /// Un chemin donné doit être un `.projekt` dans un dossier existant, et ne remplace pas un
@@ -290,7 +290,7 @@ impl Hote for HoteMcp<'_> {
     fn transport(&mut self, demande: DemandeTransport) -> Result<Value, String> {
         let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
         let commande = demande.action.commande();
-        moteur.commande(demande.noeud, commande, demande.position.unwrap_or(0.0))?;
+        moteur.command(demande.noeud, commande, demande.position.unwrap_or(0.0))?;
         // The MCP-facing action names stay the ones of the tool contract.
         let action_mcp = match commande {
             "play" => "lecture",

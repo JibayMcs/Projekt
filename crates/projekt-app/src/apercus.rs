@@ -370,7 +370,7 @@ impl Apercus {
         let reducteur = self.reducteur.get_or_insert_with(|| Reducteur::new(device));
         self.pool.appel += 1;
         let mut encodeur = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.miniatures") });
-        let mut image_gpu = moteur.commencer_mesure_apercus(&mut encodeur);
+        let mut image_gpu = moteur.begin_preview_timing(&mut encodeur);
         let mut renderer = rs.renderer.write();
         for n in hors_de_vue(self.minis.keys().copied(), noeuds) {
             if let Some(m) = self.minis.remove(&n) {
@@ -416,11 +416,11 @@ impl Apercus {
         }
         self.pool.elaguer();
         if let Some(image) = image_gpu.as_ref() {
-            moteur.terminer_mesure_apercus(image, &mut encodeur);
+            moteur.end_preview_timing(image, &mut encodeur);
         }
         rs.queue.submit(Some(encodeur.finish()));
         if let Some(image) = image_gpu.take() {
-            moteur.soumis_mesure_apercus(image);
+            moteur.submitted_preview_timing(image);
         }
     }
 

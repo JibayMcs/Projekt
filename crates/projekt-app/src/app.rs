@@ -500,7 +500,7 @@ impl App {
 
     /// Aperçu qui attend son premier calcul : nœud à texture, sans texture ni erreur.
     fn attend_image(&self, n: NodeId) -> bool {
-        self.produit_texture(n) && self.moteur.texture(n).is_none() && self.moteur.erreur(n).is_none()
+        self.produit_texture(n) && self.moteur.texture(n).is_none() && self.moteur.error(n).is_none()
     }
 
     /// Mode d'aperçu choisi par l'utilisateur (barre d'outils, MCP) : mémorisé dans la configuration.
@@ -1321,7 +1321,7 @@ impl App {
 
     /// Commande envoyée au Lecteur audio (lecture, pause, aller à une position en secondes).
     fn commande_lecteur(&mut self, n: NodeId, nom: &str, valeur: f32) {
-        if let Err(e) = self.moteur.commande(n, nom, valeur) {
+        if let Err(e) = self.moteur.command(n, nom, valeur) {
             self.notifier(Niveau::Avertissement, format!("Lecteur audio : {e}"));
         }
     }
@@ -1800,12 +1800,12 @@ impl App {
 
     /// Temps GPU par image et cadence réelle de la sortie (distincte de celle de l'interface).
     fn indicateur_gpu(&mut self, ui: &mut egui::Ui) {
-        let sortie = self.moteur.cadence_sortie();
-        let reponse = match (self.moteur.mesure_gpu_disponible(), self.moteur.gpu_image()) {
+        let sortie = self.moteur.output_frame_rate();
+        let reponse = match (self.moteur.gpu_timing_available(), self.moteur.gpu_frame()) {
             (true, Some(d)) => {
                 let ms = d.as_secs_f32() * 1000.0;
                 // Image courante entièrement réutilisée (pause, scène statique) : valeur ancienne.
-                let ancienne = if self.moteur.gpu_image_courante() { "" } else { " (dernière mesure)" };
+                let ancienne = if self.moteur.gpu_frame_current() { "" } else { " (dernière mesure)" };
                 ui.label(
                     RichText::new(format!("GPU {ms:5.2} ms{ancienne} · sortie {sortie:3.0} i/s"))
                         .monospace()
@@ -1819,7 +1819,7 @@ impl App {
             "GPU des nœuds recalculés (dernière image qui en a recalculé, « dernière mesure » si l'image courante n'a rien recalculé) plus la réduction des aperçus, hors présentation egui (lecture différée, sans attente du GPU), et cadence réelle de la sortie : \
              nouvelles images produites par seconde, distincte des {:.0} i/s de l'interface.\nMode : {}. Clic : panneau Performance.",
             self.fps,
-            self.moteur.mode_mesure_gpu()
+            self.moteur.gpu_timing_mode()
         ));
         if reponse.interact(egui::Sense::click()).clicked() {
             self.fenetre_performance = !self.fenetre_performance;
@@ -2062,14 +2062,14 @@ impl App {
         };
         let nom = self.projet.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
         ui.label(egui::RichText::new(nom).strong());
-        if let Some(e) = self.moteur.erreur(n) {
+        if let Some(e) = self.moteur.error(n) {
             ui.colored_label(Color32::from_rgb(255, 130, 130), e);
         }
         let zone = ui.available_rect_before_wrap();
         ui.painter().rect_filled(zone, 0.0, Color32::BLACK);
         match self.apercus.id(n) {
             Some(t) => {
-                let (l, h) = self.moteur.taille(n).unwrap_or(self.moteur.resolution());
+                let (l, h) = self.moteur.size(n).unwrap_or(self.moteur.resolution());
                 let r = ajuster(zone, l as f32 / h as f32);
                 ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
@@ -2143,13 +2143,13 @@ impl App {
             self.panneau_composant(ui, n);
             return;
         }
-        if let Some(e) = self.moteur.erreur(n) {
+        if let Some(e) = self.moteur.error(n) {
             diagnostic(ui, "Erreur", e, theme::ERREUR, theme::ERREUR_TEXTE);
         }
         if let Some(i) = self.moteur.info(n) {
             ui.weak(i);
         }
-        if let Some(a) = self.moteur.avertissement(n) {
+        if let Some(a) = self.moteur.warning(n) {
             diagnostic(ui, "Avertissement", a, theme::AVERTISSEMENT, theme::AVERTISSEMENT);
         }
         // Modulations : paramètres liés à un canal, récapitulés en tête de panneau.
@@ -2165,7 +2165,7 @@ impl App {
                             theme::icone_modulation(ui, theme::MODULATION);
                             ui.label(egui::RichText::new(libelle).strong());
                             ui.label(egui::RichText::new(format!("<- {}", liaison::source_canal(g, l))).color(theme::MODULATION));
-                            if let Some(v) = self.moteur.valeur_liee(n, param) {
+                            if let Some(v) = self.moteur.bound_value(n, param) {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.monospace(liaison::texte_valeur(v));
                                 });
@@ -2211,7 +2211,7 @@ impl App {
                     }
                     if p.id == resolution::PARAM_RESOLUTION {
                         ui.separator();
-                        if let Some((l, h)) = self.moteur.taille(n) {
+                        if let Some((l, h)) = self.moteur.size(n) {
                             ui.weak(format!("Texture : {l}x{h}"));
                         }
                     }
@@ -2279,7 +2279,7 @@ impl App {
                             .inner;
                         self.rect_source_audio = self.essai.is_some().then_some(rect);
                         ui.add(egui::Label::new(egui::RichText::new(AIDE_SOURCE_AUDIO).small().color(theme::TEXTE_DOUX)).wrap());
-                        if !fichier && let Some(niveau) = self.moteur.canaux(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
+                        if !fichier && let Some(niveau) = self.moteur.channels(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
                             crate::diagnostic_audio::vumetre(ui, ui.available_width(), niveau, 8.0);
                             if self.silences.alerte(n, Instant::now()) {
                                 let message = crate::diagnostic_audio::message_alerte(&actuel);
@@ -2314,9 +2314,9 @@ impl App {
                         // Un chemin de fichier sous le dossier du projet est gardé en relatif.
                         if p.id == "file"
                             && let ParamValue::Text(t) = &mut nouveau
-                            && let Some(d) = self.moteur.dossier_projet()
+                            && let Some(d) = self.moteur.project_folder()
                         {
-                            *t = projekt_engine::fichiers::relativiser(t, d);
+                            *t = projekt_engine::files::relativize(t, d);
                         }
                         if let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste) {
                             erreurs.push(e);
@@ -2371,7 +2371,7 @@ impl App {
         let analyses: Vec<NodeId> = g.nodes().filter(|x| x.kind == "audio.analysis").map(|x| x.id).collect();
         for &n in &analyses {
             let fichier = crate::diagnostic_audio::mode_fichier(g.node(n).and_then(|x| x.params.get("source")));
-            let niveau = if fichier { None } else { self.moteur.niveau_capte(n) };
+            let niveau = if fichier { None } else { self.moteur.captured_level(n) };
             self.silences.suivre(n, niveau, maintenant);
         }
         self.silences.garder(&analyses);
@@ -2384,7 +2384,7 @@ impl App {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
-        let dossier = self.moteur.dossier_projet().map(Path::to_path_buf);
+        let dossier = self.moteur.project_folder().map(Path::to_path_buf);
         let extensions = extensions_fichier(kind);
         let param = param.to_string();
         std::thread::spawn(move || {
@@ -2412,8 +2412,8 @@ impl App {
         self.parcourir = None;
         let Some(chemin) = chemin else { return };
         let mut texte = chemin.to_string_lossy().into_owned();
-        if let Some(d) = self.moteur.dossier_projet() {
-            texte = projekt_engine::fichiers::relativiser(&texte, d);
+        if let Some(d) = self.moteur.project_folder() {
+            texte = projekt_engine::files::relativize(&texte, d);
         }
         if let Err(e) = sync::regler(&mut self.projet.history, n, &param, ParamValue::Text(texte), self.geste) {
             self.signaler(e);
@@ -2591,7 +2591,7 @@ impl App {
         if self.tampon_code.en_attente() {
             ui.weak("Compilation en attente…");
         }
-        match self.moteur.erreur(n) {
+        match self.moteur.error(n) {
             Some(e) => {
                 ui.colored_label(Color32::from_rgb(255, 130, 130), "Erreur de compilation");
                 egui::ScrollArea::vertical().id_salt("erreur").max_height(120.0).show(ui, |ui| {
@@ -2716,7 +2716,7 @@ impl App {
         for n in noeuds {
             let Some(f) = self.sorties.get(&n).copied().filter(|f| f.ouverte) else { continue };
             let tex = self.apercus.id(n);
-            let (l, h) = self.moteur.taille(n).unwrap_or(self.moteur.resolution());
+            let (l, h) = self.moteur.size(n).unwrap_or(self.moteur.resolution());
             let ratio = l as f32 / h as f32;
             let titre = format!("Projekt - Sortie : {}", self.projet.history.graph().path(n).unwrap_or_default());
             let mut builder = ViewportBuilder::default().with_title(titre).with_inner_size([960.0, 540.0]).with_fullscreen(f.plein_ecran);
@@ -2971,7 +2971,7 @@ impl eframe::App for App {
             let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
         }
         let t0 = Instant::now();
-        self.moteur.set_dossier_projet(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
+        self.moteur.set_project_folder(self.projet.chemin.as_deref().and_then(std::path::Path::parent));
         let ids: Vec<NodeId> = self.projet.history.graph().nodes().map(|n| n.id).collect();
         // Ce qui est calculé à cette image (voir `modes_apercu::besoins`) : les sorties projecteur
         // (avec leurs dépendances, que le moteur ajoute), la visionneuse et les aperçus animés par
@@ -3006,7 +3006,7 @@ impl eframe::App for App {
             a_evaluer.extend(besoins.animes.iter().copied());
         }
         match self.moteur.evaluate(self.projet.history.graph(), temps, &a_evaluer) {
-            Ok(r) => evalues += r.recalcules.len(),
+            Ok(r) => evalues += r.recomputed.len(),
             Err(e) => self.signaler(e.to_string()),
         }
         if apercus_dus {
@@ -3028,7 +3028,7 @@ impl eframe::App for App {
             let _ = self.rs.device.poll(wgpu::PollType::wait_indefinitely());
         }
         for &n in &ids {
-            self.courbes.enregistrer(n, temps, self.moteur.canaux(n));
+            self.courbes.enregistrer(n, temps, self.moteur.channels(n));
         }
         self.suivre_silences(Instant::now());
         self.courbes.garder(|n| self.projet.history.graph().node(n).is_some());

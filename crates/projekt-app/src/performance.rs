@@ -46,7 +46,7 @@ pub fn texte_ms(ms: f32) -> String {
 /// Coûts GPU des nœuds du graphe, du plus coûteux au moins coûteux.
 pub fn lignes(graphe: &Graph, moteur: &Engine) -> Vec<LigneCout> {
     moteur
-        .couts_gpu()
+        .gpu_costs()
         .into_iter()
         .filter_map(|(id, d)| {
             let n = graphe.node(id)?;
@@ -63,23 +63,23 @@ pub fn rapport(graphe: &Graph, moteur: &Engine) -> Value {
         .map(|l| json!({ "noeud": l.id.0, "nom": l.nom, "type": l.kind, "gpu_ms": l.ms, "part_du_budget": l.part }))
         .collect();
     json!({
-        "disponible": moteur.mesure_gpu_disponible(),
-        "mode": moteur.mode_mesure_gpu(),
+        "disponible": moteur.gpu_timing_available(),
+        "mode": moteur.gpu_timing_mode(),
         "budget_image_ms": BUDGET_MS,
-        "gpu_image_ms": moteur.gpu_image().map(|d| d.as_secs_f32() * 1000.0),
-        "cadence_sortie_ips": moteur.cadence_sortie(),
+        "gpu_image_ms": moteur.gpu_frame().map(|d| d.as_secs_f32() * 1000.0),
+        "cadence_sortie_ips": moteur.output_frame_rate(),
         "noeuds": noeuds,
     })
 }
 
 /// Contenu du panneau Performance. Renvoie le nœud cliqué, à sélectionner.
 pub fn panneau(ui: &mut egui::Ui, graphe: &Graph, moteur: &Engine, fps_interface: f32) -> Option<NodeId> {
-    if !moteur.mesure_gpu_disponible() {
+    if !moteur.gpu_timing_available() {
         ui.label(RichText::new("Mesure GPU indisponible").strong().color(crate::theme::AVERTISSEMENT));
         ui.weak("Ce GPU ou ce pilote ne gère pas les requêtes de temps (TIMESTAMP_QUERY).");
         return None;
     }
-    let total = moteur.gpu_image().map(|d| d.as_secs_f32() * 1000.0);
+    let total = moteur.gpu_frame().map(|d| d.as_secs_f32() * 1000.0);
     ui.horizontal(|ui| {
         ui.label("GPU des nœuds recalculés :");
         match total {
@@ -89,16 +89,16 @@ pub fn panneau(ui: &mut egui::Ui, graphe: &Graph, moteur: &Engine, fps_interface
     });
     ui.horizontal(|ui| {
         ui.label("Cadence de la sortie :");
-        ui.label(RichText::new(format!("{:.0} i/s", moteur.cadence_sortie())).monospace());
+        ui.label(RichText::new(format!("{:.0} i/s", moteur.output_frame_rate())).monospace());
         ui.weak(format!("(interface : {fps_interface:.0} i/s)"));
     });
-    ui.weak(format!("Mode : {}. Budget : {:.1} ms par image à 60 i/s.", moteur.mode_mesure_gpu(), BUDGET_MS));
-    if moteur.mode_mesure_gpu() == projekt_engine::MODE_PASSE {
+    ui.weak(format!("Mode : {}. Budget : {:.1} ms par image à 60 i/s.", moteur.gpu_timing_mode(), BUDGET_MS));
+    if moteur.gpu_timing_mode() == projekt_engine::PASS_MODE {
         ui.weak("Mode de repli : chaque marqueur est une passe de calcul vide, son coût et les bulles de pipeline entrent dans les durées par nœud.");
     }
-    if moteur.echecs_mesure_gpu() > 0 {
+    if moteur.gpu_timing_failures() > 0 {
         ui.label(
-            RichText::new(format!("Relectures GPU échouées : {} (mesure poursuivie)", moteur.echecs_mesure_gpu()))
+            RichText::new(format!("Relectures GPU échouées : {} (mesure poursuivie)", moteur.gpu_timing_failures()))
                 .color(crate::theme::AVERTISSEMENT),
         );
     }

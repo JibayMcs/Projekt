@@ -1,9 +1,9 @@
-//! Aides communes aux opérateurs `ableton.*` (état Ableton, voir `Contexte::ableton`).
+//! Helpers shared by the `ableton.*` operators (Ableton state, see `Context::ableton`).
 
 use crate::Params;
 use projekt_link::SLOTS;
 
-/// Slot Ableton choisi par le paramètre `slot` (1 à 16, borné).
+/// Ableton slot chosen by the `slot` parameter (1 to 16, clamped).
 pub(crate) fn slot(p: &Params<'_>) -> u8 {
-    p.entier("slot").clamp(1, SLOTS as i32) as u8
+    p.int("slot").clamp(1, SLOTS as i32) as u8
 }

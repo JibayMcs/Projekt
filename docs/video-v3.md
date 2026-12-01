@@ -246,7 +246,7 @@ facteur limitant : le zéro-copie (pistes ci-dessus) reste l'étape suivante pou
 Reproduire :
 
 ```sh
-PROJEKT_VIDEO_MESURE=fichier1080.mp4,fichier4k.mp4 cargo test -p projekt-engine \
+PROJEKT_VIDEO_MEASURE=fichier1080.mp4,fichier4k.mp4 cargo test -p projekt-engine \
   --features video --release mesure_de_cadence -- --ignored --nocapture
 ```
 

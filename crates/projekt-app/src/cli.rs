@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use projekt_engine::{Engine, creer_headless};
+use projekt_engine::{Engine, new_headless};
 use projekt_graph::{Graph, NodeId};
 use projekt_mcp::Moment;
 use projekt_link::{LinkSnapshot, LinkState, TransportSnapshot};
@@ -137,7 +137,7 @@ pub fn lancer(args: Vec<String>) -> i32 {
 }
 
 fn info() -> Result<(), String> {
-    let h = creer_headless().map_err(|e| e.to_string())?;
+    let h = new_headless().map_err(|e| e.to_string())?;
     println!("{}", gpu::description(&h.info));
     Ok(())
 }
@@ -251,9 +251,9 @@ fn rendre_images_avec(
                 .id
         }
     };
-    let h = creer_headless().map_err(|e| e.to_string())?;
+    let h = new_headless().map_err(|e| e.to_string())?;
     let mut moteur = Engine::new(h.device, h.queue);
-    moteur.set_dossier_projet(dossier);
+    moteur.set_project_folder(dossier);
     moteur.set_ableton(ableton);
     let images = images.max(1);
     for k in (0..images).rev() {
@@ -266,7 +266,7 @@ fn rendre_images_avec(
     let debut = Instant::now();
     loop {
         let attente: Vec<String> = moteur
-            .en_attente_de_donnees()
+            .awaiting_data()
             .into_iter()
             .filter_map(|id| graphe.nodes().find(|n| n.id == id).map(|n| n.name.clone()))
             .collect();
@@ -289,7 +289,7 @@ fn rendre_images_avec(
     // le moteur garde sa dernière image (ou une image transparente) et le nœud reste signalé
     // sur stderr, comme sur son panneau. Un projet peut ainsi se rendre avec un repli.
     for n in graphe.nodes() {
-        if let Some(e) = moteur.erreur(n.id) {
+        if let Some(e) = moteur.error(n.id) {
             eprintln!("avertissement : nœud « {} » en erreur : {e}", n.name);
         }
     }

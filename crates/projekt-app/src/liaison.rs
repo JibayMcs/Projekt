@@ -59,7 +59,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
                 }
                 for (src, nom) in sources {
                     ui.menu_button(&nom, |ui| {
-                        let canaux: Vec<String> = moteur.canaux(src).iter().map(|(c, _)| c.clone()).collect();
+                        let canaux: Vec<String> = moteur.channels(src).iter().map(|(c, _)| c.clone()).collect();
                         if canaux.is_empty() {
                             ui.weak("Aucun canal évalué.");
                         }
@@ -87,7 +87,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
         ui.horizontal(|ui| {
             crate::theme::icone_modulation(ui, crate::theme::MODULATION);
             ui.label(RichText::new("Modulé").strong().color(crate::theme::MODULATION));
-            match moteur.valeur_liee(n, &p.id) {
+            match moteur.bound_value(n, &p.id) {
                 Some(v) => ui.monospace(texte_valeur(v)),
                 None => ui.weak("valeur de base"),
             };
@@ -109,7 +109,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
                         }
                     }
                 });
-            let canaux: Vec<String> = moteur.canaux(l.source).iter().map(|(c, _)| c.clone()).collect();
+            let canaux: Vec<String> = moteur.channels(l.source).iter().map(|(c, _)| c.clone()).collect();
             egui::ComboBox::from_id_salt(("liaison-canal", n.0, &p.id)).selected_text(l.channel.clone()).show_ui(ui, |ui| {
                 for c in &canaux {
                     if ui.selectable_label(*c == l.channel, c).clicked() && *c != l.channel {
@@ -140,7 +140,7 @@ pub fn ligne(ui: &mut egui::Ui, h: &mut History, moteur: &Engine, n: NodeId, p: 
         if source_absent {
             ui.colored_label(Color32::from_rgb(255, 130, 130), "Nœud source introuvable.");
         }
-        if let Some(a) = moteur.avertissement(n) {
+        if let Some(a) = moteur.warning(n) {
             ui.colored_label(Color32::from_rgb(240, 190, 80), a);
         }
     });

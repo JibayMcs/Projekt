@@ -32,7 +32,7 @@
       ],
       "params": {
         "code": {
-          "Text": "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n    let c = vec2<f32>(0.5 + 0.3 * cos(t * 4.0) / 1.7778, 0.5 + 0.3 * sin(t * 4.0));\n    let d = length((uv - c) * vec2<f32>(1.7778, 1.0));\n    let n = echantillon(a, uv * 0.5 + c).r;\n    let v = smoothstep(0.09, 0.05, d);\n    return vec4<f32>(v * (0.5 + n), v * n, v * (1.0 - n), 1.0);\n}\n"
+          "Text": "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n    let c = vec2<f32>(0.5 + 0.3 * cos(t * 4.0) / 1.7778, 0.5 + 0.3 * sin(t * 4.0));\n    let d = length((uv - c) * vec2<f32>(1.7778, 1.0));\n    let n = sample_texture(a, uv * 0.5 + c).r;\n    let v = smoothstep(0.09, 0.05, d);\n    return vec4<f32>(v * (0.5 + n), v * n, v * (1.0 - n), 1.0);\n}\n"
         },
         "p1": {
           "Float": 0.0
@@ -75,7 +75,7 @@
       ],
       "params": {
         "code": {
-          "Text": "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n    let c = uv - vec2<f32>(0.5);\n    let r = 0.03;\n    let q = vec2<f32>(c.x * cos(r) - c.y * sin(r), c.x * sin(r) + c.y * cos(r)) * 0.995 + vec2<f32>(0.5);\n    let s = echantillon(a, q);\n    return vec4<f32>(s.rgb * 0.94, 1.0);\n}\n"
+          "Text": "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n    let c = uv - vec2<f32>(0.5);\n    let r = 0.03;\n    let q = vec2<f32>(c.x * cos(r) - c.y * sin(r), c.x * sin(r) + c.y * cos(r)) * 0.995 + vec2<f32>(0.5);\n    let s = sample_texture(a, q);\n    return vec4<f32>(s.rgb * 0.94, 1.0);\n}\n"
         },
         "p1": {
           "Float": 0.0
