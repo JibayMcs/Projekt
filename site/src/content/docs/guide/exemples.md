@@ -58,6 +58,16 @@ Sous Windows, l'archive « Deus Ex Solaris » fournit un fichier `Lancer Deus Ex
 
 Voir [Texte et formes](../texte-et-formes/), [Lumière et halo](../lumiere-et-halo/), [Temps et sélection](../temps-et-selection/) et [Logique et tempo](../logique-et-tempo/).
 
+## Les nœuds de la version 0.5
+
+| Projet | Ce qu'il montre |
+|---|---|
+| `p2-showcase.projekt` | Un **Texte 3D** « P2 » en **fil de fer** qui tourne, calé par des **Clés d'animation** sur la position d'un **Lecteur audio**, devant un tore ; une **Occlusion ambiante** puis une **Convolution** en netteté. Par-dessus, un **Flux optique** sur une vidéo, répété par des **Tuiles**. Il lit `media/p2-flux.mp4` (voir `examples/v3/media/LISEZMOI.md`). |
+
+![Le projet p2-showcase](../../../assets/guide/p2-showcase.png)
+
+Voir [Image avancée](../image-avancee/), [Canaux avancés](../canaux-avances/), [3D : formes, texte et matériaux](../3d-formes-texte-materiaux/) et [Enregistrer et exporter une vidéo](../enregistrer-exporter-video/).
+
 ## Avec Ableton Live
 
 | Projet | Ce qu'il montre |

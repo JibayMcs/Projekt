@@ -6,10 +6,22 @@ de la release.
 
 ## [Non publié]
 
+## [0.5.0] - 2026-12-01
+
+Version des nœuds P2 : image avancée, canaux, 3D, caméra, partage d'image et export vidéo.
+
 ### Corrections
 - Audio : un xrun (dépassement de tampon, fréquent en loopback WASAPI) ne ferme plus le flux ni ne le rouvre toutes les 2 s ; seules les erreurs fatales le font. Même règle pour la sortie du lecteur audio.
 
 ### Ajouts
+- Image : `texture.tile` (tuiles), `texture.remap` (déformation par carte), `texture.channel_mix`, `texture.math`, `texture.luma_blur` (flou par luminance), `texture.convolve` et `texture.optical_flow` (flux optique, avec aperçu et canaux de mouvement).
+- Canaux : `channels.pattern`, `channels.keyframes`, `channels.to_texture`, `channels.spring`, `channels.delay`, `channels.limit`, `channels.switch`, `channels.merge`, `channels.fan`, `channels.keyboard` et `channels.mouse`.
+- 3D : `geometry.line`, `geometry.circle`, `geometry.sweep`, `geometry.extrude`, `geometry.text` (texte en volume) et `geometry.shader_material` ; modes de rendu Fil de fer et Points du matériau ; sortie `depth` du `texture.render3d` et `texture.ssao` (occlusion ambiante).
+- Caméra et cartes d'acquisition HDMI : `texture.camera` (V4L2 sous Linux, Media Foundation sous Windows).
+- Partage d'image : `output.ndi` et `texture.ndi`, `output.spout` et `texture.spout` (Windows), `output.v4l2loopback` (webcam virtuelle sous Linux).
+- Vidéo : `output.file` (enregistrement en direct) et export hors ligne image par image (`projekt --export`, menu Fichier > Exporter la vidéo...), avec le son du lecteur audio et les codecs matériels et logiciels disponibles (`projekt --codecs`).
+- Exemple `examples/v3/p2-showcase.projekt` (texte 3D en fil de fer, SSAO, tuiles, convolution, clés calées sur un lecteur audio, flux optique) et sa capture.
+- Documentation : six nouvelles pages du guide (Image avancée, Canaux avancés, 3D : formes, texte et matériaux, Caméra et carte HDMI, Partager l'image, Enregistrer et exporter une vidéo), catalogue des nœuds régénéré, skill `projekt-vj` mise à jour, test MCP de tous les nouveaux nœuds.
 - Journal `projekt.log` tournant (5 fichiers de 2 Mo) dans le dossier de configuration, niveau réglable par `PROJEKT_LOG`, sans donnée sensible ; diagnostic audio détaillé (hôtes, périphériques, formats, xruns, silence prolongé en loopback avec l'explication du cas ASIO).
 - Menu Aide : « Ouvrir le journal » et « Copier le diagnostic audio ».
 - MCP : `describe_node` d'un `audio.analysis` ou d'un `audio.player` liste les sources avec la valeur exacte de `device`.

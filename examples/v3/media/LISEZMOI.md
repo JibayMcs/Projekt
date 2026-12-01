@@ -32,3 +32,11 @@ Sans téléchargement, une mire de test se génère avec ffmpeg :
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=3840x2160:rate=30 -t 10 -c:v libx264 -pix_fmt yuv420p soleil.mp4
 ```
+
+## Vidéo de l'exemple `p2-showcase` (`p2-flux.mp4`)
+
+L'exemple `p2-showcase.projekt` lit `media/p2-flux.mp4` pour le flux optique. Il se génère avec ffmpeg :
+
+```sh
+ffmpeg -f lavfi -i mandelbrot=size=640x360:rate=30 -t 6 -c:v libx264 -pix_fmt yuv420p p2-flux.mp4
+```
