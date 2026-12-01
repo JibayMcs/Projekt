@@ -45,7 +45,7 @@ Si vous lancez Projekt avec `PROJEKT_MCP_PORT=5000`, remplacez `47811` par `5000
 
 | Symptôme | Cause probable |
 | --- | --- |
-| Le serveur est en erreur dans `/mcp` | Projekt n'est pas lancé, ou lancé avec `--sans-mcp`. Lancez-le puis reconnectez. |
+| Le serveur est en erreur dans `/mcp` | Projekt n'est pas lancé, ou lancé avec `--no-mcp`. Lancez-le puis reconnectez. |
 | Connexion refusée | Une autre instance tient le port, ou le port a été changé. |
 | Refus (403) | L'adresse doit être `127.0.0.1` ou `localhost`. Un autre nom est refusé par sécurité. |
 

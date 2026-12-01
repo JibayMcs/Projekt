@@ -1,15 +1,15 @@
-//! Configuration wgpu de l'interface (eframe). La création du périphérique sans fenêtre
-//! (`--info`, `--snapshot`) passe par `projekt_engine::creer_headless`, et le choix du backend
-//! par `PROJEKT_BACKEND` est celui du moteur.
+//! wgpu configuration of the interface (eframe). Windowless device creation
+//! (`--info`, `--snapshot`) goes through `projekt_engine::new_headless`, and the backend choice
+//! by `PROJEKT_BACKEND` is the engine's.
 
 use projekt_engine::backends;
 
-/// Configuration wgpu d'eframe : mêmes backends, adaptateur haute performance.
+/// eframe wgpu configuration: same backends, high-performance adapter.
 pub fn configuration_eframe() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends();
     setup.power_preference = wgpu::PowerPreference::HighPerformance;
-    // Requêtes de temps GPU (mesure du coût par nœud), seulement si l'adaptateur les a.
+    // GPU timestamp queries (per-node cost measurement), only if the adapter has them.
     let base = setup.device_descriptor.clone();
     setup.device_descriptor = std::sync::Arc::new(move |adapter| {
         let mut d = base(adapter);
@@ -22,7 +22,7 @@ pub fn configuration_eframe() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
-/// Texte affiché par `projekt --info`.
+/// Text shown by `projekt --info`.
 pub fn description(info: &wgpu::AdapterInfo) -> String {
     format!(
         "Adaptateur : {}\nType : {:?}\nBackend : {:?}\nPilote : {}\nInfos du pilote : {}",

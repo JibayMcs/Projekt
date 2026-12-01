@@ -128,7 +128,7 @@ c'est cette liste que la référence publie.
 ## 3. La description dans l'interface et dans la référence
 
 Le panneau Bibliothèque de l'application affiche une description par type. Elle est écrite à la
-main dans `crates/projekt-app/src/catalogue.rs`, dans la fonction `description`, pour les nœuds
+main dans `crates/projekt-app/src/catalog.rs`, dans la fonction `description`, pour les nœuds
 connus. Un type absent de cette liste reçoit une description déduite de ses ports : ajoutez-y
 une ligne pour votre nœud.
 
@@ -138,7 +138,7 @@ La référence du site, elle, vient du même registre. Elle se régénère avec 
 sh site/scripts/catalogue.sh
 ```
 
-Ce script lance `projekt --catalogue-json site/src/data/catalogue.json`, sans fenêtre ni GPU.
+Ce script lance `projekt --catalog-json site/src/data/catalogue.json`, sans fenêtre ni GPU.
 Le fichier est versionné : committez-le avec le nœud. La page de la catégorie se construit au
 build du site.
 

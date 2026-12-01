@@ -511,7 +511,7 @@ qui évolue dans le temps doit utiliser le temps écoulé, pas le nombre d'image
 Écrivez les tests du nœud **dans le fichier de son opérateur** (aucun fichier partagé à
 modifier). Les aides de `crates/projekt-engine/src/tests.rs` sont accessibles par
 `use crate::tests::*;` : `engine()` (moteur sans fenêtre, résolution du projet imposée à
-64 x 36, `None` si `PROJEKT_SANS_GPU=1`), `add_node`, `param`, `int`, `link`,
+64 x 36, `None` si `PROJEKT_NO_GPU=1`), `add_node`, `param`, `int`, `link`,
 `unlink`, `approx_eq`. Exemple réel, à la fin de `operators/texture_mix.rs` :
 
 ```rust

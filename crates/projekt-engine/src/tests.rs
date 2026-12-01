@@ -13,11 +13,11 @@ pub(crate) fn engine() -> Option<Engine> {
             e.set_resolution(64, 36);
             Some(e)
         }
-        Err(err) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
-            eprintln!("test skipped (PROJEKT_SANS_GPU=1): {err}");
+        Err(err) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+            eprintln!("test skipped (PROJEKT_NO_GPU=1): {err}");
             None
         }
-        Err(err) => panic!("no GPU adapter ({err}); set PROJEKT_SANS_GPU=1 to skip these tests"),
+        Err(err) => panic!("no GPU adapter ({err}); set PROJEKT_NO_GPU=1 to skip these tests"),
     }
 }
 

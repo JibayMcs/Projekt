@@ -1,0 +1,208 @@
+//! History of the channels of Channels nodes, for the small scrolling curves of the editor.
+
+use std::collections::{HashMap, VecDeque};
+
+use egui::{Align2, Color32, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use projekt_graph::NodeId;
+
+use crate::theme;
+
+/// Duration of the history kept (seconds).
+pub const WINDOW: f32 = 5.0;
+/// Safeguard: points kept per channel.
+const MAX_POINTS: usize = 1200;
+
+/// Series of a channel: (time, value).
+type Series = VecDeque<(f32, f32)>;
+
+#[derive(Default)]
+pub struct ChannelHistory {
+    nodes: HashMap<NodeId, Vec<(String, Series)>>,
+}
+
+impl ChannelHistory {
+    /// Adds a node's current values at time `t` and forgets what falls outside the window.
+    /// Channels that disappear or change name are removed.
+    pub fn save(&mut self, node: NodeId, t: f32, channels: &[(String, f32)]) {
+        if channels.is_empty() {
+            self.nodes.remove(&node);
+            return;
+        }
+        let series = self.nodes.entry(node).or_default();
+        series.retain(|(name, _)| channels.iter().any(|(n, _)| n == name));
+        for (name, v) in channels {
+            if !v.is_finite() {
+                continue;
+            }
+            let i = match series.iter().position(|(n, _)| n == name) {
+                Some(i) => i,
+                None => {
+                    series.push((name.clone(), Series::new()));
+                    series.len() - 1
+                }
+            };
+            let s = &mut series[i].1;
+            // Time went backwards (new engine): start over from zero.
+            if s.back().is_some_and(|(dt, _)| *dt > t) {
+                s.clear();
+            }
+            s.push_back((t, *v));
+            while s.front().is_some_and(|(dt, _)| t - *dt > WINDOW) || s.len() > MAX_POINTS {
+                s.pop_front();
+            }
+        }
+    }
+
+    /// Forgets nodes that are no longer part of the graph.
+    pub fn keep(&mut self, exists: impl Fn(NodeId) -> bool) {
+        self.nodes.retain(|n, _| exists(*n));
+    }
+
+    pub fn series(&self, node: NodeId) -> &[(String, Series)] {
+        self.nodes.get(&node).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Channel colors (one per series, cycling).
+const COLORS: [Color32; 6] = [
+    Color32::from_rgb(98, 214, 132),
+    Color32::from_rgb(244, 176, 68),
+    Color32::from_rgb(112, 172, 250),
+    Color32::from_rgb(244, 104, 146),
+    Color32::from_rgb(196, 138, 244),
+    Color32::from_rgb(122, 224, 224),
+];
+
+/// Channels listed in a node's legend (the others are summarized as "+ N").
+const LEGEND_MAX: usize = 12;
+
+/// Bounds shared by all series (slightly widened; ±1 if everything is flat).
+pub fn bounds(series: &[(String, Series)]) -> (f32, f32) {
+    let (mut min, mut max) = (f32::MAX, f32::MIN);
+    for (_, s) in series {
+        for (_, v) in s {
+            min = min.min(*v);
+            max = max.max(*v);
+        }
+    }
+    if min > max {
+        return (-1.0, 1.0);
+    }
+    if max - min < 1e-4 {
+        return (min - 1.0, max + 1.0);
+    }
+    let margin = (max - min) * 0.08;
+    (min - margin, max + margin)
+}
+
+/// Draws the node's curves in an area of `size`, the most recent on the right, then the
+/// legend (name and current value of each channel) in one or two columns of the same width.
+/// `scale` is the drawing scale (thicknesses and margins), that of the editor.
+pub fn draw(ui: &mut egui::Ui, size: Vec2, series: &[(String, Series)], now: f32, scale: f32) {
+    let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter_at(area.expand(scale));
+    p.rect_filled(area, 3.0 * scale, theme::BACKGROUND_HOLLOW);
+    let (min, max) = bounds(series);
+    let to_screen = |t: f32, v: f32| -> Pos2 {
+        let x = area.right() - (now - t) / WINDOW * area.width();
+        let y = area.bottom() - 3.0 * scale - (v - min) / (max - min) * (area.height() - 6.0 * scale);
+        pos2(x, y)
+    };
+    // Reference lines: zero (if within the range) and four very discreet graduations.
+    for i in 1..4 {
+        let y = area.top() + area.height() * i as f32 / 4.0;
+        p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(scale * 0.6, theme::GRID));
+    }
+    if min < 0.0 && max > 0.0 {
+        let y = to_screen(now, 0.0).y;
+        p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(scale, Color32::from_gray(70)));
+    }
+    for (i, (_, s)) in series.iter().enumerate() {
+        let points: Vec<Pos2> = s.iter().map(|(t, v)| to_screen(*t, *v)).collect();
+        if points.len() >= 2 {
+            p.add(egui::Shape::line(points, Stroke::new(1.6 * scale, COLORS[i % COLORS.len()])));
+        }
+    }
+    p.rect_stroke(area, 3.0 * scale, Stroke::new(scale, theme::BORDER), egui::StrokeKind::Inside);
+
+    // Legend: one column up to 4 channels, two beyond.
+    let displayed = series.len().min(LEGEND_MAX);
+    let columns = if series.len() <= 4 { 1 } else { 2 };
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let height = ui.fonts_mut(|f| f.row_height(&font)) + 2.0 * scale;
+    let width_cell = (size.x - 8.0 * scale * (columns - 1) as f32) / columns as f32;
+    let lines = displayed.div_ceil(columns);
+    let (legend, _) = ui.allocate_exact_size(vec2(size.x, height * lines as f32), egui::Sense::hover());
+    let p = ui.painter_at(legend);
+    let max_name = if columns == 1 { 22 } else { 7 };
+    for (i, (name, s)) in series.iter().enumerate().take(displayed) {
+        let (col, line) = (i % columns, i / columns);
+        let x0 = legend.left() + col as f32 * (width_cell + 8.0 * scale);
+        let cell = Rect::from_min_size(pos2(x0, legend.top() + line as f32 * height), vec2(width_cell, height));
+        let color = COLORS[i % COLORS.len()];
+        let v = s.back().map_or(0.0, |(_, v)| *v);
+        p.circle_filled(pos2(cell.left() + 3.5 * scale, cell.center().y), 2.6 * scale, color);
+        p.text(
+            pos2(cell.left() + 9.0 * scale, cell.center().y),
+            Align2::LEFT_CENTER,
+            theme::truncate(name, max_name),
+            font.clone(),
+            theme::TEXT_SOFT,
+        );
+        p.text(pos2(cell.right(), cell.center().y), Align2::RIGHT_CENTER, theme::format_value(v), font.clone(), color);
+    }
+    if series.len() > displayed {
+        ui.label(egui::RichText::new(format!("+ {} autres canaux", series.len() - displayed)).small().color(theme::TEXT_SOFT));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(v: f32) -> Vec<(String, f32)> {
+        vec![("a".into(), v), ("b".into(), -v)]
+    }
+
+    #[test]
+    fn history_keeps_only_a_few_seconds() {
+        let mut h = ChannelHistory::default();
+        let n = NodeId(1);
+        for i in 0..200 {
+            h.save(n, i as f32 * 0.1, &c(i as f32));
+        }
+        let s = h.series(n);
+        assert_eq!(s.len(), 2);
+        let first = s[0].1.front().unwrap().0;
+        let last = s[0].1.back().unwrap().0;
+        assert!(last - first <= WINDOW + 1e-3);
+        assert!(s[0].1.len() > 40 && s[0].1.len() <= 52);
+    }
+
+    #[test]
+    fn vanished_channels_and_deleted_nodes_are_forgotten() {
+        let mut h = ChannelHistory::default();
+        h.save(NodeId(1), 0.0, &c(1.0));
+        h.save(NodeId(2), 0.0, &c(1.0));
+        h.save(NodeId(1), 0.1, &[("a".into(), 2.0)]);
+        assert_eq!(h.series(NodeId(1)).len(), 1);
+        h.keep(|n| n == NodeId(2));
+        assert!(h.series(NodeId(1)).is_empty());
+        h.save(NodeId(2), 0.2, &[]);
+        assert!(h.series(NodeId(2)).is_empty());
+    }
+
+    #[test]
+    fn time_going_backwards_restarts_from_zero_and_bounds_are_safe() {
+        let mut h = ChannelHistory::default();
+        h.save(NodeId(1), 10.0, &c(1.0));
+        h.save(NodeId(1), 0.5, &c(2.0));
+        assert_eq!(h.series(NodeId(1))[0].1.len(), 1);
+        assert_eq!(bounds(&[]), (-1.0, 1.0));
+        let (min, max) = bounds(h.series(NodeId(1)));
+        assert!(min < -2.0 && max > 2.0);
+        // A non-finite value is ignored.
+        h.save(NodeId(1), 0.6, &[("a".into(), f32::NAN), ("b".into(), 1.0)]);
+        assert_eq!(h.series(NodeId(1))[0].1.len(), 1);
+    }
+}

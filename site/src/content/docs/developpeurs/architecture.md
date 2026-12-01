@@ -39,7 +39,7 @@ centrale : voir [Ajouter un nœud](../ajouter-un-noeud/).
 ## Ports réseau
 
 - `47810` : réception du plugin Projekt Link (OSC).
-- `47811` : serveur MCP intégré, à l'écoute sur `127.0.0.1`. `--sans-mcp` ou `PROJEKT_MCP=0`
+- `47811` : serveur MCP intégré, à l'écoute sur `127.0.0.1`. `--no-mcp` ou `PROJEKT_MCP=0`
   le désactivent ; `PROJEKT_MCP_PORT` change le port.
 
 Les essais automatisés utilisent d'autres ports (voir [Essais](../essais/)).

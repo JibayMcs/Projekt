@@ -20,7 +20,7 @@ De gauche à droite, chaque contrôle a une infobulle :
 - **Cadence de rendu** (barre d'outils, à côté des aperçus) : limite de la cadence du moteur et des
   sorties. `Illimitée` (aucune attente, présentation sans synchronisation : sert à mesurer le coût
   réel d'une image), `30`, `60`, `120 i/s` (une image au plus toutes les 1/N s) ou `Synchro écran`
-  (une image par rafraîchissement, défaut). Le choix est mémorisé dans `cadence.txt` du dossier de
+  (une image par rafraîchissement, défaut). Le choix est mémorisé dans `frame_rate.txt` du dossier de
   configuration et s'applique au lancement suivant comme au changement. Le mode de présentation
   est celui de la surface principale (egui-wgpu) : une fenêtre de sortie séparée peut garder le sien.
 
@@ -71,7 +71,7 @@ suspendues au survol, fermées d'un clic. Un message identique ne s'empile pas.
 
 Un projet sans nœud affiche un accueil : gestes de départ (Tab, clic droit, déposer un fichier, Ctrl+B, Espace,
 F1), boutons Bibliothèque, Ouvrir, Importer un composant, et les exemples du dépôt (`examples/v3`, dossier
-`PROJEKT_EXEMPLES` pour un autre) à ouvrir d'un clic.
+`PROJEKT_EXAMPLES` pour un autre) à ouvrir d'un clic.
 
 ## Raccourcis
 
@@ -81,7 +81,7 @@ F1 ou `?` ouvre la fenêtre d'aide, groupée par thème (source : `aide::RACCOUR
 ## Mise en page mémorisée
 
 Les largeurs des panneaux gauche et droit (séparateurs déplaçables), l'onglet et l'état du panneau de gauche
-sont écrits dans `interface.txt` du dossier de configuration (`clé=valeur`), une fois le séparateur relâché.
+sont écrits dans `layout.txt` du dossier de configuration (`clé=valeur`), une fois le séparateur relâché.
 Les valeurs sont bornées (160 à 700 px) : un fichier abîmé ne casse pas l'interface.
 
 ## Nœuds 3D et Lecteur audio
@@ -94,7 +94,7 @@ un Lecteur audio (`examples/v3/audio/ton.wav`).
 
 ## Captures avant / après
 
-Prises sous Xvfb avec `scripts/essai-gui.sh` (scénarios `scripts/essai-gui/refonte-*.essai`), dans
+Prises sous Xvfb avec `scripts/gui-test.sh` (scénarios `scripts/gui-test/redesign-*.scenario`), dans
 `docs/captures/refonte-ux/avant` (binaire d'avant la refonte) et `docs/captures/refonte-ux/apres` :
 
 | Sujet | Avant | Après |

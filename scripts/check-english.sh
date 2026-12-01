@@ -112,7 +112,7 @@ paire panneau papiers paquet par parametre parametres parcourir partage particul
 particules partie pas passe passee passent pastille peintre pendant pendule pendules
 periode peripherique peripheriques permuter persistance persiste peut pilotage pilote
 pilotee piste plage plancher planete plantage plateforme plein pleine plie plier pluriel
-plus plusieurs poignee pointent ponctuelle pont popup porte pose poser poses posterisation
+plus plusieurs poignee pointent ponctuelle pont porte pose poser poses posterisation
 pour poussee pousser preambule precedente prefixe premier premiers prendre preparer
 presente presse pret principale pris processus prochain proche proches producteur produire
 produit produite profil profondeur profondeurs projet projette propre publie publier

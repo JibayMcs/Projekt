@@ -1,0 +1,227 @@
+//! Version manifest (`latest.json`): parsing, semver comparison, choice of the platform
+//! archive, and verification of an archive (size, SHA-256, ed25519 signature).
+
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+use ring::digest;
+use ring::signature::{ED25519, UnparsedPublicKey};
+use semver::Version;
+use serde::Deserialize;
+
+/// Public ed25519 key (32 bytes, base64) that verifies the archives published by the CI.
+pub const PUBLIC_KEY: &str = "rQBs9pm5+zw9xf7HnT8M4AIDoJa4yUbmlEwjoz6+5qo=";
+
+/// Maximum accepted size for the manifest itself.
+pub const SIZE_MAX_MANIFEST: u64 = 1 << 20;
+
+/// Archive of a platform.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Archive {
+    pub url: String,
+    /// SHA-256 of the archive, in hexadecimal.
+    pub sha256: String,
+    /// Size of the archive in bytes.
+    #[serde(alias = "taille")]
+    pub size: u64,
+    /// ed25519 signature (base64) of the archive bytes.
+    pub signature: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Manifest {
+    pub version: String,
+    #[serde(default)]
+    pub date: String,
+    /// Release notes, in markdown.
+    #[serde(default)]
+    pub notes: String,
+    /// Release page (news, download).
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub assets: BTreeMap<String, Archive>,
+}
+
+impl Manifest {
+    /// Announced version, in semver format.
+    pub fn version_semver(&self) -> Result<Version, String> {
+        read_version(&self.version)
+    }
+
+    /// Archive of the current platform, if the manifest publishes one.
+    pub fn archive(&self) -> Option<&Archive> {
+        platform().and_then(|p| self.assets.get(p))
+    }
+}
+
+/// Platform identifier in `assets` (`None`: no archive published for it).
+pub fn platform() -> Option<&'static str> {
+    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        Some("windows-x64")
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("linux-x64")
+    } else {
+        None
+    }
+}
+
+fn read_version(text: &str) -> Result<Version, String> {
+    Version::parse(text.trim().trim_start_matches('v')).map_err(|e| format!("version « {text} » invalide : {e}"))
+}
+
+/// Parses the JSON text of a manifest and validates its version.
+pub fn parse(text: &str) -> Result<Manifest, String> {
+    let m: Manifest = serde_json::from_str(text).map_err(|e| format!("manifeste illisible : {e}"))?;
+    m.version_semver()?;
+    Ok(m)
+}
+
+/// Is the `candidate` version strictly newer than `current`?
+pub fn is_newer(candidate: &str, current: &str) -> Result<bool, String> {
+    Ok(read_version(candidate)? > read_version(current)?)
+}
+
+/// SHA-256 in lowercase hexadecimal.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(digest::digest(&digest::SHA256, bytes).as_ref())
+}
+
+pub(super) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|o| format!("{o:02x}")).collect()
+}
+
+/// Decodes a base64 public ed25519 key (32 bytes).
+pub fn decode_key(base64: &str) -> Result<Vec<u8>, String> {
+    let key = base64::engine::general_purpose::STANDARD
+        .decode(base64.trim())
+        .map_err(|e| format!("clé publique illisible : {e}"))?;
+    if key.len() == 32 { Ok(key) } else { Err(format!("clé publique de {} octets au lieu de 32", key.len())) }
+}
+
+/// Verifies size, SHA-256 then ed25519 signature of the `bytes` of an archive. Nothing is
+/// written: the archive stays unused until this verification has succeeded.
+pub fn verify_archive(bytes: &[u8], archive: &Archive, key_public: &[u8]) -> Result<(), String> {
+    if bytes.len() as u64 != archive.size {
+        return Err(format!("taille de l'archive incorrecte : {} octets reçus, {} annoncés", bytes.len(), archive.size));
+    }
+    let expected = archive.sha256.trim().to_ascii_lowercase();
+    if sha256_hex(bytes) != expected {
+        return Err("SHA-256 de l'archive incorrect".into());
+    }
+    let signature = base64::engine::general_purpose::STANDARD
+        .decode(archive.signature.trim())
+        .map_err(|e| format!("signature illisible : {e}"))?;
+    UnparsedPublicKey::new(&ED25519, key_public)
+        .verify(bytes, &signature)
+        .map_err(|_| "signature de l'archive invalide".to_string())
+}
+
+#[cfg(test)]
+pub(super) mod fixtures {
+    use super::*;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    /// Deterministic test key pair. Returns (raw public key, pair).
+    pub fn keys() -> (Vec<u8>, Ed25519KeyPair) {
+        let pair = Ed25519KeyPair::from_seed_unchecked(&[7u8; 32]).unwrap();
+        (pair.public_key().as_ref().to_vec(), pair)
+    }
+
+    /// Describes `bytes` as a correctly signed archive.
+    pub fn signed_archive(bytes: &[u8], url: &str) -> Archive {
+        let (_, pair) = keys();
+        Archive {
+            url: url.into(),
+            sha256: sha256_hex(bytes),
+            size: bytes.len() as u64,
+            signature: base64::engine::general_purpose::STANDARD.encode(pair.sign(bytes).as_ref()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::*;
+    use super::*;
+
+    const EXAMPLE: &str = r#"{"version":"0.4.0","date":"2026-12-01","notes":"- better","page":"https://x/n/",
+        "assets":{"windows-x64":{"url":"https://x/a.zip","sha256":"ab","taille":3,"signature":"c2ln"},
+                  "linux-x64":{"url":"https://x/a.tar.gz","sha256":"cd","taille":4,"signature":"c2ln"}}}"#;
+
+    #[test]
+    fn the_embedded_public_key_is_valid() {
+        assert_eq!(decode_key(PUBLIC_KEY).unwrap().len(), 32);
+        assert!(decode_key("AAAA").is_err());
+    }
+
+    #[test]
+    fn versions_are_compared_with_semver() {
+        assert!(is_newer("0.4.0", "0.3.0").unwrap());
+        assert!(is_newer("0.10.0", "0.9.9").unwrap());
+        assert!(is_newer("v1.0.0", "1.0.0-rc.1").unwrap());
+        assert!(!is_newer("0.3.0", "0.3.0").unwrap());
+        assert!(!is_newer("0.2.9", "0.3.0").unwrap());
+        assert!(is_newer("abc", "0.3.0").is_err());
+    }
+
+    #[test]
+    fn the_manifest_is_parsed() {
+        let m = parse(EXAMPLE).unwrap();
+        assert_eq!(m.version, "0.4.0");
+        assert_eq!(m.notes, "- better");
+        assert_eq!(m.assets.len(), 2);
+        assert_eq!(m.assets["linux-x64"].size, 4);
+        if let Some(p) = platform() {
+            assert!(m.archive().is_some(), "{p}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_manifest_is_rejected() {
+        assert!(parse("not json").is_err());
+        assert!(parse(r#"{"version":"x.y"}"#).is_err());
+        assert!(parse(r#"{"date":"2026-12-01"}"#).is_err());
+        // Optional fields missing: accepted.
+        assert!(parse(r#"{"version":"1.2.3"}"#).unwrap().assets.is_empty());
+    }
+
+    #[test]
+    fn a_properly_signed_archive_is_accepted() {
+        let (key, _) = keys();
+        let data = b"archive content";
+        let a = signed_archive(data, "http://x/a");
+        assert!(verify_archive(data, &a, &key).is_ok());
+    }
+
+    #[test]
+    fn an_invalid_sha_size_or_signature_is_rejected() {
+        let (key, _) = keys();
+        let data = b"archive content";
+        let right = signed_archive(data, "http://x/a");
+
+        let mut a = right.clone();
+        a.sha256 = sha256_hex(b"something else");
+        assert!(verify_archive(data, &a, &key).unwrap_err().contains("SHA-256"));
+
+        let mut a = right.clone();
+        a.size += 1;
+        assert!(verify_archive(data, &a, &key).unwrap_err().contains("taille"));
+
+        // Modified bytes, SHA and size recomputed: only the signature stops them.
+        let tampered = b"archive contenT";
+        let mut a = right.clone();
+        a.sha256 = sha256_hex(tampered);
+        assert!(verify_archive(tampered, &a, &key).unwrap_err().contains("signature"));
+
+        // Signature from another key.
+        let other = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).unwrap();
+        let mut a = right.clone();
+        a.signature = base64::engine::general_purpose::STANDARD.encode(other.sign(data).as_ref());
+        assert!(verify_archive(data, &a, &key).unwrap_err().contains("signature"));
+
+        let mut a = right;
+        a.signature = "not base64 !".into();
+        assert!(verify_archive(data, &a, &key).is_err());
+    }
+}

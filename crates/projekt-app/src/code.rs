@@ -1,73 +1,73 @@
-//! Tampon de l'éditeur de code WGSL : la frappe est validée dans le graphe (donc recompilée
-//! par le moteur) après un court délai sans frappe, en une seule entrée d'historique.
+//! Buffer of the WGSL code editor: typing is committed to the graph (hence recompiled
+//! by the engine) after a short pause in typing, as a single history entry.
 
 use std::time::{Duration, Instant};
 
 use projekt_graph::{Command, History, NodeId, ParamValue};
 
-use crate::sync::appliquer;
+use crate::sync::apply;
 
-/// Délai sans frappe avant la recompilation à la volée.
-pub const DELAI: Duration = Duration::from_millis(350);
+/// Pause in typing before the on-the-fly recompilation.
+pub const DELAY: Duration = Duration::from_millis(350);
 
 #[derive(Default)]
-pub struct TamponCode {
+pub struct CodeBuffer {
     node: Option<NodeId>,
-    pub texte: String,
-    derniere_edition: Option<Instant>,
+    pub text: String,
+    last_edit: Option<Instant>,
 }
 
-impl TamponCode {
-    /// Vrai si des modifications attendent encore leur envoi au graphe.
-    pub fn en_attente(&self) -> bool {
-        self.derniere_edition.is_some()
+impl CodeBuffer {
+    /// True if changes are still waiting to be sent to the graph.
+    pub fn pending(&self) -> bool {
+        self.last_edit.is_some()
     }
 
-    fn code_du_graphe(h: &History, n: NodeId) -> String {
+    fn graph_code(h: &History, n: NodeId) -> String {
         match h.graph().node(n).and_then(|x| x.params.get("code")) {
             Some(ParamValue::Text(t)) => t.clone(),
             _ => String::new(),
         }
     }
 
-    /// À appeler chaque image avant d'afficher l'éditeur : suit le nœud et le graphe.
-    pub fn synchroniser(&mut self, h: &mut History, n: NodeId, maintenant: Instant) {
+    /// Call every frame before showing the editor: tracks the node and the graph.
+    pub fn sync(&mut self, h: &mut History, n: NodeId, now: Instant) {
         if self.node != Some(n) {
-            self.envoyer(h, maintenant, true);
+            self.send(h, now, true);
             self.node = Some(n);
-            self.texte = Self::code_du_graphe(h, n);
-            self.derniere_edition = None;
-        } else if self.derniere_edition.is_none() {
-            // Pas de frappe en cours : le graphe fait foi (annulation, rechargement).
-            let g = Self::code_du_graphe(h, n);
-            if g != self.texte {
-                self.texte = g;
+            self.text = Self::graph_code(h, n);
+            self.last_edit = None;
+        } else if self.last_edit.is_none() {
+            // No typing in progress: the graph is authoritative (undo, reload).
+            let g = Self::graph_code(h, n);
+            if g != self.text {
+                self.text = g;
             }
         }
     }
 
-    /// Note une frappe.
-    pub fn modifie(&mut self, maintenant: Instant) {
-        self.derniere_edition = Some(maintenant);
+    /// Records a keystroke.
+    pub fn modified(&mut self, now: Instant) {
+        self.last_edit = Some(now);
     }
 
-    /// Envoie le code au graphe si le délai est écoulé (ou `force`). Renvoie une erreur éventuelle.
-    pub fn envoyer(&mut self, h: &mut History, maintenant: Instant, force: bool) -> Option<String> {
-        let (Some(n), Some(t)) = (self.node, self.derniere_edition) else { return None };
-        if !force && maintenant.duration_since(t) < DELAI {
+    /// Sends the code to the graph if the delay has elapsed (or `force`). Returns any error.
+    pub fn send(&mut self, h: &mut History, now: Instant, force: bool) -> Option<String> {
+        let (Some(n), Some(t)) = (self.node, self.last_edit) else { return None };
+        if !force && now.duration_since(t) < DELAY {
             return None;
         }
-        self.derniere_edition = None;
-        if h.graph().node(n).is_none() || Self::code_du_graphe(h, n) == self.texte {
+        self.last_edit = None;
+        if h.graph().node(n).is_none() || Self::graph_code(h, n) == self.text {
             return None;
         }
-        appliquer(h, Command::SetParam { node: n, param: "code".into(), value: ParamValue::Text(self.texte.clone()) }, None)
+        apply(h, Command::SetParam { node: n, param: "code".into(), value: ParamValue::Text(self.text.clone()) }, None)
             .err()
     }
 
-    /// Temps restant avant l'envoi, pour planifier le prochain affichage.
-    pub fn reste(&self, maintenant: Instant) -> Option<Duration> {
-        self.derniere_edition.map(|t| DELAI.saturating_sub(maintenant.duration_since(t)))
+    /// Time remaining before sending, to schedule the next repaint.
+    pub fn remains(&self, now: Instant) -> Option<Duration> {
+        self.last_edit.map(|t| DELAY.saturating_sub(now.duration_since(t)))
     }
 }
 
@@ -77,30 +77,30 @@ mod tests {
     use projekt_graph::Graph;
 
     #[test]
-    fn la_frappe_est_envoyee_apres_le_delai_en_une_entree() {
+    fn typing_is_sent_after_the_delay_as_one_entry() {
         let mut h = History::new(Graph::new());
-        let n = appliquer(&mut h, Command::AddNode { kind: "texture.shader".into(), position: [0.0; 2], name: None }, None)
+        let n = apply(&mut h, Command::AddNode { kind: "texture.shader".into(), position: [0.0; 2], name: None }, None)
             .unwrap()
             .unwrap();
-        let avant = TamponCode::code_du_graphe(&h, n);
+        let before = CodeBuffer::graph_code(&h, n);
         let t0 = Instant::now();
-        let mut b = TamponCode::default();
-        b.synchroniser(&mut h, n, t0);
-        assert_eq!(b.texte, avant);
-        b.texte.push_str("// a");
-        b.modifie(t0);
-        b.texte.push_str("b");
-        b.modifie(t0 + Duration::from_millis(100));
-        // Trop tôt : rien n'est envoyé.
-        assert!(b.envoyer(&mut h, t0 + Duration::from_millis(200), false).is_none());
-        assert_eq!(TamponCode::code_du_graphe(&h, n), avant);
-        // Délai écoulé depuis la dernière frappe.
-        b.envoyer(&mut h, t0 + Duration::from_millis(600), false);
-        assert_eq!(TamponCode::code_du_graphe(&h, n), format!("{avant}// ab"));
-        assert!(!b.en_attente());
+        let mut b = CodeBuffer::default();
+        b.sync(&mut h, n, t0);
+        assert_eq!(b.text, before);
+        b.text.push_str("// a");
+        b.modified(t0);
+        b.text.push_str("b");
+        b.modified(t0 + Duration::from_millis(100));
+        // Too early: nothing is sent.
+        assert!(b.send(&mut h, t0 + Duration::from_millis(200), false).is_none());
+        assert_eq!(CodeBuffer::graph_code(&h, n), before);
+        // Delay elapsed since the last keystroke.
+        b.send(&mut h, t0 + Duration::from_millis(600), false);
+        assert_eq!(CodeBuffer::graph_code(&h, n), format!("{before}// ab"));
+        assert!(!b.pending());
         h.undo().unwrap();
-        assert_eq!(TamponCode::code_du_graphe(&h, n), avant);
-        b.synchroniser(&mut h, n, t0);
-        assert_eq!(b.texte, avant);
+        assert_eq!(CodeBuffer::graph_code(&h, n), before);
+        b.sync(&mut h, n, t0);
+        assert_eq!(b.text, before);
     }
 }

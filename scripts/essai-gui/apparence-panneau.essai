@@ -1,9 +1,0 @@
-# Panneau de paramètres : nœud modulé (paramètres liés à des canaux) de pendules-ableton.
-projet examples/v3/pendules-ableton.projekt
-attendre 4
-touche Home
-attendre 2
-glisser-maj 225 270 380 340
-attendre 1
-deplacer 700 700
-attendre 1

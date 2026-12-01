@@ -1,0 +1,4 @@
+project examples/v3/soleil.projekt
+wait 5
+right-click 700 400
+wait 1
