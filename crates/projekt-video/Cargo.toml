@@ -17,6 +17,23 @@ projekt-i18n = { path = "../projekt-i18n" }
 thiserror.workspace = true
 # ffmpeg-next 9.1 vise FFmpeg 8.x (build partagé BtbN n8.1).
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling"], optional = true }
+# MJPEG frames of cameras (`camera` module): JPEG decoding by zune-jpeg, which fills in the
+# default Huffman tables that MJPEG streams omit.
+image.workspace = true
+
+# Camera capture (`camera` module): V4L2 ioctls written by hand (no bindgen) on Linux.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
+
+# Camera capture on Windows: Media Foundation interfaces. The MF functions themselves are loaded
+# at run time (LoadLibrary), so projekt.exe imports no extra DLL.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+] }
 
 [[bin]]
 name = "projekt-video-probe"

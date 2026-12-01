@@ -1,5 +1,5 @@
-//! Channel mix: each output channel (R, G, B, A) is a weighted sum of the input channels plus
-//! an offset. Presets fill the matrix with permutations, grayscale or inversion.
+//! Channel mix: each output channel (R, G, B, A) is a weighted sum of the input channels, with
+//! an added offset. Presets fill the matrix with permutations, grayscale or inversion.
 
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 

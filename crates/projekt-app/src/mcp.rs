@@ -302,6 +302,25 @@ impl Host for McpHost<'_> {
     fn examples_folder(&self) -> Option<PathBuf> {
         folder_examples_by_default()
     }
+
+    fn node_details(&mut self, node: NodeId) -> Option<Value> {
+        let kind = self.project.history.graph().node(node)?.kind.clone();
+        if kind != "texture.camera" {
+            return None;
+        }
+        let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
+        Some(json!({ "devices": camera_devices_json(&projekt_video::camera::device_list()), "info": info }))
+    }
+}
+
+/// Capture devices as described to the agents (`describe_node` of a `texture.camera`).
+pub fn camera_devices_json(devices: &[projekt_video::camera::DeviceInfo]) -> Value {
+    Value::Array(
+        devices
+            .iter()
+            .map(|d| json!({ "name": d.name, "id": d.id, "modes": d.modes().iter().map(|m| m.text()).collect::<Vec<_>>() }))
+            .collect(),
+    )
 }
 
 /// Variable giving the folder of the example projects (otherwise, the repository's `examples`

@@ -529,7 +529,7 @@ impl Tools {
 
     #[tool(
         name = "describe_node",
-        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; and, for a Channels node, the current values of its channels. Example: {\"node\": 4}."
+        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode. Example: {\"node\": 4}."
     )]
     async fn describe_node(&self, Parameters(p): Parameters<DescribeNodeParams>) -> CallToolResult {
         let e = match self.ask(Request::Graph).await {
@@ -622,6 +622,12 @@ impl Tools {
         });
         if let Some(note) = note {
             output["note"] = json!(note);
+        }
+        match self.ask(Request::NodeDetails(id)).await {
+            Ok(Response::NodeDetails(Some(details))) => output["details"] = details,
+            Ok(Response::NodeDetails(None)) => {}
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
         }
         if produces_channels(&n.kind) {
             match self.ask(Request::Channels { nodes: Some(vec![id]) }).await {
