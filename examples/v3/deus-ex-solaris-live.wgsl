@@ -113,7 +113,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let master = clamp(p6, 0.0, 1.5);
   let snare = clamp(p7, 0.0, 1.0);
   let nappes = clamp(p8, 0.0, 1.5);
-  let aspect = u.globales.y / max(u.globales.z, 1.0);
+  let aspect = u.globals.y / max(u.globals.z, 1.0);
 
   // Sections.
   let surgit = entre(8.0, 72.0, pos);
@@ -169,7 +169,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let dedans = step(0.0, tuv.x) * step(tuv.x, 1.0) * step(0.0, tuv.y) * step(tuv.y, 1.0);
   // Masque rond autour de la couronne : le cadre rectangulaire de la vidéo ne se voit jamais.
   let rond = 1.0 - smoothstep(RAYON * 1.0, RAYON * 1.15, r);
-  var col = echantillon(a, tuv).rgb * dedans * rond;
+  var col = sample_texture(a, tuv).rgb * dedans * rond;
   // Bord et couronne synthétiques (la vidéo n'a pas de couronne en haut et en bas).
   let limbe = exp(-abs(r - RAYON) * 30.0) * 0.35 + select(0.0, exp(-(r - RAYON) * 9.0) * 0.18, r > RAYON);
   col += c1.rgb * limbe * serre * (1.0 - noir);
@@ -182,7 +182,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
     let qs = q * k;
     let sp = vers_video(qs, aspect, serre);
     let ds = step(0.0, sp.x) * step(sp.x, 1.0) * step(0.0, sp.y) * step(sp.y, 1.0);
-    rayons += echantillon(a, sp).rgb * ds * (1.0 - smoothstep(RAYON * 1.0, RAYON * 1.15, length(qs)));
+    rayons += sample_texture(a, sp).rgb * ds * (1.0 - smoothstep(RAYON * 1.0, RAYON * 1.15, length(qs)));
   }
   rayons /= 12.0;
   col += rayons * rayons * (0.1 + 0.6 * basse + 0.5 * kick + 0.8 * plonge * (1.0 - apogee) + 1.2 * noir * (0.5 + nappes)) * c1.rgb;
@@ -231,7 +231,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 
   // Vent solaire : l'image précédente s'éloigne du centre.
   let z = (uv - vec2<f32>(0.5)) * (0.985 - 0.02 * kick - 0.01 * basse - 0.01 * plonge) + vec2<f32>(0.5);
-  let prec = echantillon(b, z).rgb;
+  let prec = sample_texture(b, z).rgb;
   col = max(col, (prec - vec3<f32>(0.04)) * (0.5 + 0.2 * energie + 0.1 * basse));
 
   // Vignette et fondu final.

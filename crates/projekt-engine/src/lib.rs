@@ -1,32 +1,32 @@
-//! Évaluation du graphe et rendu wgpu de Projekt.
+//! Graph evaluation and wgpu rendering for Projekt.
 //!
-//! [`Engine`] évalue un [`Graph`] image par image : les nœuds nécessaires aux sorties
-//! demandées sont calculés dans l'ordre topologique, et seuls ceux dont les paramètres, les
-//! entrées ou la résolution ont changé (ou qui dépendent du temps) sont recalculés.
+//! [`Engine`] evaluates a [`Graph`] frame by frame: the nodes needed by the requested
+//! outputs are computed in topological order, and only those whose parameters, inputs or
+//! resolution changed (or that depend on time) are recomputed.
 //!
-//! Le moteur ne connaît aucun type de nœud : chacun a son [`Operateur`], déclaré par
-//! [`operateur!`] (ou [`plein_ecran!`]) dans un fichier de `src/operateurs/` et créé une
-//! fois par nœud. Chaque nœud Texture possède une texture à sa résolution et à son format
-//! (voir `projekt_graph::resolution`), tirée d'un pool et conservée tant qu'il n'est pas
-//! sale. Une erreur d'opérateur (shader invalide...) n'arrête jamais le rendu : elle est
-//! portée par le nœud, qui garde sa dernière image valide.
+//! The engine knows no node type: each one has its own [`Operator`], declared by
+//! [`operator!`] (or [`fullscreen!`]) in a file of `src/operators/` and created once per
+//! node. Each Texture node owns a texture at its resolution and format (see
+//! `projekt_graph::resolution`), taken from a pool and kept as long as the node is not
+//! dirty. An operator error (invalid shader...) never stops rendering: it is carried by
+//! the node, which keeps its last valid frame.
 
-pub mod fichiers;
+pub mod files;
 mod ableton;
 mod compute;
-mod etat_gpu;
-pub mod geometrie;
+mod gpu_state;
+pub mod geometry;
 mod headless;
-mod mesure_gpu;
-mod liaisons;
-pub mod materiau;
-mod rendu3d;
-mod operateur;
-mod plein_ecran;
+mod gpu_timing;
+mod bindings;
+pub mod material;
+mod render3d;
+mod operator;
+mod fullscreen;
 
-// Fichiers de `src/operateurs/` : un module par fichier, découverts par build.rs.
-mod operateurs {
-    include!(concat!(env!("OUT_DIR"), "/operateurs.rs"));
+// Files of `src/operators/`: one module per file, discovered by build.rs.
+mod operators {
+    include!(concat!(env!("OUT_DIR"), "/operators.rs"));
 }
 
 #[cfg(test)]
@@ -40,228 +40,228 @@ use std::time::{Duration, Instant};
 
 use projekt_graph::{TextureFormat, Graph, GraphError, NodeId, ParamValue, TextureOutput, registry};
 
-/// État Ableton de l'image (Projekt Link) : une copie figée, voir [`Engine::set_ableton`].
+/// Ableton state of the frame (Projekt Link): a frozen copy, see [`Engine::set_ableton`].
 pub use projekt_link::{LinkSnapshot, LinkState};
 
-pub use geometrie::{Geometrie, Instance, Maillage, Sommet};
-pub use materiau::{GenreLumiere, Lumiere, Materiau};
-pub use headless::{Headless, VARIABLE_BACKEND, backends, backends_depuis, creer_headless};
-pub use operateur::{
-    Contexte, Entree, FabriqueOperateur, Operateur, Params, Resultat, TextureNoeud, creer_par_defaut, fabrique,
-    fabriques, format_wgpu,
+pub use geometry::{Geometry, Instance, Mesh, Vertex};
+pub use material::{LightKind, Light, Material};
+pub use headless::{Headless, BACKEND_VAR, backends, backends_from, new_headless};
+pub use operator::{
+    Context, Input, OperatorFactory, Operator, Params, OpResult, NodeTexture, create_default, factory,
+    factories, wgpu_format,
 };
-pub use plein_ecran::{OperateurPleinEcran, PipelinePleinEcran, PleinEcran, Uniformes, entete};
+pub use fullscreen::{FullscreenOperator, FullscreenPipeline, Fullscreen, Uniforms, header};
 
-/// Réexporté pour [`operateur!`] : les crates qui déclarent des opérateurs n'en dépendent pas.
+/// Re-exported for [`operator!`]: crates that declare operators do not depend on it.
 #[doc(hidden)]
 pub use inventory;
 
-pub use compute::PipelineCompute;
-pub use etat_gpu::{EtatGpu, FORMAT_PROFONDEUR, TamponProfondeur, TextureHistorique};
-pub use liaisons::{Liaison, TypeLiaison};
-pub use rendu3d::{Camera, Cible3d, ConfigRendu3d, Dessin, DispositionSommets, Mat4, PasseScene, PipelineRendu3d, identite, multiplier};
+pub use compute::ComputePipeline;
+pub use gpu_state::{GpuState, DEPTH_FORMAT, DepthBuffer, HistoryTexture};
+pub use bindings::{Binding, BindingKind};
+pub use render3d::{Camera, Target3d, Render3dConfig, Draw, VertexLayout, Mat4, ScenePass, Render3dPipeline, identity, multiply};
 
-use operateur::Ressources;
-pub use mesure_gpu::{ImageMesuree, MODE_PASSE, MesureGpu, MesuresImage, fonctionnalites_mesure};
+use operator::Resources;
+pub use gpu_timing::{TimedFrame, PASS_MODE, GpuTimer, FrameTimings, timing_features};
 
-/// Erreur du moteur (le rendu d'un shader invalide n'en est pas une : voir [`Engine::erreur`]).
+/// Engine error (rendering an invalid shader is not one: see [`Engine::error`]).
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error("graphe invalide : {0}")]
-    Graphe(#[from] GraphError),
+    Graph(#[from] GraphError),
     #[error("aucun adaptateur GPU disponible : {0}")]
-    Adaptateur(String),
+    Adapter(String),
     #[error("création du périphérique GPU impossible : {0}")]
-    Peripherique(String),
+    Device(String),
     #[error("le nœud {0:?} n'a pas de texture (pas encore évalué, ou pas un nœud Texture)")]
-    PasDeTexture(NodeId),
+    NoTexture(NodeId),
     #[error("lecture GPU impossible : {0}")]
-    Lecture(String),
+    Read(String),
 }
 
-/// Ce qu'une évaluation a fait.
+/// What an evaluation did.
 #[derive(Debug, Clone, Default)]
 pub struct EvalReport {
-    /// Nœuds recalculés pendant cette évaluation, dans l'ordre d'exécution.
-    pub recalcules: Vec<NodeId>,
-    /// Nœuds évalués mais réutilisés tels quels.
-    pub reutilises: Vec<NodeId>,
+    /// Nodes recomputed during this evaluation, in execution order.
+    pub recomputed: Vec<NodeId>,
+    /// Nodes evaluated but reused as they were.
+    pub reused: Vec<NodeId>,
 }
 
-struct EtatNoeud {
+struct NodeState {
     kind: String,
-    /// Instance d'opérateur propre au nœud (`None` si aucun opérateur pour ce type).
-    operateur: Option<Box<dyn Operateur>>,
-    evalue: bool,
+    /// Operator instance owned by the node (`None` if there is no operator for this kind).
+    operator: Option<Box<dyn Operator>>,
+    evaluated: bool,
     signature: u64,
-    temps: f32,
-    /// Incrémenté à chaque nouveau résultat : les dépendants s'en servent pour détecter un changement.
+    time: f32,
+    /// Incremented on each new result: dependents use it to detect a change.
     version: u64,
-    /// Résolution et format résolus de la sortie (nœuds Texture).
+    /// Resolved resolution and format of the output (Texture nodes).
     spec: Option<TextureOutput>,
-    texture: Option<TextureNoeud>,
-    /// Textures des sorties secondaires de l'opérateur, par port (voir [`Operateur::textures_secondaires`]).
-    extras: BTreeMap<String, TextureNoeud>,
-    /// La texture contient une image produite (sinon elle est effacée en fin d'évaluation).
-    image_valide: bool,
-    /// Canaux nommés produits (un seul canal `valeur` pour `value.lfo`).
-    canaux: Vec<(String, f32)>,
-    /// Géométrie produite (nœuds Geometrie), partagée avec les nœuds en aval.
-    geometrie: Option<Rc<Geometrie>>,
-    /// Nœud dont la texture est relayée ([`Resultat::Relais`]).
+    texture: Option<NodeTexture>,
+    /// Textures of the operator's secondary outputs, by port (see [`Operator::secondary_textures`]).
+    extras: BTreeMap<String, NodeTexture>,
+    /// The texture holds a produced image (otherwise it is cleared at the end of the evaluation).
+    image_valid: bool,
+    /// Named channels produced (a single `value` channel for `value.lfo`).
+    channels: Vec<(String, f32)>,
+    /// Geometry produced (Geometry nodes), shared with downstream nodes.
+    geometry: Option<Rc<Geometry>>,
+    /// Node whose texture is relayed ([`OpResult::Relay`]).
     source: Option<NodeId>,
-    erreur: Option<String>,
-    /// Texte d'information de l'opérateur (accélérateur, résolution, cadence...).
+    error: Option<String>,
+    /// Information text from the operator (accelerator, resolution, frame rate...).
     info: Option<String>,
-    /// Avertissement non bloquant (canal d'une liaison introuvable...).
-    avertissement: Option<String>,
-    /// Niveau capté avant gain (voir [`Operateur::niveau_capte`]).
-    niveau_capte: Option<f32>,
-    /// Valeurs courantes des paramètres liés à un canal.
-    resolus: BTreeMap<String, ParamValue>,
-    duree: Option<Duration>,
-    /// Pas de temps (`Contexte::dt`) transmis au dernier calcul.
+    /// Non-blocking warning (channel of a binding not found...).
+    warning: Option<String>,
+    /// Level captured before gain (see [`Operator::captured_level`]).
+    captured_level: Option<f32>,
+    /// Current values of the parameters bound to a channel.
+    resolved: BTreeMap<String, ParamValue>,
+    duration: Option<Duration>,
+    /// Time step (`Context::dt`) passed to the last computation.
     dt: f32,
-    /// Dernier temps GPU mesuré du nœud, au dernier recalcul mesuré (requêtes de temps), voir
-    /// [`Engine::cout_gpu`]. Effacé quand le nœud n'est plus évalué.
+    /// Last GPU time measured for the node, at its last measured recomputation (timestamp
+    /// queries), see [`Engine::gpu_cost`]. Cleared when the node is no longer evaluated.
     gpu: Option<Duration>,
 }
 
-impl EtatNoeud {
+impl NodeState {
     fn new(kind: &str, device: &wgpu::Device) -> Self {
-        let operateur = fabrique(kind).map(|f| {
-            let mut op = (f.creer)();
-            op.preparer(device);
+        let operator = factory(kind).map(|f| {
+            let mut op = (f.create)();
+            op.prepare(device);
             op
         });
         Self {
             kind: kind.to_string(),
-            operateur,
-            evalue: false,
+            operator,
+            evaluated: false,
             signature: 0,
-            temps: 0.0,
+            time: 0.0,
             version: 0,
             spec: None,
             texture: None,
             extras: BTreeMap::new(),
-            image_valide: false,
-            canaux: Vec::new(),
-            geometrie: None,
+            image_valid: false,
+            channels: Vec::new(),
+            geometry: None,
             source: None,
-            erreur: None,
+            error: None,
             info: None,
-            avertissement: None,
-            niveau_capte: None,
-            resolus: BTreeMap::new(),
-            duree: None,
+            warning: None,
+            captured_level: None,
+            resolved: BTreeMap::new(),
+            duration: None,
             dt: 0.0,
             gpu: None,
         }
     }
 }
 
-/// Clé du pool de textures : résolution et format.
-type ClePool = (u32, u32, TextureFormat);
+/// Texture pool key: resolution and format.
+type PoolKey = (u32, u32, TextureFormat);
 
-/// Usages d'une texture de nœud : lecture par shader, cible de rendu, copie. `STORAGE_BINDING`
-/// n'est ajouté que si wgpu garantit l'écriture par stockage pour ce format (table
-/// `guaranteed_format_features`, valable sur tout appareil) : sinon la création échouerait.
-pub(crate) fn usages_noeud(format: TextureFormat) -> wgpu::TextureUsages {
+/// Usages of a node texture: shader read, render target, copy. `STORAGE_BINDING` is only
+/// added if wgpu guarantees storage writes for this format (`guaranteed_format_features`
+/// table, valid on any device): otherwise creation would fail.
+pub(crate) fn node_usages(format: TextureFormat) -> wgpu::TextureUsages {
     let base = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
-    let stockage = format_wgpu(format)
+    let storage = wgpu_format(format)
         .guaranteed_format_features(wgpu::Features::empty())
         .allowed_usages
         .contains(wgpu::TextureUsages::STORAGE_BINDING);
-    if stockage { base | wgpu::TextureUsages::STORAGE_BINDING } else { base }
+    if storage { base | wgpu::TextureUsages::STORAGE_BINDING } else { base }
 }
 
-/// Crée une texture de nœud (cible de rendu, lisible par les shaders et copiable).
-pub(crate) fn creer_texture(
+/// Creates a node texture (render target, readable by shaders and copyable).
+pub(crate) fn create_texture(
     device: &wgpu::Device,
-    largeur: u32,
-    hauteur: u32,
+    width: u32,
+    height: u32,
     format: TextureFormat,
     label: &str,
-) -> TextureNoeud {
+) -> NodeTexture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
-        size: wgpu::Extent3d { width: largeur.max(1), height: hauteur.max(1), depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width: width.max(1), height: height.max(1), depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: format_wgpu(format),
-        usage: usages_noeud(format),
+        format: wgpu_format(format),
+        usage: node_usages(format),
         view_formats: &[],
     });
-    let vue = texture.create_view(&Default::default());
-    TextureNoeud { texture, vue, largeur: largeur.max(1), hauteur: hauteur.max(1), format }
+    let view = texture.create_view(&Default::default());
+    NodeTexture { texture, view, width: width.max(1), height: height.max(1), format }
 }
 
-/// Texture d'un nœud évalué, en suivant les relais jusqu'à la source.
-fn texture_de(etats: &BTreeMap<NodeId, EtatNoeud>, node: NodeId) -> Option<&TextureNoeud> {
-    let etat = etats.get(&node)?;
-    match etat.source {
-        Some(s) => texture_de(etats, s),
-        None => etat.texture.as_ref().filter(|_| etat.evalue),
+/// Texture of an evaluated node, following relays back to the source.
+fn texture_of(states: &BTreeMap<NodeId, NodeState>, node: NodeId) -> Option<&NodeTexture> {
+    let state = states.get(&node)?;
+    match state.source {
+        Some(s) => texture_of(states, s),
+        None => state.texture.as_ref().filter(|_| state.evaluated),
     }
 }
 
-/// Moteur de rendu : possède (ou partage) un device wgpu et l'état d'évaluation.
+/// Rendering engine: owns (or shares) a wgpu device and the evaluation state.
 pub struct Engine {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    /// Résolution du projet imposée (à la place de celle du graphe), voir [`Engine::set_resolution`].
-    resolution_forcee: Option<[u32; 2]>,
-    /// Résolution du projet de la dernière évaluation.
+    /// Forced project resolution (instead of the graph's), see [`Engine::set_resolution`].
+    forced_resolution: Option<[u32; 2]>,
+    /// Project resolution of the last evaluation.
     resolution: [u32; 2],
-    pool: HashMap<ClePool, Vec<TextureNoeud>>,
-    textures_creees: usize,
-    etats: BTreeMap<NodeId, EtatNoeud>,
-    ressources: Ressources,
-    /// Dossier du fichier projet : base des chemins relatifs (images, vidéos).
-    dossier_projet: Option<PathBuf>,
-    /// État Ableton lu par les nœuds `ableton.*` (`None` : valeurs neutres).
+    pool: HashMap<PoolKey, Vec<NodeTexture>>,
+    created_textures: usize,
+    states: BTreeMap<NodeId, NodeState>,
+    resources: Resources,
+    /// Folder of the project file: base for relative paths (images, videos).
+    project_folder: Option<PathBuf>,
+    /// Ableton state read by the `ableton.*` nodes (`None`: neutral values).
     ableton: Option<LinkSnapshot>,
-    /// Vrai depuis le dernier [`Engine::set_ableton`] : les nœuds temporels sont recalculés même
-    /// si le temps n'a pas changé.
-    ableton_modifie: bool,
-    /// Requêtes de temps GPU (`None` : le périphérique n'a pas `TIMESTAMP_QUERY`).
-    mesure: Option<MesureGpu>,
-    /// Dernières mesures GPU relues (nœuds, aperçus), voir [`TempsGpu`].
-    gpu: TempsGpu,
-    /// Instants des dernières images de sortie réellement nouvelles (voir [`Engine::cadence_sortie`]).
-    images_sortie: std::collections::VecDeque<Instant>,
+    /// True since the last [`Engine::set_ableton`]: time-dependent nodes are recomputed even
+    /// if the time did not change.
+    ableton_changed: bool,
+    /// GPU timestamp queries (`None`: the device lacks `TIMESTAMP_QUERY`).
+    timer: Option<GpuTimer>,
+    /// Last GPU measurements read back (nodes, previews), see [`GpuTimes`].
+    gpu: GpuTimes,
+    /// Instants of the last output frames that were actually new (see [`Engine::output_frame_rate`]).
+    output_frames: std::collections::VecDeque<Instant>,
 }
 
-/// Dernières mesures GPU relues. Les nœuds et la réduction des aperçus sont mesurés sur des
-/// encodeurs distincts : les deux valeurs peuvent venir d'images différentes.
+/// Last GPU measurements read back. Nodes and the preview reduction are measured on separate
+/// encoders: the two values may come from different frames.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
-struct TempsGpu {
-    /// Temps GPU des nœuds de la dernière image où au moins un nœud a été recalculé.
-    noeuds: Option<Duration>,
-    /// Temps GPU de la dernière réduction des aperçus mesurée.
-    apercus: Option<Duration>,
-    /// Vrai si la dernière image de nœuds relue a recalculé au moins un nœud (`noeuds` est son
-    /// coût) ; faux si elle a tout réutilisé ou si aucune n'a encore été relue.
-    courant: bool,
+struct GpuTimes {
+    /// GPU time of the nodes of the last frame in which at least one node was recomputed.
+    nodes: Option<Duration>,
+    /// GPU time of the last measured preview reduction.
+    previews: Option<Duration>,
+    /// True if the last node frame read back recomputed at least one node (`nodes` is its
+    /// cost); false if it reused everything or if none has been read back yet.
+    current: bool,
 }
 
-impl TempsGpu {
-    fn integrer(&mut self, m: &MesuresImage) {
-        if m.apercus {
-            self.apercus = Some(m.total);
-        } else if m.noeuds.is_empty() {
-            // Image entièrement réutilisée : rien de mesuré, on garde la dernière valeur.
-            self.courant = false;
+impl GpuTimes {
+    fn integrate(&mut self, m: &FrameTimings) {
+        if m.previews {
+            self.previews = Some(m.total);
+        } else if m.nodes.is_empty() {
+            // Frame entirely reused: nothing measured, keep the last value.
+            self.current = false;
         } else {
-            self.noeuds = Some(m.total);
-            self.courant = true;
+            self.nodes = Some(m.total);
+            self.current = true;
         }
     }
 
-    /// Nœuds plus aperçus, `None` tant que rien n'a été mesuré.
+    /// Nodes and previews combined, `None` as long as nothing has been measured.
     fn image(&self) -> Option<Duration> {
-        match (self.noeuds, self.apercus) {
+        match (self.nodes, self.previews) {
             (None, None) => None,
             (a, b) => Some(a.unwrap_or_default() + b.unwrap_or_default()),
         }
@@ -269,32 +269,32 @@ impl TempsGpu {
 }
 
 impl Engine {
-    /// Moteur sur un device et une queue fournis par l'appelant (partagés avec l'interface).
+    /// Engine on a device and queue provided by the caller (shared with the UI).
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let ressources = Ressources::new(&device);
-        let mesure = MesureGpu::new(&device, &queue);
+        let resources = Resources::new(&device);
+        let timer = GpuTimer::new(&device, &queue);
         Self {
             device,
             queue,
-            resolution_forcee: None,
+            forced_resolution: None,
             resolution: projekt_graph::resolution::DEFAULT_PROJECT_RESOLUTION,
             pool: HashMap::new(),
-            textures_creees: 0,
-            etats: BTreeMap::new(),
-            ressources,
-            dossier_projet: None,
+            created_textures: 0,
+            states: BTreeMap::new(),
+            resources,
+            project_folder: None,
             ableton: None,
-            ableton_modifie: false,
-            mesure,
-            gpu: TempsGpu::default(),
-            images_sortie: std::collections::VecDeque::new(),
+            ableton_changed: false,
+            timer,
+            gpu: GpuTimes::default(),
+            output_frames: std::collections::VecDeque::new(),
         }
     }
 
-    /// Moteur autonome avec son propre adaptateur (tests, export hors ligne), créé par
-    /// [`creer_headless`] : même backend que la CLI (`PROJEKT_BACKEND`).
+    /// Standalone engine with its own adapter (tests, offline export), created by
+    /// [`new_headless`]: same backend as the CLI (`PROJEKT_BACKEND`).
     pub fn new_headless() -> Result<Self, EngineError> {
-        let h = creer_headless()?;
+        let h = new_headless()?;
         Ok(Self::new(h.device, h.queue))
     }
 
@@ -306,534 +306,533 @@ impl Engine {
         &self.queue
     }
 
-    /// Résolution du projet utilisée par la dernière évaluation (celle du graphe, ou celle
-    /// imposée par [`Engine::set_resolution`]).
+    /// Project resolution used by the last evaluation (the graph's, or the one forced by
+    /// [`Engine::set_resolution`]).
     pub fn resolution(&self) -> (u32, u32) {
         (self.resolution[0], self.resolution[1])
     }
 
-    /// Impose la résolution du projet, à la place de celle du graphe (tests, export). Les
-    /// nœuds dont la résolution en dépend sont recalculés à la prochaine évaluation.
-    pub fn set_resolution(&mut self, largeur: u32, hauteur: u32) {
-        let r = [largeur.max(1), hauteur.max(1)];
-        self.resolution_forcee = Some(r);
+    /// Forces the project resolution, instead of the graph's (tests, export). Nodes whose
+    /// resolution depends on it are recomputed at the next evaluation.
+    pub fn set_resolution(&mut self, width: u32, height: u32) {
+        let r = [width.max(1), height.max(1)];
+        self.forced_resolution = Some(r);
         self.resolution = r;
     }
 
-    /// Revient à la résolution du projet portée par le graphe.
-    pub fn resolution_du_graphe(&mut self) {
-        self.resolution_forcee = None;
+    /// Goes back to the project resolution carried by the graph.
+    pub fn graph_resolution(&mut self) {
+        self.forced_resolution = None;
     }
 
-    /// Dossier du fichier projet : les chemins relatifs des nœuds image et vidéo s'y lisent.
-    /// Les nœuds sont recalculés si le dossier change.
-    pub fn set_dossier_projet(&mut self, dossier: Option<&Path>) {
-        if self.dossier_projet.as_deref() != dossier {
-            self.dossier_projet = dossier.map(Path::to_path_buf);
+    /// Folder of the project file: relative paths of image and video nodes are read from it.
+    /// Nodes are recomputed if the folder changes.
+    pub fn set_project_folder(&mut self, folder: Option<&Path>) {
+        if self.project_folder.as_deref() != folder {
+            self.project_folder = folder.map(Path::to_path_buf);
         }
     }
 
-    pub fn dossier_projet(&self) -> Option<&Path> {
-        self.dossier_projet.as_deref()
+    pub fn project_folder(&self) -> Option<&Path> {
+        self.project_folder.as_deref()
     }
 
-    /// Information affichable sur le nœud (accélérateur, résolution, cadence d'une vidéo...).
+    /// Information displayable on the node (accelerator, resolution, frame rate of a video...).
     pub fn info(&self, node: NodeId) -> Option<&str> {
-        self.etats.get(&node)?.info.as_deref()
+        self.states.get(&node)?.info.as_deref()
     }
 
-    /// Nombre de textures de nœud créées depuis le début (pour vérifier la réutilisation).
-    pub fn textures_creees(&self) -> usize {
-        self.textures_creees
+    /// Number of node textures created so far (to check reuse).
+    pub fn created_textures(&self) -> usize {
+        self.created_textures
     }
 
-    /// Textures libres dans le pool (toutes résolutions et formats confondus).
-    pub fn textures_libres(&self) -> usize {
+    /// Free textures in the pool (all resolutions and formats combined).
+    pub fn free_textures(&self) -> usize {
         self.pool.values().map(Vec::len).sum()
     }
 
-    /// Texture de sortie d'un nœud, en suivant les relais (`output.screen`) jusqu'à la source.
-    fn texture_noeud(&self, node: NodeId) -> Option<&TextureNoeud> {
-        texture_de(&self.etats, node)
+    /// Output texture of a node, following relays (`output.screen`) back to the source.
+    fn node_texture(&self, node: NodeId) -> Option<&NodeTexture> {
+        texture_of(&self.states, node)
     }
 
-    /// Texture d'une sortie secondaire d'un nœud (ex. « mouvement » de `texture.video`), si
-    /// l'opérateur en a produit une ; pour la sortie principale, c'est la texture du nœud.
-    pub fn texture_port(&self, node: NodeId, port: &str) -> Option<&TextureNoeud> {
-        let etat = self.etats.get(&node)?;
-        if let Some(t) = etat.extras.get(port) {
+    /// Texture of a secondary output of a node (e.g. the "motion" output of `texture.video`),
+    /// if the operator produced one; for the primary output, it is the node's texture.
+    pub fn port_texture(&self, node: NodeId, port: &str) -> Option<&NodeTexture> {
+        let state = self.states.get(&node)?;
+        if let Some(t) = state.extras.get(port) {
             return Some(t);
         }
-        // Une sortie secondaire que l'opérateur n'a pas (encore) produite n'a pas de texture :
-        // elle ne doit pas retomber sur l'image principale.
-        let principale = registry().get(&etat.kind).and_then(|d| d.outputs.first()).is_none_or(|p| p.name == port);
-        if principale { self.texture_noeud(node) } else { None }
+        // A secondary output the operator has not (yet) produced has no texture: it must not
+        // fall back to the primary image.
+        let primary = registry().get(&state.kind).and_then(|d| d.outputs.first()).is_none_or(|p| p.name == port);
+        if primary { self.node_texture(node) } else { None }
     }
 
     pub fn texture_view(&self, node: NodeId) -> Option<&wgpu::TextureView> {
-        self.texture_noeud(node).map(|t| &t.vue)
+        self.node_texture(node).map(|t| &t.view)
     }
 
     pub fn texture(&self, node: NodeId) -> Option<&wgpu::Texture> {
-        self.texture_noeud(node).map(|t| &t.texture)
+        self.node_texture(node).map(|t| &t.texture)
     }
 
-    /// Taille (largeur, hauteur) de la texture d'un nœud.
-    pub fn taille(&self, node: NodeId) -> Option<(u32, u32)> {
-        self.texture_noeud(node).map(|t| (t.largeur, t.hauteur))
+    /// Size (width, height) of a node's texture.
+    pub fn size(&self, node: NodeId) -> Option<(u32, u32)> {
+        self.node_texture(node).map(|t| (t.width, t.height))
     }
 
-    /// Format de la texture d'un nœud.
+    /// Format of a node's texture.
     pub fn format(&self, node: NodeId) -> Option<TextureFormat> {
-        self.texture_noeud(node).map(|t| t.format)
+        self.node_texture(node).map(|t| t.format)
     }
 
-    /// Dernière erreur du nœud (compilation du shader, entrée manquante...), ou `None`.
-    pub fn erreur(&self, node: NodeId) -> Option<&str> {
-        self.etats.get(&node)?.erreur.as_deref()
+    /// Last error of the node (shader compilation, missing input...), or `None`.
+    pub fn error(&self, node: NodeId) -> Option<&str> {
+        self.states.get(&node)?.error.as_deref()
     }
 
-    /// Nœuds sans erreur dont l'opérateur attend encore une donnée externe (première image
-    /// d'une vidéo, voir [`operateur::Operateur::pret`]).
-    pub fn en_attente_de_donnees(&self) -> Vec<NodeId> {
-        self.etats
+    /// Error-free nodes whose operator is still waiting for external data (first frame of a
+    /// video, see [`operator::Operator::ready`]).
+    pub fn awaiting_data(&self) -> Vec<NodeId> {
+        self.states
             .iter()
-            .filter(|(_, e)| e.erreur.is_none() && e.operateur.as_ref().is_some_and(|o| !o.pret()))
+            .filter(|(_, e)| e.error.is_none() && e.operator.as_ref().is_some_and(|o| !o.ready()))
             .map(|(id, _)| *id)
             .collect()
     }
 
-    /// Avertissement non bloquant du nœud (canal d'une liaison introuvable : le paramètre
-    /// garde alors sa valeur de base), ou `None`.
-    pub fn avertissement(&self, node: NodeId) -> Option<&str> {
-        self.etats.get(&node)?.avertissement.as_deref()
+    /// Non-blocking warning of the node (channel of a binding not found: the parameter then
+    /// keeps its base value), or `None`.
+    pub fn warning(&self, node: NodeId) -> Option<&str> {
+        self.states.get(&node)?.warning.as_deref()
     }
 
-    /// Niveau RMS capté avant gain par un nœud d'analyse audio : `None` si le nœud ne capte pas de
-    /// périphérique ouvert (source fichier, entrée absente ou en cours d'ouverture).
-    pub fn niveau_capte(&self, node: NodeId) -> Option<f32> {
-        self.etats.get(&node)?.niveau_capte
+    /// RMS level captured before gain by an audio analysis node: `None` if the node is not
+    /// capturing from an open device (file source, missing input or input still opening).
+    pub fn captured_level(&self, node: NodeId) -> Option<f32> {
+        self.states.get(&node)?.captured_level
     }
 
-    /// Valeur courante d'un paramètre lié à un canal, telle que le dernier calcul l'a utilisée
-    /// (`None` si le paramètre n'est pas lié, ou son canal absent).
-    pub fn valeur_liee(&self, node: NodeId, param: &str) -> Option<&ParamValue> {
-        self.etats.get(&node)?.resolus.get(param)
+    /// Current value of a parameter bound to a channel, as the last computation used it
+    /// (`None` if the parameter is not bound, or its channel is missing).
+    pub fn bound_value(&self, node: NodeId, param: &str) -> Option<&ParamValue> {
+        self.states.get(&node)?.resolved.get(param)
     }
 
-    /// Durée CPU du dernier recalcul du nœud (encodage et soumission).
-    pub fn temps_calcul(&self, node: NodeId) -> Option<Duration> {
-        self.etats.get(&node)?.duree
+    /// CPU duration of the node's last recomputation (encoding and submission).
+    pub fn compute_time(&self, node: NodeId) -> Option<Duration> {
+        self.states.get(&node)?.duration
     }
 
-    /// Pas de temps transmis au dernier calcul du nœud : le temps écoulé depuis son calcul
-    /// précédent (voir [`Contexte::dt`]).
+    /// Time step passed to the node's last computation: the time elapsed since its previous
+    /// computation (see [`Context::dt`]).
     pub fn dt(&self, node: NodeId) -> Option<f32> {
-        self.etats.get(&node).map(|e| e.dt)
+        self.states.get(&node).map(|e| e.dt)
     }
 
-    /// Vrai si les temps GPU sont mesurés (le périphérique a `TIMESTAMP_QUERY`).
-    pub fn mesure_gpu_disponible(&self) -> bool {
-        self.mesure.is_some()
+    /// True if GPU times are measured (the device has `TIMESTAMP_QUERY`).
+    pub fn gpu_timing_available(&self) -> bool {
+        self.timer.is_some()
     }
 
-    /// Description du mode de mesure GPU (pour l'interface et le MCP).
-    pub fn mode_mesure_gpu(&self) -> &'static str {
-        self.mesure.as_ref().map_or("indisponible (requêtes de temps non gérées par le GPU)", MesureGpu::mode)
+    /// Description of the GPU measurement mode (for the UI and the MCP).
+    pub fn gpu_timing_mode(&self) -> &'static str {
+        self.timer.as_ref().map_or("indisponible (requêtes de temps non gérées par le GPU)", GpuTimer::mode)
     }
 
-    /// Relectures GPU échouées depuis le lancement (la mesure continue sur les tampons libérés).
-    pub fn echecs_mesure_gpu(&self) -> u32 {
-        self.mesure.as_ref().map_or(0, MesureGpu::echecs)
+    /// GPU readbacks that failed since launch (measurement continues on the freed buffers).
+    pub fn gpu_timing_failures(&self) -> u32 {
+        self.timer.as_ref().map_or(0, GpuTimer::failures)
     }
 
-    /// Temps GPU des nœuds recalculés de la dernière image qui en a recalculé, plus la dernière
-    /// réduction des aperçus (lecture différée de une à deux images). Une image entièrement
-    /// réutilisée ne change pas la valeur. La présentation egui n'est pas comptée.
-    pub fn gpu_image(&self) -> Option<Duration> {
+    /// GPU time of the recomputed nodes of the last frame that recomputed any, and the last
+    /// preview reduction (read back one to two frames later). A frame that is entirely reused
+    /// does not change the value. egui presentation is not counted.
+    pub fn gpu_frame(&self) -> Option<Duration> {
         self.gpu.image()
     }
 
-    /// Vrai si [`Engine::gpu_image`] vient de la dernière image mesurée : faux quand cette image
-    /// a été entièrement réutilisée (pause, scène statique), la valeur affichée est alors une
-    /// mesure ancienne.
-    pub fn gpu_image_courante(&self) -> bool {
-        self.gpu.courant
+    /// True if [`Engine::gpu_frame`] comes from the last measured frame: false when that frame
+    /// was entirely reused (pause, static scene), in which case the displayed value is an old
+    /// measurement.
+    pub fn gpu_frame_current(&self) -> bool {
+        self.gpu.current
     }
 
-    /// Commence la mesure GPU de la réduction des aperçus sur son propre encodeur.
-    pub fn commencer_mesure_apercus(&mut self, encodeur: &mut wgpu::CommandEncoder) -> Option<mesure_gpu::ImageMesuree> {
-        self.mesure.as_mut().and_then(|m| m.commencer_apercus(encodeur))
+    /// Starts the GPU measurement of the preview reduction on its own encoder.
+    pub fn begin_preview_timing(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<gpu_timing::TimedFrame> {
+        self.timer.as_mut().and_then(|m| m.begin_previews(encoder))
     }
 
-    /// Termine l'encodage de la mesure des aperçus (avant `finish()`).
-    pub fn terminer_mesure_apercus(&mut self, image: &mesure_gpu::ImageMesuree, encodeur: &mut wgpu::CommandEncoder) {
-        if let Some(m) = self.mesure.as_mut() {
-            m.fin_apercus(image, encodeur);
-            m.terminer(image, encodeur);
+    /// Finishes encoding the preview measurement (before `finish()`).
+    pub fn end_preview_timing(&mut self, image: &gpu_timing::TimedFrame, encoder: &mut wgpu::CommandEncoder) {
+        if let Some(m) = self.timer.as_mut() {
+            m.end_previews(image, encoder);
+            m.finish(image, encoder);
         }
     }
 
-    /// Demande la relecture de la mesure des aperçus (après `submit`).
-    pub fn soumis_mesure_apercus(&mut self, image: mesure_gpu::ImageMesuree) {
-        if let Some(m) = self.mesure.as_mut() {
-            m.apres_soumission(image);
+    /// Requests the readback of the preview measurement (after `submit`).
+    pub fn submitted_preview_timing(&mut self, image: gpu_timing::TimedFrame) {
+        if let Some(m) = self.timer.as_mut() {
+            m.after_submission(image);
         }
     }
 
-    /// Cadence réelle de la sortie (images par seconde) : nombre de nouvelles images produites par
-    /// les nœuds `output.screen` pendant la dernière seconde. Distincte de la cadence de l'interface :
-    /// une sortie qui ne change pas ne produit pas de nouvelle image.
-    pub fn cadence_sortie(&self) -> f32 {
-        let maintenant = Instant::now();
-        self.images_sortie.iter().filter(|t| maintenant.duration_since(**t) < Duration::from_secs(1)).count() as f32
+    /// Actual output frame rate (frames per second): number of new frames produced by the
+    /// `output.screen` nodes during the last second. Distinct from the UI frame rate: an
+    /// output that does not change produces no new frame.
+    pub fn output_frame_rate(&self) -> f32 {
+        let now = Instant::now();
+        self.output_frames.iter().filter(|t| now.duration_since(**t) < Duration::from_secs(1)).count() as f32
     }
 
-    /// Dernier temps GPU mesuré d'un nœud (mis à jour à chaque recalcul mesuré du nœud ; effacé
-    /// quand le nœud n'est plus évalué).
-    pub fn cout_gpu(&self, node: NodeId) -> Option<Duration> {
-        self.etats.get(&node)?.gpu
+    /// Last GPU time measured for a node (updated at each measured recomputation of the node;
+    /// cleared when the node is no longer evaluated).
+    pub fn gpu_cost(&self, node: NodeId) -> Option<Duration> {
+        self.states.get(&node)?.gpu
     }
 
-    /// Coûts GPU mesurés de tous les nœuds, du plus lourd au plus léger.
-    pub fn couts_gpu(&self) -> Vec<(NodeId, Duration)> {
-        let mut v: Vec<(NodeId, Duration)> = self.etats.iter().filter_map(|(id, e)| Some((*id, e.gpu?))).collect();
+    /// Measured GPU costs of all nodes, from heaviest to lightest.
+    pub fn gpu_costs(&self) -> Vec<(NodeId, Duration)> {
+        let mut v: Vec<(NodeId, Duration)> = self.states.iter().filter_map(|(id, e)| Some((*id, e.gpu?))).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         v
     }
 
-    /// Relit sans attendre les mesures GPU terminées et les range dans les états des nœuds.
-    pub fn relever_gpu(&mut self) {
-        let Some(mesure) = self.mesure.as_mut() else { return };
-        let mesures = mesure.relever(&self.device);
-        self.ranger_mesures_gpu(mesures);
+    /// Reads back finished GPU measurements without waiting and stores them in the node states.
+    pub fn collect_gpu(&mut self) {
+        let Some(timer) = self.timer.as_mut() else { return };
+        let measurements = timer.collect(&self.device);
+        self.store_gpu_measurements(measurements);
     }
 
-    /// Range des mesures relues : totaux de l'image et des aperçus, temps de chaque nœud.
-    fn ranger_mesures_gpu(&mut self, mesures: Vec<MesuresImage>) {
-        for m in mesures {
-            self.gpu.integrer(&m);
-            for (id, d) in m.noeuds {
-                if let Some(e) = self.etats.get_mut(&id) {
+    /// Stores measurements read back: frame and preview totals, time of each node.
+    fn store_gpu_measurements(&mut self, measurements: Vec<FrameTimings>) {
+        for m in measurements {
+            self.gpu.integrate(&m);
+            for (id, d) in m.nodes {
+                if let Some(e) = self.states.get_mut(&id) {
                     e.gpu = Some(d);
                 }
             }
         }
     }
 
-    /// Valeur scalaire d'un nœud Valeur (ex. `value.lfo`) : premier canal du nœud.
-    pub fn valeur(&self, node: NodeId) -> Option<f32> {
-        self.canaux(node).first().map(|(_, v)| *v)
+    /// Scalar value of a Value node (e.g. `value.lfo`): the node's first channel.
+    pub fn value(&self, node: NodeId) -> Option<f32> {
+        self.channels(node).first().map(|(_, v)| *v)
     }
 
-    /// Géométrie produite par un nœud Geometrie (`None` s'il n'en a pas encore produit).
-    pub fn geometrie(&self, node: NodeId) -> Option<&Rc<Geometrie>> {
-        self.etats.get(&node)?.geometrie.as_ref()
+    /// Geometry produced by a Geometry node (`None` if it has not produced any yet).
+    pub fn geometry(&self, node: NodeId) -> Option<&Rc<Geometry>> {
+        self.states.get(&node)?.geometry.as_ref()
     }
 
-    /// Canaux nommés d'un nœud Canaux (vide si le nœud n'en produit pas ou n'est pas évalué).
-    pub fn canaux(&self, node: NodeId) -> &[(String, f32)] {
-        self.etats.get(&node).map_or(&[], |e| e.canaux.as_slice())
+    /// Named channels of a Channels node (empty if the node produces none or is not evaluated).
+    pub fn channels(&self, node: NodeId) -> &[(String, f32)] {
+        self.states.get(&node).map_or(&[], |e| e.channels.as_slice())
     }
 
-    fn prendre_texture(&mut self, s: TextureOutput) -> TextureNoeud {
+    fn take_texture(&mut self, s: TextureOutput) -> NodeTexture {
         if let Some(t) = self.pool.get_mut(&(s.width, s.height, s.format)).and_then(Vec::pop) {
             return t;
         }
-        self.textures_creees += 1;
-        creer_texture(&self.device, s.width, s.height, s.format, "projekt.noeud")
+        self.created_textures += 1;
+        create_texture(&self.device, s.width, s.height, s.format, "projekt.node")
     }
 
-    fn rendre_texture(&mut self, t: TextureNoeud) {
-        self.pool.entry((t.largeur, t.hauteur, t.format)).or_default().push(t);
+    fn return_texture(&mut self, t: NodeTexture) {
+        self.pool.entry((t.width, t.height, t.format)).or_default().push(t);
     }
 
-    /// Fournit l'état Ableton de l'image suivante (`None` : les nœuds `ableton.*` rendent des
-    /// valeurs neutres). L'application le renouvelle à chaque image ; le headless et les tests
-    /// y injectent un état simulé (voir `LinkState::apply`).
-    pub fn set_ableton(&mut self, etat: Option<LinkSnapshot>) {
-        self.ableton = etat;
-        self.ableton_modifie = true;
+    /// Provides the Ableton state for the next frame (`None`: the `ableton.*` nodes return
+    /// neutral values). The application refreshes it every frame; headless mode and tests
+    /// inject a simulated state (see `LinkState::apply`).
+    pub fn set_ableton(&mut self, state: Option<LinkSnapshot>) {
+        self.ableton = state;
+        self.ableton_changed = true;
     }
 
-    /// Envoie une commande à l'opérateur d'un nœud déjà évalué (`play`, `pause`, `seek`
-    /// pour `audio.player`, avec la valeur en secondes). C'est l'API de l'interface et du MCP.
-    pub fn commande(&mut self, node: NodeId, nom: &str, valeur: f32) -> Result<(), String> {
-        let op = self.etats.get_mut(&node).and_then(|e| e.operateur.as_mut());
-        op.ok_or_else(|| "nœud non évalué ou sans opérateur".to_string())?.commande(nom, valeur)
+    /// Sends a command to the operator of an already evaluated node (`play`, `pause`, `seek`
+    /// for `audio.player`, with the value in seconds). This is the API for the UI and the MCP.
+    pub fn command(&mut self, node: NodeId, name: &str, value: f32) -> Result<(), String> {
+        let op = self.states.get_mut(&node).and_then(|e| e.operator.as_mut());
+        op.ok_or_else(|| "nœud non évalué ou sans opérateur".to_string())?.command(name, value)
     }
 
-    /// Dernier état Ableton fourni, s'il y en a un.
+    /// Last Ableton state provided, if any.
     pub fn ableton(&self) -> Option<&LinkSnapshot> {
         self.ableton.as_ref()
     }
 
-    /// Évalue les nœuds nécessaires aux `sorties` pour l'instant `temps` (secondes).
-    pub fn evaluate(&mut self, graph: &Graph, temps: f32, sorties: &[NodeId]) -> Result<EvalReport, EngineError> {
-        let ordre = graph.evaluation_order(sorties)?;
-        // Un nœud qui n'est plus évalué n'a plus de coût GPU courant : son dernier coût est effacé.
-        let evalues: HashSet<NodeId> = ordre.iter().copied().collect();
-        for (id, e) in self.etats.iter_mut() {
-            if !evalues.contains(id) {
+    /// Evaluates the nodes needed by `outputs` at instant `time` (seconds).
+    pub fn evaluate(&mut self, graph: &Graph, time: f32, outputs: &[NodeId]) -> Result<EvalReport, EngineError> {
+        let order = graph.evaluation_order(outputs)?;
+        // A node that is no longer evaluated has no current GPU cost: its last cost is cleared.
+        let evaluated_ids: HashSet<NodeId> = order.iter().copied().collect();
+        for (id, e) in self.states.iter_mut() {
+            if !evaluated_ids.contains(id) {
                 e.gpu = None;
             }
         }
-        let projet = self.resolution_forcee.unwrap_or(graph.resolution());
-        self.resolution = projet;
-        let ableton_modifie = std::mem::take(&mut self.ableton_modifie);
+        let project = self.forced_resolution.unwrap_or(graph.resolution());
+        self.resolution = project;
+        let ableton_changed = std::mem::take(&mut self.ableton_changed);
 
-        // Nœuds disparus du graphe (ou changés de type) : leur texture retourne au pool.
-        let a_retirer: Vec<NodeId> = self
-            .etats
+        // Nodes gone from the graph (or changed kind): their texture goes back to the pool.
+        let to_remove: Vec<NodeId> = self
+            .states
             .iter()
             .filter(|(id, e)| graph.node(**id).is_none_or(|n| n.kind != e.kind))
             .map(|(id, _)| *id)
             .collect();
-        for id in a_retirer {
-            if let Some(e) = self.etats.remove(&id)
+        for id in to_remove {
+            if let Some(e) = self.states.remove(&id)
                 && let Some(t) = e.texture
             {
-                self.rendre_texture(t);
+                self.return_texture(t);
             }
         }
 
-        // Nœuds de l'ordre pas encore traités pendant cette image (voir `Contexte::texture_precedente`).
-        let mut en_attente: HashSet<NodeId> = ordre.iter().copied().collect();
-        let mut rapport = EvalReport::default();
-        let mut encodeur =
-            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.image") });
-        self.relever_gpu();
-        // Mesure GPU commencée au premier nœud recalculé seulement : une image entièrement
-        // réutilisée ne pose aucun marqueur et ne soumet rien.
-        let mut image_gpu = None;
-        let mut mesure_commencee = false;
+        // Nodes of the order not yet processed during this frame (see `Context::previous_texture`).
+        let mut pending: HashSet<NodeId> = order.iter().copied().collect();
+        let mut report = EvalReport::default();
+        let mut encoder =
+            self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.frame") });
+        self.collect_gpu();
+        // GPU measurement started at the first recomputed node only: a frame that is entirely
+        // reused places no marker and submits nothing.
+        let mut frame_timing = None;
+        let mut timing_started = false;
 
-        for id in ordre {
-            en_attente.remove(&id);
-            let noeud = graph.node(id).expect("nœud de l'ordre topologique");
-            let def = registry().get(&noeud.kind);
-            // Paramètres liés : valeur du canal source (échelle, décalage, plage), sinon base.
-            let mut resolus: BTreeMap<String, ParamValue> = BTreeMap::new();
-            let mut avertissements: Vec<String> = Vec::new();
-            for (param, l) in &noeud.bindings {
-                let Some(base) = noeud.params.get(param).cloned().or_else(|| {
+        for id in order {
+            pending.remove(&id);
+            let node = graph.node(id).expect("node from the topological order");
+            let def = registry().get(&node.kind);
+            // Bound parameters: value of the source channel (scale, offset, range), otherwise base.
+            let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
+            let mut warnings: Vec<String> = Vec::new();
+            for (param, l) in &node.bindings {
+                let Some(base) = node.params.get(param).cloned().or_else(|| {
                     def.and_then(|k| k.param(param)).map(|p| p.default.clone())
                 }) else {
                     continue;
                 };
-                let canal = self
-                    .etats
+                let channel = self
+                    .states
                     .get(&l.source)
-                    .and_then(|e| e.canaux.iter().find(|(n, _)| *n == l.channel))
+                    .and_then(|e| e.channels.iter().find(|(n, _)| *n == l.channel))
                     .map(|(_, v)| *v);
-                match canal {
+                match channel {
                     Some(v) => {
                         let pd = def.and_then(|k| k.param(param));
-                        resolus.insert(param.clone(), valeur_liee(&base, l.apply(v), pd));
+                        resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
                     }
-                    None => avertissements.push(format!(
+                    None => warnings.push(format!(
                         "paramètre « {param} » : canal « {} » introuvable sur le nœud {}, valeur de base utilisée",
                         l.channel, l.source.0
                     )),
                 }
             }
-            let avertissement = (!avertissements.is_empty()).then(|| avertissements.join(" ; "));
-            let params = Params::new(noeud, def).avec_resolus(&resolus);
-            // Entrées du graphe aplati : les ports de composant traversés, sans copie.
+            let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
+            let params = Params::new(node, def).with_resolved(&resolved);
+            // Inputs of the flattened graph: component ports are traversed, without copying.
             let ports: BTreeMap<String, projekt_graph::PortRef> = graph.effective_input_ports(id);
-            let liens: BTreeMap<String, NodeId> = ports.iter().map(|(k, p)| (k.clone(), p.node)).collect();
-            let spec = graph.resolve_texture_output(id, projet, |a| self.etats.get(&a).and_then(|e| e.spec));
+            let links: BTreeMap<String, NodeId> = ports.iter().map(|(k, p)| (k.clone(), p.node)).collect();
+            let spec = graph.resolve_texture_output(id, project, |a| self.states.get(&a).and_then(|e| e.spec));
 
-            // Signature : type, paramètres, liens entrants, version de chaque amont, sortie.
+            // Signature: kind, parameters, incoming links, version of each upstream node, output.
             let mut h = DefaultHasher::new();
-            noeud.kind.hash(&mut h);
-            format!("{:?}", noeud.params).hash(&mut h);
-            format!("{resolus:?}").hash(&mut h);
-            for l in noeud.bindings.values() {
-                self.etats.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
+            node.kind.hash(&mut h);
+            format!("{:?}", node.params).hash(&mut h);
+            format!("{resolved:?}").hash(&mut h);
+            for l in node.bindings.values() {
+                self.states.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
             }
             for (port, src) in &ports {
                 port.hash(&mut h);
                 src.hash(&mut h);
-                self.etats.get(&src.node).map_or(0, |e| e.version).hash(&mut h);
+                self.states.get(&src.node).map_or(0, |e| e.version).hash(&mut h);
             }
             spec.hash(&mut h);
-            self.dossier_projet.hash(&mut h);
+            self.project_folder.hash(&mut h);
             let signature = h.finish();
 
-            let mut etat = match self.etats.remove(&id) {
+            let mut state = match self.states.remove(&id) {
                 Some(e) => e,
-                None => EtatNoeud::new(&noeud.kind, &self.device),
+                None => NodeState::new(&node.kind, &self.device),
             };
-            etat.avertissement = avertissement;
-            etat.resolus = resolus.clone();
-            let temporel = etat.operateur.as_ref().is_some_and(|op| op.temporel(&params));
-            // Un nœud qui attend une donnée externe (première image vidéo) est recalculé à chaque
-            // passe, même au même instant : c'est ainsi que son décodage avance.
-            let attend_donnee = etat.operateur.as_ref().is_some_and(|op| !op.pret());
-            let sale = !etat.evalue
-                || etat.signature != signature
-                || attend_donnee
-                || (temporel && (etat.temps != temps || ableton_modifie));
-            if !sale {
-                self.etats.insert(id, etat);
-                rapport.reutilises.push(id);
+            state.warning = warning;
+            state.resolved = resolved.clone();
+            let time_dependent = state.operator.as_ref().is_some_and(|op| op.time_dependent(&params));
+            // A node waiting for external data (first video frame) is recomputed on every pass,
+            // even at the same instant: this is how its decoding advances.
+            let waiting_for_data = state.operator.as_ref().is_some_and(|op| !op.ready());
+            let dirty = !state.evaluated
+                || state.signature != signature
+                || waiting_for_data
+                || (time_dependent && (state.time != time || ableton_changed));
+            if !dirty {
+                self.states.insert(id, state);
+                report.reused.push(id);
                 continue;
             }
 
-            if !mesure_commencee {
-                mesure_commencee = true;
-                image_gpu = self.mesure.as_mut().and_then(|m| m.commencer(&mut encodeur));
+            if !timing_started {
+                timing_started = true;
+                frame_timing = self.timer.as_mut().and_then(|m| m.begin(&mut encoder));
             }
-            // Pas de temps propre au nœud : le temps écoulé depuis son dernier calcul (et non
-            // depuis la dernière évaluation globale), pour qu'un nœud évalué moins souvent (aperçu
-            // animé) avance à la même vitesse qu'en sortie. Borné à une seconde : un saut de
-            // temps (retour en arrière, nœud longtemps non évalué) n'est pas lu comme une longue image.
-            let dt = if etat.evalue { (temps - etat.temps).clamp(0.0, 1.0) } else { 0.0 };
-            etat.dt = dt;
-            let debut = Instant::now();
-            // Texture de sortie à la résolution et au format résolus (recyclée si elle change).
+            // Per-node time step: the time elapsed since its last computation (not since the last
+            // global evaluation), so that a node evaluated less often (animated preview) advances
+            // at the same speed as in the output. Capped at one second: a time jump (going back,
+            // node not evaluated for a long time) is not read as a long frame.
+            let dt = if state.evaluated { (time - state.time).clamp(0.0, 1.0) } else { 0.0 };
+            state.dt = dt;
+            let start = Instant::now();
+            // Output texture at the resolved resolution and format (recycled if it changes).
             if let Some(s) = spec
-                && etat.texture.as_ref().is_none_or(|t| (t.largeur, t.hauteur, t.format) != (s.width, s.height, s.format))
+                && state.texture.as_ref().is_none_or(|t| (t.width, t.height, t.format) != (s.width, s.height, s.format))
             {
-                if let Some(t) = etat.texture.take() {
-                    self.rendre_texture(t);
+                if let Some(t) = state.texture.take() {
+                    self.return_texture(t);
                 }
-                etat.texture = Some(self.prendre_texture(s));
-                etat.image_valide = false;
+                state.texture = Some(self.take_texture(s));
+                state.image_valid = false;
             }
-            etat.spec = spec;
+            state.spec = spec;
 
-            // Entrées obligatoires sans lien : tolérées à l'édition, signalées ici sur le nœud.
-            let manquantes: Vec<&str> = def
+            // Required inputs with no link: tolerated while editing, reported here on the node.
+            let missing: Vec<&str> = def
                 .map(|k| {
                     k.inputs
                         .iter()
-                        .filter(|p| !p.optional && !liens.contains_key(&p.name))
+                        .filter(|p| !p.optional && !links.contains_key(&p.name))
                         .map(|p| p.name.as_str())
                         .collect()
                 })
                 .unwrap_or_default();
 
-            let mut change = false;
-            if !manquantes.is_empty() {
-                // Comme une erreur d'opérateur : dernière image (ou dernière source relayée)
-                // conservée, la sortie projecteur ne devient pas noire pendant qu'on
-                // rebranche un lien en live.
-                let pluriel = if manquantes.len() > 1 { "s" } else { "" };
-                etat.erreur = Some(format!("entrée{pluriel} non reliée{pluriel} : {}", manquantes.join(", ")));
-            } else if let Some(op) = etat.operateur.as_mut() {
-                let entrees: BTreeMap<String, Entree> = ports
+            let mut changed = false;
+            if !missing.is_empty() {
+                // Like an operator error: last frame (or last relayed source) kept, so the projector
+                // output does not go black while a link is rewired live.
+                let plural = if missing.len() > 1 { "s" } else { "" };
+                state.error = Some(format!("entrée{plural} non reliée{plural} : {}", missing.join(", ")));
+            } else if let Some(op) = state.operator.as_mut() {
+                let inputs: BTreeMap<String, Input> = ports
                     .iter()
                     .map(|(port, src)| {
                         let src_id = &src.node;
-                        let entree = Entree {
-                            texture: self.texture_port(*src_id, &src.port).cloned(),
-                            valeur: self.etats.get(src_id).and_then(|e| e.canaux.first()).map(|(_, v)| *v),
-                            canaux: self.etats.get(src_id).map_or_else(Vec::new, |e| e.canaux.clone()),
-                            geometrie: self.etats.get(src_id).and_then(|e| e.geometrie.clone()),
+                        let input = Input {
+                            texture: self.port_texture(*src_id, &src.port).cloned(),
+                            value: self.states.get(src_id).and_then(|e| e.channels.first()).map(|(_, v)| *v),
+                            channels: self.states.get(src_id).map_or_else(Vec::new, |e| e.channels.clone()),
+                            geometry: self.states.get(src_id).and_then(|e| e.geometry.clone()),
                         };
-                        (port.clone(), entree)
+                        (port.clone(), input)
                     })
                     .collect();
-                let mut ctx = Contexte {
+                let mut ctx = Context {
                     device: &self.device,
                     queue: &self.queue,
-                    encodeur: &mut encodeur,
-                    noeud: id,
-                    params: Params::new(noeud, def).avec_resolus(&etat.resolus),
-                    temps,
+                    encoder: &mut encoder,
+                    node: id,
+                    params: Params::new(node, def).with_resolved(&state.resolved),
+                    time,
                     dt,
-                    sortie: etat.texture.as_ref(),
-                    resolution_projet: projet,
-                    dossier_projet: self.dossier_projet.as_deref(),
+                    output: state.texture.as_ref(),
+                    project_resolution: project,
+                    project_folder: self.project_folder.as_deref(),
                     ableton: self.ableton.as_ref(),
-                    entrees: &entrees,
-                    etats: &self.etats,
-                    en_attente: &en_attente,
-                    ressources: &mut self.ressources,
+                    inputs: &inputs,
+                    states: &self.states,
+                    pending: &pending,
+                    resources: &mut self.resources,
                 };
-                match op.evaluer(&mut ctx) {
+                match op.evaluate(&mut ctx) {
                     Ok(r) => {
-                        etat.erreur = None;
-                        change = true;
+                        state.error = None;
+                        changed = true;
                         match r {
-                            Resultat::Image => etat.image_valide = true,
-                            Resultat::Valeur(v) => etat.canaux = vec![("value".to_string(), v)],
-                            Resultat::Canaux(c) => etat.canaux = c,
-                            Resultat::Geometrie(g) => {
-                                etat.geometrie = Some(g);
-                                etat.image_valide = true;
+                            OpResult::Image => state.image_valid = true,
+                            OpResult::Value(v) => state.channels = vec![("value".to_string(), v)],
+                            OpResult::Channels(c) => state.channels = c,
+                            OpResult::Geometry(g) => {
+                                state.geometry = Some(g);
+                                state.image_valid = true;
                             }
-                            Resultat::Relais(port) => etat.source = liens.get(&port).copied(),
-                            Resultat::Inchange => change = false,
+                            OpResult::Relay(port) => state.source = links.get(&port).copied(),
+                            OpResult::Unchanged => changed = false,
                         }
                     }
-                    Err(message) => etat.erreur = Some(message),
+                    Err(message) => state.error = Some(message),
                 }
-                etat.info = op.info();
-                etat.niveau_capte = op.niveau_capte();
-                etat.extras = op.textures_secondaires().into_iter().collect();
+                state.info = op.info();
+                state.captured_level = op.captured_level();
+                state.extras = op.secondary_textures().into_iter().collect();
             } else {
-                etat.erreur = Some(format!("aucun opérateur pour le type « {} »", noeud.kind));
+                state.error = Some(format!("aucun opérateur pour le type « {} »", node.kind));
             }
-            // Pas encore d'image valide (premier calcul en erreur, ou texture neuve) : transparente.
-            if !etat.image_valide
-                && let Some(t) = &etat.texture
+            // No valid image yet (first computation failed, or new texture): transparent.
+            if !state.image_valid
+                && let Some(t) = &state.texture
             {
-                plein_ecran::passe(&mut encodeur, &t.vue, wgpu::Color::TRANSPARENT, None);
-                etat.image_valide = true;
-                change = true;
+                fullscreen::fullscreen_pass(&mut encoder, &t.view, wgpu::Color::TRANSPARENT, None);
+                state.image_valid = true;
+                changed = true;
             }
-            if change {
-                etat.version += 1;
+            if changed {
+                state.version += 1;
             }
-            etat.evalue = true;
-            etat.signature = signature;
-            etat.temps = temps;
-            etat.duree = Some(debut.elapsed());
-            if let (Some(m), Some(img)) = (self.mesure.as_ref(), image_gpu.as_mut()) {
-                m.noeud_termine(img, &mut encodeur, id);
+            state.evaluated = true;
+            state.signature = signature;
+            state.time = time;
+            state.duration = Some(start.elapsed());
+            if let (Some(m), Some(img)) = (self.timer.as_ref(), frame_timing.as_mut()) {
+                m.node_finished(img, &mut encoder, id);
             }
-            self.etats.insert(id, etat);
-            rapport.recalcules.push(id);
+            self.states.insert(id, state);
+            report.recomputed.push(id);
         }
-        if rapport.recalcules.iter().any(|id| self.etats.get(id).is_some_and(|e| e.kind == "output.screen")) {
-            let maintenant = Instant::now();
-            self.images_sortie.push_back(maintenant);
-            while self.images_sortie.front().is_some_and(|t| maintenant.duration_since(*t) > Duration::from_secs(2)) {
-                self.images_sortie.pop_front();
+        if report.recomputed.iter().any(|id| self.states.get(id).is_some_and(|e| e.kind == "output.screen")) {
+            let now = Instant::now();
+            self.output_frames.push_back(now);
+            while self.output_frames.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(2)) {
+                self.output_frames.pop_front();
             }
         }
-        if rapport.recalcules.is_empty() {
-            // Rien de recalculé : la dernière mesure GPU ne décrit plus l'image courante.
-            self.gpu.courant = false;
-            return Ok(rapport);
+        if report.recomputed.is_empty() {
+            // Nothing recomputed: the last GPU measurement no longer describes the current frame.
+            self.gpu.current = false;
+            return Ok(report);
         }
-        if image_gpu.is_none() {
-            // Image recalculée mais non mesurée (tampons de relecture tous en vol).
-            self.gpu.courant = false;
+        if frame_timing.is_none() {
+            // Frame recomputed but not measured (all readback buffers in flight).
+            self.gpu.current = false;
         }
-        if let (Some(m), Some(img)) = (self.mesure.as_mut(), image_gpu.as_ref()) {
-            m.terminer(img, &mut encodeur);
+        if let (Some(m), Some(img)) = (self.timer.as_mut(), frame_timing.as_ref()) {
+            m.finish(img, &mut encoder);
         }
-        self.queue.submit(Some(encodeur.finish()));
-        if let (Some(m), Some(img)) = (self.mesure.as_mut(), image_gpu) {
-            m.apres_soumission(img);
+        self.queue.submit(Some(encoder.finish()));
+        if let (Some(m), Some(img)) = (self.timer.as_mut(), frame_timing) {
+            m.after_submission(img);
         }
-        Ok(rapport)
+        Ok(report)
     }
 
-    /// Lit une texture RG16Float (sortie « mouvement » de `texture.video`) : renvoie
-    /// (largeur, hauteur, valeurs) avec deux flottants (x, y) par texel, ligne par ligne.
+    /// Reads an RG16Float texture (the "motion" output of `texture.video`): returns
+    /// (width, height, values) with two floats (x, y) per texel, row by row.
     pub fn read_rg16f(&self, node: NodeId, port: &str) -> Result<(u32, u32, Vec<f32>), EngineError> {
-        let t = self.texture_port(node, port).ok_or(EngineError::PasDeTexture(node))?;
-        let (l, h) = (t.largeur, t.hauteur);
-        let octets_ligne = l * 4;
-        let ligne_alignee = octets_ligne.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let tampon = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("projekt.lecture"),
-            size: (ligne_alignee * h) as u64,
+        let t = self.port_texture(node, port).ok_or(EngineError::NoTexture(node))?;
+        let (l, h) = (t.width, t.height);
+        let row_bytes = l * 4;
+        let aligned_row = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("projekt.readback"),
+            size: (aligned_row * h) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -841,45 +840,45 @@ impl Engine {
         enc.copy_texture_to_buffer(
             t.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &tampon,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(ligne_alignee), rows_per_image: Some(h) },
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(aligned_row), rows_per_image: Some(h) },
             },
             wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
         );
         self.queue.submit(Some(enc.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        tampon.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| EngineError::Lecture(e.to_string()))?;
-        rx.recv().map_err(|e| EngineError::Lecture(e.to_string()))?.map_err(|e| EngineError::Lecture(e.to_string()))?;
-        let donnees = tampon.slice(..).get_mapped_range().map_err(|e| EngineError::Lecture(e.to_string()))?;
-        let mut sortie = Vec::with_capacity((l * h * 2) as usize);
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| EngineError::Read(e.to_string()))?;
+        rx.recv().map_err(|e| EngineError::Read(e.to_string()))?.map_err(|e| EngineError::Read(e.to_string()))?;
+        let data = buffer.slice(..).get_mapped_range().map_err(|e| EngineError::Read(e.to_string()))?;
+        let mut output = Vec::with_capacity((l * h * 2) as usize);
         for y in 0..h {
-            let ligne = &donnees[(y * ligne_alignee) as usize..][..octets_ligne as usize];
-            for c in ligne.chunks_exact(2) {
-                sortie.push(f16_vers_f32(u16::from_le_bytes([c[0], c[1]])));
+            let row = &data[(y * aligned_row) as usize..][..row_bytes as usize];
+            for c in row.chunks_exact(2) {
+                output.push(f16_to_f32(u16::from_le_bytes([c[0], c[1]])));
             }
         }
-        drop(donnees);
-        tampon.unmap();
-        Ok((l, h, sortie))
+        drop(data);
+        buffer.unmap();
+        Ok((l, h, output))
     }
 
-    /// Lit la texture d'un nœud sur le CPU en RGBA8. Les valeurs linéaires sont bornées à
-    /// [0, 1] puis quantifiées sur 8 bits (sans conversion sRGB).
+    /// Reads a node's texture on the CPU as RGBA8. Linear values are clamped to [0, 1] then
+    /// quantized to 8 bits (no sRGB conversion).
     pub fn read_rgba8(&self, node: NodeId) -> Result<image::RgbaImage, EngineError> {
-        let t = self.texture_noeud(node).ok_or(EngineError::PasDeTexture(node))?;
-        let (l, h) = (t.largeur, t.hauteur);
-        let octets_px = match t.format {
+        let t = self.node_texture(node).ok_or(EngineError::NoTexture(node))?;
+        let (l, h) = (t.width, t.height);
+        let pixel_bytes = match t.format {
             TextureFormat::Rgba16Float => 8,
             TextureFormat::Rgba8 => 4,
         };
-        let octets_ligne = l * octets_px;
-        let ligne_alignee = octets_ligne.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let tampon = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("projekt.lecture"),
-            size: (ligne_alignee * h) as u64,
+        let row_bytes = l * pixel_bytes;
+        let aligned_row = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("projekt.readback"),
+            size: (aligned_row * h) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -887,10 +886,10 @@ impl Engine {
         enc.copy_texture_to_buffer(
             t.texture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: &tampon,
+                buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(ligne_alignee),
+                    bytes_per_row: Some(aligned_row),
                     rows_per_image: Some(h),
                 },
             },
@@ -898,26 +897,26 @@ impl Engine {
         );
         self.queue.submit(Some(enc.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
-        tampon.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| EngineError::Lecture(e.to_string()))?;
+            .map_err(|e| EngineError::Read(e.to_string()))?;
         rx.recv()
-            .map_err(|e| EngineError::Lecture(e.to_string()))?
-            .map_err(|e| EngineError::Lecture(e.to_string()))?;
-        let donnees = tampon.slice(..).get_mapped_range().map_err(|e| EngineError::Lecture(e.to_string()))?;
+            .map_err(|e| EngineError::Read(e.to_string()))?
+            .map_err(|e| EngineError::Read(e.to_string()))?;
+        let data = buffer.slice(..).get_mapped_range().map_err(|e| EngineError::Read(e.to_string()))?;
         let mut img = image::RgbaImage::new(l, h);
         for y in 0..h {
-            let ligne = &donnees[(y * ligne_alignee) as usize..][..octets_ligne as usize];
+            let row = &data[(y * aligned_row) as usize..][..row_bytes as usize];
             for x in 0..l {
-                let px = &ligne[(x * octets_px) as usize..][..octets_px as usize];
+                let px = &row[(x * pixel_bytes) as usize..][..pixel_bytes as usize];
                 let rgba = match t.format {
                     TextureFormat::Rgba8 => [px[0], px[1], px[2], px[3]],
                     TextureFormat::Rgba16Float => {
                         let c = |i: usize| {
-                            let f = f16_vers_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]));
+                            let f = f16_to_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]));
                             (f.clamp(0.0, 1.0) * 255.0).round() as u8
                         };
                         [c(0), c(1), c(2), c(3)]
@@ -926,15 +925,15 @@ impl Engine {
                 img.put_pixel(x, y, image::Rgba(rgba));
             }
         }
-        drop(donnees);
-        tampon.unmap();
+        drop(data);
+        buffer.unmap();
         Ok(img)
     }
 }
 
-/// Valeur de paramètre produite par une liaison : `x` sur toutes les composantes (sauf
-/// l'alpha d'une couleur), au type de la base, bornée par la plage du paramètre.
-fn valeur_liee(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) -> ParamValue {
+/// Parameter value produced by a binding: `x` on all components (except the alpha of a
+/// color), in the base's type, clamped to the parameter's range.
+fn bound_value(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) -> ParamValue {
     let x = if x.is_finite() { x } else { 0.0 };
     let x = match pd {
         Some(p) => x.clamp(p.min.unwrap_or(f32::MIN), p.max.unwrap_or(f32::MAX)),
@@ -946,95 +945,95 @@ fn valeur_liee(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) 
         ParamValue::Vec2(_) => ParamValue::Vec2([x; 2]),
         ParamValue::Vec3(_) => ParamValue::Vec3([x; 3]),
         ParamValue::Color(c) => ParamValue::Color([x, x, x, c[3]]),
-        autre => autre.clone(),
+        other => other.clone(),
     }
 }
 
-fn f16_vers_f32(bits: u16) -> f32 {
-    let signe = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
-    let exposant = ((bits >> 10) & 0x1f) as i32;
-    let mantisse = (bits & 0x3ff) as f32;
-    match exposant {
-        0 => signe * mantisse * 2f32.powi(-24),
+fn f16_to_f32(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+    let exponent = ((bits >> 10) & 0x1f) as i32;
+    let mantissa = (bits & 0x3ff) as f32;
+    match exponent {
+        0 => sign * mantissa * 2f32.powi(-24),
         31 => {
-            if mantisse == 0.0 {
-                signe * f32::INFINITY
+            if mantissa == 0.0 {
+                sign * f32::INFINITY
             } else {
                 f32::NAN
             }
         }
-        e => signe * (1.0 + mantisse / 1024.0) * 2f32.powi(e - 15),
+        e => sign * (1.0 + mantissa / 1024.0) * 2f32.powi(e - 15),
     }
 }
 
 #[cfg(test)]
-mod tests_temps_gpu {
+mod tests_gpu_times {
     use super::*;
-    use crate::tests::{ajouter, moteur};
+    use crate::tests::{add_node, engine};
     use projekt_graph::History;
 
-    fn image(noeuds: &[(u64, u64)], total_ms: u64) -> MesuresImage {
-        MesuresImage {
-            noeuds: noeuds.iter().map(|(id, ms)| (NodeId(*id), Duration::from_millis(*ms))).collect(),
+    fn image(nodes: &[(u64, u64)], total_ms: u64) -> FrameTimings {
+        FrameTimings {
+            nodes: nodes.iter().map(|(id, ms)| (NodeId(*id), Duration::from_millis(*ms))).collect(),
             total: Duration::from_millis(total_ms),
-            apercus: false,
+            previews: false,
         }
     }
 
-    fn apercus(total_ms: u64) -> MesuresImage {
-        MesuresImage { total: Duration::from_millis(total_ms), apercus: true, ..Default::default() }
+    fn previews(total_ms: u64) -> FrameTimings {
+        FrameTimings { total: Duration::from_millis(total_ms), previews: true, ..Default::default() }
     }
 
     #[test]
-    fn rien_de_mesure_ne_donne_aucune_valeur() {
-        let t = TempsGpu::default();
+    fn no_measurement_gives_no_value() {
+        let t = GpuTimes::default();
         assert_eq!(t.image(), None);
-        assert!(!t.courant);
+        assert!(!t.current);
     }
 
     #[test]
-    fn l_image_additionne_noeuds_et_apercus() {
-        let mut t = TempsGpu::default();
-        t.integrer(&apercus(1));
+    fn frame_adds_nodes_and_previews() {
+        let mut t = GpuTimes::default();
+        t.integrate(&previews(1));
         assert_eq!(t.image(), Some(Duration::from_millis(1)), "aperçus seuls");
-        assert!(!t.courant, "aucune image de nœuds relue");
-        t.integrer(&image(&[(1, 2), (2, 3)], 5));
+        assert!(!t.current, "aucune image de nœuds relue");
+        t.integrate(&image(&[(1, 2), (2, 3)], 5));
         assert_eq!(t.image(), Some(Duration::from_millis(6)));
-        assert!(t.courant);
+        assert!(t.current);
     }
 
     #[test]
-    fn une_image_reutilisee_garde_la_valeur_mais_n_est_plus_courante() {
-        let mut t = TempsGpu::default();
-        t.integrer(&image(&[(1, 4)], 4));
-        t.integrer(&image(&[], 0));
+    fn reused_frame_keeps_value_but_is_no_longer_current() {
+        let mut t = GpuTimes::default();
+        t.integrate(&image(&[(1, 4)], 4));
+        t.integrate(&image(&[], 0));
         assert_eq!(t.image(), Some(Duration::from_millis(4)), "la dernière mesure reste affichée");
-        assert!(!t.courant, "elle ne vient plus de l'image courante");
-        t.integrer(&image(&[(1, 7)], 7));
+        assert!(!t.current, "elle ne vient plus de l'image courante");
+        t.integrate(&image(&[(1, 7)], 7));
         assert_eq!(t.image(), Some(Duration::from_millis(7)));
-        assert!(t.courant);
+        assert!(t.current);
     }
 
-    /// `relever_gpu` sans requêtes de temps : on lui fournit directement des mesures relues.
+    /// `collect_gpu` without timestamp queries: measurements read back are fed to it directly.
     #[test]
-    fn ranger_les_mesures_met_a_jour_les_noeuds_et_l_image() {
-        let Some(mut e) = moteur() else { return };
+    fn storing_measurements_updates_nodes_and_frame() {
+        let Some(mut e) = engine() else { return };
         let mut g = History::new(Graph::new());
-        let a = ajouter(&mut g, "texture.color");
-        let b = ajouter(&mut g, "texture.color");
+        let a = add_node(&mut g, "texture.color");
+        let b = add_node(&mut g, "texture.color");
         e.evaluate(g.graph(), 0.0, &[a, b]).unwrap();
-        // Mesures réelles éventuelles de cette évaluation ignorées : on part d'un état connu.
-        e.gpu = TempsGpu::default();
-        e.ranger_mesures_gpu(vec![image(&[(a.0, 2), (b.0, 3), (9999, 1)], 6), apercus(1)]);
-        assert_eq!(e.cout_gpu(a), Some(Duration::from_millis(2)));
-        assert_eq!(e.cout_gpu(b), Some(Duration::from_millis(3)));
-        assert_eq!(e.cout_gpu(NodeId(9999)), None, "nœud inconnu ignoré");
-        assert_eq!(e.gpu_image(), Some(Duration::from_millis(7)));
-        assert!(e.gpu_image_courante());
-        assert_eq!(e.couts_gpu()[0].0, b, "du plus lourd au plus léger");
-        e.ranger_mesures_gpu(vec![image(&[], 0)]);
-        assert_eq!(e.gpu_image(), Some(Duration::from_millis(7)));
-        assert!(!e.gpu_image_courante());
-        assert_eq!(e.cout_gpu(a), Some(Duration::from_millis(2)), "coût par nœud conservé");
+        // Any real measurements from this evaluation are ignored: start from a known state.
+        e.gpu = GpuTimes::default();
+        e.store_gpu_measurements(vec![image(&[(a.0, 2), (b.0, 3), (9999, 1)], 6), previews(1)]);
+        assert_eq!(e.gpu_cost(a), Some(Duration::from_millis(2)));
+        assert_eq!(e.gpu_cost(b), Some(Duration::from_millis(3)));
+        assert_eq!(e.gpu_cost(NodeId(9999)), None, "nœud inconnu ignoré");
+        assert_eq!(e.gpu_frame(), Some(Duration::from_millis(7)));
+        assert!(e.gpu_frame_current());
+        assert_eq!(e.gpu_costs()[0].0, b, "du plus lourd au plus léger");
+        e.store_gpu_measurements(vec![image(&[], 0)]);
+        assert_eq!(e.gpu_frame(), Some(Duration::from_millis(7)));
+        assert!(!e.gpu_frame_current());
+        assert_eq!(e.gpu_cost(a), Some(Duration::from_millis(2)), "coût par nœud conservé");
     }
 }

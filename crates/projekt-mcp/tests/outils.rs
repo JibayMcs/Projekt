@@ -92,7 +92,7 @@ impl Hote for HoteMemoire {
             .graph()
             .nodes()
             .filter_map(|n| {
-                e.erreur(n.id).map(|m| ErreurNoeud {
+                e.error(n.id).map(|m| ErreurNoeud {
                     noeud: n.id.0,
                     kind: n.kind.clone(),
                     nom: n.name.clone(),
@@ -130,7 +130,7 @@ impl Hote for HoteMemoire {
     fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String> {
         self.evaluer().map_err(|m| format!("canaux indisponibles : {m}"))?;
         let e = self.engine.as_ref().unwrap();
-        rapport_canaux(self.history.graph(), noeuds.as_deref(), |n| e.canaux(n).to_vec())
+        rapport_canaux(self.history.graph(), noeuds.as_deref(), |n| e.channels(n).to_vec())
     }
 
     fn enregistrer(&mut self, chemin: Option<PathBuf>, _ecraser: bool) -> Result<PathBuf, String> {

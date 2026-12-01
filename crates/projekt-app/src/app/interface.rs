@@ -182,7 +182,7 @@ impl App {
 
     fn canal_lecteur(&self, n: NodeId, nom: &str) -> f32 {
         self.moteur
-            .canaux(n)
+            .channels(n)
             .iter()
             .find(|(c, _)| c == nom)
             .map_or(0.0, |(_, v)| *v)

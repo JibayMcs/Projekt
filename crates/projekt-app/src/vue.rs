@@ -480,13 +480,13 @@ impl Vue<'_> {
             let exposes = g.exposed_params(id).len();
             texte_fixe(ui, mini.x, egui::RichText::new(format!("{interne} nœud(s), {exposes} paramètre(s) exposé(s)")).small().color(theme::TEXTE_DOUX));
             let tex = self.apercu_composant(id).and_then(|s| self.apercus.id_miniature(s));
-            let aspect = self.apercu_composant(id).and_then(|s| self.moteur.taille(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
+            let aspect = self.apercu_composant(id).and_then(|s| self.moteur.size(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
             cadre_apercu(ui, tex, aspect, mini, k);
             return;
         }
         let courbes = self.courbes.series(id);
         if courbes.is_empty() {
-            if let Some(v) = self.moteur.valeur(id) {
+            if let Some(v) = self.moteur.value(id) {
                 ui.monospace(theme::format_valeur(v));
             }
         } else {
@@ -496,14 +496,14 @@ impl Vue<'_> {
             .kind_de(id)
             .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen");
         if veut_image {
-            let aspect = self.moteur.taille(id).map(|(l, h)| h as f32 / l.max(1) as f32);
+            let aspect = self.moteur.size(id).map(|(l, h)| h as f32 / l.max(1) as f32);
             cadre_apercu(ui, self.apercus.id_miniature(id), aspect, mini, k);
         }
         let kind = self.kind_de(id);
         if kind.is_some_and(|d| d.id == "audio.player") {
             let canal = |nom: &str| {
                 self.moteur
-                    .canaux(id)
+                    .channels(id)
                     .iter()
                     .find(|(n, _)| n == nom)
                     .map_or(0.0, |(_, v)| *v)
@@ -541,9 +541,9 @@ impl Vue<'_> {
         // Source Périphérique d'une analyse audio : vumètre du niveau capté, alerte sans son.
         if kind.is_some_and(|d| d.id == "audio.analysis")
             && self.history.graph().node(id).is_some_and(|n| !crate::diagnostic_audio::mode_fichier(n.params.get("source")))
-            && !self.moteur.canaux(id).is_empty()
+            && !self.moteur.channels(id).is_empty()
         {
-            let niveau = self.moteur.canaux(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
+            let niveau = self.moteur.channels(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
             crate::diagnostic_audio::vumetre(ui, mini.x, niveau, 6.0 * k);
             if self.silences.alerte(id, Instant::now()) {
                 let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
@@ -557,19 +557,19 @@ impl Vue<'_> {
         // Pastille de modulation : « param <- Source.canal » et valeur courante animée.
         if let Some(n) = self.history.graph().node(id) {
             for (param, l) in &n.bindings {
-                let valeur = self.moteur.valeur_liee(id, param).map(crate::liaison::texte_valeur).unwrap_or_default();
+                let valeur = self.moteur.bound_value(id, param).map(crate::liaison::texte_valeur).unwrap_or_default();
                 let texte = crate::liaison::resume(self.history.graph(), param, l);
                 pastille_modulation(ui, mini.x, &texte, &valeur, k);
             }
         }
-        if let Some(e) = self.moteur.avertissement(id) {
+        if let Some(e) = self.moteur.warning(id) {
             texte_fixe(ui, mini.x, egui::RichText::new(format!("Avertissement : {e}")).small().color(theme::AVERTISSEMENT));
         }
-        if let Some(e) = self.moteur.erreur(id) {
+        if let Some(e) = self.moteur.error(id) {
             bandeau_erreur(ui, mini.x, e, k);
         }
         if self.afficher_couts
-            && let Some(d) = self.moteur.cout_gpu(id)
+            && let Some(d) = self.moteur.gpu_cost(id)
         {
             let ms = d.as_secs_f32() * 1000.0;
             let part = crate::performance::part_budget(ms);
@@ -628,7 +628,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
             let ecran = ui.ctx().layer_transform_to_global(r.layer_id).map_or(r.rect, |t| t * r.rect);
             titres.push((id, nom, ecran));
         }
-        let r = match self.moteur.erreur(id) {
+        let r = match self.moteur.error(id) {
             Some(e) => r.on_hover_text(egui::RichText::new(format!("Erreur : {e}")).color(theme::ERREUR_TEXTE)),
             None => r,
         };
@@ -653,7 +653,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         let id = snarl[node];
         let k = ECHELLE_EDITEUR;
         let survole = self.ctx.data(|d| d.get_temp::<Option<u64>>(cle_survol(true))).flatten() == Some(id.0);
-        if self.moteur.erreur(id).is_some() {
+        if self.moteur.error(id).is_some() {
             default.stroke(Stroke::new(2.0 * k, theme::ERREUR)).fill(theme::ERREUR_FOND)
         } else if self.surlignes.contains(&id) {
             default.stroke(Stroke::new(2.0 * k, theme::ACCENT))
@@ -673,7 +673,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         snarl: &Snarl<NodeId>,
     ) -> egui::Frame {
         let id = snarl[node];
-        if self.moteur.erreur(id).is_some() {
+        if self.moteur.error(id).is_some() {
             return default.fill(theme::ERREUR);
         }
         let categorie = self.kind_de(id).map_or("Texture", |d| theme::categorie(&d.id, &d.category));
@@ -681,11 +681,11 @@ impl SnarlViewer<NodeId> for Vue<'_> {
     }
 
     fn has_on_hover_popup(&mut self, node: &NodeId) -> bool {
-        self.moteur.erreur(*node).is_some()
+        self.moteur.error(*node).is_some()
     }
 
     fn show_on_hover_popup(&mut self, node: SNode, _i: &[InPin], _o: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
-        if let Some(e) = self.moteur.erreur(snarl[node]) {
+        if let Some(e) = self.moteur.error(snarl[node]) {
             ui.set_max_width(420.0);
             ui.label(egui::RichText::new("Ce nœud est en erreur").strong().color(theme::ERREUR_TEXTE));
             ui.add(egui::Label::new(egui::RichText::new(e).monospace()).wrap());
@@ -746,7 +746,7 @@ impl SnarlViewer<NodeId> for Vue<'_> {
         self.kind_de(*node).is_some_and(|k| {
             k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen" || k.outputs.iter().any(|p| p.type_ == PortType::Channels)
         }) || self.history.graph().is_component(*node)
-            || self.moteur.erreur(*node).is_some()
+            || self.moteur.error(*node).is_some()
             || self.history.graph().node(*node).is_some_and(|n| !n.bindings.is_empty())
     }
 

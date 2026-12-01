@@ -2,26 +2,26 @@ use projekt_graph::{Command, Graph, History, NodeId, ParamValue};
 
 use crate::Engine;
 
-// Aides partagées : les tests d'un opérateur, écrits dans son propre fichier de
-// `src/operateurs/`, les importent par `use crate::tests::*;`.
+// Shared helpers: the tests of an operator, written in its own file of
+// `src/operators/`, import them with `use crate::tests::*;`.
 
-/// Moteur headless. Sans adaptateur GPU, le test échoue, sauf si `PROJEKT_SANS_GPU=1`
-/// (machine sans GPU) : le test est alors sauté explicitement (`None`).
-pub(crate) fn moteur() -> Option<Engine> {
+/// Headless engine. Without a GPU adapter, the test fails, unless the skip variable (see the README) is 1
+/// (machine without a GPU): the test is then explicitly skipped (`None`).
+pub(crate) fn engine() -> Option<Engine> {
     match Engine::new_headless() {
         Ok(mut e) => {
             e.set_resolution(64, 36);
             Some(e)
         }
         Err(err) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
-            eprintln!("test sauté (PROJEKT_SANS_GPU=1) : {err}");
+            eprintln!("test skipped (PROJEKT_SANS_GPU=1): {err}");
             None
         }
-        Err(err) => panic!("aucun adaptateur GPU ({err}) ; définir PROJEKT_SANS_GPU=1 pour sauter ces tests"),
+        Err(err) => panic!("no GPU adapter ({err}); set PROJEKT_SANS_GPU=1 to skip these tests"),
     }
 }
 
-pub(crate) fn ajouter(g: &mut History, kind: &str) -> NodeId {
+pub(crate) fn add_node(g: &mut History, kind: &str) -> NodeId {
     g.apply(Command::AddNode { kind: kind.into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap()
 }
 
@@ -29,23 +29,23 @@ pub(crate) fn param(g: &mut History, node: NodeId, p: &str, v: ParamValue) {
     g.apply(Command::SetParam { node, param: p.into(), value: v }).unwrap();
 }
 
-pub(crate) fn lier(g: &mut History, de: NodeId, vers: NodeId, port: &str) {
-    g.apply(Command::Connect { from: (de, "output".into()), to: (vers, port.into()) }).unwrap();
+pub(crate) fn link(g: &mut History, from: NodeId, to: NodeId, port: &str) {
+    g.apply(Command::Connect { from: (from, "output".into()), to: (to, port.into()) }).unwrap();
 }
 
-pub(crate) fn supprimer_lien(g: &mut History, de: NodeId, vers: NodeId, port: &str) {
-    g.apply(Command::Disconnect { from: (de, "output".into()), to: (vers, port.into()) }).unwrap();
+pub(crate) fn unlink(g: &mut History, from: NodeId, to: NodeId, port: &str) {
+    g.apply(Command::Disconnect { from: (from, "output".into()), to: (to, port.into()) }).unwrap();
 }
 
-pub(crate) fn proche(a: u8, b: u8) -> bool {
+pub(crate) fn approx_eq(a: u8, b: u8) -> bool {
     a.abs_diff(b) <= 1
 }
 
 #[test]
-fn couleur_constante_au_pixel_pres() {
-    let Some(mut e) = moteur() else { return };
+fn constant_color_pixel_exact() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let c = ajouter(&mut g, "texture.color");
+    let c = add_node(&mut g, "texture.color");
     param(&mut g, c, "color", ParamValue::Color([1.0, 0.0, 0.2, 1.0]));
     e.evaluate(g.graph(), 0.0, &[c]).unwrap();
     let img = e.read_rgba8(c).unwrap();
@@ -56,22 +56,22 @@ fn couleur_constante_au_pixel_pres() {
 }
 
 #[test]
-fn bruit_varie_dans_l_image() {
-    let Some(mut e) = moteur() else { return };
+fn noise_varies_across_the_image() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let n = ajouter(&mut g, "texture.noise");
+    let n = add_node(&mut g, "texture.noise");
     e.evaluate(g.graph(), 0.0, &[n]).unwrap();
     let img = e.read_rgba8(n).unwrap();
-    let premier = img.get_pixel(0, 0).0[0];
-    assert!(img.pixels().any(|p| p.0[0].abs_diff(premier) > 8), "bruit uniforme");
+    let first = img.get_pixel(0, 0).0[0];
+    assert!(img.pixels().any(|p| p.0[0].abs_diff(first) > 8), "uniform noise");
     assert!(img.pixels().all(|p| p.0[3] == 255 && p.0[0] == p.0[1]));
 }
 
 #[test]
-fn shader_valide() {
-    let Some(mut e) = moteur() else { return };
+fn valid_shader() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let s = ajouter(&mut g, "texture.shader");
+    let s = add_node(&mut g, "texture.shader");
     param(
         &mut g,
         s,
@@ -80,16 +80,16 @@ fn shader_valide() {
     );
     param(&mut g, s, "p1", ParamValue::Float(1.0));
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert!(e.erreur(s).is_none());
+    assert!(e.error(s).is_none());
     let img = e.read_rgba8(s).unwrap();
     assert_eq!(img.get_pixel(3, 3).0, [255, 0, 255, 255]);
 }
 
 #[test]
-fn shader_invalide_garde_la_derniere_image_valide() {
-    let Some(mut e) = moteur() else { return };
+fn invalid_shader_keeps_last_valid_image() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let s = ajouter(&mut g, "texture.shader");
+    let s = add_node(&mut g, "texture.shader");
     param(
         &mut g,
         s,
@@ -99,21 +99,21 @@ fn shader_invalide_garde_la_derniere_image_valide() {
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [0, 255, 0, 255]);
 
-    // Code cassé sur la deuxième ligne.
+    // Code broken on the second line.
     param(
         &mut g,
         s,
         "code",
-        ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n    return vec4<f32>(inconnue, 1.0);\n}".into()),
+        ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {\n    return vec4<f32>(unknown_name, 1.0);\n}".into()),
     );
-    e.evaluate(g.graph(), 0.1, &[s]).expect("le rendu ne s'arrête pas");
-    let msg = e.erreur(s).expect("erreur rapportée sur le nœud").to_string();
-    eprintln!("message : {msg}");
-    assert!(msg.contains("inconnue"), "{msg}");
-    assert!(msg.contains("wgsl:2:"), "ligne 2 attendue : {msg}");
+    e.evaluate(g.graph(), 0.1, &[s]).expect("rendering does not stop");
+    let msg = e.error(s).expect("error reported on the node").to_string();
+    eprintln!("message: {msg}");
+    assert!(msg.contains("unknown_name"), "{msg}");
+    assert!(msg.contains("wgsl:2:"), "line 2 expected: {msg}");
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [0, 255, 0, 255]);
 
-    // Correction : l'erreur disparaît et l'image change.
+    // Fix: the error disappears and the image changes.
     param(
         &mut g,
         s,
@@ -121,351 +121,351 @@ fn shader_invalide_garde_la_derniere_image_valide() {
         ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(0.0, 0.0, 1.0, 1.0); }".into()),
     );
     e.evaluate(g.graph(), 0.2, &[s]).unwrap();
-    assert!(e.erreur(s).is_none());
+    assert!(e.error(s).is_none());
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [0, 0, 255, 255]);
 }
 
 #[test]
-fn nœud_inchange_non_recalcule_et_textures_reutilisees() {
-    let Some(mut e) = moteur() else { return };
+fn unchanged_node_not_recomputed_and_textures_reused() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let c = ajouter(&mut g, "texture.color");
-    let n = ajouter(&mut g, "texture.noise");
+    let c = add_node(&mut g, "texture.color");
+    let n = add_node(&mut g, "texture.noise");
     param(&mut g, n, "speed", ParamValue::Float(1.0));
-    let m = ajouter(&mut g, "texture.mix");
-    lier(&mut g, c, m, "a");
-    lier(&mut g, n, m, "b");
+    let m = add_node(&mut g, "texture.mix");
+    link(&mut g, c, m, "a");
+    link(&mut g, n, m, "b");
     let r1 = e.evaluate(g.graph(), 0.0, &[m]).unwrap();
-    assert_eq!(r1.recalcules.len(), 3);
-    // Le temps change : seul le bruit (temporel) et son dépendant sont recalculés.
+    assert_eq!(r1.recomputed.len(), 3);
+    // Time changes: only the noise (time-dependent) and its dependent are recomputed.
     let r2 = e.evaluate(g.graph(), 1.0, &[m]).unwrap();
-    assert_eq!(r2.reutilises, vec![c]);
-    assert_eq!(r2.recalcules, vec![n, m]);
-    assert!(e.temps_calcul(n).is_some());
-    // Rien ne change : tout est réutilisé.
+    assert_eq!(r2.reused, vec![c]);
+    assert_eq!(r2.recomputed, vec![n, m]);
+    assert!(e.compute_time(n).is_some());
+    // Nothing changes: everything is reused.
     let r3 = e.evaluate(g.graph(), 1.0, &[m]).unwrap();
-    assert!(r3.recalcules.is_empty());
-    // Modification de la couleur : elle et le mélange.
+    assert!(r3.recomputed.is_empty());
+    // Color change: it and the mix.
     param(&mut g, c, "color", ParamValue::Color([1.0, 1.0, 1.0, 1.0]));
     let r4 = e.evaluate(g.graph(), 1.0, &[m]).unwrap();
-    assert_eq!(r4.recalcules, vec![c, m]);
-    // Pas d'allocation supplémentaire, et recyclage d'un nœud supprimé.
-    assert_eq!(e.textures_creees(), 3);
+    assert_eq!(r4.recomputed, vec![c, m]);
+    // No extra allocation, and recycling of a removed node.
+    assert_eq!(e.created_textures(), 3);
     g.apply(Command::RemoveNode { node: m }).unwrap();
     e.evaluate(g.graph(), 1.0, &[c]).unwrap();
-    assert_eq!(e.textures_libres(), 1);
-    let c2 = ajouter(&mut g, "texture.color");
+    assert_eq!(e.free_textures(), 1);
+    let c2 = add_node(&mut g, "texture.color");
     e.evaluate(g.graph(), 1.0, &[c2]).unwrap();
-    assert_eq!(e.textures_creees(), 3);
+    assert_eq!(e.created_textures(), 3);
 }
 
 #[test]
-fn dt_propre_a_chaque_noeud_temporel() {
-    let Some(mut e) = moteur() else { return };
+fn dt_specific_to_each_time_dependent_node() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    // `a` est évalué à chaque image (sortie), `b` une image sur deux (aperçu animé).
-    let a = ajouter(&mut g, "texture.noise");
-    let b = ajouter(&mut g, "texture.noise");
+    // `a` is evaluated every frame (output), `b` every other frame (animated preview).
+    let a = add_node(&mut g, "texture.noise");
+    let b = add_node(&mut g, "texture.noise");
     param(&mut g, a, "speed", ParamValue::Float(1.0));
     param(&mut g, b, "speed", ParamValue::Float(1.0));
-    let image = 1.0 / 60.0;
+    let frame_dt = 1.0 / 60.0;
     for i in 0..=6 {
-        let t = i as f32 * image;
+        let t = i as f32 * frame_dt;
         e.evaluate(g.graph(), t, &[a]).unwrap();
         if i % 2 == 0 {
             e.evaluate(g.graph(), t, &[b]).unwrap();
         }
         if i > 0 {
-            assert!((e.dt(a).unwrap() - image).abs() < 1e-5, "dt de a : {:?}", e.dt(a));
+            assert!((e.dt(a).unwrap() - frame_dt).abs() < 1e-5, "dt of a: {:?}", e.dt(a));
         }
         if i > 0 && i % 2 == 0 {
-            assert!((e.dt(b).unwrap() - 2.0 * image).abs() < 1e-5, "dt de b : {:?}", e.dt(b));
+            assert!((e.dt(b).unwrap() - 2.0 * frame_dt).abs() < 1e-5, "dt of b: {:?}", e.dt(b));
         }
     }
-    // Premier calcul : pas de temps nul.
-    let c = ajouter(&mut g, "texture.noise");
+    // First computation: zero time step.
+    let c = add_node(&mut g, "texture.noise");
     param(&mut g, c, "speed", ParamValue::Float(1.0));
     e.evaluate(g.graph(), 1.0, &[c]).unwrap();
     assert_eq!(e.dt(c), Some(0.0));
 }
 
 #[test]
-fn image_entierement_reutilisee_sans_soumission() {
-    let Some(mut e) = moteur() else { return };
+fn fully_reused_frame_without_submission() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let c = ajouter(&mut g, "texture.color");
+    let c = add_node(&mut g, "texture.color");
     e.evaluate(g.graph(), 0.0, &[c]).unwrap();
-    // Rien à recalculer : l'évaluation ne fait rien et le résultat reste lisible.
+    // Nothing to recompute: the evaluation does nothing and the result stays readable.
     let r = e.evaluate(g.graph(), 0.0, &[c]).unwrap();
-    assert!(r.recalcules.is_empty());
+    assert!(r.recomputed.is_empty());
     assert_eq!(e.read_rgba8(c).unwrap().dimensions(), (64, 36));
 }
 
 #[test]
-fn lfo_evalue() {
-    let Some(mut e) = moteur() else { return };
+fn lfo_evaluated() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let l = ajouter(&mut g, "value.lfo");
+    let l = add_node(&mut g, "value.lfo");
     e.evaluate(g.graph(), 0.25, &[l]).unwrap();
-    assert!((e.valeur(l).unwrap() - 1.0).abs() < 1e-5);
+    assert!((e.value(l).unwrap() - 1.0).abs() < 1e-5);
 }
 
 #[test]
-fn entree_obligatoire_non_reliee_signalee_a_l_evaluation() {
-    let Some(mut e) = moteur() else { return };
+fn unconnected_required_input_reported_at_evaluation() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let a = ajouter(&mut g, "texture.color");
+    let a = add_node(&mut g, "texture.color");
     param(&mut g, a, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
-    let m = ajouter(&mut g, "texture.mix");
-    let s = ajouter(&mut g, "output.screen");
-    // L'édition accepte le graphe incomplet ; l'évaluation signale l'erreur sur les nœuds.
+    let m = add_node(&mut g, "texture.mix");
+    let s = add_node(&mut g, "output.screen");
+    // Editing accepts the incomplete graph; evaluation reports the error on the nodes.
     e.evaluate(g.graph(), 0.0, &[m, s]).unwrap();
-    assert_eq!(e.erreur(m), Some("entrées non reliées : a, b"));
-    assert_eq!(e.erreur(s), Some("entrée non reliée : input"));
+    assert_eq!(e.error(m), Some("entrées non reliées : a, b"));
+    assert_eq!(e.error(s), Some("entrée non reliée : input"));
     assert!(e.texture(s).is_none());
-    lier(&mut g, a, m, "a");
+    link(&mut g, a, m, "a");
     e.evaluate(g.graph(), 0.0, &[m]).unwrap();
-    assert_eq!(e.erreur(m), Some("entrée non reliée : b"));
-    lier(&mut g, a, m, "b");
-    lier(&mut g, m, s, "input");
+    assert_eq!(e.error(m), Some("entrée non reliée : b"));
+    link(&mut g, a, m, "b");
+    link(&mut g, m, s, "input");
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert!(e.erreur(m).is_none());
-    assert!(e.erreur(s).is_none());
+    assert!(e.error(m).is_none());
+    assert!(e.error(s).is_none());
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
-    // Lien débranché : erreur signalée, mais la sortie garde sa dernière source (pas de noir).
-    supprimer_lien(&mut g, m, s, "input");
+    // Unlinked: error reported, but the output keeps its last source (no black).
+    unlink(&mut g, m, s, "input");
     e.evaluate(g.graph(), 0.1, &[s]).unwrap();
-    assert_eq!(e.erreur(s), Some("entrée non reliée : input"));
+    assert_eq!(e.error(s), Some("entrée non reliée : input"));
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(0, 0).0, [255, 0, 0, 255]);
-    // Le shader a des entrées optionnelles : pas d'erreur sans lien.
-    let sh = ajouter(&mut g, "texture.shader");
+    // The shader has optional inputs: no error without a link.
+    let sh = add_node(&mut g, "texture.shader");
     e.evaluate(g.graph(), 0.0, &[sh]).unwrap();
-    assert!(e.erreur(sh).is_none());
+    assert!(e.error(sh).is_none());
 }
 
 #[test]
-fn chaque_noeud_du_registre_a_un_operateur_et_inversement() {
+fn every_registry_node_has_an_operator_and_vice_versa() {
     use std::collections::BTreeSet;
-    // Les nœuds structurels (composants et leurs ports) ne sont jamais évalués.
+    // Structural nodes (components and their ports) are never evaluated.
     let kinds: BTreeSet<&str> = projekt_graph::registry().list().filter(|k| !k.structural).map(|k| k.id.as_str()).collect();
     let mut ops = BTreeSet::new();
-    for f in crate::fabriques() {
-        assert!(ops.insert(f.kind), "opérateur « {} » déclaré deux fois", f.kind);
+    for f in crate::factories() {
+        assert!(ops.insert(f.kind), "operator \"{}\" declared twice", f.kind);
     }
-    let sans_operateur: Vec<_> = kinds.difference(&ops).collect();
-    let sans_definition: Vec<_> = ops.difference(&kinds).collect();
-    assert!(sans_operateur.is_empty(), "nœuds sans opérateur : {sans_operateur:?}");
-    assert!(sans_definition.is_empty(), "opérateurs sans définition : {sans_definition:?}");
+    let without_operator: Vec<_> = kinds.difference(&ops).collect();
+    let without_definition: Vec<_> = ops.difference(&kinds).collect();
+    assert!(without_operator.is_empty(), "nodes without operator: {without_operator:?}");
+    assert!(without_definition.is_empty(), "operators without definition: {without_definition:?}");
     for k in ["texture.color", "texture.noise", "texture.shader", "texture.mix", "output.screen", "value.lfo"] {
         assert!(ops.contains(k), "{k}");
     }
 }
 
-pub(crate) fn entier(g: &mut History, node: NodeId, p: &str, v: i32) {
+pub(crate) fn int(g: &mut History, node: NodeId, p: &str, v: i32) {
     param(g, node, p, ParamValue::Int(v));
 }
 
 #[test]
-fn resolution_par_noeud_heritee_fixee_ou_projet() {
+fn per_node_resolution_inherited_fixed_or_project() {
     use projekt_graph::resolution::*;
-    let Some(mut e) = moteur() else { return };
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let a = ajouter(&mut g, "texture.color");
+    let a = add_node(&mut g, "texture.color");
     param(&mut g, a, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
-    let b = ajouter(&mut g, "texture.color");
+    let b = add_node(&mut g, "texture.color");
     param(&mut g, b, "color", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
-    let m = ajouter(&mut g, "texture.mix");
-    let s = ajouter(&mut g, "output.screen");
-    lier(&mut g, a, m, "a");
-    lier(&mut g, b, m, "b");
-    lier(&mut g, m, s, "input");
-    // Par défaut : tout à la résolution du projet (imposée à 64x36 par le moteur de test).
+    let m = add_node(&mut g, "texture.mix");
+    let s = add_node(&mut g, "output.screen");
+    link(&mut g, a, m, "a");
+    link(&mut g, b, m, "b");
+    link(&mut g, m, s, "input");
+    // By default: everything at the project resolution (forced to 64x36 by the test engine).
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert_eq!(e.taille(m), Some((64, 36)));
+    assert_eq!(e.size(m), Some((64, 36)));
     assert_eq!(e.format(m), Some(TextureFormat::Rgba16Float));
-    // a fixée à 16x8 : le mélange hérite de sa première entrée, la sortie suit.
-    entier(&mut g, a, PARAM_RESOLUTION, ResolutionMode::Fixed as i32);
-    entier(&mut g, a, PARAM_WIDTH, 16);
-    entier(&mut g, a, PARAM_HEIGHT, 8);
+    // a fixed at 16x8: the mix inherits from its first input, the output follows.
+    int(&mut g, a, PARAM_RESOLUTION, ResolutionMode::Fixed as i32);
+    int(&mut g, a, PARAM_WIDTH, 16);
+    int(&mut g, a, PARAM_HEIGHT, 8);
     let r = e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert_eq!(r.recalcules, vec![a, m, s]);
-    assert_eq!(e.taille(a), Some((16, 8)));
-    assert_eq!(e.taille(b), Some((64, 36)));
-    assert_eq!(e.taille(m), Some((16, 8)));
+    assert_eq!(r.recomputed, vec![a, m, s]);
+    assert_eq!(e.size(a), Some((16, 8)));
+    assert_eq!(e.size(b), Some((64, 36)));
+    assert_eq!(e.size(m), Some((16, 8)));
     let img = e.read_rgba8(s).unwrap();
     assert_eq!(img.dimensions(), (16, 8));
     let p = img.get_pixel(3, 3).0;
-    assert!(proche(p[0], 128) && proche(p[2], 128), "{p:?}");
-    // Le mélange en mode projet : résolution du projet, quelle que soit l'entrée.
-    entier(&mut g, m, PARAM_RESOLUTION, ResolutionMode::Project as i32);
+    assert!(approx_eq(p[0], 128) && approx_eq(p[2], 128), "{p:?}");
+    // The mix in project mode: project resolution, whatever the input.
+    int(&mut g, m, PARAM_RESOLUTION, ResolutionMode::Project as i32);
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert_eq!(e.taille(m), Some((64, 36)));
-    // Résolution du projet portée par le graphe, dès que le moteur ne l'impose plus.
-    e.resolution_du_graphe();
+    assert_eq!(e.size(m), Some((64, 36)));
+    // Project resolution carried by the graph, as soon as the engine no longer forces it.
+    e.graph_resolution();
     g.apply(Command::SetResolution { resolution: [40, 20] }).unwrap();
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
     assert_eq!(e.resolution(), (40, 20));
-    assert_eq!(e.taille(m), Some((40, 20)));
-    assert_eq!(e.taille(b), Some((40, 20)));
-    assert_eq!(e.taille(a), Some((16, 8)));
+    assert_eq!(e.size(m), Some((40, 20)));
+    assert_eq!(e.size(b), Some((40, 20)));
+    assert_eq!(e.size(a), Some((16, 8)));
 }
 
 #[test]
-fn format_rgba8_et_pool_par_resolution_et_format() {
+fn rgba8_format_and_pool_by_resolution_and_format() {
     use projekt_graph::resolution::*;
-    let Some(mut e) = moteur() else { return };
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let c = ajouter(&mut g, "texture.color");
+    let c = add_node(&mut g, "texture.color");
     param(&mut g, c, "color", ParamValue::Color([1.0, 0.0, 0.2, 1.0]));
-    entier(&mut g, c, PARAM_FORMAT, TextureFormat::Rgba8 as i32);
-    let sh = ajouter(&mut g, "texture.shader");
+    int(&mut g, c, PARAM_FORMAT, TextureFormat::Rgba8 as i32);
+    let sh = add_node(&mut g, "texture.shader");
     param(
         &mut g,
         sh,
         "code",
-        ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return echantillon(a, uv); }".into()),
+        ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return sample_texture(a, uv); }".into()),
     );
-    lier(&mut g, c, sh, "a");
-    entier(&mut g, sh, PARAM_FORMAT, TextureFormat::Rgba8 as i32);
+    link(&mut g, c, sh, "a");
+    int(&mut g, sh, PARAM_FORMAT, TextureFormat::Rgba8 as i32);
     e.evaluate(g.graph(), 0.0, &[sh]).unwrap();
-    assert!(e.erreur(sh).is_none(), "{:?}", e.erreur(sh));
+    assert!(e.error(sh).is_none(), "{:?}", e.error(sh));
     assert_eq!(e.format(c), Some(TextureFormat::Rgba8));
     assert_eq!(e.read_rgba8(c).unwrap().get_pixel(0, 0).0, [255, 0, 51, 255]);
     assert_eq!(e.read_rgba8(sh).unwrap().get_pixel(5, 5).0, [255, 0, 51, 255]);
-    assert_eq!(e.textures_creees(), 2);
-    // Retour au format flottant : nouvelle texture, l'ancienne (RGBA8) retourne au pool.
-    entier(&mut g, sh, PARAM_FORMAT, TextureFormat::Rgba16Float as i32);
+    assert_eq!(e.created_textures(), 2);
+    // Back to the float format: new texture, the old one (RGBA8) goes back to the pool.
+    int(&mut g, sh, PARAM_FORMAT, TextureFormat::Rgba16Float as i32);
     e.evaluate(g.graph(), 0.0, &[sh]).unwrap();
     assert_eq!(e.format(sh), Some(TextureFormat::Rgba16Float));
     assert_eq!(e.read_rgba8(sh).unwrap().get_pixel(5, 5).0, [255, 0, 51, 255]);
-    assert_eq!(e.textures_creees(), 3);
-    assert_eq!(e.textures_libres(), 1);
-    // Un nouveau nœud RGBA8 de même taille reprend la texture du pool.
-    let c2 = ajouter(&mut g, "texture.color");
-    entier(&mut g, c2, PARAM_FORMAT, TextureFormat::Rgba8 as i32);
+    assert_eq!(e.created_textures(), 3);
+    assert_eq!(e.free_textures(), 1);
+    // A new RGBA8 node of the same size takes the texture from the pool.
+    let c2 = add_node(&mut g, "texture.color");
+    int(&mut g, c2, PARAM_FORMAT, TextureFormat::Rgba8 as i32);
     e.evaluate(g.graph(), 0.0, &[c2]).unwrap();
-    assert_eq!(e.textures_creees(), 3);
-    assert_eq!(e.textures_libres(), 0);
+    assert_eq!(e.created_textures(), 3);
+    assert_eq!(e.free_textures(), 0);
 }
 
-fn lier_canal(g: &mut History, node: NodeId, param: &str, source: NodeId, canal: &str, echelle: f32, decalage: f32) {
-    let mut l = projekt_graph::Binding::new(source, canal);
-    l.scale = echelle;
-    l.offset = decalage;
+fn bind_channel(g: &mut History, node: NodeId, param: &str, source: NodeId, channel: &str, scale: f32, offset: f32) {
+    let mut l = projekt_graph::Binding::new(source, channel);
+    l.scale = scale;
+    l.offset = offset;
     g.apply(Command::BindParam { node, param: param.into(), binding: l }).unwrap();
 }
 
 #[test]
-fn bruit_dont_l_echelle_est_liee_a_un_lfo() {
-    let Some(mut e) = moteur() else { return };
+fn noise_whose_scale_is_bound_to_an_lfo() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let lfo = ajouter(&mut g, "value.lfo");
+    let lfo = add_node(&mut g, "value.lfo");
     param(&mut g, lfo, "frequency", ParamValue::Float(1.0));
-    let b = ajouter(&mut g, "texture.noise");
+    let b = add_node(&mut g, "texture.noise");
     param(&mut g, b, "speed", ParamValue::Float(0.0));
-    // Témoin : sans liaison, deux temps donnent la même image.
+    // Control: without a binding, two times give the same image.
     e.evaluate(g.graph(), 0.1, &[b]).unwrap();
     let t1 = e.read_rgba8(b).unwrap();
     e.evaluate(g.graph(), 0.35, &[b]).unwrap();
     assert_eq!(t1, e.read_rgba8(b).unwrap());
-    // Liée : echelle = 8 + 6 * lfo, donc l'image suit le temps.
-    lier_canal(&mut g, b, "scale", lfo, "value", 6.0, 8.0);
+    // Bound: scale = 8 + 6 * lfo, so the image follows time.
+    bind_channel(&mut g, b, "scale", lfo, "value", 6.0, 8.0);
     e.evaluate(g.graph(), 0.1, &[b]).unwrap();
     let a = e.read_rgba8(b).unwrap();
-    let v1 = e.valeur_liee(b, "scale").cloned();
+    let v1 = e.bound_value(b, "scale").cloned();
     e.evaluate(g.graph(), 0.35, &[b]).unwrap();
     let c = e.read_rgba8(b).unwrap();
-    let v2 = e.valeur_liee(b, "scale").cloned();
+    let v2 = e.bound_value(b, "scale").cloned();
     assert_ne!(a, c);
     assert_ne!(v1, v2);
-    assert!(e.avertissement(b).is_none());
-    // Délier rend la valeur de base.
+    assert!(e.warning(b).is_none());
+    // Unbinding gives back the base value.
     g.apply(Command::UnbindParam { node: b, param: "scale".into() }).unwrap();
     e.evaluate(g.graph(), 0.35, &[b]).unwrap();
-    assert!(e.valeur_liee(b, "scale").is_none());
+    assert!(e.bound_value(b, "scale").is_none());
     assert_eq!(e.read_rgba8(b).unwrap(), t1);
 }
 
 #[test]
-fn canal_absent_valeur_de_base_et_avertissement() {
-    let Some(mut e) = moteur() else { return };
+fn missing_channel_base_value_and_warning() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let lfo = ajouter(&mut g, "value.lfo");
-    let b = ajouter(&mut g, "texture.noise");
+    let lfo = add_node(&mut g, "value.lfo");
+    let b = add_node(&mut g, "texture.noise");
     param(&mut g, b, "speed", ParamValue::Float(0.0));
     e.evaluate(g.graph(), 0.0, &[b]).unwrap();
     let base = e.read_rgba8(b).unwrap();
-    lier_canal(&mut g, b, "scale", lfo, "nexiste_pas", 6.0, 8.0);
+    bind_channel(&mut g, b, "scale", lfo, "does_not_exist", 6.0, 8.0);
     e.evaluate(g.graph(), 0.0, &[b]).unwrap();
-    assert!(e.avertissement(b).is_some_and(|a| a.contains("nexiste_pas")));
-    assert!(e.valeur_liee(b, "scale").is_none());
+    assert!(e.warning(b).is_some_and(|a| a.contains("does_not_exist")));
+    assert!(e.bound_value(b, "scale").is_none());
     assert_eq!(e.read_rgba8(b).unwrap(), base);
 }
 
-/// Graphe de test : couleur -> flou -> rétroaction -> mix.a ; bruit -> mix.b ; mix -> sortie.
-fn graphe_a_grouper() -> (History, [NodeId; 6]) {
+/// Test graph: color -> blur -> feedback -> mix.a; noise -> mix.b; mix -> output.
+fn graph_to_group() -> (History, [NodeId; 6]) {
     let mut g = History::new(Graph::new());
-    let c = ajouter(&mut g, "texture.color");
+    let c = add_node(&mut g, "texture.color");
     param(&mut g, c, "color", ParamValue::Color([0.9, 0.2, 0.1, 1.0]));
-    let f = ajouter(&mut g, "texture.blur");
-    let r = ajouter(&mut g, "texture.feedback");
-    let b = ajouter(&mut g, "texture.noise");
-    let m = ajouter(&mut g, "texture.mix");
-    let s = ajouter(&mut g, "output.screen");
-    lier(&mut g, c, f, "input");
-    lier(&mut g, f, r, "input");
-    lier(&mut g, r, m, "a");
-    lier(&mut g, b, m, "b");
-    lier(&mut g, m, s, "input");
+    let f = add_node(&mut g, "texture.blur");
+    let r = add_node(&mut g, "texture.feedback");
+    let b = add_node(&mut g, "texture.noise");
+    let m = add_node(&mut g, "texture.mix");
+    let s = add_node(&mut g, "output.screen");
+    link(&mut g, c, f, "input");
+    link(&mut g, f, r, "input");
+    link(&mut g, r, m, "a");
+    link(&mut g, b, m, "b");
+    link(&mut g, m, s, "input");
     (g, [c, f, r, b, m, s])
 }
 
 #[test]
-fn le_rendu_est_identique_avant_et_apres_groupement() {
-    let Some(mut e) = moteur() else { return };
-    let (mut g, [c, f, r, _, m, s]) = graphe_a_grouper();
-    let rendre = |e: &mut Engine, g: &Graph| {
+fn render_is_identical_before_and_after_grouping() {
+    let Some(mut e) = engine() else { return };
+    let (mut g, [c, f, r, _, m, s]) = graph_to_group();
+    let render = |e: &mut Engine, g: &Graph| {
         for i in 0..3 {
             e.evaluate(g, i as f32 * 0.1, &[s]).unwrap();
         }
         e.read_rgba8(s).unwrap()
     };
-    let avant = rendre(&mut e, g.graph());
-    // Groupement du milieu, puis d'un composant imbriqué : même image, sans erreur.
+    let before = render(&mut e, g.graph());
+    // Group the middle, then a nested component: same image, no error.
     let comp = g.apply(Command::Group { nodes: vec![f, r, m], name: None }).unwrap().created.unwrap();
     g.apply(Command::Group { nodes: vec![f], name: Some("Sous".into()) }).unwrap();
-    let mut e2 = moteur().unwrap();
-    let apres = rendre(&mut e2, g.graph());
-    assert_eq!(avant, apres);
+    let mut e2 = engine().unwrap();
+    let after = render(&mut e2, g.graph());
+    assert_eq!(before, after);
     for n in [c, f, r, m, s] {
-        assert!(e2.erreur(n).is_none(), "{n:?} : {:?}", e2.erreur(n));
+        assert!(e2.error(n).is_none(), "{n:?} : {:?}", e2.error(n));
     }
-    // Le même moteur, réévalué après groupement : rien n'est recalculé (caches par nœud gardés).
-    let rapport = e.evaluate(g.graph(), 0.2, &[s]).unwrap();
-    assert!(!rapport.recalcules.contains(&f) && !rapport.recalcules.contains(&m), "{rapport:?}");
-    assert_eq!(e.read_rgba8(s).unwrap(), avant);
-    // Le composant lui-même n'est jamais évalué.
-    assert!(!rapport.recalcules.contains(&comp) && !rapport.reutilises.contains(&comp));
+    // The same engine, re-evaluated after grouping: nothing is recomputed (per-node caches kept).
+    let report = e.evaluate(g.graph(), 0.2, &[s]).unwrap();
+    assert!(!report.recomputed.contains(&f) && !report.recomputed.contains(&m), "{report:?}");
+    assert_eq!(e.read_rgba8(s).unwrap(), before);
+    // The component itself is never evaluated.
+    assert!(!report.recomputed.contains(&comp) && !report.reused.contains(&comp));
 }
 
 #[test]
-fn deux_instances_d_un_composant_ont_chacune_leur_etat() {
-    let Some(mut e) = moteur() else { return };
+fn two_instances_of_a_component_each_have_their_own_state() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let c1 = ajouter(&mut g, "texture.color");
+    let c1 = add_node(&mut g, "texture.color");
     param(&mut g, c1, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
-    let c2 = ajouter(&mut g, "texture.color");
+    let c2 = add_node(&mut g, "texture.color");
     param(&mut g, c2, "color", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
-    let r = ajouter(&mut g, "texture.feedback");
-    lier(&mut g, c1, r, "input");
+    let r = add_node(&mut g, "texture.feedback");
+    link(&mut g, c1, r, "input");
     let comp = g.apply(Command::Group { nodes: vec![r], name: None }).unwrap().created.unwrap();
-    // Seconde instance, importée depuis le fichier du composant et reliée à l'autre couleur.
-    let fichier = g.graph().export_component(comp).unwrap();
-    let (cmd, copie) = fichier.import_command(g.graph(), [0.0, 300.0], None).unwrap();
+    // Second instance, imported from the component file and linked to the other color.
+    let file = g.graph().export_component(comp).unwrap();
+    let (cmd, copy) = file.import_command(g.graph(), [0.0, 300.0], None).unwrap();
     g.apply(cmd).unwrap();
-    let entree = g.graph().inputs_of(copie)[0].name.clone();
-    g.apply(Command::Connect { from: (c2, "output".into()), to: (copie, entree) }).unwrap();
-    let r2 = g.graph().children(Some(copie)).find(|n| n.kind == "texture.feedback").unwrap().id;
+    let input = g.graph().inputs_of(copy)[0].name.clone();
+    g.apply(Command::Connect { from: (c2, "output".into()), to: (copy, input) }).unwrap();
+    let r2 = g.graph().children(Some(copy)).find(|n| n.kind == "texture.feedback").unwrap().id;
     for i in 0..3 {
         e.evaluate(g.graph(), i as f32, &[r, r2]).unwrap();
     }
@@ -473,196 +473,196 @@ fn deux_instances_d_un_composant_ont_chacune_leur_etat() {
     assert_eq!(e.read_rgba8(r2).unwrap().get_pixel(0, 0).0, [0, 0, 255, 255]);
 }
 
-/// Exemple `pendules-ableton.projekt` : la position du transport Ableton fait bouger les
-/// pendules (à 0 ils sont alignés, image presque noire), et une note du slot 1 produit un flash.
+/// Example `pendules-ableton.projekt`: the Ableton transport position moves the
+/// pendulums (at 0 they are aligned, almost black image), and a note on slot 1 produces a flash.
 #[test]
-fn pendules_ableton_suivent_la_position_et_flashent() {
+fn ableton_pendulums_follow_the_position_and_flash() {
     use std::time::{Duration, Instant};
-    let Some(mut e) = moteur() else { return };
+    let Some(mut e) = engine() else { return };
     let g = Graph::from_json(include_str!("../../../examples/v3/pendules-ableton.projekt")).unwrap();
-    let sortie = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
+    let output = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
     let t0 = Instant::now();
-    // Image après 30 images évaluées, transport arrêté à `beats` plus les `messages` reçus.
-    let rendre = |e: &mut crate::Engine, beats: f32, messages: &[(Duration, projekt_link_core::osc::Incoming)]| {
-        let mut recus = vec![(Duration::ZERO, msg_transport(false, 120.0, beats, 4, 4))];
-        recus.extend_from_slice(messages);
-        e.set_ableton(Some(ableton_simule(t0, &recus, Duration::ZERO)));
+    // Frame after 30 evaluated frames, with the transport stopped at `beats` and the `messages` received.
+    let render = |e: &mut crate::Engine, beats: f32, messages: &[(Duration, projekt_link_core::osc::Incoming)]| {
+        let mut received = vec![(Duration::ZERO, msg_transport(false, 120.0, beats, 4, 4))];
+        received.extend_from_slice(messages);
+        e.set_ableton(Some(simulated_ableton(t0, &received, Duration::ZERO)));
         for k in (0..30).rev() {
-            e.evaluate(&g, -(k as f32) / 30.0, &[sortie]).unwrap();
+            e.evaluate(&g, -(k as f32) / 30.0, &[output]).unwrap();
         }
-        e.read_rgba8(sortie).unwrap()
+        e.read_rgba8(output).unwrap()
     };
-    let luminosite = |img: &image::RgbaImage| {
+    let brightness = |img: &image::RgbaImage| {
         let total: f64 = img.pixels().map(|p| p.0[..3].iter().map(|c| *c as f64).sum::<f64>()).sum();
         total / (3.0 * img.pixels().count() as f64)
     };
 
-    let zero = rendre(&mut e, 0.0, &[]);
-    let p100 = rendre(&mut e, 100.0, &[]);
-    let p101 = rendre(&mut e, 101.0, &[]);
-    assert!(luminosite(&zero) < 2.0, "à la position 0, image presque noire ({})", luminosite(&zero));
-    assert!(luminosite(&p100) > 10.0, "à la position 100, image non noire ({})", luminosite(&p100));
-    assert!(p100.pixels().zip(p101.pixels()).any(|(a, b)| a != b), "l'image ne change pas avec la position");
+    let zero = render(&mut e, 0.0, &[]);
+    let p100 = render(&mut e, 100.0, &[]);
+    let p101 = render(&mut e, 101.0, &[]);
+    assert!(brightness(&zero) < 2.0, "at position 0, almost black image ({})", brightness(&zero));
+    assert!(brightness(&p100) > 10.0, "at position 100, non-black image ({})", brightness(&p100));
+    assert!(p100.pixels().zip(p101.pixels()).any(|(a, b)| a != b), "the image does not change with the position");
 
-    // Une note du slot 1 (mode frappe) fait flasher la sortie.
-    let frappe = rendre(&mut e, 100.0, &[(Duration::ZERO, msg_note(1, 60, 1.0))]);
+    // A note on slot 1 (strike mode) makes the output flash.
+    let strike = render(&mut e, 100.0, &[(Duration::ZERO, msg_note(1, 60, 1.0))]);
     assert!(
-        luminosite(&frappe) > luminosite(&p100) + 20.0,
-        "la note ne fait pas flasher : {} contre {}",
-        luminosite(&frappe),
-        luminosite(&p100)
+        brightness(&strike) > brightness(&p100) + 20.0,
+        "the note does not flash: {} versus {}",
+        brightness(&strike),
+        brightness(&p100)
     );
 }
 
-/// Projet `soleil.projekt` : vidéo du Soleil (`media/soleil.mp4`), contours, relief 3D, particules,
-/// datamosh, incrustation, réactif à l'audio et à Ableton.
-const SOLEIL: &str = include_str!("../../../examples/v3/soleil.projekt");
+/// Project `soleil.projekt`: video of the Sun (`media/soleil.mp4`), contours, 3D relief, particles,
+/// datamosh, overlay, reactive to audio and Ableton.
+const SUN: &str = include_str!("../../../examples/v3/soleil.projekt");
 
-/// Moyenne de luminance (0 à 255) de l'image, canaux RGB.
-fn luminance_moyenne(img: &image::RgbaImage) -> f64 {
+/// Average luminance (0 to 255) of the image, RGB channels.
+fn average_luma(img: &image::RgbaImage) -> f64 {
     let total: f64 = img.pixels().map(|p| p.0[..3].iter().map(|c| *c as f64).sum::<f64>()).sum();
     total / (3.0 * img.pixels().count() as f64)
 }
 
-/// Rendu du projet Soleil après 30 images évaluées, la dernière à t = 1 s (mode calé).
-fn rendre_soleil(e: &mut crate::Engine, g: &Graph) -> image::RgbaImage {
-    let sortie = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
+/// Render of the Sun project after 30 evaluated frames, the last at t = 1 s (locked mode).
+fn render_sun(e: &mut crate::Engine, g: &Graph) -> image::RgbaImage {
+    let output = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
     for k in (0..30).rev() {
-        e.evaluate(g, 1.0 - k as f32 / 30.0, &[sortie]).unwrap();
+        e.evaluate(g, 1.0 - k as f32 / 30.0, &[output]).unwrap();
     }
-    e.read_rgba8(sortie).unwrap()
+    e.read_rgba8(output).unwrap()
 }
 
-/// Erreurs des nœuds du projet, hors `audio.analysis` (qui dépend du périphérique de la machine)
-/// et hors les noms `tolerees`.
-fn erreurs_soleil(e: &crate::Engine, g: &Graph, tolerees: &[&str]) -> Vec<String> {
+/// Errors of the project nodes, except `audio.analysis` (which depends on the machine's device)
+/// and except the `tolerated` names.
+fn sun_errors(e: &crate::Engine, g: &Graph, tolerated: &[&str]) -> Vec<String> {
     g.nodes()
-        .filter(|n| n.kind != "audio.analysis" && !tolerees.contains(&n.name.as_str()))
-        .filter_map(|n| e.erreur(n.id).map(|m| format!("« {} » : {m}", n.name)))
+        .filter(|n| n.kind != "audio.analysis" && !tolerated.contains(&n.name.as_str()))
+        .filter_map(|n| e.error(n.id).map(|m| format!("\"{}\": {m}", n.name)))
         .collect()
 }
 
-/// Dossier vide, propre au test, où ranger le média du projet.
-fn dossier_soleil(nom: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("projekt-soleil-{nom}-{}", std::process::id()));
+/// Empty folder, specific to the test, where the project media is stored.
+fn sun_folder(name: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("projekt-sun-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
 }
 
-/// `media/soleil.mp4` de remplacement, généré par ffmpeg : disque lumineux sur fond sombre et grain.
-/// Renvoie `false` si ffmpeg est absent (le test est alors sauté).
+/// Replacement `media/soleil.mp4`, generated by ffmpeg: bright disc on a dark background with grain.
+/// Returns `false` if ffmpeg is missing (the test is then skipped).
 #[cfg(feature = "video")]
-fn soleil_genere(dossier: &std::path::Path, taille: &str, secondes: u32) -> bool {
-    std::fs::create_dir_all(dossier.join("media")).unwrap();
+fn sun_generated(folder: &std::path::Path, size: &str, seconds: u32) -> bool {
+    std::fs::create_dir_all(folder.join("media")).unwrap();
     std::process::Command::new("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
         .arg(format!(
-            "nullsrc=s={taille}:r=25,geq=lum='min(255,255*exp(-((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2))/(2*(H/4)*(H/4)))+30*random(1))':cb=128:cr=170"
+            "nullsrc=s={size}:r=25,geq=lum='min(255,255*exp(-((X-W/2)*(X-W/2)+(Y-H/2)*(Y-H/2))/(2*(H/4)*(H/4)))+30*random(1))':cb=128:cr=170"
         ))
-        .args(["-t", &secondes.to_string(), "-c:v", "libx264", "-pix_fmt", "yuv420p"])
-        .arg(dossier.join("media").join("soleil.mp4"))
+        .args(["-t", &seconds.to_string(), "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(folder.join("media").join("soleil.mp4"))
         .status()
         .is_ok_and(|s| s.success())
 }
 
-/// Sans `media/soleil.mp4`, seul le nœud vidéo signale l'erreur et le repli orangé (bruit
-/// animé et carte de couleurs, sous la vidéo) donne une image non noire.
+/// Without `media/soleil.mp4`, only the video node reports the error and the orange fallback (animated
+/// noise and color map, under the video) gives a non-black image.
 #[test]
-fn soleil_sans_video_rend_le_repli() {
-    let Some(mut e) = moteur() else { return };
-    let dossier = dossier_soleil("sans-video");
-    e.set_dossier_projet(Some(&dossier));
-    let g = Graph::from_json(SOLEIL).unwrap();
-    let img = rendre_soleil(&mut e, &g);
+fn sun_without_video_renders_the_fallback() {
+    let Some(mut e) = engine() else { return };
+    let folder = sun_folder("sans-video");
+    e.set_project_folder(Some(&folder));
+    let g = Graph::from_json(SUN).unwrap();
+    let img = render_sun(&mut e, &g);
     let video = g.nodes().find(|n| n.kind == "texture.video").unwrap();
-    assert!(e.erreur(video.id).is_some(), "la vidéo absente doit être signalée sur son nœud");
-    let inattendues = erreurs_soleil(&e, &g, &[video.name.as_str()]);
-    assert!(inattendues.is_empty(), "erreurs de nœud inattendues : {inattendues:?}");
-    let moyenne = luminance_moyenne(&img);
-    assert!(moyenne > 3.0, "repli noir : luminance moyenne {moyenne:.1}");
-    let _ = std::fs::remove_dir_all(&dossier);
+    assert!(e.error(video.id).is_some(), "the missing video must be reported on its node");
+    let unexpected = sun_errors(&e, &g, &[video.name.as_str()]);
+    assert!(unexpected.is_empty(), "unexpected node errors: {unexpected:?}");
+    let average = average_luma(&img);
+    assert!(average > 3.0, "black fallback: average luminance {average:.1}");
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
-/// Avec une vidéo du Soleil (générée), le projet se rend sans aucune erreur de nœud.
+/// With a (generated) video of the Sun, the project renders with no node error at all.
 #[cfg(feature = "video")]
 #[test]
-fn soleil_rend_avec_la_video() {
-    let Some(mut e) = moteur() else { return };
-    let dossier = dossier_soleil("avec-video");
-    if !soleil_genere(&dossier, "640x360", 2) {
-        eprintln!("test sauté : ffmpeg indisponible");
+fn sun_renders_with_the_video() {
+    let Some(mut e) = engine() else { return };
+    let folder = sun_folder("avec-video");
+    if !sun_generated(&folder, "640x360", 2) {
+        eprintln!("test skipped: ffmpeg unavailable");
         return;
     }
-    e.set_dossier_projet(Some(&dossier));
-    let g = Graph::from_json(SOLEIL).unwrap();
-    let img = rendre_soleil(&mut e, &g);
-    let erreurs = erreurs_soleil(&e, &g, &[]);
-    assert!(erreurs.is_empty(), "erreurs de nœud : {erreurs:?}");
-    let moyenne = luminance_moyenne(&img);
-    assert!(moyenne > 3.0, "image noire : luminance moyenne {moyenne:.1}");
-    let _ = std::fs::remove_dir_all(&dossier);
+    e.set_project_folder(Some(&folder));
+    let g = Graph::from_json(SUN).unwrap();
+    let img = render_sun(&mut e, &g);
+    let errors = sun_errors(&e, &g, &[]);
+    assert!(errors.is_empty(), "node errors: {errors:?}");
+    let average = average_luma(&img);
+    assert!(average > 3.0, "black image: average luminance {average:.1}");
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
-/// Cadence du projet Soleil en 1080p, avec une vidéo 1080p générée. Ignorée par défaut :
-/// `cargo test -p projekt-engine --release mesure_de_cadence_soleil -- --ignored --nocapture`.
-/// La relecture finale de l'image attend la fin des commandes GPU, comme dans la mesure du nœud vidéo.
+/// Frame rate of the Sun project in 1080p, with a generated 1080p video. Ignored by default:
+/// `cargo test -p projekt-engine --release sun_1080p_frame_rate -- --ignored --nocapture`.
+/// The final readback of the image waits for the GPU commands to finish, as in the video node measurement.
 #[cfg(feature = "video")]
 #[test]
 #[ignore]
-fn mesure_de_cadence_soleil_1080p() {
-    let Some(mut e) = moteur() else { return };
+fn sun_1080p_frame_rate() {
+    let Some(mut e) = engine() else { return };
     e.set_resolution(1920, 1080);
-    let dossier = dossier_soleil("cadence");
-    if !soleil_genere(&dossier, "1920x1080", 4) {
-        eprintln!("mesure sautée : ffmpeg indisponible");
+    let folder = sun_folder("cadence");
+    if !sun_generated(&folder, "1920x1080", 4) {
+        eprintln!("measurement skipped: ffmpeg unavailable");
         return;
     }
-    e.set_dossier_projet(Some(&dossier));
-    let g = Graph::from_json(SOLEIL).unwrap();
-    let sortie = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
-    // Échauffement : ouverture de la vidéo, remplissage des états (rétroaction, particules).
+    e.set_project_folder(Some(&folder));
+    let g = Graph::from_json(SUN).unwrap();
+    let output = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
+    // Warm-up: opening the video, filling the states (feedback, particles).
     for k in 0..30 {
-        e.evaluate(&g, k as f32 / 60.0, &[sortie]).unwrap();
+        e.evaluate(&g, k as f32 / 60.0, &[output]).unwrap();
     }
-    let images = 300;
-    let debut = std::time::Instant::now();
-    for k in 0..images {
-        e.evaluate(&g, (30 + k) as f32 / 60.0, &[sortie]).unwrap();
+    let frame_count = 300;
+    let start = std::time::Instant::now();
+    for k in 0..frame_count {
+        e.evaluate(&g, (30 + k) as f32 / 60.0, &[output]).unwrap();
     }
-    let _ = e.read_rgba8(sortie).unwrap();
-    let secondes = debut.elapsed().as_secs_f64();
-    eprintln!("soleil 1080p : {images} images en {secondes:.2} s, {:.1} i/s", images as f64 / secondes);
-    let _ = std::fs::remove_dir_all(&dossier);
+    let _ = e.read_rgba8(output).unwrap();
+    let seconds = start.elapsed().as_secs_f64();
+    eprintln!("sun 1080p: {frame_count} frames in {seconds:.2} s, {:.1} fps", frame_count as f64 / seconds);
+    let _ = std::fs::remove_dir_all(&folder);
 }
 
-// Aides des nœuds `ableton.*` : un état Ableton simulé, construit par les mêmes messages
-// OSC que ceux du plugin Projekt Link (`LinkState::apply`), sans réseau ni Live.
+// Helpers for the `ableton.*` nodes: a simulated Ableton state, built from the same OSC
+// messages as the Projekt Link plugin (`LinkState::apply`), without network or Live.
 
 use projekt_link::LinkSnapshot;
 use projekt_link_core::{Event, osc::Incoming};
 use std::time::{Duration, Instant};
 
-/// État Ableton simulé : les `messages` arrivent à leur instant (décalé de `t0`), et l'image
-/// est lue à `t0 + lecture`.
-pub(crate) fn ableton_simule(t0: Instant, messages: &[(Duration, Incoming)], lecture: Duration) -> LinkSnapshot {
+/// Simulated Ableton state: the `messages` arrive at their instant (offset from `t0`), and the image
+/// is read at `t0 + readback`.
+pub(crate) fn simulated_ableton(t0: Instant, messages: &[(Duration, Incoming)], readback: Duration) -> LinkSnapshot {
     let mut state = projekt_link::LinkState::default();
-    for (decalage, message) in messages {
-        state.apply(message, t0 + *decalage);
+    for (offset, message) in messages {
+        state.apply(message, t0 + *offset);
     }
-    LinkSnapshot { state, at: t0 + lecture }
+    LinkSnapshot { state, at: t0 + readback }
 }
 
 pub(crate) fn msg_transport(playing: bool, bpm: f32, beats: f32, num: i32, den: i32) -> Incoming {
     Incoming::Event(Event::Transport { playing, bpm, beats, num, den })
 }
 
-/// Attaque d'une note (`velocity` 0 à 1).
+/// Attack of a note (`velocity` 0 to 1).
 pub(crate) fn msg_note(slot: u8, note: u8, velocity: f32) -> Incoming {
     Incoming::Event(Event::Note { slot, note, velocity, channel: 1 })
 }
 
-/// Relâchement d'une note (vélocité 0).
+/// Release of a note (velocity 0).
 pub(crate) fn msg_note_off(slot: u8, note: u8) -> Incoming {
     msg_note(slot, note, 0.0)
 }
@@ -671,20 +671,20 @@ pub(crate) fn msg_macro(slot: u8, index: u8, value: f32) -> Incoming {
     Incoming::Event(Event::Macro { slot, index, value })
 }
 
-pub(crate) fn msg_niveau(slot: u8, rms: f32, peak: f32) -> Incoming {
+pub(crate) fn msg_level(slot: u8, rms: f32, peak: f32) -> Incoming {
     Incoming::Event(Event::Level { slot, rms, peak })
 }
 
-/// `hello` d'un plugin Projekt Link sur un slot (présence valable 5 s).
+/// `hello` of a Projekt Link plugin on a slot (presence valid for 5 s).
 pub(crate) fn msg_hello(slot: u8) -> Incoming {
     Incoming::Hello { slot, kind: "fx".into(), version: "0.1".into() }
 }
 
 #[test]
-fn shader_wgsl_p5_a_p8_et_deux_couleurs() {
-    let Some(mut e) = moteur() else { return };
+fn wgsl_shader_p5_to_p8_and_two_colors() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let s = ajouter(&mut g, "texture.shader");
+    let s = add_node(&mut g, "texture.shader");
     param(
         &mut g,
         s,
@@ -701,16 +701,16 @@ fn shader_wgsl_p5_a_p8_et_deux_couleurs() {
     param(&mut g, s, "c1", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
     param(&mut g, s, "c2", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
+    assert!(e.error(s).is_none(), "{:?}", e.error(s));
     // r = 0.5, g = 0.5 + 0.25, b = 0 + 0.25, a = 1.
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
 }
 
 #[test]
-fn shader_glsl_p5_a_p8_et_deux_couleurs() {
-    let Some(mut e) = moteur() else { return };
+fn glsl_shader_p5_to_p8_and_two_colors() {
+    let Some(mut e) = engine() else { return };
     let mut g = History::new(Graph::new());
-    let s = ajouter(&mut g, "texture.glsl");
+    let s = add_node(&mut g, "texture.glsl");
     param(
         &mut g,
         s,
@@ -726,52 +726,52 @@ fn shader_glsl_p5_a_p8_et_deux_couleurs() {
     param(&mut g, s, "c1", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
     param(&mut g, s, "c2", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
     e.evaluate(g.graph(), 0.0, &[s]).unwrap();
-    assert!(e.erreur(s).is_none(), "{:?}", e.erreur(s));
+    assert!(e.error(s).is_none(), "{:?}", e.error(s));
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
 }
 
 #[cfg(test)]
 mod usages_tests {
-    use super::moteur;
-    use crate::{creer_texture, format_wgpu, usages_noeud};
+    use super::engine;
+    use crate::{create_texture, wgpu_format, node_usages};
     use projekt_graph::TextureFormat;
 
-    /// Chaque format de nœud : le stockage n'est demandé que si wgpu le garantit, et la texture
-    /// créée porte exactement ces usages. La liste est exhaustive (un nouveau format oblige à
-    /// l'ajouter ici).
+    /// Each node format: storage is only requested if wgpu guarantees it, and the created texture
+    /// carries exactly these usages. The list is exhaustive (a new format forces adding it
+    /// here).
     #[test]
-    fn chaque_format_de_noeud_a_les_usages_que_wgpu_accepte() {
-        let Some(e) = moteur() else { return };
+    fn each_node_format_has_the_usages_wgpu_accepts() {
+        let Some(e) = engine() else { return };
         for f in [TextureFormat::Rgba16Float, TextureFormat::Rgba8] {
             match f {
                 TextureFormat::Rgba16Float | TextureFormat::Rgba8 => {}
             }
-            let garanti = format_wgpu(f)
+            let guaranteed = wgpu_format(f)
                 .guaranteed_format_features(wgpu::Features::empty())
                 .allowed_usages
                 .contains(wgpu::TextureUsages::STORAGE_BINDING);
-            let usages = usages_noeud(f);
-            assert_eq!(usages.contains(wgpu::TextureUsages::STORAGE_BINDING), garanti, "{f:?}");
+            let usages = node_usages(f);
+            assert_eq!(usages.contains(wgpu::TextureUsages::STORAGE_BINDING), guaranteed, "{f:?}");
             assert!(usages.contains(wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT), "{f:?}");
-            let t = creer_texture(e.device(), 16, 8, f, "test.usages");
+            let t = create_texture(e.device(), 16, 8, f, "test.usages");
             assert_eq!(t.texture.usage(), usages, "{f:?}");
         }
     }
 }
 
 #[test]
-fn le_noeud_lourd_ressort_premier_du_cout_gpu() {
-    let Some(mut e) = moteur() else { return };
-    if !e.mesure_gpu_disponible() {
-        eprintln!("test sauté : requêtes de temps GPU indisponibles");
+fn heavy_node_comes_first_in_gpu_cost() {
+    let Some(mut e) = engine() else { return };
+    if !e.gpu_timing_available() {
+        eprintln!("test skipped: GPU timing queries unavailable");
         return;
     }
     e.set_resolution(512, 288);
     let mut g = History::new(Graph::new());
-    let leger = ajouter(&mut g, "texture.color");
-    let lourd = ajouter(&mut g, "texture.shader");
-    let sortie = ajouter(&mut g, "output.screen");
-    lier(&mut g, lourd, sortie, "input");
+    let light = add_node(&mut g, "texture.color");
+    let heavy = add_node(&mut g, "texture.shader");
+    let output = add_node(&mut g, "output.screen");
+    link(&mut g, heavy, output, "input");
     let code = |n: u32| {
         format!(
             "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {{ var a = uv.x; for (var i = 0u; i < 40000u; i = i + 1u) {{ a = sin(a * 1.0001 + uv.y) + cos(a); }} return vec4<f32>(a * 0.0 + {}.0 / 1000.0, 0.0, 0.0, 1.0); }}",
@@ -779,16 +779,16 @@ fn le_noeud_lourd_ressort_premier_du_cout_gpu() {
         )
     };
     for i in 0..60u32 {
-        param(&mut g, lourd, "code", ParamValue::Text(code(i)));
-        param(&mut g, leger, "color", ParamValue::Color([i as f32 / 60.0, 0.0, 0.0, 1.0]));
-        e.evaluate(g.graph(), 0.0, &[leger, sortie]).unwrap();
+        param(&mut g, heavy, "code", ParamValue::Text(code(i)));
+        param(&mut g, light, "color", ParamValue::Color([i as f32 / 60.0, 0.0, 0.0, 1.0]));
+        e.evaluate(g.graph(), 0.0, &[light, output]).unwrap();
         let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
     }
-    e.evaluate(g.graph(), 0.0, &[leger, sortie]).unwrap();
-    let couts = e.couts_gpu();
-    assert!(e.gpu_image().is_some(), "aucune mesure d'image relue");
-    assert!(couts.len() >= 2, "coûts : {couts:?}");
-    assert_eq!(couts[0].0, lourd, "le nœud lourd doit être premier : {couts:?}");
-    assert!(couts[0].1 > e.cout_gpu(leger).unwrap(), "{couts:?}");
-    assert!(e.cadence_sortie() > 0.0);
+    e.evaluate(g.graph(), 0.0, &[light, output]).unwrap();
+    let costs = e.gpu_costs();
+    assert!(e.gpu_frame().is_some(), "no frame measurement read back");
+    assert!(costs.len() >= 2, "costs: {costs:?}");
+    assert_eq!(costs[0].0, heavy, "the heavy node must be first: {costs:?}");
+    assert!(costs[0].1 > e.gpu_cost(light).unwrap(), "{costs:?}");
+    assert!(e.output_frame_rate() > 0.0);
 }
