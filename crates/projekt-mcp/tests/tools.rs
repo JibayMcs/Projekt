@@ -550,6 +550,18 @@ async fn create_shader_glsl() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn create_shader_material() {
+    let b = bench(false).await;
+    let code = "fn material(s: Surface) -> vec4<f32> { return s.couleur; }";
+    let j = json_of(&call(&b, "create_shader", json!({"language": "material", "code": code, "name": "Matiere"})).await);
+    assert_eq!(j["created"], true);
+    let g = graph(&b).await;
+    let node = &g["nodes"][j["id"].as_u64().unwrap().to_string()];
+    assert_eq!(node["kind"], "geometry.shader_material");
+    assert_eq!(node["params"]["code"], json!({"Text": code}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn get_errors_reports_per_node() {
     let b = bench(false).await;
     let empty = json_of(&call(&b, "get_errors", json!({})).await);
