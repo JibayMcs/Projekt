@@ -5,13 +5,17 @@
 //! Reception runs on its own thread (read timeout of [`POLL`], so it can stop); the render
 //! thread only drains a queue with `try_lock`, it never waits for the network. The ports of
 //! Projekt Link and of the MCP server are refused: see [`FORBIDDEN_PORTS`].
+//!
+//! The port listens on this machine only (127.0.0.1) unless the `network` parameter is set,
+//! which listens on every interface (a tablet on the local network). A port that cannot be
+//! opened is tried again every [`RETRY`], not on every evaluation.
 
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rosc::{OscPacket, OscType};
 
@@ -22,6 +26,9 @@ pub const FORBIDDEN_PORTS: [u16; 2] = [47810, 47811];
 
 /// Read timeout of the reception thread: the delay it needs to notice a stop request.
 const POLL: Duration = Duration::from_millis(50);
+
+/// Delay before a port that could not be opened is tried again (shared with `channels.osc_out`).
+pub const RETRY: Duration = Duration::from_secs(2);
 
 /// Maximum number of values waiting between two evaluations (the oldest are dropped).
 const QUEUE_LIMIT: usize = 4096;
@@ -92,6 +99,8 @@ pub fn argument_channel(address: &str, index: usize) -> String {
 /// UDP reception thread of a port.
 pub struct Listener {
     port: u16,
+    /// True if listening on every interface, false for this machine only.
+    network: bool,
     #[allow(dead_code)]
     local: SocketAddr,
     queue: Arc<Mutex<Vec<Received>>>,
@@ -100,12 +109,14 @@ pub struct Listener {
 }
 
 impl Listener {
-    /// Binds `0.0.0.0:port` (0: ephemeral port, for tests) and starts the thread.
-    pub fn bind(port: u16) -> Result<Self, String> {
+    /// Binds `port` on this machine only (`127.0.0.1`), or on every interface (`0.0.0.0`) when
+    /// `network` is set (0: ephemeral port, for tests), and starts the thread.
+    pub fn bind(port: u16, network: bool) -> Result<Self, String> {
         if is_forbidden(port) {
             return Err(projekt_i18n::t!("node.channels.osc_in.error.forbidden_port", port = port));
         }
-        let socket = UdpSocket::bind(("0.0.0.0", port))
+        let address = if network { "0.0.0.0" } else { "127.0.0.1" };
+        let socket = UdpSocket::bind((address, port))
             .map_err(|e| projekt_i18n::t!("node.channels.osc_in.error.bind", port = port, e = e))?;
         socket.set_read_timeout(Some(POLL)).map_err(|e| e.to_string())?;
         let local = socket.local_addr().map_err(|e| e.to_string())?;
@@ -116,12 +127,17 @@ impl Listener {
             .name("projekt-osc-in".into())
             .spawn(move || receive(socket, q, s))
             .map_err(|e| e.to_string())?;
-        Ok(Self { port, local, queue, stop, thread: Some(thread) })
+        Ok(Self { port, network, local, queue, stop, thread: Some(thread) })
     }
 
     /// Port requested at the binding.
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// Port and scope (every interface or this machine only) of the binding.
+    fn scope(&self) -> (u16, bool) {
+        (self.port, self.network)
     }
 
     /// Address actually listened to (useful with port 0).
@@ -171,6 +187,8 @@ fn receive(socket: UdpSocket, queue: Arc<Mutex<Vec<Received>>>, stop: Arc<Atomic
 #[derive(Default)]
 struct OscIn {
     listener: Option<Listener>,
+    /// Last failed binding: its scope, when it happened and the error. Not retried before [`RETRY`].
+    failure: Option<((u16, bool), Instant, String)>,
     filter: String,
     values: BTreeMap<String, f32>,
     published: bool,
@@ -188,11 +206,27 @@ impl Operator for OscIn {
             self.listener = None;
             return Err(projekt_i18n::t!("node.channels.osc_in.error.forbidden_port", port = port));
         }
-        if self.listener.as_ref().map(Listener::port) != Some(port) {
+        let scope = (port, ctx.params.bool("network"));
+        if self.listener.as_ref().map(Listener::scope) != Some(scope) {
             self.listener = None;
-            self.listener = Some(Listener::bind(port)?);
             self.values.clear();
             self.published = false;
+            let now = Instant::now();
+            if let Some((failed, at, message)) = &self.failure {
+                if *failed == scope && now.saturating_duration_since(*at) < RETRY {
+                    return Err(message.clone());
+                }
+            }
+            match Listener::bind(scope.0, scope.1) {
+                Ok(listener) => {
+                    self.failure = None;
+                    self.listener = Some(listener);
+                }
+                Err(message) => {
+                    self.failure = Some((scope, now, message.clone()));
+                    return Err(message);
+                }
+            }
         }
         let filter = ctx.params.text("filter");
         if filter != self.filter {
@@ -268,14 +302,14 @@ mod tests {
     fn forbidden_ports_are_refused() {
         assert!(is_forbidden(47810) && is_forbidden(47811) && !is_forbidden(9000));
         for port in FORBIDDEN_PORTS {
-            let err = Listener::bind(port).err().expect("must be refused");
+            let err = Listener::bind(port, false).err().expect("must be refused");
             assert!(err.contains(&port.to_string()), "{err}");
         }
     }
 
     #[test]
     fn receives_a_message_on_an_ephemeral_port() {
-        let listener = Listener::bind(0).unwrap();
+        let listener = Listener::bind(0, false).unwrap();
         let port = listener.local_addr().port();
         assert!(!is_forbidden(port));
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
