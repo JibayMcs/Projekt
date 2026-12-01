@@ -3263,7 +3263,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "projekt-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -3294,7 +3294,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-audio"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "cpal",
  "libpulse-binding",
@@ -3305,7 +3305,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-engine"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytemuck",
  "gltf",
@@ -3324,7 +3324,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-graph"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "inventory",
  "serde",
@@ -3334,7 +3334,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-link"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "projekt-link-core",
 ]
@@ -3345,7 +3345,7 @@ version = "0.1.0"
 
 [[package]]
 name = "projekt-mcp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3362,7 +3362,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-video"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ffmpeg-next",
  "thiserror 2.0.21",
