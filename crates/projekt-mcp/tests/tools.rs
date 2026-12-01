@@ -1255,3 +1255,35 @@ async fn describe_node_of_an_audio_analysis_lists_the_sources_to_write_in_device
     let value = d["params"].as_array().unwrap().iter().find(|p| p["id"] == "device").unwrap()["value"].clone();
     assert_eq!(value, devices[2]);
 }
+
+/// Node types added by the P2 batch (image, channels, 3D, camera, sharing, recording).
+const P2_NODES: [&str; 31] = [
+    "texture.tile", "texture.remap", "texture.channel_mix", "texture.math", "texture.luma_blur", "texture.convolve",
+    "texture.optical_flow", "texture.ssao", "texture.camera",
+    "channels.pattern", "channels.keyframes", "channels.to_texture", "channels.spring", "channels.delay", "channels.limit",
+    "channels.switch", "channels.merge", "channels.fan", "channels.keyboard", "channels.mouse",
+    "geometry.line", "geometry.circle", "geometry.sweep", "geometry.extrude", "geometry.text", "geometry.shader_material",
+    "output.file", "output.ndi", "output.spout", "output.v4l2loopback",
+    "texture.render3d",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describe_capabilities_lists_every_p2_node_and_apply_commands_creates_each() {
+    let b = bench(false).await;
+    let r = json_of(&call(&b, "describe_capabilities", json!({})).await);
+    let types = r["node_types"].as_array().unwrap();
+    for kind in P2_NODES {
+        assert!(types.iter().any(|t| t["id"] == kind), "missing from describe_capabilities: {kind}");
+    }
+    let commands: Vec<Value> = P2_NODES
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| json!({"op": "add_node", "kind": kind, "ref": format!("n{i}"), "position": [i as f64 * 40.0, 0.0]}))
+        .collect();
+    let applied = call(&b, "apply_commands", json!({ "commands": commands })).await;
+    assert!(!is_error(&applied), "{applied:?}");
+    let j = json_of(&applied);
+    assert_eq!(j["applied"], true);
+    assert_eq!(j["created_ids"].as_array().unwrap().len(), P2_NODES.len());
+    assert_eq!(node_count(&graph(&b).await), P2_NODES.len());
+}

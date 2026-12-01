@@ -272,7 +272,7 @@ mod tests {
     /// Performance panel). Skipped without timestamp queries.
     #[test]
     fn delay_map_cost_in_uhd() {
-        let Some(mut e) = engine() else { return };
+        let Some(mut e) = exclusive_engine() else { return };
         if !e.gpu_timing_available() {
             eprintln!("test skipped: GPU timing queries unavailable");
             return;

@@ -1228,7 +1228,7 @@ mod tests {
     /// 4 levels): 1920x1080 about 0.7 ms at 1/4 and 0.7 ms at 1/2; 3840x2160 about 1.1 ms at 1/4
     /// and 2.7 ms at 1/2. Budgets below leave room for a shared GPU.
     fn cost(width: u32, height: u32, working: i32) -> Option<Duration> {
-        let mut e = engine()?;
+        let mut e = exclusive_engine()?;
         if !e.gpu_timing_available() {
             eprintln!("test skipped: GPU timing queries unavailable");
             return None;

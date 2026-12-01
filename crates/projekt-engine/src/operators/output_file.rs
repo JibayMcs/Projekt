@@ -379,9 +379,17 @@ mod tests {
         param(&mut g, out, "recording", ParamValue::Bool(true));
         let start = std::time::Instant::now();
         let mut t = 0.0;
-        while start.elapsed().as_secs_f32() < 0.5 {
+        // Half a second of wall clock, and at least 15 evaluations: on a loaded machine (other
+        // tests in parallel) one evaluation can outlast several frame periods, and a loop bound
+        // by the clock alone then hands only one or two frames to the recorder.
+        let mut evaluations = 0;
+        while start.elapsed().as_secs_f32() < 0.5 || evaluations < 15 {
+            evaluations += 1;
             e.evaluate(g.graph(), t, &[out]).unwrap();
             assert!(e.error(out).is_none(), "{:?}", e.error(out));
+            // The application's frame loop waits for the GPU at each present: so does the test,
+            // so that a GPU shared with other tests does not leave every readback buffer in flight.
+            let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
             t += 0.01;
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
