@@ -1,7 +1,14 @@
 ---
 // Three-position theme switch (Light / Dark / System), shared by the docs header, the mobile
 // menu and the home header. Same behaviour as Starlight's selector: the choice is stored in
-// localStorage under `starlight-theme` ('light' | 'dark' | '' for System).
+// localStorage under `starlight-theme` ('light' | 'dark' | '' or absent for System, the default).
+// `note`: extra help shown in the tooltips and read by screen readers (the home page uses it to
+// say that the choice applies to the docs).
+interface Props {
+  note?: string;
+}
+const { note } = Astro.props;
+const noteId = note ? 'theme-switch-note' : undefined;
 const options = [
   { value: 'light', label: 'Clair', title: 'Thème clair' },
   { value: 'dark', label: 'Sombre', title: 'Thème sombre' },
@@ -10,10 +17,10 @@ const options = [
 ---
 
 <projekt-theme-switch>
-  <div class="theme-switch" role="radiogroup" aria-label="Thème de l’interface" data-value="auto">
+  <div class="theme-switch" role="radiogroup" aria-label="Thème de l’interface" aria-describedby={noteId} title={note} data-value="auto">
     <span class="theme-switch__pill" aria-hidden="true"></span>
     {options.map((o) => (
-      <button type="button" role="radio" aria-checked="false" aria-label={o.label} title={o.title} data-value={o.value} tabindex="-1">
+      <button type="button" role="radio" aria-checked="false" aria-label={o.label} title={note ? `${o.title} : ${note}` : o.title} data-value={o.value} tabindex="-1">
         {o.value === 'light' && (
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>
         )}
@@ -26,6 +33,7 @@ const options = [
       </button>
     ))}
   </div>
+  {note && <span id={noteId} class="theme-switch__note">{note}</span>}
 </projekt-theme-switch>
 
 <script>
@@ -42,9 +50,11 @@ const options = [
     }
   }
 
-  /** Applies the choice to the document, the stored preference and every switch on the page. */
+  /** Applies the choice to the document, the stored preference and every switch on the page.
+   *  A page with `data-theme-lock` (the home page) keeps its own scheme: the choice is only stored. */
   function apply(choice: Choice, persist: boolean): void {
-    document.documentElement.dataset.theme = choice === 'auto' ? (light.matches ? 'light' : 'dark') : choice;
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.themeLock ?? (choice === 'auto' ? (light.matches ? 'light' : 'dark') : choice);
     if (persist) {
       try {
         localStorage.setItem(storageKey, choice === 'auto' ? '' : choice);
@@ -96,6 +106,7 @@ const options = [
 </script>
 
 <style is:global>
+  .theme-switch__note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .theme-switch {
     --size: 2rem;
     position: relative;

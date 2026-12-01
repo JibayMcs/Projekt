@@ -1,5 +1,7 @@
 ---
 // Same navigation as the docs header: logo, main sections, no public repository link.
+// Below 860 px the links and the theme switch fold into a panel opened by a menu button
+// (same pattern as the Starlight docs on mobile). A single switch is rendered.
 import ThemeSwitch from '../ThemeSwitch.astro';
 import logo from '../../assets/brand/projekt-dark.svg';
 
@@ -14,17 +16,56 @@ const links = [
 ];
 ---
 
-<header class="site-header theme-dark-scope">
-  <a class="site-header__logo" href={base} aria-label="Projekt, accueil">
-    <img src={logo.src} width="104" height="40" alt="" />
-  </a>
-  <nav aria-label="Navigation principale">
-    <ul>
-      {links.map(([label, href]) => <li><a href={href}>{label}</a></li>)}
-    </ul>
-  </nav>
-  <ThemeSwitch />
-</header>
+<projekt-site-header>
+  <header class="site-header">
+    <a class="site-header__logo" href={base} aria-label="Projekt, accueil">
+      <img src={logo.src} width="104" height="40" alt="" />
+    </a>
+    <button class="site-header__menu-button" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Menu" hidden>
+      <svg class="icon-open" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+      <svg class="icon-close" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
+    </button>
+    <div class="site-header__panel" id="site-menu">
+      <nav aria-label="Navigation principale">
+        <ul>
+          {links.map(([label, href]) => <li><a href={href}>{label}</a></li>)}
+        </ul>
+      </nav>
+      <div class="site-header__theme">
+        <span class="site-header__theme-label" aria-hidden="true">Thème de la documentation</span>
+        <ThemeSwitch note="l’accueil reste sombre, ce choix s’applique à la documentation" />
+      </div>
+    </div>
+  </header>
+</projekt-site-header>
+
+<script>
+  class ProjektSiteHeader extends HTMLElement {
+    connectedCallback() {
+      const button = this.querySelector<HTMLButtonElement>('.site-header__menu-button');
+      const panel = this.querySelector<HTMLElement>('.site-header__panel');
+      if (!button || !panel) return;
+      // Without JS the button stays hidden and the panel stays open (see the CSS).
+      button.hidden = false;
+      this.dataset.js = '';
+      const set = (open: boolean) => {
+        button.setAttribute('aria-expanded', String(open));
+        this.toggleAttribute('data-open', open);
+        document.body.classList.toggle('site-menu-open', open);
+      };
+      button.addEventListener('click', () => set(button.getAttribute('aria-expanded') !== 'true'));
+      this.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && this.hasAttribute('data-open')) {
+          set(false);
+          button.focus();
+        }
+      });
+      panel.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => set(false)));
+      matchMedia('(min-width: 860px)').addEventListener('change', (e) => e.matches && set(false));
+    }
+  }
+  if (!customElements.get('projekt-site-header')) customElements.define('projekt-site-header', ProjektSiteHeader);
+</script>
 
 <style>
   .site-header {
@@ -39,11 +80,72 @@ const links = [
     background: linear-gradient(#0b0b10cc, transparent);
   }
   .site-header__logo img { display: block; height: 2.5rem; width: auto; }
+  .site-header__panel { display: flex; align-items: center; gap: var(--space-5); }
   ul { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); list-style: none; margin: 0; padding: 0; }
   nav a { color: var(--soft); text-decoration: none; font-size: var(--step--1); font-weight: 500; padding: var(--space-2) 0; }
   nav a:hover { color: var(--text); }
-  @media (max-width: 760px) {
-    .site-header { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
-    ul { gap: 0 var(--space-4); }
+  .site-header__theme-label { display: none; }
+
+  .site-header__menu-button {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--bg-1) 85%, transparent);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .site-header__menu-button[hidden] { display: none; }
+  .site-header__menu-button svg { width: 1.4rem; height: 1.4rem; }
+  .site-header__menu-button:hover { border-color: var(--accent); }
+  .site-header__menu-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .icon-close { display: none; }
+  projekt-site-header[data-open] .icon-open { display: none; }
+  projekt-site-header[data-open] .icon-close { display: block; }
+
+  @media (min-width: 860px) {
+    .site-header__menu-button { display: none !important; }
+  }
+
+  @media (max-width: 859.98px) {
+    /* No JS: the links simply wrap under the logo. */
+    projekt-site-header:not([data-js]) .site-header { flex-wrap: wrap; }
+    projekt-site-header:not([data-js]) .site-header__panel { flex-wrap: wrap; }
+
+    projekt-site-header[data-js] .site-header__panel {
+      position: fixed;
+      inset: 4.75rem 0 auto 0;
+      max-height: calc(100dvh - 4.75rem);
+      overflow-y: auto;
+      display: none;
+      flex-direction: column;
+      align-items: stretch;
+      gap: var(--space-5);
+      padding: var(--space-5) clamp(1rem, 4vw, 3rem) var(--space-6);
+      background: var(--bg-0);
+      border-bottom: 1px solid var(--line-strong);
+      box-shadow: 0 30px 60px -20px rgb(0 0 0 / 0.8);
+    }
+    projekt-site-header[data-open] .site-header { position: fixed; background: var(--bg-0); }
+    projekt-site-header[data-open] .site-header__panel { display: flex; }
+    projekt-site-header[data-js] ul { flex-direction: column; gap: 0; }
+    projekt-site-header[data-js] nav a {
+      display: block;
+      padding: var(--space-3) 0;
+      border-bottom: 1px solid var(--line);
+      font-size: var(--step-1);
+      color: var(--text);
+    }
+    projekt-site-header[data-js] .site-header__theme { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
+    projekt-site-header[data-js] .site-header__theme-label { display: block; color: var(--soft); font-size: var(--step--1); }
+  }
+</style>
+
+<style is:global>
+  @media (max-width: 859.98px) {
+    body.site-menu-open { overflow: hidden; }
   }
 </style>

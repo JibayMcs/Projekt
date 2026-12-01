@@ -1,13 +1,19 @@
-// Final captures (desktop and mobile, light and dark) through Chrome DevTools, no dependency.
-// Usage: node scripts/capture.mjs http://localhost:PORT design/captures/final
+// Screenshots of the site through Chrome DevTools (headless, no dependency).
+// Usage:
+//   node scripts/capture.mjs ORIGIN OUTDIR [PREFIX]   home (full page), a docs page, mobile menus,
+//                                                      desktop 1440 / mobile 390, dark and light
+//   node scripts/capture.mjs ORIGIN --overflow        lists the pages wider than 390 px (all pages
+//                                                      of dist/, run after `npm run build`)
+// Never point it at the user's screen: Chrome runs headless with a throwaway profile.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 
-const [origin, out] = [process.argv[2], process.argv[3]];
-if (!origin || !out) throw new Error('usage: capture.mjs ORIGIN OUTDIR');
-mkdirSync(out, { recursive: true });
+const [origin, out, prefix = ''] = process.argv.slice(2);
+if (!origin || !out) throw new Error('usage: capture.mjs ORIGIN (OUTDIR [PREFIX] | --overflow)');
+const overflowMode = out === '--overflow';
+if (!overflowMode) mkdirSync(out, { recursive: true });
 const port = 9400 + Math.floor(Math.random() * 400);
 const profile = mkdtempSync(join(tmpdir(), 'projekt-cap-'));
 const chrome = spawn('google-chrome', ['--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
@@ -23,37 +29,82 @@ let id = 0;
 const pending = new Map();
 ws.onmessage = (m) => { const d = JSON.parse(m.data); pending.get(d.id)?.(d); };
 const send = (method, params = {}) => new Promise((res) => { const n = ++id; pending.set(n, res); ws.send(JSON.stringify({ id: n, method, params })); });
+const evaluate = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result?.result?.value;
+const save = (name, shot) => writeFileSync(join(out, `${prefix}${name}.png`), Buffer.from(shot.result.data, 'base64'));
 
-const pages = [['accueil', '/'], ['guide', '/guide/'], ['reference', '/reference/']];
-const sizes = [['bureau', 1440, 900, false], ['mobile', 390, 844, true]];
-for (const theme of ['dark', 'light']) {
-  for (const [sizeName, w, h, mobile] of sizes) {
-    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
-    for (const [name, path] of pages) {
-      await send('Page.navigate', { url: origin + path });
-      await sleep(600);
-      await send('Runtime.evaluate', { expression: `localStorage.setItem('starlight-theme','${theme}')` });
-      await send('Page.navigate', { url: origin + path + '?shader-still&shader-t=4' });
-      await sleep(2500);
-      if (mobile && name !== 'accueil') {
-        // Open the mobile menu so the switch is visible.
-        await send('Runtime.evaluate', { expression: `document.querySelector('.sl-menu-button')?.click()` });
+/** Sets the stored theme ('light' | 'dark' | null for a first visit) then loads the page. */
+async function open(path, theme, query = '') {
+  await send('Page.navigate', { url: origin + '/' });
+  await sleep(500);
+  await evaluate(theme === null ? "localStorage.removeItem('starlight-theme')" : `localStorage.setItem('starlight-theme','${theme}')`);
+  await send('Page.navigate', { url: origin + path + query });
+  await sleep(2500);
+}
+
+async function fullPage(name, w, scale) {
+  await evaluate("document.querySelectorAll('img[loading=lazy]').forEach((i) => (i.loading = 'eager'))");
+  // Scroll through the page so lazy images and observers fire, then back to the top.
+  await evaluate('(async () => { for (let y = 0; y < document.documentElement.scrollHeight; y += 600) { scrollTo(0, y); await new Promise((r) => setTimeout(r, 60)); } scrollTo(0, 0); })()');
+  await sleep(1500);
+  const height = await evaluate('document.documentElement.scrollHeight');
+  save(name, await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height, scale } }));
+}
+
+if (overflowMode) {
+  // Every built page, at 390 px: report those whose document is wider than the viewport.
+  const dist = join(process.cwd(), 'dist');
+  const pages = [];
+  const walk = (dir) => readdirSync(dir).forEach((f) => {
+    const p = join(dir, f);
+    if (statSync(p).isDirectory()) walk(p);
+    else if (f === 'index.html') pages.push('/' + relative(dist, dir).replace(/\\/g, '/') + (dir === dist ? '' : '/'));
+  });
+  walk(dist);
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  let bad = 0;
+  for (const path of pages.map((p) => p.replace('//', '/'))) {
+    await send('Page.navigate', { url: origin + path + '?shader-still' });
+    await sleep(900);
+    const w = await evaluate('document.documentElement.scrollWidth');
+    if (w > 390) { bad++; console.log(`overflow ${w}px ${path}`); }
+  }
+  console.log(`${pages.length} pages checked at 390 px, ${bad} overflowing`);
+} else {
+  const sizes = [['bureau', 1440, 900, false], ['mobile', 390, 844, true]];
+  for (const theme of ['dark', 'light']) {
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+    for (const [size, w, h, mobile] of sizes) {
+      await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile });
+      // Home, first screen and whole page down to the footer.
+      await open('/', theme, '?shader-still&shader-t=4');
+      save(`accueil-${size}-${theme}`, await send('Page.captureScreenshot', { format: 'png' }));
+      await fullPage(`accueil-complet-${size}-${theme}`, w, mobile ? 1 : 0.5);
+      // A docs page.
+      await open('/guide/', theme);
+      save(`doc-${size}-${theme}`, await send('Page.captureScreenshot', { format: 'png' }));
+      if (mobile) {
+        await open('/', theme, '?shader-still&shader-t=4');
+        await evaluate("document.querySelector('.site-header__menu-button')?.click()");
         await sleep(500);
-        await send('Runtime.evaluate', { expression: "document.querySelectorAll('#starlight__sidebar, #starlight__sidebar *').forEach((e) => { e.scrollTop = e.scrollHeight; })" });
+        save(`accueil-menu-${size}-${theme}`, await send('Page.captureScreenshot', { format: 'png' }));
+        await open('/guide/', theme);
+        await evaluate("document.querySelector('.sl-menu-button')?.click()");
+        await sleep(500);
+        await evaluate("document.querySelectorAll('#starlight__sidebar, #starlight__sidebar *').forEach((e) => { e.scrollTop = e.scrollHeight; })");
         await sleep(300);
-      }
-      const shot = await send('Page.captureScreenshot', { format: 'png' });
-      writeFileSync(join(out, `${name}-${sizeName}-${theme}.png`), Buffer.from(shot.result.data, 'base64'));
-      if (name === 'accueil' && !mobile) {
-        // Whole home page (below the dark hero the page follows the theme).
-        await send('Runtime.evaluate', { expression: "document.querySelectorAll('img[loading=lazy]').forEach((i) => (i.loading = 'eager'))" });
-        await sleep(1500);
-        const dim = await send('Runtime.evaluate', { expression: 'document.documentElement.scrollHeight', returnByValue: true });
-        const full = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: w, height: dim.result.result.value, scale: 0.5 } });
-        writeFileSync(join(out, `accueil-complet-${theme}.png`), Buffer.from(full.result.data, 'base64'));
+        save(`doc-menu-${size}-${theme}`, await send('Page.captureScreenshot', { format: 'png' }));
       }
     }
   }
+  // First visit (nothing stored): the switch state shown on the home page then on the docs.
+  await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await open('/', null, '?shader-still');
+  const home = await evaluate("document.querySelector('.theme-switch')?.dataset.value");
+  await send('Page.navigate', { url: origin + '/guide/' });
+  await sleep(1500);
+  const docs = await evaluate("document.querySelector('.theme-switch')?.dataset.value");
+  const stored = await evaluate("localStorage.getItem('starlight-theme')");
+  console.log(`first visit: home switch=${home}, docs switch=${docs}, stored=${JSON.stringify(stored)}`);
 }
 ws.close();
 chrome.kill();

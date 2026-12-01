@@ -12,18 +12,18 @@ import logoFull from '../assets/brand/projekt-dark.svg';
 import logoIcon from '../assets/brand/projekt-icon.svg';
 import { docVersion } from '../version';
 
-import editor from '../assets/showcase/interface-editeur-voyage.webp';
-import viewer from '../assets/showcase/interface-visionneuse.webp';
-import audio from '../assets/showcase/interface-son-a-analyser.webp';
-import modulation from '../assets/showcase/interface-panneau-modulation.webp';
-import performance from '../assets/showcase/interface-performance.webp';
-import r1 from '../assets/showcase/rendu-deus-ex-solaris-crane.webp';
-import r2 from '../assets/showcase/rendu-voyage.webp';
-import r3 from '../assets/showcase/rendu-systeme-solaire-3d.webp';
-import r4 from '../assets/showcase/rendu-scene-3d-audio.webp';
-import r5 from '../assets/showcase/rendu-retroaction.webp';
-import r6 from '../assets/showcase/rendu-glsl.webp';
-import r7 from '../assets/showcase/rendu-4k-systeme-solaire-3d.webp';
+import showcase from '../assets/showcase/rendu-deus-ex-solaris-crane.webp';
+import graph from '../assets/showcase/interface-graphe.webp';
+import musicRender from '../assets/showcase/rendu-deus-ex-solaris-32.webp';
+import musicNode from '../assets/showcase/interface-noeud-musique.webp';
+import claudeEditor from '../assets/showcase/interface-beyond-matter.webp';
+import stage from '../assets/showcase/rendu-beyond-matter.webp';
+import g1 from '../assets/showcase/rendu-deus-ex-solaris-live.webp';
+import g2 from '../assets/showcase/rendu-soleil.webp';
+import g3 from '../assets/showcase/rendu-beyond-matter-dechirure.webp';
+import g4 from '../assets/showcase/rendu-voyage.webp';
+import g5 from '../assets/showcase/rendu-retroaction.webp';
+import g6 from '../assets/showcase/rendu-glsl.webp';
 
 const base = import.meta.env.BASE_URL;
 const description = 'Projekt est un graphe de nœuds visuel pour le live : shaders sur le GPU, 3D, vidéo UHD, piloté par la musique et Ableton.';
@@ -46,33 +46,25 @@ const downloadLabel = latest
 const urls = Object.fromEntries(available.map(([key, name]) => [key, { url: latest.assets[key].url, name }]));
 
 const gallery = [
-  [r1, 'Rendu : un crâne en 3D baigné de lumière'],
-  [r2, 'Rendu : voyage à travers le système solaire'],
-  [r3, 'Rendu : le système solaire en 3D'],
-  [r4, 'Rendu : une scène 3D animée par le son'],
-  [r5, 'Rendu : boucle de rétroaction abstraite'],
-  [r6, 'Rendu : shader GLSL coloré'],
+  [g1, 'Rendu de Deus Ex Solaris (version live) : gros plan sur la surface du Soleil en feu'],
+  [g2, 'Rendu : le Soleil en 3D, sa surface soulevée par la vidéo de la NASA'],
+  [g3, 'Rendu de Beyond Matter : une lumière blanche déchirée en plaques irisées'],
+  [g4, 'Rendu : voyage vers le Soleil à travers un champ d\'étoiles'],
+  [g5, 'Rendu : une traînée de lumière rose et orangée en boucle de rétroaction'],
+  [g6, 'Rendu : une spirale de polygones colorés écrite en GLSL'],
 ] as const;
 ---
 
 <!doctype html>
-<html lang="fr" data-theme="dark">
+{/* The home page is a stage showcase: always dark. The theme switch still stores the choice,
+    which applies to the docs (see design/README.md, "Home page and theme"). */}
+<html lang="fr" data-theme="dark" data-theme-lock="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Projekt : des visuels temps réel, pilotés par la musique</title>
     <meta name="description" content={description} />
     <SeoMeta title="Projekt : des visuels temps réel, pilotés par la musique" description={description} type="website" />
-    {/* No flash: same logic as Starlight (stored choice, else dark on a first visit; '' means System). */}
-    <script is:inline>
-      (function () {
-        try {
-          var t = localStorage.getItem('starlight-theme');
-          if (t === null) t = 'dark';
-          document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
-        } catch (e) {}
-      })();
-    </script>
   </head>
   <body>
     <a class="skip" href="#contenu">Aller au contenu</a>
@@ -92,17 +84,17 @@ const gallery = [
         </div>
       </section>
 
-      <section class="showcase" aria-label="L'éditeur de nœuds">
+      <section class="showcase" aria-label="Un rendu de Projekt">
         <figure>
-          <Image src={editor} alt="L'éditeur de nœuds de Projekt : un graphe de nœuds reliés, avec l'aperçu de l'image à droite" widths={[960, 1440, 1920]} sizes="(min-width: 1200px) 1100px, 94vw" loading="eager" />
+          <Image src={showcase} alt="Rendu de Deus Ex Solaris : un crâne apparaît dans la surface du Soleil, filmée par la NASA" widths={[960, 1440, 1920]} sizes="(min-width: 1200px) 1100px, 94vw" loading="eager" />
         </figure>
       </section>
 
       <Feature
         kicker="Le graphe"
         title="Un graphe de nœuds, sur le GPU"
-        image={viewer}
-        alt="La visionneuse de Projekt affichant le rendu d'un nœud"
+        image={graph}
+        alt="L'éditeur de nœuds de Projekt : la vidéo du Soleil et deux analyses audio alimentent le shader Deus Ex Solaris, puis des lignes de niveau et des éjections ; chaque nœud montre son aperçu"
         points={[
           'Reliez des nœuds : textures, géométrie, canaux, valeurs.',
           'Écrivez vos propres shaders en WGSL ou en GLSL.',
@@ -117,8 +109,9 @@ const gallery = [
         flip
         kicker="La musique"
         title="Piloté par la musique"
-        image={audio}
-        alt="Le panneau de choix du son à analyser dans Projekt"
+        image={musicRender}
+        alt="Rendu de Deus Ex Solaris : le Soleil et le crâne, dont la lumière suit la montée du morceau"
+        inset={{ image: musicNode, alt: 'Le nœud Deus Ex Solaris dans l\'éditeur : ses paramètres p1 à p8 sont liés à l\'analyse de la musique' }}
         points={[
           'Analyse audio en direct : graves, médiums, aigus, rythme.',
           'Synchronisation avec Ableton Live par le plugin Projekt Link.',
@@ -132,8 +125,8 @@ const gallery = [
       <Feature
         kicker="L'IA"
         title="Construit avec Claude"
-        image={modulation}
-        alt="Le panneau de modulation d'un nœud dans Projekt"
+        image={claudeEditor}
+        alt="L'éditeur de Projekt avec le shader Beyond Matter, une lumière prismatique, et ses paramètres"
         points={[
           'Un serveur MCP intégré : Claude lit et modifie votre graphe.',
           'Demandez un effet en une phrase, regardez-le apparaître.',
@@ -142,23 +135,27 @@ const gallery = [
         link={['Claude et MCP', `${base}ia/`]}
       >
         <p>Décrivez ce que vous imaginez. L'IA ajoute les nœuds, règle les liens et vérifie le rendu, vous gardez la main à tout moment.</p>
+        <figcaption slot="overlay" class="chat" aria-label="Exemple de conversation avec Claude">
+          <p class="chat__msg chat__msg--user">Une lumière blanche au centre, qui grossit sur les graves.</p>
+          <p class="chat__tool"><code>create_shader</code> <code>bind_modulation</code> <code>snapshot_at</code></p>
+          <p class="chat__msg chat__msg--claude">C'est fait : le paramètre 1 suit les graves. Sur la capture, les rayons sont un peu courts, je les allonge.</p>
+        </figcaption>
       </Feature>
 
-      <Feature
-        flip
-        kicker="Le live"
-        title="Prêt pour la scène"
-        image={performance}
-        alt="La barre d'état de Projekt avec les mesures de performance du GPU"
-        points={[
-          'Sortie plein écran sur le projecteur de votre choix.',
-          'Mesures de performance visibles pendant que vous jouez.',
-          'Mises à jour automatiques, pour toujours jouer la dernière version.',
-        ]}
-        link={['Sortie et performance', `${base}guide/sortie-performance/`]}
-      >
-        <p>Projekt est écrit en Rust pour tenir la cadence. La sortie est séparée de l'éditeur : vous préparez sur un écran, le public voit l'autre.</p>
-      </Feature>
+      <section class="stage" aria-labelledby="scene">
+        <Image class="stage__image" src={stage} alt="Rendu de Beyond Matter en 4K : une source de lumière blanche, ses rayons et ses franges irisées dans le noir" widths={[960, 1440, 1920, 2560]} sizes="100vw" loading="lazy" />
+        <div class="stage__text">
+          <p class="stage__kicker">Le live</p>
+          <h2 id="scene">Prêt pour la scène</h2>
+          <p>Projekt est écrit en Rust pour tenir la cadence. La sortie est séparée de l'éditeur : vous préparez sur un écran, le public voit l'autre.</p>
+          <ul>
+            <li>Sortie plein écran sur le projecteur de votre choix.</li>
+            <li>Mesures de performance visibles pendant que vous jouez.</li>
+            <li>Mises à jour automatiques, pour toujours jouer la dernière version.</li>
+          </ul>
+          <a class="stage__link" href={`${base}guide/sortie-performance/`}>Sortie et performance <span aria-hidden="true">→</span></a>
+        </div>
+      </section>
 
       <section class="gallery" aria-labelledby="galerie">
         <h2 id="galerie">Quelques rendus</h2>
@@ -167,9 +164,6 @@ const gallery = [
             <li><Image src={img} alt={alt} widths={[480, 960]} sizes="(min-width: 900px) 30vw, 92vw" loading="lazy" /></li>
           ))}
         </ul>
-        <figure class="gallery__wide">
-          <Image src={r7} alt="Rendu en 4K du système solaire en 3D" widths={[960, 1440, 1920]} sizes="(min-width: 1200px) 1100px, 94vw" loading="lazy" />
-        </figure>
       </section>
 
       <section class="cta">
@@ -220,7 +214,11 @@ const gallery = [
 
 <style>
   .hero { position: relative; min-height: min(100svh, 60rem); display: grid; place-items: center; text-align: center; padding: 7rem clamp(1rem, 4vw, 3rem) 6rem; overflow: hidden; isolation: isolate; }
-  .hero::after { content: ''; position: absolute; inset: 0; z-index: 0; background: radial-gradient(ellipse at center, #0b0b1099 0%, #0b0b10cc 70%), linear-gradient(transparent 70%, var(--bg-0)); pointer-events: none; }
+  /* Light global veil so the shader shows, plus a local veil right under the text block:
+     white text and soft text keep an AA contrast over the brightest part of the light. */
+  .hero::after { content: ''; position: absolute; inset: 0; z-index: 0; background: radial-gradient(ellipse at center, #0b0b1033 0%, #0b0b1099 75%), linear-gradient(transparent 70%, var(--bg-0)); pointer-events: none; }
+  .hero__content::before { content: ''; position: absolute; z-index: -1; inset: -10% -14%; background: radial-gradient(closest-side, #0b0b108c 0%, #0b0b1066 60%, #0b0b1000 100%); pointer-events: none; }
+  .hero__content h1, .hero__lead { text-shadow: 0 1px 18px #0b0b10, 0 0 2px #0b0b10; }
   .hero__content { position: relative; z-index: 1; max-width: 46rem; display: grid; justify-items: center; gap: var(--space-5); }
   .hero__logo { width: min(26rem, 80vw); height: auto; }
   h1 { margin: 0; font-family: var(--font-display); font-size: clamp(2rem, 5.5vw, 3.75rem); line-height: 1.08; letter-spacing: -0.025em; }
@@ -242,7 +240,52 @@ const gallery = [
   .gallery ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); gap: var(--space-4); }
   .gallery li { border-radius: var(--radius-md); overflow: hidden; border: 1px solid var(--line); }
   .gallery :global(img) { display: block; width: 100%; height: auto; }
-  .gallery__wide { margin: var(--space-4) 0 0; border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line-strong); box-shadow: var(--glow-soft); }
+  .gallery li { aspect-ratio: 16 / 9; background: var(--bg-1); }
+  .gallery li :global(img) { height: 100%; object-fit: cover; }
+
+  /* Claude: conversation card over the editor capture (fictional exchange, real tool names). */
+  .chat {
+    position: absolute;
+    left: clamp(-1.5rem, -2vw, -0.5rem);
+    bottom: clamp(-3rem, -4vw, -1.5rem);
+    width: min(21rem, 80%);
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+    border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    background: color-mix(in srgb, var(--bg-1) 94%, transparent);
+    box-shadow: 0 0 40px -8px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow);
+    font-size: var(--step--1);
+    line-height: 1.45;
+  }
+  .chat p { margin: 0; }
+  .chat__msg { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); }
+  .chat__msg--user { justify-self: end; max-width: 88%; background: var(--bg-3); color: var(--text); }
+  .chat__msg--claude { background: color-mix(in srgb, var(--accent) 16%, var(--bg-1)); color: var(--text); }
+  .chat__msg--claude::before { content: 'Claude'; display: block; margin-bottom: 2px; color: var(--accent-strong); font-weight: 600; font-size: 0.75rem; letter-spacing: 0.04em; }
+  .chat__tool { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+  .chat__tool code { font-family: var(--font-code); font-size: 0.72rem; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line-strong); color: var(--soft); }
+  @media (max-width: 900px) { .chat { position: relative; left: auto; bottom: auto; width: auto; margin: -2rem 0.75rem 0; } }
+
+  /* Stage: full-bleed render, text on a veil (contrast AA on the dark side of the gradient). */
+  .stage { position: relative; isolation: isolate; display: grid; align-items: center; min-height: min(56.25vw, 44rem); padding: clamp(3rem, 8vw, 6rem) clamp(1rem, 4vw, 3rem); overflow: hidden; }
+  .stage :global(.stage__image) { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 62% center; }
+  .stage::before { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, #0b0b10f2 0%, #0b0b10d9 34%, #0b0b1033 64%, transparent), linear-gradient(var(--bg-0), transparent 18%, transparent 82%, var(--bg-0)); }
+  .stage__text { max-width: 30rem; }
+  .stage__kicker { margin: 0 0 var(--space-2); color: var(--accent); font-family: var(--font-code); font-size: var(--step--1); letter-spacing: 0.08em; text-transform: uppercase; }
+  .stage h2 { margin: 0 0 var(--space-4); font-family: var(--font-display); font-size: clamp(1.75rem, 4vw, 2.75rem); line-height: 1.1; letter-spacing: -0.02em; }
+  .stage p { color: var(--soft); line-height: 1.6; margin: 0 0 var(--space-4); }
+  .stage ul { margin: 0 0 var(--space-5); padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+  .stage li { position: relative; padding-left: 1.25rem; color: var(--soft); }
+  .stage li::before { content: ''; position: absolute; left: 0; top: 0.55em; width: 0.5rem; height: 0.5rem; background: var(--accent); border-radius: 2px; }
+  .stage__link { color: var(--accent-strong); font-weight: 600; text-decoration: none; }
+  .stage__link:hover { text-decoration: underline; }
+  @media (max-width: 700px) {
+    .stage { align-items: end; min-height: 34rem; }
+    .stage :global(.stage__image) { object-position: 50% 30%; }
+    .stage::before { background: linear-gradient(transparent 0%, #0b0b10b3 40%, #0b0b10f2 62%), linear-gradient(var(--bg-0), transparent 18%); }
+  }
 
   .cta { text-align: center; padding: clamp(3rem, 8vw, 6rem) 1rem; background: radial-gradient(ellipse at center top, var(--accent-wash), transparent 70%); }
   .cta h2 { margin-bottom: var(--space-5); }

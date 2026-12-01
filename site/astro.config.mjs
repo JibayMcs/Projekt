@@ -23,15 +23,8 @@ export default defineConfig({
       favicon: '/favicon.svg',
       // Recherche Pagefind : activée par défaut dans Starlight.
       pagefind: true,
-      // Thème sombre par défaut tant que l'utilisateur n'a pas choisi.
-      head: [
-        {
-          tag: 'script',
-          content:
-            // First visit only (key absent): dark. "System" is stored as '' and must stay.
-            "try{if(localStorage.getItem('starlight-theme')===null)localStorage.setItem('starlight-theme','dark')}catch(e){}",
-        },
-      ],
+      // Default theme: "System" everywhere (key absent or '' in `starlight-theme`), the same as
+      // the home page switch. No head script forces a value on a first visit any more.
       customCss: [
         './src/styles/tokens.css',
         './src/styles/fonts.css',
