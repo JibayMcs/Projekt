@@ -73,6 +73,37 @@ GLSL : `texture.glsl`, même principe.
 | `ableton.transport` (Projekt Link) | `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse` |
 | `ableton.level` | `rms`, `peak` |
 | `ableton.notes` | `value`, `velocity`, `note` |
+| `channels.envelope` (ADSR sur un canal) | `envelope`, `slope`, `integral` |
+| `channels.counter` (fronts montants) | `count`, `count_mod` |
+| `channels.logic` (opérations booléennes) | `result`, `held` |
+| `channels.beat` (tempo sans Ableton) | `bpm`, `beat`, `bar`, `pulse`, `phase` |
+| `channels.midi_in` (contrôleur MIDI) | `cc_<n>`, `note`, `velocity`, `gate`, `pitch_bend`, `mod_wheel`, `learned` |
+| `channels.osc_in` (port UDP) | un canal par adresse reçue (`/fader/1` donne `fader_1`) |
+| `texture.to_channels` (analyse d'une zone d'image) | couleur moyenne, luminance, point le plus lumineux |
+
+`channels.osc_out` envoie les canaux de son entrée vers un hôte et un port OSC. Ne l'utilise
+jamais vers les ports 47810 et 47811 (Projekt Link et MCP).
+
+## Nœuds d'image, de projection et de géométrie récents
+
+Consulte `describe_capabilities` pour les paramètres exacts. Points d'attention :
+
+- `texture.text` (titre, fond transparent) et `texture.shape` (cercle, rectangle, polygone,
+  étoile, anneau) n'ont pas d'entrée : pose-les sur un fond avec `texture.composite`
+  (entrées `bottom` et `top`).
+- `texture.bloom` (`threshold`, `intensity`, `radius`), `texture.hsv` (`hue` de -1 à 1,
+  `saturation`, `value`, `colorize`) et `texture.mirror` (`mode` : 0 horizontal, 1 vertical,
+  2 les deux, 3 kaléidoscope avec `segments`).
+- `texture.switch` : huit entrées `input_0` à `input_7`, choisies par `index` (0 à 7, modulable)
+  avec un fondu `fade`. Pour changer d'image au tempo : `channels.beat` vers `channels.counter`
+  (`channel` = `pulse`, `modulo` = nombre d'images), puis `bind_modulation` du canal `count_mod`
+  sur `index`.
+- `texture.time_cache` : retard (`delay`, en images) et slit-scan par l'entrée `delay_map`.
+  Garder `frames` et `cache_scale` modestes en haute résolution.
+- `texture.corner_pin` : quatre coins `top_left`, `top_right`, `bottom_right`, `bottom_left`
+  (Vec2) pour caler une projection.
+- `geometry.deform` : bruit, torsion, flexion et gonflement d'une géométrie (`noise_amplitude`,
+  `twist_angle`, `bend_angle`, `inflate`).
 
 ### `audio.analysis` : source et périphérique
 

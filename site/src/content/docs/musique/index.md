@@ -16,6 +16,7 @@ Projekt sait « écouter » la musique et s'en servir pour animer vos images : u
 | Analyser une musique qui sort par une carte son externe | [Carte son externe](./carte-son-externe/) |
 | Lire un fichier audio avec bpm, temps et position | [Lecteur audio](./lecteur-audio/) |
 | Piloter l'image depuis Ableton Live | [Ableton Live avec Projekt Link](./ableton-link/) |
+| Piloter l'image avec un contrôleur MIDI ou une application OSC | [Contrôleurs MIDI et OSC](./controleurs-midi-et-osc/) |
 
 ## Quel nœud pour quel besoin
 
