@@ -364,6 +364,7 @@ mod tests {
         let mut vu_niveau = 0.0f32;
         let mut intervalle_max = 0.0f64;
         let mut precedent = 0.0f64;
+        let (mut premiere_mesure, mut nb_mesures) = (None::<f64>, 0u32);
         let mut t = 0.0f32;
         while debut.elapsed() < Duration::from_millis(2600) {
             t += 0.01;
@@ -376,6 +377,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
             }
+            premiere_mesure.get_or_insert(maintenant);
+            nb_mesures += 1;
             vu_niveau = vu_niveau.max(canal(&e, n, "level"));
             let max = canal(&e, n, "bass_attack").max(canal(&e, n, "mids_attack")).max(canal(&e, n, "treble_attack"));
             if max > 0.5 && !haut {
@@ -398,7 +401,16 @@ mod tests {
                 "attaque hors de la grille de 0,5 s (tolérance {tolerance:.3} s) : {attaques:?}"
             );
         }
-        assert!(vu_niveau > 0.1, "niveau jamais monté : le fichier n'a pas été analysé ({vu_niveau})");
+        // `level` is the RMS of the last analysis step only (STEP samples, about 6 ms): a 5 ms click
+        // shows in it only if an evaluation falls right after it. With evaluations spaced much more
+        // than that (machine under load), every click can be missed while the attacks, which decay
+        // slowly, are still seen. The level is then required only when the sampling was fine enough.
+        let pas_mesure = projekt_audio::STEP as f64 / 44_100.0;
+        let intervalle_moyen = premiere_mesure.map_or(f64::INFINITY, |p| (precedent - p) / f64::from(nb_mesures.max(2) - 1));
+        assert!(
+            vu_niveau > 0.1 || intervalle_moyen > 2.0 * (pas_mesure + 0.005),
+            "niveau jamais monté : le fichier n'a pas été analysé ({vu_niveau}, intervalle moyen {intervalle_moyen:.4} s)"
+        );
     }
 
     /// Fichier absent : erreur lisible sur le nœud, sans canaux et sans blocage du rendu.
