@@ -80,8 +80,12 @@ impl<P: Producer> Operator for GeometryNode<P> {
 
     fn info(&self) -> Option<String> {
         let (_, _, _, g) = self.last.as_ref()?;
-        let copies = if g.instance_count() == 1 { String::new() } else { format!(", {} instances", g.instance_count()) };
-        Some(format!("{} sommets, {} triangles{copies}", g.vertex_count(), g.mesh.triangle_count()))
+        let copies = if g.instance_count() == 1 {
+            String::new()
+        } else {
+            projekt_i18n::t!("engine.geometry.info_copies", count = g.instance_count())
+        };
+        Some(projekt_i18n::t!("engine.geometry.info", vertices = g.vertex_count(), triangles = g.mesh.triangle_count(), copies = copies))
     }
 
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {

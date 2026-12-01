@@ -78,7 +78,7 @@ impl AnalyzedFile {
         });
         match spawned {
             Ok(_) => self.loading = Some(rx),
-            Err(e) => self.failure = Some(format!("thread de décodage impossible : {e}")),
+            Err(e) => self.failure = Some(projekt_i18n::t!("engine.audio.decode_thread_failed", e = e)),
         }
     }
 
@@ -92,12 +92,12 @@ impl AnalyzedFile {
                 self.loading = None;
             }
             Ok(Err(e)) => {
-                self.failure = Some(format!("fichier audio « {} » : {e}", self.name));
+                self.failure = Some(projekt_i18n::t!("engine.audio.file_error", name = self.name, e = e));
                 self.loading = None;
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => {
-                self.failure = Some(format!("fichier audio « {} » : décodage interrompu", self.name));
+                self.failure = Some(projekt_i18n::t!("engine.audio.file_decode_interrupted", name = self.name));
                 self.loading = None;
             }
         }
@@ -142,16 +142,16 @@ impl AudioAnalysis {
             self.input = Some((device.to_string(), input));
             self.last_attempt = Some(now);
         }
-        let name = if device.is_empty() { "par défaut" } else { device };
+        let name = if device.is_empty() { projekt_i18n::t!("engine.audio.default_device") } else { device.to_string() };
         let Some((_, input)) = self.input.as_ref() else {
             let next_in = self.last_attempt.map_or(0.0, |t| {
                 RETRY_DELAY.saturating_sub(now.saturating_duration_since(t)).as_secs_f32()
             });
-            let reason = self.failure.as_deref().unwrap_or("ouverture impossible");
-            return Err(format!("entrée audio « {name} » : {reason} ; nouvel essai dans {next_in:.0} s"));
+            let reason = self.failure.as_deref().map_or_else(|| projekt_i18n::t!("engine.audio.open_impossible"), str::to_string);
+            return Err(projekt_i18n::t!("engine.audio.input_retry", name = name, reason = reason, next_in = format!("{next_in:.0}")));
         };
         if !input.is_open() {
-            return Err(format!("entrée audio « {name} » : ouverture en cours"));
+            return Err(projekt_i18n::t!("engine.audio.input_opening", name = name));
         }
         self.failure = None;
         Ok(input.snapshot().values())
@@ -162,7 +162,7 @@ impl AudioAnalysis {
     fn file_values(&mut self, ctx: &Context<'_>, now: Instant) -> Result<[f32; CHANNEL_COUNT], String> {
         let name = ctx.params.text("file");
         if name.trim().is_empty() {
-            return Err("aucun fichier audio choisi (paramètre « fichier »)".into());
+            return Err(projekt_i18n::t!("engine.audio.no_file_chosen"));
         }
         if name != self.file.name {
             self.file.load(&name, ctx.project_folder);
@@ -172,7 +172,7 @@ impl AudioAnalysis {
             return Err(e.clone());
         }
         let Some(player) = self.file.player.as_mut() else {
-            return Err(format!("fichier audio « {name} » : chargement en cours"));
+            return Err(projekt_i18n::t!("engine.audio.file_loading", name = name));
         };
 
         player.set_loop(ctx.params.bool("loop"));
@@ -246,13 +246,13 @@ impl Operator for AudioAnalysis {
 
     fn info(&self) -> Option<String> {
         if self.file.loading.is_some() {
-            return Some("chargement du fichier...".into());
+            return Some(projekt_i18n::t!("engine.audio.loading_file"));
         }
         let l = self.file.player.as_ref()?;
         let output = match (l.is_output_open(), l.output_error()) {
-            (true, _) => "sortie audio".to_string(),
-            (false, Some(e)) => format!("sans son, horloge interne ({e})"),
-            (false, None) => "sans son, horloge interne".to_string(),
+            (true, _) => projekt_i18n::t!("engine.audio.output_open"),
+            (false, Some(e)) => projekt_i18n::t!("engine.audio.silent_clock_error", e = e),
+            (false, None) => projekt_i18n::t!("engine.audio.silent_clock"),
         };
         Some(format!("{:.1} s, {} Hz, {output}", l.duration(), l.sample_rate()))
     }
@@ -262,12 +262,12 @@ impl Operator for AudioAnalysis {
             .file
             .player
             .as_mut()
-            .ok_or("aucun fichier audio chargé dans ce nœud (source Fichier requise)")?;
+            .ok_or_else(|| projekt_i18n::t!("engine.audio.no_file_loaded_required"))?;
         match name {
             "play" => l.play(),
             "pause" => l.pause(),
             "seek" => l.seek(f64::from(value)),
-            other => return Err(format!("commande inconnue : {other} (play, pause, seek)")),
+            other => return Err(projekt_i18n::t!("engine.audio.unknown_command", other = other)),
         }
         Ok(())
     }

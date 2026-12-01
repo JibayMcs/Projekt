@@ -20,7 +20,7 @@ pub struct Screen {
 
 impl Screen {
     pub fn label(&self) -> String {
-        let main = if self.main { ", principal" } else { "" };
+        let main = if self.main { projekt_i18n::t!("screens.main_suffix") } else { String::new() };
         if self.width > 0 {
             format!("{} ({}x{}{main})", self.name, self.width, self.height)
         } else {
@@ -46,7 +46,7 @@ pub fn detect() -> Vec<Screen> {
             return list;
         }
     }
-    vec![Screen { name: "Écran principal".into(), width: 0, height: 0, x: 0, y: 0, main: true }]
+    vec![Screen { name: projekt_i18n::t!("screens.main").into(), width: 0, height: 0, x: 0, y: 0, main: true }]
 }
 
 /// Lines such as ` 0: +*HDMI-1 1920/527x1080/296+0+0  HDMI-1` (`*`: primary screen).
@@ -78,7 +78,7 @@ pub(crate) fn screen_from_info(index: usize, device: &[u16], rect: [i32; 4], fla
     let end = device.iter().position(|c| *c == 0).unwrap_or(device.len());
     let raw = String::from_utf16_lossy(&device[..end]);
     let short = raw.trim_start_matches(r"\\.\").to_string();
-    let name = if short.is_empty() { format!("Écran {}", index + 1) } else { format!("{} : {short}", index + 1) };
+    let name = if short.is_empty() { projekt_i18n::t!("screens.n", number = index + 1) } else { format!("{} : {short}", index + 1) };
     let [left, top, right, bottom] = rect;
     Screen {
         name,

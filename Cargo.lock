@@ -3276,6 +3276,7 @@ dependencies = [
  "projekt-audio",
  "projekt-engine",
  "projekt-graph",
+ "projekt-i18n",
  "projekt-link",
  "projekt-link-core",
  "projekt-mcp",
@@ -3299,6 +3300,7 @@ dependencies = [
  "cpal",
  "libpulse-binding",
  "libpulse-simple-binding",
+ "projekt-i18n",
  "realfft",
  "symphonia",
 ]
@@ -3315,6 +3317,7 @@ dependencies = [
  "pollster 0.4.0",
  "projekt-audio",
  "projekt-graph",
+ "projekt-i18n",
  "projekt-link",
  "projekt-link-core",
  "projekt-video",
@@ -3327,10 +3330,14 @@ name = "projekt-graph"
 version = "0.3.1"
 dependencies = [
  "inventory",
+ "projekt-i18n",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "projekt-i18n"
+version = "0.3.1"
 
 [[package]]
 name = "projekt-link"
@@ -3342,6 +3349,9 @@ dependencies = [
 [[package]]
 name = "projekt-link-core"
 version = "0.1.0"
+dependencies = [
+ "projekt-i18n",
+]
 
 [[package]]
 name = "projekt-mcp"
@@ -3352,6 +3362,7 @@ dependencies = [
  "image",
  "projekt-engine",
  "projekt-graph",
+ "projekt-i18n",
  "rmcp",
  "serde",
  "serde_json",
@@ -3365,6 +3376,7 @@ name = "projekt-video"
 version = "0.3.1"
 dependencies = [
  "ffmpeg-next",
+ "projekt-i18n",
  "thiserror 2.0.21",
 ]
 

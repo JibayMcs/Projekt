@@ -37,13 +37,13 @@ pub struct LinkParams {
 }
 
 fn macro_param(n: usize) -> FloatParam {
-    FloatParam::new(format!("Macro {n}"), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+    FloatParam::new(projekt_i18n::t!("plugin.param.macro", n = n), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
 }
 
 impl Default for LinkParams {
     fn default() -> Self {
         Self {
-            slot: IntParam::new("Slot", 1, IntRange::Linear { min: 1, max: 16 }),
+            slot: IntParam::new(projekt_i18n::t!("plugin.param.slot"), 1, IntRange::Linear { min: 1, max: 16 }),
             macro1: macro_param(1),
             macro2: macro_param(2),
             macro3: macro_param(3),
@@ -309,7 +309,7 @@ pub struct MasterParams {
 impl Default for MasterParams {
     fn default() -> Self {
         Self {
-            slot: IntParam::new("Slot", 16, IntRange::Linear { min: 1, max: 16 }),
+            slot: IntParam::new(projekt_i18n::t!("plugin.param.slot"), 16, IntRange::Linear { min: 1, max: 16 }),
             macro1: macro_param(1),
             macro2: macro_param(2),
             macro3: macro_param(3),
@@ -318,9 +318,9 @@ impl Default for MasterParams {
             macro6: macro_param(6),
             macro7: macro_param(7),
             macro8: macro_param(8),
-            scene: IntParam::new("Scène", 0, IntRange::Linear { min: 0, max: 16 }),
-            black: FloatParam::new("Noir", 0.0, FloatRange::Linear { min: 0.0, max: 1.0 }),
-            capture: BoolParam::new("Capture", false),
+            scene: IntParam::new(projekt_i18n::t!("plugin.param.scene"), 0, IntRange::Linear { min: 0, max: 16 }),
+            black: FloatParam::new(projekt_i18n::t!("plugin.param.black"), 0.0, FloatRange::Linear { min: 0.0, max: 1.0 }),
+            capture: BoolParam::new(projekt_i18n::t!("plugin.param.capture"), false),
             projekt_path: RwLock::new(String::new()),
             editor_state: EguiState::from_size(master_ui::WIDTH, master_ui::HEIGHT),
         }
@@ -384,7 +384,7 @@ impl ProjektLinkMaster {
         let path = self.params.projekt_path.read().map(|p| p.clone()).unwrap_or_default();
         match self.handle.api() {
             Some(api) => api.launch_projekt(&path),
-            None => Err("Le plugin n'est pas encore initialise.".to_string()),
+            None => Err(projekt_i18n::t!("plugin.master.not_initialized")),
         }
     }
 }

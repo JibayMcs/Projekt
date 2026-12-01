@@ -69,7 +69,7 @@ impl Operator for Relief3d {
         let (l, h) = (output.width, output.height);
         let depth_view = ctx
             .texture("depth")
-            .ok_or("entrée « profondeur » non reliée")?
+            .ok_or_else(|| projekt_i18n::t!("engine.texture.depth_input_unlinked"))?
             .view
             .clone();
         let color_view = ctx

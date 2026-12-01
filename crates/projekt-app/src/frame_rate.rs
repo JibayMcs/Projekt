@@ -28,11 +28,11 @@ impl FrameLimit {
     /// Interface text.
     pub fn label(self) -> &'static str {
         match self {
-            FrameLimit::Unlimited => "Illimitée",
+            FrameLimit::Unlimited => crate::theme::label_of("frame_rate.unlimited"),
             FrameLimit::I30 => "30 i/s",
             FrameLimit::I60 => "60 i/s",
             FrameLimit::I120 => "120 i/s",
-            FrameLimit::Sync => "Synchro écran",
+            FrameLimit::Sync => crate::theme::label_of("frame_rate.sync"),
         }
     }
 

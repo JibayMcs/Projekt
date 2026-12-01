@@ -235,13 +235,13 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         }
     }
 
-    fn accelerator_name(b: HwBackend) -> &'static str {
+    fn accelerator_name(b: HwBackend) -> String {
         match b {
-            HwBackend::Cuda => "NVDEC (CUDA)",
-            HwBackend::D3d11va => "D3D11VA",
-            HwBackend::Vaapi => "VAAPI",
-            HwBackend::Software => "logiciel",
-            HwBackend::Auto => "auto",
+            HwBackend::Cuda => "NVDEC (CUDA)".to_string(),
+            HwBackend::D3d11va => "D3D11VA".to_string(),
+            HwBackend::Vaapi => "VAAPI".to_string(),
+            HwBackend::Software => projekt_i18n::t!("engine.video.accelerator_software"),
+            HwBackend::Auto => "auto".to_string(),
         }
     }
 
@@ -250,7 +250,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
             let (layout, l, h) = match f.format {
                 FrameFormat::Nv12 => (Layout::Nv12, f.width, f.height),
                 FrameFormat::Yuv16 => (Layout::Yuv16, f.width, f.height),
-                FrameFormat::Rgba => return Err("le décodeur n'a pas fourni du YUV".into()),
+                FrameFormat::Rgba => return Err(projekt_i18n::t!("engine.video.not_yuv")),
             };
             let (lc, hc) = match layout {
                 Layout::Nv12 => (l.div_ceil(2), h.div_ceil(2)),
@@ -262,7 +262,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
             if !self.planes.as_ref().is_some_and(same_layout) {
                 let max = ctx.device.limits().max_texture_dimension_2d;
                 if l > max || h > max {
-                    return Err(format!("vidéo trop grande ({l}x{h}, maximum {max}x{max})"));
+                    return Err(projekt_i18n::t!("engine.video.too_large", width = l, height = h, max = max));
                 }
                 let create = |width, height, format, label| {
                     ctx.device.create_texture(&wgpu::TextureDescriptor {
@@ -303,7 +303,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
             };
             let size_y = (l * h * bytes_y) as usize;
             if f.data.len() < size_y + (lc * hc * bytes_uv) as usize {
-                return Err("image vidéo incomplète".into());
+                return Err(projekt_i18n::t!("engine.video.incomplete_frame"));
             }
             let (y, uv) = f.data.split_at(size_y);
             ctx.queue.write_texture(
@@ -398,16 +398,17 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         fn info_text(&self) -> Option<String> {
             let l = self.player.as_ref()?;
             let Some(i) = l.info() else {
-                return l.error().is_none().then(|| "ouverture...".to_string());
+                return l.error().is_none().then(|| projekt_i18n::t!("engine.video.opening"));
             };
             let frame_rate = if self.frame_rate.value > 0.0 { format!("{:.1}", self.frame_rate.value) } else { "--".into() };
-            let mut t = format!(
-                "{} | {}x{} | {} | {frame_rate} i/s affichées (source {:.2})",
-                accelerator_name(i.backend),
-                i.width,
-                i.height,
-                i.codec,
-                i.fps
+            let mut t = projekt_i18n::t!(
+                "engine.video.info",
+                accelerator = accelerator_name(i.backend),
+                width = i.width,
+                height = i.height,
+                codec = i.codec,
+                frame_rate = frame_rate,
+                source_rate = format!("{:.2}", i.fps)
             );
             if let Some(p) = &self.planes
                 && p.layout == Layout::Yuv16
@@ -418,7 +419,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 t.push_str(&format!(" | rotation {} deg", i.rotation));
             }
             if i.motion {
-                t.push_str(" | vecteurs de mouvement");
+                t.push_str(&projekt_i18n::t!("engine.video.info_motion"));
             }
             if !i.notes.is_empty() {
                 t.push_str(&format!("\n{}", i.notes.join(" ; ")));
@@ -563,7 +564,7 @@ mod playing {
         fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
             let output = ctx.output_texture()?;
             ctx.clear(&output.view, [0.0; 4]);
-            Err("lecture vidéo non compilée (feature cargo `video`, voir docs/video-v3.md)".into())
+            Err(projekt_i18n::t!("engine.video.not_compiled"))
         }
     }
 

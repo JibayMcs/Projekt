@@ -65,7 +65,7 @@ pub fn style_editor() -> egui_snarl::ui::SnarlStyle {
             .shadow(Shadow { offset: [0, 4], blur: 10, spread: 0, color: Color32::from_black_alpha(120) }),
     );
     style.header_frame = Some(
-        egui::Frame::new().inner_margin(Margin::symmetric(8, 3)).corner_radius(CornerRadius::same(6)).fill(theme::color_category("Texture")),
+        egui::Frame::new().inner_margin(Margin::symmetric(8, 3)).corner_radius(CornerRadius::same(6)).fill(theme::color_category(theme::category("texture", ""))),
     );
     style.select_style = Some(SelectionStyle {
         margin: Margin::same(3),
@@ -190,7 +190,7 @@ pub struct Search {
 /// Enter). Returns the chosen node kind. Component inputs and outputs are only offered inside
 /// a component (`in_component`).
 pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_component: bool) -> Option<String> {
-    let r = ui.add(egui::TextEdit::singleline(&mut search.text).hint_text("Rechercher un nœud…").desired_width(240.0));
+    let r = ui.add(egui::TextEdit::singleline(&mut search.text).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(240.0));
     if focus {
         r.request_focus();
     }
@@ -256,7 +256,7 @@ pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_componen
                 }
             }
             if found.is_empty() {
-                ui.weak("Aucun nœud ne correspond.");
+                ui.weak(projekt_i18n::t!("editor.search.no_match"));
             }
         });
     if choice.is_none() && input {
@@ -357,7 +357,7 @@ fn text_fixed(ui: &mut egui::Ui, width: f32, text: egui::RichText) {
 fn bar_player(ui: &mut egui::Ui, width: f32, position: f32, duration: f32, plays: bool, k: f32) {
     let (area, _) = ui.allocate_exact_size(vec2(width, 16.0 * k), egui::Sense::hover());
     let p = ui.painter();
-    let color = theme::color_category("Audio");
+    let color = theme::color_category(theme::category("audio.player", ""));
     let track = egui::Rect::from_min_size(
         area.left_center() + vec2(0.0, -2.0 * k),
         vec2(width, 4.0 * k),
@@ -450,7 +450,7 @@ fn banner_error(ui: &mut egui::Ui, width: f32, error: &str, k: f32) {
         .inner_margin(egui::Margin::symmetric((5.0 * k) as i8, (3.0 * k) as i8))
         .show(ui, |ui| {
             ui.set_width(width - 10.0 * k - 2.0 * k);
-            ui.label(egui::RichText::new("Erreur").strong().small().color(theme::ERROR_TEXT));
+            ui.label(egui::RichText::new(projekt_i18n::t!("node.badge.error")).strong().small().color(theme::ERROR_TEXT));
             ui.add(egui::Label::new(egui::RichText::new(short).small().color(theme::ERROR_TEXT)).wrap());
         });
 }
@@ -477,7 +477,7 @@ impl View<'_> {
             let g = self.history.graph();
             let inner_count = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
             let exposes = g.exposed_params(id).len();
-            text_fixed(ui, mini.x, egui::RichText::new(format!("{inner_count} nœud(s), {exposes} paramètre(s) exposé(s)")).small().color(theme::TEXT_SOFT));
+            text_fixed(ui, mini.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
             let tex = self.preview_component(id).and_then(|s| self.previews.thumbnail_id(s));
             let aspect = self.preview_component(id).and_then(|s| self.engine.size(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
             frame_preview(ui, tex, aspect, mini, k);
@@ -523,9 +523,9 @@ impl View<'_> {
                 egui::RichText::new(format!(
                     "{} {} / {}",
                     if channel("playing") > 0.5 {
-                        "Lecture"
+                        projekt_i18n::t!("node.badge.playing")
                     } else {
-                        "Pause"
+                        projekt_i18n::t!("node.badge.paused")
                     },
                     time(pos),
                     time(dur)
@@ -562,7 +562,7 @@ impl View<'_> {
             }
         }
         if let Some(e) = self.engine.warning(id) {
-            text_fixed(ui, mini.x, egui::RichText::new(format!("Avertissement : {e}")).small().color(theme::WARNING));
+            text_fixed(ui, mini.x, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
         }
         if let Some(e) = self.engine.error(id) {
             banner_error(ui, mini.x, e, k);
@@ -573,15 +573,12 @@ impl View<'_> {
             let ms = d.as_secs_f32() * 1000.0;
             let part = crate::performance::part_budget(ms);
             ui.label(
-                egui::RichText::new(format!("GPU {}", crate::performance::text_ms(ms)))
+                egui::RichText::new(projekt_i18n::t!("node.badge.gpu.label", time = crate::performance::text_ms(ms)))
                     .small()
                     .monospace()
                     .color(crate::performance::color_part(part)),
             )
-            .on_hover_text(format!(
-                "Temps GPU mesuré au dernier recalcul du nœud : {:.0} % du budget d'une image à 60 i/s",
-                part * 100.0
-            ));
+            .on_hover_text(projekt_i18n::t!("node.badge.gpu.tooltip", percent = format!("{:.0}", part * 100.0)));
         }
     }
 
@@ -628,13 +625,13 @@ impl SnarlViewer<NodeId> for View<'_> {
             titles.push((id, name, screen));
         }
         let r = match self.engine.error(id) {
-            Some(e) => r.on_hover_text(egui::RichText::new(format!("Erreur : {e}")).color(theme::ERROR_TEXT)),
+            Some(e) => r.on_hover_text(egui::RichText::new(projekt_i18n::t!("node.badge.error_detail", e = e)).color(theme::ERROR_TEXT)),
             None => r,
         };
         if is_component {
             // The title does not capture clicks (otherwise Shift+click would not select the node):
             // the double-click is read from the mouse.
-            let r = r.on_hover_text("Double-clic : entrer dans le composant");
+            let r = r.on_hover_text(projekt_i18n::t!("node.badge.enter_tooltip"));
             if r.hovered() && ui.ctx().input(|i| i.pointer.button_double_clicked(egui::PointerButton::Primary)) {
                 *self.enter = Some(id);
             }
@@ -675,7 +672,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         if self.engine.error(id).is_some() {
             return default.fill(theme::ERROR);
         }
-        let category = self.kind_of(id).map_or("Texture", |d| theme::category(&d.id, &d.category));
+        let category = self.kind_of(id).map_or(theme::category("texture", ""), |d| theme::category(&d.id, &d.category));
         default.fill(theme::color_category(category))
     }
 
@@ -686,7 +683,7 @@ impl SnarlViewer<NodeId> for View<'_> {
     fn show_on_hover_popup(&mut self, node: SNode, _i: &[InPin], _o: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         if let Some(e) = self.engine.error(snarl[node]) {
             ui.set_max_width(420.0);
-            ui.label(egui::RichText::new("Ce nœud est en erreur").strong().color(theme::ERROR_TEXT));
+            ui.label(egui::RichText::new(projekt_i18n::t!("node.badge.error_tooltip")).strong().color(theme::ERROR_TEXT));
             ui.add(egui::Label::new(egui::RichText::new(e).monospace()).wrap());
         }
     }
@@ -722,7 +719,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         let def = self.history.graph().inputs_of(snarl[pin.id.node]).into_iter().nth(pin.id.input);
         match def {
             Some(p) => {
-                let name = if p.optional { format!("{} (opt.)", p.name) } else { p.name.clone() };
+                let name = if p.optional { projekt_i18n::t!("editor.port.optional", name = p.name) } else { p.name.clone() };
                 port_label(ui, &name, p.type_, true);
                 info_port(p.type_)
             }
@@ -762,7 +759,7 @@ impl SnarlViewer<NodeId> for View<'_> {
     fn show_graph_menu(&mut self, pos: egui::Pos2, ui: &mut egui::Ui, _snarl: &mut Snarl<NodeId>) {
         // Position given in the editor frame: back to the graph frame.
         let pos = (pos.to_vec2() / SCALE_EDITOR).to_pos2();
-        ui.label("Ajouter un nœud");
+        ui.label(projekt_i18n::t!("node.menu.add"));
         if let Some(kind) = menu_add(ui, self.search, true, self.level.is_some()) {
             match self.history.graph().add_command(&kind, [pos.x, pos.y], self.level) {
                 Ok(cmd) => self.attempt(cmd),
@@ -773,12 +770,12 @@ impl SnarlViewer<NodeId> for View<'_> {
         }
         ui.separator();
         for (text, kind, size) in [
-            ("Ajouter une note", CommentKind::Note, [220.0, 120.0]),
-            ("Ajouter un cadre", CommentKind::Frame, [420.0, 280.0]),
+            (projekt_i18n::t!("node.menu.add_note.label"), CommentKind::Note, [220.0, 120.0]),
+            (projekt_i18n::t!("node.menu.add_frame"), CommentKind::Frame, [420.0, 280.0]),
         ] {
             if ui
                 .button(text)
-                .on_hover_text("Annotation libre dans l'éditeur (double-clic pour la modifier)")
+                .on_hover_text(projekt_i18n::t!("node.menu.add_note.tooltip"))
                 .clicked()
             {
                 let mut comment = Comment::new(kind, [pos.x, pos.y], size);
@@ -790,23 +787,23 @@ impl SnarlViewer<NodeId> for View<'_> {
         ui.separator();
         for (text, help, d) in [
             (
-                "Coller  (Ctrl+V)",
-                "Colle les nœuds du presse-papiers",
+                projekt_i18n::t!("node.menu.paste.label"),
+                projekt_i18n::t!("node.menu.paste.tooltip"),
                 Request::Paste,
             ),
             (
-                "Tout sélectionner  (Ctrl+A)",
-                "Sélectionne tous les nœuds du niveau",
+                projekt_i18n::t!("node.menu.select_all.label"),
+                projekt_i18n::t!("node.menu.select_all.tooltip"),
                 Request::AllSelect,
             ),
             (
-                "Ranger les nœuds  (Ctrl+R)",
-                "Range de gauche à droite",
+                projekt_i18n::t!("node.menu.arrange.label"),
+                projekt_i18n::t!("node.menu.arrange.tooltip"),
                 Request::Arrange,
             ),
             (
-                "Tout cadrer  (Accueil)",
-                "Ajuste la vue à tous les nœuds",
+                projekt_i18n::t!("node.menu.frame_all.label"),
+                projekt_i18n::t!("node.menu.frame_all.tooltip"),
                 Request::AllFrame,
             ),
         ] {
@@ -833,8 +830,8 @@ impl SnarlViewer<NodeId> for View<'_> {
             .get(&kind)
             .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture));
         let item = |ui: &mut egui::Ui,
-                    text: &str,
-                    help: &str,
+                    text: String,
+                    help: String,
                     requests: &mut Vec<Request>,
                     d: Vec<Request>| {
             if ui.button(text).on_hover_text(help).clicked() {
@@ -844,16 +841,16 @@ impl SnarlViewer<NodeId> for View<'_> {
         };
         if self.history.graph().is_component(id) {
             if ui
-                .button("Entrer dans le composant")
-                .on_hover_text("Double-clic sur le titre")
+                .button(projekt_i18n::t!("node.menu.enter.label"))
+                .on_hover_text(projekt_i18n::t!("node.menu.enter.tooltip"))
                 .clicked()
             {
                 *self.enter = Some(id);
                 ui.close();
             }
             if ui
-                .button("Dégrouper  (Ctrl+Maj+G)")
-                .on_hover_text("Remplace le composant par son contenu")
+                .button(projekt_i18n::t!("node.menu.ungroup.label"))
+                .on_hover_text(projekt_i18n::t!("node.menu.ungroup.tooltip"))
                 .clicked()
             {
                 self.attempt(Command::Ungroup { component: id });
@@ -864,15 +861,15 @@ impl SnarlViewer<NodeId> for View<'_> {
         if kind == "output.screen" {
             item(
                 ui,
-                "Ouvrir / fermer la fenêtre",
-                "Fenêtre de sortie projecteur",
+                projekt_i18n::t!("node.menu.output_toggle.label"),
+                projekt_i18n::t!("node.menu.output_toggle.tooltip"),
                 self.requests,
                 vec![Request::ToggleOutput(id)],
             );
             item(
                 ui,
-                "Plein écran  (F11)",
-                "Affiche la sortie en plein écran",
+                projekt_i18n::t!("node.menu.fullscreen.label"),
+                projekt_i18n::t!("node.menu.fullscreen.tooltip"),
                 self.requests,
                 vec![Request::FullscreenOutput(id)],
             );
@@ -881,15 +878,15 @@ impl SnarlViewer<NodeId> for View<'_> {
         if kind == "audio.player" {
             item(
                 ui,
-                "Lecture / pause",
-                "Lance ou suspend le fichier audio",
+                projekt_i18n::t!("node.menu.play_pause.label"),
+                projekt_i18n::t!("node.menu.play_pause.tooltip"),
                 self.requests,
                 vec![Request::PlayerPlayback(id)],
             );
             item(
                 ui,
-                "Revenir au début",
-                "Position 0 du fichier",
+                projekt_i18n::t!("node.menu.restart.label"),
+                projekt_i18n::t!("node.menu.restart.tooltip"),
                 self.requests,
                 vec![Request::PlayerStart(id)],
             );
@@ -897,29 +894,29 @@ impl SnarlViewer<NodeId> for View<'_> {
         }
         item(
             ui,
-            "Copier  (Ctrl+C)",
-            "Copie les nœuds sélectionnés",
+            projekt_i18n::t!("menu.edit.copy"),
+            projekt_i18n::t!("node.menu.copy.tooltip"),
             self.requests,
             vec![Request::Select(id), Request::Copy],
         );
         item(
             ui,
-            "Couper  (Ctrl+X)",
-            "Copie puis supprime",
+            projekt_i18n::t!("menu.edit.cut"),
+            projekt_i18n::t!("node.menu.cut.tooltip"),
             self.requests,
             vec![Request::Select(id), Request::Cut],
         );
         item(
             ui,
-            "Dupliquer  (Ctrl+D)",
-            "Copie décalée, liens internes conservés",
+            projekt_i18n::t!("node.menu.duplicate.label"),
+            projekt_i18n::t!("node.menu.duplicate.tooltip"),
             self.requests,
             vec![Request::Select(id), Request::Duplicate],
         );
         item(
             ui,
-            "Grouper en composant  (Ctrl+G)",
-            "Regroupe la sélection en un composant réutilisable",
+            projekt_i18n::t!("node.menu.group.label"),
+            projekt_i18n::t!("node.menu.group.tooltip"),
             self.requests,
             vec![Request::Select(id), Request::Group],
         );
@@ -928,26 +925,22 @@ impl SnarlViewer<NodeId> for View<'_> {
             let pinned = self.pinned.contains(&id);
             item(
                 ui,
-                if pinned {
-                    "Libérer l'aperçu"
-                } else {
-                    "Épingler l'aperçu"
-                },
-                "Un aperçu épinglé reste animé dans tous les modes d'aperçu",
+                if pinned { projekt_i18n::t!("node.menu.unpin_preview") } else { projekt_i18n::t!("node.menu.pin_preview.label") },
+                projekt_i18n::t!("node.menu.pin_preview.tooltip"),
                 self.requests,
                 vec![Request::Pin(id)],
             );
         }
         item(
             ui,
-            "Cadrer sur ce nœud  (F)",
-            "Centre la vue sur le nœud",
+            projekt_i18n::t!("node.menu.frame_node.label"),
+            projekt_i18n::t!("node.menu.frame_node.tooltip"),
             self.requests,
             vec![Request::Frame(id)],
         );
         if ui
-            .button("Délier toutes les entrées")
-            .on_hover_text("Retire les fils qui arrivent sur ce nœud")
+            .button(projekt_i18n::t!("node.menu.unlink_all.label"))
+            .on_hover_text(projekt_i18n::t!("node.menu.unlink_all.tooltip"))
             .clicked()
         {
             let links: Vec<_> = self
@@ -964,8 +957,8 @@ impl SnarlViewer<NodeId> for View<'_> {
         }
         ui.separator();
         if ui
-            .button(egui::RichText::new("Supprimer  (Suppr)").color(theme::ERROR_TEXT))
-            .on_hover_text("Supprime le nœud et ses fils")
+            .button(egui::RichText::new(projekt_i18n::t!("node.menu.delete.label")).color(theme::ERROR_TEXT))
+            .on_hover_text(projekt_i18n::t!("node.menu.delete.tooltip"))
             .clicked()
         {
             self.attempt(Command::RemoveNode { node: id });

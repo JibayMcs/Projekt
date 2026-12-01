@@ -75,30 +75,30 @@ pub fn report(graph: &Graph, engine: &Engine) -> Value {
 /// Content of the Performance panel. Returns the clicked node, to select.
 pub fn panel(ui: &mut egui::Ui, graph: &Graph, engine: &Engine, fps_interface: f32) -> Option<NodeId> {
     if !engine.gpu_timing_available() {
-        ui.label(RichText::new("Mesure GPU indisponible").strong().color(crate::theme::WARNING));
-        ui.weak("Ce GPU ou ce pilote ne gère pas les requêtes de temps (TIMESTAMP_QUERY).");
+        ui.label(RichText::new(projekt_i18n::t!("performance.unavailable.title")).strong().color(crate::theme::WARNING));
+        ui.weak(projekt_i18n::t!("performance.unavailable.detail"));
         return None;
     }
     let total = engine.gpu_frame().map(|d| d.as_secs_f32() * 1000.0);
     ui.horizontal(|ui| {
-        ui.label("GPU des nœuds recalculés :");
+        ui.label(projekt_i18n::t!("performance.gpu_nodes"));
         match total {
             Some(ms) => ui.label(RichText::new(text_ms(ms)).monospace().color(color_part(part_budget(ms)))),
-            None => ui.weak("mesure en cours"),
+            None => ui.weak(projekt_i18n::t!("performance.measuring")),
         };
     });
     ui.horizontal(|ui| {
-        ui.label("Cadence de la sortie :");
-        ui.label(RichText::new(format!("{:.0} i/s", engine.output_frame_rate())).monospace());
-        ui.weak(format!("(interface : {fps_interface:.0} i/s)"));
+        ui.label(projekt_i18n::t!("performance.output_rate"));
+        ui.label(RichText::new(projekt_i18n::t!("performance.rate", rate = format!("{:.0}", engine.output_frame_rate()))).monospace());
+        ui.weak(projekt_i18n::t!("performance.interface_rate", rate = format!("{fps_interface:.0}")));
     });
-    ui.weak(format!("Mode : {}. Budget : {:.1} ms par image à 60 i/s.", engine.gpu_timing_mode(), BUDGET_MS));
-    if engine.gpu_timing_mode() == projekt_engine::PASS_MODE {
-        ui.weak("Mode de repli : chaque marqueur est une passe de calcul vide, son coût et les bulles de pipeline entrent dans les durées par nœud.");
+    ui.weak(projekt_i18n::t!("performance.mode_budget", mode = engine.gpu_timing_mode(), budget = format!("{:.1}", BUDGET_MS)));
+    if engine.gpu_timing_uses_passes() {
+        ui.weak(projekt_i18n::t!("performance.fallback_mode"));
     }
     if engine.gpu_timing_failures() > 0 {
         ui.label(
-            RichText::new(format!("Relectures GPU échouées : {} (mesure poursuivie)", engine.gpu_timing_failures()))
+            RichText::new(projekt_i18n::t!("performance.readback_failures", count = engine.gpu_timing_failures()))
                 .color(crate::theme::WARNING),
         );
     }
@@ -106,12 +106,12 @@ pub fn panel(ui: &mut egui::Ui, graph: &Graph, engine: &Engine, fps_interface: f
     let mut clicked_node = None;
     let lines = lines(graph, engine);
     if lines.is_empty() {
-        ui.weak("Aucune mesure pour l'instant.");
+        ui.weak(projekt_i18n::t!("performance.none"));
     }
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         egui::Grid::new("performance_noeuds").num_columns(3).spacing([14.0, 3.0]).striped(true).show(ui, |ui| {
             for l in &lines {
-                let r = ui.selectable_label(false, &l.name).on_hover_text(format!("{} (nœud {})", l.kind, l.id.0));
+                let r = ui.selectable_label(false, &l.name).on_hover_text(projekt_i18n::t!("performance.entry", kind = l.kind, id = l.id.0));
                 if r.clicked() {
                     clicked_node = Some(l.id);
                 }

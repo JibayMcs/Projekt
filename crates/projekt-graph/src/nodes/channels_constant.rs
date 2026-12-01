@@ -3,11 +3,10 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.constant", "Constante", "Canaux")
+    NodeKindDef::new("channels.constant", "channels")
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new(
             "channels",
-            "Canaux (nom = valeur, séparés par ;)",
             ParamValue::Text("valeur = 1".into()),
         ))
 }

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use projekt_graph::{Graph, History};
+use projekt_i18n::t;
 
 /// Example project, loaded on first launch.
 pub const DEMO: &str = include_str!("../../../examples/v3/demo.projekt");
@@ -31,7 +32,7 @@ impl Project {
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("lecture de {} : {e}", path.display()))?;
+        let text = std::fs::read_to_string(path).map_err(|e| t!("io.read", path = path.display(), error = e))?;
         let g = Graph::from_json(&text).map_err(|e| format!("{} : {e}", path.display()))?;
         Ok(Self::from_graph(g, Some(path.to_path_buf())))
     }
@@ -94,7 +95,7 @@ pub fn save_document(current: &mut Project, main: &mut Option<Project>, path: Op
     let target = path
         .map(Path::to_path_buf)
         .or_else(|| current.path.clone())
-        .ok_or("le projet n'a pas de fichier : indiquer le chemin à enregistrer")?;
+        .ok_or_else(|| t!("project.error.no_file"))?;
     current.save_under(&target)?;
     Ok(target)
 }
@@ -114,12 +115,12 @@ pub fn put_scene(current: &mut Project, main: &mut Option<Project>, graph: Graph
 
 fn write(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("création de {} : {e}", parent.display()))?;
+        std::fs::create_dir_all(parent).map_err(|e| t!("io.create", path = parent.display(), error = e))?;
     }
     // Atomic write: a crash never leaves a truncated file.
     let tmp = path.with_extension("projekt.tmp");
-    std::fs::write(&tmp, content).map_err(|e| format!("écriture de {} : {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("écriture de {} : {e}", path.display()))
+    std::fs::write(&tmp, content).map_err(|e| t!("io.write", path = tmp.display(), error = e))?;
+    std::fs::rename(&tmp, path).map_err(|e| t!("io.write", path = path.display(), error = e))
 }
 
 /// Projekt configuration folder.
@@ -223,13 +224,8 @@ impl Configuration {
             .map_or(0, |d| d.as_secs());
         let copy = self.folder.join(format!("autosave.invalid-{timestamp}.projekt"));
         let message = match std::fs::rename(&autosave, &copy) {
-            Ok(()) => format!(
-                "session précédente illisible ({error}) : mise de côté dans {}, exemple chargé",
-                copy.display()
-            ),
-            Err(e) => format!(
-                "session précédente illisible ({error}) et impossible à mettre de côté ({e}) : exemple chargé"
-            ),
+            Ok(()) => t!("project.session.set_aside", error = error, path = copy.display()),
+            Err(e) => t!("project.session.set_aside_failed", error = error, cause = e),
         };
         (Project::demo(), Some(message))
     }

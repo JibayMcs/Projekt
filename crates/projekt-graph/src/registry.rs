@@ -56,12 +56,14 @@ pub struct NodeKindDef {
 }
 
 impl NodeKindDef {
-    /// Empty definition, to be completed with the `with_*` methods.
-    pub fn new(id: &str, label: &str, category: &str) -> Self {
+    /// Empty definition, to be completed with the `with_*` methods. The label is the text of
+    /// `node.<id>.label` in the catalog, the category the text of `category.<category>`
+    /// (`category` is an id: `texture`, `channels`, `geometry`...).
+    pub fn new(id: &str, category: &str) -> Self {
         Self {
             id: id.into(),
-            label: label.into(),
-            category: category.into(),
+            label: projekt_i18n::translate(&format!("node.{id}.label"), &[]),
+            category: projekt_i18n::translate(&format!("category.{category}"), &[]),
             inputs: vec![],
             outputs: vec![],
             params: vec![],
@@ -106,7 +108,9 @@ impl NodeKindDef {
         self
     }
 
+    /// Adds a parameter, whose label and choices are looked up in the catalog for this kind.
     pub fn with_param(mut self, p: ParamDef) -> Self {
+        let p = p.localized(Some(&self.id));
         self.params.push(p);
         self
     }
@@ -140,7 +144,7 @@ inventory::collect!(NodeRegistration);
 ///
 /// ```ignore
 /// fn definition() -> NodeKindDef {
-///     NodeKindDef::new("texture.example", "Exemple", "Texture").with_output("output", PortType::Texture)
+///     NodeKindDef::new("texture.example", "texture").with_output("output", PortType::Texture)
 /// }
 /// define_node!(definition);
 /// ```
@@ -196,7 +200,7 @@ impl Registry {
         let mut r = Self::default();
         for e in inventory::iter::<NodeRegistration> {
             let def = (e.definition)();
-            assert!(r.get(&def.id).is_none(), "type de nœud « {} » défini deux fois", def.id);
+            assert!(r.get(&def.id).is_none(), "node kind `{}` defined twice", def.id);
             r.register(def);
         }
         r

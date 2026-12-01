@@ -213,17 +213,28 @@ pub fn f32_to_f16(v: f32) -> u16 {
 }
 
 /// Video decoding errors.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum VideoError {
-    #[error("accélérateur inconnu : {0}")]
     UnknownAccelerator(String),
-    #[error("aucun flux vidéo dans le fichier")]
     NoVideoStream,
-    #[error("accélérateur {0} indisponible : {1}")]
     AcceleratorUnavailable(HwBackend, String),
-    #[error("ffmpeg : {0}")]
     Ffmpeg(String),
 }
+
+impl std::fmt::Display for VideoError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownAccelerator(name) => f.write_str(&projekt_i18n::t!("video.error.unknown_accelerator", name = name)),
+            Self::NoVideoStream => f.write_str(&projekt_i18n::t!("video.error.no_video_stream")),
+            Self::AcceleratorUnavailable(backend, reason) => {
+                f.write_str(&projekt_i18n::t!("video.error.accelerator_unavailable", backend = backend, reason = reason))
+            }
+            Self::Ffmpeg(message) => write!(f, "ffmpeg : {message}"),
+        }
+    }
+}
+
+impl std::error::Error for VideoError {}
 
 #[cfg(test)]
 mod tests {

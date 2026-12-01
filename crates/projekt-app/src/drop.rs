@@ -56,15 +56,15 @@ pub fn summary(paths: &[PathBuf]) -> String {
                 let label = projekt_graph::registry()
                     .get(kind)
                     .map_or(kind.to_string(), |k| k.label.clone());
-                parts.push(format!("{name} : nœud « {label} »"));
+                parts.push(projekt_i18n::t!("drop.node_created", name = name, label = label));
             }
-            Some(Drop::Component) => parts.push(format!("{name} : composant importé")),
-            Some(Drop::Project) => parts.push(format!("{name} : projet ouvert")),
+            Some(Drop::Component) => parts.push(projekt_i18n::t!("drop.component_imported", name = name)),
+            Some(Drop::Project) => parts.push(projekt_i18n::t!("drop.project_opened", name = name)),
             None => unknown += 1,
         }
     }
     if unknown > 0 {
-        parts.push(format!("{unknown} fichier(s) non pris en charge"));
+        parts.push(projekt_i18n::t!("drop.unsupported", unknown = unknown));
     }
     parts.join("\n")
 }

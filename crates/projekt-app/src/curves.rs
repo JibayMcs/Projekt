@@ -152,7 +152,7 @@ pub fn draw(ui: &mut egui::Ui, size: Vec2, series: &[(String, Series)], now: f32
         p.text(pos2(cell.right(), cell.center().y), Align2::RIGHT_CENTER, theme::format_value(v), font.clone(), color);
     }
     if series.len() > displayed {
-        ui.label(egui::RichText::new(format!("+ {} autres canaux", series.len() - displayed)).small().color(theme::TEXT_SOFT));
+        ui.label(egui::RichText::new(projekt_i18n::t!("curves.more_channels", count = series.len() - displayed)).small().color(theme::TEXT_SOFT));
     }
 }
 

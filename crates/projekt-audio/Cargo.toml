@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+projekt-i18n = { path = "../projekt-i18n" }
 # Capture : ALSA / PipeWire sous Linux, WASAPI sous Windows.
 cpal = "0.18"
 # FFT réelle (basée sur rustfft).

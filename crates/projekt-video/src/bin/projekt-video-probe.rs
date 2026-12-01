@@ -23,21 +23,21 @@ fn parse_args() -> Result<Args, String> {
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--hw" => hw = it.next().ok_or("--hw attend une valeur")?.parse().map_err(|e| format!("{e}"))?,
-            "--images" => images = it.next().ok_or("--images attend un nombre")?.parse().map_err(|_| "--images : nombre invalide")?,
+            "--hw" => hw = it.next().ok_or(projekt_i18n::t!("video.probe.hw_needs_value"))?.parse().map_err(|e| format!("{e}"))?,
+            "--images" => images = it.next().ok_or(projekt_i18n::t!("video.probe.images_needs_number"))?.parse().map_err(|_| projekt_i18n::t!("video.probe.images_invalid"))?,
             "--sortie" => {
-                output = match it.next().ok_or("--sortie attend rgba ou nv12")?.as_str() {
+                output = match it.next().ok_or(projekt_i18n::t!("video.probe.output_needs_value"))?.as_str() {
                     "rgba" => FrameFormat::Rgba,
                     "nv12" => FrameFormat::Nv12,
-                    autre => return Err(format!("--sortie : format inconnu {autre}")),
+                    autre => return Err(projekt_i18n::t!("video.probe.output_unknown", format = autre)),
                 }
             }
             "-h" | "--help" => return Err(String::new()),
-            _ if a.starts_with("--") => return Err(format!("option inconnue : {a}")),
+            _ if a.starts_with("--") => return Err(projekt_i18n::t!("video.probe.unknown_option", option = a)),
             _ => file = Some(a),
         }
     }
-    Ok(Args { file: file.ok_or("fichier manquant")?, hw, images, output })
+    Ok(Args { file: file.ok_or_else(|| projekt_i18n::t!("video.probe.missing_file"))?, hw, images, output })
 }
 
 /// Decodes up to `max` frames (0 = the whole file) and returns (frames, seconds).
@@ -68,9 +68,9 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(m) => {
             if !m.is_empty() {
-                eprintln!("erreur : {m}");
+                eprintln!("{}", projekt_i18n::t!("video.probe.error", message = m));
             }
-            eprintln!("usage : projekt-video-probe <fichier> [--hw auto|cuda|d3d11va|vaapi|aucun] [--images N] [--sortie rgba|nv12]");
+            eprintln!("{}", projekt_i18n::t!("video.probe.usage"));
             return ExitCode::from(2);
         }
     };
@@ -78,7 +78,7 @@ fn main() -> ExitCode {
     let mut opened = match VideoDecoder::open(&args.file, DecoderOptions { hw: args.hw, output: args.output, allow_software_fallback: true, ..Default::default() }) {
         Ok(d) => d,
         Err(e) => {
-            println!("ECHEC ouverture ({}) : {e}", args.hw);
+            println!("{}", projekt_i18n::t!("video.probe.open_failed", backend = args.hw, e = e));
             return ExitCode::FAILURE;
         }
     };
@@ -89,32 +89,32 @@ fn main() -> ExitCode {
     let info2 = opened.info().clone();
     drop(opened);
 
-    println!("fichier       : {}", args.file);
+    println!("{}", projekt_i18n::t!("video.probe.line_file", file = args.file));
     println!("codec         : {}", info.codec);
-    println!("résolution    : {}x{} à {:.2} i/s", info.width, info.height, info.fps);
-    println!("demandé       : {}", args.hw);
-    println!("utilisé       : {}", info.backend);
-    println!("format décodeur : {}", info2.decoder_format);
-    println!("format système  : {}", info2.system_format);
-    println!("sortie        : {:?}", args.output);
-    println!("ouverture     : {open_ms:.1} ms (amorçage compris)");
+    println!("{}", projekt_i18n::t!("video.probe.line_resolution", width = info.width, height = info.height, fps = format!("{:.2}", info.fps)));
+    println!("{}", projekt_i18n::t!("video.probe.line_requested", backend = args.hw));
+    println!("{}", projekt_i18n::t!("video.probe.line_used", backend = info.backend));
+    println!("{}", projekt_i18n::t!("video.probe.line_decoder_format", format = info2.decoder_format));
+    println!("{}", projekt_i18n::t!("video.probe.line_system_format", format = info2.system_format));
+    println!("{}", projekt_i18n::t!("video.probe.line_output", output = format!("{:?}", args.output)));
+    println!("{}", projekt_i18n::t!("video.probe.line_open", open_ms = format!("{open_ms:.1}")));
     for n in &info.notes {
         println!("note          : {n}");
     }
     let mut code = ExitCode::SUCCESS;
     for (name, stage) in [
-        ("décodage seul", DecodeStage::Decode),
-        ("décodage + transfert", DecodeStage::Transfer),
-        ("décodage + transfert + conversion", DecodeStage::Convert),
+        (projekt_i18n::t!("video.probe.stage_decode"), DecodeStage::Decode),
+        (projekt_i18n::t!("video.probe.stage_transfer"), DecodeStage::Transfer),
+        (projekt_i18n::t!("video.probe.stage_convert"), DecodeStage::Convert),
     ] {
         match run_pass(&args, stage) {
             Ok((n, dt, _)) => {
                 let rate = if dt > 0.0 { n as f64 / dt } else { 0.0 };
-                println!("{name:<34}: {n} images en {dt:.2} s = {rate:.1} i/s");
+                println!("{}", projekt_i18n::t!("video.probe.stage_result", name = format!("{name:<34}"), n = n, dt = format!("{dt:.2}"), rate = format!("{rate:.1}")));
                 println!("RESULTAT\t{}\t{}\t{:?}\t{}\t{n}\t{rate:.1}", info.backend, info.codec, stage, args.file);
             }
             Err(e) => {
-                println!("{name:<34}: ECHEC : {e}");
+                println!("{}", projekt_i18n::t!("video.probe.stage_failed", name = format!("{name:<34}"), e = e));
                 code = ExitCode::FAILURE;
             }
         }

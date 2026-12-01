@@ -275,7 +275,7 @@ impl Geometry {
     pub fn bake(&self) -> Result<Mesh, String> {
         let m = &*self.mesh;
         if m.vertices.len().saturating_mul(self.instances.len()) > MAX_VERTICES {
-            return Err(format!("trop de sommets à fusionner (plus de {MAX_VERTICES})"));
+            return Err(projekt_i18n::t!("engine.geometry.too_many_vertices", max = MAX_VERTICES));
         }
         let mut vertices = Vec::with_capacity(m.vertices.len() * self.instances.len());
         let mut indices = Vec::with_capacity(m.indices.len() * self.instances.len());
@@ -423,7 +423,7 @@ pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
     for g in parts {
         let baked = g.bake()?;
         if vertices.len() + baked.vertices.len() > MAX_VERTICES {
-            return Err(format!("trop de sommets à fusionner (plus de {MAX_VERTICES})"));
+            return Err(projekt_i18n::t!("engine.geometry.too_many_vertices", max = MAX_VERTICES));
         }
         let base = vertices.len() as u32;
         vertices.extend_from_slice(&baked.vertices);

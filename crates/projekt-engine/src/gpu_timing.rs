@@ -79,11 +79,6 @@ pub struct GpuTimer {
     failures: u32,
 }
 
-/// Label of the fallback mode: each marker is then an empty compute pass.
-pub const PASS_MODE: &str = "requêtes de passe";
-/// Label of the mode where the markers are written in the encoder.
-pub const ENCODER_MODE: &str = "requêtes dans l'encodeur";
-
 impl GpuTimer {
     /// `None` if the device lacks `TIMESTAMP_QUERY`.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
@@ -128,10 +123,19 @@ impl GpuTimer {
         })
     }
 
-    /// Measurement mode, for display (see [`PASS_MODE`]: the durations then include the cost
-    /// of the marker passes).
-    pub fn mode(&self) -> &'static str {
-        if self.in_encoder { ENCODER_MODE } else { PASS_MODE }
+    /// Measurement mode, for display. In the fallback mode (`uses_passes`), each marker is an
+    /// empty compute pass: the durations then include the cost of the marker passes.
+    pub fn mode(&self) -> String {
+        if self.in_encoder {
+            projekt_i18n::t!("engine.gpu_timing.encoder_mode")
+        } else {
+            projekt_i18n::t!("engine.gpu_timing.pass_mode")
+        }
+    }
+
+    /// True in the fallback mode where each marker is an empty compute pass.
+    pub fn uses_passes(&self) -> bool {
+        !self.in_encoder
     }
 
     /// Number of failed readbacks (measurement continues on the freed buffers).

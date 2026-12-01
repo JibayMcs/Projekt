@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use projekt_engine::Engine;
+use projekt_i18n::t;
 use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
@@ -81,7 +82,9 @@ pub struct Mcp {
 }
 
 /// Start of the message for an MCP port already held by another Projekt instance.
-pub const PREFIX_OTHER_INSTANCE: &str = "une autre instance de Projekt utilise déjà le port MCP";
+pub fn prefix_other_instance() -> String {
+    t!("mcp.prefix_other_instance")
+}
 
 /// Starts the server on `127.0.0.1:port`, with no particular wakeup (see [`launch_with_wakeup`]).
 pub fn launch(port: u16) -> Result<Mcp, String> {
@@ -96,13 +99,11 @@ pub fn launch_with_wakeup(port: u16, wakeup: projekt_mcp::Wakeup) -> Result<Mcp,
     match start_with_wakeup(port, wakeup) {
         Ok((server, bridge)) => Ok(Mcp { server, bridge }),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            let text = format!(
-                "{PREFIX_OTHER_INSTANCE} 127.0.0.1:{port} (port occupé) : serveur MCP non démarré (PROJEKT_MCP_PORT change le port, --no-mcp le désactive)"
-            );
+            let text = t!("mcp.port_busy", prefix = prefix_other_instance(), port = port);
             println!("{text}");
             Err(text)
         }
-        Err(e) => Err(format!("serveur MCP non démarré sur 127.0.0.1:{port} : {e}")),
+        Err(e) => Err(t!("mcp.start_error", port = port, error = e)),
     }
 }
 
@@ -558,8 +559,8 @@ mod tests {
 
     #[test]
     fn open_refused_if_the_current_project_is_modified() {
-        let d = std::env::temp_dir().join(format!("projekt-mcp-open-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
+        // Own folder: `mcp_folder("open")` belongs to another test running in parallel.
+        let d = mcp_folder("open-modified");
         let file = d.join("other.projekt");
         Project::empty().save_under(&file).unwrap();
         let (mut p, mut main) = project_empty();

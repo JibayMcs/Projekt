@@ -7,9 +7,9 @@ use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 pub const PARAM_SCREEN: &str = "screen";
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("output.screen", "Sortie écran", "Sortie")
+    NodeKindDef::new("output.screen", "output")
         .with_input("input", PortType::Texture)
-        .with_param(ParamDef::new(PARAM_SCREEN, "Écran", ParamValue::Int(0)).range(0.0, 32.0))
+        .with_param(ParamDef::new(PARAM_SCREEN, ParamValue::Int(0)).range(0.0, 32.0))
 }
 
 define_node!(definition);

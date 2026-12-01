@@ -15,6 +15,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use projekt_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::{Command, Graph, GraphError, Link, Node, NodeId, ParamDef, ParamValue, PortDef, PortRef, PortType, registry};
@@ -40,7 +41,7 @@ const TYPES: [PortType; 4] = [PortType::Texture, PortType::Channels, PortType::G
 
 /// `type` parameter of component ports (drop-down list).
 pub fn type_param() -> ParamDef {
-    ParamDef::new(PARAM_TYPE, "Type", ParamValue::Int(0)).choices(&["Texture", "Canaux", "Géométrie", "Valeur"])
+    ParamDef::new(PARAM_TYPE, ParamValue::Int(0)).choices(4)
 }
 
 /// Value of the `type` parameter for a port type.
@@ -72,21 +73,21 @@ pub struct ComponentFile {
 
 impl ComponentFile {
     pub fn to_json(&self) -> String {
-        serde_json::to_string_pretty(self).expect("composant sérialisable")
+        serde_json::to_string_pretty(self).expect("component serializes")
     }
 
     pub fn from_json(text: &str) -> Result<Self, GraphError> {
         crate::graph::reject_legacy(text)?;
         let f: Self = serde_json::from_str(text).map_err(|e| GraphError::Json(e.to_string()))?;
         if f.format != FILE_FORMAT {
-            return Err(GraphError::Json(format!("format « {} » inattendu (attendu : {FILE_FORMAT})", f.format)));
+            return Err(GraphError::Json(t!("error.graph.component.unexpected_format", found = f.format, expected = FILE_FORMAT)));
         }
         if f.version == 0 || f.version > crate::MODEL_VERSION {
             return Err(GraphError::UnsupportedVersion(f.version));
         }
         match f.nodes.first() {
             Some(n) if n.kind == KIND_COMPONENT && n.parent.is_none() => Ok(f),
-            _ => Err(GraphError::Json("le fichier ne commence pas par un composant".into())),
+            _ => Err(GraphError::Json(t!("error.graph.component.not_a_component_file"))),
         }
     }
 
@@ -98,7 +99,7 @@ impl ComponentFile {
     /// Batch that imports the component into `g` (new identifiers), at `position`, in the
     /// component `parent` (root if `None`). Also returns the identifier of the created component.
     pub fn import_command(&self, g: &Graph, position: [f32; 2], parent: Option<NodeId>) -> Result<(Command, NodeId), GraphError> {
-        let root = self.nodes.first().ok_or(GraphError::Json("composant vide".into()))?;
+        let root = self.nodes.first().ok_or(GraphError::Json(t!("error.graph.component.empty")))?;
         let first_id = g.next_node_id().0;
         let new_ids: BTreeMap<NodeId, NodeId> =
             self.nodes.iter().enumerate().map(|(i, n)| (n.id, NodeId(first_id + i as u64))).collect();
@@ -391,7 +392,7 @@ impl Graph {
         if !taken(base) {
             return base.to_string();
         }
-        (2..).map(|i| format!("{base}{i}")).find(|n| !taken(n)).expect("nom libre")
+        (2..).map(|i| format!("{base}{i}")).find(|n| !taken(n)).expect("free name")
     }
 
     /// Command that adds a node of kind `kind` in the component `parent` (root if `None`),
@@ -530,7 +531,7 @@ impl Graph {
                 return Err(GraphError::BindingCrossesBoundary);
             }
         }
-        let name = name.unwrap_or_else(|| "Composant".into());
+        let name = name.unwrap_or_else(|| t!("graph.component.default_name"));
         if name.trim().is_empty() {
             return Err(GraphError::EmptyName);
         }
@@ -575,7 +576,7 @@ impl Graph {
             let name = std::iter::once(base.to_string())
                 .chain((2..).map(|i| format!("{base}{i}")))
                 .find(|n| !taken_names.contains(n))
-                .expect("nom libre");
+                .expect("free name");
             taken_names.push(name.clone());
             name
         };
@@ -601,7 +602,7 @@ impl Graph {
             let port_name = std::iter::once(base.clone())
                 .chain((2..).map(|i| format!("{base}{i}")))
                 .find(|n| !taken_output_names.contains(n))
-                .expect("nom libre");
+                .expect("free name");
             taken_output_names.push(port_name.clone());
             let y = self.node(source.node).map_or(center[1], |n| n.position[1]);
             let s = new_id();
@@ -702,7 +703,7 @@ impl Graph {
             }
         }
         for id in &selection {
-            self.nodes.get_mut(id).expect("nœud").parent = parent;
+            self.nodes.get_mut(id).expect("node exists").parent = parent;
         }
         Ok(previous)
     }

@@ -6,7 +6,7 @@ use crate::{NodeKindDef, PortType, define_node};
 
 fn definition() -> NodeKindDef {
     with_preview(
-        new_node("geometry.merge", "Fusion")
+        new_node("geometry.merge")
             .with_input("a", PortType::Geometry)
             .with_optional_input("b", PortType::Geometry)
             .with_optional_input("c", PortType::Geometry)

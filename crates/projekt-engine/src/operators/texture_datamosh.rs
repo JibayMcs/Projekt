@@ -483,7 +483,7 @@ impl Operator for Datamosh {
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
         if ctx.texture("input").is_none() {
-            return Err("l'entrée image n'est pas reliée".into());
+            return Err(projekt_i18n::t!("engine.texture.image_input_unlinked"));
         }
         let output = ctx.output_texture()?;
         let (w, h, f) = (output.width, output.height, output.format);

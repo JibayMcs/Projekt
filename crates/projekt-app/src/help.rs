@@ -4,89 +4,37 @@ use std::path::{Path, PathBuf};
 
 use egui::{Align2, RichText, vec2};
 
+use projekt_i18n::{t, translate};
+
 use crate::theme;
 
+/// Shortcut themes: (identifier, number of lines). The texts are in the catalog
+/// (`help.shortcuts.<theme>.title`, `help.shortcuts.<theme>.<n>.keys` and `.role`).
+const SHORTCUT_THEMES: &[(&str, usize)] = &[("file", 4), ("nodes", 8), ("navigation", 8), ("playback", 3), ("notes", 3)];
+
 /// Shortcuts by theme: (theme, [(keys, role)]). Single source of the help window.
-pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
-    (
-        "Fichier",
-        &[
-            ("Ctrl+N / Ctrl+O / Ctrl+S", "Nouveau, ouvrir, enregistrer"),
-            ("Ctrl+Maj+S", "Enregistrer sous"),
-            ("Ctrl+Z / Ctrl+Maj+Z", "Annuler / rétablir"),
-            (
-                "Déposer un fichier",
-                "Vidéo, image, audio, glTF, .projekt-comp : crée le nœud",
-            ),
-        ],
-    ),
-    (
-        "Nœuds",
-        &[
-            (
-                "Tab",
-                "Rechercher et ajouter un nœud sous la souris (flèches, Entrée)",
-            ),
-            ("Ctrl+B", "Ouvrir la bibliothèque de nœuds et chercher"),
-            ("Clic droit", "Menu du fond, d'un nœud ou d'un fil"),
-            (
-                "Ctrl+C / Ctrl+X / Ctrl+V",
-                "Copier, couper, coller à la position de la souris",
-            ),
-            ("Ctrl+D", "Dupliquer la sélection"),
-            ("Suppr", "Supprimer la sélection"),
-            ("Ctrl+G / Ctrl+Maj+G", "Grouper en composant / dégrouper"),
-            (
-                "Ctrl+R",
-                "Ranger la sélection (ou le niveau) de gauche à droite",
-            ),
-        ],
-    ),
-    (
-        "Navigation",
-        &[
-            ("Clic, Maj+clic", "Sélectionner, ajouter à la sélection"),
-            ("Maj+glisser", "Sélection par rectangle"),
-            ("Ctrl+A", "Tout sélectionner"),
-            ("Molette, Ctrl+molette", "Défiler, zoomer"),
-            ("F / Accueil", "Cadrer la sélection / tout cadrer"),
-            ("Double-clic sur un composant", "Entrer dans le composant"),
-            (
-                "Échap, Retour arrière",
-                "Fermer une fenêtre, sortir du composant ouvert",
-            ),
-            ("Ctrl+E", "Afficher l'arborescence du projet"),
-        ],
-    ),
-    (
-        "Lecture et sortie",
-        &[
-            (
-                "Espace",
-                "Lecture / pause du temps du projet (la sortie reste affichée)",
-            ),
-            ("F11", "Plein écran des sorties"),
-            ("F1 ou ?", "Cette fenêtre d'aide"),
-        ],
-    ),
-    (
-        "Notes et cadres",
-        &[
-            ("Double-clic sur un cadre ou une note", "Modifier"),
-            ("Poignée en bas à droite", "Redimensionner"),
-            (
-                "Glisser un cadre",
-                "Déplace le cadre et les nœuds qu'il regroupe",
-            ),
-        ],
-    ),
-];
+pub fn shortcuts() -> Vec<(String, Vec<(String, String)>)> {
+    SHORTCUT_THEMES
+        .iter()
+        .map(|(id, count)| {
+            let lines = (0..*count)
+                .map(|n| {
+                    (
+                        translate(&format!("help.shortcuts.{id}.{n}.keys"), &[]),
+                        translate(&format!("help.shortcuts.{id}.{n}.role"), &[]),
+                    )
+                })
+                .collect();
+            (translate(&format!("help.shortcuts.{id}.title"), &[]), lines)
+        })
+        .collect()
+}
 
 /// Help window. Returns `false` when it should close.
 pub fn window(ctx: &egui::Context) -> bool {
     let mut open = true;
     let height = (ctx.content_rect().height() - 140.0).clamp(200.0, 640.0);
-    egui::Window::new("Raccourcis et aide")
+    egui::Window::new(t!("help.window.title"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -98,21 +46,21 @@ pub fn window(ctx: &egui::Context) -> bool {
                 .auto_shrink([true, false])
                 .show(ui, |ui| {
                     // A single grid: the columns line up from one section to the next.
-                    egui::Grid::new("raccourcis")
+                    egui::Grid::new("shortcuts")
                         .num_columns(2)
                         .spacing([28.0, 5.0])
                         .show(ui, |ui| {
-                            for (theme_name, lines) in SHORTCUTS {
-                                ui.label(RichText::new(*theme_name).strong().color(theme::ACCENT));
+                            for (theme_name, lines) in shortcuts() {
+                                ui.label(RichText::new(theme_name).strong().color(theme::ACCENT));
                                 ui.label("");
                                 ui.end_row();
-                                for (key, role) in *lines {
+                                for (key, role) in lines {
                                     ui.label(
-                                        RichText::new(*key)
+                                        RichText::new(key)
                                             .monospace()
                                             .color(theme::TEXT_HEADER),
                                     );
-                                    ui.label(*role);
+                                    ui.label(role);
                                     ui.end_row();
                                 }
                             }
@@ -170,6 +118,18 @@ fn name_readable(stem: &str) -> String {
     c.into_iter().collect()
 }
 
+/// Starting gestures shown in the empty state: (keys, role).
+fn empty_gestures() -> Vec<(String, String)> {
+    (0..6)
+        .map(|n| {
+            (
+                translate(&format!("help.empty.gesture.{n}.keys"), &[]),
+                translate(&format!("help.empty.gesture.{n}.role"), &[]),
+            )
+        })
+        .collect()
+}
+
 /// Action chosen in the empty state.
 pub enum ChoiceEmpty {
     Example(PathBuf),
@@ -185,7 +145,7 @@ pub fn state_empty(
     examples: &[(String, PathBuf)],
 ) -> Option<ChoiceEmpty> {
     let mut choice = None;
-    egui::Area::new(egui::Id::unique("projekt-etat-vide"))
+    egui::Area::new(egui::Id::unique("projekt-empty-state"))
         .order(egui::Order::Middle)
         .fixed_pos(area.center() - vec2(230.0, 170.0))
         .show(ctx, |ui| {
@@ -197,30 +157,20 @@ pub fn state_empty(
                 .show(ui, |ui| {
                     ui.set_width(416.0);
                     ui.label(
-                        RichText::new("Projet vide")
+                        RichText::new(t!("help.empty.title"))
                             .size(22.0)
                             .color(theme::TEXT_HEADER),
                     );
                     ui.label(
-                        RichText::new("Commencez par un nœud, un fichier ou un exemple.")
+                        RichText::new(t!("help.empty.subtitle"))
                             .color(theme::TEXT_SOFT),
                     );
                     ui.add_space(12.0);
-                    egui::Grid::new("etat-vide-gestes")
+                    egui::Grid::new("empty-state-gestures")
                         .num_columns(2)
                         .spacing([16.0, 7.0])
                         .show(ui, |ui| {
-                            for (key, role) in [
-                                ("Tab", "Ajouter un nœud sous la souris"),
-                                ("Clic droit", "Menu d'ajout, notes et cadres"),
-                                (
-                                    "Glisser un fichier",
-                                    "Vidéo, image, audio, glTF : crée le nœud",
-                                ),
-                                ("Ctrl+B", "Bibliothèque de nœuds"),
-                                ("Espace", "Lecture / pause du temps"),
-                                ("F1", "Tous les raccourcis"),
-                            ] {
+                            for (key, role) in empty_gestures() {
                                 ui.label(RichText::new(key).monospace().color(theme::ACCENT));
                                 ui.label(role);
                                 ui.end_row();
@@ -229,22 +179,22 @@ pub fn state_empty(
                     ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         if ui
-                            .button("Bibliothèque")
-                            .on_hover_text("Ouvre le panneau des nœuds (Ctrl+B)")
+                            .button(t!("help.empty.library.label"))
+                            .on_hover_text(t!("help.empty.library.tooltip"))
                             .clicked()
                         {
                             choice = Some(ChoiceEmpty::Library);
                         }
                         if ui
-                            .button("Ouvrir un projet…")
-                            .on_hover_text("Ctrl+O")
+                            .button(t!("help.empty.open.label"))
+                            .on_hover_text(t!("help.empty.open.tooltip"))
                             .clicked()
                         {
                             choice = Some(ChoiceEmpty::Open);
                         }
                         if ui
-                            .button("Importer un composant…")
-                            .on_hover_text("Fichier .projekt-comp")
+                            .button(t!("help.empty.import_component.label"))
+                            .on_hover_text(t!("help.empty.import_component.tooltip"))
                             .clicked()
                         {
                             choice = Some(ChoiceEmpty::ImportComponent);
@@ -252,13 +202,13 @@ pub fn state_empty(
                     });
                     if !examples.is_empty() {
                         ui.add_space(14.0);
-                        ui.label(RichText::new("Exemples").strong());
+                        ui.label(RichText::new(t!("help.empty.examples")).strong());
                         ui.add_space(2.0);
                         ui.horizontal_wrapped(|ui| {
                             for (name, path) in examples {
                                 if ui
                                     .button(name)
-                                    .on_hover_text(format!("Ouvre {}", path.display()))
+                                    .on_hover_text(t!("help.empty.example.tooltip", path = path.display()))
                                     .clicked()
                                 {
                                     choice = Some(ChoiceEmpty::Example(path.clone()));
@@ -290,16 +240,9 @@ mod tests {
 
     #[test]
     fn shortcuts_are_not_empty() {
-        assert!(
-            SHORTCUTS
-                .iter()
-                .all(|(t, l)| !t.is_empty() && !l.is_empty())
-        );
-        assert!(
-            SHORTCUTS
-                .iter()
-                .flat_map(|(_, l)| l.iter())
-                .any(|(k, _)| k.contains("Ctrl+B"))
-        );
+        let all = shortcuts();
+        assert!(all.iter().all(|(t, l)| !t.is_empty() && !l.is_empty()));
+        assert!(all.iter().flat_map(|(_, l)| l.iter()).any(|(k, _)| k.contains("Ctrl+B")));
+        assert!(projekt_i18n::missing().is_empty());
     }
 }

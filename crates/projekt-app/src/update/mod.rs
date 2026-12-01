@@ -10,6 +10,8 @@ pub mod manifest;
 pub mod network;
 
 use std::ffi::OsString;
+
+use projekt_i18n::t;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -66,8 +68,8 @@ impl Preferences {
 
     pub fn save(&self, folder_config: &Path) -> Result<(), String> {
         let file = folder_config.join(FILE_PREFERENCES);
-        std::fs::create_dir_all(folder_config).map_err(|e| format!("création de {} : {e}", folder_config.display()))?;
-        std::fs::write(&file, self.to_text()).map_err(|e| format!("écriture de {} : {e}", file.display()))
+        std::fs::create_dir_all(folder_config).map_err(|e| t!("io.create", path = folder_config.display(), error = e))?;
+        std::fs::write(&file, self.to_text()).map_err(|e| t!("io.write", path = file.display(), error = e))
     }
 }
 
@@ -196,7 +198,7 @@ impl Controller {
                 Err(TryRecvError::Empty) => {}
                 Err(TryRecvError::Disconnected) => {
                     self.install = None;
-                    events.push(Event::InstallFailed("l'installation s'est interrompue".into()));
+                    events.push(Event::InstallFailed(t!("update.error.interrupted")));
                 }
             }
         }
@@ -282,8 +284,8 @@ impl Controller {
         if self.install.is_some() {
             return Ok(());
         }
-        let archive = self.available.as_ref().and_then(|m| m.archive()).cloned().ok_or("aucune archive pour cette plateforme")?;
-        let folder = self.folder_app.clone().ok_or("dossier de l'application introuvable")?;
+        let archive = self.available.as_ref().and_then(|m| m.archive()).cloned().ok_or_else(|| t!("update.error.no_archive"))?;
+        let folder = self.folder_app.clone().ok_or_else(|| t!("update.error.folder_not_found"))?;
         let key = self.key_public.clone();
         let progress = Arc::new(Progress::default());
         let (sender, result) = mpsc::channel();
@@ -309,7 +311,7 @@ pub fn open_page(url: &str) -> Result<(), String> {
         c
     };
     command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    command.spawn().map(|_| ()).map_err(|e| format!("ouverture de {url} : {e}"))
+    command.spawn().map(|_| ()).map_err(|e| t!("update.error.open_url", url = url, error = e))
 }
 
 /// Requested restart: program and arguments.
@@ -341,7 +343,7 @@ pub fn restart_if_request() -> Result<(), String> {
         .args(&args)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("relance de {} : {e}", program.display()))
+        .map_err(|e| t!("update.error.relaunch", path = program.display(), error = e))
 }
 
 #[cfg(test)]

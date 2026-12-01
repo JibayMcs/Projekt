@@ -70,7 +70,7 @@ pub(crate) fn translate(code: &str) -> Result<String, String> {
     } else if code.contains("image(") {
         IMAGE_TAIL
     } else {
-        return Err("fonction absente : écrivez `vec4 image(vec2 uv, float t)` (ou `mainImage`)".into());
+        return Err(projekt_i18n::t!("engine.glsl.function_missing"));
     };
     let source = format!("{PREAMBLE}{code}\n{tail}");
     let module = Frontend::default()
@@ -99,9 +99,9 @@ fn naga_errors(errors: &[naga::front::glsl::Error], source: &str, code: &str) ->
             if line > preamble_lines && line <= preamble_lines + code_lines {
                 format!("glsl:{}:{column}: {}", line - preamble_lines, e.kind)
             } else if line <= preamble_lines {
-                format!("glsl (en-tête du nœud) : {}", e.kind)
+                projekt_i18n::t!("engine.glsl.header_error", kind = e.kind)
             } else {
-                format!("glsl (fin du nœud, fonction `image` ou `mainImage` mal formée) : {}", e.kind)
+                projekt_i18n::t!("engine.glsl.tail_error", kind = e.kind)
             }
         })
         .collect();

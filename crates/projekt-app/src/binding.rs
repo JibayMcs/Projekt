@@ -52,16 +52,16 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
     let existing = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).cloned();
     let Some(mut l) = existing else {
         ui.horizontal(|ui| {
-            ui.menu_button("Lier à un canal", |ui| {
+            ui.menu_button(projekt_i18n::t!("binding.title"), |ui| {
                 let sources = sources(h.graph(), n);
                 if sources.is_empty() {
-                    ui.weak("Aucun nœud Canaux dans le graphe.");
+                    ui.weak(projekt_i18n::t!("binding.no_channels_node"));
                 }
                 for (src, name) in sources {
                     ui.menu_button(&name, |ui| {
                         let channels: Vec<String> = engine.channels(src).iter().map(|(c, _)| c.clone()).collect();
                         if channels.is_empty() {
-                            ui.weak("Aucun canal évalué.");
+                            ui.weak(projekt_i18n::t!("binding.no_channel"));
                         }
                         for c in channels {
                             if ui.button(&c).clicked() {
@@ -86,12 +86,12 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             crate::theme::icon_modulation(ui, crate::theme::MODULATION);
-            ui.label(RichText::new("Modulé").strong().color(crate::theme::MODULATION));
+            ui.label(RichText::new(projekt_i18n::t!("binding.modulated")).strong().color(crate::theme::MODULATION));
             match engine.bound_value(n, &p.id) {
                 Some(v) => ui.monospace(text_value(v)),
-                None => ui.weak("valeur de base"),
+                None => ui.weak(projekt_i18n::t!("binding.base_value")),
             };
-            if ui.small_button("Délier").clicked() {
+            if ui.small_button(projekt_i18n::t!("binding.unlink")).clicked() {
                 unlink = true;
             }
         });
@@ -120,25 +120,25 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
             });
         });
         ui.horizontal(|ui| {
-            ui.label("Échelle");
+            ui.label(projekt_i18n::t!("binding.scale"));
             a_change |= ui.add(egui::DragValue::new(&mut l.scale).speed(0.01)).changed();
-            ui.label("Décalage");
+            ui.label(projekt_i18n::t!("binding.offset"));
             a_change |= ui.add(egui::DragValue::new(&mut l.offset).speed(0.01)).changed();
         });
         ui.horizontal(|ui| {
             let mut bounded = l.range.is_some();
-            if ui.checkbox(&mut bounded, "Borner").changed() {
+            if ui.checkbox(&mut bounded, projekt_i18n::t!("binding.clamp")).changed() {
                 l.range = bounded.then(|| [p.min.unwrap_or(0.0), p.max.unwrap_or(1.0)]);
                 a_change = true;
             }
             if let Some(pl) = &mut l.range {
                 a_change |= ui.add(egui::DragValue::new(&mut pl[0]).speed(0.01)).changed();
-                ui.label("à");
+                ui.label(projekt_i18n::t!("binding.clamp_to"));
                 a_change |= ui.add(egui::DragValue::new(&mut pl[1]).speed(0.01)).changed();
             }
         });
         if source_absent {
-            ui.colored_label(Color32::from_rgb(255, 130, 130), "Nœud source introuvable.");
+            ui.colored_label(Color32::from_rgb(255, 130, 130), projekt_i18n::t!("binding.source_not_found"));
         }
         if let Some(a) = engine.warning(n) {
             ui.colored_label(Color32::from_rgb(240, 190, 80), a);

@@ -60,11 +60,11 @@ fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
 
 impl Image {
     fn load(&mut self, ctx: &Context<'_>, path: &std::path::Path) -> Result<(), String> {
-        let img = image::open(path).map_err(|e| format!("lecture de {} : {e}", path.display()))?.to_rgba8();
+        let img = image::open(path).map_err(|e| projekt_i18n::t!("engine.image.read_failed", path = path.display(), e = e))?.to_rgba8();
         let (l, h) = img.dimensions();
         let max = ctx.device.limits().max_texture_dimension_2d;
         if l > max || h > max {
-            return Err(format!("image trop grande ({l}x{h}, maximum {max}x{max})"));
+            return Err(projekt_i18n::t!("engine.image.too_large", width = l, height = h, max = max));
         }
         let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("projekt.image"),
@@ -133,7 +133,7 @@ impl Operator for Image {
         }
         let Some(c) = &self.loaded else {
             // Never read: the error is carried by the node, transparent output.
-            return Err(self.failure.clone().unwrap_or_else(|| "image illisible".into()));
+            return Err(self.failure.clone().unwrap_or_else(|| projekt_i18n::t!("engine.image.unreadable")));
         };
         let fit = Fit::from_int(ctx.params.int("fit"));
         let scale = fit.scale((c.width, c.height), (output.width, output.height));

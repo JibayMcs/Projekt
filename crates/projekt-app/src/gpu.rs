@@ -3,6 +3,7 @@
 //! by `PROJEKT_BACKEND` is the engine's.
 
 use projekt_engine::backends;
+use projekt_i18n::t;
 
 /// eframe wgpu configuration: same backends, high-performance adapter.
 pub fn configuration_eframe() -> eframe::egui_wgpu::WgpuConfiguration {
@@ -24,8 +25,12 @@ pub fn configuration_eframe() -> eframe::egui_wgpu::WgpuConfiguration {
 
 /// Text shown by `projekt --info`.
 pub fn description(info: &wgpu::AdapterInfo) -> String {
-    format!(
-        "Adaptateur : {}\nType : {:?}\nBackend : {:?}\nPilote : {}\nInfos du pilote : {}",
-        info.name, info.device_type, info.backend, info.driver, info.driver_info
+    t!(
+        "gpu.description",
+        name = info.name,
+        device_type = format!("{:?}", info.device_type),
+        backend = format!("{:?}", info.backend),
+        driver = info.driver,
+        driver_info = info.driver_info
     )
 }

@@ -62,7 +62,7 @@ pub use bindings::{Binding, BindingKind};
 pub use render3d::{Camera, Target3d, Render3dConfig, Draw, VertexLayout, Mat4, ScenePass, Render3dPipeline, identity, multiply};
 
 use operator::Resources;
-pub use gpu_timing::{TimedFrame, PASS_MODE, GpuTimer, FrameTimings, timing_features};
+pub use gpu_timing::{TimedFrame, GpuTimer, FrameTimings, timing_features};
 
 /// Engine error (rendering an invalid shader is not one: see [`Engine::error`]).
 #[derive(Debug, thiserror::Error)]
@@ -438,8 +438,13 @@ impl Engine {
     }
 
     /// Description of the GPU measurement mode (for the UI and the MCP).
-    pub fn gpu_timing_mode(&self) -> &'static str {
-        self.timer.as_ref().map_or("indisponible (requêtes de temps non gérées par le GPU)", GpuTimer::mode)
+    pub fn gpu_timing_mode(&self) -> String {
+        self.timer.as_ref().map_or_else(|| projekt_i18n::t!("engine.gpu_timing.unavailable"), GpuTimer::mode)
+    }
+
+    /// True when the GPU measurement is in the fallback mode (each marker is an empty compute pass).
+    pub fn gpu_timing_uses_passes(&self) -> bool {
+        self.timer.as_ref().is_some_and(GpuTimer::uses_passes)
     }
 
     /// GPU readbacks that failed since launch (measurement continues on the freed buffers).

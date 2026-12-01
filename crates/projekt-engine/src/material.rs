@@ -47,7 +47,7 @@ impl Material {
 
 impl std::fmt::Debug for Material {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Materiau(couleur {:?}, émission {:?}, rugosité {})", self.color, self.emission, self.roughness)
+        write!(f, "Material(color {:?}, emission {:?}, roughness {})", self.color, self.emission, self.roughness)
     }
 }
 

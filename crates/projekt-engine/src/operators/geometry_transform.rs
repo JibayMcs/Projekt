@@ -15,7 +15,7 @@ impl Producer for Transformation {
     const INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
-        let input = ctx.geometry("input").ok_or("l'entrée n'a pas de géométrie")?;
+        let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let p = &ctx.params;
         let s = p.float("scale");
         let m = trs_matrix(

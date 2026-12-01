@@ -55,7 +55,7 @@ pub trait Operator {
     /// Command sent to the node from outside (interface, MCP), outside the parameters: for
     /// example `play`, `pause` or `seek` for `audio.player`. None by default.
     fn command(&mut self, name: &str, _value: f32) -> Result<(), String> {
-        Err(format!("ce nœud n'a pas de commande « {name} »"))
+        Err(projekt_i18n::t!("engine.operator.unknown_command_node", name = name))
     }
 
     /// Textures of the Texture outputs other than the main one (`output`), by port name: the
@@ -382,7 +382,7 @@ impl<'a> Context<'a> {
 
     /// Output texture; readable error if the node has none (no Texture output).
     pub fn output_texture(&self) -> Result<&'a NodeTexture, String> {
-        self.output.ok_or_else(|| "ce nœud n'a pas de sortie Texture".to_string())
+        self.output.ok_or_else(|| projekt_i18n::t!("engine.operator.no_texture_output"))
     }
 
     /// wgpu format of the output (the one to give to pipelines that draw into it).

@@ -33,10 +33,10 @@ impl Level {
 
     fn title(self) -> &'static str {
         match self {
-            Level::Info => "Information",
-            Level::Success => "Fait",
-            Level::Warning => "Attention",
-            Level::Error => "Erreur",
+            Level::Info => theme::label_of("toast.title.info"),
+            Level::Success => theme::label_of("toast.title.success"),
+            Level::Warning => theme::label_of("toast.title.warning"),
+            Level::Error => theme::label_of("toast.title.error"),
         }
     }
 
@@ -53,40 +53,13 @@ impl Level {
     /// as raw text).
     pub fn guess(text: &str) -> Level {
         let t = text.to_lowercase();
-        let contains = |words: &[&str]| words.iter().any(|m| t.contains(m));
-        if contains(&[
-            "importé",
-            "enregistré",
-            "chargé",
-            "copié",
-            "ajouté",
-            "créé",
-            "ouvert :",
-        ]) && !contains(&["erreur", "impossible", "échec"])
-        {
+        // Keywords of each level: texts of the catalog, separated by `|`.
+        let contains = |key: &str| projekt_i18n::raw(key).split('|').any(|m| t.contains(m));
+        if contains("toast.guess.success") && !contains("toast.guess.failure_markers") {
             Level::Success
-        } else if contains(&[
-            "occupé",
-            "attente",
-            "indisponible",
-            "avertissement",
-            "ignoré",
-            "pas de nœuds",
-        ]) {
+        } else if contains("toast.guess.warning") {
             Level::Warning
-        } else if contains(&[
-            "introuvable",
-            "invalide",
-            "illisible",
-            "lecture de",
-            "écriture de",
-            "inconnu",
-            "impossible",
-            "erreur",
-            "échec",
-            "n'existe pas",
-            "refus",
-        ]) {
+        } else if contains("toast.guess.error") {
             Level::Error
         } else {
             Level::Info
@@ -229,7 +202,7 @@ impl Toasts {
                     if response.clicked() {
                         close = Some(i);
                     }
-                    response.on_hover_text("Cliquer pour fermer");
+                    response.on_hover_text(projekt_i18n::t!("toast.close_hint"));
                 }
             });
         if let Some(i) = hovered
