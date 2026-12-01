@@ -3507,6 +3507,7 @@ dependencies = [
  "projekt-link-core",
  "projekt-video",
  "rosc",
+ "serde_json",
  "thiserror 2.0.21",
  "wgpu",
 ]
