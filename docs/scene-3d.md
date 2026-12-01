@@ -5,9 +5,9 @@ produisent des valeurs de port `Geometrie` ; trois nœuds les habillent et les r
 
 | Nœud | Kind | Rôle |
 |---|---|---|
-| Matériau | `geometrie.materiau` | pose un matériau sur une géométrie (sortie `Geometrie`) |
-| Lumière | `geometrie.lumiere` | une lumière, portée par une géométrie vide (sortie `Geometrie`) |
-| Rendu 3D | `texture.rendu3d` | rend objets, lumières et caméra dans une texture (sortie `Texture`) |
+| Matériau | `geometry.material` | pose un matériau sur une géométrie (sortie `Geometrie`) |
+| Lumière | `geometry.light` | une lumière, portée par une géométrie vide (sortie `Geometrie`) |
+| Rendu 3D | `texture.render3d` | rend objets, lumières et caméra dans une texture (sortie `Texture`) |
 
 Il n'y a pas de type de port `Materiau` ni `Lumiere` : un matériau est un attribut de la
 valeur `Geometrie`, une lumière est une valeur `Geometrie` sans sommet. Les liens existants
@@ -27,7 +27,7 @@ Les `uv` de la sphère sont équirectangulaires, sans couture.
 > Fusion cuit les sommets et l'oublie. Posez le Matériau avant ou après une Transformation
 > sans souci ; après une Fusion, posez-le sur le résultat.
 
-## Matériau (`geometrie.materiau`)
+## Matériau (`geometry.material`)
 
 Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (textures, facultatives).
 
@@ -75,7 +75,7 @@ l'objet N : ... ») qui garde sa dernière image. Scène (`scene.vp`, `scene.cam
 objet, textures et échantillonneur sont aussi visibles par votre code, mais seuls les champs
 de `Surface` sont un contrat stable. Un shader rend le nœud dépendant du temps.
 
-## Lumière (`geometrie.lumiere`)
+## Lumière (`geometry.light`)
 
 | Paramètre | Effet |
 |---|---|
@@ -87,7 +87,7 @@ de `Surface` sont un contrat stable. Un shader rend le nœud dépendant du temps
 Éclairage : diffus de Lambert plus reflet de Blinn-Phong dont l'exposant et la force dépendent
 de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
 
-## Rendu 3D (`texture.rendu3d`)
+## Rendu 3D (`texture.render3d`)
 
 Entrées : `objet1` à `objet16` (géométries, chacune avec ses instances), `lumiere1` à
 `lumiere4`, `camera` (canaux de la Caméra 3D), `environnement` (texture équirectangulaire).
@@ -110,7 +110,7 @@ instances ou dessinez plusieurs rendus et mélangez-les.
 
 ### Caméra
 
-Si l'entrée `camera` est reliée à un nœud **Caméra 3D** (`canaux.camera3d`), ses canaux
+Si l'entrée `camera` est reliée à un nœud **Caméra 3D** (`channels.camera3d`), ses canaux
 (`azimut`, `elevation`, `distance`, `champ`, `cible_x`, `cible_y`, `cible_z`) remplacent les
 paramètres de caméra du nœud : plusieurs rendus reliés à la même Caméra 3D regardent la même
 scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatique comprise.

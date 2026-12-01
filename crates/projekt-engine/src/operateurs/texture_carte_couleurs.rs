@@ -1,4 +1,4 @@
-//! `texture.carte_couleurs` : gradient de 2 à 5 couleurs sur la luminance. Les couleurs forment
+//! `texture.color_map` : gradient de 2 à 5 couleurs sur la luminance. Les couleurs forment
 //! un anneau (la dernière revient à la première) : un décalage animé fait défiler les bandes
 //! sans couture. La postérisation réduit la luminance à N niveaux avant la lecture du gradient.
 //!
@@ -12,7 +12,7 @@ const FRAGMENT: &str = r#"
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     // u.p = (phase, postérisation, nombre de couleurs, 0), u.q, u.r, u.s, u.t, u.globales = couleurs 1 à 5.
-    let e = textureSampleLevel(entree, smp, in.uv, 0.0);
+    let e = textureSampleLevel(input, smp, in.uv, 0.0);
     var l = dot(e.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
     let n = u.p.y;
     if (n >= 2.0) {
@@ -34,19 +34,19 @@ struct CarteCouleurs;
 
 impl Operateur for CarteCouleurs {
     fn temporel(&self, params: &Params<'_>) -> bool {
-        params.float("vitesse") != 0.0
+        params.float("speed") != 0.0
     }
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
-        let pipeline = ctx.pipeline("texture.carte_couleurs", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
+        let pipeline = ctx.pipeline("texture.color_map", &["input"], || format!("{}{}", entete(&["input"]), FRAGMENT))?;
         let (phase, poster, nombre, c) = {
             let p = &ctx.params;
             (
-                p.float("decalage") + ctx.temps * p.float("vitesse"),
-                p.entier("posterisation").max(0) as f32,
-                p.entier("nombre").clamp(2, 5) as f32,
-                [p.couleur("couleur_1"), p.couleur("couleur_2"), p.couleur("couleur_3"), p.couleur("couleur_4"), p.couleur("couleur_5")],
+                p.float("offset") + ctx.temps * p.float("speed"),
+                p.entier("posterize").max(0) as f32,
+                p.entier("count").clamp(2, 5) as f32,
+                [p.couleur("color_1"), p.couleur("color_2"), p.couleur("color_3"), p.couleur("color_4"), p.couleur("color_5")],
             )
         };
         let u = Uniformes {
@@ -57,13 +57,13 @@ impl Operateur for CarteCouleurs {
             t: c[3],
             globales: c[4],
         };
-        let entree = ctx.vue_ou_vide("entree");
+        let entree = ctx.vue_ou_vide("input");
         ctx.dessiner(&pipeline, &sortie.vue, &u, &[&entree]);
         Ok(Resultat::Image)
     }
 }
 
-operateur!("texture.carte_couleurs", CarteCouleurs);
+operateur!("texture.color_map", CarteCouleurs);
 
 #[cfg(test)]
 mod tests {
@@ -71,16 +71,16 @@ mod tests {
     use projekt_graph::{Graph, History, ParamValue};
 
     fn gris(g: &mut History, v: f32) -> projekt_graph::NodeId {
-        let c = ajouter(g, "texture.couleur");
-        param(g, c, "couleur", ParamValue::Couleur([v, v, v, 1.0]));
+        let c = ajouter(g, "texture.color");
+        param(g, c, "color", ParamValue::Color([v, v, v, 1.0]));
         c
     }
 
     /// Deux couleurs : rouge puis bleu.
     fn deux_couleurs(g: &mut History, k: projekt_graph::NodeId) {
-        param(g, k, "nombre", ParamValue::Int(2));
-        param(g, k, "couleur_1", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        param(g, k, "couleur_2", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+        param(g, k, "count", ParamValue::Int(2));
+        param(g, k, "color_1", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        param(g, k, "color_2", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
     }
 
     #[test]
@@ -90,11 +90,11 @@ mod tests {
         let noir = gris(&mut g, 0.0);
         let blanc = gris(&mut g, 1.0);
         let milieu = gris(&mut g, 0.25);
-        let k1 = ajouter(&mut g, "texture.carte_couleurs");
-        let k2 = ajouter(&mut g, "texture.carte_couleurs");
-        let k3 = ajouter(&mut g, "texture.carte_couleurs");
+        let k1 = ajouter(&mut g, "texture.color_map");
+        let k2 = ajouter(&mut g, "texture.color_map");
+        let k3 = ajouter(&mut g, "texture.color_map");
         for (k, s) in [(k1, noir), (k2, blanc), (k3, milieu)] {
-            lier(&mut g, s, k, "entree");
+            lier(&mut g, s, k, "input");
             deux_couleurs(&mut g, k);
         }
         e.evaluate(g.graph(), 0.0, &[k1, k2, k3]).unwrap();
@@ -112,12 +112,12 @@ mod tests {
         let mut g = History::new(Graph::new());
         let c = gris(&mut g, 0.3);
         let d = gris(&mut g, 0.7);
-        let k1 = ajouter(&mut g, "texture.carte_couleurs");
-        let k2 = ajouter(&mut g, "texture.carte_couleurs");
+        let k1 = ajouter(&mut g, "texture.color_map");
+        let k2 = ajouter(&mut g, "texture.color_map");
         for (k, s) in [(k1, c), (k2, d)] {
-            lier(&mut g, s, k, "entree");
+            lier(&mut g, s, k, "input");
             deux_couleurs(&mut g, k);
-            param(&mut g, k, "posterisation", ParamValue::Int(2));
+            param(&mut g, k, "posterize", ParamValue::Int(2));
         }
         e.evaluate(g.graph(), 0.0, &[k1, k2]).unwrap();
         // 0,3 tombe au niveau bas (rouge), 0,7 au niveau haut (bleu).
@@ -130,10 +130,10 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let s = gris(&mut g, 0.25);
-        let k = ajouter(&mut g, "texture.carte_couleurs");
-        lier(&mut g, s, k, "entree");
+        let k = ajouter(&mut g, "texture.color_map");
+        lier(&mut g, s, k, "input");
         deux_couleurs(&mut g, k);
-        param(&mut g, k, "vitesse", ParamValue::Float(1.0));
+        param(&mut g, k, "speed", ParamValue::Float(1.0));
         e.evaluate(g.graph(), 0.0, &[k]).unwrap();
         let avant = e.read_rgba8(k).unwrap().get_pixel(2, 2).0;
         e.evaluate(g.graph(), 0.25, &[k]).unwrap();

@@ -1,182 +1,182 @@
 {
- "version": 1,
- "resolution": [
-  1920,
-  1080
- ],
- "next_id": 9,
- "nodes": {
-  "1": {
-   "id": 1,
-   "kind": "geometrie.tore",
-   "nom": "Anneau",
-   "position": [
-    0,
-    0
-   ],
-   "params": {
-    "apercu_mode": {
-     "Int": 0
-    }
-   }
-  },
-  "2": {
-   "id": 2,
-   "kind": "geometrie.materiau",
-   "nom": "Matière chaude",
-   "position": [
-    260,
-    0
-   ],
-   "params": {}
-  },
-  "3": {
-   "id": 3,
-   "kind": "geometrie.transformation",
-   "nom": "Rotation sur la musique",
-   "position": [
-    520,
-    0
-   ],
-   "params": {
-    "echelle": {
-     "Float": 1.0
-    }
-   },
-   "liaisons": {
-    "rotation_y": {
-     "source": 7,
-     "canal": "position",
-     "echelle": 40.0,
-     "decalage": 0.0,
-     "plage": [
-      -3600.0,
-      3600.0
-     ]
-    }
-   }
-  },
-  "4": {
-   "id": 4,
-   "kind": "geometrie.lumiere",
-   "nom": "Lumière principale",
-   "position": [
-    260,
-    330
-   ],
-   "params": {}
-  },
-  "5": {
-   "id": 5,
-   "kind": "texture.rendu3d",
-   "nom": "Rendu 3D",
-   "position": [
-    800,
-    120
-   ],
-   "params": {}
-  },
-  "6": {
-   "id": 6,
-   "kind": "sortie.ecran",
-   "nom": "Sortie",
-   "position": [
-    1060,
-    120
-   ],
-   "params": {}
-  },
-  "7": {
-   "id": 7,
-   "kind": "audio.lecteur",
-   "nom": "Lecteur audio",
-   "position": [
-    0,
-    330
-   ],
-   "params": {
-    "fichier": {
-     "Texte": "audio/ton.wav"
+  "version": 2,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "next_id": 9,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "geometry.torus",
+      "name": "Anneau",
+      "position": [
+        0,
+        0
+      ],
+      "params": {
+        "preview_mode": {
+          "Int": 0
+        }
+      }
     },
-    "boucle": {
-     "Bool": true
+    "2": {
+      "id": 2,
+      "kind": "geometry.material",
+      "name": "Matière chaude",
+      "position": [
+        260,
+        0
+      ],
+      "params": {}
     },
-    "lecture": {
-     "Bool": true
+    "3": {
+      "id": 3,
+      "kind": "geometry.transform",
+      "name": "Rotation sur la musique",
+      "position": [
+        520,
+        0
+      ],
+      "params": {
+        "scale": {
+          "Float": 1.0
+        }
+      },
+      "bindings": {
+        "rotation_y": {
+          "source": 7,
+          "channel": "position",
+          "scale": 40.0,
+          "offset": 0.0,
+          "range": [
+            -3600.0,
+            3600.0
+          ]
+        }
+      }
+    },
+    "4": {
+      "id": 4,
+      "kind": "geometry.light",
+      "name": "Lumière principale",
+      "position": [
+        260,
+        330
+      ],
+      "params": {}
+    },
+    "5": {
+      "id": 5,
+      "kind": "texture.render3d",
+      "name": "Rendu 3D",
+      "position": [
+        800,
+        120
+      ],
+      "params": {}
+    },
+    "6": {
+      "id": 6,
+      "kind": "output.screen",
+      "name": "Sortie",
+      "position": [
+        1060,
+        120
+      ],
+      "params": {}
+    },
+    "7": {
+      "id": 7,
+      "kind": "audio.player",
+      "name": "Lecteur audio",
+      "position": [
+        0,
+        330
+      ],
+      "params": {
+        "file": {
+          "Text": "audio/ton.wav"
+        },
+        "loop": {
+          "Bool": true
+        },
+        "playing": {
+          "Bool": true
+        }
+      }
+    },
+    "8": {
+      "id": 8,
+      "kind": "channels.camera3d",
+      "name": "Caméra orbitale",
+      "position": [
+        520,
+        330
+      ],
+      "params": {}
     }
-   }
   },
-  "8": {
-   "id": 8,
-   "kind": "canaux.camera3d",
-   "nom": "Caméra orbitale",
-   "position": [
-    520,
-    330
-   ],
-   "params": {}
-  }
- },
- "links": [
-  {
-   "from": {
-    "node": 1,
-    "port": "sortie"
-   },
-   "to": {
-    "node": 2,
-    "port": "geometrie"
-   }
-  },
-  {
-   "from": {
-    "node": 2,
-    "port": "sortie"
-   },
-   "to": {
-    "node": 3,
-    "port": "entree"
-   }
-  },
-  {
-   "from": {
-    "node": 3,
-    "port": "sortie"
-   },
-   "to": {
-    "node": 5,
-    "port": "objet1"
-   }
-  },
-  {
-   "from": {
-    "node": 4,
-    "port": "sortie"
-   },
-   "to": {
-    "node": 5,
-    "port": "lumiere1"
-   }
-  },
-  {
-   "from": {
-    "node": 8,
-    "port": "sortie"
-   },
-   "to": {
-    "node": 5,
-    "port": "camera"
-   }
-  },
-  {
-   "from": {
-    "node": 5,
-    "port": "sortie"
-   },
-   "to": {
-    "node": 6,
-    "port": "entree"
-   }
-  }
- ]
+  "links": [
+    {
+      "from": {
+        "node": 1,
+        "port": "output"
+      },
+      "to": {
+        "node": 2,
+        "port": "geometry"
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": "output"
+      },
+      "to": {
+        "node": 3,
+        "port": "input"
+      }
+    },
+    {
+      "from": {
+        "node": 3,
+        "port": "output"
+      },
+      "to": {
+        "node": 5,
+        "port": "object1"
+      }
+    },
+    {
+      "from": {
+        "node": 4,
+        "port": "output"
+      },
+      "to": {
+        "node": 5,
+        "port": "light1"
+      }
+    },
+    {
+      "from": {
+        "node": 8,
+        "port": "output"
+      },
+      "to": {
+        "node": 5,
+        "port": "camera"
+      }
+    },
+    {
+      "from": {
+        "node": 5,
+        "port": "output"
+      },
+      "to": {
+        "node": 6,
+        "port": "input"
+      }
+    }
+  ]
 }

@@ -179,9 +179,9 @@ impl std::fmt::Debug for Maillage {
 pub struct Geometrie {
     pub maillage: Rc<Maillage>,
     pub instances: Vec<Instance>,
-    /// Matériau posé par le nœud `geometrie.materiau` (le rendu 3D en a un par défaut).
+    /// Matériau posé par le nœud `geometry.material` (le rendu 3D en a un par défaut).
     pub materiau: Option<Rc<Materiau>>,
-    /// Lumière portée par un nœud `geometrie.lumiere` (maillage vide, aucune instance).
+    /// Lumière portée par un nœud `geometry.light` (maillage vide, aucune instance).
     pub lumiere: Option<Lumiere>,
     gpu_instances: OnceCell<wgpu::Buffer>,
 }

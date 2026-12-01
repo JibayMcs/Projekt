@@ -176,9 +176,9 @@ pub struct ReglagesParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct LienParams {
-    /// Sortie d'où part le lien, au format `identifiant.port` (exemple : "12.sortie").
+    /// Sortie d'où part le lien, au format `identifiant.port` (exemple : "12.output").
     pub de: String,
-    /// Entrée où arrive le lien, au même format (exemple : "13.entree").
+    /// Entrée où arrive le lien, au même format (exemple : "13.input").
     pub vers: String,
 }
 
@@ -234,7 +234,7 @@ pub struct TransportParams {
     pub action: String,
     /// Position en secondes, requise pour `aller_a`.
     pub position: Option<f32>,
-    /// Identifiant du nœud `audio.lecteur` ; absent : le premier Lecteur audio du projet.
+    /// Identifiant du nœud `audio.player` ; absent : le premier Lecteur audio du projet.
     pub noeud: Option<u64>,
 }
 
@@ -287,11 +287,11 @@ impl Outils {
     async fn describe_capabilities(&self) -> CallToolResult {
         json_ok(json!({
             "types_de_noeuds": crate::catalogue::types_de_noeuds(),
-            "types_de_ports": ["Texture", "Canaux", "Geometrie", "Valeur"],
+            "types_de_ports": ["Texture", "Channels", "Geometry", "Value"],
             "commandes": {
                 "ajouter_noeud": {"kind": "id d'un type de noeud", "position": "[x, y]", "nom": "optionnel", "ref": "nom local pour les commandes suivantes du lot", "params": "{param: valeur}"},
                 "supprimer_noeud": {"noeud": "id ou ref"},
-                "relier": {"de": {"noeud": "id ou ref", "port": "sortie"}, "vers": {"noeud": "id ou ref", "port": "entree"}},
+                "relier": {"de": {"noeud": "id ou ref", "port": "output"}, "vers": {"noeud": "id ou ref", "port": "input"}},
                 "delier": "comme relier",
                 "regler_parametre": {"noeud": "id ou ref", "param": "id du parametre", "valeur": "nombre, booleen, texte, ou tableau de 2/3/4 nombres (vec2/vec3/couleur)"},
                 "lier_modulation": {"noeud": "id ou ref", "param": "id", "source": "id ou ref d'un noeud Canaux", "canal": "nom", "echelle": 1.0, "decalage": 0.0, "plage": "[min, max] optionnel"},
@@ -345,7 +345,7 @@ impl Outils {
 
     #[tool(
         name = "apply_commands",
-        description = "Applique un lot atomique de commandes : ajouter, supprimer, relier, délier, régler un paramètre, lier une modulation, grouper, dégrouper, exposer ou masquer un paramètre, ranger. Tout le lot est validé d'abord : à la moindre erreur rien n'est appliqué et les erreurs sont listées par commande. Renvoie les ids créés (une `ref` donnée à un nœud ou à un groupe sert ensuite dans le même lot). Le lot est annulable d'un seul undo. Exemple : {\"commandes\": [{\"op\": \"ajouter_noeud\", \"kind\": \"texture.couleur\", \"ref\": \"c\"}, {\"op\": \"ajouter_noeud\", \"kind\": \"sortie.ecran\", \"ref\": \"s\"}, {\"op\": \"relier\", \"de\": {\"noeud\": \"c\", \"port\": \"sortie\"}, \"vers\": {\"noeud\": \"s\", \"port\": \"entree\"}}]}."
+        description = "Applique un lot atomique de commandes : ajouter, supprimer, relier, délier, régler un paramètre, lier une modulation, grouper, dégrouper, exposer ou masquer un paramètre, ranger. Tout le lot est validé d'abord : à la moindre erreur rien n'est appliqué et les erreurs sont listées par commande. Renvoie les ids créés (une `ref` donnée à un nœud ou à un groupe sert ensuite dans le même lot). Le lot est annulable d'un seul undo. Exemple : {\"commandes\": [{\"op\": \"ajouter_noeud\", \"kind\": \"texture.color\", \"ref\": \"c\"}, {\"op\": \"ajouter_noeud\", \"kind\": \"output.screen\", \"ref\": \"s\"}, {\"op\": \"relier\", \"de\": {\"noeud\": \"c\", \"port\": \"output\"}, \"vers\": {\"noeud\": \"s\", \"port\": \"input\"}}]}."
     )]
     async fn apply_commands(&self, Parameters(p): Parameters<ApplyCommandsParams>) -> CallToolResult {
         self.appliquer(p.commandes).await
@@ -433,7 +433,7 @@ impl Outils {
 
     #[tool(
         name = "get_canaux",
-        description = "Valeurs courantes des canaux des nœuds Canaux (audio.analyse, valeur.lfo...), telles que la dernière image rendue les a produites : nom du nœud et nom de chaque canal. Tous les nœuds Canaux si `noeuds` est absent. Utile pour régler des seuils d'analyse audio."
+        description = "Valeurs courantes des canaux des nœuds Canaux (audio.analysis, value.lfo...), telles que la dernière image rendue les a produites : nom du nœud et nom de chaque canal. Tous les nœuds Canaux si `noeuds` est absent. Utile pour régler des seuils d'analyse audio."
     )]
     async fn get_canaux(&self, Parameters(p): Parameters<CanauxParams>) -> CallToolResult {
         let noeuds = p.noeuds.map(|ids| ids.into_iter().map(NodeId).collect());
@@ -529,16 +529,16 @@ impl Outils {
         let def = registry().get(&n.kind);
         let parametres: Vec<Value> = def
             .map(|d| {
-                d.parametres
+                d.params
                     .iter()
                     .map(|pd| {
-                        let valeur = n.params.get(&pd.id).cloned().unwrap_or_else(|| pd.defaut.clone());
+                        let valeur = n.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
                         let mut o = json!({
                             "id": pd.id,
-                            "libelle": pd.libelle,
+                            "libelle": pd.label,
                             "type": pd.type_,
                             "valeur": valeur_json(&valeur),
-                            "defaut": valeur_json(&pd.defaut),
+                            "defaut": valeur_json(&pd.default),
                         });
                         if let Some(min) = pd.min {
                             o["min"] = json!(min);
@@ -546,19 +546,19 @@ impl Outils {
                         if let Some(max) = pd.max {
                             o["max"] = json!(max);
                         }
-                        if let Some(unite) = &pd.unite {
+                        if let Some(unite) = &pd.unit {
                             o["unite"] = json!(unite);
                         }
-                        if !pd.choix.is_empty() {
-                            o["choix"] = json!(pd.choix);
+                        if !pd.choices.is_empty() {
+                            o["choix"] = json!(pd.choices);
                         }
-                        if let Some(l) = n.liaisons.get(&pd.id) {
+                        if let Some(l) = n.bindings.get(&pd.id) {
                             o["modulation"] = json!({
                                 "source": l.source.0,
-                                "canal": l.canal,
-                                "echelle": l.echelle,
-                                "decalage": l.decalage,
-                                "plage": l.plage,
+                                "canal": l.channel,
+                                "echelle": l.scale,
+                                "decalage": l.offset,
+                                "plage": l.range,
                             });
                         }
                         o
@@ -567,26 +567,26 @@ impl Outils {
             })
             .unwrap_or_default();
         let entrees: Vec<Value> = g
-            .entrees_de(id)
+            .inputs_of(id)
             .iter()
             .map(|pd| {
                 let relie = g
                     .links()
-                    .find(|l| l.to.node == id && l.to.port == pd.nom)
+                    .find(|l| l.to.node == id && l.to.port == pd.name)
                     .map(|l| format!("{}.{}", l.from.node.0, l.from.port));
-                json!({"nom": pd.nom, "type": pd.type_, "optionnel": pd.optionnel, "relie": relie})
+                json!({"nom": pd.name, "type": pd.type_, "optionnel": pd.optional, "relie": relie})
             })
             .collect();
         let sorties: Vec<Value> = g
-            .sorties_de(id)
+            .outputs_of(id)
             .iter()
             .map(|pd| {
                 let vers: Vec<String> = g
                     .links()
-                    .filter(|l| l.from.node == id && l.from.port == pd.nom)
+                    .filter(|l| l.from.node == id && l.from.port == pd.name)
                     .map(|l| format!("{}.{}", l.to.node.0, l.to.port))
                     .collect();
-                json!({"nom": pd.nom, "type": pd.type_, "relie_a": vers})
+                json!({"nom": pd.name, "type": pd.type_, "relie_a": vers})
             })
             .collect();
         let (erreur, note) = match self.demander(Requete::Erreurs).await {
@@ -597,8 +597,8 @@ impl Outils {
         let mut sortie = json!({
             "id": p.noeud,
             "kind": n.kind,
-            "libelle_type": def.map(|d| d.libelle.clone()),
-            "nom": n.nom,
+            "libelle_type": def.map(|d| d.label.clone()),
+            "nom": n.name,
             "position": n.position,
             "composant": n.parent.map(|c| c.0),
             "parametres": parametres,
@@ -641,7 +641,7 @@ impl Outils {
 
     #[tool(
         name = "connect",
-        description = "Relie une sortie à une entrée, sans passer par apply_commands. Les ports s'écrivent `identifiant.port` : exemple {\"de\": \"12.sortie\", \"vers\": \"13.entree\"}. Annulable d'un undo. Les types doivent être compatibles (voir describe_node)."
+        description = "Relie une sortie à une entrée, sans passer par apply_commands. Les ports s'écrivent `identifiant.port` : exemple {\"de\": \"12.output\", \"vers\": \"13.input\"}. Annulable d'un undo. Les types doivent être compatibles (voir describe_node)."
     )]
     async fn connect(&self, Parameters(p): Parameters<LienParams>) -> CallToolResult {
         let (de, vers) = match (port_de_texte(&p.de), port_de_texte(&p.vers)) {
@@ -653,7 +653,7 @@ impl Outils {
 
     #[tool(
         name = "disconnect",
-        description = "Supprime le lien entre une sortie et une entrée. Même écriture que connect : exemple {\"de\": \"12.sortie\", \"vers\": \"13.entree\"}. Annulable d'un undo."
+        description = "Supprime le lien entre une sortie et une entrée. Même écriture que connect : exemple {\"de\": \"12.output\", \"vers\": \"13.input\"}. Annulable d'un undo."
     )]
     async fn disconnect(&self, Parameters(p): Parameters<LienParams>) -> CallToolResult {
         let (de, vers) = match (port_de_texte(&p.de), port_de_texte(&p.vers)) {
@@ -770,7 +770,7 @@ impl Outils {
 
     #[tool(
         name = "transport",
-        description = "Commande le transport d'un Lecteur audio (nœud audio.lecteur) : `lecture` (reprend), `pause` (fige la position), `aller_a` (déplace la lecture à `position`, en secondes). `noeud` absent : le premier Lecteur audio du projet. Exemples : {\"action\": \"pause\"}, {\"action\": \"aller_a\", \"position\": 42.5, \"noeud\": 3}. Les positions se lisent ensuite dans get_canaux (canaux `position` et `duree`)."
+        description = "Commande le transport d'un Lecteur audio (nœud audio.player) : `lecture` (reprend), `pause` (fige la position), `aller_a` (déplace la lecture à `position`, en secondes). `noeud` absent : le premier Lecteur audio du projet. Exemples : {\"action\": \"pause\"}, {\"action\": \"aller_a\", \"position\": 42.5, \"noeud\": 3}. Les positions se lisent ensuite dans get_canaux (canaux `position` et `duree`)."
     )]
     async fn transport(&self, Parameters(p): Parameters<TransportParams>) -> CallToolResult {
         let action = match p.action.as_str() {
@@ -791,13 +791,13 @@ impl Outils {
         };
         let noeud = match p.noeud {
             Some(id) => match graphe.node(NodeId(id)) {
-                Some(n) if n.kind == "audio.lecteur" => NodeId(id),
+                Some(n) if n.kind == "audio.player" => NodeId(id),
                 Some(n) => return texte_erreur(format!("le nœud {id} est {} et non un Lecteur audio", n.kind)),
                 None => return texte_erreur(format!("nœud {id} introuvable (voir get_graph)")),
             },
-            None => match graphe.nodes().find(|n| n.kind == "audio.lecteur") {
+            None => match graphe.nodes().find(|n| n.kind == "audio.player") {
                 Some(n) => n.id,
-                None => return texte_erreur("aucun Lecteur audio (audio.lecteur) dans le projet"),
+                None => return texte_erreur("aucun Lecteur audio (audio.player) dans le projet"),
             },
         };
         match self.demander(Requete::Transport(DemandeTransport { noeud, action, position })).await {
@@ -895,12 +895,12 @@ impl Outils {
     }
 }
 
-/// Port désigné par `identifiant.port` (exemple : "12.sortie"). Le nœud doit être un identifiant.
+/// Port désigné par `identifiant.port` (exemple : "12.output"). Le nœud doit être un identifiant.
 fn port_de_texte(s: &str) -> Result<PortMcp, String> {
     let (noeud, port) = s
         .trim()
         .rsplit_once('.')
-        .ok_or_else(|| format!("port « {s} » : écrire identifiant.port, par exemple 12.sortie"))?;
+        .ok_or_else(|| format!("port « {s} » : écrire identifiant.port, par exemple 12.output"))?;
     let id: u64 = noeud
         .trim()
         .parse()
@@ -929,11 +929,11 @@ fn collecter_exemples(racine: &Path, dossier: &Path, sortie: &mut Vec<String>) {
 /// Type de nœud de géométrie pour une forme de `create_scene_3d`.
 fn forme_kind(forme: &str) -> Result<&'static str, String> {
     Ok(match forme {
-        "sphere" => "geometrie.sphere",
-        "cube" => "geometrie.cube",
-        "cylindre" => "geometrie.cylindre",
-        "tore" => "geometrie.tore",
-        "plan" => "geometrie.plan",
+        "sphere" => "geometry.sphere",
+        "cube" => "geometry.cube",
+        "cylindre" => "geometry.cylinder",
+        "tore" => "geometry.torus",
+        "plan" => "geometry.plane",
         autre => return Err(format!("forme « {autre} » inconnue : sphere, cube, cylindre, tore ou plan")),
     })
 }
@@ -974,28 +974,28 @@ fn construire_scene(p: &SceneParams) -> Result<Vec<CommandeMcp>, String> {
         return Err(format!("trop d'objets : {OBJETS_SCENE_MAX} au plus dans une scène (reçu {})", p.objets.len()));
     }
     let mut cmds = vec![
-        ajouter("texture.rendu3d", "rendu", [720.0, 0.0], vec![]),
-        ajouter("sortie.ecran", "ecran", [960.0, 0.0], vec![]),
-        relier("rendu", "sortie", "ecran", "entree"),
+        ajouter("texture.render3d", "rendu", [720.0, 0.0], vec![]),
+        ajouter("output.screen", "ecran", [960.0, 0.0], vec![]),
+        relier("rendu", "output", "ecran", "input"),
     ];
     let mut cam: Vec<(&str, Value)> = vec![];
     if let Some(c) = &p.camera {
-        for (nom, valeur) in [("azimut", c.azimut), ("elevation", c.elevation), ("distance", c.distance), ("champ", c.champ)] {
+        for (nom, valeur) in [("azimuth", c.azimut), ("elevation", c.elevation), ("distance", c.distance), ("fov", c.champ)] {
             if let Some(v) = valeur {
                 cam.push((nom, json!(v)));
             }
         }
         if let Some(t) = c.cible {
-            cam.push(("cible_x", json!(t[0])));
-            cam.push(("cible_y", json!(t[1])));
-            cam.push(("cible_z", json!(t[2])));
+            cam.push(("target_x", json!(t[0])));
+            cam.push(("target_y", json!(t[1])));
+            cam.push(("target_z", json!(t[2])));
         }
     }
-    cmds.push(ajouter("canaux.camera3d", "camera", [720.0, 300.0], cam));
-    cmds.push(relier("camera", "sortie", "rendu", "camera"));
+    cmds.push(ajouter("channels.camera3d", "camera", [720.0, 300.0], cam));
+    cmds.push(relier("camera", "output", "rendu", "camera"));
     if p.lumiere.unwrap_or(true) {
-        cmds.push(ajouter("geometrie.lumiere", "lumiere", [720.0, 520.0], vec![]));
-        cmds.push(relier("lumiere", "sortie", "rendu", "lumiere1"));
+        cmds.push(ajouter("geometry.light", "lumiere", [720.0, 520.0], vec![]));
+        cmds.push(relier("lumiere", "output", "rendu", "light1"));
     }
     for (i, o) in p.objets.iter().enumerate() {
         let kind = forme_kind(&o.forme)?;
@@ -1009,20 +1009,20 @@ fn construire_scene(p: &SceneParams) -> Result<Vec<CommandeMcp>, String> {
         ];
         let mut materiau: Vec<(&str, Value)> = vec![];
         if let Some(c) = &o.couleur {
-            materiau.push(("couleur", json!(couleur4(c)?)));
+            materiau.push(("color", json!(couleur4(c)?)));
         }
         if let Some(r) = o.rugosite {
-            materiau.push(("rugosite", json!(r)));
+            materiau.push(("roughness", json!(r)));
         }
         if let Some(e) = o.emission {
-            materiau.push(("emission_intensite", json!(e)));
+            materiau.push(("emission_intensity", json!(e)));
         }
         cmds.push(ajouter(kind, &forme, [0.0, y], vec![]));
-        cmds.push(ajouter("geometrie.transformation", &pos, [240.0, y], std::mem::take(&mut params)));
-        cmds.push(ajouter("geometrie.materiau", &mat, [480.0, y], materiau));
-        cmds.push(relier(&forme, "sortie", &pos, "entree"));
-        cmds.push(relier(&pos, "sortie", &mat, "geometrie"));
-        cmds.push(relier(&mat, "sortie", "rendu", &format!("objet{}", i + 1)));
+        cmds.push(ajouter("geometry.transform", &pos, [240.0, y], std::mem::take(&mut params)));
+        cmds.push(ajouter("geometry.material", &mat, [480.0, y], materiau));
+        cmds.push(relier(&forme, "output", &pos, "input"));
+        cmds.push(relier(&pos, "output", &mat, "geometry"));
+        cmds.push(relier(&mat, "output", "rendu", &format!("object{}", i + 1)));
     }
     Ok(cmds)
 }

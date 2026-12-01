@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use projekt_graph::FormatTexture;
+use projekt_graph::TextureFormat;
 
 use crate::operateur::TextureNoeud;
 
@@ -72,7 +72,7 @@ impl TamponProfondeur {
 #[derive(Default)]
 pub struct EtatGpu {
     tampons: HashMap<String, (wgpu::Buffer, u64)>,
-    historiques: HashMap<String, (TextureHistorique, [u32; 2], FormatTexture)>,
+    historiques: HashMap<String, (TextureHistorique, [u32; 2], TextureFormat)>,
     profondeurs: HashMap<String, TamponProfondeur>,
 }
 
@@ -105,7 +105,7 @@ impl EtatGpu {
         nom: &str,
         largeur: u32,
         hauteur: u32,
-        format: FormatTexture,
+        format: TextureFormat,
     ) -> (&mut TextureHistorique, bool) {
         let taille = [largeur.max(1), hauteur.max(1)];
         let neuf = self.historiques.get(nom).is_none_or(|(_, t, f)| *t != taille || *f != format);
@@ -141,13 +141,13 @@ mod tests {
         assert!(s.tampon_stockage(d, "t", 64).1);
         assert!(!s.tampon_stockage(d, "t", 64).1);
         assert!(s.tampon_stockage(d, "t", 128).1);
-        assert!(s.texture_historique(d, "h", 16, 16, FormatTexture::Rgba8).1);
-        assert!(!s.texture_historique(d, "h", 16, 16, FormatTexture::Rgba8).1);
-        assert!(s.texture_historique(d, "h", 32, 16, FormatTexture::Rgba8).1);
+        assert!(s.texture_historique(d, "h", 16, 16, TextureFormat::Rgba8).1);
+        assert!(!s.texture_historique(d, "h", 16, 16, TextureFormat::Rgba8).1);
+        assert!(s.texture_historique(d, "h", 32, 16, TextureFormat::Rgba8).1);
         assert!(s.profondeur(d, "p", 8, 8).1);
         assert!(!s.profondeur(d, "p", 8, 8).1);
         assert!(s.profondeur(d, "p", 8, 9).1);
-        let (h, _) = s.texture_historique(d, "h", 32, 16, FormatTexture::Rgba8);
+        let (h, _) = s.texture_historique(d, "h", 32, 16, TextureFormat::Rgba8);
         let avant = h.ecriture().texture.clone();
         h.permuter();
         assert_eq!(h.precedente().texture, avant);

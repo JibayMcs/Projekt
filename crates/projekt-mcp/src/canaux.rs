@@ -1,4 +1,4 @@
-//! Lecture des canaux des nœuds Canaux (audio.analyse, valeur.lfo...) pour régler des seuils.
+//! Lecture des canaux des nœuds Canaux (audio.analysis, value.lfo...) pour régler des seuils.
 
 use projekt_graph::{Graph, NodeId, PortType, registry};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ pub struct NoeudCanaux {
 
 /// Vrai si le type de nœud produit une sortie Canaux.
 pub fn produit_des_canaux(kind: &str) -> bool {
-    registry().get(kind).is_some_and(|d| d.sorties.iter().any(|p| p.type_ == PortType::Canaux))
+    registry().get(kind).is_some_and(|d| d.outputs.iter().any(|p| p.type_ == PortType::Channels))
 }
 
 /// Canaux des nœuds demandés (ou de tous les nœuds Canaux du graphe), lus par `valeurs`.
@@ -48,7 +48,7 @@ pub fn rapport_canaux(
         .filter_map(|id| graphe.node(id).map(|n| (id, n)))
         .map(|(id, n)| NoeudCanaux {
             id: id.0,
-            nom: n.nom.clone(),
+            nom: n.name.clone(),
             kind: n.kind.clone(),
             canaux: valeurs(id).into_iter().map(|(nom, valeur)| CanalValeur { nom, valeur }).collect(),
         })

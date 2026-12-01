@@ -1,4 +1,4 @@
-//! `texture.rendu3d` : rend une scène 3D (objets avec matériau, lumières, caméra) dans une
+//! `texture.render3d` : rend une scène 3D (objets avec matériau, lumières, caméra) dans une
 //! texture. Une seule passe dessine le fond, puis un appel instancié par objet, avec
 //! profondeur, MSAA optionnel et, pour le halo, une deuxième cible qui reçoit l'émission
 //! seule. Le halo est cette émission floutée (deux itérations séparables à demi-résolution)
@@ -7,7 +7,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
-use projekt_graph::FormatTexture;
+use projekt_graph::TextureFormat;
 
 use super::scene_3d;
 use crate::etat_gpu::TamponProfondeur;
@@ -224,7 +224,7 @@ fn fs(i: SortieSommet) -> @location(0) vec4<f32> {
 
 /// Ressources dépendant de la taille, du format, du MSAA et du halo.
 struct Cibles {
-    cle: (u32, u32, FormatTexture, u32, bool),
+    cle: (u32, u32, TextureFormat, u32, bool),
     profondeur: TamponProfondeur,
     ms_couleur: Option<wgpu::TextureView>,
     ms_emission: Option<wgpu::TextureView>,
@@ -256,16 +256,16 @@ pub(crate) struct Reglages {
 
 impl Reglages {
     fn depuis(p: &Params<'_>) -> Self {
-        let b = p.couleur("brouillard_couleur");
+        let b = p.couleur("fog_color");
         Self {
-            profondeur: p.booleen("profondeur"),
-            fond: p.couleur("fond"),
-            environnement: p.float("environnement_intensite"),
-            brouillard: [b[0], b[1], b[2], p.float("brouillard").max(0.0)],
+            profondeur: p.booleen("depth"),
+            fond: p.couleur("background"),
+            environnement: p.float("environment_intensity"),
+            brouillard: [b[0], b[1], b[2], p.float("fog").max(0.0)],
             halo: p.float("halo").max(0.0),
-            halo_rayon: p.float("halo_rayon").max(1.0),
+            halo_rayon: p.float("halo_radius").max(1.0),
             echantillons: if p.entier("msaa") == 1 { 4 } else { 1 },
-            eclairage_defaut: p.booleen("eclairage_defaut"),
+            eclairage_defaut: p.booleen("default_lighting"),
         }
     }
 }
@@ -323,7 +323,7 @@ impl Rendu3d {
         let materiau_de = |g: &'_ Rc<Geometrie>| g.materiau.clone();
         let emissifs = objets.iter().any(|g| materiau_de(g).is_some_and(|m| m.emet()));
         let halo = r.halo > 0.0 && emissifs;
-        let environnement = ctx.texture("environnement").map(|t| t.vue.clone());
+        let environnement = ctx.texture("environment").map(|t| t.vue.clone());
 
         // Cibles : (re)créées quand la taille, le format, le MSAA ou le halo changent.
         let cle = (l, h, sortie.format, r.echantillons, halo);
@@ -591,11 +591,11 @@ impl Operateur for Rendu3d {
         let sortie = ctx.texture_sortie()?;
         let r = Reglages::depuis(&ctx.params);
         let objets: Vec<Rc<Geometrie>> = (1..=OBJETS_MAX)
-            .filter_map(|i| ctx.geometrie(&format!("objet{i}")).cloned())
+            .filter_map(|i| ctx.geometrie(&format!("object{i}")).cloned())
             .filter(|g| g.lumiere.is_none())
             .collect();
         let mut lumieres: Vec<Lumiere> = (1..=LUMIERES_MAX)
-            .filter_map(|i| ctx.geometrie(&format!("lumiere{i}")).and_then(|g| g.lumiere))
+            .filter_map(|i| ctx.geometrie(&format!("light{i}")).and_then(|g| g.lumiere))
             .collect();
         if lumieres.is_empty() && r.eclairage_defaut {
             lumieres = vec![
@@ -617,8 +617,8 @@ impl Operateur for Rendu3d {
         }
         let aspect = sortie.largeur as f32 / sortie.hauteur.max(1) as f32;
         let mut camera = scene_3d::camera(ctx, aspect);
-        camera.proche = ctx.params.float("proche");
-        camera.loin = ctx.params.float("loin").max(camera.proche * 2.0);
+        camera.proche = ctx.params.float("near");
+        camera.loin = ctx.params.float("far").max(camera.proche * 2.0);
         self.rendre(ctx, &objets, &lumieres, &camera, &r)?;
         Ok(Resultat::Image)
     }
@@ -628,7 +628,7 @@ impl Operateur for Rendu3d {
     }
 }
 
-operateur!("texture.rendu3d", Rendu3d);
+operateur!("texture.render3d", Rendu3d);
 
 #[cfg(test)]
 mod tests {
@@ -639,30 +639,30 @@ mod tests {
 
     /// Sphère de rayon 1 posée en (x, y, z), avec un matériau émissif de la couleur donnée.
     fn objet_emissif(g: &mut History, position: [f32; 3], couleur: [f32; 4]) -> NodeId {
-        let s = ajouter(g, "geometrie.sphere");
-        let t = ajouter(g, "geometrie.transformation");
-        lier(g, s, t, "entree");
+        let s = ajouter(g, "geometry.sphere");
+        let t = ajouter(g, "geometry.transform");
+        lier(g, s, t, "input");
         param(g, t, "position_x", ParamValue::Float(position[0]));
         param(g, t, "position_y", ParamValue::Float(position[1]));
         param(g, t, "position_z", ParamValue::Float(position[2]));
-        let m = ajouter(g, "geometrie.materiau");
-        lier(g, t, m, "geometrie");
-        param(g, m, "couleur", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
-        param(g, m, "emission_couleur", ParamValue::Couleur(couleur));
-        param(g, m, "emission_intensite", ParamValue::Float(1.0));
+        let m = ajouter(g, "geometry.material");
+        lier(g, t, m, "geometry");
+        param(g, m, "color", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        param(g, m, "emission_color", ParamValue::Color(couleur));
+        param(g, m, "emission_intensity", ParamValue::Float(1.0));
         m
     }
 
     /// Rendu 3D sans éclairage ni halo ni MSAA (pixels exacts), caméra de face à 6 unités.
     fn rendu(g: &mut History) -> NodeId {
-        let r = ajouter(g, "texture.rendu3d");
-        param(g, r, "eclairage_defaut", ParamValue::Bool(false));
+        let r = ajouter(g, "texture.render3d");
+        param(g, r, "default_lighting", ParamValue::Bool(false));
         param(g, r, "halo", ParamValue::Float(0.0));
         param(g, r, "msaa", ParamValue::Int(0));
-        param(g, r, "azimut", ParamValue::Float(0.0));
+        param(g, r, "azimuth", ParamValue::Float(0.0));
         param(g, r, "elevation", ParamValue::Float(0.0));
         param(g, r, "distance", ParamValue::Float(6.0));
-        param(g, r, "fond", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+        param(g, r, "background", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
         r
     }
 
@@ -680,8 +680,8 @@ mod tests {
             let loin = objet_emissif(&mut g, [0.0, 0.0, -1.0], [0.0, 1.0, 0.0, 1.0]);
             let r = rendu(&mut g);
             let (a, b) = if proche_en_premier { (proche, loin) } else { (loin, proche) };
-            lier(&mut g, a, r, "objet1");
-            lier(&mut g, b, r, "objet2");
+            lier(&mut g, a, r, "object1");
+            lier(&mut g, b, r, "object2");
             e.evaluate(g.graph(), 0.0, &[r]).unwrap();
             assert_eq!(e.erreur(r), None);
             assert_eq!(pixel(&e, r, 32, 18), [255, 0, 0, 255], "la sphère proche doit masquer la lointaine");
@@ -696,9 +696,9 @@ mod tests {
         let proche = objet_emissif(&mut g, [0.0, 0.0, 1.0], [1.0, 0.0, 0.0, 1.0]);
         let loin = objet_emissif(&mut g, [0.0, 0.0, -1.0], [0.0, 1.0, 0.0, 1.0]);
         let r = rendu(&mut g);
-        param(&mut g, r, "profondeur", ParamValue::Bool(false));
-        lier(&mut g, proche, r, "objet1");
-        lier(&mut g, loin, r, "objet2");
+        param(&mut g, r, "depth", ParamValue::Bool(false));
+        lier(&mut g, proche, r, "object1");
+        lier(&mut g, loin, r, "object2");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(pixel(&e, r, 32, 18), [0, 255, 0, 255]);
     }
@@ -709,16 +709,16 @@ mod tests {
         let mut g = History::new(Graph::new());
         let soleil = objet_emissif(&mut g, [0.0; 3], [1.0, 0.5, 0.0, 1.0]);
         // Un objet sans émission, sans lumière : noir.
-        let s = ajouter(&mut g, "geometrie.sphere");
-        let sombre = ajouter(&mut g, "geometrie.materiau");
-        lier(&mut g, s, sombre, "geometrie");
+        let s = ajouter(&mut g, "geometry.sphere");
+        let sombre = ajouter(&mut g, "geometry.material");
+        lier(&mut g, s, sombre, "geometry");
         let r = rendu(&mut g);
-        lier(&mut g, soleil, r, "objet1");
+        lier(&mut g, soleil, r, "object1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(pixel(&e, r, 32, 18), [255, 128, 0, 255]);
 
         let r2 = rendu(&mut g);
-        lier(&mut g, sombre, r2, "objet1");
+        lier(&mut g, sombre, r2, "object1");
         e.evaluate(g.graph(), 0.0, &[r2]).unwrap();
         assert_eq!(pixel(&e, r2, 32, 18), [0, 0, 0, 255], "sans lumière ni émission, l'objet est noir");
     }
@@ -727,18 +727,18 @@ mod tests {
     fn la_lumiere_directionnelle_eclaire_la_face_tournee_vers_elle() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let s = ajouter(&mut g, "geometrie.sphere");
-        let m = ajouter(&mut g, "geometrie.materiau");
-        lier(&mut g, s, m, "geometrie");
-        param(&mut g, m, "couleur", ParamValue::Couleur([1.0, 1.0, 1.0, 1.0]));
-        param(&mut g, m, "rugosite", ParamValue::Float(1.0));
-        let soleil = ajouter(&mut g, "geometrie.lumiere");
-        param(&mut g, soleil, "genre", ParamValue::Int(1));
+        let s = ajouter(&mut g, "geometry.sphere");
+        let m = ajouter(&mut g, "geometry.material");
+        lier(&mut g, s, m, "geometry");
+        param(&mut g, m, "color", ParamValue::Color([1.0, 1.0, 1.0, 1.0]));
+        param(&mut g, m, "roughness", ParamValue::Float(1.0));
+        let soleil = ajouter(&mut g, "geometry.light");
+        param(&mut g, soleil, "type", ParamValue::Int(1));
         // Rayons vers -Z : éclaire la face qui regarde +Z, donc celle que voit la caméra.
         param(&mut g, soleil, "direction", ParamValue::Vec3([0.0, 0.0, -1.0]));
         let r = rendu(&mut g);
-        lier(&mut g, m, r, "objet1");
-        lier(&mut g, soleil, r, "lumiere1");
+        lier(&mut g, m, r, "object1");
+        lier(&mut g, soleil, r, "light1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(e.erreur(r), None);
         let p = pixel(&e, r, 32, 18);
@@ -750,8 +750,8 @@ mod tests {
         assert_eq!(pixel(&e, r, 32, 18), [0, 0, 0, 255]);
 
         // Une lumière ambiante éclaire sans direction, à moitié d'intensité ici.
-        param(&mut g, soleil, "genre", ParamValue::Int(0));
-        param(&mut g, soleil, "intensite", ParamValue::Float(0.5));
+        param(&mut g, soleil, "type", ParamValue::Int(0));
+        param(&mut g, soleil, "intensity", ParamValue::Float(0.5));
         e.evaluate(g.graph(), 0.2, &[r]).unwrap();
         let p = pixel(&e, r, 32, 18);
         assert!((127..=128).contains(&p[0]), "{p:?}");
@@ -761,17 +761,17 @@ mod tests {
     fn la_lumiere_ponctuelle_s_affaiblit_avec_la_distance() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let s = ajouter(&mut g, "geometrie.sphere");
-        let m = ajouter(&mut g, "geometrie.materiau");
-        lier(&mut g, s, m, "geometrie");
-        param(&mut g, m, "rugosite", ParamValue::Float(1.0));
-        let lampe = ajouter(&mut g, "geometrie.lumiere");
-        param(&mut g, lampe, "genre", ParamValue::Int(2));
+        let s = ajouter(&mut g, "geometry.sphere");
+        let m = ajouter(&mut g, "geometry.material");
+        lier(&mut g, s, m, "geometry");
+        param(&mut g, m, "roughness", ParamValue::Float(1.0));
+        let lampe = ajouter(&mut g, "geometry.light");
+        param(&mut g, lampe, "type", ParamValue::Int(2));
         param(&mut g, lampe, "position", ParamValue::Vec3([0.0, 0.0, 3.0]));
-        param(&mut g, lampe, "portee", ParamValue::Float(2.0));
+        param(&mut g, lampe, "range", ParamValue::Float(2.0));
         let r = rendu(&mut g);
-        lier(&mut g, m, r, "objet1");
-        lier(&mut g, lampe, r, "lumiere1");
+        lier(&mut g, m, r, "object1");
+        lier(&mut g, lampe, r, "light1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         let proche = pixel(&e, r, 32, 18)[0];
         param(&mut g, lampe, "position", ParamValue::Vec3([0.0, 0.0, 9.0]));
@@ -786,16 +786,16 @@ mod tests {
         let mut g = History::new(Graph::new());
         let planete = objet_emissif(&mut g, [2.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]);
         let r = rendu(&mut g);
-        lier(&mut g, planete, r, "objet1");
+        lier(&mut g, planete, r, "object1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(pixel(&e, r, 32, 18), [0, 0, 255, 255], "la sphère est à droite du centre");
 
-        let cam = ajouter(&mut g, "canaux.camera3d");
-        param(&mut g, cam, "azimut", ParamValue::Float(0.0));
+        let cam = ajouter(&mut g, "channels.camera3d");
+        param(&mut g, cam, "azimuth", ParamValue::Float(0.0));
         param(&mut g, cam, "elevation", ParamValue::Float(0.0));
         param(&mut g, cam, "distance", ParamValue::Float(6.0));
-        param(&mut g, cam, "cible_x", ParamValue::Float(2.0));
-        g.apply(projekt_graph::Command::Connect { from: (cam, "sortie".into()), to: (r, "camera".into()) }).unwrap();
+        param(&mut g, cam, "target_x", ParamValue::Float(2.0));
+        g.apply(projekt_graph::Command::Connect { from: (cam, "output".into()), to: (r, "camera".into()) }).unwrap();
         e.evaluate(g.graph(), 0.1, &[r]).unwrap();
         assert_eq!(pixel(&e, r, 32, 18), [255, 255, 255, 255], "la caméra suit la cible de la Caméra 3D");
     }
@@ -806,14 +806,14 @@ mod tests {
         let mut g = History::new(Graph::new());
         let soleil = objet_emissif(&mut g, [0.0; 3], [1.0, 1.0, 0.0, 1.0]);
         let r = rendu(&mut g);
-        param(&mut g, r, "fond", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
+        param(&mut g, r, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
         param(&mut g, r, "distance", ParamValue::Float(10.0));
-        lier(&mut g, soleil, r, "objet1");
+        lier(&mut g, soleil, r, "object1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         // Rayon apparent d'environ 5 pixels sur 64x36 : le pixel (32 + 9) est hors de la sphère.
         let sans = pixel(&e, r, 41, 18);
         param(&mut g, r, "halo", ParamValue::Float(2.0));
-        param(&mut g, r, "halo_rayon", ParamValue::Float(12.0));
+        param(&mut g, r, "halo_radius", ParamValue::Float(12.0));
         e.evaluate(g.graph(), 0.1, &[r]).unwrap();
         assert_eq!(e.erreur(r), None);
         let avec = pixel(&e, r, 41, 18);
@@ -829,8 +829,8 @@ mod tests {
         let mut g = History::new(Graph::new());
         let s = objet_emissif(&mut g, [0.0; 3], [1.0, 1.0, 1.0, 1.0]);
         let r = rendu(&mut g);
-        param(&mut g, r, "fond", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
-        lier(&mut g, s, r, "objet1");
+        param(&mut g, r, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        lier(&mut g, s, r, "object1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         let intermediaires = |e: &Engine| {
             e.read_rgba8(r).unwrap().pixels().filter(|p| p.0[0] > 10 && p.0[0] < 245).count()
@@ -849,16 +849,16 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let s = objet_emissif(&mut g, [0.0; 3], [1.0, 0.0, 0.0, 1.0]);
-        param(&mut g, s, "shader", ParamValue::Texte("fn materiau(s: Surface) -> Surface {\n    var t = s;\n    t.emission = vec3<f32>(0.0, 0.0, 1.0);\n    return t;\n}".into()));
+        param(&mut g, s, "shader", ParamValue::Text("fn materiau(s: Surface) -> Surface {\n    var t = s;\n    t.emission = vec3<f32>(0.0, 0.0, 1.0);\n    return t;\n}".into()));
         let r = rendu(&mut g);
-        param(&mut g, r, "fond", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
-        lier(&mut g, s, r, "objet1");
+        param(&mut g, r, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        lier(&mut g, s, r, "object1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(e.erreur(r), None);
         assert_eq!(pixel(&e, r, 32, 18), [0, 0, 255, 255]);
 
         // Un shader invalide est signalé par le nœud, qui garde son image.
-        param(&mut g, s, "shader", ParamValue::Texte("fn materiau(s: Surface) -> Surface {\n    return inconnue;\n}".into()));
+        param(&mut g, s, "shader", ParamValue::Text("fn materiau(s: Surface) -> Surface {\n    return inconnue;\n}".into()));
         e.evaluate(g.graph(), 0.1, &[r]).unwrap();
         let message = e.erreur(r).expect("erreur de shader").to_string();
         assert!(message.contains("inconnue") && message.contains("wgsl:2:"), "{message}");
@@ -869,17 +869,17 @@ mod tests {
     fn la_texture_de_couleur_et_celle_de_deplacement_agissent() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let s = ajouter(&mut g, "geometrie.sphere");
-        let m = ajouter(&mut g, "geometrie.materiau");
-        lier(&mut g, s, m, "geometrie");
-        param(&mut g, m, "emission_intensite", ParamValue::Float(1.0));
-        param(&mut g, m, "couleur", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
-        let tex = ajouter(&mut g, "texture.couleur");
-        param(&mut g, tex, "couleur", ParamValue::Couleur([0.0, 1.0, 0.0, 1.0]));
+        let s = ajouter(&mut g, "geometry.sphere");
+        let m = ajouter(&mut g, "geometry.material");
+        lier(&mut g, s, m, "geometry");
+        param(&mut g, m, "emission_intensity", ParamValue::Float(1.0));
+        param(&mut g, m, "color", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        let tex = ajouter(&mut g, "texture.color");
+        param(&mut g, tex, "color", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
         lier(&mut g, tex, m, "emission");
         let r = rendu(&mut g);
-        param(&mut g, r, "fond", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
-        lier(&mut g, m, r, "objet1");
+        param(&mut g, r, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        lier(&mut g, m, r, "object1");
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(e.erreur(r), None);
         assert_eq!(pixel(&e, r, 32, 18), [0, 255, 0, 255], "la texture d'émission teinte l'émission");
@@ -887,10 +887,10 @@ mod tests {
         let avant = couvert(&e);
 
         // Une texture blanche gonfle la sphère de 0,8 unité le long des normales.
-        let blanc = ajouter(&mut g, "texture.couleur");
-        param(&mut g, blanc, "couleur", ParamValue::Couleur([1.0, 1.0, 1.0, 1.0]));
-        lier(&mut g, blanc, m, "deplacement");
-        param(&mut g, m, "deplacement", ParamValue::Float(0.8));
+        let blanc = ajouter(&mut g, "texture.color");
+        param(&mut g, blanc, "color", ParamValue::Color([1.0, 1.0, 1.0, 1.0]));
+        lier(&mut g, blanc, m, "displacement");
+        param(&mut g, m, "displacement", ParamValue::Float(0.8));
         e.evaluate(g.graph(), 0.1, &[r]).unwrap();
         assert_eq!(e.erreur(r), None);
         assert!(couvert(&e) > avant * 3 / 2, "la sphère déplacée doit couvrir plus de pixels ({avant} puis {})", couvert(&e));
@@ -900,10 +900,10 @@ mod tests {
     fn l_environnement_et_le_brouillard_colorent_le_fond_et_les_objets() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let ciel = ajouter(&mut g, "texture.couleur");
-        param(&mut g, ciel, "couleur", ParamValue::Couleur([0.0, 1.0, 0.0, 1.0]));
+        let ciel = ajouter(&mut g, "texture.color");
+        param(&mut g, ciel, "color", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
         let r = rendu(&mut g);
-        g.apply(projekt_graph::Command::Connect { from: (ciel, "sortie".into()), to: (r, "environnement".into()) }).unwrap();
+        g.apply(projekt_graph::Command::Connect { from: (ciel, "output".into()), to: (r, "environment".into()) }).unwrap();
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert_eq!(e.erreur(r), None);
         assert_eq!(pixel(&e, r, 3, 3), [0, 255, 0, 255]);
@@ -913,9 +913,9 @@ mod tests {
         let mut g = History::new(Graph::new());
         let s = objet_emissif(&mut g, [0.0; 3], [1.0, 0.0, 0.0, 1.0]);
         let r = rendu(&mut g);
-        lier(&mut g, s, r, "objet1");
-        param(&mut g, r, "brouillard", ParamValue::Float(5.0));
-        param(&mut g, r, "brouillard_couleur", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+        lier(&mut g, s, r, "object1");
+        param(&mut g, r, "fog", ParamValue::Float(5.0));
+        param(&mut g, r, "fog_color", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         let p = pixel(&e, r, 32, 18);
         assert!(p[0] < 5 && p[2] > 250, "{p:?}");
@@ -925,11 +925,11 @@ mod tests {
     fn les_materiaux_et_lumieres_traversent_transformation_et_instances() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let s = ajouter(&mut g, "geometrie.sphere");
-        let m = ajouter(&mut g, "geometrie.materiau");
-        lier(&mut g, s, m, "geometrie");
-        let t = ajouter(&mut g, "geometrie.transformation");
-        lier(&mut g, m, t, "entree");
+        let s = ajouter(&mut g, "geometry.sphere");
+        let m = ajouter(&mut g, "geometry.material");
+        lier(&mut g, s, m, "geometry");
+        let t = ajouter(&mut g, "geometry.transform");
+        lier(&mut g, m, t, "input");
         e.evaluate(g.graph(), 0.0, &[t]).unwrap();
         assert!(e.geometrie(t).unwrap().materiau.is_some(), "la transformation garde le matériau");
     }
@@ -941,10 +941,10 @@ mod tests {
         let Some(e) = moteur() else { return };
         let (device, queue) = (e.device(), e.queue());
         let mut g = History::new(Graph::new());
-        let r = ajouter(&mut g, "texture.rendu3d");
+        let r = ajouter(&mut g, "texture.render3d");
         let noeud = g.graph().node(r).unwrap().clone();
-        let def = projekt_graph::registry().get("texture.rendu3d");
-        let sortie = crate::creer_texture(device, 1920, 1080, FormatTexture::Rgba16Float, "mesure");
+        let def = projekt_graph::registry().get("texture.render3d");
+        let sortie = crate::creer_texture(device, 1920, 1080, TextureFormat::Rgba16Float, "bar");
         let maillage = Rc::new(crate::geometrie::sphere(0.4, 32, 16));
         let lumieres = [Lumiere {
             genre: GenreLumiere::Directionnelle,
@@ -1018,7 +1018,7 @@ mod tests {
                         en_attente: &attente,
                         ressources: &mut ressources,
                     };
-                    rendu.rendre(&mut ctx, &geometries, &lumieres, &camera, &reglages).expect("rendu");
+                    rendu.rendre(&mut ctx, &geometries, &lumieres, &camera, &reglages).expect("render");
                 }
                 queue.submit(Some(enc.finish()));
                 device.poll(wgpu::PollType::wait_indefinitely()).unwrap();

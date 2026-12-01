@@ -24,7 +24,7 @@ Lancez `projekt` (ou `projekt.exe`). Un projet vide affiche un accueil : des ges
 
 - Un **nœud** est une boîte avec un titre, des entrées à gauche et des sorties à droite. Dans `demo`, ce sont **Bruit**, **Ondes** (un shader), **Mélange** et **Sortie**.
 - Un **lien** est un fil entre une sortie et une entrée. L'image circule le long des fils, de gauche à droite.
-- La **sortie** est le nœud rouge, **Sortie écran** (son identifiant est `sortie.ecran`). Tout ce qui est relié à son entrée `entree` est ce que le public voit. Un projet sans ce nœud n'affiche rien en plein écran.
+- La **sortie** est le nœud rouge, **Sortie écran** (son identifiant est `output.screen`). Tout ce qui est relié à son entrée `entree` est ce que le public voit. Un projet sans ce nœud n'affiche rien en plein écran.
 
 Lecture de `demo` : le Bruit alimente Ondes, Mélange réunit les deux, et le résultat part vers la Sortie.
 

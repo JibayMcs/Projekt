@@ -1,4 +1,4 @@
-//! `texture.contours` : bords Sobel de la luminance, ou lignes de niveau (isolignes de la
+//! `texture.outlines` : bords Sobel de la luminance, ou lignes de niveau (isolignes de la
 //! luminance, en nombre réglable, qui peuvent défiler). Les traits sont dessinés en `couleur`
 //! sur `fond`. Les deux modes sont calculés dans le même fragment : pas de branche sur les
 //! dérivées (`fwidth`), donc pas de contrainte de flot de contrôle uniforme.
@@ -8,13 +8,13 @@ use crate::{Contexte, Params, PleinEcran, Uniformes, plein_ecran};
 struct Contours;
 
 impl PleinEcran for Contours {
-    const ENTREES: &'static [&'static str] = &["entree"];
+    const ENTREES: &'static [&'static str] = &["input"];
     // u.p = (épaisseur en pixels, seuil des bords, mode 0 bords ou 1 lignes, nombre de niveaux),
     // u.q = couleur des traits, u.r = couleur de fond, u.s.x = défilement (niveaux par seconde),
     // u.globales.x = temps, u.globales.y/z = taille de l'image.
     const FRAGMENT: &'static str = r#"
 fn luma(uv: vec2<f32>) -> f32 {
-    let c = textureSampleLevel(entree, smp, uv, 0.0);
+    let c = textureSampleLevel(input, smp, uv, 0.0);
     return dot(c.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
 }
 
@@ -57,24 +57,24 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
         let p = &ctx.params;
         Uniformes {
             p: [
-                p.float("epaisseur"),
-                p.float("seuil"),
+                p.float("thickness"),
+                p.float("threshold"),
                 p.entier("mode") as f32,
-                p.entier("niveaux") as f32,
+                p.entier("levels") as f32,
             ],
-            q: p.couleur("couleur"),
-            r: p.couleur("fond"),
-            s: [p.float("defilement"), 0.0, 0.0, 0.0],
+            q: p.couleur("color"),
+            r: p.couleur("background"),
+            s: [p.float("scroll"), 0.0, 0.0, 0.0],
             ..Default::default()
         }
     }
 
     fn temporel(params: &Params<'_>) -> bool {
-        params.entier("mode") == 1 && params.float("defilement") != 0.0
+        params.entier("mode") == 1 && params.float("scroll") != 0.0
     }
 }
 
-plein_ecran!("texture.contours", Contours);
+plein_ecran!("texture.outlines", Contours);
 
 #[cfg(test)]
 mod tests {
@@ -83,14 +83,14 @@ mod tests {
 
     /// Dégradé horizontal noir -> blanc, seuillé au milieu : un bord vertical net au centre.
     fn bord_vertical(g: &mut History) -> projekt_graph::NodeId {
-        let d = ajouter(g, "texture.degrade");
-        param(g, d, "forme", ParamValue::Int(0));
-        param(g, d, "repetition", ParamValue::Int(1));
+        let d = ajouter(g, "texture.gradient");
+        param(g, d, "shape", ParamValue::Int(0));
+        param(g, d, "repeat", ParamValue::Int(1));
         param(g, d, "angle", ParamValue::Float(0.0));
-        let s = ajouter(g, "texture.seuil");
-        lier(g, d, s, "entree");
-        param(g, s, "seuil", ParamValue::Float(0.5));
-        param(g, s, "douceur", ParamValue::Float(0.0));
+        let s = ajouter(g, "texture.threshold");
+        lier(g, d, s, "input");
+        param(g, s, "threshold", ParamValue::Float(0.5));
+        param(g, s, "softness", ParamValue::Float(0.0));
         s
     }
 
@@ -99,10 +99,10 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let src = bord_vertical(&mut g);
-        let c = ajouter(&mut g, "texture.contours");
-        lier(&mut g, src, c, "entree");
-        param(&mut g, c, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        param(&mut g, c, "fond", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
+        let c = ajouter(&mut g, "texture.outlines");
+        lier(&mut g, src, c, "input");
+        param(&mut g, c, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        param(&mut g, c, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
         e.evaluate(g.graph(), 0.0, &[c]).unwrap();
         assert!(e.erreur(c).is_none(), "{:?}", e.erreur(c));
         let img = e.read_rgba8(c).unwrap();
@@ -116,16 +116,16 @@ mod tests {
     fn lignes_de_niveau_couvrent_une_partie_de_l_image() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let d = ajouter(&mut g, "texture.degrade");
-        param(&mut g, d, "forme", ParamValue::Int(0));
-        param(&mut g, d, "repetition", ParamValue::Int(1));
+        let d = ajouter(&mut g, "texture.gradient");
+        param(&mut g, d, "shape", ParamValue::Int(0));
+        param(&mut g, d, "repeat", ParamValue::Int(1));
         param(&mut g, d, "angle", ParamValue::Float(0.0));
-        let c = ajouter(&mut g, "texture.contours");
-        lier(&mut g, d, c, "entree");
+        let c = ajouter(&mut g, "texture.outlines");
+        lier(&mut g, d, c, "input");
         param(&mut g, c, "mode", ParamValue::Int(1));
-        param(&mut g, c, "niveaux", ParamValue::Int(4));
-        param(&mut g, c, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        param(&mut g, c, "fond", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
+        param(&mut g, c, "levels", ParamValue::Int(4));
+        param(&mut g, c, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        param(&mut g, c, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
         e.evaluate(g.graph(), 0.0, &[c]).unwrap();
         assert!(e.erreur(c).is_none(), "{:?}", e.erreur(c));
         let img = e.read_rgba8(c).unwrap();

@@ -138,9 +138,9 @@ impl HoteMcp<'_> {
     }
 }
 
-/// Premier nœud `sortie.ecran` du graphe : la sortie rendue par défaut.
+/// Premier nœud `output.screen` du graphe : la sortie rendue par défaut.
 fn sortie_par_defaut(graphe: &projekt_graph::Graph) -> Option<NodeId> {
-    graphe.nodes().find(|n| n.kind == "sortie.ecran").map(|n| n.id)
+    graphe.nodes().find(|n| n.kind == "output.screen").map(|n| n.id)
 }
 
 impl Hote for HoteMcp<'_> {
@@ -174,7 +174,7 @@ impl Hote for HoteMcp<'_> {
                 moteur.erreur(n.id).map(|m| ErreurNoeud {
                     noeud: n.id.0,
                     kind: n.kind.clone(),
-                    nom: n.nom.clone(),
+                    nom: n.name.clone(),
                     message: m.to_string(),
                 })
             })
@@ -211,7 +211,7 @@ impl Hote for HoteMcp<'_> {
             Some(n) if graphe.node(n).is_some() => n,
             Some(n) => return Err(format!("nœud {} introuvable", n.0)),
             None => sortie_par_defaut(graphe)
-                .ok_or("le projet n'a pas de nœud sortie.ecran : indiquez le nœud à voir (noeud)")?,
+                .ok_or("le projet n'a pas de nœud output.screen : indiquez le nœud à voir (noeud)")?,
         };
         moteur.evaluate(graphe, self.temps, &[cible]).map_err(|e| e.to_string())?;
         if let Some(e) = moteur.erreur(cible) {
@@ -286,12 +286,18 @@ impl Hote for HoteMcp<'_> {
         png_borne(&image, demande.taille_max)
     }
 
-    /// Commande du transport d'un nœud `audio.lecteur`, par le moteur visible (nœud évalué).
+    /// Commande du transport d'un nœud `audio.player`, par le moteur visible (nœud évalué).
     fn transport(&mut self, demande: DemandeTransport) -> Result<Value, String> {
         let Some(moteur) = self.moteur.as_deref_mut() else { return Err(SANS_GPU.into()) };
         let commande = demande.action.commande();
         moteur.commande(demande.noeud, commande, demande.position.unwrap_or(0.0))?;
-        Ok(json!({ "noeud": demande.noeud.0, "action": commande, "position": demande.position }))
+        // The MCP-facing action names stay the ones of the tool contract.
+        let action_mcp = match commande {
+            "play" => "lecture",
+            "seek" => "aller_a",
+            autre => autre,
+        };
+        Ok(json!({ "noeud": demande.noeud.0, "action": action_mcp, "position": demande.position }))
     }
 
     fn performance(&mut self) -> Result<Value, String> {
@@ -374,22 +380,22 @@ mod tests {
         let mut h = hote(&mut p, &mut principal);
         let commandes = vec![
             CommandeMcp::AjouterNoeud {
-                kind: "texture.couleur".into(),
+                kind: "texture.color".into(),
                 position: [0.0, 0.0],
                 nom: None,
                 ref_: Some("c".into()),
                 params: Default::default(),
             },
             CommandeMcp::AjouterNoeud {
-                kind: "sortie.ecran".into(),
+                kind: "output.screen".into(),
                 position: [240.0, 0.0],
                 nom: None,
                 ref_: Some("s".into()),
                 params: Default::default(),
             },
             CommandeMcp::Relier {
-                de: PortMcp { noeud: NoeudMcp::Ref("c".into()), port: "sortie".into() },
-                vers: PortMcp { noeud: NoeudMcp::Ref("s".into()), port: "entree".into() },
+                de: PortMcp { noeud: NoeudMcp::Ref("c".into()), port: "output".into() },
+                vers: PortMcp { noeud: NoeudMcp::Ref("s".into()), port: "input".into() },
             },
         ];
         let r = h.appliquer(commandes).expect("lot valide");
@@ -407,7 +413,7 @@ mod tests {
     fn annuler_refuse_un_geste_de_l_utilisateur_sauf_avec_force() {
         let (mut p, mut principal) = projet_vide();
         // Un déplacement fait à l'écran (origine utilisateur), puis un lot du MCP.
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let id = p.history.graph().nodes().next().unwrap().id;
         p.history.apply(Command::MoveNode { node: id, position: [50.0, 60.0] }).unwrap();
         let mut h = hote(&mut p, &mut principal);
@@ -422,10 +428,10 @@ mod tests {
     #[test]
     fn annuler_annule_une_modification_du_mcp_sans_force() {
         let (mut p, mut principal) = projet_vide();
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let mut h = hote(&mut p, &mut principal);
         let r = h.appliquer(vec![CommandeMcp::AjouterNoeud {
-            kind: "texture.couleur".into(),
+            kind: "texture.color".into(),
             position: [0.0, 0.0],
             nom: None,
             ref_: None,
@@ -466,7 +472,7 @@ mod tests {
     #[test]
     fn la_valeur_d_un_parametre_passe_par_history() {
         let mut history = History::new(Graph::new());
-        history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let id = history.graph().nodes().next().unwrap().id;
         let mut p = Projet::depuis_graphe(history.graph().clone(), None);
         p.history = history;
@@ -474,12 +480,12 @@ mod tests {
         let mut h = hote(&mut p, &mut principal);
         let r = h.appliquer(vec![CommandeMcp::ReglerParametre {
             noeud: NoeudMcp::Id(id.0),
-            param: "couleur".into(),
+            param: "color".into(),
             valeur: json!([0.0, 1.0, 0.0, 1.0]),
         }]);
         assert!(r.is_ok(), "{r:?}");
-        let v = h.graphe().graphe.node(id).unwrap().params.get("couleur").cloned();
-        assert!(matches!(v, Some(ParamValue::Couleur(_))), "{v:?}");
+        let v = h.graphe().graphe.node(id).unwrap().params.get("color").cloned();
+        assert!(matches!(v, Some(ParamValue::Color(_))), "{v:?}");
     }
 
     fn dossier_mcp(nom: &str) -> PathBuf {
@@ -522,7 +528,7 @@ mod tests {
         Projet::vide().enregistrer_sous(&autre).unwrap();
         let octets = std::fs::read(&autre).unwrap();
         let (mut p, mut principal) = projet_vide();
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let mut h = hote(&mut p, &mut principal);
         let refus = h.enregistrer(Some(autre.clone()), false).unwrap_err();
         assert!(refus.contains("ecraser=true"), "{refus}");
@@ -564,7 +570,7 @@ mod tests {
         let fichier = d.join("autre.projekt");
         Projet::vide().enregistrer_sous(&fichier).unwrap();
         let (mut p, mut principal) = projet_vide();
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         let mut h = hote(&mut p, &mut principal);
         assert!(h.ouvrir(fichier.clone()).is_err(), "modifié : refusé");
         assert!(!h.projet_remplace);

@@ -15,3 +15,4 @@ examples/v3/media/*
 # site de doc : binaires et manifeste posés par la CI
 site/public/telechargements/
 site/public/mises-a-jour/
+graphify-out/

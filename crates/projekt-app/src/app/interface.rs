@@ -163,12 +163,12 @@ impl App {
     /// Premier Lecteur audio du projet, en priorité celui qui est sélectionné.
     pub(super) fn lecteur_principal(&self) -> Option<NodeId> {
         let g = self.projet.history.graph();
-        let est = |n: NodeId| g.node(n).is_some_and(|x| x.kind == "audio.lecteur");
+        let est = |n: NodeId| g.node(n).is_some_and(|x| x.kind == "audio.player");
         self.selection
             .iter()
             .copied()
             .find(|n| est(*n))
-            .or_else(|| g.nodes().find(|n| n.kind == "audio.lecteur").map(|n| n.id))
+            .or_else(|| g.nodes().find(|n| n.kind == "audio.player").map(|n| n.id))
     }
 
     pub(super) fn source_effective(&self) -> SourceTransport {
@@ -284,14 +284,14 @@ impl App {
         let joue = self.canal_lecteur(n, "playing") > 0.5;
         let (pos, duree) = (
             self.canal_lecteur(n, "position"),
-            self.canal_lecteur(n, "duree"),
+            self.canal_lecteur(n, "duration"),
         );
         let nom = self
             .projet
             .history
             .graph()
             .node(n)
-            .map(|x| x.nom.clone())
+            .map(|x| x.name.clone())
             .unwrap_or_default();
         if bouton_icone(
             ui,
@@ -478,10 +478,10 @@ impl App {
                 return None;
             }
         };
-        if let (Some(f), Command::AddNode { nom, .. }) = (fichier, &mut cmd)
+        if let (Some(f), Command::AddNode { name, .. }) = (fichier, &mut cmd)
             && let Some(stem) = f.file_stem()
         {
-            *nom = Some(stem.to_string_lossy().into_owned());
+            *name = Some(stem.to_string_lossy().into_owned());
         }
         let id = match appliquer(&mut self.projet.history, cmd, None) {
             Ok(Some(id)) => id,
@@ -498,8 +498,8 @@ impl App {
             );
             let cmd = Command::SetParam {
                 node: id,
-                param: "fichier".into(),
-                value: ParamValue::Texte(valeur),
+                param: "file".into(),
+                value: ParamValue::Text(valeur),
             };
             if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
                 self.notifier(Niveau::Erreur, e);
@@ -697,7 +697,7 @@ impl App {
         let g = self.projet.history.graph();
         let nom = |n: NodeId| {
             g.node(n)
-                .map(|x| x.nom.clone())
+                .map(|x| x.name.clone())
                 .unwrap_or_else(|| "?".into())
         };
         let titre = format!("{} vers {}", nom(de.0), nom(vers.0));

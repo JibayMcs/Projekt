@@ -1,4 +1,4 @@
-//! `valeur.lfo` : oscillateur (sinus, triangle, carré, dent de scie).
+//! `value.lfo` : oscillateur (sinus, triangle, carré, dent de scie).
 
 use crate::{Contexte, Operateur, Params, Resultat, operateur};
 
@@ -12,9 +12,9 @@ impl Operateur for Lfo {
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let p = &ctx.params;
-        let (f, amp) = (p.float("frequence"), p.float("amplitude"));
+        let (f, amp) = (p.float("frequency"), p.float("amplitude"));
         let phase = (ctx.temps * f).rem_euclid(1.0);
-        let brut = match p.entier("forme") {
+        let brut = match p.entier("shape") {
             1 => 1.0 - 4.0 * (phase - 0.5).abs(),
             2 => {
                 if phase < 0.5 {
@@ -30,4 +30,4 @@ impl Operateur for Lfo {
     }
 }
 
-operateur!("valeur.lfo", Lfo);
+operateur!("value.lfo", Lfo);

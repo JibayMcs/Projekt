@@ -1,4 +1,4 @@
-//! `texture.retroaction` : image précédente (n-1) d'un nœud cible, sans cycle dans le graphe.
+//! `texture.feedback` : image précédente (n-1) d'un nœud cible, sans cycle dans le graphe.
 //!
 //! Avec une cible située en aval (cas classique : rétroaction, transformation, composite,
 //! cible = composite), le moteur évalue la rétroaction avant la cible : la texture de la
@@ -18,7 +18,7 @@ use crate::{Contexte, Operateur, Params, Resultat, TextureNoeud, Uniformes, ente
 const FRAGMENT: &str = r#"
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    let c = textureSampleLevel(entree, smp, in.uv, 0.0);
+    let c = textureSampleLevel(input, smp, in.uv, 0.0);
     return vec4<f32>(c.rgb * u.p.x, c.a);
 }
 "#;
@@ -39,13 +39,13 @@ impl Operateur for Retroaction {
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
         let pipeline =
-            ctx.pipeline("texture.retroaction", &["entree"], || format!("{}{}", entete(&["entree"]), FRAGMENT))?;
+            ctx.pipeline("texture.feedback", &["input"], || format!("{}{}", entete(&["input"]), FRAGMENT))?;
         // Copie telle quelle (état, entrée) ; image précédente atténuée selon la durée écoulée.
         let u = Uniformes::p([1.0, 0.0, 0.0, 0.0]);
-        let attenue = Uniformes::p([attenuation(ctx.params.float("persistance"), ctx.dt), 0.0, 0.0, 0.0]);
-        let reinit = ctx.params.booleen("reinitialiser");
-        let cible = Some(ctx.params.entier("cible")).filter(|c| *c > 0).map(|c| NodeId(c as u64));
-        let entree = ctx.vue_ou_vide("entree");
+        let attenue = Uniformes::p([attenuation(ctx.params.float("persistence"), ctx.dt), 0.0, 0.0, 0.0]);
+        let reinit = ctx.params.booleen("reset");
+        let cible = Some(ctx.params.entier("target")).filter(|c| *c > 0).map(|c| NodeId(c as u64));
+        let entree = ctx.vue_ou_vide("input");
 
         // Cible en aval : sa texture porte encore l'image n-1.
         if let Some(c) = cible.filter(|c| ctx.en_attente(*c)) {
@@ -82,7 +82,7 @@ fn attenuation(persistance: f32, dt: f32) -> f32 {
     if persistance > 0.0 && dt > 0.0 { (-dt / persistance).exp() } else { 1.0 }
 }
 
-operateur!("texture.retroaction", Retroaction);
+operateur!("texture.feedback", Retroaction);
 
 #[cfg(test)]
 mod tests {
@@ -94,16 +94,16 @@ mod tests {
     }
 
     fn couleur(g: &mut History, n: projekt_graph::NodeId, r: f32) {
-        param(g, n, "couleur", ParamValue::Couleur([r, 0.0, 0.0, 1.0]));
+        param(g, n, "color", ParamValue::Color([r, 0.0, 0.0, 1.0]));
     }
 
     #[test]
     fn sans_cible_l_image_n_vaut_l_entree_de_n_moins_1() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "texture.couleur");
-        let r = ajouter(&mut g, "texture.retroaction");
-        lier(&mut g, c, r, "entree");
+        let c = ajouter(&mut g, "texture.color");
+        let r = ajouter(&mut g, "texture.feedback");
+        lier(&mut g, c, r, "input");
         couleur(&mut g, c, 0.2);
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         assert!(proche(rouge(&e, r), 51), "première image : l'entrée");
@@ -114,7 +114,7 @@ mod tests {
         e.evaluate(g.graph(), 2.0, &[r]).unwrap();
         assert!(proche(rouge(&e, r), 153), "image 2 : l'entrée de l'image 1");
         // Réinitialiser : retour à l'entrée courante.
-        param(&mut g, r, "reinitialiser", ParamValue::Bool(true));
+        param(&mut g, r, "reset", ParamValue::Bool(true));
         e.evaluate(g.graph(), 3.0, &[r]).unwrap();
         assert!(proche(rouge(&e, r), 255));
     }
@@ -125,14 +125,14 @@ mod tests {
     fn la_chaine_classique_produit_des_trainees() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let s = ajouter(&mut g, "texture.couleur");
-        let r = ajouter(&mut g, "texture.retroaction");
+        let s = ajouter(&mut g, "texture.color");
+        let r = ajouter(&mut g, "texture.feedback");
         let c = ajouter(&mut g, "texture.composite");
-        param(&mut g, c, "opacite", ParamValue::Float(0.5));
-        lier(&mut g, s, r, "entree");
-        lier(&mut g, r, c, "dessous");
-        lier(&mut g, s, c, "dessus");
-        param(&mut g, r, "cible", ParamValue::Int(c.0 as i32));
+        param(&mut g, c, "opacity", ParamValue::Float(0.5));
+        lier(&mut g, s, r, "input");
+        lier(&mut g, r, c, "bottom");
+        lier(&mut g, s, c, "top");
+        param(&mut g, r, "target", ParamValue::Int(c.0 as i32));
         couleur(&mut g, s, 1.0);
         e.evaluate(g.graph(), 0.0, &[c]).unwrap();
         assert!(proche(rouge(&e, c), 255), "image 0");
@@ -145,7 +145,7 @@ mod tests {
         assert!(proche(rouge(&e, c), 32), "image 3");
         // Réinitialiser repart de la source.
         couleur(&mut g, s, 0.0);
-        param(&mut g, r, "reinitialiser", ParamValue::Bool(true));
+        param(&mut g, r, "reset", ParamValue::Bool(true));
         e.evaluate(g.graph(), 4.0, &[c]).unwrap();
         assert!(proche(rouge(&e, c), 0));
     }
@@ -164,15 +164,15 @@ mod tests {
     /// de source noire, évaluée à `ips` images par seconde.
     fn trainee_apres_une_demi_seconde(e: &mut crate::Engine, ips: u32) -> u8 {
         let mut g = History::new(Graph::new());
-        let s = ajouter(&mut g, "texture.couleur");
-        let r = ajouter(&mut g, "texture.retroaction");
+        let s = ajouter(&mut g, "texture.color");
+        let r = ajouter(&mut g, "texture.feedback");
         let c = ajouter(&mut g, "texture.composite");
         param(&mut g, c, "mode", ParamValue::Int(7));
-        lier(&mut g, s, r, "entree");
-        lier(&mut g, r, c, "dessous");
-        lier(&mut g, s, c, "dessus");
-        param(&mut g, r, "cible", ParamValue::Int(c.0 as i32));
-        param(&mut g, r, "persistance", ParamValue::Float(0.5));
+        lier(&mut g, s, r, "input");
+        lier(&mut g, r, c, "bottom");
+        lier(&mut g, s, c, "top");
+        param(&mut g, r, "target", ParamValue::Int(c.0 as i32));
+        param(&mut g, r, "persistence", ParamValue::Float(0.5));
         couleur(&mut g, s, 1.0);
         let t0 = 100.0;
         e.evaluate(g.graph(), t0, &[c]).unwrap();
@@ -199,10 +199,10 @@ mod tests {
     fn une_cible_inconnue_se_comporte_comme_sans_cible() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "texture.couleur");
-        let r = ajouter(&mut g, "texture.retroaction");
-        lier(&mut g, c, r, "entree");
-        param(&mut g, r, "cible", ParamValue::Int(9999));
+        let c = ajouter(&mut g, "texture.color");
+        let r = ajouter(&mut g, "texture.feedback");
+        lier(&mut g, c, r, "input");
+        param(&mut g, r, "target", ParamValue::Int(9999));
         couleur(&mut g, c, 0.2);
         e.evaluate(g.graph(), 0.0, &[r]).unwrap();
         couleur(&mut g, c, 0.6);

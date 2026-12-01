@@ -1,4 +1,4 @@
-//! `audio.analyse` : canaux d'une entrée audio (voir `projekt_audio`). Canaux : `basses`,
+//! `audio.analysis` : canaux d'une entrée audio (voir `projekt_audio`). Canaux : `basses`,
 //! `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`.
 //!
 //! Deux sources, au choix du paramètre `source` :
@@ -12,7 +12,7 @@
 //!   [`projekt_audio::FilePlayer`]. Il est décodé dans un fil de fond (le rendu n'attend
 //!   pas), joué sur la sortie audio par défaut si `muet` est faux, et analysé sur une horloge
 //!   interne sinon (analyse seule, la musique jouée ailleurs). `lecture` et `boucle` règlent le
-//!   transport. Les commandes `lecture`, `pause` et `aller_a` (voir `Engine::commande`) agissent
+//!   transport. Les commandes `play`, `pause` et `seek` (voir `Engine::commande`) agissent
 //!   sur le fichier. Un fichier absent ou illisible met le nœud en erreur.
 //!
 //! `gain` et `lissage` s'appliquent aux bandes et au niveau dans les deux sources ; les attaques
@@ -160,7 +160,7 @@ impl AnalyseAudio {
     /// Valeurs du fichier (source Fichier) : décodage en fond, sortie audio si `muet` est faux,
     /// transport et analyse du lecteur.
     fn valeurs_fichier(&mut self, ctx: &Contexte<'_>, maintenant: Instant) -> Result<[f32; NB_CANAUX], String> {
-        let nom = ctx.params.texte("fichier");
+        let nom = ctx.params.texte("file");
         if nom.trim().is_empty() {
             return Err("aucun fichier audio choisi (paramètre « fichier »)".into());
         }
@@ -175,8 +175,8 @@ impl AnalyseAudio {
             return Err(format!("fichier audio « {nom} » : chargement en cours"));
         };
 
-        lecteur.set_loop(ctx.params.booleen("boucle"));
-        if ctx.params.booleen("muet") {
+        lecteur.set_loop(ctx.params.booleen("loop"));
+        if ctx.params.booleen("muted") {
             // Analyse seule : l'horloge interne fait avancer le fichier, sans son.
             lecteur.close_output();
         } else if !lecteur.is_output_open() && nouvel_essai_du(self.fichier.derniere_sortie, maintenant) {
@@ -184,7 +184,7 @@ impl AnalyseAudio {
             let _ = lecteur.open_output("");
             self.fichier.derniere_sortie = Some(maintenant);
         }
-        let lecture = ctx.params.booleen("lecture");
+        let lecture = ctx.params.booleen("playing");
         if self.fichier.lecture_prec != Some(lecture) {
             if lecture {
                 lecteur.play();
@@ -205,7 +205,7 @@ impl Operateur for AnalyseAudio {
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let gain = ctx.params.float("gain").max(0.0);
-        let lissage = ctx.params.float("lissage").clamp(0.0, 0.99);
+        let lissage = ctx.params.float("smoothing").clamp(0.0, 0.99);
         let maintenant = Instant::now();
         // Remis à zéro : ne reste à `Some` que si l'entrée capte réellement cette évaluation.
         self.niveau_brut = None;
@@ -264,16 +264,16 @@ impl Operateur for AnalyseAudio {
             .as_mut()
             .ok_or("aucun fichier audio chargé dans ce nœud (source Fichier requise)")?;
         match nom {
-            "lecture" => l.play(),
+            "play" => l.play(),
             "pause" => l.pause(),
-            "aller_a" => l.seek(f64::from(valeur)),
-            autre => return Err(format!("commande inconnue : {autre} (lecture, pause, aller_a)")),
+            "seek" => l.seek(f64::from(valeur)),
+            autre => return Err(format!("commande inconnue : {autre} (play, pause, seek)")),
         }
         Ok(())
     }
 }
 
-operateur!("audio.analyse", AnalyseAudio);
+operateur!("audio.analysis", AnalyseAudio);
 
 #[cfg(test)]
 mod tests {
@@ -294,12 +294,12 @@ mod tests {
     fn sans_peripherique_l_erreur_est_signalee_et_reessayee() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "audio.analyse");
+        let n = ajouter(&mut g, "audio.analysis");
         param(
             &mut g,
             n,
             "device",
-            ParamValue::Texte("projekt-test-peripherique-absent".into()),
+            ParamValue::Text("projekt-test-peripherique-absent".into()),
         );
         // Projet ancien : sans `source`, le nœud reste sur le périphérique.
         // Le thread d'ouverture échoue vite : l'erreur arrive sur le nœud, sans canaux.
@@ -315,7 +315,7 @@ mod tests {
         }
         assert!(signale, "erreur sur le nœud : {:?}", e.erreur(n));
         assert!(e.erreur(n).unwrap().contains("projekt-test-peripherique-absent"));
-        assert!(!e.erreur(n).unwrap().contains("fichier"), "pas la source Fichier");
+        assert!(!e.erreur(n).unwrap().contains("file"), "pas la source Fichier");
         assert!(e.canaux(n).is_empty(), "pas de canaux sans entrée");
     }
 
@@ -349,11 +349,11 @@ mod tests {
             return;
         };
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "audio.analyse");
+        let n = ajouter(&mut g, "audio.analysis");
         param(&mut g, n, "source", ParamValue::Int(SOURCE_FICHIER));
-        param(&mut g, n, "fichier", ParamValue::Texte(chemin.display().to_string()));
-        param(&mut g, n, "muet", ParamValue::Bool(true));
-        param(&mut g, n, "boucle", ParamValue::Bool(false));
+        param(&mut g, n, "file", ParamValue::Text(chemin.display().to_string()));
+        param(&mut g, n, "muted", ParamValue::Bool(true));
+        param(&mut g, n, "loop", ParamValue::Bool(false));
 
         // Le décodage est en fond : on évalue jusqu'à voir des canaux, puis on suit 2,6 s réelles.
         // Le temps d'une attaque n'est connu qu'à l'évaluation qui la voit : son incertitude est
@@ -376,8 +376,8 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
             }
-            vu_niveau = vu_niveau.max(canal(&e, n, "niveau"));
-            let max = canal(&e, n, "attaque_basses").max(canal(&e, n, "attaque_mediums")).max(canal(&e, n, "attaque_aigus"));
+            vu_niveau = vu_niveau.max(canal(&e, n, "level"));
+            let max = canal(&e, n, "bass_attack").max(canal(&e, n, "mids_attack")).max(canal(&e, n, "treble_attack"));
             if max > 0.5 && !haut {
                 attaques.push(maintenant);
             }
@@ -406,9 +406,9 @@ mod tests {
     fn fichier_absent_donne_une_erreur_sans_bloquer() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "audio.analyse");
+        let n = ajouter(&mut g, "audio.analysis");
         param(&mut g, n, "source", ParamValue::Int(SOURCE_FICHIER));
-        param(&mut g, n, "fichier", ParamValue::Texte("/projekt/absent-analyse.mp3".into()));
+        param(&mut g, n, "file", ParamValue::Text("/projekt/absent-analyse.mp3".into()));
         let mut signale = false;
         for i in 0..500 {
             let debut = Instant::now();
@@ -430,7 +430,7 @@ mod tests {
     fn source_fichier_sans_nom_donne_une_erreur() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "audio.analyse");
+        let n = ajouter(&mut g, "audio.analysis");
         param(&mut g, n, "source", ParamValue::Int(SOURCE_FICHIER));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert!(e.erreur(n).is_some_and(|m| m.contains("aucun fichier")), "{:?}", e.erreur(n));

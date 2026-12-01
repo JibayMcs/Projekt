@@ -5,7 +5,7 @@ use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
 struct Composite;
 
 impl PleinEcran for Composite {
-    const ENTREES: &'static [&'static str] = &["dessous", "dessus"];
+    const ENTREES: &'static [&'static str] = &["bottom", "top"];
     // u.p.x = mode, u.p.y = opacité du dessus
     const FRAGMENT: &'static str = r#"
 fn fusion(mode: i32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
@@ -28,8 +28,8 @@ fn fusion(mode: i32, b: vec3<f32>, s: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
-    let cb = textureSampleLevel(dessous, smp, in.uv, 0.0);
-    let cs = textureSampleLevel(dessus, smp, in.uv, 0.0);
+    let cb = textureSampleLevel(bottom, smp, in.uv, 0.0);
+    let cs = textureSampleLevel(top, smp, in.uv, 0.0);
     let ab = cb.a;
     let as_ = cs.a * clamp(u.p.y, 0.0, 1.0);
     let ao = as_ + ab * (1.0 - as_);
@@ -40,7 +40,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 "#;
 
     fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
-        Uniformes::p([ctx.params.entier("mode") as f32, ctx.params.float("opacite"), 0.0, 0.0])
+        Uniformes::p([ctx.params.entier("mode") as f32, ctx.params.float("opacity"), 0.0, 0.0])
     }
 }
 
@@ -83,14 +83,14 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         for mode in 0..9 {
             let mut g = History::new(Graph::new());
-            let b = ajouter(&mut g, "texture.couleur");
-            let s = ajouter(&mut g, "texture.couleur");
-            param(&mut g, b, "couleur", ParamValue::Couleur([DESSOUS[0], DESSOUS[1], DESSOUS[2], 1.0]));
-            param(&mut g, s, "couleur", ParamValue::Couleur([DESSUS[0], DESSUS[1], DESSUS[2], 1.0]));
+            let b = ajouter(&mut g, "texture.color");
+            let s = ajouter(&mut g, "texture.color");
+            param(&mut g, b, "color", ParamValue::Color([DESSOUS[0], DESSOUS[1], DESSOUS[2], 1.0]));
+            param(&mut g, s, "color", ParamValue::Color([DESSUS[0], DESSUS[1], DESSUS[2], 1.0]));
             let c = ajouter(&mut g, "texture.composite");
             param(&mut g, c, "mode", ParamValue::Int(mode));
-            lier(&mut g, b, c, "dessous");
-            lier(&mut g, s, c, "dessus");
+            lier(&mut g, b, c, "bottom");
+            lier(&mut g, s, c, "top");
             e.evaluate(g.graph(), 0.0, &[c]).unwrap();
             assert_eq!(e.erreur(c), None);
             let img = e.read_rgba8(c).unwrap();
@@ -108,14 +108,14 @@ mod tests {
     fn l_opacite_melange_le_dessus() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let b = ajouter(&mut g, "texture.couleur");
-        let s = ajouter(&mut g, "texture.couleur");
-        param(&mut g, b, "couleur", ParamValue::Couleur([0.0, 0.0, 0.0, 1.0]));
-        param(&mut g, s, "couleur", ParamValue::Couleur([1.0, 1.0, 1.0, 1.0]));
+        let b = ajouter(&mut g, "texture.color");
+        let s = ajouter(&mut g, "texture.color");
+        param(&mut g, b, "color", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        param(&mut g, s, "color", ParamValue::Color([1.0, 1.0, 1.0, 1.0]));
         let c = ajouter(&mut g, "texture.composite");
-        param(&mut g, c, "opacite", ParamValue::Float(0.25));
-        lier(&mut g, b, c, "dessous");
-        lier(&mut g, s, c, "dessus");
+        param(&mut g, c, "opacity", ParamValue::Float(0.25));
+        lier(&mut g, b, c, "bottom");
+        lier(&mut g, s, c, "top");
         e.evaluate(g.graph(), 0.0, &[c]).unwrap();
         let img = e.read_rgba8(c).unwrap();
         for p in img.pixels() {

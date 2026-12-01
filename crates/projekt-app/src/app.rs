@@ -13,8 +13,8 @@ use egui::{
 };
 use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
-use projekt_graph::rangement;
-use projekt_graph::{Ableton, Command, GenreCommentaire, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
+use projekt_graph::arrange;
+use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod interface;
@@ -120,7 +120,7 @@ enum Act {
     Dupliquer,
     ToutSelectionner,
     Encadrer,
-    AjouterCommentaire(GenreCommentaire),
+    AjouterCommentaire(CommentKind),
     Cadrer,
     Tout,
     Aide,
@@ -156,7 +156,7 @@ enum Remplacement {
     Ouvrir(PathBuf),
 }
 
-/// Fenêtre d'un nœud `sortie.ecran` (une par nœud).
+/// Fenêtre d'un nœud `output.screen` (une par nœud).
 #[derive(Default, Clone, Copy)]
 struct FenetreSortie {
     ouverte: bool,
@@ -268,9 +268,9 @@ pub struct App {
     /// Réglages Ableton en cours d'édition dans la fenêtre, appliqués par « Appliquer ».
     edition_ableton: Option<Ableton>,
     /// Périphériques d'entrée audio proposés par le panneau de l'analyse audio, et leur mise à jour.
-    /// Périphériques proposés par `audio.analyse`, avec leur catégorie (son joué ou entrée).
+    /// Périphériques proposés par `audio.analysis`, avec leur catégorie (son joué ou entrée).
     peripheriques_audio: Vec<(String, projekt_audio::DeviceKind)>,
-    /// Depuis quand chaque nœud `audio.analyse` capte un périphérique ouvert sans son.
+    /// Depuis quand chaque nœud `audio.analysis` capte un périphérique ouvert sans son.
     silences: crate::diagnostic_audio::Silences,
     peripheriques_maj: Option<Instant>,
     /// Aides d'essai (`PROJEKT_ESSAI=1`) : positions des en-têtes écrites pour le banc visuel.
@@ -495,7 +495,7 @@ impl App {
             .history
             .graph()
             .node(n)
-            .is_some_and(|x| registry().get(&x.kind).is_some_and(|k| k.sorties.iter().any(|p| p.type_ == PortType::Texture)))
+            .is_some_and(|x| registry().get(&x.kind).is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture)))
     }
 
     /// Aperçu qui attend son premier calcul : nœud à texture, sans texture ni erreur.
@@ -533,7 +533,7 @@ impl App {
         self.projet
             .history
             .graph()
-            .enfants(self.niveau())
+            .children(self.niveau())
             .filter(|n| Rect::from_min_size(pos2(n.position[0], n.position[1]), taille).contains(q))
             .map(|n| n.id)
             .last()
@@ -549,7 +549,7 @@ impl App {
 
     /// Tous les nœuds de sortie du projet (composants compris), par identifiant.
     fn noeuds_sortie(&self) -> Vec<NodeId> {
-        self.projet.history.graph().nodes().filter(|n| n.kind == "sortie.ecran").map(|n| n.id).collect()
+        self.projet.history.graph().nodes().filter(|n| n.kind == "output.screen").map(|n| n.id).collect()
     }
 
     /// Composant affiché dans l'éditeur (`None` : racine).
@@ -559,7 +559,7 @@ impl App {
 
     /// Écran choisi pour une sortie (paramètre `ecran`) : `None` pour celui de la fenêtre.
     fn ecran_de(&self, n: NodeId) -> Option<usize> {
-        match self.projet.history.graph().node(n).and_then(|x| x.params.get("ecran")) {
+        match self.projet.history.graph().node(n).and_then(|x| x.params.get("screen")) {
             Some(ParamValue::Int(i)) if *i > 0 && (*i as usize) <= self.ecrans.len() => Some(*i as usize - 1),
             _ => None,
         }
@@ -567,7 +567,7 @@ impl App {
 
     /// Affiche le composant `niveau` (`None` : la racine) et le cadre.
     fn aller_au_niveau(&mut self, niveau: Option<NodeId>) {
-        let niveau = niveau.filter(|c| self.projet.history.graph().est_composant(*c));
+        let niveau = niveau.filter(|c| self.projet.history.graph().is_component(*c));
         if niveau == self.niveau() {
             return;
         }
@@ -577,7 +577,7 @@ impl App {
         let entrant = match (self.niveau(), niveau) {
             (_, None) => false,
             (None, Some(_)) => true,
-            (Some(ancien), Some(nouveau)) => g.ancetres(Some(nouveau)).contains(&ancien),
+            (Some(ancien), Some(nouveau)) => g.ancestors(Some(nouveau)).contains(&ancien),
         };
         self.transition = Some(entrant);
         self.miroir.set_niveau(niveau);
@@ -632,7 +632,7 @@ impl App {
             self.signaler("Sélectionnez des nœuds à grouper");
             return;
         }
-        match appliquer(&mut self.projet.history, Command::Group { nodes: ids, nom: None }, None) {
+        match appliquer(&mut self.projet.history, Command::Group { nodes: ids, name: None }, None) {
             Ok(c) => {
                 self.selection_manuelle = c.into_iter().collect();
                 self.selection = self.selection_manuelle.clone();
@@ -647,9 +647,9 @@ impl App {
         let niveau = self.niveau();
         let selection = self.noeuds_selectionnes();
         let cmd = if selection.is_empty() {
-            rangement::ranger(self.projet.history.graph(), niveau, None)
+            arrange::arrange(self.projet.history.graph(), niveau, None)
         } else {
-            rangement::ranger(self.projet.history.graph(), niveau, Some(&selection))
+            arrange::arrange(self.projet.history.graph(), niveau, Some(&selection))
         };
         if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
             self.signaler(e);
@@ -659,12 +659,12 @@ impl App {
     /// Dégroupe les composants sélectionnés (un seul pas d'annulation).
     fn degrouper(&mut self) {
         let g = self.projet.history.graph();
-        let composants: Vec<NodeId> = self.noeuds_selectionnes().into_iter().filter(|n| g.est_composant(*n)).collect();
+        let composants: Vec<NodeId> = self.noeuds_selectionnes().into_iter().filter(|n| g.is_component(*n)).collect();
         if composants.is_empty() {
             self.signaler("Sélectionnez un composant à dégrouper");
             return;
         }
-        let cmd = Command::Batch(composants.iter().map(|c| Command::Ungroup { composant: *c }).collect());
+        let cmd = Command::Batch(composants.iter().map(|c| Command::Ungroup { component: *c }).collect());
         match appliquer(&mut self.projet.history, cmd, None) {
             Ok(_) => {
                 self.selection.clear();
@@ -683,14 +683,14 @@ impl App {
         let c = self.transform.inverse() * self.rect_editeur.center();
         let pos = if c.x.is_finite() && c.y.is_finite() { [c.x, c.y] } else { [0.0, 0.0] };
         let r = fichier
-            .commande_importer(self.projet.history.graph(), pos, self.niveau())
+            .import_command(self.projet.history.graph(), pos, self.niveau())
             .map_err(|e| e.to_string())
             .and_then(|(cmd, id)| appliquer(&mut self.projet.history, cmd, None).map(|_| id));
         match r {
             Ok(id) => {
                 self.selection_manuelle = vec![id];
                 self.selection = vec![id];
-                self.signaler(format!("Composant importé : {}", fichier.nom()));
+                self.signaler(format!("Composant importé : {}", fichier.name()));
             }
             Err(e) => self.signaler(e),
         }
@@ -913,12 +913,12 @@ impl App {
             egui::Grid::new("noms_slots").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
                 for s in 1..=SLOTS as u8 {
                     ui.label(format!("Slot {s}"));
-                    let mut nom = edition.noms_slots.get(&s).cloned().unwrap_or_default();
+                    let mut nom = edition.slot_names.get(&s).cloned().unwrap_or_default();
                     if ui.add(egui::TextEdit::singleline(&mut nom).desired_width(280.0)).changed() {
                         if nom.trim().is_empty() {
-                            edition.noms_slots.remove(&s);
+                            edition.slot_names.remove(&s);
                         } else {
-                            edition.noms_slots.insert(s, nom);
+                            edition.slot_names.insert(s, nom);
                         }
                     }
                     ui.end_row();
@@ -1255,7 +1255,7 @@ impl App {
                 }
             }
             Act::ChoisirEcran(n, i) => {
-                let cmd = Command::SetParam { node: n, param: "ecran".into(), value: ParamValue::Int(i) };
+                let cmd = Command::SetParam { node: n, param: "screen".into(), value: ParamValue::Int(i) };
                 if let Err(e) = appliquer(&mut self.projet.history, cmd, None) {
                     self.signaler(e);
                 }
@@ -1266,8 +1266,8 @@ impl App {
             Act::Ranger => self.ranger(),
             Act::Niveau(n) => self.aller_au_niveau(n),
             Act::ExporterComposant(c) => {
-                let nom = self.projet.history.graph().node(c).map(|n| n.nom.clone()).unwrap_or_default();
-                let base = dirs::document_dir().unwrap_or_default().join(format!("{nom}.{}", projekt_graph::composant::EXTENSION));
+                let nom = self.projet.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
+                let base = dirs::document_dir().unwrap_or_default().join(format!("{nom}.{}", projekt_graph::component::EXTENSION));
                 self.dialogue_composant = Some(DialogueComposant { exporter: Some(c), chemin: base.to_string_lossy().into_owned() });
             }
             Act::EnregistrerComposant(c) => match bibliotheque::enregistrer_dans(self.projet.history.graph(), c, &self.config.composants()) {
@@ -1276,7 +1276,7 @@ impl App {
             },
             Act::Importer(p) => self.importer(&p),
             Act::ImporterFichier => {
-                let base = self.config.composants().join(format!("composant.{}", projekt_graph::composant::EXTENSION));
+                let base = self.config.composants().join(format!("composant.{}", projekt_graph::component::EXTENSION));
                 self.dialogue_composant = Some(DialogueComposant { exporter: None, chemin: base.to_string_lossy().into_owned() });
             }
             Act::Copier => self.copier(ctx, false),
@@ -1287,10 +1287,10 @@ impl App {
             Act::Encadrer => self.encadrer_selection(),
             Act::AjouterCommentaire(genre) => {
                 let c = self.transform.inverse() * self.rect_editeur.center();
-                let taille = if genre == GenreCommentaire::Note { [220.0, 120.0] } else { [420.0, 280.0] };
-                let mut commentaire = projekt_graph::Commentaire::nouveau(genre, [c.x - taille[0] / 2.0, c.y - taille[1] / 2.0], taille);
+                let taille = if genre == CommentKind::Note { [220.0, 120.0] } else { [420.0, 280.0] };
+                let mut commentaire = projekt_graph::Comment::new(genre, [c.x - taille[0] / 2.0, c.y - taille[1] / 2.0], taille);
                 commentaire.parent = self.niveau();
-                if let Err(e) = appliquer(&mut self.projet.history, Command::AddComment { commentaire }, None) {
+                if let Err(e) = appliquer(&mut self.projet.history, Command::AddComment { comment: commentaire }, None) {
                     self.signaler(e);
                 }
             }
@@ -1299,9 +1299,9 @@ impl App {
             Act::BasculerPause => self.basculer_pause(),
             Act::Aide => self.aide = !self.aide,
             Act::RechercherMiseAJour => self.rechercher_mise_a_jour(),
-            Act::LecteurLecture(n) => self.commande_lecteur(n, "lecture", 0.0),
+            Act::LecteurLecture(n) => self.commande_lecteur(n, "play", 0.0),
             Act::LecteurPause(n) => self.commande_lecteur(n, "pause", 0.0),
-            Act::LecteurAller(n, t) => self.commande_lecteur(n, "aller_a", t),
+            Act::LecteurAller(n, t) => self.commande_lecteur(n, "seek", t),
             Act::AjouterNoeud(kind) => {
                 let pos = self.centre_editeur();
                 self.creer_noeud(&kind, pos, None);
@@ -1466,7 +1466,7 @@ impl App {
     }
 
     fn tout_selectionner(&mut self) {
-        self.selection_manuelle = self.projet.history.graph().enfants(self.niveau()).map(|n| n.id).collect();
+        self.selection_manuelle = self.projet.history.graph().children(self.niveau()).map(|n| n.id).collect();
         self.selection = self.selection_manuelle.clone();
     }
 
@@ -1488,12 +1488,12 @@ impl App {
         let niveau = self.niveau();
         let ids: Vec<NodeId> = match (selection, self.noeuds_selectionnes()) {
             (true, s) if !s.is_empty() => s,
-            _ => g.enfants(niveau).map(|n| n.id).collect(),
+            _ => g.children(niveau).map(|n| n.id).collect(),
         };
         let mut boite = sync::boite_noeuds(g, &ids);
         if !selection || self.selection.is_empty() {
-            for c in g.commentaires().filter(|c| c.parent == niveau) {
-                let (a, b) = (c.position, [c.position[0] + c.taille[0], c.position[1] + c.taille[1]]);
+            for c in g.comments().filter(|c| c.parent == niveau) {
+                let (a, b) = (c.position, [c.position[0] + c.size[0], c.position[1] + c.size[1]]);
                 boite = Some(match boite {
                     None => (a, b),
                     Some((m, x)) => ([m[0].min(a[0]), m[1].min(a[1])], [x[0].max(b[0]), x[1].max(b[1])]),
@@ -1572,8 +1572,8 @@ impl App {
                     ("Tout sélectionner  (Ctrl+A)", Act::ToutSelectionner, true),
                     ("Ranger les nœuds  (Ctrl+R)", Act::Ranger, true),
                     ("Encadrer la sélection", Act::Encadrer, a_selection),
-                    ("Ajouter une note", Act::AjouterCommentaire(GenreCommentaire::Note), true),
-                    ("Ajouter un cadre", Act::AjouterCommentaire(GenreCommentaire::Cadre), true),
+                    ("Ajouter une note", Act::AjouterCommentaire(CommentKind::Note), true),
+                    ("Ajouter un cadre", Act::AjouterCommentaire(CommentKind::Frame), true),
                 ] {
                     if ui.add_enabled(actif, egui::Button::new(t)).clicked() {
                         actes.push(a);
@@ -1646,7 +1646,7 @@ impl App {
             ui.menu_button("Composant", |ui| {
                 let g = self.projet.history.graph();
                 let selection = self.noeuds_selectionnes();
-                let composant = selection.iter().copied().find(|n| g.est_composant(*n));
+                let composant = selection.iter().copied().find(|n| g.is_component(*n));
                 let entrees: [(&str, Option<Act>); 5] = [
                     ("Grouper la sélection  (Ctrl+G)", (!selection.is_empty()).then_some(Act::Grouper)),
                     ("Dégrouper  (Ctrl+Maj+G)", composant.map(|_| Act::Degrouper)),
@@ -1664,7 +1664,7 @@ impl App {
                     }
                 }
                 if self.niveau().is_some() && ui.button("Remonter au niveau parent").clicked() {
-                    actes.push(Act::Niveau(self.niveau().and_then(|c| self.projet.history.graph().parent_de(c))));
+                    actes.push(Act::Niveau(self.niveau().and_then(|c| self.projet.history.graph().parent_of(c))));
                     ui.close();
                 }
                 ui.separator();
@@ -1695,7 +1695,7 @@ impl App {
                     let f = self.sorties.get(n).copied().unwrap_or_default();
                     ui.horizontal(|ui| {
                         let mut ouverte = f.ouverte;
-                        let nom = g.chemin(*n).unwrap_or_default();
+                        let nom = g.path(*n).unwrap_or_default();
                         if ui.checkbox(&mut ouverte, nom).changed() {
                             actes.push(Act::BasculerSortie(*n));
                         }
@@ -1854,8 +1854,8 @@ impl App {
             } else {
                 let mut trouves: Vec<(NodeId, String)> = g
                     .nodes()
-                    .filter(|n| n.nom.to_lowercase().contains(&filtre))
-                    .map(|n| (n.id, g.chemin(n.id).unwrap_or_else(|| n.nom.clone())))
+                    .filter(|n| n.name.to_lowercase().contains(&filtre))
+                    .map(|n| (n.id, g.path(n.id).unwrap_or_else(|| n.name.clone())))
                     .collect();
                 trouves.sort_by(|a, b| a.1.cmp(&b.1));
                 if trouves.is_empty() {
@@ -1864,7 +1864,7 @@ impl App {
                 for (id, chemin) in trouves {
                     let r = ui.selectable_label(selection.contains(&id), chemin.clone());
                     if essai && let Some(n) = g.node(id) {
-                        lignes.push((id, n.nom.clone(), r.rect));
+                        lignes.push((id, n.name.clone(), r.rect));
                     }
                     if r.clicked() {
                         aller = Some(id);
@@ -1876,7 +1876,7 @@ impl App {
         if racine {
             self.aller_au_niveau(None);
         } else if let Some(n) = aller {
-            if self.projet.history.graph().est_composant(n) {
+            if self.projet.history.graph().is_component(n) {
                 self.aller_au_niveau(Some(n));
                 self.selection_manuelle.clear();
             } else {
@@ -1891,7 +1891,7 @@ impl App {
         if self.onglet != Onglet::Editeur || self.niveau().is_none() || self.rect_editeur.width() < 10.0 {
             return;
         }
-        let nom = self.niveau().and_then(|c| self.projet.history.graph().node(c)).map(|n| n.nom.clone()).unwrap_or_default();
+        let nom = self.niveau().and_then(|c| self.projet.history.graph().node(c)).map(|n| n.name.clone()).unwrap_or_default();
         let r = egui::Area::new(egui::Id::unique("bouton-remonter"))
             .order(egui::Order::Foreground)
             .fixed_pos(self.rect_editeur.left_top() + vec2(12.0, 12.0))
@@ -1970,8 +1970,8 @@ impl App {
         if let (Some(titres), Some(cadres)) = (titres.as_ref(), cadres.take()) {
             let g = self.projet.history.graph();
             let etat = essai::Etat {
-                panneau: self.noeud_du_panneau().and_then(|n| g.node(n)).map(|n| n.nom.clone()),
-                niveau: self.niveau().and_then(|c| g.node(c)).map_or_else(|| "Projet".to_string(), |n| n.nom.clone()),
+                panneau: self.noeud_du_panneau().and_then(|n| g.node(n)).map(|n| n.name.clone()),
+                niveau: self.niveau().and_then(|c| g.node(c)).map_or_else(|| "Projet".to_string(), |n| n.name.clone()),
                 cadres,
                 arbre: self.lignes_arbre.clone(),
                 remonter: self.rect_remonter,
@@ -2060,7 +2060,7 @@ impl App {
             ui.centered_and_justified(|ui| ui.label("Sélectionnez un nœud dans l'éditeur pour l'afficher ici."));
             return;
         };
-        let nom = self.projet.history.graph().node(n).map(|x| x.nom.clone()).unwrap_or_default();
+        let nom = self.projet.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
         ui.label(egui::RichText::new(nom).strong());
         if let Some(e) = self.moteur.erreur(n) {
             ui.colored_label(Color32::from_rgb(255, 130, 130), e);
@@ -2098,11 +2098,11 @@ impl App {
         };
         let Some(noeud) = self.projet.history.graph().node(n).cloned() else { return };
         let Some(def) = registry().get(&noeud.kind) else { return };
-        if noeud.kind == "audio.analyse" && self.peripheriques_maj.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
+        if noeud.kind == "audio.analysis" && self.peripheriques_maj.is_none_or(|t| t.elapsed() >= Duration::from_secs(5)) {
             self.peripheriques_audio = projekt_audio::devices_by_kind();
             self.peripheriques_maj = Some(Instant::now());
         }
-        let categorie = theme::categorie(&def.id, &def.categorie);
+        let categorie = theme::categorie(&def.id, &def.category);
         let couleur = theme::couleur_categorie(categorie);
         egui::Frame::new()
             .fill(couleur.gamma_multiply(0.22))
@@ -2114,15 +2114,15 @@ impl App {
                     let (pastille, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
                     ui.painter().rect_filled(pastille, 3.0, couleur);
                     ui.label(egui::RichText::new(categorie).strong().color(theme::TEXTE));
-                    ui.label(egui::RichText::new(format!("{} ({})", def.libelle, def.id)).small().color(theme::TEXTE_DOUX));
+                    ui.label(egui::RichText::new(format!("{} ({})", def.label, def.id)).small().color(theme::TEXTE_DOUX));
                 });
-                self.champ_nom(ui, n, &noeud.nom);
+                self.champ_nom(ui, n, &noeud.name);
                 let mut epingle = self.fixe == Some(n);
                 let aide = "Épingler : le panneau garde ce nœud, même si vous cliquez ailleurs.";
                 if ui.toggle_value(&mut epingle, "Épingler le nœud dans le panneau").on_hover_text(aide).changed() {
                     self.fixe = epingle.then_some(n);
                 }
-                if let Some(chemin) = self.projet.history.graph().chemin(n).filter(|c| c.contains('/')) {
+                if let Some(chemin) = self.projet.history.graph().path(n).filter(|c| c.contains('/')) {
                     ui.label(egui::RichText::new(format!("Chemin : {chemin}")).small().color(theme::TEXTE_DOUX));
                 }
             });
@@ -2139,7 +2139,7 @@ impl App {
             }
             ui.add_space(4.0);
         }
-        if noeud.kind == projekt_graph::composant::KIND_COMPOSANT {
+        if noeud.kind == projekt_graph::component::KIND_COMPONENT {
             self.panneau_composant(ui, n);
             return;
         }
@@ -2153,14 +2153,14 @@ impl App {
             diagnostic(ui, "Avertissement", a, theme::AVERTISSEMENT, theme::AVERTISSEMENT);
         }
         // Modulations : paramètres liés à un canal, récapitulés en tête de panneau.
-        if !noeud.liaisons.is_empty() {
+        if !noeud.bindings.is_empty() {
             let g = self.projet.history.graph();
-            egui::CollapsingHeader::new(egui::RichText::new(format!("Modulations ({})", noeud.liaisons.len())).strong().color(theme::MODULATION))
+            egui::CollapsingHeader::new(egui::RichText::new(format!("Modulations ({})", noeud.bindings.len())).strong().color(theme::MODULATION))
                 .id_salt(("modulations", n.0))
                 .default_open(true)
                 .show(ui, |ui| {
-                    for (param, l) in &noeud.liaisons {
-                        let libelle = def.parametre(param).map_or(param.as_str(), |p| p.libelle.as_str());
+                    for (param, l) in &noeud.bindings {
+                        let libelle = def.param(param).map_or(param.as_str(), |p| p.label.as_str());
                         ui.horizontal(|ui| {
                             theme::icone_modulation(ui, theme::MODULATION);
                             ui.label(egui::RichText::new(libelle).strong());
@@ -2181,21 +2181,21 @@ impl App {
         let mut expositions: Vec<Command> = Vec::new();
         let mut parcourir: Option<String> = None;
         // Paramètres exposables : ceux d'un nœud calculé contenu dans un composant.
-        let parent = noeud.parent.filter(|_| !def.structurel);
+        let parent = noeud.parent.filter(|_| !def.structural);
         let exposes: BTreeMap<String, String> = parent
             .and_then(|c| self.projet.history.graph().node(c))
-            .map(|c| c.exposes.iter().filter(|(_, e)| e.node == n).map(|(nom, e)| (e.param.clone(), nom.clone())).collect())
+            .map(|c| c.exposed.iter().filter(|(_, e)| e.node == n).map(|(nom, e)| (e.param.clone(), nom.clone())).collect())
             .unwrap_or_default();
         egui::ScrollArea::vertical().show(ui, |ui| {
             let fixee = noeud.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
-                == ParamValue::Int(resolution::ModeResolution::Fixee as i32);
+                == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
             for groupe in GROUPES {
                 let params: Vec<&ParamDef> = def
-                    .parametres
+                    .params
                     .iter()
                     .filter(|p| groupe_de(&noeud.kind, p) == groupe)
                     // Largeur et hauteur ne servent qu'en résolution fixée.
-                    .filter(|p| fixee || (p.id != resolution::PARAM_LARGEUR && p.id != resolution::PARAM_HAUTEUR))
+                    .filter(|p| fixee || (p.id != resolution::PARAM_WIDTH && p.id != resolution::PARAM_HEIGHT))
                     .collect();
                 if params.is_empty() {
                     continue;
@@ -2206,7 +2206,7 @@ impl App {
                     .show(ui, |ui| {
                 for p in params {
                     // Largeur et hauteur ne servent qu'en résolution fixée.
-                    if !fixee && (p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR) {
+                    if !fixee && (p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT) {
                         continue;
                     }
                     if p.id == resolution::PARAM_RESOLUTION {
@@ -2215,15 +2215,15 @@ impl App {
                             ui.weak(format!("Texture : {l}x{h}"));
                         }
                     }
-                    let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    let courant = noeud.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let fichier = crate::diagnostic_audio::mode_fichier(noeud.params.get("source"));
-                    if noeud.kind == "audio.analyse" {
+                    if noeud.kind == "audio.analysis" {
                         // La source se règle dans la liste « Son à analyser » (paramètre device).
                         if p.id == "source" {
                             continue;
                         }
                         // Les réglages du mode Fichier ne s'affichent qu'en mode Fichier.
-                        if !fichier && matches!(p.id.as_str(), "fichier" | "lecture" | "boucle" | "muet") {
+                        if !fichier && matches!(p.id.as_str(), "file" | "playing" | "loop" | "muted") {
                             continue;
                         }
                     }
@@ -2231,8 +2231,8 @@ impl App {
                         self.editeur_code(ui, n, maintenant, noeud.kind == "texture.glsl");
                         continue;
                     }
-                    if noeud.kind == "sortie.ecran" && p.id == "ecran" {
-                        ui.label(&p.libelle);
+                    if noeud.kind == "output.screen" && p.id == "screen" {
+                        ui.label(&p.label);
                         if let Some(i) = choix_ecran(ui, ("ecran-panneau", n.0), &self.ecrans, self.ecran_de(n)) {
                             actes_sortie.push(Act::ChoisirEcran(n, i));
                         }
@@ -2250,14 +2250,14 @@ impl App {
                         ui.add_space(4.0);
                         continue;
                     }
-                    if noeud.kind == "texture.retroaction" && p.id == "cible" {
+                    if noeud.kind == "texture.feedback" && p.id == "target" {
                         let liste: Vec<(NodeId, String)> = self
                             .projet
                             .history
                             .graph()
                             .nodes()
-                            .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structurel))
-                            .map(|x| (x.id, self.projet.history.graph().chemin(x.id).unwrap_or_else(|| x.nom.clone())))
+                            .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structural))
+                            .map(|x| (x.id, self.projet.history.graph().path(x.id).unwrap_or_else(|| x.name.clone())))
                             .collect();
                         if let Some(nouveau) = selecteur_noeud(ui, p, &courant, &liste)
                             && let Err(e) = sync::regler(&mut self.projet.history, n, &p.id, nouveau, self.geste)
@@ -2266,11 +2266,11 @@ impl App {
                         }
                         continue;
                     }
-                    let liee = noeud.liaisons.contains_key(&p.id);
-                let module = noeud.liaisons.get(&p.id).map(|l| liaison::source_canal(self.projet.history.graph(), l));
-                    let nouveau = if noeud.kind == "audio.analyse" && p.id == "device" {
+                    let liee = noeud.bindings.contains_key(&p.id);
+                let module = noeud.bindings.get(&p.id).map(|l| liaison::source_canal(self.projet.history.graph(), l));
+                    let nouveau = if noeud.kind == "audio.analysis" && p.id == "device" {
                         let actuel = match &courant {
-                            ParamValue::Texte(t) => t.clone(),
+                            ParamValue::Text(t) => t.clone(),
                             _ => String::new(),
                         };
                         ui.label("Son à analyser");
@@ -2279,7 +2279,7 @@ impl App {
                             .inner;
                         self.rect_source_audio = self.essai.is_some().then_some(rect);
                         ui.add(egui::Label::new(egui::RichText::new(AIDE_SOURCE_AUDIO).small().color(theme::TEXTE_DOUX)).wrap());
-                        if !fichier && let Some(niveau) = self.moteur.canaux(n).iter().find(|(c, _)| c == "niveau").map(|(_, v)| *v) {
+                        if !fichier && let Some(niveau) = self.moteur.canaux(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
                             crate::diagnostic_audio::vumetre(ui, ui.available_width(), niveau, 8.0);
                             if self.silences.alerte(n, Instant::now()) {
                                 let message = crate::diagnostic_audio::message_alerte(&actuel);
@@ -2299,7 +2299,7 @@ impl App {
                                 if fichier && let Err(e) = sync::regler(&mut self.projet.history, n, "source", ParamValue::Int(crate::diagnostic_audio::SOURCE_PERIPHERIQUE), self.geste) {
                                     erreurs.push(e);
                                 }
-                                (nom != actuel).then(|| ParamValue::Texte(nom))
+                                (nom != actuel).then(|| ParamValue::Text(nom))
                             }
                         }
                     } else {
@@ -2312,8 +2312,8 @@ impl App {
                     };
                     if let Some(mut nouveau) = nouveau {
                         // Un chemin de fichier sous le dossier du projet est gardé en relatif.
-                        if p.id == "fichier"
-                            && let ParamValue::Texte(t) = &mut nouveau
+                        if p.id == "file"
+                            && let ParamValue::Text(t) = &mut nouveau
                             && let Some(d) = self.moteur.dossier_projet()
                         {
                             *t = projekt_engine::fichiers::relativiser(t, d);
@@ -2331,13 +2331,13 @@ impl App {
                         match exposes.get(&p.id) {
                             Some(nom) => {
                                 if ui.small_button(format!("Exposé sur le composant ({nom}) : masquer")).clicked() {
-                                    expositions.push(Command::HideParam { composant: c, nom: nom.clone() });
+                                    expositions.push(Command::HideParam { component: c, name: nom.clone() });
                                 }
                             }
                             None => {
                                 if ui.small_button("Exposer sur le composant").clicked() {
-                                    let nom = format!("{} {}", noeud.nom, p.libelle);
-                                    expositions.push(Command::ExposeParam { composant: c, node: n, param: p.id.clone(), nom: Some(nom) });
+                                    let nom = format!("{} {}", noeud.name, p.label);
+                                    expositions.push(Command::ExposeParam { component: c, node: n, param: p.id.clone(), name: Some(nom) });
                                 }
                             }
                         }
@@ -2364,11 +2364,11 @@ impl App {
         }
     }
 
-    /// Suit le silence de chaque nœud `audio.analyse` en source Périphérique (alerte du panneau et
+    /// Suit le silence de chaque nœud `audio.analysis` en source Périphérique (alerte du panneau et
     /// du nœud), sur le niveau capté avant gain. Appelé à chaque image, après l'évaluation.
     fn suivre_silences(&mut self, maintenant: Instant) {
         let g = self.projet.history.graph();
-        let analyses: Vec<NodeId> = g.nodes().filter(|x| x.kind == "audio.analyse").map(|x| x.id).collect();
+        let analyses: Vec<NodeId> = g.nodes().filter(|x| x.kind == "audio.analysis").map(|x| x.id).collect();
         for &n in &analyses {
             let fichier = crate::diagnostic_audio::mode_fichier(g.node(n).and_then(|x| x.params.get("source")));
             let niveau = if fichier { None } else { self.moteur.niveau_capte(n) };
@@ -2415,7 +2415,7 @@ impl App {
         if let Some(d) = self.moteur.dossier_projet() {
             texte = projekt_engine::fichiers::relativiser(&texte, d);
         }
-        if let Err(e) = sync::regler(&mut self.projet.history, n, &param, ParamValue::Texte(texte), self.geste) {
+        if let Err(e) = sync::regler(&mut self.projet.history, n, &param, ParamValue::Text(texte), self.geste) {
             self.signaler(e);
         }
     }
@@ -2431,13 +2431,13 @@ impl App {
             return;
         }
         let communs: Vec<&ParamDef> = defs[0]
-            .parametres
+            .params
             .iter()
-            .filter(|p| p.id != "code" && !defs[0].structurel)
+            .filter(|p| p.id != "code" && !defs[0].structural)
             .filter(|p| {
                 defs.iter().all(|d| {
-                    d.parametre(&p.id)
-                        .is_some_and(|q| std::mem::discriminant(&q.defaut) == std::mem::discriminant(&p.defaut) && q.choix == p.choix)
+                    d.param(&p.id)
+                        .is_some_and(|q| std::mem::discriminant(&q.default) == std::mem::discriminant(&p.default) && q.choices == p.choices)
                 })
             })
             .collect();
@@ -2450,10 +2450,10 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::CollapsingHeader::new(egui::RichText::new("Paramètres communs").strong()).id_salt("communs").default_open(true).show(ui, |ui| {
                 for p in communs {
-                    let valeur = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.defaut.clone());
+                    let valeur = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let courant = valeur(&noeuds[0]);
                     let differents = noeuds.iter().any(|n| valeur(n) != courant);
-                    let liee = noeuds.iter().any(|n| n.liaisons.contains_key(&p.id));
+                    let liee = noeuds.iter().any(|n| n.bindings.contains_key(&p.id));
                     let mut ignore = false;
                     if let Some(v) = ui.add_enabled_ui(!liee, |ui| widget_param(ui, p, &courant, liee.then_some("canal"), &mut ignore)).inner {
                         changements.push((p.id.clone(), v));
@@ -2491,7 +2491,7 @@ impl App {
             && let Some((id, t)) = self.renommage.take()
             && id == n
             && t != actuel
-            && let Err(e) = appliquer(&mut self.projet.history, Command::RenameNode { node: n, nom: t }, None)
+            && let Err(e) = appliquer(&mut self.projet.history, Command::RenameNode { node: n, name: t }, None)
         {
             self.signaler(e);
         }
@@ -2516,7 +2516,7 @@ impl App {
         });
         ui.separator();
         ui.label(egui::RichText::new("Paramètres exposés").strong());
-        let exposes = self.projet.history.graph().parametres_exposes(c);
+        let exposes = self.projet.history.graph().exposed_params(c);
         if exposes.is_empty() {
             ui.weak("Aucun. Entrez dans le composant et cliquez sur « Exposer sur le composant » sous un paramètre.");
         }
@@ -2525,10 +2525,10 @@ impl App {
         egui::ScrollArea::vertical().id_salt("exposes").max_height(ui.available_height() - 120.0).show(ui, |ui| {
             for (nom, node, pd) in &exposes {
                 let Some(interne) = self.projet.history.graph().node(*node) else { continue };
-                let courant = interne.params.get(&pd.id).cloned().unwrap_or_else(|| pd.defaut.clone());
-                let lie = interne.liaisons.contains_key(&pd.id);
+                let courant = interne.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
+                let lie = interne.bindings.contains_key(&pd.id);
                 let mut affiche = pd.clone();
-                affiche.libelle = nom.clone();
+                affiche.label = nom.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
                     if let Some(v) = ui.add_enabled_ui(!lie, |ui| widget_param(ui, &affiche, &courant, lie.then_some("canal"), &mut false)).inner
                         && let Err(e) = sync::regler(&mut self.projet.history, *node, &pd.id, v, self.geste)
@@ -2543,15 +2543,15 @@ impl App {
             }
         });
         for nom in masquer {
-            if let Err(e) = appliquer(&mut self.projet.history, Command::HideParam { composant: c, nom }, None) {
+            if let Err(e) = appliquer(&mut self.projet.history, Command::HideParam { component: c, name: nom }, None) {
                 erreurs.push(e);
             }
         }
         ui.separator();
         let g = self.projet.history.graph();
-        let ports = |v: Vec<projekt_graph::PortDef>| v.iter().map(|p| format!("{} ({:?})", p.nom, p.type_)).collect::<Vec<_>>().join(", ");
-        ui.weak(format!("Entrées : {}", ports(g.entrees_de(c))));
-        ui.weak(format!("Sorties : {}", ports(g.sorties_de(c))));
+        let ports = |v: Vec<projekt_graph::PortDef>| v.iter().map(|p| format!("{} ({:?})", p.name, p.type_)).collect::<Vec<_>>().join(", ");
+        ui.weak(format!("Entrées : {}", ports(g.inputs_of(c))));
+        ui.weak(format!("Sorties : {}", ports(g.outputs_of(c))));
         for e in erreurs {
             self.signaler(e);
         }
@@ -2718,7 +2718,7 @@ impl App {
             let tex = self.apercus.id(n);
             let (l, h) = self.moteur.taille(n).unwrap_or(self.moteur.resolution());
             let ratio = l as f32 / h as f32;
-            let titre = format!("Projekt - Sortie : {}", self.projet.history.graph().chemin(n).unwrap_or_default());
+            let titre = format!("Projekt - Sortie : {}", self.projet.history.graph().path(n).unwrap_or_default());
             let mut builder = ViewportBuilder::default().with_title(titre).with_inner_size([960.0, 540.0]).with_fullscreen(f.plein_ecran);
             if f.plein_ecran {
                 // Un changement d'écran devient un `SetMonitor` (egui compare les builders).
@@ -2758,7 +2758,7 @@ impl App {
 
 /// Commande d'ajout d'un nœud dans le composant `niveau` (racine si `None`).
 fn g_ajout(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], niveau: Option<NodeId>) -> Result<Command, String> {
-    g.commande_ajouter(kind, position, niveau).map_err(|e| e.to_string())
+    g.add_command(kind, position, niveau).map_err(|e| e.to_string())
 }
 
 /// Liste des écrans (0 : celui de la fenêtre) ; renvoie la valeur du paramètre `ecran` choisie.
@@ -2776,22 +2776,22 @@ fn ligne_arbre(
     lignes: &mut Vec<(NodeId, String, Rect)>,
     essai: bool,
 ) {
-    let mut enfants: Vec<&projekt_graph::Node> = g.enfants(parent).filter(|n| !projekt_graph::composant::est_kind_port(&n.kind)).collect();
-    enfants.sort_by(|a, b| (!g.est_composant(a.id), a.nom.to_lowercase()).cmp(&(!g.est_composant(b.id), b.nom.to_lowercase())));
+    let mut enfants: Vec<&projekt_graph::Node> = g.children(parent).filter(|n| !projekt_graph::component::is_port_kind(&n.kind)).collect();
+    enfants.sort_by(|a, b| (!g.is_component(a.id), a.name.to_lowercase()).cmp(&(!g.is_component(b.id), b.name.to_lowercase())));
     for n in enfants {
-        if g.est_composant(n.id) {
+        if g.is_component(n.id) {
             let ouvert_ici = courant == Some(n.id);
-            let contient = g.ancetres(courant).contains(&n.id);
+            let contient = g.ancestors(courant).contains(&n.id);
             let id = ui.make_persistent_id(("arbre", n.id.0));
             let mut etat = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, contient || ouvert_ici);
             let r = ui.horizontal(|ui| {
                 etat.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
                 theme::icone_composant(ui, if ouvert_ici { theme::ACCENT } else { theme::TEXTE_DOUX });
-                let texte = if ouvert_ici { egui::RichText::new(&n.nom).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.nom) };
+                let texte = if ouvert_ici { egui::RichText::new(&n.name).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.name) };
                 ui.selectable_label(ouvert_ici, texte).on_hover_text("Entrer dans le composant")
             });
             if essai {
-                lignes.push((n.id, n.nom.clone(), r.inner.rect));
+                lignes.push((n.id, n.name.clone(), r.inner.rect));
             }
             if r.inner.clicked() {
                 *aller = Some(n.id);
@@ -2802,10 +2802,10 @@ fn ligne_arbre(
         } else {
             let r = ui.horizontal(|ui| {
                 ui.add_space(ui.spacing().indent);
-                ui.selectable_label(selection.contains(&n.id), &n.nom).on_hover_text(g.chemin(n.id).unwrap_or_default())
+                ui.selectable_label(selection.contains(&n.id), &n.name).on_hover_text(g.path(n.id).unwrap_or_default())
             });
             if essai {
-                lignes.push((n.id, n.nom.clone(), r.inner.rect));
+                lignes.push((n.id, n.name.clone(), r.inner.rect));
             }
             if r.inner.clicked() {
                 *aller = Some(n.id);
@@ -3155,11 +3155,11 @@ pub fn choisir_apercus(
 ) -> Vec<NodeId> {
     let mut v: Vec<NodeId> = selection.iter().copied().filter(|n| g.node(*n).is_some()).collect();
     if editeur_affiche {
-        for n in g.enfants(niveau) {
+        for n in g.children(niveau) {
             let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::TAILLE_NOEUD[0] + 80.0, sync::TAILLE_NOEUD[1] + 160.0));
             if vue.is_none_or(|z| z.intersects(rect)) {
                 v.push(n.id);
-                if g.est_composant(n.id)
+                if g.is_component(n.id)
                     && let Some(s) = vue::apercu_de_composant(g, n.id)
                 {
                     v.push(s);
@@ -3176,7 +3176,7 @@ pub fn choisir_apercus(
 /// composant, à sélectionner en quittant. `None` à la racine (rien à remonter).
 pub fn cible_remonter(g: &Graph, niveau: Option<NodeId>) -> Option<(Option<NodeId>, NodeId)> {
     let c = niveau?;
-    Some((g.parent_de(c), c))
+    Some((g.parent_of(c), c))
 }
 
 /// Cible de « Aller au nœud `n` » depuis le niveau `niveau` : le niveau qui contient `n`, et s'il
@@ -3214,7 +3214,7 @@ fn selecteur_noeud(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, noeuds
         Some((id, nom)) => format!("{nom} (#{})", id.0),
         None => format!("#{v} (introuvable)"),
     };
-    ui.label(&p.libelle);
+    ui.label(&p.label);
     let mut x = actuel;
     egui::ComboBox::from_id_salt(("noeud", &p.id)).selected_text(nom(actuel)).width(ui.available_width() - 70.0).show_ui(ui, |ui| {
         ui.selectable_value(&mut x, 0, nom(0));
@@ -3231,7 +3231,7 @@ const GROUPES: [&str; 3] = ["Paramètres", "Résolution", "Code"];
 
 /// Groupe d'un paramètre : la résolution et le code (shader) ont le leur.
 fn groupe_de(kind: &str, p: &ParamDef) -> &'static str {
-    if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_LARGEUR || p.id == resolution::PARAM_HAUTEUR {
+    if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT {
         "Résolution"
     } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl") {
         "Code"
@@ -3286,7 +3286,7 @@ fn champs_numeriques(ui: &mut egui::Ui, valeurs: &mut [f32]) -> bool {
 
 /// Le paramètre est un chemin de fichier (bouton « Parcourir… »).
 fn est_chemin(p: &ParamDef) -> bool {
-    p.id == "fichier"
+    p.id == "file"
 }
 
 /// Extensions proposées par la boîte « Parcourir… » selon le type du nœud.
@@ -3294,9 +3294,9 @@ fn extensions_fichier(kind: &str) -> &'static [&'static str] {
     match kind {
         "texture.image" => &["png", "jpg", "jpeg", "webp"],
         "texture.video" => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
-        "audio.lecteur" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
-        "audio.analyse" => &["mp3", "wav", "flac", "ogg"],
-        "geometrie.import_gltf" => &["gltf", "glb"],
+        "audio.player" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
+        "audio.analysis" => &["mp3", "wav", "flac", "ogg"],
+        "geometry.import_gltf" => &["gltf", "glb"],
         _ => &[],
     }
 }
@@ -3305,10 +3305,10 @@ fn extensions_fichier(kind: &str) -> &'static [&'static str] {
 /// `module` : source du canal si le paramètre est modulé.
 /// `parcourir` passe à vrai si l'utilisateur demande la boîte de dialogue « Parcourir… » (chemins).
 fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: Option<&str>, parcourir: &mut bool) -> Option<ParamValue> {
-    let suffixe = p.unite.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
+    let suffixe = p.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
     let plage = p.min.zip(p.max);
     if !matches!(courant, ParamValue::Bool(_)) {
-        libelle_param(ui, &p.libelle, module);
+        libelle_param(ui, &p.label, module);
     }
     // Curseur large : la place restante moins le champ de valeur.
     // La réserve suit la longueur du suffixe (« bpm », « s ») : un champ plus large que prévu
@@ -3326,12 +3326,12 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
             };
             r.changed().then_some(ParamValue::Float(x))
         }
-        ParamValue::Int(v) if !p.choix.is_empty() => {
+        ParamValue::Int(v) if !p.choices.is_empty() => {
             let mut x = *v;
-            let texte = |i: i32| p.choix.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
+            let texte = |i: i32| p.choices.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
             let mut change = false;
             egui::ComboBox::from_id_salt(("choix", &p.id)).selected_text(texte(x)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-                for (i, libelle) in p.choix.iter().enumerate() {
+                for (i, libelle) in p.choices.iter().enumerate() {
                     change |= ui.selectable_value(&mut x, i as i32, libelle).changed();
                 }
             });
@@ -3351,8 +3351,8 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
         ParamValue::Bool(v) => {
             let mut x = *v;
             let texte = match module {
-                Some(source) => format!("{}  (<- {source})", p.libelle),
-                None => p.libelle.clone(),
+                Some(source) => format!("{}  (<- {source})", p.label),
+                None => p.label.clone(),
             };
             ui.checkbox(&mut x, texte).changed().then_some(ParamValue::Bool(x))
         }
@@ -3364,11 +3364,11 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
             let mut x = *v;
             champs_numeriques(ui, &mut x).then_some(ParamValue::Vec3(x))
         }
-        ParamValue::Couleur(v) => {
+        ParamValue::Color(v) => {
             let mut x = *v;
-            ui.color_edit_button_rgba_unmultiplied(&mut x).changed().then_some(ParamValue::Couleur(x))
+            ui.color_edit_button_rgba_unmultiplied(&mut x).changed().then_some(ParamValue::Color(x))
         }
-        ParamValue::Texte(t) => {
+        ParamValue::Text(t) => {
             let mut x = t.clone();
             if est_chemin(p) {
                 // Chemin de fichier : champ et bouton « Parcourir… » côte à côte.
@@ -3382,9 +3382,9 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
                         r.changed()
                     })
                     .inner;
-                change.then_some(ParamValue::Texte(x))
+                change.then_some(ParamValue::Text(x))
             } else {
-                ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Texte(x))
+                ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
             }
         }
     };
@@ -3395,7 +3395,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, courant: &ParamValue, module: O
 /// Aide sous la liste « Son à analyser » : le cas de la carte son externe.
 const AIDE_SOURCE_AUDIO: &str = "Pour une carte son externe, choisissez la sortie vers laquelle part le son (ex. sortie : … UMC404HD) ; sortie système = sortie par défaut de Windows.";
 
-/// Choix fait dans la liste « Son à analyser » d'un `audio.analyse`.
+/// Choix fait dans la liste « Son à analyser » d'un `audio.analysis`.
 enum ChoixAudio {
     /// Périphérique : une sortie (son joué par la machine) ou une entrée ; `""` : entrée par défaut.
     Peripherique(String),
@@ -3421,7 +3421,7 @@ fn groupes_source(liste: &[(String, DeviceKind)]) -> (Vec<&str>, Vec<&str>) {
     (sorties, entrees)
 }
 
-/// Liste « Son à analyser » d'un `audio.analyse`, regroupée : le son joué par la machine (sorties),
+/// Liste « Son à analyser » d'un `audio.analysis`, regroupée : le son joué par la machine (sorties),
 /// les entrées (micro, carte son), puis le mode Fichier. Un ancien nom de monitor est affiché comme
 /// la sortie qu'il désigne ; un nom vraiment inconnu reste sélectionné, marqué « indisponible ».
 /// Renvoie le choix fait à cette image, s'il y en a un.
@@ -3480,7 +3480,7 @@ mod tests {
     use projekt_graph::History;
 
     fn ajouter_couleur(h: &mut History, x: f32) -> NodeId {
-        h.apply(Command::AddNode { kind: "texture.couleur".into(), position: [x, 0.0], nom: None }).unwrap().created.unwrap()
+        h.apply(Command::AddNode { kind: "texture.color".into(), position: [x, 0.0], name: None }).unwrap().created.unwrap()
     }
 
     /// Liste de test : sortie système, une sortie précise, une entrée et une seconde entrée.
@@ -3558,10 +3558,10 @@ mod tests {
         let mut h = History::new(Graph::new());
         let a = ajouter_couleur(&mut h, 0.0);
         let b = ajouter_couleur(&mut h, 300.0);
-        h.apply(Command::Group { nodes: vec![a, b], nom: None }).unwrap();
+        h.apply(Command::Group { nodes: vec![a, b], name: None }).unwrap();
         let g = h.graph();
-        let c = g.nodes().find(|n| g.est_composant(n.id)).map(|n| n.id).expect("composant");
-        assert_eq!(g.parent_de(a), Some(c));
+        let c = g.nodes().find(|n| g.is_component(n.id)).map(|n| n.id).expect("composant");
+        assert_eq!(g.parent_of(a), Some(c));
         // Remonter depuis le composant : retour à la racine, composant quitté à sélectionner.
         assert_eq!(cible_remonter(&g, Some(c)), Some((None, c)));
         assert_eq!(cible_remonter(&g, None), None);

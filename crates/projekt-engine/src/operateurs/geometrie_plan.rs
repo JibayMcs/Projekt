@@ -1,4 +1,4 @@
-//! `geometrie.plan` : plan subdivisé sur XZ.
+//! `geometry.plane` : plan subdivisé sur XZ.
 
 use super::geometrie_commun::{NoeudGeometrie, Producteur, entier_non_negatif};
 use crate::geometrie::{self, Geometrie};
@@ -11,15 +11,15 @@ impl Producteur for Primitive {
     fn produire(&mut self, ctx: &Contexte<'_>) -> Result<Geometrie, String> {
         let p = &ctx.params;
         Ok(Geometrie::depuis_maillage(geometrie::plan(
-            p.float("largeur"),
-            p.float("profondeur"),
+            p.float("width"),
+            p.float("depth"),
             entier_non_negatif(p, "divisions_x"),
             entier_non_negatif(p, "divisions_z"),
         )))
     }
 }
 
-operateur!("geometrie.plan", NoeudGeometrie<Primitive>);
+operateur!("geometry.plane", NoeudGeometrie<Primitive>);
 
 #[cfg(test)]
 mod tests {
@@ -31,7 +31,7 @@ mod tests {
     fn le_plan_est_subdivise() {
         let Some(mut e) = moteur() else { return };
         let mut g = nouveau();
-        let n = ajouter(&mut g, "geometrie.plan");
+        let n = ajouter(&mut g, "geometry.plane");
         param(&mut g, n, "divisions_x", ParamValue::Int(3));
         param(&mut g, n, "divisions_z", ParamValue::Int(2));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();

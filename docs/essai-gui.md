@@ -65,7 +65,7 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `glisser <x1> <y1> <x2> <y2>` | Glisser (bouton gauche) du point 1 au point 2, par exemple d'une ligne de la bibliothèque vers l'éditeur |
 | `deposer <chemin...>` | Dépôt de fichiers (chemins relatifs à la racine du dépôt) au point où se trouve la souris : le serveur X privé ne sait pas simuler un glisser-déposer du gestionnaire de fichiers, l'application lit `<positions>.json.depot` (voir `Positions::depot_demande`) |
 | `touche <combinaison>` | Touche ou combinaison xdotool (`ctrl+a`, `Home`, `F`) |
-| `clic-source-audio` | Clic au centre de la liste « Son à analyser » du panneau (nœud `audio.analyse`), relevée par l'aide d'essai (attend 20 s au plus). Ouvre la liste, qui se capture |
+| `clic-source-audio` | Clic au centre de la liste « Son à analyser » du panneau (nœud `audio.analysis`), relevée par l'aide d'essai (attend 20 s au plus). Ouvre la liste, qui se capture |
 | `attendre-noeud <nom>` | Attend (20 s au plus) que le nœud soit relevé dans l'éditeur |
 | `verifier-noeud <nom>` | Échec si le nœud est absent de l'éditeur ou hors de sa zone visible. Sinon, note sa position et sa largeur |
 
@@ -127,7 +127,7 @@ Tous les scénarios utilisent `examples/v3/soleil.projekt`.
 - `scripts/essai-gui/dezoom.essai` : zoom x3, puis dézoom jusqu'à environ la taille d'origine
   (x0,3 par rapport au zoom précédent).
 - `scripts/essai-gui/parametres-source-audio.essai` (projet minimal `parametres-source-audio.projekt`,
-  deux nœuds `audio.analyse`) : clique le nœud « Analyse audio (sortie système) », vérifie qu'il est
+  deux nœuds `audio.analysis`) : clique le nœud « Analyse audio (sortie système) », vérifie qu'il est
   dans le panneau, ouvre la liste « Son à analyser » (capture : groupes « Son joué par la machine »
   et « Entrées », mode Fichier, texte d'aide, vumètre). Puis le nœud « Analyse audio (carte externe) »,
   dont la sortie n'existe pas sur cette machine : la liste l'affiche « (indisponible) », et le nœud
@@ -191,7 +191,7 @@ ramenée de 1/200 à 1/350 (un cran vaut environ x1,5). Voir les tests `vue::tes
   deux, au moins égale à la largeur affichée à l'écran (`Apercus::reduire`). Aucune lecture GPU vers
   CPU. La visionneuse, le panneau de paramètres et les fenêtres de sortie gardent la texture
   d'origine.
-- Seuls sont évalués à chaque image : les nœuds `sortie.ecran` (avec leurs dépendances, donc la
+- Seuls sont évalués à chaque image : les nœuds `output.screen` (avec leurs dépendances, donc la
   sortie projecteur reste à pleine cadence) et les nœuds sans sortie Texture (valeurs, canaux). Les
   autres nœuds ne sont évalués, et leur miniature réduite, que s'ils sont visibles dans l'éditeur
   (ou sélectionnés), à 30 i/s au plus, sauf changement du graphe, de la zone visible ou de la
@@ -324,7 +324,7 @@ Principe : un marqueur de temps avant le premier nœud de l'image, puis un aprè
 
 Ce qui s'affiche :
 
-- **Barre d'état** : `GPU 1.23 ms · sortie 60 i/s`. Le premier nombre est le temps GPU des nœuds recalculés (dernière image qui en a recalculé, la valeur est gardée quand une image est entièrement réutilisée) plus la réduction des aperçus ; la présentation egui n'est pas comptée. Le second nombre est la cadence réelle de la sortie : nombre de nouvelles images produites par les nœuds `sortie.ecran` pendant la dernière seconde. Elle diffère de la cadence de l'interface (indicateur `i/s` à droite) : une sortie qui ne change pas ne produit pas d'image. Couleur selon la part du budget de 16,7 ms (60 i/s) : vert sous 10 %, orange sous 30 %, rouge au-delà. Un clic ouvre le panneau Performance.
+- **Barre d'état** : `GPU 1.23 ms · sortie 60 i/s`. Le premier nombre est le temps GPU des nœuds recalculés (dernière image qui en a recalculé, la valeur est gardée quand une image est entièrement réutilisée) plus la réduction des aperçus ; la présentation egui n'est pas comptée. Le second nombre est la cadence réelle de la sortie : nombre de nouvelles images produites par les nœuds `output.screen` pendant la dernière seconde. Elle diffère de la cadence de l'interface (indicateur `i/s` à droite) : une sortie qui ne change pas ne produit pas d'image. Couleur selon la part du budget de 16,7 ms (60 i/s) : vert sous 10 %, orange sous 30 %, rouge au-delà. Un clic ouvre le panneau Performance.
 - **Badge de coût sur chaque nœud** : `GPU 0.42 ms`, même code de couleur. Activable dans le menu **Vue > Coût GPU sur les nœuds** (actif par défaut).
 - **Panneau Performance** (menu **Vue > Panneau Performance**) : total par image, cadence de la sortie, mode de mesure et tous les nœuds triés par coût décroissant, avec la part du budget. Un clic sur un nœud le sélectionne.
 - **MCP** : l'outil `get_performance` renvoie `disponible`, `mode`, `budget_image_ms`, `gpu_image_ms`, `cadence_sortie_ips` et `noeuds` (`noeud`, `nom`, `type`, `gpu_ms`, `part_du_budget`) triés du plus coûteux au moins coûteux.

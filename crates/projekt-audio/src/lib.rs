@@ -28,13 +28,12 @@ pub use service::{
 };
 
 /// Names of the channels published by an input, in the order of [`Snapshot::values`].
-// These are still the old French contract names: the graph/engine task renames them with the node kinds.
 pub const CHANNEL_NAMES: [&str; 7] = [
-    "basses",
-    "mediums",
-    "aigus",
-    "niveau",
-    "attaque_basses",
-    "attaque_mediums",
-    "attaque_aigus",
+    "bass",
+    "mids",
+    "treble",
+    "level",
+    "bass_attack",
+    "mids_attack",
+    "treble_attack",
 ];

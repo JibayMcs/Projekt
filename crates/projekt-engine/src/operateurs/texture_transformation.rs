@@ -1,4 +1,4 @@
-//! `texture.transformation` : position, échelle (uniforme et par axe), rotation autour d'un
+//! `texture.transform` : position, échelle (uniforme et par axe), rotation autour d'un
 //! pivot, et traitement des bords (transparent, répéter, miroir, étirer).
 
 use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
@@ -6,7 +6,7 @@ use crate::{Contexte, PleinEcran, Uniformes, plein_ecran};
 struct Transformation;
 
 impl PleinEcran for Transformation {
-    const ENTREES: &'static [&'static str] = &["entree"];
+    const ENTREES: &'static [&'static str] = &["input"];
     // u.p = (cos, sin, échelle X, échelle Y) de la rotation, u.q.x = mode de bord,
     // u.r = (pivot.x, pivot.y, position.x, position.y) en fractions de l'image.
     const FRAGMENT: &'static str = r#"
@@ -40,26 +40,26 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
     } else if (mode == 3) {
         uv = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
     }
-    return textureSampleLevel(entree, smp, uv, 0.0);
+    return textureSampleLevel(input, smp, uv, 0.0);
 }
 "#;
 
     fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
         let p = &ctx.params;
         let angle = p.float("rotation").to_radians();
-        let e = p.float("echelle");
+        let e = p.float("scale");
         let pivot = p.vec2("pivot");
         let pos = p.vec2("position");
         Uniformes {
-            p: [angle.cos(), angle.sin(), e * p.float("echelle_x"), e * p.float("echelle_y")],
-            q: [p.entier("bord") as f32, 0.0, 0.0, 0.0],
+            p: [angle.cos(), angle.sin(), e * p.float("scale_x"), e * p.float("scale_y")],
+            q: [p.entier("edge") as f32, 0.0, 0.0, 0.0],
             r: [pivot[0], pivot[1], pos[0], pos[1]],
             ..Default::default()
         }
     }
 }
 
-plein_ecran!("texture.transformation", Transformation);
+plein_ecran!("texture.transform", Transformation);
 
 #[cfg(test)]
 mod tests {
@@ -70,10 +70,10 @@ mod tests {
     fn translation_laisse_le_bord_transparent() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "texture.couleur");
-        param(&mut g, c, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        let t = ajouter(&mut g, "texture.transformation");
-        lier(&mut g, c, t, "entree");
+        let c = ajouter(&mut g, "texture.color");
+        param(&mut g, c, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        let t = ajouter(&mut g, "texture.transform");
+        lier(&mut g, c, t, "input");
         param(&mut g, t, "position", ParamValue::Vec2([0.5, 0.0]));
         e.evaluate(g.graph(), 0.0, &[t]).unwrap();
         let img = e.read_rgba8(t).unwrap();

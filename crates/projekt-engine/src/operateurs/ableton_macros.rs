@@ -73,7 +73,7 @@ mod tests {
 
     #[test]
     fn categorie_ableton() {
-        assert_eq!(registry().get("ableton.macros").unwrap().categorie, "Ableton");
+        assert_eq!(registry().get("ableton.macros").unwrap().category, "Ableton");
     }
 
     #[test]

@@ -28,7 +28,7 @@ complémentaires », puis « Exécuter quand même ».
 
 ## Carte son externe
 
-Par défaut, les nœuds `audio.analyse` du clip écoutent la **sortie système** : le son de la
+Par défaut, les nœuds `audio.analysis` du clip écoutent la **sortie système** : le son de la
 sortie par défaut de Windows. Si la musique sort par une carte son externe (interface USB, sortie
 dédiée) et que Windows garde autre chose par défaut, la sortie système ne la voit pas :
 

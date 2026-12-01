@@ -17,7 +17,7 @@ fn fs(in: SortieSommet) -> @location(0) vec4<f32> {
 "#;
 
     fn uniformes(ctx: &Contexte<'_>) -> Uniformes {
-        Uniformes::p([ctx.params.float("facteur"), 0.0, 0.0, 0.0])
+        Uniformes::p([ctx.params.float("factor"), 0.0, 0.0, 0.0])
     }
 }
 
@@ -32,10 +32,10 @@ mod tests {
     fn mix_a_un_demi() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let a = ajouter(&mut g, "texture.couleur");
-        let b = ajouter(&mut g, "texture.couleur");
-        param(&mut g, a, "couleur", ParamValue::Couleur([1.0, 0.0, 0.0, 1.0]));
-        param(&mut g, b, "couleur", ParamValue::Couleur([0.0, 0.0, 1.0, 1.0]));
+        let a = ajouter(&mut g, "texture.color");
+        let b = ajouter(&mut g, "texture.color");
+        param(&mut g, a, "color", ParamValue::Color([1.0, 0.0, 0.0, 1.0]));
+        param(&mut g, b, "color", ParamValue::Color([0.0, 0.0, 1.0, 1.0]));
         let m = ajouter(&mut g, "texture.mix");
         lier(&mut g, a, m, "a");
         lier(&mut g, b, m, "b");

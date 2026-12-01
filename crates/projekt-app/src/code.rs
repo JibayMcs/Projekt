@@ -25,7 +25,7 @@ impl TamponCode {
 
     fn code_du_graphe(h: &History, n: NodeId) -> String {
         match h.graph().node(n).and_then(|x| x.params.get("code")) {
-            Some(ParamValue::Texte(t)) => t.clone(),
+            Some(ParamValue::Text(t)) => t.clone(),
             _ => String::new(),
         }
     }
@@ -61,7 +61,7 @@ impl TamponCode {
         if h.graph().node(n).is_none() || Self::code_du_graphe(h, n) == self.texte {
             return None;
         }
-        appliquer(h, Command::SetParam { node: n, param: "code".into(), value: ParamValue::Texte(self.texte.clone()) }, None)
+        appliquer(h, Command::SetParam { node: n, param: "code".into(), value: ParamValue::Text(self.texte.clone()) }, None)
             .err()
     }
 
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn la_frappe_est_envoyee_apres_le_delai_en_une_entree() {
         let mut h = History::new(Graph::new());
-        let n = appliquer(&mut h, Command::AddNode { kind: "texture.shader".into(), position: [0.0; 2], nom: None }, None)
+        let n = appliquer(&mut h, Command::AddNode { kind: "texture.shader".into(), position: [0.0; 2], name: None }, None)
             .unwrap()
             .unwrap();
         let avant = TamponCode::code_du_graphe(&h, n);

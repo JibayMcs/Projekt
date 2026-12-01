@@ -53,9 +53,9 @@ async fn scenario(url: String) -> Result<(Vec<String>, Value), String> {
         .collect();
 
     let lot = json!({ "commandes": [
-        { "op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": { "couleur": [1, 0, 0.2, 1] } },
-        { "op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s", "position": [240, 0] },
-        { "op": "relier", "de": { "noeud": "c", "port": "sortie" }, "vers": { "noeud": "s", "port": "entree" } }
+        { "op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": { "color": [1, 0, 0.2, 1] } },
+        { "op": "ajouter_noeud", "kind": "output.screen", "ref": "s", "position": [240, 0] },
+        { "op": "relier", "de": { "noeud": "c", "port": "output" }, "vers": { "noeud": "s", "port": "input" } }
     ]});
     let applique = appeler(&client, "apply_commands", lot).await?;
     if applique["applique"] != json!(true) || applique["ids_crees"].as_array().map(Vec::len) != Some(2) {

@@ -1,14 +1,14 @@
-//! Résolution et format des textures, par nœud.
+//! Resolution and format of textures, per node.
 //!
-//! Tout nœud qui produit une texture porte quatre paramètres communs, ajoutés par le
-//! registre (voir [`parametres_communs`]) :
-//! - `tex_resolution` : [`ModeResolution`] (héritée par défaut, projet ou fixée) ;
-//! - `tex_largeur`, `tex_hauteur` : la taille quand elle est fixée ;
-//! - `tex_format` : [`FormatTexture`] (`Rgba16Float` par défaut, ou `Rgba8`).
+//! Every node that produces a texture carries four common parameters, added by the
+//! registry (see [`common_params`]):
+//! - `tex_resolution`: [`ResolutionMode`] (inherited by default, project or fixed);
+//! - `tex_width`, `tex_height`: the size when it is fixed;
+//! - `tex_format`: [`TextureFormat`] (`Rgba16Float` by default, or `Rgba8`).
 //!
-//! « Héritée » reprend la résolution de la première entrée Texture reliée (dans l'ordre
-//! des entrées de la définition) ; sans entrée reliée, c'est celle du projet. Le format,
-//! lui, n'est pas hérité : il est celui que fixe le nœud.
+//! "Inherited" takes the resolution of the first linked Texture input (in the order of
+//! the inputs of the definition); with no linked input, it is the project resolution. The
+//! format is not inherited: it is the one the node sets.
 
 use serde::{Deserialize, Serialize};
 
@@ -16,57 +16,57 @@ use crate::types::{ParamDef, ParamValue};
 use crate::{Graph, NodeId, PortType, registry};
 
 pub const PARAM_RESOLUTION: &str = "tex_resolution";
-pub const PARAM_LARGEUR: &str = "tex_largeur";
-pub const PARAM_HAUTEUR: &str = "tex_hauteur";
+pub const PARAM_WIDTH: &str = "tex_width";
+pub const PARAM_HEIGHT: &str = "tex_height";
 pub const PARAM_FORMAT: &str = "tex_format";
 
-/// Préfixe réservé aux paramètres communs : un nœud ne doit pas l'utiliser pour les siens.
-pub const PREFIXE_COMMUN: &str = "tex_";
+/// Prefix reserved for the common parameters: a node must not use it for its own.
+pub const COMMON_PREFIX: &str = "tex_";
 
-/// Côté maximal d'une texture (projet ou nœud).
-pub const COTE_MAX: u32 = 8192;
+/// Maximum side of a texture (project or node).
+pub const SIDE_MAX: u32 = 8192;
 
-/// Résolution d'un nouveau projet.
-pub const RESOLUTION_PROJET_DEFAUT: [u32; 2] = [1920, 1080];
+/// Resolution of a new project.
+pub const DEFAULT_PROJECT_RESOLUTION: [u32; 2] = [1920, 1080];
 
-/// Résolution des projets enregistrés avant que la résolution du projet soit réglable
-/// (fichier sans champ `resolution`) : c'était la résolution fixe du moteur, elle est
-/// conservée pour que ces projets se rendent à l'identique.
-pub const RESOLUTION_HISTORIQUE: [u32; 2] = [1280, 720];
+/// Resolution of projects saved before the project resolution became adjustable
+/// (file without a `resolution` field): it was the fixed resolution of the engine, and it
+/// is kept so that these projects render identically.
+pub const LEGACY_RESOLUTION: [u32; 2] = [1280, 720];
 
-/// D'où un nœud tient la résolution de sa texture (valeur du paramètre `tex_resolution`).
+/// Where a node gets the resolution of its texture from (value of the `tex_resolution` parameter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ModeResolution {
-    /// Celle de la première entrée Texture reliée, sinon celle du projet.
-    Heritee = 0,
-    /// Celle du projet.
-    Projet = 1,
-    /// `tex_largeur` x `tex_hauteur`.
-    Fixee = 2,
+pub enum ResolutionMode {
+    /// The one of the first linked Texture input, otherwise the project one.
+    Inherited = 0,
+    /// The project one.
+    Project = 1,
+    /// `tex_width` x `tex_height`.
+    Fixed = 2,
 }
 
-impl ModeResolution {
-    pub fn depuis_entier(v: i32) -> Self {
+impl ResolutionMode {
+    pub fn from_int(v: i32) -> Self {
         match v {
-            1 => Self::Projet,
-            2 => Self::Fixee,
-            _ => Self::Heritee,
+            1 => Self::Project,
+            2 => Self::Fixed,
+            _ => Self::Inherited,
         }
     }
 }
 
-/// Format de la texture d'un nœud (valeur du paramètre `tex_format`).
+/// Format of the texture of a node (value of the `tex_format` parameter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-pub enum FormatTexture {
-    /// Flottant 16 bits par composante, linéaire (défaut).
+pub enum TextureFormat {
+    /// 16-bit float per component, linear (default).
     #[default]
     Rgba16Float = 0,
-    /// 8 bits par composante, normalisé, linéaire.
+    /// 8 bits per component, normalized, linear.
     Rgba8 = 1,
 }
 
-impl FormatTexture {
-    pub fn depuis_entier(v: i32) -> Self {
+impl TextureFormat {
+    pub fn from_int(v: i32) -> Self {
         match v {
             1 => Self::Rgba8,
             _ => Self::Rgba16Float,
@@ -74,40 +74,40 @@ impl FormatTexture {
     }
 }
 
-/// Résolution et format de la texture de sortie d'un nœud.
+/// Resolution and format of the output texture of a node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct SortieTexture {
-    pub largeur: u32,
-    pub hauteur: u32,
-    pub format: FormatTexture,
+pub struct TextureOutput {
+    pub width: u32,
+    pub height: u32,
+    pub format: TextureFormat,
 }
 
-/// Les paramètres communs à tous les nœuds Texture, avec leurs valeurs par défaut.
-pub fn parametres_communs() -> Vec<ParamDef> {
-    let cote = |id: &str, libelle: &str, v: u32| {
-        ParamDef::new(id, libelle, ParamValue::Int(v as i32)).plage(1.0, COTE_MAX as f32).unite("px")
+/// The parameters common to all Texture nodes, with their default values.
+pub fn common_params() -> Vec<ParamDef> {
+    let side = |id: &str, label: &str, v: u32| {
+        ParamDef::new(id, label, ParamValue::Int(v as i32)).range(1.0, SIDE_MAX as f32).unit("px")
     };
     vec![
-        ParamDef::new(PARAM_RESOLUTION, "Résolution", ParamValue::Int(ModeResolution::Heritee as i32))
-            .choix(&["Héritée de l'entrée", "Projet", "Fixée"]),
-        cote(PARAM_LARGEUR, "Largeur", RESOLUTION_PROJET_DEFAUT[0]),
-        cote(PARAM_HAUTEUR, "Hauteur", RESOLUTION_PROJET_DEFAUT[1]),
-        ParamDef::new(PARAM_FORMAT, "Format", ParamValue::Int(FormatTexture::Rgba16Float as i32))
-            .choix(&["RGBA 16 bits flottant", "RGBA 8 bits"]),
+        ParamDef::new(PARAM_RESOLUTION, "Résolution", ParamValue::Int(ResolutionMode::Inherited as i32))
+            .choices(&["Héritée de l'entrée", "Projet", "Fixée"]),
+        side(PARAM_WIDTH, "Largeur", DEFAULT_PROJECT_RESOLUTION[0]),
+        side(PARAM_HEIGHT, "Hauteur", DEFAULT_PROJECT_RESOLUTION[1]),
+        ParamDef::new(PARAM_FORMAT, "Format", ParamValue::Int(TextureFormat::Rgba16Float as i32))
+            .choices(&["RGBA 16 bits flottant", "RGBA 8 bits"]),
     ]
 }
 
-pub(crate) fn resolution_valide(r: [u32; 2]) -> bool {
-    r.iter().all(|c| (1..=COTE_MAX).contains(c))
+pub(crate) fn is_valid_resolution(r: [u32; 2]) -> bool {
+    r.iter().all(|c| (1..=SIDE_MAX).contains(c))
 }
 
 impl Graph {
-    /// Paramètre entier d'un nœud, ou sa valeur par défaut.
-    fn param_entier(&self, id: NodeId, param: &str) -> Option<i32> {
+    /// Integer parameter of a node, or its default value.
+    fn int_param(&self, id: NodeId, param: &str) -> Option<i32> {
         let n = self.node(id)?;
         let v = match n.params.get(param) {
             Some(v) => v.clone(),
-            None => registry().get(&n.kind)?.parametre(param)?.defaut.clone(),
+            None => registry().get(&n.kind)?.param(param)?.default.clone(),
         };
         match v {
             ParamValue::Int(i) => Some(i),
@@ -115,73 +115,73 @@ impl Graph {
         }
     }
 
-    /// Nœud relié à la première entrée Texture de `id` (ordre des entrées de la définition).
-    pub fn premiere_entree_texture(&self, id: NodeId) -> Option<NodeId> {
+    /// Node linked to the first Texture input of `id` (order of the inputs of the definition).
+    pub fn first_texture_input(&self, id: NodeId) -> Option<NodeId> {
         let def = registry().get(&self.node(id)?.kind)?;
-        def.entrees.iter().filter(|p| p.type_ == PortType::Texture).find_map(|p| {
-            self.source_effective(&crate::PortRef { node: id, port: p.nom.clone() })
+        def.inputs.iter().filter(|p| p.type_ == PortType::Texture).find_map(|p| {
+            self.effective_source(&crate::PortRef { node: id, port: p.name.clone() })
         })
     }
 
-    /// Résolution et format de la texture produite par `id` (`None` si le nœud ne produit
-    /// pas de texture), pour une résolution de projet `projet`. `amont` donne ceux des
-    /// nœuds amont déjà résolus : le moteur s'en sert en suivant l'ordre topologique.
-    pub fn resoudre_sortie_texture(
+    /// Resolution and format of the texture produced by `id` (`None` if the node produces
+    /// no texture), for a project resolution `project`. `upstream` gives those of the
+    /// upstream nodes already resolved: the engine uses it by following the topological order.
+    pub fn resolve_texture_output(
         &self,
         id: NodeId,
-        projet: [u32; 2],
-        amont: impl Fn(NodeId) -> Option<SortieTexture>,
-    ) -> Option<SortieTexture> {
+        project: [u32; 2],
+        upstream: impl Fn(NodeId) -> Option<TextureOutput>,
+    ) -> Option<TextureOutput> {
         let n = self.node(id)?;
-        if !registry().get(&n.kind)?.produit_une_texture() {
+        if !registry().get(&n.kind)?.produces_texture() {
             return None;
         }
-        let format = FormatTexture::depuis_entier(self.param_entier(id, PARAM_FORMAT).unwrap_or(0));
-        let [pl, ph] = projet;
-        let (largeur, hauteur) = match ModeResolution::depuis_entier(self.param_entier(id, PARAM_RESOLUTION).unwrap_or(0)) {
-            ModeResolution::Projet => (pl, ph),
-            ModeResolution::Fixee => {
-                let c = |p| self.param_entier(id, p).unwrap_or(1).clamp(1, COTE_MAX as i32) as u32;
-                (c(PARAM_LARGEUR), c(PARAM_HAUTEUR))
+        let format = TextureFormat::from_int(self.int_param(id, PARAM_FORMAT).unwrap_or(0));
+        let [pl, ph] = project;
+        let (width, height) = match ResolutionMode::from_int(self.int_param(id, PARAM_RESOLUTION).unwrap_or(0)) {
+            ResolutionMode::Project => (pl, ph),
+            ResolutionMode::Fixed => {
+                let c = |p| self.int_param(id, p).unwrap_or(1).clamp(1, SIDE_MAX as i32) as u32;
+                (c(PARAM_WIDTH), c(PARAM_HEIGHT))
             }
-            ModeResolution::Heritee => {
-                let base = match self.premiere_entree_texture(id).and_then(amont) {
-                    Some(s) => (s.largeur, s.hauteur),
+            ResolutionMode::Inherited => {
+                let base = match self.first_texture_input(id).and_then(upstream) {
+                    Some(s) => (s.width, s.height),
                     None => (pl, ph),
                 };
-                self.cadre(id, base)
+                self.framed(id, base)
             }
         };
-        Some(SortieTexture { largeur, hauteur, format })
+        Some(TextureOutput { width, height, format })
     }
 
-    /// Valeur d'un paramètre (celle du nœud, sinon le défaut du registre).
-    fn valeur_parametre(&self, id: NodeId, param: &str) -> Option<ParamValue> {
+    /// Value of a parameter (the node one, otherwise the registry default).
+    fn param_value(&self, id: NodeId, param: &str) -> Option<ParamValue> {
         let n = self.node(id)?;
         match n.params.get(param) {
             Some(v) => Some(v.clone()),
-            None => registry().get(&n.kind)?.parametre(param).map(|p| p.defaut.clone()),
+            None => registry().get(&n.kind)?.param(param).map(|p| p.default.clone()),
         }
     }
 
-    /// Taille `base` ajustée au recadrage du nœud, s'il en a un (sinon `base` telle quelle).
-    fn cadre(&self, id: NodeId, (largeur, hauteur): (u32, u32)) -> (u32, u32) {
-        let Some(cadrage) = self.node(id).and_then(|n| registry().get(&n.kind)).and_then(|d| d.cadrage.clone()) else {
-            return (largeur, hauteur);
+    /// Size `base` adjusted to the crop of the node, if it has one (otherwise `base` as is).
+    fn framed(&self, id: NodeId, (width, height): (u32, u32)) -> (u32, u32) {
+        let Some(framing) = self.node(id).and_then(|n| registry().get(&n.kind)).and_then(|d| d.framing.clone()) else {
+            return (width, height);
         };
-        let proportion = |param: &str| match self.valeur_parametre(id, param) {
+        let proportion = |param: &str| match self.param_value(id, param) {
             Some(ParamValue::Float(f)) => f,
             Some(ParamValue::Int(i)) => i as f32,
             _ => 0.0,
         };
-        let l = (largeur as f32 * (1.0 - proportion(&cadrage.gauche) - proportion(&cadrage.droite)).max(0.0)).round();
-        let h = (hauteur as f32 * (1.0 - proportion(&cadrage.haut) - proportion(&cadrage.bas)).max(0.0)).round();
-        ((l as u32).clamp(1, COTE_MAX), (h as u32).clamp(1, COTE_MAX))
+        let l = (width as f32 * (1.0 - proportion(&framing.left) - proportion(&framing.right)).max(0.0)).round();
+        let h = (height as f32 * (1.0 - proportion(&framing.top) - proportion(&framing.bottom)).max(0.0)).round();
+        ((l as u32).clamp(1, SIDE_MAX), (h as u32).clamp(1, SIDE_MAX))
     }
 
-    /// Comme [`Graph::resoudre_sortie_texture`] avec la résolution du projet, en résolvant
-    /// l'amont récursivement.
-    pub fn sortie_texture(&self, id: NodeId) -> Option<SortieTexture> {
-        self.resoudre_sortie_texture(id, self.resolution(), |amont| self.sortie_texture(amont))
+    /// Like [`Graph::resolve_texture_output`] with the project resolution, resolving the
+    /// upstream recursively.
+    pub fn texture_output(&self, id: NodeId) -> Option<TextureOutput> {
+        self.resolve_texture_output(id, self.resolution(), |upstream| self.texture_output(upstream))
     }
 }

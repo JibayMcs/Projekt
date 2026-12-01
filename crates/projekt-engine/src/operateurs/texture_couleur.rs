@@ -1,4 +1,4 @@
-//! `texture.couleur` : la texture de sortie est effacée avec la couleur choisie.
+//! `texture.color` : la texture de sortie est effacée avec la couleur choisie.
 
 use crate::{Contexte, Operateur, Resultat, operateur};
 
@@ -8,10 +8,10 @@ struct Couleur;
 impl Operateur for Couleur {
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
-        let c = ctx.params.couleur("couleur");
+        let c = ctx.params.couleur("color");
         ctx.effacer(&sortie.vue, c);
         Ok(Resultat::Image)
     }
 }
 
-operateur!("texture.couleur", Couleur);
+operateur!("texture.color", Couleur);

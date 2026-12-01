@@ -1,4 +1,4 @@
-//! `canaux.bruit` : bruit doux 1D (bruit de valeur interpolé), borné à `[-amplitude, amplitude]`.
+//! `channels.noise` : bruit doux 1D (bruit de valeur interpolé), borné à `[-amplitude, amplitude]`.
 //! Déterministe en fonction du temps et de la graine.
 
 use crate::{Contexte, Operateur, Resultat, operateur};
@@ -33,13 +33,13 @@ impl Operateur for Bruit {
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let p = ctx.params;
-        let graine = p.entier("graine").max(0) as u32;
-        let v = bruit(ctx.temps * p.float("vitesse"), graine) * p.float("amplitude");
-        Ok(Resultat::Canaux(vec![("bruit".to_string(), v)]))
+        let graine = p.entier("seed").max(0) as u32;
+        let v = bruit(ctx.temps * p.float("speed"), graine) * p.float("amplitude");
+        Ok(Resultat::Canaux(vec![("noise".to_string(), v)]))
     }
 }
 
-operateur!("canaux.bruit", Bruit);
+operateur!("channels.noise", Bruit);
 
 #[cfg(test)]
 mod tests {
@@ -47,14 +47,14 @@ mod tests {
     use projekt_graph::{Graph, History, NodeId, ParamValue};
 
     fn canal(e: &crate::Engine, n: NodeId) -> f32 {
-        e.canaux(n).iter().find(|(k, _)| k == "bruit").unwrap().1
+        e.canaux(n).iter().find(|(k, _)| k == "noise").unwrap().1
     }
 
     #[test]
     fn borne_deterministe_et_variable() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let b = ajouter(&mut g, "canaux.bruit");
+        let b = ajouter(&mut g, "channels.noise");
         param(&mut g, b, "amplitude", ParamValue::Float(2.0));
         let mut valeurs = Vec::new();
         for k in 0..50 {
@@ -73,14 +73,14 @@ mod tests {
     fn amplitude_nulle_donne_zero_et_graine_change_le_bruit() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let b = ajouter(&mut g, "canaux.bruit");
+        let b = ajouter(&mut g, "channels.noise");
         param(&mut g, b, "amplitude", ParamValue::Float(0.0));
         e.evaluate(g.graph(), 1.3, &[b]).unwrap();
         assert_eq!(canal(&e, b), 0.0);
         param(&mut g, b, "amplitude", ParamValue::Float(1.0));
         e.evaluate(g.graph(), 1.3, &[b]).unwrap();
         let sans_graine = canal(&e, b);
-        crate::tests::entier(&mut g, b, "graine", 42);
+        crate::tests::entier(&mut g, b, "seed", 42);
         e.evaluate(g.graph(), 1.3, &[b]).unwrap();
         assert_ne!(canal(&e, b), sans_graine);
     }

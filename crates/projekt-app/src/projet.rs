@@ -254,7 +254,7 @@ mod tests {
         let p = Projet::demo();
         let g = p.history.graph();
         let kinds: Vec<&str> = g.nodes().map(|n| n.kind.as_str()).collect();
-        for k in ["texture.bruit", "texture.shader", "texture.mix", "sortie.ecran"] {
+        for k in ["texture.noise", "texture.shader", "texture.mix", "output.screen"] {
             assert!(kinds.contains(&k), "{k} manquant");
         }
         assert_eq!(g.links().count(), 4);
@@ -266,7 +266,7 @@ mod tests {
         let chemin = d.join("a.projekt");
         let mut p = Projet::demo();
         let n = p.history.graph().nodes().find(|n| n.kind == "texture.mix").unwrap().id;
-        p.history.apply(Command::SetParam { node: n, param: "facteur".into(), value: ParamValue::Float(0.25) }).unwrap();
+        p.history.apply(Command::SetParam { node: n, param: "factor".into(), value: ParamValue::Float(0.25) }).unwrap();
         assert!(p.modifie());
         p.enregistrer_sous(&chemin).unwrap();
         assert!(!p.modifie());
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(p.chemin.as_deref(), Some(chemin.as_path()));
         assert!(!p.modifie());
         let cree = std::fs::read_to_string(&chemin).unwrap();
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [1.0, 2.0], name: None }).unwrap();
         assert!(p.a_sauvegarder_auto());
         p.sauvegarde_auto(&c).unwrap();
         assert_eq!(std::fs::read_to_string(&chemin).unwrap(), cree, "l'auto-enregistrement ne touche pas le fichier de l'utilisateur");
@@ -302,7 +302,7 @@ mod tests {
         std::fs::write(&chemin, &original).unwrap();
         let c = Configuration::dans(d.join("config"));
         let mut p = Projet::ouvrir(&chemin).unwrap();
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [1.0, 2.0], name: None }).unwrap();
         p.sauvegarde_auto(&c).unwrap();
         assert_eq!(std::fs::read_to_string(&chemin).unwrap(), original, "le fichier de l'utilisateur est intact");
         assert!(p.modifie(), "la modification reste non enregistrée");
@@ -318,7 +318,7 @@ mod tests {
         let chemin = d.join("a.projekt");
         std::fs::write(&chemin, "ancien contenu").unwrap();
         let mut courant = Projet::depuis_graphe(Projet::demo().history.graph().clone(), Some(chemin.clone()));
-        courant.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        courant.history.apply(Command::AddNode { kind: "texture.color".into(), position: [1.0, 2.0], name: None }).unwrap();
         let mut principal = None;
         enregistrer_document(&mut courant, &mut principal, None).unwrap();
         assert_eq!(Projet::ouvrir(&chemin).unwrap().history.graph(), courant.history.graph());
@@ -345,7 +345,7 @@ mod tests {
         let (mut p, avertissement) = c.charger_session();
         assert!(avertissement.is_none());
         assert!(p.chemin.is_none());
-        let id = p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [1.0, 2.0], nom: None }).unwrap();
+        let id = p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [1.0, 2.0], name: None }).unwrap();
         assert!(p.a_sauvegarder_auto());
         p.sauvegarde_auto(&c).unwrap();
         assert!(!p.a_sauvegarder_auto());
@@ -383,12 +383,12 @@ mod tests {
         p.enregistrer_sous(&chemin).unwrap();
         assert!(!p.modifie());
         let n = p.history.graph().nodes().find(|n| n.kind == "texture.mix").unwrap().id;
-        p.history.apply(Command::SetParam { node: n, param: "facteur".into(), value: ParamValue::Float(0.25) }).unwrap();
+        p.history.apply(Command::SetParam { node: n, param: "factor".into(), value: ParamValue::Float(0.25) }).unwrap();
         assert!(p.modifie());
         p.history.undo().unwrap();
         assert!(!p.modifie());
         // Un ajout annulé laisse le compteur d'identifiants avancé, mais le contenu est le même.
-        p.history.apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None }).unwrap();
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
         assert!(p.modifie());
         p.history.undo().unwrap();
         assert!(!p.modifie());
@@ -401,8 +401,8 @@ mod tests {
     fn la_resolution_du_projet_compte_comme_une_modification() {
         let mut p = Projet::demo();
         // La démo, enregistrée avant le réglage, garde la résolution avec laquelle elle a été conçue.
-        assert_eq!(p.history.graph().resolution(), projekt_graph::resolution::RESOLUTION_HISTORIQUE);
-        assert_eq!(Projet::vide().history.graph().resolution(), projekt_graph::resolution::RESOLUTION_PROJET_DEFAUT);
+        assert_eq!(p.history.graph().resolution(), projekt_graph::resolution::LEGACY_RESOLUTION);
+        assert_eq!(Projet::vide().history.graph().resolution(), projekt_graph::resolution::DEFAULT_PROJECT_RESOLUTION);
         assert!(!p.modifie());
         p.history.apply(Command::SetResolution { resolution: [1920, 1080] }).unwrap();
         assert!(p.modifie());
@@ -419,12 +419,12 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         std::fs::write(&chemin, ancien.history.graph().to_json()).unwrap();
         let mut p = Projet::ouvrir(&chemin).unwrap();
-        assert!(p.history.graph().ableton().est_vide());
+        assert!(p.history.graph().ableton().is_empty());
         assert!(!p.modifie());
 
         let reglages = projekt_graph::Ableton {
             scenes: vec!["intro.projekt".into(), "drop.projekt".into()],
-            noms_slots: [(1, "Kick".to_string())].into_iter().collect(),
+            slot_names: [(1, "Kick".to_string())].into_iter().collect(),
         };
         p.history.apply(Command::SetAbleton { ableton: reglages.clone() }).unwrap();
         assert!(p.modifie(), "un réglage Ableton est une modification");
@@ -450,7 +450,7 @@ mod tests {
     fn graphe_principal(scenes: &[&str]) -> Graph {
         let table = Ableton {
             scenes: scenes.iter().map(|s| s.to_string()).collect(),
-            noms_slots: BTreeMap::from([(1, "Kick".to_string())]),
+            slot_names: BTreeMap::from([(1, "Kick".to_string())]),
         };
         let mut h = History::new(Graph::new());
         h.apply(Command::SetAbleton { ableton: table }).unwrap();
@@ -479,7 +479,7 @@ mod tests {
         let p = principal.as_ref().unwrap();
         assert_eq!(p.chemin, Some(dossier.join("principal.projekt")));
         assert_eq!(p.history.graph().ableton().scenes, ["scenes/intro.projekt", "scenes/drop.projekt"]);
-        assert_eq!(p.history.graph().ableton().noms_slots.get(&1).map(String::as_str), Some("Kick"));
+        assert_eq!(p.history.graph().ableton().slot_names.get(&1).map(String::as_str), Some("Kick"));
         assert!(!p.modifie(), "le principal n'a pas été touché par les chargements");
 
         // La commande « scène » du Master reste valable après deux chargements.
@@ -502,7 +502,7 @@ mod tests {
 
         courant
             .history
-            .apply(Command::AddNode { kind: "texture.couleur".into(), position: [0.0, 0.0], nom: None })
+            .apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None })
             .unwrap();
         assert!(courant.modifie(), "l'édition est dans la scène");
         assert!(!principal.as_ref().unwrap().modifie(), "pas dans le projet principal");

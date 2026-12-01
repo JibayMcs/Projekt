@@ -58,7 +58,7 @@ valeur = canal x échelle + décalage
 
 On veut que le rayon du flou varie de 2 à 30 pixels, tout seul.
 
-1. Ajoutez un nœud **LFO** (`valeur.lfo`, un oscillateur). Il a une `forme` (sinus, triangle, carré, dent de scie), une `frequence` en Hz et une `amplitude`.
+1. Ajoutez un nœud **LFO** (`value.lfo`, un oscillateur). Il a une `forme` (sinus, triangle, carré, dent de scie), une `frequence` en Hz et une `amplitude`.
 2. Cliquez sur le nœud **Flou**. Dans le panneau de droite, sous le paramètre **Rayon**, cliquez sur **Lier à un canal**.
 3. Choisissez le nœud source (votre LFO) et son canal.
 4. Réglez **Échelle** et **Décalage**. Si le LFO va de -1 à 1, une échelle de 14 et un décalage de 16 donnent : -1 x 14 + 16 = 2, et 1 x 14 + 16 = 30. Le rayon oscille entre 2 et 30.
@@ -74,11 +74,11 @@ Un paramètre modulé est affiché en vert dans la liste « Modulations » du pa
 
 Tous les nœuds de la catégorie Canaux, Ableton ou Audio :
 
-- **Analyse audio** (`audio.analyse`) : `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`.
+- **Analyse audio** (`audio.analysis`) : `basses`, `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`.
 - **Ableton transport** (`ableton.transport`) : `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse`.
-- **Horloge** (`canaux.horloge`) : un tempo réglable (`tempo`, `numerateur`, `denominateur`), sans Ableton.
-- **Constante** (`canaux.constante`) : des valeurs fixes que vous nommez, par exemple `valeur = 1`.
-- **Lissage** (`canaux.lissage`) : adoucit un canal trop nerveux (`montee`, `descente`).
+- **Horloge** (`channels.clock`) : un tempo réglable (`tempo`, `numerateur`, `denominateur`), sans Ableton.
+- **Constante** (`channels.constant`) : des valeurs fixes que vous nommez, par exemple `valeur = 1`.
+- **Lissage** (`channels.smoothing`) : adoucit un canal trop nerveux (`montee`, `descente`).
 
 Pour la musique, voir la section [Son et Ableton](../../musique/).
 

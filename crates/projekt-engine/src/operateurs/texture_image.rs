@@ -98,7 +98,7 @@ impl Operateur for Image {
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let sortie = ctx.texture_sortie()?;
-        let fichier = ctx.params.texte("fichier");
+        let fichier = ctx.params.texte("file");
         if fichier.trim().is_empty() {
             self.chemin = None;
             self.chargee = None;
@@ -135,7 +135,7 @@ impl Operateur for Image {
             // Jamais lue : l'erreur est portée par le nœud, sortie transparente.
             return Err(self.echec.clone().unwrap_or_else(|| "image illisible".into()));
         };
-        let ajustement = Ajustement::depuis_entier(ctx.params.entier("ajustement"));
+        let ajustement = Ajustement::depuis_entier(ctx.params.entier("fit"));
         let echelle = ajustement.echelle((c.largeur, c.hauteur), (sortie.largeur, sortie.hauteur));
         let cle = [echelle[0].to_bits(), echelle[1].to_bits()];
         let courant = Dessin { sortie: sortie.texture.clone(), echelle: cle };
@@ -192,7 +192,7 @@ mod tests {
         attendu.save(d.join("motif.png")).unwrap();
         let mut g = History::new(Graph::new());
         let n = ajouter(&mut g, "texture.image");
-        param(&mut g, n, "fichier", ParamValue::Texte(d.join("motif.png").to_string_lossy().into_owned()));
+        param(&mut g, n, "file", ParamValue::Text(d.join("motif.png").to_string_lossy().into_owned()));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_eq!(e.erreur(n), None);
         let lu = e.read_rgba8(n).unwrap();
@@ -215,13 +215,13 @@ mod tests {
         e.set_dossier_projet(Some(&d));
         let mut g = History::new(Graph::new());
         let n = ajouter(&mut g, "texture.image");
-        param(&mut g, n, "fichier", ParamValue::Texte("media/a.webp".into()));
+        param(&mut g, n, "file", ParamValue::Text("media/a.webp".into()));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_eq!(e.erreur(n), None);
         let lu = e.read_rgba8(n).unwrap();
         assert!(lu.enumerate_pixels().all(|(x, y, p)| p == attendu.get_pixel(x, y)), "WebP sans perte");
         // JPEG : avec perte, à quelques niveaux près en moyenne.
-        param(&mut g, n, "fichier", ParamValue::Texte("media/a.jpg".into()));
+        param(&mut g, n, "file", ParamValue::Text("media/a.jpg".into()));
         e.evaluate(g.graph(), 0.1, &[n]).unwrap();
         assert_eq!(e.erreur(n), None);
         let lu = e.read_rgba8(n).unwrap();
@@ -241,7 +241,7 @@ mod tests {
         image::RgbaImage::from_pixel(64, 36, image::Rgba([255, 0, 0, 255])).save(&f).unwrap();
         let mut g = History::new(Graph::new());
         let n = ajouter(&mut g, "texture.image");
-        param(&mut g, n, "fichier", ParamValue::Texte(f.to_string_lossy().into_owned()));
+        param(&mut g, n, "file", ParamValue::Text(f.to_string_lossy().into_owned()));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_eq!(e.read_rgba8(n).unwrap().get_pixel(5, 5).0, [255, 0, 0, 255]);
         // Même fichier, autre contenu (taille de fichier différente) : rechargé après le délai de contrôle.
@@ -266,16 +266,16 @@ mod tests {
         image::RgbaImage::from_pixel(64, 32, image::Rgba([255, 0, 0, 255])).save(d.join("r.png")).unwrap();
         let mut g = History::new(Graph::new());
         let n = ajouter(&mut g, "texture.image");
-        param(&mut g, n, "fichier", ParamValue::Texte(d.join("r.png").to_string_lossy().into_owned()));
+        param(&mut g, n, "file", ParamValue::Text(d.join("r.png").to_string_lossy().into_owned()));
         // Tout montrer : bandes transparentes en haut et en bas.
-        param(&mut g, n, "ajustement", ParamValue::Int(1));
+        param(&mut g, n, "fit", ParamValue::Int(1));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         let i = e.read_rgba8(n).unwrap();
         assert_eq!(i.get_pixel(32, 0).0[3], 0);
         assert_eq!(i.get_pixel(32, 18).0, [255, 0, 0, 255]);
         // Remplir et étirer : tout est couvert.
         for choix in [0, 2] {
-            param(&mut g, n, "ajustement", ParamValue::Int(choix));
+            param(&mut g, n, "fit", ParamValue::Int(choix));
             e.evaluate(g.graph(), 0.0, &[n]).unwrap();
             let i = e.read_rgba8(n).unwrap();
             assert!(i.pixels().all(|p| p.0 == [255, 0, 0, 255]), "ajustement {choix}");

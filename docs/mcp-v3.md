@@ -138,7 +138,7 @@ dans la liste des outils.
 | `get_errors` | Erreurs par nœud (évalue le graphe d'abord). |
 | `snapshot` | Image PNG d'un nœud (`noeud`) ou de la sortie, au temps de la dernière image ; `taille_max` borne le plus grand côté (512 par défaut, 2048 au plus). |
 | `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`temps` en secondes, ou `position` en noires Ableton), sans changer l'état visible. |
-| `transport` | Lecture, pause ou `aller_a` (position en secondes) d'un Lecteur audio (`audio.lecteur`). |
+| `transport` | Lecture, pause ou `aller_a` (position en secondes) d'un Lecteur audio (`audio.player`). |
 | `get_canaux` | Valeurs courantes des canaux des nœuds Canaux (`noeuds` optionnel : tous par défaut). |
 | `undo` / `redo` | Annule / rétablit la dernière modification du MCP. `force` (faux par défaut) permet de passer outre le refus sur un geste de l'utilisateur. |
 | `save_project` | Enregistre le projet ouvert, dans `chemin` s'il est donné (`.projekt` uniquement, dossier existant), sinon dans son fichier. Écrase un autre fichier seulement avec `ecraser=true`. |
@@ -150,7 +150,7 @@ dans la liste des outils.
 ### Lire un nœud (`describe_node`)
 
 ```json
-{"id": 9, "kind": "geometrie.transformation", "libelle_type": "Transformation 3D", "nom": "Orbite",
+{"id": 9, "kind": "geometry.transform", "libelle_type": "Transformation 3D", "nom": "Orbite",
  "composant": null, "erreur": null,
  "parametres": [
    {"id": "position_x", "libelle": "Position X", "type": "Float", "valeur": 1.5, "defaut": 0.0,
@@ -253,12 +253,12 @@ son nom et sa valeur :
 
 ```json
 {"noeuds": [
-  {"id": 4, "nom": "LFO grave", "kind": "valeur.lfo", "canaux": [{"nom": "valeur", "valeur": 0.42}]},
-  {"id": 7, "nom": "Analyse", "kind": "audio.analyse", "canaux": [{"nom": "basses", "valeur": 0.1}]}
+  {"id": 4, "nom": "LFO grave", "kind": "value.lfo", "canaux": [{"nom": "valeur", "valeur": 0.42}]},
+  {"id": 7, "nom": "Analyse", "kind": "audio.analysis", "canaux": [{"nom": "basses", "valeur": 0.1}]}
 ]}
 ```
 
-`audio.analyse` ne fournit ses canaux qu'avec une entrée audio ouverte : sans entrée, le nœud est listé
+`audio.analysis` ne fournit ses canaux qu'avec une entrée audio ouverte : sans entrée, le nœud est listé
 avec `canaux` vide. `noeuds` demande des nœuds précis : un identifiant inconnu, ou d'un nœud qui ne produit
 pas de canaux, est une erreur. Sans GPU, l'outil répond par une erreur claire.
 
@@ -302,8 +302,8 @@ Chaque commande est un objet avec un champ `op`. Un nœud se désigne par son id
 ```json
 {
   "commandes": [
-    {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [1, 0, 0.2, 1]}},
-    {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s", "position": [240, 0]},
+    {"op": "ajouter_noeud", "kind": "texture.color", "ref": "c", "params": {"couleur": [1, 0, 0.2, 1]}},
+    {"op": "ajouter_noeud", "kind": "output.screen", "ref": "s", "position": [240, 0]},
     {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}},
     {"op": "regler_parametre", "noeud": "c", "param": "couleur", "valeur": [0, 1, 0, 1]}
   ]

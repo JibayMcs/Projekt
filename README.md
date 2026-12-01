@@ -99,7 +99,7 @@ Aide liste les raccourcis.
 ## Composants (sous-graphes)
 
 Comme les COMP de TouchDesigner, un nœud `composant` contient un graphe. Ses ports sont les
-nœuds `composant.entree` et `composant.sortie` qu'il contient : le nom du nœud est le nom du
+nœuds `component.input` et `component.output` qu'il contient : le nom du nœud est le nom du
 port, son paramètre `type` (Texture, Canaux, Géométrie, Valeur) son type. Ctrl+G groupe la
 sélection en composant (les liens qui traversent la sélection deviennent des ports),
 Ctrl+Maj+G dégroupe ; un double-clic sur le titre d'un composant y entre, le fil d'Ariane
@@ -125,7 +125,7 @@ d'annulation ; voir `projekt_graph::FichierComposant` et `crates/projekt-app/src
 
 ## Sorties
 
-Chaque nœud `sortie.ecran` a sa fenêtre (menu Sortie, ou panneau du nœud) et son écran,
+Chaque nœud `output.screen` a sa fenêtre (menu Sortie, ou panneau du nœud) et son écran,
 choisi par son paramètre `ecran` (0 : celui de la fenêtre). F11 bascule en plein écran les
 sorties ouvertes. Les écrans viennent de `EnumDisplayMonitors` sous Windows (l'ordre de
 winit), de `xrandr --listmonitors` sous Linux (`crates/projekt-app/src/ecrans.rs`).
@@ -200,7 +200,7 @@ sans état Ableton (valeurs neutres).
   datamosh qui reçoit les vecteurs de mouvement du codec (sortie « mouvement » du composant
   Source, une cellule de 8 x 8 pixels par vecteur, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
   l'attaque des basses déclenche les particules (explosion) et le datamosh (image figée). Ces
-  canaux viennent de `audio.analyse` sur « sortie système ». La carte de couleurs suit la phase
+  canaux viennent de `audio.analysis` sur « sortie système ». La carte de couleurs suit la phase
   de la mesure du transport Ableton (`bar`) : sans Live, elle reste à sa valeur de base.
 
   Le nœud vidéo est en mode « Calé sur l'horloge du projet » : il attend l'image voulue, donc un

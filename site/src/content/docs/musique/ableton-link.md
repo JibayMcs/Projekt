@@ -77,7 +77,7 @@ Ajoutez ces nœuds (catégorie Ableton) et reliez leurs canaux aux paramètres �
 | Nœud | Réglages | Canaux |
 | --- | --- | --- |
 | `ableton.transport` | `relache` (durée de décroissance du `pulse`) | `playing`, `bpm`, `beats`, `beat`, `bar`, `pulse` |
-| `ableton.niveau` | `slot` | `rms`, `peak` |
+| `ableton.level` | `slot` | `rms`, `peak` |
 | `ableton.notes` | `slot`, `note`, `mode`, `attaque`, `relache` | `valeur`, `velocite`, `note` |
 | `ableton.macros` | `slot` | `macro1` à `macro8` |
 | `ableton.presence` | `slot` | `presence` (1 si le plugin du slot répond) |
@@ -86,7 +86,7 @@ Ajoutez ces nœuds (catégorie Ableton) et reliez leurs canaux aux paramètres �
 
 Le tempo et la position du morceau. `beat` fait un tour de 0 à 1 à chaque temps, `bar` à chaque mesure, `pulse` vaut 1 à chaque temps puis retombe en `relache` secondes.
 
-### ableton.niveau
+### ableton.level
 
 Le niveau de la piste du slot choisi (il faut un Projekt Link FX sur cette piste). `rms` est le niveau moyen, `peak` la crête.
 

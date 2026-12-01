@@ -1,7 +1,10 @@
 {
- "version": 1,
- "resolution": [1920, 1080],
- "next_id": 1,
- "nodes": {},
- "links": []
+  "version": 2,
+  "resolution": [
+    1920,
+    1080
+  ],
+  "next_id": 1,
+  "nodes": {},
+  "links": []
 }

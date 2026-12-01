@@ -1,4 +1,4 @@
-//! `audio.lecteur` : lit un fichier audio (mp3, wav, flac, ogg), le joue sur une sortie audio
+//! `audio.player` : lit un fichier audio (mp3, wav, flac, ogg), le joue sur une sortie audio
 //! et publie transport et analyse du son du fichier (voir `projekt_audio::FilePlayer`).
 //!
 //! Canaux : `playing` (0/1), `bpm`, `beats`, `beat`, `bar`, `pulse` (mêmes noms et mêmes
@@ -12,7 +12,7 @@
 //!   interne fait avancer la lecture ; la sortie est réessayée toutes les
 //!   [`DELAI_NOUVEL_ESSAI`].
 //! - `lecture` et `depart` agissent quand leur valeur change (un lien qui les pilote marche
-//!   donc) : on peut aussi lancer `lecture`, `pause` et `aller_a` par
+//!   donc) : on peut aussi lancer `play`, `pause` et `seek` par
 //!   [`crate::Engine::commande`] (interface, MCP), sans toucher aux paramètres.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -26,7 +26,7 @@ use crate::{Contexte, Operateur, Params, Resultat, operateur};
 /// Délai entre deux tentatives d'ouverture de la sortie audio.
 pub const DELAI_NOUVEL_ESSAI: Duration = Duration::from_secs(5);
 
-const CANAUX_TRANSPORT: [&str; 8] = ["playing", "bpm", "beats", "beat", "bar", "pulse", "position", "duree"];
+const CANAUX_TRANSPORT: [&str; 8] = ["playing", "bpm", "beats", "beat", "bar", "pulse", "position", "duration"];
 
 struct Chargement {
     fichier: String,
@@ -97,7 +97,7 @@ impl Operateur for LecteurAudio {
     }
 
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
-        let fichier = ctx.params.texte("fichier");
+        let fichier = ctx.params.texte("file");
         if fichier != self.fichier {
             self.demarrer_chargement(&fichier, ctx);
         }
@@ -107,7 +107,7 @@ impl Operateur for LecteurAudio {
         }
         let maintenant = Instant::now();
         let bpm = f64::from(ctx.params.float("tempo")).max(1.0);
-        let vitesse = f64::from(ctx.params.float("vitesse").max(0.0));
+        let vitesse = f64::from(ctx.params.float("speed").max(0.0));
         let Some(lecteur) = self.lecteur.as_mut() else {
             return Ok(Resultat::Canaux(
                 CANAUX_TRANSPORT.iter().chain(CHANNEL_NAMES.iter()).map(|n| (n.to_string(), 0.0)).collect(),
@@ -125,16 +125,16 @@ impl Operateur for LecteurAudio {
             self.derniere_tentative = Some(maintenant);
         }
 
-        lecteur.set_loop(ctx.params.booleen("boucle"));
+        lecteur.set_loop(ctx.params.booleen("loop"));
         lecteur.set_speed(vitesse as f32);
         lecteur.set_volume(ctx.params.float("volume"));
-        lecteur.set_muted(ctx.params.booleen("muet"));
-        let depart = ctx.params.float("depart");
+        lecteur.set_muted(ctx.params.booleen("muted"));
+        let depart = ctx.params.float("start");
         if self.depart_prec != Some(depart) {
             lecteur.seek(f64::from(depart));
             self.depart_prec = Some(depart);
         }
-        let lecture = ctx.params.booleen("lecture");
+        let lecture = ctx.params.booleen("playing");
         if self.lecture_prec != Some(lecture) {
             if lecture {
                 lecteur.play();
@@ -148,9 +148,9 @@ impl Operateur for LecteurAudio {
         let (beats, beat, bar, pulse) = projekt_audio::transport(
             lecteur.position(),
             bpm,
-            f64::from(ctx.params.float("decalage")),
+            f64::from(ctx.params.float("offset")),
             f64::from(ctx.params.entier("signature").max(1)),
-            f64::from(ctx.params.float("relache")),
+            f64::from(ctx.params.float("release")),
             vitesse,
         );
         let transport = [
@@ -190,16 +190,16 @@ impl Operateur for LecteurAudio {
     fn commande(&mut self, nom: &str, valeur: f32) -> Result<(), String> {
         let l = self.lecteur.as_mut().ok_or("aucun fichier audio chargé dans ce nœud")?;
         match nom {
-            "lecture" => l.play(),
+            "play" => l.play(),
             "pause" => l.pause(),
-            "aller_a" => l.seek(f64::from(valeur)),
-            autre => return Err(format!("commande inconnue : {autre} (lecture, pause, aller_a)")),
+            "seek" => l.seek(f64::from(valeur)),
+            autre => return Err(format!("commande inconnue : {autre} (play, pause, seek)")),
         }
         Ok(())
     }
 }
 
-operateur!("audio.lecteur", LecteurAudio);
+operateur!("audio.player", LecteurAudio);
 
 #[cfg(test)]
 mod tests {
@@ -248,15 +248,15 @@ mod tests {
                 return;
             };
             let mut g = History::new(Graph::new());
-            let n = ajouter(&mut g, "audio.lecteur");
-            param(&mut g, n, "fichier", ParamValue::Texte(chemin.display().to_string()));
+            let n = ajouter(&mut g, "audio.player");
+            param(&mut g, n, "file", ParamValue::Text(chemin.display().to_string()));
             // Sortie absente : le test ne joue jamais de son et passe par l'horloge interne.
-            param(&mut g, n, "device", ParamValue::Texte("projekt-test-sortie-absente".into()));
+            param(&mut g, n, "device", ParamValue::Text("projekt-test-sortie-absente".into()));
             param(&mut g, n, "tempo", ParamValue::Float(120.0));
-            param(&mut g, n, "boucle", ParamValue::Bool(false));
-            let t = attendre(&mut e, &g, n, 0.0, |e| e.canaux(n).iter().any(|(k, v)| k == "duree" && *v > 3.0));
+            param(&mut g, n, "loop", ParamValue::Bool(false));
+            let t = attendre(&mut e, &g, n, 0.0, |e| e.canaux(n).iter().any(|(k, v)| k == "duration" && *v > 3.0));
             assert!(e.erreur(n).is_none(), "{nom} : {:?}", e.erreur(n));
-            assert!((canal(&e, n, "duree") - 4.0).abs() < 0.1, "{nom}");
+            assert!((canal(&e, n, "duration") - 4.0).abs() < 0.1, "{nom}");
             assert_eq!(canal(&e, n, "playing"), 1.0);
             assert_eq!(canal(&e, n, "bpm"), 120.0);
 
@@ -266,7 +266,7 @@ mod tests {
             assert!((canal(&e, n, "beats") - pos * 2.0).abs() < 1e-3, "{nom} beats/position");
             assert!((canal(&e, n, "beat") - (pos * 2.0).fract()).abs() < 1e-3);
             assert!((canal(&e, n, "bar") - (pos * 2.0 / 4.0).fract()).abs() < 1e-3);
-            for k in ["basses", "mediums", "aigus", "niveau", "attaque_basses", "attaque_mediums", "attaque_aigus", "pulse"] {
+            for k in ["bass", "mids", "treble", "level", "bass_attack", "mids_attack", "treble_attack", "pulse"] {
                 assert!((0.0..=1.0).contains(&canal(&e, n, k)), "{nom} {k}");
             }
 
@@ -274,7 +274,7 @@ mod tests {
             e.commande(n, "pause", 0.0).unwrap();
             e.evaluate(g.graph(), 100.0, &[n]).unwrap();
             assert_eq!(canal(&e, n, "playing"), 0.0);
-            e.commande(n, "aller_a", 2.5).unwrap();
+            e.commande(n, "seek", 2.5).unwrap();
             e.evaluate(g.graph(), 101.0, &[n]).unwrap();
             assert!((canal(&e, n, "position") - 2.5).abs() < 1e-3);
             assert!((canal(&e, n, "beats") - 5.0).abs() < 1e-3);
@@ -287,13 +287,13 @@ mod tests {
     fn sans_fichier_canaux_nuls_et_fichier_illisible_en_erreur() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let n = ajouter(&mut g, "audio.lecteur");
+        let n = ajouter(&mut g, "audio.player");
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert!(e.erreur(n).is_none());
         assert_eq!(canal(&e, n, "playing"), 0.0);
         assert_eq!(canal(&e, n, "bpm"), 0.0);
-        assert!(e.commande(n, "lecture", 0.0).is_err());
-        param(&mut g, n, "fichier", ParamValue::Texte("/projekt/absent.mp3".into()));
+        assert!(e.commande(n, "play", 0.0).is_err());
+        param(&mut g, n, "file", ParamValue::Text("/projekt/absent.mp3".into()));
         attendre(&mut e, &g, n, 0.0, |e| e.erreur(n).is_some());
         assert!(e.erreur(n).unwrap().contains("absent.mp3"));
     }

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use projekt_graph::{Command, History, Liaison, Origin, NodeId, ParamKind, ParamValue, registry};
+use projekt_graph::{Command, History, Binding, Origin, NodeId, ParamKind, ParamValue, registry};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -137,11 +137,11 @@ fn valeur(v: &Value, genre: Option<ParamKind>) -> Result<ParamValue, String> {
     let genre = genre.or(match v {
         Value::Bool(_) => Some(ParamKind::Bool),
         Value::Number(_) => Some(ParamKind::Float),
-        Value::String(_) => Some(ParamKind::Texte),
+        Value::String(_) => Some(ParamKind::Text),
         Value::Array(a) => match a.len() {
             2 => Some(ParamKind::Vec2),
             3 => Some(ParamKind::Vec3),
-            4 => Some(ParamKind::Couleur),
+            4 => Some(ParamKind::Color),
             _ => None,
         },
         _ => None,
@@ -158,8 +158,8 @@ fn valeur(v: &Value, genre: Option<ParamKind>) -> Result<ParamValue, String> {
         ParamKind::Bool => v.as_bool().map(ParamValue::Bool).ok_or_else(faux),
         ParamKind::Vec2 => nombres::<2>(v).map(ParamValue::Vec2).ok_or_else(faux),
         ParamKind::Vec3 => nombres::<3>(v).map(ParamValue::Vec3).ok_or_else(faux),
-        ParamKind::Couleur => nombres::<4>(v).map(ParamValue::Couleur).ok_or_else(faux),
-        ParamKind::Texte => v.as_str().map(|s| ParamValue::Texte(s.to_string())).ok_or_else(faux),
+        ParamKind::Color => nombres::<4>(v).map(ParamValue::Color).ok_or_else(faux),
+        ParamKind::Text => v.as_str().map(|s| ParamValue::Text(s.to_string())).ok_or_else(faux),
     }
 }
 
@@ -172,14 +172,14 @@ pub fn valeur_json(v: &ParamValue) -> Value {
         ParamValue::Bool(b) => Value::Bool(*b),
         ParamValue::Vec2(a) => serde_json::json!(a),
         ParamValue::Vec3(a) => serde_json::json!(a),
-        ParamValue::Couleur(a) => serde_json::json!(a),
-        ParamValue::Texte(t) => Value::String(t.clone()),
+        ParamValue::Color(a) => serde_json::json!(a),
+        ParamValue::Text(t) => Value::String(t.clone()),
     }
 }
 
 fn genre_param(h: &History, node: NodeId, param: &str) -> Option<ParamKind> {
     let kind = &h.graph().node(node)?.kind;
-    registry().get(kind)?.parametre(param).map(|p| p.type_)
+    registry().get(kind)?.param(param).map(|p| p.type_)
 }
 
 /// Valide le lot sur une copie de l'historique (toutes les erreurs sont rapportées), puis
@@ -242,10 +242,10 @@ fn traduire(c: &CommandeMcp, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
     Ok(match c {
         CommandeMcp::AjouterNoeud { kind, position, nom, params, .. } => {
             let def = registry().get(kind).ok_or_else(|| format!("type de nœud inconnu : {kind}"))?;
-            let mut cmds = vec![Command::AddNode { kind: kind.clone(), position: *position, nom: nom.clone() }];
+            let mut cmds = vec![Command::AddNode { kind: kind.clone(), position: *position, name: nom.clone() }];
             let futur = h.graph().next_node_id();
             for (p, v) in params {
-                let genre = def.parametre(p).map(|d| d.type_);
+                let genre = def.param(p).map(|d| d.type_);
                 cmds.push(Command::SetParam { node: futur, param: p.clone(), value: valeur(v, genre)? });
             }
             cmds
@@ -259,40 +259,40 @@ fn traduire(c: &CommandeMcp, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
             vec![Command::SetParam { node, param: param.clone(), value }]
         }
         CommandeMcp::LierModulation { noeud, param, source, canal, echelle, decalage, plage } => {
-            let mut liaison = Liaison::new(n(source)?, canal);
-            liaison.echelle = echelle.unwrap_or(1.0);
-            liaison.decalage = decalage.unwrap_or(0.0);
-            liaison.plage = *plage;
-            vec![Command::BindParam { node: n(noeud)?, param: param.clone(), liaison }]
+            let mut liaison = Binding::new(n(source)?, canal);
+            liaison.scale = echelle.unwrap_or(1.0);
+            liaison.offset = decalage.unwrap_or(0.0);
+            liaison.range = *plage;
+            vec![Command::BindParam { node: n(noeud)?, param: param.clone(), binding: liaison }]
         }
         CommandeMcp::DelierModulation { noeud, param } => {
             vec![Command::UnbindParam { node: n(noeud)?, param: param.clone() }]
         }
         CommandeMcp::DeplacerNoeud { noeud, position } => vec![Command::MoveNode { node: n(noeud)?, position: *position }],
-        CommandeMcp::RenommerNoeud { noeud, nom } => vec![Command::RenameNode { node: n(noeud)?, nom: nom.clone() }],
+        CommandeMcp::RenommerNoeud { noeud, nom } => vec![Command::RenameNode { node: n(noeud)?, name: nom.clone() }],
         CommandeMcp::Grouper { noeuds, nom, .. } => {
             let nodes = noeuds.iter().map(n).collect::<Result<Vec<NodeId>, String>>()?;
-            vec![Command::Group { nodes, nom: nom.clone() }]
+            vec![Command::Group { nodes, name: nom.clone() }]
         }
-        CommandeMcp::Degrouper { composant } => vec![Command::Ungroup { composant: n(composant)? }],
+        CommandeMcp::Degrouper { composant } => vec![Command::Ungroup { component: n(composant)? }],
         CommandeMcp::ExposerParametre { composant, noeud, param, nom } => vec![Command::ExposeParam {
-            composant: n(composant)?,
+            component: n(composant)?,
             node: n(noeud)?,
             param: param.clone(),
-            nom: nom.clone(),
+            name: nom.clone(),
         }],
         CommandeMcp::MasquerParametre { composant, nom } => {
-            vec![Command::HideParam { composant: n(composant)?, nom: nom.clone() }]
+            vec![Command::HideParam { component: n(composant)?, name: nom.clone() }]
         }
         CommandeMcp::RangerNoeuds { composant, noeuds } => {
             let niveau = composant.as_ref().map(n).transpose()?;
             if let Some(c) = niveau
-                && !h.graph().est_composant(c)
+                && !h.graph().is_component(c)
             {
                 return Err(format!("le nœud {} n'est pas un composant", c.0));
             }
             let choisis = noeuds.as_ref().map(|v| v.iter().map(n).collect::<Result<Vec<NodeId>, String>>()).transpose()?;
-            match projekt_graph::rangement::ranger(h.graph(), niveau, choisis.as_deref()) {
+            match projekt_graph::arrange::arrange(h.graph(), niveau, choisis.as_deref()) {
                 Command::Batch(v) => v,
                 autre => vec![autre],
             }

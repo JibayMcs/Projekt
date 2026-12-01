@@ -1,86 +1,90 @@
-//! Erreurs de validation du graphe.
+//! Graph validation errors.
 
 use crate::{CommentId, NodeId, PortType};
 
-/// Raison pour laquelle une commande ou un chargement est refusé.
+/// Reason why a command or a load is rejected.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum GraphError {
     #[error("type de nœud inconnu : {0}")]
-    TypeNoeudInconnu(String),
+    UnknownNodeKind(String),
     #[error("nœud inconnu : {0:?}")]
-    NoeudInconnu(NodeId),
+    UnknownNode(NodeId),
     #[error("le nœud {0:?} existe déjà")]
-    NoeudExistant(NodeId),
+    NodeExists(NodeId),
     #[error("port inconnu « {port} » sur le nœud {node:?} (ou mauvais sens)")]
-    PortInconnu { node: NodeId, port: String },
+    UnknownPort { node: NodeId, port: String },
     #[error("ports incompatibles : {de:?} vers {vers:?}")]
-    TypesIncompatibles { de: PortType, vers: PortType },
+    IncompatibleTypes { de: PortType, vers: PortType },
     #[error("l'entrée « {port} » du nœud {node:?} a déjà un lien")]
-    EntreeOccupee { node: NodeId, port: String },
+    InputOccupied { node: NodeId, port: String },
     #[error("ce lien créerait un cycle")]
     Cycle,
     #[error("lien introuvable")]
-    LienIntrouvable,
+    LinkNotFound,
     #[error("paramètre inconnu « {param} » pour le type {kind}")]
-    ParametreInconnu { kind: String, param: String },
+    UnknownParam { kind: String, param: String },
     #[error("valeur du mauvais type pour le paramètre « {0} »")]
-    MauvaisTypeValeur(String),
+    WrongValueType(String),
     #[error("valeur hors plage pour le paramètre « {0} »")]
-    HorsPlage(String),
+    OutOfRange(String),
     #[error("valeur non finie")]
-    NonFinie,
+    NotFinite,
     #[error("nom vide")]
-    NomVide,
+    EmptyName,
     #[error("version de graphe non prise en charge : {0}")]
-    VersionNonSupportee(u32),
+    UnsupportedVersion(u32),
     #[error("identifiant du nœud {0:?} différent de sa clé dans le fichier")]
-    IdentifiantIncoherent(NodeId),
-    #[error("compteur d'identifiants {suivant} incohérent : un nœud porte déjà l'identifiant {max}")]
-    CompteurIncoherent { suivant: u64, max: u64 },
+    InconsistentId(NodeId),
+    #[error("compteur d'identifiants {next} incohérent : un nœud porte déjà l'identifiant {max}")]
+    InconsistentCounter { next: u64, max: u64 },
     #[error("résolution invalide : {}x{} (chaque côté entre 1 et 8192)", .0[0], .0[1])]
-    ResolutionInvalide([u32; 2]),
+    InvalidResolution([u32; 2]),
     #[error("le paramètre « {0} » n'est pas numérique : il ne peut pas être lié à un canal")]
-    ParametreNonLiable(String),
+    ParamNotBindable(String),
     #[error("le nœud {0:?} n'a pas de sortie Canaux : il ne peut pas servir de source de liaison")]
-    SourceSansCanaux(NodeId),
+    SourceWithoutChannels(NodeId),
     #[error("nom de canal vide")]
-    CanalVide,
+    EmptyChannel,
     #[error("le paramètre « {0} » n'est lié à aucun canal")]
-    LiaisonIntrouvable(String),
+    BindingNotFound(String),
     #[error("commentaire inconnu : {0:?}")]
-    CommentaireInconnu(CommentId),
+    UnknownComment(CommentId),
     #[error("le commentaire {0:?} existe déjà")]
-    CommentaireExistant(CommentId),
+    CommentExists(CommentId),
     #[error("identifiant du commentaire {0:?} différent de sa clé dans le fichier")]
-    CommentaireIncoherent(CommentId),
+    InconsistentComment(CommentId),
     #[error("taille de commentaire invalide (au moins 1 de chaque côté)")]
-    TailleInvalide,
+    InvalidSize,
     #[error("chemin introuvable : {0}")]
-    CheminIntrouvable(String),
+    PathNotFound(String),
     #[error("chemin ambigu : plusieurs nœuds s'appellent « {0} » (écrire nom#id)")]
-    CheminAmbigu(String),
+    AmbiguousPath(String),
     #[error("le nœud {0:?} n'est pas un composant")]
-    PasUnComposant(NodeId),
+    NotAComponent(NodeId),
     #[error("parent invalide pour le nœud {0:?} (un composant ne peut pas se contenir)")]
-    ParentInvalide(NodeId),
+    InvalidParent(NodeId),
     #[error("une entrée ou une sortie de composant doit être dans un composant")]
-    PortHorsComposant,
+    PortOutsideComponent,
     #[error("le composant a déjà un port « {0} »")]
-    PortExistant(String),
+    PortExists(String),
     #[error("aucun nœud sélectionné")]
-    SelectionVide,
+    EmptySelection,
     #[error("les entrées et sorties d'un composant ne peuvent pas être groupées ni déplacées")]
-    PortNonGroupable,
+    PortNotGroupable,
     #[error("les nœuds ne sont pas au même niveau")]
-    NiveauxDifferents,
+    DifferentLevels,
     #[error("une liaison de paramètre traverserait la frontière du composant")]
-    LiaisonTraversante,
+    BindingCrossesBoundary,
     #[error("un lien traverserait la frontière du composant")]
-    LienTraversant,
+    LinkCrossesBoundary,
     #[error("ce paramètre est déjà exposé sur le composant")]
-    ParametreDejaExpose,
+    ParamAlreadyExposed,
     #[error("aucun paramètre exposé « {0} »")]
-    ExpositionIntrouvable(String),
+    ExposureNotFound(String),
+    #[error(
+        "ancien format de fichier (version {0}) : les champs JSON sont maintenant en anglais ; convertissez-le avec scripts/migrate-projekt.py --in-place <fichier>"
+    )]
+    LegacyFormat(u32),
     #[error("JSON invalide : {0}")]
     Json(String),
 }

@@ -131,7 +131,7 @@ pub struct Situation<'a> {
     pub mode: ModeApercu,
     /// Tous les nœuds du projet.
     pub tous: &'a [NodeId],
-    /// Nœuds `sortie.ecran`, à tous les niveaux.
+    /// Nœuds `output.screen`, à tous les niveaux.
     pub sorties: &'a [NodeId],
     /// Aperçus visibles dans l'éditeur (la sélection incluse).
     pub visibles: &'a [NodeId],

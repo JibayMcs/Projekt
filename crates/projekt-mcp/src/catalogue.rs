@@ -55,12 +55,12 @@ mod tests {
     fn un_type_decrit_ses_ports_et_ses_parametres() {
         let v = catalogue_json("x", |_| "texte".into());
         let mix = v["types_de_noeuds"].as_array().unwrap().iter().find(|t| t["id"] == "texture.mix").unwrap();
-        assert_eq!(mix["libelle"], "Mélange");
-        assert_eq!(mix["categorie"], "Texture");
-        assert_eq!(mix["entrees"].as_array().map(Vec::len), Some(2));
-        assert!(mix["parametres"].as_array().unwrap().iter().any(|p| p["id"] == "facteur"));
-        let audio = v["types_de_noeuds"].as_array().unwrap().iter().find(|t| t["id"] == "audio.analyse").unwrap();
-        assert_eq!(audio["canaux"][0], "basses");
+        assert_eq!(mix["label"], "Mélange");
+        assert_eq!(mix["category"], "Texture");
+        assert_eq!(mix["inputs"].as_array().map(Vec::len), Some(2));
+        assert!(mix["params"].as_array().unwrap().iter().any(|p| p["id"] == "factor"));
+        let audio = v["types_de_noeuds"].as_array().unwrap().iter().find(|t| t["id"] == "audio.analysis").unwrap();
+        assert_eq!(audio["channels"][0], "bass");
         assert_eq!(mix["description"], "texte");
     }
 }

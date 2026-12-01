@@ -1,4 +1,4 @@
-//! `canaux.declencheur` : détecte le franchissement à la hausse d'un seuil sur un canal et
+//! `channels.trigger` : détecte le franchissement à la hausse d'un seuil sur un canal et
 //! produit le canal `declencheur` (0 à 1) : une impulsion de durée fixe, ou une enveloppe
 //! attaque / maintien / relâche. Le déclenchement repart du niveau courant.
 
@@ -36,16 +36,16 @@ fn avancer(phase: &mut Phase, t: f32, p: &Params<'_>) {
     loop {
         let suivante = match *phase {
             Phase::Repos => None,
-            Phase::Impulsion { debut } => (t >= debut + p.float("duree").max(0.0)).then_some(Phase::Repos),
+            Phase::Impulsion { debut } => (t >= debut + p.float("duration").max(0.0)).then_some(Phase::Repos),
             Phase::Attaque { debut, .. } => {
-                let a = p.float("attaque").max(0.0);
+                let a = p.float("attack").max(0.0);
                 (t >= debut + a).then_some(Phase::Maintien { debut: debut + a })
             }
             Phase::Maintien { debut } => {
-                let m = p.float("maintien").max(0.0);
+                let m = p.float("hold").max(0.0);
                 (t >= debut + m).then_some(Phase::Relache { debut: debut + m, depart: 1.0 })
             }
-            Phase::Relache { debut, .. } => (t >= debut + p.float("relache").max(0.0)).then_some(Phase::Repos),
+            Phase::Relache { debut, .. } => (t >= debut + p.float("release").max(0.0)).then_some(Phase::Repos),
         };
         match suivante {
             Some(s) => *phase = s,
@@ -60,9 +60,9 @@ fn niveau(phase: Phase, t: f32, p: &Params<'_>) -> f32 {
     match phase {
         Phase::Repos => 0.0,
         Phase::Impulsion { .. } => 1.0,
-        Phase::Attaque { debut, depart } => depart + (1.0 - depart) * fraction(debut, p.float("attaque")),
+        Phase::Attaque { debut, depart } => depart + (1.0 - depart) * fraction(debut, p.float("attack")),
         Phase::Maintien { .. } => 1.0,
-        Phase::Relache { debut, depart } => depart * (1.0 - fraction(debut, p.float("relache"))),
+        Phase::Relache { debut, depart } => depart * (1.0 - fraction(debut, p.float("release"))),
     }
 }
 
@@ -79,11 +79,11 @@ impl Operateur for Declencheur {
             self.precedent = None;
         }
         self.temps = Some(t);
-        let canal = p.texte("canal");
+        let canal = p.texte("channel");
         let valeur = ctx
-            .canal("entree", &canal)
+            .canal("input", &canal)
             .ok_or_else(|| format!("canal « {canal} » absent de l'entrée"))?;
-        let seuil = p.float("seuil");
+        let seuil = p.float("threshold");
         avancer(&mut self.phase, t, &p);
         if self.precedent.is_some_and(|prec| prec < seuil) && valeur >= seuil {
             let depart = niveau(self.phase, t, &p);
@@ -95,11 +95,11 @@ impl Operateur for Declencheur {
             avancer(&mut self.phase, t, &p);
         }
         self.precedent = Some(valeur);
-        Ok(Resultat::Canaux(vec![("declencheur".to_string(), niveau(self.phase, t, &p))]))
+        Ok(Resultat::Canaux(vec![("trigger".to_string(), niveau(self.phase, t, &p))]))
     }
 }
 
-operateur!("canaux.declencheur", Declencheur);
+operateur!("channels.trigger", Declencheur);
 
 #[cfg(test)]
 mod tests {
@@ -111,18 +111,18 @@ mod tests {
     }
 
     fn sortie(e: &crate::Engine, n: NodeId) -> f32 {
-        e.canaux(n).iter().find(|(k, _)| k == "declencheur").unwrap().1
+        e.canaux(n).iter().find(|(k, _)| k == "trigger").unwrap().1
     }
 
     /// Constante `x` (0 puis 1 au déclenchement) reliée au déclencheur, canal suivi `x`.
     fn montage(g: &mut History, mode: i32) -> (NodeId, NodeId) {
-        let c = ajouter(g, "canaux.constante");
-        param(g, c, "canaux", ParamValue::Texte("x = 0".into()));
-        let d = ajouter(g, "canaux.declencheur");
-        param(g, d, "canal", ParamValue::Texte("x".into()));
-        param(g, d, "seuil", ParamValue::Float(0.5));
+        let c = ajouter(g, "channels.constant");
+        param(g, c, "channels", ParamValue::Text("x = 0".into()));
+        let d = ajouter(g, "channels.trigger");
+        param(g, d, "channel", ParamValue::Text("x".into()));
+        param(g, d, "threshold", ParamValue::Float(0.5));
         crate::tests::entier(g, d, "mode", mode);
-        lier(g, c, d, "entree");
+        lier(g, c, d, "input");
         (c, d)
     }
 
@@ -131,10 +131,10 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let (c, d) = montage(&mut g, 0);
-        param(&mut g, d, "duree", ParamValue::Float(0.25));
+        param(&mut g, d, "duration", ParamValue::Float(0.25));
         e.evaluate(g.graph(), 0.0, &[d]).unwrap();
         assert_proche(sortie(&e, d), 0.0);
-        param(&mut g, c, "canaux", ParamValue::Texte("x = 1".into()));
+        param(&mut g, c, "channels", ParamValue::Text("x = 1".into()));
         e.evaluate(g.graph(), 1.0, &[d]).unwrap();
         assert_proche(sortie(&e, d), 1.0);
         e.evaluate(g.graph(), 1.2, &[d]).unwrap();
@@ -148,11 +148,11 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let (c, d) = montage(&mut g, 1);
-        param(&mut g, d, "attaque", ParamValue::Float(1.0));
-        param(&mut g, d, "maintien", ParamValue::Float(1.0));
-        param(&mut g, d, "relache", ParamValue::Float(2.0));
+        param(&mut g, d, "attack", ParamValue::Float(1.0));
+        param(&mut g, d, "hold", ParamValue::Float(1.0));
+        param(&mut g, d, "release", ParamValue::Float(2.0));
         e.evaluate(g.graph(), 0.0, &[d]).unwrap();
-        param(&mut g, c, "canaux", ParamValue::Texte("x = 1".into()));
+        param(&mut g, c, "channels", ParamValue::Text("x = 1".into()));
         e.evaluate(g.graph(), 1.0, &[d]).unwrap();
         assert_proche(sortie(&e, d), 0.0);
         e.evaluate(g.graph(), 1.5, &[d]).unwrap();
@@ -172,7 +172,7 @@ mod tests {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
         let (_, d) = montage(&mut g, 0);
-        param(&mut g, d, "canal", ParamValue::Texte("absent".into()));
+        param(&mut g, d, "channel", ParamValue::Text("absent".into()));
         e.evaluate(g.graph(), 0.0, &[d]).unwrap();
         assert!(e.erreur(d).unwrap().contains("absent"));
     }

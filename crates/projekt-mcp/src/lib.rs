@@ -111,7 +111,7 @@ pub struct DemandeCadrage {
     pub taille_max: u32,
 }
 
-/// Action du transport d'un nœud `audio.lecteur` (outil `transport`).
+/// Action du transport d'un nœud `audio.player` (outil `transport`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ActionTransport {
     Lecture,
@@ -121,12 +121,12 @@ pub enum ActionTransport {
 }
 
 impl ActionTransport {
-    /// Nom de la commande côté moteur (`lecture`, `pause`, `aller_a`).
+    /// Nom de la commande côté moteur (`play`, `pause`, `seek`).
     pub fn commande(self) -> &'static str {
         match self {
-            Self::Lecture => "lecture",
+            Self::Lecture => "play",
             Self::Pause => "pause",
-            Self::AllerA => "aller_a",
+            Self::AllerA => "seek",
         }
     }
 }
@@ -178,7 +178,7 @@ pub trait Hote {
     fn snapshot_a(&mut self, _demande: DemandeCadrage) -> Result<Vec<u8>, String> {
         Err("le rendu à un instant donné n'est pas disponible dans cette instance".into())
     }
-    /// Envoie une commande de transport à un nœud `audio.lecteur` (voir [`DemandeTransport`]).
+    /// Envoie une commande de transport à un nœud `audio.player` (voir [`DemandeTransport`]).
     /// Renvoie un résumé JSON. Par défaut, indisponible.
     fn transport(&mut self, _demande: DemandeTransport) -> Result<Value, String> {
         Err("le transport n'est pas disponible dans cette instance".into())

@@ -1,4 +1,4 @@
-//! `sortie.ecran` : relaie la texture de son entrée, sans copie.
+//! `output.screen` : relaie la texture de son entrée, sans copie.
 
 use crate::{Contexte, Operateur, Resultat, operateur};
 
@@ -7,8 +7,8 @@ struct SortieEcran;
 
 impl Operateur for SortieEcran {
     fn evaluer(&mut self, _ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
-        Ok(Resultat::Relais("entree".into()))
+        Ok(Resultat::Relais("input".into()))
     }
 }
 
-operateur!("sortie.ecran", SortieEcran);
+operateur!("output.screen", SortieEcran);

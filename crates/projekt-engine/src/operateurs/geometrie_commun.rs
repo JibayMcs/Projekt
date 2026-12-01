@@ -85,7 +85,7 @@ impl<P: Producteur> Operateur for NoeudGeometrie<P> {
     }
 
     fn textures_secondaires(&self) -> Vec<(String, TextureNoeud)> {
-        self.sortie.iter().map(|t| ("apercu".to_string(), t.clone())).collect()
+        self.sortie.iter().map(|t| ("preview".to_string(), t.clone())).collect()
     }
 }
 
@@ -155,7 +155,7 @@ impl Apercu {
             return Ok(());
         }
         let device = ctx.device;
-        let fil = ctx.params.entier("apercu_mode") == 1;
+        let fil = ctx.params.entier("preview_mode") == 1;
         let mut config = ConfigRendu3d::new(ctx.format_sortie());
         if fil {
             config.topologie = wgpu::PrimitiveTopology::LineList;
@@ -201,7 +201,7 @@ impl Apercu {
         let tampons = g.maillage.tampons(device);
         let instances = g.tampon_instances(device);
         let (indices, nombre) = if fil { (&tampons.aretes, tampons.nb_aretes) } else { (&tampons.indices, tampons.nb_indices) };
-        let (prof, _) = self.etat.profondeur(device, "profondeur", sortie.largeur, sortie.hauteur);
+        let (prof, _) = self.etat.profondeur(device, "depth", sortie.largeur, sortie.hauteur);
         ctx.dessiner_3d(
             &pipeline,
             &Cible3d { couleur: &sortie.vue, profondeur: Some(&prof.vue), fond },

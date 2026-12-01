@@ -1,4 +1,4 @@
-//! `canaux.maths` : opération sur chaque canal de `a`. L'opérande vient de l'entrée `b` (même
+//! `channels.math` : opération sur chaque canal de `a`. L'opérande vient de l'entrée `b` (même
 //! nom de canal, sinon son premier canal) ou, sans `b`, du paramètre `operande`.
 
 use crate::{Contexte, Operateur, Resultat, operateur};
@@ -36,8 +36,8 @@ fn calculer(op: i32, x: f32, y: f32, plage: [f32; 4]) -> f32 {
 impl Operateur for Maths {
     fn evaluer(&mut self, ctx: &mut Contexte<'_>) -> Result<Resultat, String> {
         let p = ctx.params;
-        let (op, operande) = (p.entier("operation"), p.float("operande"));
-        let plage = [p.float("entree_min"), p.float("entree_max"), p.float("sortie_min"), p.float("sortie_max")];
+        let (op, operande) = (p.entier("operation"), p.float("operand"));
+        let plage = [p.float("input_min"), p.float("input_max"), p.float("output_min"), p.float("output_max")];
         let b = ctx.canaux("b");
         let sortie = ctx
             .canaux("a")
@@ -51,7 +51,7 @@ impl Operateur for Maths {
     }
 }
 
-operateur!("canaux.maths", Maths);
+operateur!("channels.math", Maths);
 
 #[cfg(test)]
 mod tests {
@@ -68,11 +68,11 @@ mod tests {
 
     /// Constante `x = 2; y = -3` reliée à `a` d'un nouveau maths. Renvoie (graphe, maths).
     fn chaine(g: &mut History, operation: i32, operande: f32) -> NodeId {
-        let c = ajouter(g, "canaux.constante");
-        param(g, c, "canaux", ParamValue::Texte("x = 2; y = -3".into()));
-        let m = ajouter(g, "canaux.maths");
+        let c = ajouter(g, "channels.constant");
+        param(g, c, "channels", ParamValue::Text("x = 2; y = -3".into()));
+        let m = ajouter(g, "channels.math");
         crate::tests::entier(g, m, "operation", operation);
-        param(g, m, "operande", ParamValue::Float(operande));
+        param(g, m, "operand", ParamValue::Float(operande));
         lier(g, c, m, "a");
         m
     }
@@ -99,10 +99,10 @@ mod tests {
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();
         assert_proche(canal(&e, m, "x"), -2.0);
         param(&mut g, m, "operation", ParamValue::Int(3));
-        param(&mut g, m, "operande", ParamValue::Float(0.0));
+        param(&mut g, m, "operand", ParamValue::Float(0.0));
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();
         assert_proche(canal(&e, m, "x"), 0.0);
-        param(&mut g, m, "operande", ParamValue::Float(-2.0));
+        param(&mut g, m, "operand", ParamValue::Float(-2.0));
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();
         assert_proche(canal(&e, m, "x"), -1.0);
     }
@@ -119,7 +119,7 @@ mod tests {
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();
         assert_proche(canal(&e, m, "y"), 1.0);
         param(&mut g, m, "operation", ParamValue::Int(7));
-        param(&mut g, m, "operande", ParamValue::Float(3.0));
+        param(&mut g, m, "operand", ParamValue::Float(3.0));
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();
         assert_proche(canal(&e, m, "x"), 8.0);
         param(&mut g, m, "operation", ParamValue::Int(8));
@@ -131,14 +131,14 @@ mod tests {
     fn plage_d_entree_vers_plage_de_sortie() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let c = ajouter(&mut g, "canaux.constante");
-        param(&mut g, c, "canaux", ParamValue::Texte("x = 5; y = 10".into()));
-        let m = ajouter(&mut g, "canaux.maths");
+        let c = ajouter(&mut g, "channels.constant");
+        param(&mut g, c, "channels", ParamValue::Text("x = 5; y = 10".into()));
+        let m = ajouter(&mut g, "channels.math");
         crate::tests::entier(&mut g, m, "operation", 6);
-        param(&mut g, m, "entree_min", ParamValue::Float(0.0));
-        param(&mut g, m, "entree_max", ParamValue::Float(10.0));
-        param(&mut g, m, "sortie_min", ParamValue::Float(-1.0));
-        param(&mut g, m, "sortie_max", ParamValue::Float(1.0));
+        param(&mut g, m, "input_min", ParamValue::Float(0.0));
+        param(&mut g, m, "input_max", ParamValue::Float(10.0));
+        param(&mut g, m, "output_min", ParamValue::Float(-1.0));
+        param(&mut g, m, "output_max", ParamValue::Float(1.0));
         lier(&mut g, c, m, "a");
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();
         assert_proche(canal(&e, m, "x"), 0.0);
@@ -149,11 +149,11 @@ mod tests {
     fn deux_entrees_appariees_par_nom() {
         let Some(mut e) = moteur() else { return };
         let mut g = History::new(Graph::new());
-        let a = ajouter(&mut g, "canaux.constante");
-        param(&mut g, a, "canaux", ParamValue::Texte("x = 2; y = -3".into()));
-        let b = ajouter(&mut g, "canaux.constante");
-        param(&mut g, b, "canaux", ParamValue::Texte("y = 10; x = 1".into()));
-        let m = ajouter(&mut g, "canaux.maths");
+        let a = ajouter(&mut g, "channels.constant");
+        param(&mut g, a, "channels", ParamValue::Text("x = 2; y = -3".into()));
+        let b = ajouter(&mut g, "channels.constant");
+        param(&mut g, b, "channels", ParamValue::Text("y = 10; x = 1".into()));
+        let m = ajouter(&mut g, "channels.math");
         lier(&mut g, a, m, "a");
         lier(&mut g, b, m, "b");
         e.evaluate(g.graph(), 0.0, &[m]).unwrap();

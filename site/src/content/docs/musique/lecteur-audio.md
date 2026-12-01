@@ -5,15 +5,15 @@ sidebar:
   order: 4
 ---
 
-Le nœud **Lecteur audio** (`audio.lecteur`) lit un fichier mp3, wav, flac ou ogg (un fichier par nœud), le joue sur une sortie audio et l'analyse. Contrairement à l'Analyse audio, il connaît le **tempo**, les **temps** et la **position** : vous pouvez caler des moments précis du morceau.
+Le nœud **Lecteur audio** (`audio.player`) lit un fichier mp3, wav, flac ou ogg (un fichier par nœud), le joue sur une sortie audio et l'analyse. Contrairement à l'Analyse audio, il connaît le **tempo**, les **temps** et la **position** : vous pouvez caler des moments précis du morceau.
 
 ## Quand l'utiliser
 
 | Besoin | Nœud |
 | --- | --- |
-| Lire un fichier avec transport (lecture, pause, position, bpm, temps) | `audio.lecteur` |
-| Analyser ce que joue la machine, une carte externe ou un micro | `audio.analyse`, source Périphérique |
-| Analyser un fichier sans transport | `audio.analyse`, source Fichier |
+| Lire un fichier avec transport (lecture, pause, position, bpm, temps) | `audio.player` |
+| Analyser ce que joue la machine, une carte externe ou un micro | `audio.analysis`, source Périphérique |
+| Analyser un fichier sans transport | `audio.analysis`, source Fichier |
 
 ## Mise en route
 

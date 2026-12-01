@@ -25,7 +25,7 @@ impl Operateur for Transport {
                     s.position() as f32,
                     s.beat(),
                     s.bar(),
-                    s.pulse(ctx.params.float("relache")),
+                    s.pulse(ctx.params.float("release")),
                 ]
             }
             None => [0.0; 6],
@@ -59,7 +59,7 @@ mod tests {
             ableton_simule(t0, &[(Duration::ZERO, msg_transport(true, 120.0, 10.0, 4, 4))], Duration::from_millis(250));
         let mut g = History::new(Graph::new());
         let n = ajouter(&mut g, "ableton.transport");
-        param(&mut g, n, "relache", ParamValue::Float(0.5));
+        param(&mut g, n, "release", ParamValue::Float(0.5));
         e.set_ableton(Some(etat));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         // 250 ms plus tard : à 120 BPM une noire dure 0,5 s, donc position 10,5 noires.

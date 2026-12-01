@@ -52,7 +52,7 @@ pub fn rechercher<'a>(requete: &str, defs: impl Iterator<Item = &'a NodeKindDef>
     }
     let mut v: Vec<(i32, &NodeKindDef)> = defs
         .filter_map(|d| {
-            let n = [note(&q, &d.libelle).map(|n| n * 3), note(&q, &d.id).map(|n| n * 2), note(&q, &d.categorie)];
+            let n = [note(&q, &d.label).map(|n| n * 3), note(&q, &d.id).map(|n| n * 2), note(&q, &d.category)];
             n.into_iter().flatten().max().map(|n| (n, d))
         })
         .collect();
@@ -81,7 +81,7 @@ pub fn lien_sous_point(g: &Graph, p: [f32; 2], tolerance: f32) -> Option<Link> {
 /// Comme [`lien_sous_point`], parmi les liens du composant `niveau` (racine si `None`).
 pub fn lien_sous_point_dans(g: &Graph, p: [f32; 2], tolerance: f32, niveau: Option<projekt_graph::NodeId>) -> Option<Link> {
     g.links()
-        .filter(|l| g.parent_de(l.from.node) == niveau)
+        .filter(|l| g.parent_of(l.from.node) == niveau)
         .filter_map(|l| {
             let a = g.node(l.from.node)?.position;
             let b = g.node(l.to.node)?.position;
@@ -97,20 +97,20 @@ pub fn lien_sous_point_dans(g: &Graph, p: [f32; 2], tolerance: f32, niveau: Opti
 /// n'a pas de port compatible ; le graphe refuse le lot s'il crée un cycle.
 pub fn commande_inserer_sur_lien(g: &Graph, kind: &str, position: [f32; 2], l: &Link) -> Option<(Command, NodeId)> {
     let def = registry().get(kind)?;
-    let type_ = g.sorties_de(l.from.node).into_iter().find(|p| p.nom == l.from.port)?.type_;
-    let entree = def.entrees.iter().find(|p| p.type_ == type_)?;
-    let sortie = def.sorties.iter().find(|p| p.type_ == type_)?;
+    let type_ = g.outputs_of(l.from.node).into_iter().find(|p| p.name == l.from.port)?.type_;
+    let entree = def.inputs.iter().find(|p| p.type_ == type_)?;
+    let sortie = def.outputs.iter().find(|p| p.type_ == type_)?;
     let id = g.next_node_id();
     let noeud = Node {
         id,
         kind: kind.into(),
-        nom: def.libelle.clone(),
+        name: def.label.clone(),
         position,
-        params: def.parametres.iter().map(|p| (p.id.clone(), p.defaut.clone())).collect(),
-        liaisons: Default::default(),
+        params: def.params.iter().map(|p| (p.id.clone(), p.default.clone())).collect(),
+        bindings: Default::default(),
         // Inséré au niveau du lien (dans le composant ouvert, le cas échéant).
-        parent: g.parent_de(l.from.node),
-        exposes: Default::default(),
+        parent: g.parent_of(l.from.node),
+        exposed: Default::default(),
     };
     let de = (l.from.node, l.from.port.clone());
     let vers = (l.to.node, l.to.port.clone());
@@ -118,8 +118,8 @@ pub fn commande_inserer_sur_lien(g: &Graph, kind: &str, position: [f32; 2], l: &
         Command::Batch(vec![
             Command::Disconnect { from: de.clone(), to: vers.clone() },
             Command::RestoreNode { node: noeud, links: vec![] },
-            Command::Connect { from: de, to: (id, entree.nom.clone()) },
-            Command::Connect { from: (id, sortie.nom.clone()), to: vers },
+            Command::Connect { from: de, to: (id, entree.name.clone()) },
+            Command::Connect { from: (id, sortie.name.clone()), to: vers },
         ]),
         id,
     ))
@@ -144,14 +144,14 @@ mod tests {
 
     #[test]
     fn le_filtre_est_approximatif_et_ignore_accents_et_casse() {
-        assert!(ids("bruit")[0].ends_with(".bruit"));
+        assert!(ids("bruit")[0].ends_with(".noise"));
         assert_eq!(ids("BRUIT")[0], ids("bruit")[0]);
         assert_eq!(ids("texture bruit").first(), None);
-        assert_eq!(ids("texture.bruit")[0], "texture.bruit");
-        // Lettres dispersées : « tbr » retrouve texture.bruit.
-        assert!(ids("tbr").contains(&"texture.bruit".to_string()));
+        assert_eq!(ids("texture.noise")[0], "texture.noise");
+        // Lettres dispersées : « tno » retrouve texture.noise.
+        assert!(ids("tno").contains(&"texture.noise".to_string()));
         // Accents : « degrade » trouve « Dégradé ».
-        assert!(ids("degrade").contains(&"texture.degrade".to_string()));
+        assert!(ids("degrade").contains(&"texture.gradient".to_string()));
         assert!(ids("zzzzqq").is_empty());
     }
 
@@ -160,7 +160,7 @@ mod tests {
         assert!(ids("texture.mix").contains(&"texture.mix".to_string()));
         let canaux = ids("canaux");
         assert!(!canaux.is_empty());
-        assert!(canaux.iter().any(|i| i.starts_with("canaux.")));
+        assert!(canaux.iter().any(|i| i.starts_with("channels.")));
     }
 
     #[test]
@@ -170,15 +170,15 @@ mod tests {
     }
 
     fn ajout(h: &mut History, kind: &str, x: f32) -> NodeId {
-        appliquer(h, Command::AddNode { kind: kind.into(), position: [x, 0.0], nom: None }, None).unwrap().unwrap()
+        appliquer(h, Command::AddNode { kind: kind.into(), position: [x, 0.0], name: None }, None).unwrap().unwrap()
     }
 
     #[test]
     fn inserer_sur_un_lien_est_un_seul_pas() {
         let mut h = History::new(Graph::new());
-        let b = ajout(&mut h, "texture.bruit", 0.0);
-        let s = ajout(&mut h, "sortie.ecran", 600.0);
-        let c = commande_relier(h.graph(), (b, "sortie"), (s, "entree"));
+        let b = ajout(&mut h, "texture.noise", 0.0);
+        let s = ajout(&mut h, "output.screen", 600.0);
+        let c = commande_relier(h.graph(), (b, "output"), (s, "input"));
         appliquer(&mut h, c, None).unwrap();
 
         // Un point sur le lien (entre les deux extrémités estimées) le trouve, un point loin non.
@@ -186,7 +186,7 @@ mod tests {
         assert_eq!((l.from.node, l.to.node), (b, s));
         assert!(lien_sous_point(h.graph(), [400.0, 300.0], 12.0).is_none());
 
-        let (cmd, nouveau) = commande_inserer_sur_lien(h.graph(), "texture.niveaux", [300.0, 0.0], &l).unwrap();
+        let (cmd, nouveau) = commande_inserer_sur_lien(h.graph(), "texture.levels", [300.0, 0.0], &l).unwrap();
         appliquer(&mut h, cmd, None).unwrap();
         assert_eq!(h.graph().links().count(), 2);
         assert!(h.graph().links().any(|l| l.from.node == b && l.to.node == nouveau));
@@ -199,11 +199,11 @@ mod tests {
     #[test]
     fn un_type_sans_port_compatible_ne_s_insere_pas() {
         let mut h = History::new(Graph::new());
-        let b = ajout(&mut h, "texture.bruit", 0.0);
-        let s = ajout(&mut h, "sortie.ecran", 600.0);
-        let c = commande_relier(h.graph(), (b, "sortie"), (s, "entree"));
+        let b = ajout(&mut h, "texture.noise", 0.0);
+        let s = ajout(&mut h, "output.screen", 600.0);
+        let c = commande_relier(h.graph(), (b, "output"), (s, "input"));
         appliquer(&mut h, c, None).unwrap();
         let l = h.graph().links().next().unwrap().clone();
-        assert!(commande_inserer_sur_lien(h.graph(), "valeur.lfo", [0.0, 0.0], &l).is_none());
+        assert!(commande_inserer_sur_lien(h.graph(), "value.lfo", [0.0, 0.0], &l).is_none());
     }
 }

@@ -21,7 +21,7 @@ Projekt sait « écouter » la musique et s'en servir pour animer vos images : u
 
 | Besoin | Nœud |
 | --- | --- |
-| Analyser le son joué par la machine, une sortie précise ou un micro | `audio.analyse`, source Périphérique |
-| Analyser un fichier, avec ou sans son | `audio.analyse`, source Fichier |
-| Lire un fichier avec position, bpm et temps | `audio.lecteur` |
-| Recevoir le tempo, les notes, les macros et le niveau d'Ableton | `ableton.transport`, `ableton.notes`, `ableton.macros`, `ableton.niveau`, `ableton.presence` |
+| Analyser le son joué par la machine, une sortie précise ou un micro | `audio.analysis`, source Périphérique |
+| Analyser un fichier, avec ou sans son | `audio.analysis`, source Fichier |
+| Lire un fichier avec position, bpm et temps | `audio.player` |
+| Recevoir le tempo, les notes, les macros et le niveau d'Ableton | `ableton.transport`, `ableton.notes`, `ableton.macros`, `ableton.level`, `ableton.presence` |

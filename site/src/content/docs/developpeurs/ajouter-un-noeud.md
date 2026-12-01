@@ -7,7 +7,7 @@ Un type de nœud tient en deux fichiers, sans modifier aucune liste centrale :
 
 | Quoi | Où | Déclaré par |
 | --- | --- | --- |
-| Définition (ports, paramètres, libellés) | `crates/projekt-graph/src/noeuds/<fichier>.rs` | `definir_noeud!(fonction)` |
+| Définition (ports, paramètres, libellés) | `crates/projekt-graph/src/nodes/<fichier>.rs` | `define_node!(fonction)` |
 | Opérateur (calcul GPU ou CPU) | `crates/projekt-engine/src/operateurs/<fichier>.rs` | `operateur!("kind", Type)` ou `plein_ecran!("kind", Type)` |
 
 Un `build.rs` dans chacun des deux crates fait de chaque fichier `*.rs` de ces dossiers un
@@ -21,8 +21,8 @@ définition n'a pas d'opérateur, ou l'inverse.
 
 ## Conventions
 
-- **Identifiant (`kind`)** : `famille.nom` en minuscules, sans accents (`texture.flou`,
-  `valeur.lfo`). Il est écrit dans les fichiers `.projekt` : une fois publié, il ne change plus,
+- **Identifiant (`kind`)** : `famille.nom` en minuscules, sans accents (`texture.blur`,
+  `value.lfo`). Il est écrit dans les fichiers `.projekt` : une fois publié, il ne change plus,
   pas plus que les identifiants de ports et de paramètres.
 - **Nom des fichiers** : le kind avec `_` à la place du point (`texture_flou.rs`), le même dans
   les deux crates.
@@ -33,37 +33,37 @@ définition n'a pas d'opérateur, ou l'inverse.
 
 ## 1. La définition (projekt-graph)
 
-Exemple réel, `crates/projekt-graph/src/noeuds/texture_mix.rs` :
+Exemple réel, `crates/projekt-graph/src/nodes/texture_mix.rs` :
 
 ```rust
-use crate::{NodeKindDef, ParamDef, ParamValue, PortType, definir_noeud};
+use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
     NodeKindDef::new("texture.mix", "Mélange", "Texture")
-        .avec_entree("a", PortType::Texture)
-        .avec_entree("b", PortType::Texture)
-        .avec_sortie("sortie", PortType::Texture)
-        .avec_parametre(ParamDef::new("facteur", "Facteur", ParamValue::Float(0.5)).plage(0.0, 1.0))
+        .with_input("a", PortType::Texture)
+        .with_input("b", PortType::Texture)
+        .with_output("output", PortType::Texture)
+        .with_param(ParamDef::new("factor", "Facteur", ParamValue::Float(0.5)).range(0.0, 1.0))
 }
 
-definir_noeud!(definition);
+define_node!(definition);
 ```
 
 Ce qu'offre `NodeKindDef` :
 
-- `avec_entree(nom, type)` : entrée obligatoire. Non reliée, l'évaluation met le nœud en erreur
+- `with_input(nom, type)` : entrée obligatoire. Non reliée, l'évaluation met le nœud en erreur
   et il garde sa dernière image ; l'opérateur n'est pas appelé.
-- `avec_entree_optionnelle(nom, type)` : l'opérateur est appelé même sans lien.
-- `avec_sortie(nom, type)` : la sortie principale d'un nœud Texture s'appelle `sortie`.
-- `avec_parametre(ParamDef)` : `ParamDef::new(id, libelle, defaut)`, puis au besoin
-  `.plage(min, max)` (vérifiée à chaque modification et au chargement), `.unite("Hz")`, ou
-  `.choix(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante).
-- `avec_canal(nom)` : déclare un canal publié, pour un nœud Canaux dont les noms sont fixes. La
+- `with_optional_input(nom, type)` : l'opérateur est appelé même sans lien.
+- `with_output(nom, type)` : la sortie principale d'un nœud Texture s'appelle `sortie`.
+- `with_param(ParamDef)` : `ParamDef::new(id, libelle, defaut)`, puis au besoin
+  `.range(min, max)` (vérifiée à chaque modification et au chargement), `.unit("Hz")`, ou
+  `.choices(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante).
+- `with_channel(nom)` : déclare un canal publié, pour un nœud Canaux dont les noms sont fixes. La
   référence les liste (voir plus bas).
-- `.structurel()` : réservé aux nœuds qui organisent le graphe sans calcul (composant, entrée et
+- `.structural()` : réservé aux nœuds qui organisent le graphe sans calcul (composant, entrée et
   sortie de composant). Ils n'ont pas d'opérateur.
 
-Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Couleur` (RGBA linéaire), `Texte`.
+Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire), `Texte`.
 
 ### Résolution et format : rien à faire
 
@@ -122,7 +122,7 @@ L'enregistrement se fait par `operateur!("kind", Type)` si `Type` implémente `D
 par `operateur!("kind", fabrique = ma_fonction)`.
 
 Les canaux renvoyés par `Resultat::Canaux(vec![(nom, valeur)])` sont lus en aval par
-`ctx.canal(port, nom)`. Quand leurs noms sont fixes, déclarez-les aussi avec `avec_canal` :
+`ctx.canal(port, nom)`. Quand leurs noms sont fixes, déclarez-les aussi avec `with_channel` :
 c'est cette liste que la référence publie.
 
 ## 3. La description dans l'interface et dans la référence
