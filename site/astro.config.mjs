@@ -28,7 +28,8 @@ export default defineConfig({
         {
           tag: 'script',
           content:
-            "try{if(!localStorage.getItem('starlight-theme'))localStorage.setItem('starlight-theme','dark')}catch(e){}",
+            // First visit only (key absent): dark. "System" is stored as '' and must stay.
+            "try{if(localStorage.getItem('starlight-theme')===null)localStorage.setItem('starlight-theme','dark')}catch(e){}",
         },
       ],
       customCss: [
@@ -49,6 +50,7 @@ export default defineConfig({
       components: {
         ThemeSelect: './src/components/ThemeSelect.astro',
         Footer: './src/components/Footer.astro',
+        Head: './src/components/Head.astro',
       },
       sidebar: [
         { label: 'Bien démarrer', items: [{ autogenerate: { directory: 'guide' } }] },

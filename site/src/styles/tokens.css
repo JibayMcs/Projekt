@@ -45,9 +45,11 @@
   --port-value: var(--muted);
 }
 
-/* Dark scheme (default) */
+/* Dark scheme (default). `.theme-dark-scope` keeps the home hero and its header dark (stage)
+   whatever the page theme. */
 :root,
-:root[data-theme='dark'] {
+:root[data-theme='dark'],
+.theme-dark-scope {
   color-scheme: dark;
   --accent: var(--signal-magenta);
   --on-accent: var(--graphite);
@@ -71,6 +73,8 @@
   --glow-soft: 0 0 32px -10px color-mix(in srgb, var(--accent) 60%, transparent);
   --shadow: 0 10px 30px -12px rgb(0 0 0 / 0.7);
 }
+
+.theme-dark-scope { color: var(--text); }
 
 /* Light scheme */
 :root[data-theme='light'] {

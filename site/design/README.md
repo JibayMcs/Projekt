@@ -73,3 +73,18 @@ Lighthouse (desktop preset, headless Chrome without GPU, `npx lighthouse`):
 
 The performance gap comes from the shader running on a CPU-emulated WebGL in headless Chrome
 (total blocking time 6 s); on a real GPU the shader does not block the main thread.
+
+## Identity finish (theme switch, icons, sharing)
+
+- `src/components/ThemeSwitch.astro`: Light / Dark / System radio group (arrow keys, sliding magenta
+  pill, `prefers-reduced-motion` respected). Same storage as Starlight (`starlight-theme`, `''` is
+  System). Used by `ThemeSelect.astro` (docs header and mobile menu) and the home header. The home hero
+  and its header stay dark in both themes (`.theme-dark-scope`).
+- `public/`: `favicon.svg`, `favicon.ico` (16 to 256), `apple-touch-icon.png`, `icon-192.png`,
+  `icon-512.png`, `site.webmanifest`, `share/og-1200x630.png` and `og-1200x1200.png`. Regenerate with
+  `node scripts/render-brand.mjs` (source of the share image: `design/share/og.html`).
+- `src/components/SeoMeta.astro` (+ `Head.astro` for the docs): canonical, Open Graph, Twitter, theme-color.
+  URLs are absolute (`site` = https://projekt.jibaymcs.fr, plus `base`).
+- `npm run check` (`scripts/check-meta.mjs`): run it after `sh scripts/build-versions.sh`; CI runs it
+  before building the image.
+- Final captures: `design/captures/final/` (`node scripts/capture.mjs ORIGIN OUTDIR`).

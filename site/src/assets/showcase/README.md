@@ -2,7 +2,7 @@
 
 Toutes les images de ce dossier viennent des exemples `examples/v3` du dépôt, rendues ou capturées avec la
 version de Projekt de ce commit (le binaire de l'archive `0.3.1` installée ne lit plus les exemples : les
-paramètres texte s'écrivent `Text` dans le format actuel). Elles sont optimisées en WebP, sauf `og-draft.png`.
+paramètres texte s'écrivent `Text` dans le format actuel). Elles sont optimisées en WebP.
 
 ## Rendus (sans fenêtre)
 
@@ -54,9 +54,8 @@ Les coordonnées (en pixels de l'écran 2560x1440) sont celles de la fenêtre ma
 
 ## Image de partage
 
-`og-draft.png` (1200x630) : provisoire, sans logo (il viendra plus tard). C'est le rendu
-`rendu-4k-deus-ex-solaris-crane` (projet `deus-ex-solaris.projekt`, instant 128) recadré au centre
-(`convert ... -resize 1200x630^ -gravity center -extent 1200x630`).
+L'image de partage définitive (1200x630 et 1200x1200) est générée par `site/scripts/render-brand.mjs`
+à partir de `site/design/share/og.html` ; elle est dans `site/public/share/`.
 
 ## Refaire une image
 

@@ -1,5 +1,5 @@
 ---
-import Default from '@astrojs/starlight/components/ThemeSelect.astro';
+import ThemeSwitch from './ThemeSwitch.astro';
 import { docVersion } from '../version';
 
 const version = docVersion();
@@ -7,15 +7,14 @@ const base = import.meta.env.BASE_URL;
 ---
 
 <div class="version-select">
-  <select id="version-select" aria-label="Version de la documentation" data-base={base}>
+  <select class="version-select__input" aria-label="Version de la documentation" data-base={base}>
     <option value="" selected>{version}</option>
   </select>
 </div>
-<Default {...Astro.props}><slot /></Default>
+<ThemeSwitch />
 
 <script>
-  const select = document.getElementById('version-select') as HTMLSelectElement | null;
-  if (select) {
+  document.querySelectorAll<HTMLSelectElement>('.version-select__input').forEach((select) => {
     const base = select.dataset.base ?? '/';
     const current = select.options[0].textContent ?? '';
     // Chemin de la page courante, sans le préfixe de version.
@@ -48,5 +47,5 @@ const base = import.meta.env.BASE_URL;
         location.href = chemin;
       }
     });
-  }
+  });
 </script>
