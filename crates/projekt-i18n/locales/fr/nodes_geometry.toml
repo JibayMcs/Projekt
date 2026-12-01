@@ -1,1 +1,23 @@
 # French texts of the P1 nodes (nodes_geometry): one `key = "value"` line per text.
+
+# geometry.deform
+node.geometry.deform.label = "Déformation 3D"
+node.geometry.deform.description = "Déplace les sommets d'une géométrie : bruit 3D (le long de la normale ou libre), torsion et flexion autour d'un axe, gonflement. Les normales sont recalculées."
+node.geometry.deform.param.noise_amplitude.label = "Amplitude du bruit"
+node.geometry.deform.param.noise_scale.label = "Échelle du bruit (fréquence)"
+node.geometry.deform.param.noise_speed.label = "Vitesse du bruit (par seconde)"
+node.geometry.deform.param.noise_seed.label = "Graine du bruit"
+node.geometry.deform.param.noise_mode.label = "Mode du bruit"
+node.geometry.deform.param.noise_mode.choice.0 = "Le long de la normale"
+node.geometry.deform.param.noise_mode.choice.1 = "Libre (vecteur 3D)"
+node.geometry.deform.param.twist_angle.label = "Torsion (angle par unité sur l'axe)"
+node.geometry.deform.param.twist_axis.label = "Axe de torsion"
+node.geometry.deform.param.twist_axis.choice.0 = "X"
+node.geometry.deform.param.twist_axis.choice.1 = "Y"
+node.geometry.deform.param.twist_axis.choice.2 = "Z"
+node.geometry.deform.param.bend_angle.label = "Flexion (angle par unité sur l'axe)"
+node.geometry.deform.param.bend_axis.label = "Axe de flexion (plan avec l'axe suivant)"
+node.geometry.deform.param.bend_axis.choice.0 = "X"
+node.geometry.deform.param.bend_axis.choice.1 = "Y"
+node.geometry.deform.param.bend_axis.choice.2 = "Z"
+node.geometry.deform.param.inflate.label = "Gonflement (distance le long de la normale)"
