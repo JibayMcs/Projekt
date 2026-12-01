@@ -55,6 +55,7 @@ const { class: className = '' } = Astro.props;
     const t = parseFloat(q.get('shader-t') ?? '');
     const handle = mountLiveShader(canvas, {
       startTime: Number.isFinite(t) ? t : undefined,
+      stillTime: Number.isFinite(t) ? t : undefined,
       forceStill: q.has('shader-still'),
       onReady: () => root.setAttribute('data-state', 'ready'),
       onUnsupported: () => root.setAttribute('data-state', 'fallback'),

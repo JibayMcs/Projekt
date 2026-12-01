@@ -54,9 +54,41 @@ light): guide page, external sound card, node reference (Texture), MCP tools lis
 ## Home page (custom, `src/pages/index.astro`)
 
 Outside the Starlight template (it replaces `content/docs/index.mdx`): live shader hero, big logo,
-tilted editor capture with a magenta glow, four feature sections (`components/home/Feature.astro`),
-gallery of renders, footer with the logo. Components: `components/home/SiteHeader.astro` (same links
-as the docs header, no public repository link), `Feature.astro`, `LiveShader.astro`. The download
+a tilted render (Deus Ex Solaris) with a magenta glow, three feature sections
+(`components/home/Feature.astro`, with an optional `inset` picture and an `overlay` slot), a full-bleed
+"stage" section, a gallery of six renders, footer with the logo. Components:
+`components/home/SiteHeader.astro` (same links as the docs header, no public repository link),
+`Feature.astro`, `LiveShader.astro`. Provenance of every picture: `src/assets/showcase/README.md`.
+
+### Home page and theme
+
+The home page is always dark, whatever the theme: it is a stage showcase (black stage, one magenta
+light), and the earlier mix (dark hero and header, then a white page) broke that. A dedicated light home
+would need its own version of every render (they are dark by nature) and a soft transition, for little
+gain. So `<html data-theme="dark" data-theme-lock="dark">`: `ThemeSwitch.astro` still stores the choice
+(same key `starlight-theme`) but does not change the scheme of a locked page. On the home page the
+switch says so in its tooltips and to screen readers (`note` prop: "l'accueil reste sombre, ce choix
+s'applique à la documentation"), and in the mobile menu its label is "Thème de la documentation".
+
+Default theme: "System" everywhere. Nothing is written on a first visit (the old head script that
+stored `dark` in the docs is gone), so the home switch and the docs switch both show System, and the
+same stored value is shown when going from one to the other.
+
+### Mobile header
+
+Below 860 px the home header shows the logo and a menu button (hamburger icon, `aria-expanded`,
+`aria-controls`); it opens a panel with the links and the theme switch, like the Starlight docs. Escape
+or a link closes it. Without JS the links simply wrap under the logo. No page is wider than 390 px
+(`node scripts/capture.mjs ORIGIN --overflow` checks every built page).
+
+### Hero shader
+
+The source is centred, right behind the title, with a larger magenta bloom and mostly magenta slivers.
+Readability comes from a light global veil plus a local veil and a text shadow under the text block.
+Measured on still frames at 8 shader times (1440 and 390 px, text hidden, 99th percentile of the
+background luminance under the text): white title at least 6.1:1, lead text (`--soft`) at least 6.1:1,
+both above AA (4.5:1). `src/assets/home/live-shader-fallback.webp` (no WebGL2 / no JS) is a still of the
+new shader (1920x1080). The download
 button reads version and platforms from `public/mises-a-jour/latest.json` (like the Downloads page);
 without that file it points to the Downloads page. A small inline script picks the visitor's platform.
 
@@ -78,8 +110,8 @@ The performance gap comes from the shader running on a CPU-emulated WebGL in hea
 
 - `src/components/ThemeSwitch.astro`: Light / Dark / System radio group (arrow keys, sliding magenta
   pill, `prefers-reduced-motion` respected). Same storage as Starlight (`starlight-theme`, `''` is
-  System). Used by `ThemeSelect.astro` (docs header and mobile menu) and the home header. The home hero
-  and its header stay dark in both themes (`.theme-dark-scope`).
+  System). Used by `ThemeSelect.astro` (docs header and mobile menu) and the home header. The whole home
+  page stays dark in both themes (`data-theme-lock`, see "Home page and theme").
 - `public/`: `favicon.svg`, `favicon.ico` (16 to 256), `apple-touch-icon.png`, `icon-192.png`,
   `icon-512.png`, `site.webmanifest`, `share/og-1200x630.png` and `og-1200x1200.png`. Regenerate with
   `node scripts/render-brand.mjs` (source of the share image: `design/share/og.html`).
@@ -87,4 +119,14 @@ The performance gap comes from the shader running on a CPU-emulated WebGL in hea
   URLs are absolute (`site` = https://projekt.jibaymcs.fr, plus `base`).
 - `npm run check` (`scripts/check-meta.mjs`): run it after `sh scripts/build-versions.sh`; CI runs it
   before building the image.
-- Final captures: `design/captures/final/` (`node scripts/capture.mjs ORIGIN OUTDIR`).
+- Final captures: `design/captures/final/`.
+
+## Captures v1 (home and mobile finish)
+
+`design/captures/v1/`: `avant-*` before this pass, `apres-*` after. For each: `accueil-{bureau,mobile}-{dark,light}`
+(first screen), `accueil-complet-{bureau,mobile}-{dark,light}` (whole home page down to the footer;
+desktop at half scale), `doc-{bureau,mobile}-{dark,light}` (guide page), `accueil-menu-mobile-*` and
+`doc-menu-mobile-*` (mobile menus open). Taken with `node scripts/capture.mjs ORIGIN design/captures/v1 apres-`
+against `npm run preview -- --port <free port>` (never 47810/47811); the script also prints the switch
+state on a first visit (home and docs). The PNG files are then converted to WebP (quality 90) to keep the
+folder light (about 1.6 MB).

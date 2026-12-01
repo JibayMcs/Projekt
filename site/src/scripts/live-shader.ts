@@ -87,8 +87,9 @@ void main() {
   float t = uTime;
   float disp = 0.012 + 0.01 * mid;
 
-  // The source sits a little right of centre on wide screens so the text can breathe on the left.
-  vec2 centre = vec2(aspect > 1.2 ? 0.12 : 0.0, 0.04);
+  // The source sits at the centre, slightly above the middle, right behind the title
+  // (the page lays a veil under the text so it stays readable, see index.astro).
+  vec2 centre = vec2(0.0, 0.06);
   vec2 s = (uv - vec2(0.5)) * vec2(aspect, 1.0) - centre;
   // Gentle mouse parallax: the whole light drifts toward the pointer.
   s -= uMouse * vec2(0.10, 0.07);
@@ -108,12 +109,14 @@ void main() {
   vec3 col = vec3(white) * vec3(0.95, 0.97, 1.0);
   // Atmosphere: magenta bloom around the source, a cooler one offset toward the lower left.
   float rr0 = length(s);
-  col += uWarm * exp(-rr0 * 3.0) * 0.05 * i + uCold * exp(-length(s + vec2(0.12, 0.05)) * 4.5) * 0.04 * i;
+  col += vec3(1.0, 0.86, 0.96) * exp(-rr0 * rr0 / 0.0012) * 0.35 * i;
+  col += uWarm * (exp(-rr0 * 2.2) * 0.24 + exp(-rr0 * rr0 / 0.006) * 0.45) * i
+    + uCold * exp(-length(s + vec2(0.12, 0.05)) * 4.5) * 0.05 * i;
 
   // Off-centre slivers, each split into three channels like a prism.
   float cadence = 1.2 + 5.0 * treble + 14.0 * uGlitch;
   float k = floor(t * cadence);
-  float n = 1.0 + 4.0 * clamp(treble * 0.8 + 0.3 * energy + uGlitch, 0.0, 1.0);
+  float n = 2.0 + 4.0 * clamp(treble * 0.8 + 0.3 * energy + uGlitch, 0.0, 1.0);
   for (int j = 0; j < 6; j++) {
     float fj = float(j);
     if (fj >= n) break;
@@ -132,10 +135,11 @@ void main() {
     float rg = sliver(s, o, d, L, e);
     float rb = sliver(s, o + off, d, L, e);
     float halo = sliver(s, o, d, L * 0.8, e * 9.0);
-    vec3 tint = mix(uCold, uWarm, step(0.5, h2));
+    // Mostly magenta slivers (the brand), one in four cold.
+    vec3 tint = mix(uCold, uWarm, step(0.25, h2));
     vec3 core = mix(uCold, vec3(1.0), 0.65);
     vec3 fringe = uCold * rr + core * rg + uWarm * rb;
-    col += (fringe * 0.55 + vec3(rg) * 0.35 + tint * halo * 0.12) * force;
+    col += (fringe * 0.7 + vec3(rg) * 0.35 + tint * halo * 0.32) * force;
   }
 
   // Ghosts: soft coloured halos along an axis that changes now and then.
@@ -145,7 +149,7 @@ void main() {
     float fg = float(g);
     vec2 c = dg * (0.05 + 0.07 * fg) * (1.0 + 0.3 * sin(t * 0.4 + fg));
     float rg = length(s - c);
-    float halo = exp(-rg * rg / (0.0004 * fg)) * (0.06 + 0.3 * mid) * i;
+    float halo = exp(-rg * rg / (0.0004 * fg)) * (0.1 + 0.35 * mid) * i;
     col += halo * (g == 2 ? uCold : uWarm);
   }
 
@@ -153,7 +157,7 @@ void main() {
   vec2 cell = floor((uv * vec2(aspect, 1.0) - vec2(0.5 * aspect, 0.5)) * 46.0);
   float px = h21(cell + floor(t * 0.5));
   float rs = length(s);
-  col += uWarm * step(0.86, px) * exp(-rs * 3.2) * 0.035 * (0.4 + 0.6 * bass);
+  col += uWarm * step(0.86, px) * exp(-rs * 3.2) * 0.06 * (0.4 + 0.6 * bass);
 
   // Logo nod 2 (wave): the horizontal arm of the cross carries a very slow ripple.
   float wave = exp(-abs(s.y - 0.012 * sin(s.x * 26.0 - t * 0.8) * exp(-abs(s.x) * 2.0)) / 0.0016);
@@ -165,7 +169,7 @@ void main() {
 
   // Grade: crushed blacks on #0B0B10, soft highlights.
   col = max(col - vec3(0.006), vec3(0.0));
-  col = vec3(1.0) - exp(-col * (1.5 + 0.9 * energy));
+  col = vec3(1.0) - exp(-col * (1.8 + 0.9 * energy));
   col += vec3(0.0431, 0.0431, 0.0627) * (1.0 - col);
   outColor = vec4(col, 1.0);
 }`;
