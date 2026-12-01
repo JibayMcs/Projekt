@@ -56,6 +56,15 @@ jobs:
       - name: Générer la page Nouveautés depuis CHANGELOG.md
         run: sh site/scripts/generer-nouveautes.sh
 
+      # Contrôle des balises de partage (titres, descriptions, Open Graph, image) sur toutes les
+      # versions construites ; un échec arrête le workflow avant la construction de l'image.
+      - name: Construire le site et vérifier les balises de partage
+        run: |
+          git config --global --add safe.directory '*'
+          (cd site && npm ci --no-audit --no-fund)
+          sh site/scripts/build-versions.sh
+          (cd site && npm run check)
+
       - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3.10.0
 
       - uses: docker/login-action@74a5d142397b4f367a81961eba4e8cd7edddf772 # v3.4.0

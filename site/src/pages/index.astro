@@ -5,6 +5,7 @@ import { Image } from 'astro:assets';
 import '../styles/tokens.css';
 import '../styles/fonts.css';
 import LiveShader from '../components/home/LiveShader.astro';
+import SeoMeta from '../components/SeoMeta.astro';
 import SiteHeader from '../components/home/SiteHeader.astro';
 import Feature from '../components/home/Feature.astro';
 import logoFull from '../assets/brand/projekt-dark.svg';
@@ -25,6 +26,7 @@ import r6 from '../assets/showcase/rendu-glsl.webp';
 import r7 from '../assets/showcase/rendu-4k-systeme-solaire-3d.webp';
 
 const base = import.meta.env.BASE_URL;
+const description = 'Projekt est un graphe de nœuds visuel pour le live : shaders sur le GPU, 3D, vidéo UHD, piloté par la musique et Ableton.';
 const version = docVersion();
 
 // Download: version and platforms come from the same file as the Downloads page.
@@ -59,16 +61,24 @@ const gallery = [
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Projekt : des visuels temps réel, pilotés par la musique</title>
-    <meta name="description" content="Projekt est un graphe de nœuds visuel pour le live : shaders sur le GPU, 3D, vidéo UHD, piloté par la musique et Ableton." />
-    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
-    <meta property="og:title" content="Projekt" />
-    <meta property="og:description" content="Des visuels temps réel, pilotés par la musique." />
+    <meta name="description" content={description} />
+    <SeoMeta title="Projekt : des visuels temps réel, pilotés par la musique" description={description} type="website" />
+    {/* No flash: same logic as Starlight (stored choice, else dark on a first visit; '' means System). */}
+    <script is:inline>
+      (function () {
+        try {
+          var t = localStorage.getItem('starlight-theme');
+          if (t === null) t = 'dark';
+          document.documentElement.dataset.theme = t === 'light' || t === 'dark' ? t : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <a class="skip" href="#contenu">Aller au contenu</a>
     <SiteHeader />
     <main id="contenu">
-      <section class="hero">
+      <section class="hero theme-dark-scope">
         <LiveShader />
         <div class="hero__content">
           <img class="hero__logo" src={logoFull.src} width="666" height="256" alt="Projekt" />
@@ -220,7 +230,7 @@ const gallery = [
   .btn { display: inline-block; padding: 0.85rem 1.6rem; border-radius: var(--radius-md); font-weight: 600; text-decoration: none; border: 1px solid transparent; }
   .btn--primary { background: var(--accent); color: var(--on-accent); box-shadow: var(--glow); }
   .btn--primary:hover { background: var(--accent-strong); }
-  .btn--ghost { color: var(--text); border-color: var(--line-strong); background: #0b0b1099; }
+  .btn--ghost { color: var(--text); border-color: var(--line-strong); background: color-mix(in srgb, var(--bg-0) 60%, transparent); }
   .btn--ghost:hover { border-color: var(--accent); }
 
   .showcase { position: relative; z-index: 2; margin-top: clamp(-6rem, -8vw, -2rem); padding: 0 clamp(0.75rem, 4vw, 3rem); perspective: 1600px; }

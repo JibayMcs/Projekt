@@ -64,7 +64,9 @@ site_de_tag() {
     # Tag sans référence des nœuds : la collection n'ajoute aucune page de référence.
     printf '{"format":1,"projekt":"%s","node_types":[]}\n' "$1" > "$dossier/src/data/catalogue.json"
   fi
-  cp "$SITE/src/content/docs/index.mdx" "$dossier/src/content/docs/index.mdx"
+  # Home page: the custom one of main (src/pages/index.astro, already copied with the site), so a
+  # tag's own docs index is dropped.
+  rm -f "$dossier/src/content/docs/index.mdx"
 
   donnees_ci "$dossier"
   echo "$dossier"
