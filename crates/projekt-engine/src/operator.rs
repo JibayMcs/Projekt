@@ -9,6 +9,7 @@ use std::rc::Rc;
 use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue};
 
 use crate::compute::ComputePipeline;
+use crate::input::InputFrame;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
 use crate::fullscreen::{FullscreenPipeline, Uniforms};
@@ -264,6 +265,8 @@ pub struct Resources {
     pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<FullscreenPipeline>, String>>,
     pipelines_compute: HashMap<String, Result<Rc<ComputePipeline>, String>>,
     pipelines_3d: HashMap<(String, wgpu::TextureFormat), Result<Rc<Render3dPipeline>, String>>,
+    /// Keyboard and mouse state of the frame, read through [`Context::input_frame`].
+    pub(crate) input: InputFrame,
 }
 
 impl Resources {
@@ -286,7 +289,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new() }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), input: InputFrame::default() }
     }
 }
 
@@ -329,6 +332,12 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// Keyboard and mouse state of the frame (empty by default), read by `channels.keyboard`
+    /// and `channels.mouse`.
+    pub fn input_frame(&self) -> &InputFrame {
+        &self.resources.input
+    }
+
     /// What arrives on the `port` input, if it is connected.
     pub fn input(&self, port: &str) -> Option<&Input> {
         self.inputs.get(port)
