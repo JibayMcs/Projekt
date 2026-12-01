@@ -9,24 +9,38 @@ import { Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
 
 export const fichier = resolve(process.cwd(), 'public/mises-a-jour/latest.json');
 export const latest = existsSync(fichier) ? JSON.parse(readFileSync(fichier, 'utf8')) : null;
-export const plateformes = [
-  ['windows-x64', 'Windows (64 bits)'],
-  ['linux-x64', 'Linux (64 bits)'],
-];
 export const taille = (o) => (o / 1048576).toFixed(1).replace('.', ',') + ' Mo';
 
 {latest ? (
   <>
     <p>Dernière version : <strong>{latest.version}</strong> ({latest.date}). <a href={latest.page}>Voir les nouveautés</a>.</p>
     <CardGrid>
-      {plateformes.filter(([cle]) => latest.assets?.[cle]).map(([cle, nom]) => (
-        <Card title={nom}>
-          <LinkButton href={latest.assets[cle].url} icon="down-caret">Télécharger</LinkButton>
-          <p>Taille : {taille(latest.assets[cle].taille)}</p>
-          <p>SHA-256 : <code style="word-break: break-all">{latest.assets[cle].sha256}</code></p>
+      {latest.installateurs?.['windows-x64'] && (
+        <Card title="Windows (64 bits) : installateur" icon="rocket">
+          <p>Le choix conseillé. Il s'installe pour votre compte, sans droits administrateur, avec raccourcis et désinstallation.</p>
+          <LinkButton href={latest.installateurs['windows-x64'].url} icon="down-caret">Télécharger l'installateur</LinkButton>
+          <p>Taille : {taille(latest.installateurs['windows-x64'].taille)}</p>
+          <p>SHA-256 : <code style="word-break: break-all">{latest.installateurs['windows-x64'].sha256}</code></p>
         </Card>
-      ))}
+      )}
+      {latest.assets?.['windows-x64'] && (
+        <Card title={latest.installateurs?.['windows-x64'] ? 'Windows (64 bits) : archive zip' : 'Windows (64 bits)'}>
+          {latest.installateurs?.['windows-x64'] && <p>Alternative portable : à décompresser où vous voulez.</p>}
+          <LinkButton href={latest.assets['windows-x64'].url} icon="down-caret" variant={latest.installateurs?.['windows-x64'] ? 'minimal' : 'primary'}>Télécharger le zip</LinkButton>
+          <p>Taille : {taille(latest.assets['windows-x64'].taille)}</p>
+          <p>SHA-256 : <code style="word-break: break-all">{latest.assets['windows-x64'].sha256}</code></p>
+        </Card>
+      )}
+      {latest.assets?.['linux-x64'] && (
+        <Card title="Linux (64 bits)">
+          <p>Archive <code>tar.gz</code> : décompressez-la, puis lancez <code>sh install.sh</code> pour l'installer sans sudo.</p>
+          <LinkButton href={latest.assets['linux-x64'].url} icon="down-caret">Télécharger</LinkButton>
+          <p>Taille : {taille(latest.assets['linux-x64'].taille)}</p>
+          <p>SHA-256 : <code style="word-break: break-all">{latest.assets['linux-x64'].sha256}</code></p>
+        </Card>
+      )}
     </CardGrid>
+    <p>Pas à pas : <a href="../guide/installer/">guide d'installation</a>.</p>
   </>
 ) : (
   <p>Première version à venir.</p>

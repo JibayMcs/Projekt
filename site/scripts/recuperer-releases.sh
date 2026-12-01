@@ -1,6 +1,6 @@
 #!/bin/sh
 # Récupère les 3 dernières releases non préliminaires du dépôt et prépare :
-#   site/public/telechargements/vX.Y.Z/   archives, empreintes .sha256
+#   site/public/telechargements/vX.Y.Z/   archives, installateur Windows (setup.exe), empreintes .sha256
 #   site/public/mises-a-jour/latest.json  copie du release.json de la plus récente
 # Rien n'est écrit s'il n'y a aucune release.
 #
