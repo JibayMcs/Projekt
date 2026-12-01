@@ -60,7 +60,7 @@ jobs:
       # versions construites ; un échec arrête le workflow avant la construction de l'image.
       - name: Construire le site et vérifier les balises de partage
         run: |
-          git config --global --add safe.directory '*'
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           (cd site && npm ci --no-audit --no-fund)
           sh site/scripts/build-versions.sh
           (cd site && npm run check)
