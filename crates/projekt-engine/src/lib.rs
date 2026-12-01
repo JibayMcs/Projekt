@@ -24,6 +24,8 @@ pub mod material;
 mod render3d;
 mod operator;
 mod fullscreen;
+// Image sharing with other applications: NDI, Spout, v4l2loopback (docs/partage-video.md).
+pub mod share;
 
 // Files of `src/operators/`: one module per file, discovered by build.rs.
 mod operators {

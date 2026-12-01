@@ -2310,6 +2310,8 @@ impl App {
                                 (name != current).then(|| ParamValue::Text(name))
                             }
                         }
+                    } else if crate::share_input::has_list(&node.kind, &p.id) {
+                        crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound)
                     } else if crate::camera_input::has_list(&node.kind, &p.id) {
                         let device = match node.params.get("device") {
                             Some(ParamValue::Text(t)) => t.clone(),
@@ -2999,7 +3001,9 @@ impl eframe::App for App {
         // the mode, at a limited rate. `PROJEKT_PREVIEWS=all` keeps the old behavior.
         let old = self.previews_all;
         self.hover = self.node_hovered(&ctx);
-        let outputs = self.nodes_output();
+        // Sharing outputs (NDI, Spout, v4l2loopback) send every frame, shown or not.
+        let mut outputs = self.nodes_output();
+        outputs.extend(self.project.history.graph().nodes().filter(|n| crate::share_input::SENDING_KINDS.contains(&n.kind.as_str())).map(|n| n.id));
         let visible = if old { Vec::new() } else { self.nodes_a_preview() };
         let without_image: Vec<NodeId> = if old { Vec::new() } else { visible.iter().copied().filter(|n| self.awaits_image(*n)).collect() };
         let hover = self.hover.filter(|n| self.project.history.graph().node(*n).is_some());

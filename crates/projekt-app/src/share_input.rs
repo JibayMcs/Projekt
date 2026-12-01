@@ -1,0 +1,85 @@
+//! Parameters panel of the sharing nodes: the `source` of `texture.ndi` / `texture.spout` and
+//! the `device` of `output.v4l2loopback` are picked from the lists discovered by background
+//! threads (`projekt_engine::share`), and stay plain text in the parameters. A value that no
+//! source has now stays selected, marked "(indisponible)": the node reconnects when it comes back.
+
+use projekt_engine::share::{ndi, spout, v4l2};
+use projekt_graph::{NodeId, ParamDef, ParamValue};
+
+/// Kinds whose evaluation never shows on screen but must run every frame (they send images out).
+pub const SENDING_KINDS: [&str; 3] = ["output.ndi", "output.spout", "output.v4l2loopback"];
+
+/// True for the parameters shown as a list rather than a text field.
+pub fn has_list(kind: &str, param: &str) -> bool {
+    matches!((kind, param), ("texture.ndi" | "texture.spout", "source") | ("output.v4l2loopback", "device"))
+}
+
+/// Entries of the list: `(value written in the parameter, label)`.
+fn entries(kind: &str) -> Vec<(String, String)> {
+    match kind {
+        "texture.ndi" => ndi::sources().into_iter().map(|s| (s.clone(), s)).collect(),
+        "texture.spout" => spout::senders().into_iter().map(|s| (s.clone(), s)).collect(),
+        _ => v4l2::devices().into_iter().map(|d| (d.path.clone(), format!("{} ({})", d.name, d.path))).collect(),
+    }
+}
+
+/// Label of the current value: first source, the matching entry, or `(indisponible)`.
+pub fn label(current: &str, entries: &[(String, String)]) -> String {
+    if current.trim().is_empty() {
+        projekt_i18n::t!("panel.params.share.first_source")
+    } else if let Some((_, l)) = entries.iter().find(|(v, l)| v == current || l == current) {
+        l.clone()
+    } else {
+        projekt_i18n::t!("panel.params.share.unavailable", name = current)
+    }
+}
+
+/// List widget of the parameter. Returns the value chosen on this frame, if any.
+pub fn list_widget(ui: &mut egui::Ui, node: NodeId, kind: &str, p: &ParamDef, current: &ParamValue, enabled: bool) -> Option<ParamValue> {
+    let current = match current {
+        ParamValue::Text(t) => t.clone(),
+        _ => String::new(),
+    };
+    let entries = entries(kind);
+    ui.label(&p.label);
+    let width = (ui.available_width() - 8.0).max(80.0);
+    let mut chosen: Option<String> = None;
+    ui.add_enabled_ui(enabled, |ui| {
+        egui::ComboBox::from_id_salt(("share_source", node.0)).selected_text(label(&current, &entries)).width(width).show_ui(ui, |ui| {
+            if ui.selectable_label(current.is_empty(), projekt_i18n::t!("panel.params.share.first_source")).clicked() {
+                chosen = Some(String::new());
+            }
+            for (value, text) in &entries {
+                if ui.selectable_label(*value == current, text).clicked() {
+                    chosen = Some(value.clone());
+                }
+            }
+            if entries.is_empty() {
+                ui.add_enabled(false, egui::Label::new(projekt_i18n::t!("panel.params.share.no_source")));
+            }
+        });
+        // Any other name can be typed (a source of another network, a device path).
+        let mut typed = current.clone();
+        let field = ui.add(egui::TextEdit::singleline(&mut typed).desired_width(width));
+        if field.lost_focus() && typed != current {
+            chosen = Some(typed);
+        }
+    });
+    ui.add_space(4.0);
+    chosen.filter(|c| *c != current).map(ParamValue::Text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_of_the_source_list() {
+        let list = vec![("MACHINE (Resolume)".to_string(), "MACHINE (Resolume)".to_string())];
+        assert_eq!(label("MACHINE (Resolume)", &list), "MACHINE (Resolume)");
+        assert!(label("Absente", &list).contains("(indisponible)"));
+        assert!(!label("", &list).is_empty());
+        assert!(has_list("texture.ndi", "source") && has_list("output.v4l2loopback", "device"));
+        assert!(!has_list("texture.camera", "source"));
+    }
+}
