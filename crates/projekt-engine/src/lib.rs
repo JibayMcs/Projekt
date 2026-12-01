@@ -13,6 +13,7 @@
 
 pub mod files;
 mod ableton;
+mod input;
 mod compute;
 mod gpu_state;
 pub mod geometry;
@@ -42,6 +43,9 @@ use projekt_graph::{TextureFormat, Graph, GraphError, NodeId, ParamValue, Textur
 
 /// Ableton state of the frame (Projekt Link): a frozen copy, see [`Engine::set_ableton`].
 pub use projekt_link::{LinkSnapshot, LinkState};
+
+/// Keyboard and mouse state of the frame, see [`Engine::set_input`].
+pub use input::InputFrame;
 
 pub use geometry::{Geometry, Instance, Mesh, Vertex};
 pub use material::{LightKind, Light, Material};
@@ -620,6 +624,12 @@ impl Engine {
     pub fn command(&mut self, node: NodeId, name: &str, value: f32) -> Result<(), String> {
         let op = self.states.get_mut(&node).and_then(|e| e.operator.as_mut());
         op.ok_or_else(|| projekt_i18n::t!("engine.error.node_not_evaluated"))?.command(name, value)
+    }
+
+    /// Provides the keyboard and mouse state for the next frames (the default is empty: no key,
+    /// no pointer). The application fills it every frame; tests inject simulated events.
+    pub fn set_input(&mut self, input: InputFrame) {
+        self.resources.input = input;
     }
 
     /// Last Ableton state provided, if any.

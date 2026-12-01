@@ -267,6 +267,8 @@ pub struct App {
     show_costs: bool,
     /// Ableton settings being edited in the window, applied by "Apply".
     ableton_edit: Option<Ableton>,
+    /// Keyboard and mouse state read by the `channels.keyboard` and `channels.mouse` nodes.
+    channel_input: crate::channels_input::ChannelInput,
     /// Audio input devices offered by the audio analysis panel, and their refresh.
     /// Devices offered by `audio.analysis`, with their category (played sound or input).
     audio_devices: Vec<(String, projekt_audio::DeviceKind)>,
@@ -446,6 +448,7 @@ impl App {
             window_performance: false,
             show_costs: true,
             ableton_edit: None,
+            channel_input: Default::default(),
             audio_devices: Vec::new(),
             silences: crate::audio_diagnostics::Silences::default(),
             devices_maj: None,
@@ -2716,6 +2719,7 @@ impl App {
     /// by its `screen` parameter (index of winit's `available_monitors()`).
     fn show_outputs(&mut self, ctx: &egui::Context) {
         let black = self.remote.black;
+        self.channel_input.begin_output();
         let nodes = self.nodes_output();
         self.outputs.retain(|n, _| nodes.contains(n));
         for n in nodes {
@@ -2731,10 +2735,12 @@ impl App {
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
+                let window = ui.max_rect();
                 ui.ctx().input(|i| {
                     close |= i.viewport().close_requested();
                     toggle |= i.key_pressed(Key::F11);
                     quit |= f.fullscreen && i.key_pressed(Key::Escape);
+                    self.channel_input.observe_output(i, i.viewport().focused.unwrap_or(false), window);
                 });
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
                     let area = ui.max_rect();
@@ -2849,6 +2855,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        // Keyboard of the editor counts only while its window has the focus and no text is typed.
+        let typing = ctx.egui_wants_keyboard_input();
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        ctx.input(|i| self.channel_input.observe_editor(i, focused && !typing));
         // Frame rate limit changed in the toolbar: surface presentation and memory.
         if self.limit_frame_rate != self.limit_surface {
             frame.set_wgpu_surface_config(self.limit_frame_rate.surface());
@@ -3010,6 +3020,7 @@ impl eframe::App for App {
         if previews_due {
             to_evaluate.extend(needs.animated.iter().copied());
         }
+        self.engine.set_input(self.channel_input.frame());
         match self.engine.evaluate(self.project.history.graph(), time, &to_evaluate) {
             Ok(r) => evaluated += r.recomputed.len(),
             Err(e) => self.report(e.to_string()),
@@ -3396,6 +3407,11 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
                         r.changed()
                     })
                     .inner;
+                change.then_some(ParamValue::Text(x))
+            } else if p.id == "keys" {
+                // Keys of `channels.keyframes`: JSON text and its small curve editor.
+                let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
+                change |= crate::keyframes_editor::show(ui, &mut x);
                 change.then_some(ParamValue::Text(x))
             } else {
                 ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
