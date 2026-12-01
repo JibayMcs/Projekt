@@ -23,7 +23,7 @@ pub use analysis::{Analyzer, Measure, STEP, WINDOW};
 pub use decoding::{Track, decode_file};
 pub use player::{FilePlayer, outputs, transport};
 pub use service::{
-    AudioInput, DeviceKind, OUTPUT_PREFIX, SYSTEM_OUTPUT, Snapshot, devices, devices_by_kind, display_name,
+    AudioInput, DeviceKind, RawCapture, OUTPUT_PREFIX, SYSTEM_OUTPUT, Snapshot, devices, devices_by_kind, display_name,
     kind_of, shared,
 };
 

@@ -417,6 +417,39 @@ fn backend_device_name(d: &cpal::Device) -> String {
 }
 
 /// Thread body: opens the stream, then analyzes the blocks until stopped.
+/// Raw capture of a device (same names as [`shared`]): mono blocks of samples, as they arrive,
+/// for a recording (`output.file`). The capture stops when the value is dropped.
+pub struct RawCapture {
+    _stream: Option<cpal::Stream>,
+    blocks: mpsc::Receiver<Vec<f32>>,
+    sample_rate: u32,
+}
+
+impl RawCapture {
+    /// Opens `device` (empty: default input, [`SYSTEM_OUTPUT`]: the sound played by the machine).
+    pub fn open(device: &str) -> Result<Self, String> {
+        let shared = Arc::new(Shared::new());
+        let (stream, blocks, sample_rate) = open_source(device, &shared)?;
+        if let Some(s) = stream.as_ref() {
+            s.play().map_err(|e| projekt_i18n::t!("audio.stream.start_failed", e = e))?;
+        }
+        Ok(Self { _stream: stream, blocks, sample_rate })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Mono samples received since the last call (never waits).
+    pub fn take(&self) -> Vec<f32> {
+        let mut out = Vec::new();
+        while let Ok(b) = self.blocks.try_recv() {
+            out.extend_from_slice(&b);
+        }
+        out
+    }
+}
+
 fn run_capture(device: &str, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     let (stream, rx, sample_rate) = match open_source(device, &shared) {
         Ok(open) => open,

@@ -88,6 +88,8 @@ enum Tab {
 
 enum Act {
     New,
+    /// Opens the "Exporter la vidéo…" window.
+    ExportVideo,
     Open,
     Save,
     SaveUnder,
@@ -307,6 +309,8 @@ pub struct App {
     rect_up: Option<Rect>,
     /// "Audio source" list of the panel, captured for the test helper (`None` outside tests).
     rect_source_audio: Option<Rect>,
+    /// "Exporter la vidéo…" window (offline export in a background thread).
+    export_window: crate::export_window::ExportWindow,
 }
 
 impl App {
@@ -401,6 +405,7 @@ impl App {
             lines_tree: Vec::new(),
             rect_up: None,
             rect_source_audio: None,
+            export_window: Default::default(),
             hover: None,
             previews_animated: BTreeSet::new(),
             curves: ChannelHistory::default(),
@@ -1212,6 +1217,10 @@ impl App {
                 Some(c) => self.save(&c),
                 None => self.run(ctx, Act::SaveUnder),
             },
+            Act::ExportVideo => {
+                let r = self.project.history.graph().resolution();
+                self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
+            }
             Act::SaveUnder => {
                 let base = self
                     .project
@@ -1554,6 +1563,11 @@ impl App {
                         actions.push(a);
                         ui.close();
                     }
+                }
+                ui.separator();
+                if ui.button(projekt_i18n::t!("export.menu.item")).on_hover_text(projekt_i18n::t!("export.menu.tooltip")).clicked() {
+                    actions.push(Act::ExportVideo);
+                    ui.close();
                 }
             });
             ui.menu_button(projekt_i18n::t!("menu.edit.title"), |ui| {
@@ -2310,6 +2324,8 @@ impl App {
                                 (name != current).then(|| ParamValue::Text(name))
                             }
                         }
+                    } else if crate::export_window::has_button(&node.kind, &p.id) {
+                        crate::export_window::record_button(ui, &current, !bound)
                     } else if crate::share_input::has_list(&node.kind, &p.id) {
                         crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound)
                     } else if crate::camera_input::has_list(&node.kind, &p.id) {
@@ -3129,6 +3145,10 @@ impl eframe::App for App {
         self.remember_layout(&ctx);
         self.show_window_ableton(&ctx);
         self.show_window_performance(&ctx);
+        {
+            let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+            self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref());
+        }
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
         self.window_confirmation(&ctx);

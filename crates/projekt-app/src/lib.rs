@@ -20,6 +20,8 @@ pub mod drop;
 pub mod audio_diagnostics;
 pub mod camera_input;
 pub mod share_input;
+pub mod export;
+pub mod export_window;
 pub mod screens;
 pub mod gui_test;
 pub mod gpu;

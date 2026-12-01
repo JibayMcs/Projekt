@@ -13,6 +13,10 @@ use std::str::FromStr;
 pub mod camera;
 #[cfg(feature = "ffmpeg")]
 pub mod decoder;
+/// Video file writing: codecs, encoders, PNG sequences, recording thread (docs/export-video.md).
+pub mod export;
+#[cfg(feature = "ffmpeg")]
+pub mod encoder;
 #[cfg(feature = "ffmpeg")]
 pub mod player;
 #[cfg(feature = "ffmpeg")]
