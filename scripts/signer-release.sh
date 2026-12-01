@@ -3,8 +3,11 @@
 #
 # Usage :
 #   sh scripts/signer-release.sh X.Y.Z DOSSIER
-#       DOSSIER contient Projekt-X.Y.Z-windows-x64.zip et Projekt-X.Y.Z-linux-x64.tar.gz.
-#       Écrit dans DOSSIER : <archive>.sha256 pour chacune et release.json.
+#       DOSSIER contient Projekt-X.Y.Z-windows-x64.zip et Projekt-X.Y.Z-linux-x64.tar.gz, et
+#       facultativement Projekt-X.Y.Z-windows-x64-setup.exe (installateur Windows).
+#       Écrit dans DOSSIER : <fichier>.sha256 pour chacun et release.json.
+#       Les archives restent la source de mise à jour (champ « assets ») ; l'installateur est
+#       un téléchargement distinct (champ « installateurs », ignoré par les anciennes versions).
 #   sh scripts/signer-release.sh --notes X.Y.Z
 #       Affiche sur la sortie standard la section de CHANGELOG.md de cette version.
 #
@@ -63,27 +66,41 @@ printf '%s\n' "$TEXTE" > "$NOTES_FICHIER"
 
 LIGNES="$TMP/assets.tsv"
 : > "$LIGNES"
-for PAIRE in "windows-x64:Projekt-$VERSION-windows-x64.zip" "linux-x64:Projekt-$VERSION-linux-x64.tar.gz"; do
+INSTALLATEURS="$TMP/installateurs.tsv"
+: > "$INSTALLATEURS"
+for PAIRE in "windows-x64:Projekt-$VERSION-windows-x64.zip:assets" "linux-x64:Projekt-$VERSION-linux-x64.tar.gz:assets" "windows-x64:Projekt-$VERSION-windows-x64-setup.exe:installateurs"; do
   PLATEFORME=${PAIRE%%:*}
-  NOM=${PAIRE#*:}
+  RESTE=${PAIRE#*:}
+  NOM=${RESTE%%:*}
+  CHAMP=${RESTE#*:}
   FICHIER="$DOSSIER/$NOM"
-  [ -f "$FICHIER" ] || { echo "signer-release : archive manquante : $FICHIER" >&2; exit 1; }
+  if [ ! -f "$FICHIER" ]; then
+    [ "$CHAMP" = "installateurs" ] && continue
+    echo "signer-release : archive manquante : $FICHIER" >&2
+    exit 1
+  fi
   SHA=$(sha256sum "$FICHIER" | cut -d' ' -f1)
   TAILLE=$(wc -c < "$FICHIER" | tr -d ' ')
   openssl pkeyutl -sign -rawin -inkey "$TMP/cle.pem" -in "$FICHIER" -out "$TMP/sig.bin"
   SIGNATURE=$(base64 -w0 < "$TMP/sig.bin")
   printf '%s  %s\n' "$SHA" "$NOM" > "$FICHIER.sha256"
-  printf '%s\t%s\t%s\t%s\t%s\n' "$PLATEFORME" "$BASE_URL/$NOM" "$SHA" "$TAILLE" "$SIGNATURE" >> "$LIGNES"
+  CIBLE="$LIGNES"
+  [ "$CHAMP" = "installateurs" ] && CIBLE="$INSTALLATEURS"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$PLATEFORME" "$BASE_URL/$NOM" "$SHA" "$TAILLE" "$SIGNATURE" >> "$CIBLE"
   echo "signer-release : $NOM signé ($TAILLE octets)" >&2
 done
 
-python3 - "$VERSION" "$DATE" "$NOTES_FICHIER" "$LIGNES" "$DOSSIER/release.json" <<'PY'
+python3 - "$VERSION" "$DATE" "$NOTES_FICHIER" "$LIGNES" "$DOSSIER/release.json" "$INSTALLATEURS" <<'PY'
 import json, sys
-version, date, notes_f, lignes_f, sortie = sys.argv[1:]
-assets = {}
-for l in open(lignes_f, encoding="utf-8"):
-    p, url, sha, taille, sig = l.rstrip("\n").split("\t")
-    assets[p] = {"url": url, "sha256": sha, "taille": int(taille), "signature": sig}
+version, date, notes_f, lignes_f, sortie, inst_f = sys.argv[1:]
+def lire(chemin):
+    r = {}
+    for l in open(chemin, encoding="utf-8"):
+        p, url, sha, taille, sig = l.rstrip("\n").split("\t")
+        r[p] = {"url": url, "sha256": sha, "taille": int(taille), "signature": sig}
+    return r
+assets = lire(lignes_f)
+installateurs = lire(inst_f)
 doc = {
     "version": version,
     "date": date,
@@ -91,6 +108,8 @@ doc = {
     "page": "https://projekt.jibaymcs.fr/nouveautes/",
     "assets": assets,
 }
+if installateurs:
+    doc["installateurs"] = installateurs
 with open(sortie, "w", encoding="utf-8") as f:
     json.dump(doc, f, ensure_ascii=False, indent=2)
     f.write("\n")

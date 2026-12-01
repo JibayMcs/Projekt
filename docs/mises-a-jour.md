@@ -37,6 +37,11 @@ l'installe sur place sur demande. Le code est dans `crates/projekt-app/src/updat
 }
 ```
 
+Le manifeste peut aussi porter un champ `installateurs` (même forme que `assets`, par exemple
+`windows-x64` : `Projekt-X.Y.Z-windows-x64-setup.exe`). Il ne sert qu'à la page Téléchargements :
+l'application ne le lit pas et se met à jour par les archives de `assets`, y compris quand elle a
+été installée par l'installateur (installation par utilisateur, donc dossier inscriptible).
+
 `signature` est la signature ed25519 (base64) des octets de l'archive. Seul `version` est
 obligatoire ; sans archive pour la plateforme, le bandeau propose la page de
 téléchargement (`page`).
