@@ -28,6 +28,8 @@ Le nœud **Entrée OSC** (`channels.osc_in`) écoute un port UDP (`port`, 9000 p
 
 Dans l'application OSC, envoyez vers l'adresse IP de la machine de Projekt et le port choisi.
 
+Par défaut, le port n'écoute que sur cette machine (`127.0.0.1`) : seule une application qui tourne sur le même ordinateur peut piloter les visuels. Pour une tablette ou un téléphone du réseau local, activez **Écouter sur le réseau local** (`network`). Le port écoute alors toutes les interfaces, et n'importe quel appareil du réseau local peut envoyer des messages : n'activez cette option que sur un réseau de confiance. Si le port est déjà occupé, Projekt réessaie toutes les deux secondes au lieu de le tenter à chaque image.
+
 ## Sortie OSC
 
 Le nœud **Sortie OSC** (`channels.osc_out`) envoie les canaux de son entrée vers `host` et `port`, avec `prefix` devant chaque adresse (par exemple `/projekt/bass`). Il n'envoie que lorsqu'une valeur change, et au plus `max_rate` fois par seconde. Pratique pour piloter un autre logiciel avec les canaux d'une **Analyse audio**.

@@ -18,6 +18,8 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("interpolate", ParamValue::Bool(true)))
         // Stop recording: the buffer keeps its content.
         .with_param(ParamDef::new("freeze", ParamValue::Bool(false)))
+        // Largest memory the ring may hold, in megabytes: beyond it the node reports an error.
+        .with_param(ParamDef::new("memory_limit", ParamValue::Int(2048)).range(64.0, 16384.0).unit("Mo"))
 }
 
 define_node!(definition);

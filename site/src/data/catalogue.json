@@ -1391,6 +1391,17 @@
           "min": null,
           "type": "Text",
           "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "network",
+          "label": "Écouter sur le réseau local (pour une tablette ; désactivé, seul cet ordinateur peut envoyer)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
         }
       ]
     },
@@ -9125,6 +9136,17 @@
           "min": null,
           "type": "Bool",
           "unit": null
+        },
+        {
+          "default": {
+            "Int": 2048
+          },
+          "id": "memory_limit",
+          "label": "Mémoire maximale du cache (Mo)",
+          "max": 16384.0,
+          "min": 64.0,
+          "type": "Int",
+          "unit": "Mo"
         },
         {
           "choices": [

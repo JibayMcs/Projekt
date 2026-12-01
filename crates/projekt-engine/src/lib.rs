@@ -47,7 +47,7 @@ pub use geometry::{Geometry, Instance, Mesh, Vertex};
 pub use material::{LightKind, Light, Material};
 pub use headless::{Headless, BACKEND_VAR, backends, backends_from, new_headless};
 pub use operator::{
-    Context, Input, OperatorFactory, Operator, Params, OpResult, NodeTexture, create_default, factory,
+    Context, Input, OperatorFactory, Operator, Params, OpResult, NodeTexture, NodeTextureArray, create_default, factory,
     factories, wgpu_format,
 };
 pub use fullscreen::{FullscreenOperator, FullscreenPipeline, Fullscreen, Uniforms, header};
@@ -212,6 +212,43 @@ pub(crate) fn create_texture(
     });
     let view = texture.create_view(&Default::default());
     NodeTexture { texture, view, width: width.max(1), height: height.max(1), format }
+}
+
+/// Creates a texture array (see [`NodeTextureArray`]): one array view and one view per layer.
+pub(crate) fn create_texture_array(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+    layers: u32,
+    format: TextureFormat,
+    label: &str,
+) -> NodeTextureArray {
+    let (width, height, layers) = (width.max(1), height.max(1), layers.max(1));
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu_format(format),
+        usage: node_usages(format),
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let layer_views = (0..layers)
+        .map(|layer| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        })
+        .collect();
+    NodeTextureArray { texture, view, layers: layer_views, width, height, format }
 }
 
 /// Texture of an evaluated node, following relays back to the source.
