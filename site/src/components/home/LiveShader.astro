@@ -1,0 +1,69 @@
+---
+// Full-frame live WebGL2 background. Place it as the first child of a
+// `position: relative` container; content goes on top (z-index >= 1).
+// Without WebGL2, or without JS: the still WebP render of the same shader stays visible.
+import { Image } from 'astro:assets';
+import fallback from '../../assets/home/live-shader-fallback.webp';
+
+interface Props {
+  /** Additional class on the wrapper. */
+  class?: string;
+}
+const { class: className = '' } = Astro.props;
+---
+
+<div class:list={['live-shader', className]} data-live-shader aria-hidden="true">
+  <Image class="live-shader__fallback" src={fallback} alt="" widths={[960, 1920]} sizes="100vw" loading="eager" />
+  <canvas class="live-shader__canvas"></canvas>
+</div>
+
+<style>
+  .live-shader {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    background: #0b0b10;
+    pointer-events: none;
+  }
+  .live-shader__fallback,
+  .live-shader__canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .live-shader__fallback {
+    object-fit: cover;
+  }
+  .live-shader__canvas {
+    opacity: 0;
+    transition: opacity 0.8s ease;
+  }
+  .live-shader[data-state='ready'] .live-shader__canvas {
+    opacity: 1;
+  }
+</style>
+
+<script>
+  import { mountLiveShader } from '../../scripts/live-shader';
+
+  document.querySelectorAll<HTMLElement>('[data-live-shader]').forEach((root) => {
+    const canvas = root.querySelector<HTMLCanvasElement>('canvas');
+    if (!canvas) return;
+    const q = new URLSearchParams(location.search);
+    const t = parseFloat(q.get('shader-t') ?? '');
+    const handle = mountLiveShader(canvas, {
+      startTime: Number.isFinite(t) ? t : undefined,
+      forceStill: q.has('shader-still'),
+      onReady: () => root.setAttribute('data-state', 'ready'),
+      onUnsupported: () => root.setAttribute('data-state', 'fallback'),
+    });
+    if (!handle) {
+      root.setAttribute('data-state', 'fallback');
+      return;
+    }
+    // Exposed so the measured cost can be read from the console / captures.
+    (window as unknown as { __liveShader?: unknown }).__liveShader = handle;
+  });
+</script>
