@@ -297,6 +297,10 @@ mod tests {
         e.evaluate(g.graph(), 30.0, &[o]).unwrap();
         let cost = e.gpu_cost(t).expect("time cache cost measured");
         eprintln!("texture.time_cache with delay map in 3840x2160: {:.3} ms of GPU", cost.as_secs_f64() * 1000.0);
+        if crate::headless::adapter_is_software() {
+            eprintln!("budget not checked: software adapter");
+            return;
+        }
         assert!(cost < Duration::from_millis(16), "time cache too slow in UHD: {cost:?}");
     }
 }

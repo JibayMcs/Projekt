@@ -273,6 +273,10 @@ mod tests {
         e.evaluate(g.graph(), 0.0, &[o]).unwrap();
         let cost = e.gpu_cost(n).expect("bloom cost measured");
         eprintln!("texture.bloom in 3840x2160: {:.3} ms of GPU", cost.as_secs_f64() * 1000.0);
+        if crate::headless::adapter_is_software() {
+            eprintln!("budget not checked: software adapter");
+            return;
+        }
         assert!(cost < Duration::from_millis(16), "bloom too slow in UHD: {cost:?}");
     }
 }

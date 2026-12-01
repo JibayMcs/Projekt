@@ -48,6 +48,12 @@ pub fn new_headless() -> Result<Headless, EngineError> {
     Ok(Headless { device, queue, info })
 }
 
+/// True when the windowless adapter is a software renderer (for example lavapipe on a CI
+/// runner without GPU): timing budgets are meaningless there.
+pub fn adapter_is_software() -> bool {
+    new_headless().is_ok_and(|h| h.info.device_type == wgpu::DeviceType::Cpu)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
