@@ -26,11 +26,18 @@ toucher aux autres serveurs** (une copie `.bak` de l'ancien fichier est gardée)
 Si Windows bloque le script : ouvrir PowerShell dans ce dossier et lancer
 `powershell -ExecutionPolicy Bypass -File .\installer-mcp-claude-desktop.ps1`.
 
+Le dossier du fichier de configuration change selon l'installation de Claude Desktop
+(`%APPDATA%\Claude`, ou `%LOCALAPPDATA%\Claude-Data\claude_...` pour les versions récentes, ou le
+dossier du paquet Microsoft Store) : le script cherche partout et modifie le plus récent, et crée
+le bloc `mcpServers` s'il manque. S'il ne trouve rien, ouvrir d'abord Claude Desktop, Paramètres,
+Développeur, Modifier la configuration (cela crée le fichier), ou lui donner le chemin :
+`powershell -ExecutionPolicy Bypass -File .\installer-mcp-claude-desktop.ps1 -Path "C:\...\claude_desktop_config.json"`.
+
 ### Méthode manuelle
 
-Dans Claude Desktop : **Paramètres, Développeur, Modifier la configuration**. Cela ouvre
-`%APPDATA%\Claude\claude_desktop_config.json`. Ajouter l'entrée `projekt` dans `mcpServers`
-(voir `claude_desktop_config.exemple.json`) :
+Dans Claude Desktop : **Paramètres, Développeur, Modifier la configuration**. Cela ouvre le bon
+`claude_desktop_config.json`, quel que soit son dossier. Ajouter l'entrée `projekt` dans
+`mcpServers`, et créer ce bloc s'il n'existe pas encore (voir `claude_desktop_config.exemple.json`) :
 
 ```json
 {

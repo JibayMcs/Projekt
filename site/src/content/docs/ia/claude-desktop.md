@@ -22,6 +22,14 @@ Claude Desktop ne lance que des serveurs en ligne de commande. Pour joindre le s
 
 Le script ajoute le serveur `projekt` à la configuration de Claude Desktop **sans toucher à vos autres serveurs**. Une copie `.bak` de l'ancien fichier est gardée. Si `npx` est introuvable, il vous prévient d'installer Node.js.
 
+Le fichier de configuration ne se trouve pas au même endroit selon la façon dont Claude Desktop a été installé : `%APPDATA%\Claude` pour l'installateur classique, `%LOCALAPPDATA%\Claude-Data\claude_…` pour les versions récentes, ou le dossier du paquet Microsoft Store. Le script cherche à tous ces endroits et modifie le fichier le plus récent. Il crée aussi le bloc `mcpServers` s'il n'existe pas encore, ce qui est le cas d'un fichier neuf.
+
+S'il ne trouve aucun fichier, ouvrez d'abord Claude Desktop : **Paramètres, Développeur, Modifier la configuration** crée le fichier. Relancez ensuite le script, ou donnez-lui le chemin exact :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer-mcp-claude-desktop.ps1 -Path "C:\chemin\vers\claude_desktop_config.json"
+```
+
 Si Windows bloque le script, ouvrez PowerShell dans ce dossier et lancez :
 
 ```powershell
@@ -30,8 +38,8 @@ powershell -ExecutionPolicy Bypass -File .\installer-mcp-claude-desktop.ps1
 
 ### Méthode manuelle
 
-1. Dans Claude Desktop : **Paramètres, Développeur, Modifier la configuration**. Le fichier `claude_desktop_config.json` s'ouvre (il se trouve dans `%APPDATA%\Claude`).
-2. Ajoutez l'entrée `projekt` dans `mcpServers` :
+1. Dans Claude Desktop : **Paramètres, Développeur, Modifier la configuration**. C'est le moyen le plus sûr de tomber sur le bon fichier `claude_desktop_config.json` : son dossier change selon l'installation (`%APPDATA%\Claude`, ou `%LOCALAPPDATA%\Claude-Data\claude_…` pour les versions récentes).
+2. Ajoutez l'entrée `projekt` dans `mcpServers`. Un fichier neuf n'a pas encore de bloc `mcpServers` : ajoutez-le tel quel :
 
 ```json
 {
