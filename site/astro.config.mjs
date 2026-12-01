@@ -14,7 +14,12 @@ export default defineConfig({
       description: 'Documentation de Projekt, le graphe de nœuds visuel pour le live avec Ableton.',
       defaultLocale: 'root',
       locales: { root: { label: 'Français', lang: 'fr' } },
-      logo: { src: './src/assets/logo.svg', alt: 'Projekt' },
+      logo: {
+        light: './src/assets/brand/projekt-light.svg',
+        dark: './src/assets/brand/projekt-dark.svg',
+        alt: 'Projekt',
+        replacesTitle: true,
+      },
       favicon: '/favicon.svg',
       // Recherche Pagefind : activée par défaut dans Starlight.
       pagefind: true,
@@ -26,9 +31,24 @@ export default defineConfig({
             "try{if(!localStorage.getItem('starlight-theme'))localStorage.setItem('starlight-theme','dark')}catch(e){}",
         },
       ],
-      customCss: ['./src/styles/custom.css'],
+      customCss: [
+        './src/styles/tokens.css',
+        './src/styles/fonts.css',
+        './src/styles/starlight-map.css',
+        './src/styles/theme.css',
+      ],
+      // Code blocks: dark and light themes, colours driven by the Starlight variables.
+      expressiveCode: {
+        themes: ['vitesse-dark', 'vitesse-light'],
+        styleOverrides: {
+          borderRadius: '0.625rem',
+          codeFontFamily: "'JetBrains Mono Variable', ui-monospace, Menlo, Consolas, monospace",
+          codeFontSize: '0.86rem',
+        },
+      },
       components: {
         ThemeSelect: './src/components/ThemeSelect.astro',
+        Footer: './src/components/Footer.astro',
       },
       sidebar: [
         { label: 'Bien démarrer', items: [{ autogenerate: { directory: 'guide' } }] },
