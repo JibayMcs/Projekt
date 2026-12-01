@@ -4,6 +4,16 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [Non publié]
+
+### Corrections
+- Audio : un xrun (dépassement de tampon, fréquent en loopback WASAPI) ne ferme plus le flux ni ne le rouvre toutes les 2 s ; seules les erreurs fatales le font. Même règle pour la sortie du lecteur audio.
+
+### Ajouts
+- Journal `projekt.log` tournant (5 fichiers de 2 Mo) dans le dossier de configuration, niveau réglable par `PROJEKT_LOG`, sans donnée sensible ; diagnostic audio détaillé (hôtes, périphériques, formats, xruns, silence prolongé en loopback avec l'explication du cas ASIO).
+- Menu Aide : « Ouvrir le journal » et « Copier le diagnostic audio ».
+- MCP : `describe_node` d'un `audio.analysis` ou d'un `audio.player` liste les sources avec la valeur exacte de `device`.
+
 ## [0.4.0] - 2026-12-01
 
 **Version avec rupture de compatibilité** : le code et tous les contrats de Projekt passent en anglais. Les textes de l'interface et la documentation restent en français.

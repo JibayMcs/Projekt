@@ -369,6 +369,7 @@ impl App {
         let mep = config.layout();
         let engine = Engine::new(rs.device.clone(), rs.queue.clone());
         let info = rs.adapter.get_info();
+        crate::journal::session_header(&format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type), project.path.as_deref());
         // Mode: `PROJEKT_PREVIEW` variable (session only), else the configuration, else "On hover".
         let mode = std::env::var("PROJEKT_PREVIEW")
             .ok()
@@ -735,6 +736,7 @@ impl App {
             Replacement::Open(path) => match Project::open(&path) {
                 Ok(p) => {
                     self.replace_project(p);
+                    crate::journal::project_opened(Some(&path));
                     self.report(projekt_i18n::t!("toast.project.opened", path = path.display()));
                 }
                 Err(e) => self.report(e),
@@ -1637,6 +1639,26 @@ impl App {
                     .clicked()
                 {
                     actions.push(Act::Help);
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button(projekt_i18n::t!("menu.help.open_journal.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.help.open_journal.tooltip"))
+                    .clicked()
+                {
+                    if let Err(e) = crate::journal::open_folder() {
+                        self.report(projekt_i18n::t!("toast.journal.open_failed", error = e));
+                    }
+                    ui.close();
+                }
+                if ui
+                    .button(projekt_i18n::t!("menu.help.copy_audio_diagnostic.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.help.copy_audio_diagnostic.tooltip"))
+                    .clicked()
+                {
+                    ui.ctx().copy_text(crate::journal::audio_diagnostic());
+                    self.report(projekt_i18n::t!("toast.audio_diagnostic.copied"));
                     ui.close();
                 }
                 ui.separator();
@@ -3454,7 +3476,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
 
 /// Help under the "Audio source" list: the external sound card case.
 fn help_source_audio() -> String {
-    projekt_i18n::t!("param.audio.device.tooltip")
+    format!("{}\n\n{}", projekt_i18n::t!("param.audio.device.tooltip"), projekt_i18n::t!("param.audio.device.asio_help"))
 }
 
 /// Choice made in the "Audio source" list of an `audio.analysis`.

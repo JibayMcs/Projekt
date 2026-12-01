@@ -82,6 +82,18 @@ impl Host for MemoryHost {
         apply_commands(&mut self.history, commands)
     }
 
+    /// Simulated audio devices (the real host lists the ones of the machine).
+    fn node_details(&mut self, node: NodeId) -> Option<Value> {
+        let kind = self.history.graph().node(node)?.kind.clone();
+        (kind == "audio.analysis").then(|| {
+            projekt_mcp::audio_sources_json(&[
+                ("system output".to_string(), "system output"),
+                ("output: OUT 1-2 (BEHRINGER UMC 404HD 192k)".to_string(), "output captured in loopback"),
+                ("IN 1-2 (BEHRINGER UMC 404HD 192k)".to_string(), "input"),
+            ])
+        })
+    }
+
     fn errors(&mut self) -> ErrorReport {
         if let Err(note) = self.evaluate() {
             return ErrorReport { errors: vec![], note: Some(note) };
@@ -1226,4 +1238,20 @@ async fn p1_nodes_are_described_and_creatable() {
     assert_eq!(j["applied"], true);
     assert_eq!(j["created_ids"].as_array().unwrap().len(), P1_NODES.len());
     assert_eq!(node_count(&graph(&b).await), P1_NODES.len());
+}
+
+#[tokio::test]
+async fn describe_node_of_an_audio_analysis_lists_the_sources_to_write_in_device() {
+    let b = bench(false).await;
+    let j = json_of(&call(&b, "apply_commands", json!({"commands": [{"op": "add_node", "kind": "audio.analysis", "ref": "a"}]})).await);
+    let a = batch_ids(&j)[0];
+    let d = json_of(&call(&b, "describe_node", json!({"node": a})).await);
+    let devices: Vec<&str> = d["details"]["sources"].as_array().expect("sources").iter().map(|s| s["device"].as_str().unwrap()).collect();
+    assert_eq!(devices, ["system output", "output: OUT 1-2 (BEHRINGER UMC 404HD 192k)", "IN 1-2 (BEHRINGER UMC 404HD 192k)"]);
+    // The listed value is accepted as is by the `device` parameter.
+    let set = call(&b, "set_params", json!({"settings": [{"node": a, "param": "device", "value": devices[2]}]})).await;
+    assert!(!is_error(&set), "{set:?}");
+    let d = json_of(&call(&b, "describe_node", json!({"node": a})).await);
+    let value = d["params"].as_array().unwrap().iter().find(|p| p["id"] == "device").unwrap()["value"].clone();
+    assert_eq!(value, devices[2]);
 }

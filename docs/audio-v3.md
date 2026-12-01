@@ -111,5 +111,37 @@ faite à ce jour est celle de la compilation croisée et des tests sous Linux ; 
 
 Les descriptions MCP (`describe_capabilities`, `describe_node`) sont lues dans le registre de
 nœuds : les paramètres `source`, `fichier`, `lecture`, `boucle` et `muet` y figurent sans code
-supplémentaire. La liste des sorties disponibles n'est pas exposée par le MCP (elle dépend de la
-machine) : `device` s'écrit alors avec le nom exact affiché dans la liste de l'application.
+supplémentaire. `describe_node` d'un `audio.analysis` (et d'un `audio.player`) ajoute `details.sources` :
+la liste des sources de la machine avec la valeur exacte à écrire dans `device` (`system output`,
+chaque `output: <nom>`, chaque entrée de la carte son), comme `channels.midi_in` le fait pour les
+périphériques MIDI. Un agent peut ainsi choisir seul une entrée de carte.
+
+## Xruns
+
+Un xrun (dépassement ou sous-alimentation de tampon, `cpal::ErrorKind::Xrun`) est un incident
+passager, fréquent en loopback WASAPI quand le son démarre ou s'arrête. Le flux n'est ni fermé ni
+rouvert : l'incident est compté (`AudioInput::xruns`) et une ligne de journal, limitée à une toutes
+les 5 s, le signale. Seules les erreurs fatales (`DeviceNotAvailable`, `HostUnavailable`,
+`StreamInvalidated`, `PermissionDenied`, `BackendError`, `Other`...) ferment le flux, qui se rouvre
+alors toutes les 2 s. Même règle pour la sortie du lecteur audio.
+
+## Envoyer un journal
+
+Projekt écrit un journal dans le dossier de configuration : `~/.config/projekt/logs/projekt.log` sous Linux, `%APPDATA%\projekt\logs\projekt.log` sous Windows. Il tourne tout seul (5 fichiers de 2 Mo : `projekt.log`, `projekt.log.1`... `.4`), chaque ligne est horodatée (UTC), et chaque session commence par la version, le système, la carte graphique et son backend, et le projet ouvert.
+
+- **Menu Aide, « Ouvrir le journal »** : ouvre le dossier avec l'application du système. Joignez `projekt.log` à votre message.
+- **Menu Aide, « Copier le diagnostic audio »** : copie dans le presse-papiers la partie audio (hôtes audio, périphériques et leurs formats, source choisie, xruns, niveau reçu) : collez-la dans votre message.
+- **Niveau de détail** : la variable d'environnement `PROJEKT_LOG` (`error`, `warn`, `info` par défaut, `debug`, `trace`, `off`).
+
+Rien de sensible n'y figure : pas de contenu de projet, pas de clé, pas de variables d'environnement. Le nom d'utilisateur dans les chemins est remplacé par `~` (Linux) ou `%USERPROFILE%` (Windows).
+
+Ce que le journal dit de l'audio : à chaque démarrage et à chaque changement de source, la liste des hôtes (WASAPI, ASIO s'il est présent, ALSA, PulseAudio, PipeWire), des périphériques d'entrée et de sortie (nom exact, format par défaut, périphérique par défaut), la sortie par défaut du système, le périphérique réellement ouvert avec son format, les erreurs d'ouverture, le nombre de **xruns** (dépassements de tampon, passagers : ils ne ferment pas le flux), et toutes les 10 s le niveau reçu. Si une sortie captée en loopback ne reçoit que du silence numérique pendant plus de 10 s, un avertissement explique le cas ASIO ci-dessous.
+
+## Ableton en ASIO
+
+Si Ableton Live (ou un autre logiciel de musique) envoie le son à la carte par un **pilote ASIO**, ce son **contourne le mélangeur de Windows** : la capture « sortie système » ou « sortie : <carte> » (loopback) ne le voit pas, et le vumètre reste à zéro alors que vous entendez la musique. Trois solutions :
+
+1. **Entrée de la carte, retour par câble** : reliez une sortie de la carte à une de ses entrées par un câble (OUT vers IN), envoyez la musique d'Ableton sur cette sortie, puis choisissez l'**entrée de la carte** (par exemple « IN 1-2 (...) ») dans la liste « Son à analyser ».
+2. **Pilote Windows au lieu d'ASIO** : dans Ableton, choisissez le pilote WASAPI ou MME (au prix d'une latence plus grande) : le loopback voit alors le son.
+3. **Source Ableton (Projekt Link)** : la version suivante analysera directement le son d'Ableton par le plugin Projekt Link, sans passer par la carte.
+
