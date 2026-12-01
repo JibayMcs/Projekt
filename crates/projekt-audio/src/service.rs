@@ -23,7 +23,7 @@ const BLOCKS_PENDING: usize = 64;
 
 /// Device name designating the sound played by the machine: the monitor of the default output
 /// (PulseAudio / PipeWire on Linux), or the WASAPI loopback of the default output (Windows).
-pub const SYSTEM_OUTPUT: &str = "sortie système";
+pub const SYSTEM_OUTPUT: &str = "system output";
 
 /// Legacy technical name of the system output on Linux (PulseAudio monitor of the default sink),
 /// saved by earlier projects: it designates the same output as [`SYSTEM_OUTPUT`].
@@ -39,19 +39,19 @@ enum Source {
     /// PulseAudio monitor source designated by its legacy technical name ("xxx.monitor"), still
     /// recognized for already saved projects.
     Monitor(String),
-    /// Specific output captured in loopback, named "sortie : <name>" in [`devices`].
+    /// Specific output captured in loopback, named "output: <name>" in [`devices`].
     LoopbackOutput(String),
 }
 
 /// Prefix of the specific outputs in [`devices`].
-pub const OUTPUT_PREFIX: &str = "sortie : ";
+pub const OUTPUT_PREFIX: &str = "output: ";
 
 /// Category of an offered device, for the interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceKind {
     /// Input (microphone, line, mixer...).
     Input,
-    /// Specific output captured in loopback ("sortie : <name>").
+    /// Specific output captured in loopback ("output: <name>").
     LoopbackOutput,
     /// The default output of the machine ([`SYSTEM_OUTPUT`]).
     SystemOutput,
@@ -91,7 +91,7 @@ fn source_of(name: &str) -> Source {
     }
 }
 
-/// Offered list: the system output first, then the specific outputs ("sortie : <name>"), then
+/// Offered list: the system output first, then the specific outputs ("output: <name>"), then
 /// the cpal inputs. `output_names`: already distinct display names (see [`name_outputs`]). A
 /// repeated entry only appears once.
 fn compose_list(output_names: Vec<String>, inputs: Vec<String>) -> Vec<String> {
@@ -136,7 +136,7 @@ fn output_index(name: &str, outputs: &[(String, String)]) -> Option<usize> {
     name_outputs(&descriptions(outputs)).iter().position(|n| n == name)
 }
 
-/// Name in the list ("sortie : <name>") designating the source `source` saved by a project:
+/// Name in the list ("output: <name>") designating the source `source` saved by a project:
 /// legacy monitor name ("xxx.monitor"), or [`DEFAULT_MONITOR`] for the system output.
 /// `None` if this output is not offered.
 fn display_name_in(source: &str, outputs: &[(String, String)]) -> Option<String> {
@@ -335,7 +335,7 @@ static DEVICE_CACHE: Mutex<DeviceCache> = Mutex::new(DeviceCache {
 });
 
 /// Devices offered on this machine: [`SYSTEM_OUTPUT`] first, then the specific outputs in the
-/// form "sortie : <name>" (Windows: WASAPI outputs; Linux: monitors of the PulseAudio / PipeWire
+/// form "output: <name>" (Windows: WASAPI outputs; Linux: monitors of the PulseAudio / PipeWire
 /// sinks; two outputs with the same description get a "(2)" suffix), then the cpal inputs. An
 /// empty list is never returned: the system output is always in it.
 ///
@@ -378,7 +378,7 @@ fn refresh_devices() {
     cache.refreshing = false;
 }
 
-/// Display name ("sortie : <name>") of the source `name` saved in a project, for a legacy
+/// Display name ("output: <name>") of the source `name` saved in a project, for a legacy
 /// monitor name ("xxx.monitor", "@DEFAULT_MONITOR@") of an output that [`devices`] offers.
 /// `None` if this name designates no known output. A name that is already offered is not
 /// translated here: it is up to the caller to recognize it.
@@ -643,7 +643,7 @@ mod tests {
             Source::Monitor("alsa_output.pci-0000_00_1f.3.hdmi-stereo.monitor".into())
         );
         assert_eq!(
-            source_of("sortie : Speakers (BEHRINGER UMC 404HD 192k)"),
+            source_of("output: Speakers (BEHRINGER UMC 404HD 192k)"),
             Source::LoopbackOutput("Speakers (BEHRINGER UMC 404HD 192k)".into())
         );
         assert_eq!(
@@ -660,7 +660,7 @@ mod tests {
         );
         assert_eq!(
             list,
-            [SYSTEM_OUTPUT, "sortie : HDMI", "sortie : Speakers", "Micro", "Carte"]
+            [SYSTEM_OUTPUT, "output: HDMI", "output: Speakers", "Micro", "Carte"]
         );
         assert_eq!(compose_list(vec![], vec![]), [SYSTEM_OUTPUT]);
     }
@@ -675,10 +675,10 @@ mod tests {
             list,
             [
                 SYSTEM_OUTPUT,
-                "sortie : HDMI",
-                "sortie : Speakers",
-                "sortie : HDMI (2)",
-                "sortie : HDMI (3)"
+                "output: HDMI",
+                "output: Speakers",
+                "output: HDMI (2)",
+                "output: HDMI (3)"
             ]
         );
         // A suffix already taken by a real description is not reused.
@@ -699,7 +699,7 @@ mod tests {
         // The display name of a legacy monitor points to the right rank.
         assert_eq!(
             display_name_in("alsa_output.hdmi-b.monitor", &outputs).as_deref(),
-            Some("sortie : HDMI (2)")
+            Some("output: HDMI (2)")
         );
     }
 
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn device_kinds() {
         assert_eq!(kind_of(SYSTEM_OUTPUT), DeviceKind::SystemOutput);
-        assert_eq!(kind_of("sortie : HDMI"), DeviceKind::LoopbackOutput);
+        assert_eq!(kind_of("output: HDMI"), DeviceKind::LoopbackOutput);
         assert_eq!(kind_of("x.monitor"), DeviceKind::LoopbackOutput);
         assert_eq!(kind_of("@DEFAULT_MONITOR@"), DeviceKind::LoopbackOutput);
         assert_eq!(kind_of("Micro"), DeviceKind::Input);
@@ -740,11 +740,11 @@ mod tests {
         );
         assert_eq!(
             display_name_in("alsa_output.usb.monitor", &outputs).as_deref(),
-            Some("sortie : Carte USB")
+            Some("output: Carte USB")
         );
         assert_eq!(
             display_name_in("alsa_output.hdmi.monitor", &outputs).as_deref(),
-            Some("sortie : HDMI")
+            Some("output: HDMI")
         );
         // The legacy system output is the same as the system output.
         assert_eq!(display_name_in("@DEFAULT_MONITOR@", &outputs).as_deref(), Some(SYSTEM_OUTPUT));
@@ -755,7 +755,7 @@ mod tests {
 
     #[test]
     fn missing_output_gives_a_readable_error() {
-        let input = shared("sortie : projekt-test-absente-42");
+        let input = shared("output: projekt-test-absente-42");
         for _ in 0..300 {
             if input.error().is_some() {
                 break;

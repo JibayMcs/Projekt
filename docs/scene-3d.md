@@ -44,7 +44,7 @@ Ableton, un LFO ou une analyse audio peuvent piloter l'émission, la rugosité o
 
 ### Shader WGSL de matériau
 
-Si `shader` n'est pas vide, il doit définir `fn materiau(s: Surface) -> Surface`, appelée pour
+Si `shader` n'est pas vide, il doit définir `fn material(s: Surface) -> Surface`, appelée pour
 chaque pixel **avant** l'éclairage. `Surface` :
 
 ```wgsl
@@ -62,7 +62,7 @@ struct Surface {
 Exemple, une surface qui pulse :
 
 ```wgsl
-fn materiau(s: Surface) -> Surface {
+fn material(s: Surface) -> Surface {
     var t = s;
     t.emission = s.emission * (0.6 + 0.4 * sin(s.temps * 3.0 + s.position.y * 4.0));
     return t;

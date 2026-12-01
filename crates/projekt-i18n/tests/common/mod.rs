@@ -174,11 +174,18 @@ fn is_raw_start(b: &[u8], i: usize) -> bool {
 /// The source without the code under `#[cfg(test)]` that closes the file (the tests may
 /// hold French sentences: they check the user-facing texts).
 pub fn without_test_module(src: &str) -> &str {
+    // Only an inline test module that closes the file (`#[cfg(test)] mod tests {`) is cut. A
+    // `#[cfg(test)] mod tests;` declaration or a test-only item in the middle of the file does not
+    // hide the code that follows it.
+    let lines: Vec<&str> = src.split_inclusive('\n').collect();
     let mut offset = 0;
-    for line in src.split_inclusive('\n') {
+    for (i, line) in lines.iter().enumerate() {
         let t = line.trim_start();
         if t.starts_with("#[cfg(test)]") || t.starts_with("#[cfg(all(test") {
-            return &src[..offset];
+            let next = lines.get(i + 1).map_or("", |l| l.trim_start());
+            if next.starts_with("mod ") && next.contains('{') {
+                return &src[..offset];
+            }
         }
         offset += line.len();
     }

@@ -3421,7 +3421,7 @@ enum ChoiceAudio {
 
 /// Entry of the "Audio source" list designated by the stored value `current`: the name itself
 /// if it is offered, otherwise the equivalent entry of an old name ("xxx.monitor" becomes
-/// "sortie : <description>", see `equivalent`). `None`: unknown name, shown as "(indisponible)".
+/// "output: <description>", see `equivalent`). `None`: unknown name, shown as "(indisponible)".
 fn input_source(current: &str, list: &[(String, DeviceKind)], equivalent: impl Fn(&str) -> Option<String>) -> Option<String> {
     if list.iter().any(|(name, _)| name == current) {
         return Some(current.to_string());
@@ -3450,7 +3450,7 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
     } else if current.is_empty() {
         input_default.clone()
     } else if let Some(name) = &input {
-        name.clone()
+        crate::audio_diagnostics::device_label(name)
     } else {
         projekt_i18n::t!("param.audio.device.unavailable", current = current)
     };
@@ -3462,7 +3462,7 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
     let list_displayed = egui::ComboBox::from_id_salt(("device", node.0)).selected_text(text).width(width).show_ui(ui, |ui| {
         ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.source.output")).strong());
         for name in outputs {
-            if ui.selectable_label(designated == Some(name), name).clicked() {
+            if ui.selectable_label(designated == Some(name), crate::audio_diagnostics::device_label(name)).clicked() {
                 chosen = Some(ChoiceAudio::Device(name.to_string()));
             }
         }
@@ -3472,7 +3472,7 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
             chosen = Some(ChoiceAudio::Device(String::new()));
         }
         for name in inputs {
-            if ui.selectable_label(designated == Some(name), name).clicked() {
+            if ui.selectable_label(designated == Some(name), crate::audio_diagnostics::device_label(name)).clicked() {
                 chosen = Some(ChoiceAudio::Device(name.to_string()));
             }
         }
@@ -3504,7 +3504,7 @@ mod tests {
         vec![
             ("Micro".to_string(), DeviceKind::Input),
             (projekt_audio::SYSTEM_OUTPUT.to_string(), DeviceKind::SystemOutput),
-            ("sortie : Carte USB".to_string(), DeviceKind::LoopbackOutput),
+            ("output: Carte USB".to_string(), DeviceKind::LoopbackOutput),
             ("Carte son".to_string(), DeviceKind::Input),
         ]
     }
@@ -3513,7 +3513,7 @@ mod tests {
     /// a known output (here: a single one, "Carte USB").
     fn equivalent_test(name: &str) -> Option<String> {
         match name {
-            "alsa_output.usb.monitor" => Some("sortie : Carte USB".into()),
+            "alsa_output.usb.monitor" => Some("output: Carte USB".into()),
             "@DEFAULT_MONITOR@" => Some(projekt_audio::SYSTEM_OUTPUT.into()),
             _ => None,
         }
@@ -3523,7 +3523,7 @@ mod tests {
     fn list_groups_outputs_then_inputs() {
         let list = list_test();
         let (outputs, inputs) = groups_source(&list);
-        assert_eq!(outputs, [projekt_audio::SYSTEM_OUTPUT, "sortie : Carte USB"]);
+        assert_eq!(outputs, [projekt_audio::SYSTEM_OUTPUT, "output: Carte USB"]);
         assert_eq!(inputs, ["Micro", "Carte son"]);
     }
 
@@ -3532,7 +3532,7 @@ mod tests {
         let list = list_test();
         assert_eq!(
             input_source("alsa_output.usb.monitor", &list, equivalent_test).as_deref(),
-            Some("sortie : Carte USB"),
+            Some("output: Carte USB"),
             "not \"(indisponible)\": the sound is captured"
         );
         assert_eq!(

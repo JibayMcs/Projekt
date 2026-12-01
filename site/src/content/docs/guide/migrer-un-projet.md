@@ -57,7 +57,7 @@ Le script accepte aussi les composants enregistrés (`.projekt-comp`). Le lancer
 
 ## Le code de vos shaders
 
-Les noms des fonctions fournies aux shaders ont aussi changé : `echantillon` devient `sample_texture`, `u.globales` devient `u.globals`. Le script ne les modifie pas par défaut, pour ne pas toucher à votre code. Ajoutez l'option `--rename-shader-api` pour qu'il le fasse dans le paramètre `code` des nœuds Shader et GLSL :
+Les noms des fonctions fournies aux shaders ont aussi changé : `echantillon` devient `sample_texture`, `u.globales` devient `u.globals`, et la fonction de matériau `materiau` devient `material` (`effet` devient `effect` dans l'ancien code par défaut du nœud Shader). Le script ne les modifie pas par défaut, pour ne pas toucher à votre code. Ajoutez l'option `--rename-shader-api` pour qu'il le fasse dans le paramètre `code` des nœuds Shader et GLSL, et dans le paramètre `shader` des nœuds Matériau :
 
 ```sh
 python3 scripts/migrate-projekt.py --in-place --rename-shader-api mon-clip.projekt

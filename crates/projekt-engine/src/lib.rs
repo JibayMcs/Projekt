@@ -65,18 +65,35 @@ use operator::Resources;
 pub use gpu_timing::{TimedFrame, GpuTimer, FrameTimings, timing_features};
 
 /// Engine error (rendering an invalid shader is not one: see [`Engine::error`]).
-#[derive(Debug, thiserror::Error)]
+/// The messages are texts of the interface: they come from the translation table.
+#[derive(Debug)]
 pub enum EngineError {
-    #[error("graphe invalide : {0}")]
-    Graph(#[from] GraphError),
-    #[error("aucun adaptateur GPU disponible : {0}")]
+    Graph(GraphError),
     Adapter(String),
-    #[error("création du périphérique GPU impossible : {0}")]
     Device(String),
-    #[error("le nœud {0:?} n'a pas de texture (pas encore évalué, ou pas un nœud Texture)")]
     NoTexture(NodeId),
-    #[error("lecture GPU impossible : {0}")]
     Read(String),
+}
+
+impl std::fmt::Display for EngineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::Graph(e) => projekt_i18n::t!("engine.error.graph", e = e),
+            Self::Adapter(e) => projekt_i18n::t!("engine.error.adapter", e = e),
+            Self::Device(e) => projekt_i18n::t!("engine.error.device", e = e),
+            Self::NoTexture(node) => projekt_i18n::t!("engine.error.no_texture", node = format!("{node:?}")),
+            Self::Read(e) => projekt_i18n::t!("engine.error.read", e = e),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for EngineError {}
+
+impl From<GraphError> for EngineError {
+    fn from(e: GraphError) -> Self {
+        Self::Graph(e)
+    }
 }
 
 /// What an evaluation did.
@@ -565,7 +582,7 @@ impl Engine {
     /// for `audio.player`, with the value in seconds). This is the API for the UI and the MCP.
     pub fn command(&mut self, node: NodeId, name: &str, value: f32) -> Result<(), String> {
         let op = self.states.get_mut(&node).and_then(|e| e.operator.as_mut());
-        op.ok_or_else(|| "nœud non évalué ou sans opérateur".to_string())?.command(name, value)
+        op.ok_or_else(|| projekt_i18n::t!("engine.error.node_not_evaluated"))?.command(name, value)
     }
 
     /// Last Ableton state provided, if any.
@@ -636,9 +653,11 @@ impl Engine {
                         let pd = def.and_then(|k| k.param(param));
                         resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
                     }
-                    None => warnings.push(format!(
-                        "paramètre « {param} » : canal « {} » introuvable sur le nœud {}, valeur de base utilisée",
-                        l.channel, l.source.0
+                    None => warnings.push(projekt_i18n::t!(
+                        "engine.error.channel_not_found",
+                        param = param,
+                        channel = l.channel,
+                        node = l.source.0
                     )),
                 }
             }
@@ -724,8 +743,12 @@ impl Engine {
             if !missing.is_empty() {
                 // Like an operator error: last frame (or last relayed source) kept, so the projector
                 // output does not go black while a link is rewired live.
-                let plural = if missing.len() > 1 { "s" } else { "" };
-                state.error = Some(format!("entrée{plural} non reliée{plural} : {}", missing.join(", ")));
+                let names = missing.join(", ");
+                state.error = Some(if missing.len() > 1 {
+                    projekt_i18n::t!("engine.error.inputs_unlinked", names = names)
+                } else {
+                    projekt_i18n::t!("engine.error.input_unlinked", names = names)
+                });
             } else if let Some(op) = state.operator.as_mut() {
                 let inputs: BTreeMap<String, Input> = ports
                     .iter()
@@ -779,7 +802,7 @@ impl Engine {
                 state.captured_level = op.captured_level();
                 state.extras = op.secondary_textures().into_iter().collect();
             } else {
-                state.error = Some(format!("aucun opérateur pour le type « {} »", node.kind));
+                state.error = Some(projekt_i18n::t!("engine.error.no_operator", kind = node.kind));
             }
             // No valid image yet (first computation failed, or new texture): transparent.
             if !state.image_valid

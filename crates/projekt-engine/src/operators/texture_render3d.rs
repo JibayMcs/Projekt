@@ -71,7 +71,7 @@ fn fs(i: F) -> Output {
 "#;
 
 /// Objects: displaced vertices, Blinn-Phong lighting, emission, fog. The user
-/// can redefine `materiau` (see [`DEFAULT_SHADER`]); their code is placed BEFORE this module
+/// can redefine `material` (see [`DEFAULT_SHADER`]); their code is placed BEFORE this module
 /// so that the line numbers of an error are theirs.
 const OBJECT_WGSL: &str = r#"
 struct ObjectUniforms {
@@ -155,7 +155,7 @@ fn fs(i: S) -> Output {
         emission = emission * textureSampleLevel(emission_tex, smp, i.uv, 0.0).rgb;
     }
     var s = Surface(base, emission, obj.emission.w, i.wp, n, i.uv, scene.camera.w);
-    s = materiau(s);
+    s = material(s);
 
     var diffuse = vec3<f32>(0.0);
     var specular = vec3<f32>(0.0);
@@ -196,7 +196,7 @@ fn fs(i: S) -> Output {
 "#;
 
 /// Default material: the surface as is.
-const DEFAULT_SHADER: &str = "fn materiau(s: Surface) -> Surface { return s; }\n";
+const DEFAULT_SHADER: &str = "fn material(s: Surface) -> Surface { return s; }\n";
 
 /// Separable 9-tap blur: `u.p.xy` is the step between two taps in uv coordinates.
 const BLUR_WGSL: &str = r#"
@@ -849,7 +849,7 @@ mod tests {
         let Some(mut e) = engine() else { return };
         let mut g = History::new(Graph::new());
         let s = emissive_object(&mut g, [0.0; 3], [1.0, 0.0, 0.0, 1.0]);
-        param(&mut g, s, "shader", ParamValue::Text("fn materiau(s: Surface) -> Surface {\n    var t = s;\n    t.emission = vec3<f32>(0.0, 0.0, 1.0);\n    return t;\n}".into()));
+        param(&mut g, s, "shader", ParamValue::Text("fn material(s: Surface) -> Surface {\n    var t = s;\n    t.emission = vec3<f32>(0.0, 0.0, 1.0);\n    return t;\n}".into()));
         let r = render_node(&mut g);
         param(&mut g, r, "background", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
         link(&mut g, s, r, "object1");
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(pixel(&e, r, 32, 18), [0, 0, 255, 255]);
 
         // An invalid shader is reported by the node, which keeps its image.
-        param(&mut g, s, "shader", ParamValue::Text("fn materiau(s: Surface) -> Surface {\n    return unknown;\n}".into()));
+        param(&mut g, s, "shader", ParamValue::Text("fn material(s: Surface) -> Surface {\n    return unknown;\n}".into()));
         e.evaluate(g.graph(), 0.1, &[r]).unwrap();
         let message = e.error(r).expect("shader error").to_string();
         assert!(message.contains("unknown") && message.contains("wgsl:2:"), "{message}");

@@ -29,9 +29,21 @@ pub fn mode_file(source: Option<&ParamValue>) -> bool {
     matches!(source, Some(ParamValue::Int(v)) if *v == SOURCE_FILE)
 }
 
+/// Text shown for a device name. The projects store the system output and the specific outputs in
+/// English (`system output`, `output: <name>`): they are translated here, for the interface only.
+pub fn device_label(device: &str) -> String {
+    if device == projekt_audio::SYSTEM_OUTPUT {
+        t!("audio.device.system_output")
+    } else if let Some(output) = device.strip_prefix(projekt_audio::OUTPUT_PREFIX) {
+        t!("audio.device.output", name = output)
+    } else {
+        device.to_string()
+    }
+}
+
 /// Name shown for a device source (empty: the system default input).
-pub fn name_source(device: &str) -> &str {
-    if device.is_empty() { theme::label_of("audio.diagnostics.default_input") } else { device }
+pub fn name_source(device: &str) -> String {
+    if device.is_empty() { theme::label_of("audio.diagnostics.default_input").to_string() } else { device_label(device) }
 }
 
 /// Message of the "no sound" alert for the device `device`.
@@ -121,11 +133,11 @@ mod tests {
     #[test]
     fn the_message_names_the_source_without_blaming() {
         assert_eq!(
-            message_alert("sortie : Speakers (UMC404HD)"),
+            message_alert("output: Speakers (UMC404HD)"),
             "aucun son capté depuis 4 s sur sortie : Speakers (UMC404HD) ; si de la musique joue, vérifiez qu'elle part vers ce périphérique"
         );
         // The system output is also covered: this is the case of the Windows tester.
-        assert!(message_alert("sortie système").contains("sur sortie système ;"));
+        assert!(message_alert("system output").contains("sur sortie système ;"));
         assert!(message_alert("").contains("entrée par défaut du système"));
     }
 

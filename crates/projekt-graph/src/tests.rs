@@ -370,7 +370,7 @@ fn default_shader_follows_image_contract() {
     let k = registry().get("texture.shader").unwrap();
     let ParamValue::Text(code) = &k.param("code").unwrap().default else { panic!("code non textuel") };
     assert!(code.contains("fn image(uv: vec2<f32>, t: f32)"));
-    assert!(!code.contains("fn effet"));
+    assert!(!code.contains("fn effect"));
 }
 
 #[test]
