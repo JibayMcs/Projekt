@@ -20,6 +20,8 @@ fn definition() -> NodeKindDef {
         .with_optional_input("camera", PortType::Channels)
         .with_optional_input("environment", PortType::Texture)
         .with_output("output", PortType::Texture)
+        // Linear depth normalized between `near` (0) and `far` (1), in the R, G and B channels.
+        .with_output("depth", PortType::Texture)
         .with_param(ParamDef::new("depth", ParamValue::Bool(true)))
         .with_param(ParamDef::new("near", ParamValue::Float(0.05)).range(0.0001, 100.0))
         .with_param(ParamDef::new("far", ParamValue::Float(200.0)).range(1.0, 100000.0))

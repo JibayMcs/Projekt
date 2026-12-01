@@ -20,6 +20,14 @@ fn definition() -> NodeKindDef {
             "shader",
             ParamValue::Text(String::new()),
         ))
+        // Render modes (0: surface, the default; 1: wireframe; 2: points).
+        .with_param(ParamDef::new("render_mode", ParamValue::Int(0)).choices(3))
+        .with_param(ParamDef::new("wire_width", ParamValue::Float(1.0)).range(0.5, 16.0).unit("px"))
+        .with_param(ParamDef::new("wire_color", ParamValue::Color([1.0, 1.0, 1.0, 1.0])))
+        .with_param(ParamDef::new("wire_edges_only", ParamValue::Bool(true)))
+        .with_param(ParamDef::new("point_size", ParamValue::Float(4.0)).range(1.0, 256.0).unit("px"))
+        .with_param(ParamDef::new("point_round", ParamValue::Bool(true)))
+        .with_param(ParamDef::new("point_attenuation", ParamValue::Float(0.0)).range(0.0, 10.0))
 }
 
 define_node!(definition);

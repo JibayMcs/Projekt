@@ -13,6 +13,10 @@ pub enum BindingKind {
     Texture,
     /// `var t: texture_2d<f32>;` also read by `textureSample*` with a [`BindingKind::Sampler`].
     FilterableTexture,
+    /// `var t: texture_depth_2d;` read by `textureLoad` (a depth buffer).
+    Depth,
+    /// `var t: texture_depth_multisampled_2d;` read by `textureLoad` with a sample index.
+    DepthMultisampled,
     /// `var s: sampler;` linear (see `Context::sampler`).
     Sampler,
     /// `var<storage, read> x: array<T>;` (or `read_write` if `read_only` is false).
@@ -52,6 +56,11 @@ pub(crate) fn bind_group_layout(
                     sample_type: wgpu::TextureSampleType::Float { filterable: *t == BindingKind::FilterableTexture },
                     view_dimension: wgpu::TextureViewDimension::D2,
                     multisampled: false,
+                },
+                BindingKind::Depth | BindingKind::DepthMultisampled => wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: *t == BindingKind::DepthMultisampled,
                 },
                 BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 BindingKind::Storage { read_only } => wgpu::BindingType::Buffer {
