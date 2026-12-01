@@ -232,6 +232,18 @@ pub struct NodeTexture {
     pub format: TextureFormat,
 }
 
+/// Texture array: `layers.len()` textures of the same size. Each layer is written as a render
+/// target (`layers[i]`), and `view` is sampled by layer index in WGSL (`texture_2d_array`).
+pub struct NodeTextureArray {
+    /// Keeps the GPU texture alive (the views reference it).
+    pub texture: wgpu::Texture,
+    pub view: wgpu::TextureView,
+    pub layers: Vec<wgpu::TextureView>,
+    pub width: u32,
+    pub height: u32,
+    pub format: TextureFormat,
+}
+
 /// What arrives on a connected input.
 #[derive(Clone, Default)]
 pub struct Input {
@@ -412,6 +424,23 @@ impl<'a> Context<'a> {
             .clone()
     }
 
+    /// Fullscreen pipeline cached under `key` whose textures have the given view dimensions
+    /// (one per input, in order: `D2Array` for a texture array sampled by layer).
+    pub fn pipeline_dims(
+        &mut self,
+        key: &str,
+        dims: &[wgpu::TextureViewDimension],
+        source: impl FnOnce() -> String,
+    ) -> Result<Rc<FullscreenPipeline>, String> {
+        let format = self.output_format();
+        let device = self.device;
+        self.resources
+            .pipelines
+            .entry((key.to_string(), format))
+            .or_insert_with(|| FullscreenPipeline::compile_dims(device, key, &source(), dims, format).map(Rc::new))
+            .clone()
+    }
+
     /// Clears `target` with a color (linear RGBA).
     pub fn clear(&mut self, target: &wgpu::TextureView, c: [f32; 4]) {
         let color = wgpu::Color { r: c[0] as f64, g: c[1] as f64, b: c[2] as f64, a: c[3] as f64 };
@@ -485,5 +514,11 @@ impl<'a> Context<'a> {
     /// as a shader input. To be kept in the operator's state.
     pub fn create_texture(&self, width: u32, height: u32, format: TextureFormat) -> NodeTexture {
         crate::create_texture(self.device, width, height, format, "projekt.work")
+    }
+
+    /// Creates a texture array of `layers` textures (see [`NodeTextureArray`]). To be kept in
+    /// the operator's state.
+    pub fn create_texture_array(&self, width: u32, height: u32, layers: u32, format: TextureFormat) -> NodeTextureArray {
+        crate::create_texture_array(self.device, width, height, layers, format, "projekt.work_array")
     }
 }

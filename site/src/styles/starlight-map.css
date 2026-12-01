@@ -1,0 +1,80 @@
+/* Maps Projekt tokens onto Starlight's own custom properties. */
+
+:root {
+  --sl-font: var(--font-body);
+  --sl-font-system: var(--font-body);
+  --sl-font-mono: var(--font-code);
+  --sl-nav-height: 4rem;
+  --sl-content-width: 46rem;
+  --sl-sidebar-width: 17.5rem;
+
+  --sl-text-body: var(--step-0);
+  --sl-text-h1: var(--step-5);
+  --sl-text-h2: var(--step-3);
+  --sl-text-h3: var(--step-2);
+  --sl-text-h4: var(--step-1);
+  --sl-text-h5: var(--step-0);
+
+  --sl-color-accent: var(--accent);
+  --sl-color-accent-high: var(--accent-strong);
+  --sl-color-accent-low: var(--accent-wash);
+  --sl-color-text-accent: var(--accent-strong);
+  --sl-color-text-invert: var(--on-accent);
+  --sl-color-bg-accent: var(--accent);
+
+  --sl-color-black: var(--bg-0);
+  --sl-color-bg: var(--bg-0);
+  --sl-color-bg-nav: color-mix(in srgb, var(--bg-0) 82%, transparent);
+  --sl-color-bg-sidebar: var(--bg-0);
+  --sl-color-bg-inline-code: var(--bg-2);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline-shade: var(--line);
+  --sl-color-backdrop-overlay: rgb(5 5 8 / 0.7);
+
+  --sl-color-white: var(--text);
+  --sl-color-text: var(--soft);
+  --sl-color-gray-1: var(--text);
+  --sl-color-gray-2: var(--soft);
+  --sl-color-gray-3: var(--muted);
+  --sl-color-gray-4: var(--line-strong);
+  --sl-color-gray-5: var(--line);
+  --sl-color-gray-6: var(--bg-2);
+  --sl-color-gray-7: var(--bg-1);
+
+  --sl-shadow-md: var(--shadow);
+  --sl-shadow-lg: var(--shadow);
+
+  /* Asides: magenta is the only strong colour, the others stay muted. */
+  --sl-color-blue-low: color-mix(in srgb, var(--cool) 14%, var(--bg-0));
+  --sl-color-blue: color-mix(in srgb, var(--cool) 75%, var(--bg-0));
+  --sl-color-blue-high: var(--cool);
+  --sl-color-purple-low: var(--accent-wash);
+  --sl-color-purple: var(--accent);
+  --sl-color-purple-high: var(--accent-strong);
+  --sl-color-orange-low: color-mix(in srgb, #d9a441 14%, var(--bg-0));
+  --sl-color-orange: #d9a441;
+  --sl-color-orange-high: #e9c27a;
+  --sl-color-red-low: color-mix(in srgb, #e5636d 14%, var(--bg-0));
+  --sl-color-red: #e5636d;
+  --sl-color-red-high: #f1a1a7;
+  --sl-color-green-low: color-mix(in srgb, #5fb88a 14%, var(--bg-0));
+  --sl-color-green: #5fb88a;
+  --sl-color-green-high: #9bd7b8;
+}
+
+:root[data-theme='light'] {
+  --sl-color-backdrop-overlay: rgb(30 15 40 / 0.4);
+  --sl-color-orange: #96620a;
+  --sl-color-orange-high: #6e4606;
+  --sl-color-red: #b3303b;
+  --sl-color-red-high: #7f1f28;
+  --sl-color-green: #217a4e;
+  --sl-color-green-high: #14573a;
+  --sl-color-blue: #2d6a96;
+  --sl-color-blue-high: #1d4c6e;
+  --sl-color-blue-low: color-mix(in srgb, var(--cool) 10%, var(--bg-0));
+  --sl-color-orange-low: color-mix(in srgb, #d9a441 16%, var(--bg-0));
+  --sl-color-red-low: color-mix(in srgb, #e5636d 12%, var(--bg-0));
+  --sl-color-green-low: color-mix(in srgb, #5fb88a 14%, var(--bg-0));
+}

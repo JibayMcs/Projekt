@@ -1,0 +1,103 @@
+/*
+ * Projekt design tokens.
+ * Layer 1: the four official brand colors (never edited).
+ * Layer 2: derived tokens (backgrounds, text, accent, secondary), per color scheme.
+ * The accent lives in ONE variable: `--accent`. Change it here and everything follows.
+ */
+
+:root {
+  /* Official palette */
+  --signal-magenta: #e64db3;
+  --graphite: #0b0b10;
+  --white: #ffffff;
+  --deep-magenta: #af2384;
+
+  /* Typography */
+  --font-display: 'Space Grotesk Variable', 'Inter Variable', system-ui, sans-serif;
+  --font-body: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-code: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+  /* Type scale (ratio about 1.2) */
+  --step--1: 0.8125rem;
+  --step-0: 1rem;
+  --step-1: 1.1875rem;
+  --step-2: 1.4375rem;
+  --step-3: 1.75rem;
+  --step-4: 2.125rem;
+  --step-5: 2.75rem;
+
+  /* Spacing, radii */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.625rem;
+  --radius-lg: 1rem;
+
+  /* Port type badges (derived, discreet) */
+  --port-texture: var(--accent);
+  --port-channels: var(--cool);
+  --port-geometry: var(--soft);
+  --port-value: var(--muted);
+}
+
+/* Dark scheme (default). `.theme-dark-scope` keeps the home hero and its header dark (stage)
+   whatever the page theme. */
+:root,
+:root[data-theme='dark'],
+.theme-dark-scope {
+  color-scheme: dark;
+  --accent: var(--signal-magenta);
+  --on-accent: var(--graphite);
+  --accent-strong: color-mix(in srgb, var(--accent) 62%, var(--white));
+  --accent-wash: color-mix(in srgb, var(--accent) 14%, var(--graphite));
+
+  --bg-0: var(--graphite);
+  --bg-1: #12121a;
+  --bg-2: #1a1a24;
+  --bg-3: #242432;
+  --line: #2b2b3a;
+  --line-strong: #3d3d52;
+
+  --text: var(--white);
+  --soft: #c3c3d2;
+  --muted: #9494a8;
+  --cool: #86b4d8;
+
+  --glow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 0 24px -4px color-mix(in srgb, var(--accent) 55%, transparent);
+  --glow-soft: 0 0 32px -10px color-mix(in srgb, var(--accent) 60%, transparent);
+  --shadow: 0 10px 30px -12px rgb(0 0 0 / 0.7);
+}
+
+.theme-dark-scope { color: var(--text); }
+
+/* Light scheme */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --accent: var(--deep-magenta);
+  --on-accent: var(--white);
+  --accent-strong: color-mix(in srgb, var(--accent) 82%, var(--graphite));
+  --accent-wash: color-mix(in srgb, var(--accent) 8%, var(--white));
+
+  --bg-0: var(--white);
+  --bg-1: #f7f4f8;
+  --bg-2: #eee9f1;
+  --bg-3: #e3dce8;
+  --line: #ddd4e2;
+  --line-strong: #bdb1c6;
+
+  --text: var(--graphite);
+  --soft: #44444f;
+  --muted: #5c5c6b;
+  --cool: #2d6a96;
+
+  --glow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent),
+    0 6px 20px -8px color-mix(in srgb, var(--accent) 45%, transparent);
+  --glow-soft: 0 8px 28px -14px color-mix(in srgb, var(--accent) 50%, transparent);
+  --shadow: 0 10px 28px -14px rgb(40 20 50 / 0.28);
+}

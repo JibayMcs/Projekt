@@ -105,6 +105,32 @@ impl FullscreenPipeline {
         nb_textures: usize,
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
+        let dims = vec![wgpu::TextureViewDimension::D2; nb_textures];
+        Self::compile_dims_with(device, name, vertex_source, source_fragment, fragment_entry, &dims, format)
+    }
+
+    /// Like [`compile`](Self::compile), with one texture per entry of `dims` (bindings 2, 3...),
+    /// each of the given view dimension: `D2Array` for a texture array sampled by layer.
+    pub fn compile_dims(
+        device: &wgpu::Device,
+        name: &str,
+        source: &str,
+        dims: &[wgpu::TextureViewDimension],
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        Self::compile_dims_with(device, name, source, source, "fs", dims, format)
+    }
+
+    fn compile_dims_with(
+        device: &wgpu::Device,
+        name: &str,
+        vertex_source: &str,
+        source_fragment: &str,
+        fragment_entry: &str,
+        dims: &[wgpu::TextureViewDimension],
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        let nb_textures = dims.len();
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let input = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -123,12 +149,12 @@ impl FullscreenPipeline {
             ),
             input(1, wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)),
         ];
-        for i in 0..nb_textures {
+        for (i, dim) in dims.iter().enumerate() {
             inputs.push(input(
                 2 + i as u32,
                 wgpu::BindingType::Texture {
                     sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
+                    view_dimension: *dim,
                     multisampled: false,
                 },
             ));

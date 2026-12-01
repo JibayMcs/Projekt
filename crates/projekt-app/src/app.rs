@@ -52,7 +52,7 @@ const PERIOD_PREVIEWS: Duration = Duration::from_millis(33);
 
 pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default().with_title("Projekt").with_inner_size([1400.0, 860.0]),
+        viewport: crate::icon::apply(ViewportBuilder::default().with_title("Projekt").with_inner_size([1400.0, 860.0])),
         renderer: eframe::Renderer::Wgpu,
         wgpu_options: {
             let mut wgpu = gpu::configuration_eframe();
@@ -2724,7 +2724,7 @@ impl App {
             let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
             let ratio = l as f32 / h as f32;
             let title = projekt_i18n::t!("window.output.title", path = self.project.history.graph().path(n).unwrap_or_default());
-            let mut builder = ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]).with_fullscreen(f.fullscreen);
+            let mut builder = crate::icon::apply(ViewportBuilder::default().with_title(title).with_inner_size([960.0, 540.0]).with_fullscreen(f.fullscreen));
             if f.fullscreen {
                 // A screen change becomes a `SetMonitor` (egui compares the builders).
                 builder.monitor = self.screen_of(n);

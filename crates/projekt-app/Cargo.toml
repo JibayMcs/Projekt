@@ -47,3 +47,6 @@ projekt-link-core = { path = "../../plugins/projekt-link" }
 # Client MCP (rmcp) des tests du serveur intégré, et runtime tokio pour lui.
 rmcp = { version = "3.12", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+
+[build-dependencies]
+winresource = "0.1"

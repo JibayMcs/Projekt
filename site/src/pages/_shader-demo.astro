@@ -1,0 +1,29 @@
+---
+// Unlisted demo page for the LiveShader component. Underscore-prefixed pages are
+// not routed by Astro (so not built, not in the sitemap). To view it, temporarily
+// copy it to `src/pages/shader-demo.astro` (never commit that copy).
+import LiveShader from '../components/home/LiveShader.astro';
+---
+
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Shader demo</title>
+    <style>
+      html, body { margin: 0; background: #0b0b10; color: #fff; font-family: system-ui, sans-serif; }
+      main { position: relative; min-height: 100vh; display: grid; align-content: center; padding: 0 8vw; }
+      h1 { position: relative; z-index: 1; font-size: clamp(2.5rem, 7vw, 5rem); margin: 0; letter-spacing: -0.02em; }
+      p { position: relative; z-index: 1; max-width: 32rem; color: #c9c9d6; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <LiveShader />
+      <h1>Projekt</h1>
+      <p>Shader demo : the live background, content on top.</p>
+    </main>
+  </body>
+</html>

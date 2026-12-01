@@ -48,6 +48,16 @@ Sous Windows, l'archive « Deus Ex Solaris » fournit un fichier `Lancer Deus Ex
 | `scene-3d-audio.projekt` | Une scène 3D (Sphère, Matériau, Rendu 3D) pilotée par un **Lecteur audio** qui joue `audio/ton.wav`. |
 | `systeme-solaire-3d.projekt` | Un voyage dans un système de soleils, entièrement en nœuds 3D, sans shader. Une caméra fait le tour du système, le Soleil gonfle avec les basses, des planètes et 34 billes tournent sur leurs orbites. La source de musique se choisit parmi Ableton, un fichier ou un clic de 120 BPM. |
 
+## Les nœuds de la version 0.4
+
+| Projet | Ce qu'il montre |
+|---|---|
+| `p1-showcase.projekt` | Un **Texte** et une **Forme** en étoile sur un fond dégradé, un **Bloom**, un **Miroir** en kaléidoscope et un **Cache temporel**. Un **Tempo** relié à un **Compteur** pilote un **Sélecteur de textures** qui alterne entre l'écho, le titre et le kaléidoscope. |
+
+![Le projet p1-showcase](../../../assets/guide/p1-showcase.png)
+
+Voir [Texte et formes](../texte-et-formes/), [Lumière et halo](../lumiere-et-halo/), [Temps et sélection](../temps-et-selection/) et [Logique et tempo](../logique-et-tempo/).
+
 ## Avec Ableton Live
 
 | Projet | Ce qu'il montre |

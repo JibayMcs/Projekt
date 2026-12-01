@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Projekt
+GenericName=Visuels et mapping vidéo
+Comment=Créer et projeter des visuels, mapping vidéo en temps réel
+Comment[fr]=Créer et projeter des visuels, mapping vidéo en temps réel
+Exec=projekt %f
+Icon=projekt
+Terminal=false
+Categories=AudioVideo;Graphics;
+StartupWMClass=projekt

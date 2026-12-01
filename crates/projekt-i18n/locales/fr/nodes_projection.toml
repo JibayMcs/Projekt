@@ -1,1 +1,22 @@
 # French texts of the P1 nodes (nodes_projection): one `key = "value"` line per text.
+
+node.texture.corner_pin.label = "Coin 4 points"
+node.texture.corner_pin.description = "Déforme l'image sur un quadrilatère libre défini par ses quatre coins (projection en perspective)."
+node.texture.corner_pin.param.top_left.label = "Coin haut gauche"
+node.texture.corner_pin.param.top_right.label = "Coin haut droit"
+node.texture.corner_pin.param.bottom_right.label = "Coin bas droit"
+node.texture.corner_pin.param.bottom_left.label = "Coin bas gauche"
+node.texture.corner_pin.param.quality.label = "Qualité de l'échantillonnage"
+node.texture.corner_pin.param.quality.choice.0 = "Rapide (1 point)"
+node.texture.corner_pin.param.quality.choice.1 = "Moyenne (4 points)"
+node.texture.corner_pin.param.quality.choice.2 = "Haute (16 points)"
+node.texture.corner_pin.param.mask.label = "Masquer hors du quadrilatère"
+engine.texture.corner_pin.degenerate = "Les quatre coins ne forment pas un quadrilatère convexe."
+
+node.texture.to_channels.label = "Texture vers canaux"
+node.texture.to_channels.description = "Analyse une zone de l'image sur le GPU et publie sa couleur moyenne, sa luminance et la position du point le plus lumineux (avec une image de retard)."
+node.texture.to_channels.param.x.label = "Zone : X"
+node.texture.to_channels.param.y.label = "Zone : Y"
+node.texture.to_channels.param.width.label = "Zone : largeur"
+node.texture.to_channels.param.height.label = "Zone : hauteur"
+node.texture.to_channels.param.smoothing.label = "Lissage"

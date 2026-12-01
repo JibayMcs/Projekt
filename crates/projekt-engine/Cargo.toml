@@ -20,6 +20,9 @@ bytemuck = { workspace = true, features = ["derive"] }
 pollster.workspace = true
 image.workspace = true
 thiserror.workspace = true
+# Text rasterization (texture.text) and its built-in default font (Ubuntu Light, accented Latin).
+ab_glyph = "0.2"
+epaint_default_fonts = "0.37"
 inventory.workspace = true
 gltf.workspace = true
 projekt-video = { path = "../projekt-video", optional = true }
@@ -28,6 +31,11 @@ projekt-link = { path = "../projekt-link" }
 # Entrée audio (cpal) et analyse des bandes, pour le nœud `audio.analyse` ; ouverte seulement
 # si un tel nœud existe dans le graphe.
 projekt-audio = { path = "../projekt-audio" }
+# MIDI input (`channels.midi_in`): ALSA on Linux, WinMM on Windows. Pinned below 0.11.2, which
+# was published less than two weeks ago.
+midir = "=0.11.1"
+# OSC encoding and decoding (`channels.osc_in`, `channels.osc_out`).
+rosc = "0.11"
 
 [dev-dependencies]
 # Messages OSC simulés pour les tests des nœuds Ableton (`tests::ableton_simule`).

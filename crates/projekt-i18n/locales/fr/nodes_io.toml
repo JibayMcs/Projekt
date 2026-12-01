@@ -1,1 +1,38 @@
 # French texts of the P1 nodes (nodes_io): one `key = "value"` line per text.
+
+# channels.midi_in
+node.channels.midi_in.label = "Entrée MIDI"
+node.channels.midi_in.description = "Lit un périphérique MIDI : contrôleurs (cc_<n>, de 0 à 1), notes (note, velocity, gate), molette de hauteur et de modulation."
+node.channels.midi_in.param.device.label = "Périphérique MIDI (nom ou début du nom, vide pour le premier)"
+node.channels.midi_in.param.channel.label = "Canal MIDI (0 pour tous, 1 à 16)"
+node.channels.midi_in.param.learn.label = "Apprentissage (le prochain contrôleur reçu est mémorisé)"
+node.channels.midi_in.param.learned_cc.label = "Contrôleur mémorisé (-1 : aucun, publié sur le canal « learned »)"
+node.channels.midi_in.info.devices = "Périphériques : {list}"
+node.channels.midi_in.info.no_device = "aucun"
+node.channels.midi_in.info.unavailable = "{name} (indisponible)"
+node.channels.midi_in.info.connected = "Connecté : {name}"
+node.channels.midi_in.info.learning = "Apprentissage : bougez un contrôleur"
+node.channels.midi_in.info.learned = "Contrôleur appris : {cc}. Saisissez-le dans « Contrôleur mémorisé »."
+node.channels.midi_in.error.init = "MIDI indisponible : {e}"
+
+# channels.osc_in
+node.channels.osc_in.label = "Entrée OSC"
+node.channels.osc_in.description = "Écoute un port UDP et publie chaque adresse OSC reçue comme canal (/fader/1 devient fader_1)."
+node.channels.osc_in.param.port.label = "Port d'écoute UDP (jamais 47810 ni 47811)"
+node.channels.osc_in.param.filter.label = "Filtre d'adresses (préfixe, vide pour tout accepter)"
+node.channels.osc_in.param.network.label = "Écouter sur le réseau local (pour une tablette ; désactivé, seul cet ordinateur peut envoyer)"
+node.channels.osc_in.error.forbidden_port = "le port {port} est réservé à Projekt (Link et MCP), choisissez-en un autre"
+node.channels.osc_in.error.bind = "impossible d'écouter le port UDP {port} : {e}"
+node.channels.osc_in.info.listening = "Écoute sur le port {port}"
+
+# channels.osc_out
+node.channels.osc_out.label = "Sortie OSC"
+node.channels.osc_out.description = "Envoie les canaux de son entrée vers une adresse et un port OSC, seulement quand une valeur change."
+node.channels.osc_out.param.host.label = "Hôte de destination"
+node.channels.osc_out.param.port.label = "Port de destination (jamais 47810 ni 47811)"
+node.channels.osc_out.param.prefix.label = "Préfixe des adresses (par exemple /projekt)"
+node.channels.osc_out.param.max_rate.label = "Cadence maximale"
+node.channels.osc_out.error.forbidden_port = "le port {port} est réservé à Projekt (Link et MCP), choisissez-en un autre"
+node.channels.osc_out.error.host = "hôte introuvable : {host}"
+node.channels.osc_out.error.socket = "impossible d'ouvrir le socket UDP : {e}"
+node.channels.osc_out.info.sending = "Envoi vers {host}:{port}"

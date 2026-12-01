@@ -1,0 +1,81 @@
+---
+import { Image } from 'astro:assets';
+
+interface Props {
+  title: string;
+  kicker: string;
+  image: ImageMetadata;
+  alt: string;
+  points: string[];
+  link?: [string, string];
+  flip?: boolean;
+  /** Small picture laid over a corner of the main one (for instance a node over a render). */
+  inset?: { image: ImageMetadata; alt: string };
+}
+const { title, kicker, image, alt, points, link, flip = false, inset } = Astro.props;
+// `overlay` slot: HTML laid over the image (for instance a conversation card).
+const hasOverlay = Astro.slots.has('overlay');
+---
+
+<section class:list={['feature', { 'feature--flip': flip }]}>
+  <div class="feature__text">
+    <p class="feature__kicker">{kicker}</p>
+    <h2>{title}</h2>
+    <slot />
+    <ul>{points.map((p) => <li>{p}</li>)}</ul>
+    {link && <a class="feature__link" href={link[1]}>{link[0]} <span aria-hidden="true">→</span></a>}
+  </div>
+  <figure class:list={['feature__media', { 'feature__media--inset': inset || hasOverlay }]}>
+    <div class="feature__frame">
+      <Image src={image} alt={alt} widths={[640, 960, 1280, 1600]} sizes="(min-width: 900px) 52vw, 92vw" loading="lazy" />
+    </div>
+    {inset && (
+      <div class="feature__inset">
+        <Image src={inset.image} alt={inset.alt} widths={[240, 330]} sizes="(min-width: 900px) 11rem, 30vw" loading="lazy" />
+      </div>
+    )}
+    <slot name="overlay" />
+  </figure>
+</section>
+
+<style>
+  .feature {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(1.5rem, 5vw, 4rem);
+    align-items: center;
+    max-width: 76rem;
+    margin: 0 auto;
+    padding: clamp(3rem, 8vw, 6rem) clamp(1rem, 4vw, 3rem);
+  }
+  .feature--flip .feature__text { order: 2; }
+  .feature__kicker { margin: 0 0 var(--space-2); color: var(--accent); font-family: var(--font-code); font-size: var(--step--1); letter-spacing: 0.08em; text-transform: uppercase; }
+  h2 { margin: 0 0 var(--space-4); font-family: var(--font-display); font-size: clamp(1.75rem, 4vw, 2.75rem); line-height: 1.1; letter-spacing: -0.02em; }
+  .feature__text :global(p) { color: var(--soft); line-height: 1.6; margin: 0 0 var(--space-4); }
+  ul { margin: 0 0 var(--space-5); padding: 0; list-style: none; display: grid; gap: var(--space-2); }
+  li { position: relative; padding-left: 1.25rem; color: var(--soft); line-height: 1.5; }
+  li::before { content: ''; position: absolute; left: 0; top: 0.55em; width: 0.5rem; height: 0.5rem; background: var(--accent); border-radius: 2px; }
+  .feature__link { color: var(--accent-strong); font-weight: 600; text-decoration: none; }
+  .feature__link:hover { text-decoration: underline; }
+  .feature__media { position: relative; margin: 0; }
+  .feature__media--inset { margin-bottom: clamp(1.5rem, 4vw, 3rem); }
+  .feature__frame { border-radius: var(--radius-lg); overflow: hidden; border: 1px solid var(--line-strong); box-shadow: var(--glow-soft), var(--shadow); background: var(--bg-1); }
+  .feature__media :global(img) { display: block; width: 100%; height: auto; }
+  .feature__inset {
+    position: absolute;
+    right: clamp(-1.5rem, -2vw, -0.5rem);
+    bottom: clamp(-3rem, -4vw, -1.5rem);
+    width: clamp(5.5rem, 24%, 10rem);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent);
+    box-shadow: 0 0 40px -8px color-mix(in srgb, var(--accent) 55%, transparent), var(--shadow);
+    background: var(--bg-1);
+  }
+  .feature--flip .feature__inset { right: auto; left: clamp(-1.5rem, -2vw, -0.5rem); }
+  @media (max-width: 900px) {
+    .feature { grid-template-columns: minmax(0, 1fr); }
+    .feature--flip .feature__text { order: 0; }
+    .feature__inset, .feature--flip .feature__inset { right: 0.5rem; left: auto; bottom: -2rem; }
+  }
+</style>

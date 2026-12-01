@@ -51,7 +51,7 @@ jobs:
       - name: Dépendances de compilation croisée
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends mingw-w64 clang libclang-dev pkg-config zip unzip xz-utils curl
+          sudo apt-get install -y --no-install-recommends mingw-w64 clang libclang-dev pkg-config zip unzip xz-utils curl nsis
       - name: Rust
         run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2.7.8
@@ -72,10 +72,19 @@ jobs:
           mkdir -p sortie
           cd dist/windows
           zip -qr "$GITHUB_WORKSPACE/sortie/Projekt-$VERSION-windows-x64.zip" Projekt "Projekt Link.vst3" Claude
+      - name: Construire l'installateur (NSIS, par utilisateur)
+        run: |
+          set -eu
+          makensis -V2 -DVERSION="$VERSION" -DSTAGING="$GITHUB_WORKSPACE/dist/windows" \
+            -DOUTFILE="$GITHUB_WORKSPACE/sortie/Projekt-$VERSION-windows-x64-setup.exe" \
+            packaging/windows/projekt.nsi
+          ls -l sortie
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-x64
-          path: sortie/*.zip
+          path: |
+            sortie/*.zip
+            sortie/*-setup.exe
           if-no-files-found: error
           retention-days: 7
 
@@ -135,19 +144,36 @@ jobs:
           export LD_LIBRARY_PATH
           exec "$ICI/projekt" "$@"
           LANCEUR
-          chmod +x "$D/projekt.sh" "$D/projekt"
+          cp packaging/linux/install.sh "$D/install.sh"
+          chmod +x "$D/projekt.sh" "$D/projekt" "$D/install.sh"
+          # Desktop integration: .desktop entry and hicolor icons (copy share/ into /usr or ~/.local).
+          S="$D/share"
+          mkdir -p "$S/applications" "$S/icons/hicolor/scalable/apps"
+          cp packaging/linux/projekt.desktop "$S/applications/projekt.desktop"
+          for size in 16 24 32 48 64 128 256 512; do
+            mkdir -p "$S/icons/hicolor/${size}x${size}/apps"
+            cp "crates/projekt-app/assets/icons/projekt-$size.png" "$S/icons/hicolor/${size}x${size}/apps/projekt.png"
+          done
+          cp site/src/assets/brand/projekt-icon.svg "$S/icons/hicolor/scalable/apps/projekt.svg"
           cat > "$D/README.txt" <<'LISEZMOI'
           Projekt v3 - Linux x64
           ======================
 
           Contenu :
+            install.sh               installe Projekt pour votre compte (sans sudo), voir ci-dessous
             projekt.sh               lanceur (règle LD_LIBRARY_PATH sur lib/), à utiliser
             projekt                  l'application (interface, GPU via wgpu)
             lib/                     ffmpeg (build LGPL, bibliothèques partagées) : lecture vidéo
             LICENSE-ffmpeg.txt       licence de ffmpeg
             examples/v3/             projets d'exemple (sans les médias volumineux)
+            share/                   entrée projekt.desktop et icônes hicolor (à copier dans ~/.local/share)
 
-          Utilisation :
+          Installation (facultative, sans sudo) :
+            sh install.sh            copie dans ~/.local/opt/projekt, commande ~/.local/bin/projekt,
+                                     entrée de menu et icônes ; relancer met à jour
+            sh install.sh --uninstall
+
+          Utilisation sans installer :
             ./projekt.sh --info      affiche l'adaptateur GPU choisi et son backend
             ./projekt.sh             lance l'interface
 
@@ -190,7 +216,7 @@ jobs:
         with:
           path: sortie
           merge-multiple: true
-      - name: Signer les archives et écrire release.json
+      - name: Signer les archives et l'installateur, écrire release.json
         env:
           PROJEKT_SIGNING_KEY: ${{ secrets.PROJEKT_SIGNING_KEY }}
         run: |
@@ -208,6 +234,8 @@ jobs:
             --notes-file notes.md \
             "sortie/Projekt-$VERSION-windows-x64.zip" \
             "sortie/Projekt-$VERSION-windows-x64.zip.sha256" \
+            "sortie/Projekt-$VERSION-windows-x64-setup.exe" \
+            "sortie/Projekt-$VERSION-windows-x64-setup.exe.sha256" \
             "sortie/Projekt-$VERSION-linux-x64.tar.gz" \
             "sortie/Projekt-$VERSION-linux-x64.tar.gz.sha256" \
             sortie/release.json
