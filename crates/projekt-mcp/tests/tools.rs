@@ -43,7 +43,7 @@ impl MemoryHost {
                 (Some(e), String::new())
             }
             Err(err) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
-                (None, format!("render indisponible (PROJEKT_NO_GPU=1) : {err}"))
+                (None, format!("rendering unavailable (PROJEKT_NO_GPU=1): {err}"))
             }
             Err(err) => panic!("no GPU adapter ({err}); set PROJEKT_NO_GPU=1 to skip rendering"),
         };
@@ -104,7 +104,7 @@ impl Host for MemoryHost {
     }
 
     fn snapshot(&mut self, node: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String> {
-        self.evaluate().map_err(|m| format!("snapshot impossible : {m}"))?;
+        self.evaluate().map_err(|m| format!("snapshot failed: {m}"))?;
         let g = self.history.graph();
         let id = match node {
             Some(id) => id,
@@ -128,7 +128,7 @@ impl Host for MemoryHost {
     }
 
     fn channels(&mut self, nodes: Option<Vec<NodeId>>) -> Result<Vec<NodeChannels>, String> {
-        self.evaluate().map_err(|m| format!("channels indisponibles : {m}"))?;
+        self.evaluate().map_err(|m| format!("channels unavailable: {m}"))?;
         let e = self.engine.as_ref().unwrap();
         channels_report(self.history.graph(), nodes.as_deref(), |n| e.channels(n).to_vec())
     }
@@ -154,7 +154,7 @@ impl Host for MemoryHost {
 
     /// Separate render: a fresh engine, like the real host, without touching the visible engine.
     fn snapshot_at(&mut self, d: SnapshotRequest) -> Result<Vec<u8>, String> {
-        let mut e = Engine::new_headless().map_err(|err| format!("render impossible : {err}"))?;
+        let mut e = Engine::new_headless().map_err(|err| format!("render failed: {err}"))?;
         e.set_resolution(64, 36);
         let g = self.history.graph();
         let target = match d.node {
@@ -586,7 +586,7 @@ async fn snapshot_returns_a_bounded_png_image() {
         let r = call(&b, "snapshot", json!({"node": id})).await;
         assert!(is_error(&r));
         let m = json_of(&r)["error"].as_str().unwrap().to_string();
-        assert!(m.contains("snapshot impossible"), "{m}");
+        assert!(m.contains("snapshot failed"), "{m}");
         return;
     }
     for (args, largeur_max) in [(json!({"node": id}), 64), (json!({}), 64), (json!({"node": id, "max_size": 16}), 16)] {
@@ -640,7 +640,7 @@ async fn undo_rejects_a_user_gesture_without_force() {
     let r = call(&b, "undo", json!({})).await;
     assert!(is_error(&r), "{r:?}");
     let msg = json_of(&r)["error"].as_str().unwrap_or_default().to_string();
-    assert!(msg.contains("utilisateur") && msg.contains("force=true"), "{msg}");
+    assert!(msg.contains("user") && msg.contains("force=true"), "{msg}");
     assert_eq!(node_count(&graph(&b).await), 1, "nothing was undone");
     let forced = json_of(&call(&b, "undo", json!({"force": true})).await);
     assert_eq!(forced["done"], true, "{forced}");
@@ -1120,10 +1120,10 @@ async fn set_preview_mode_sets_each_mode_and_the_pause() {
     assert_eq!(r["pause"], false);
 
     // An unknown mode is refused, with the accepted values, and nothing changes.
-    let e = call(&b, "set_preview_mode", json!({"mode": "inconnu"})).await;
+    let e = call(&b, "set_preview_mode", json!({"mode": "bogus"})).await;
     assert!(is_error(&e));
     let ContentBlock::Text(t) = &e.content[0] else { panic!("text expected") };
-    assert!(t.text.contains("inconnu") && t.text.contains("hover"), "message : {}", t.text);
+    assert!(t.text.contains("unknown") && t.text.contains("bogus") && t.text.contains("hover"), "message: {}", t.text);
     let r = json_of(&call(&b, "set_preview_mode", json!({})).await);
     assert_eq!(r["mode"], "output");
     assert_eq!(r["pause"], false);
