@@ -78,7 +78,7 @@ sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev lib
   système pour la lecture vidéo, activée par défaut dans `projekt-app` (feature `ffmpeg`,
   `libclang-dev` pour bindgen). `cargo build --no-default-features` compile sans elle ; le build
   partagé de `scripts/ffmpeg-dev.sh` est une autre voie (voir `docs/video-v3.md`).
-- À l'exécution, la liste des écrans passe par `xrandr` sous Linux (`crates/projekt-app/src/ecrans.rs`),
+- À l'exécution, la liste des écrans passe par `xrandr` sous Linux (`crates/projekt-app/src/screens.rs`),
   et le rendu par un pilote Vulkan, GL ou Metal selon la plateforme.
 
 Pour la cible Windows, voir la section « Windows ».
@@ -89,7 +89,7 @@ Sélection multiple (clic, Maj+clic, Maj+glisser pour un rectangle, Ctrl+A), dé
 suppression groupés (une seule annulation). Ctrl+C / X / V / D copient, coupent, collent (à la
 position de la souris) et dupliquent les nœuds avec leurs liens internes et leurs liaisons, via le
 presse-papiers système en JSON ; coller est un lot atomique avec de nouveaux identifiants
-(`crates/projekt-app/src/presse_papiers.rs`). Les notes et cadres colorés (clic droit, menu
+(`crates/projekt-app/src/clipboard.rs`). Les notes et cadres colorés (clic droit, menu
 Édition) sont stockés dans le graphe (`Command::AddComment`, `UpdateComment`, `RemoveComment`) ;
 un cadre déplacé emmène les nœuds qu'il recouvre. Tab ouvre la recherche de nœud (filtre
 approximatif, flèches, Entrée ; un nœud déposé sur un lien s'y insère). Les nœuds Canaux
@@ -99,7 +99,7 @@ Aide liste les raccourcis.
 ## Composants (sous-graphes)
 
 Comme les COMP de TouchDesigner, un nœud `composant` contient un graphe. Ses ports sont les
-nœuds `composant.entree` et `composant.sortie` qu'il contient : le nom du nœud est le nom du
+nœuds `component.input` et `component.output` qu'il contient : le nom du nœud est le nom du
 port, son paramètre `type` (Texture, Canaux, Géométrie, Valeur) son type. Ctrl+G groupe la
 sélection en composant (les liens qui traversent la sélection deviennent des ports),
 Ctrl+Maj+G dégroupe ; un double-clic sur le titre d'un composant y entre, le fil d'Ariane
@@ -119,22 +119,22 @@ composant a ses propres nœuds, donc ses caches et ses états (rétroaction, vid
 de paramètre ne traverse pas la frontière d'un composant (le groupement est alors refusé).
 
 Menu Composant : enregistrer le composant sélectionné dans la bibliothèque locale (dossier
-`composants/` de la configuration, fichiers `*.projekt-comp`), l'exporter dans un fichier,
+`components/` de la configuration, fichiers `*.projekt-comp`), l'exporter dans un fichier,
 importer depuis la bibliothèque ou un fichier (de nouveaux identifiants, un seul pas
-d'annulation ; voir `projekt_graph::FichierComposant` et `crates/projekt-app/src/bibliotheque.rs`).
+d'annulation ; voir `projekt_graph::ComponentFile` et `crates/projekt-app/src/library.rs`).
 
 ## Sorties
 
-Chaque nœud `sortie.ecran` a sa fenêtre (menu Sortie, ou panneau du nœud) et son écran,
+Chaque nœud `output.screen` a sa fenêtre (menu Sortie, ou panneau du nœud) et son écran,
 choisi par son paramètre `ecran` (0 : celui de la fenêtre). F11 bascule en plein écran les
 sorties ouvertes. Les écrans viennent de `EnumDisplayMonitors` sous Windows (l'ordre de
-winit), de `xrandr --listmonitors` sous Linux (`crates/projekt-app/src/ecrans.rs`).
+winit), de `xrandr --listmonitors` sous Linux (`crates/projekt-app/src/screens.rs`).
 
 ## Serveur MCP
 
 Projekt écoute sur `127.0.0.1:47811` (`/mcp`, HTTP streamable) et laisse un agent lire le graphe,
 le modifier par lots annulables (une modification apparaît dans l'éditeur et s'annule par Ctrl+Z) et
-voir le rendu d'un nœud. `projekt --sans-mcp` ou `PROJEKT_MCP=0` le désactivent, `PROJEKT_MCP_PORT`
+voir le rendu d'un nœud. `projekt --no-mcp` ou `PROJEKT_MCP=0` le désactivent, `PROJEKT_MCP_PORT`
 change le port. Détails, outils et configuration : `docs/mcp-v3.md`.
 
 ## Windows
@@ -200,7 +200,7 @@ sans état Ableton (valeurs neutres).
   datamosh qui reçoit les vecteurs de mouvement du codec (sortie « mouvement » du composant
   Source, une cellule de 8 x 8 pixels par vecteur, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
   l'attaque des basses déclenche les particules (explosion) et le datamosh (image figée). Ces
-  canaux viennent de `audio.analyse` sur « sortie système ». La carte de couleurs suit la phase
+  canaux viennent de `audio.analysis` sur « sortie système ». La carte de couleurs suit la phase
   de la mesure du transport Ableton (`bar`) : sans Live, elle reste à sa valeur de base.
 
   Le nœud vidéo est en mode « Calé sur l'horloge du projet » : il attend l'image voulue, donc un
@@ -277,8 +277,8 @@ Le script `scripts/test-plugin.sh` teste le cœur du plugin Projekt Link et comp
 
 Les tests de rendu (`projekt-engine`, et le rendu sans fenêtre de `projekt-app`) demandent un
 adaptateur GPU : sans GPU, ils échouent en le disant. Sur une machine sans GPU, définir
-`PROJEKT_SANS_GPU=1` pour les sauter explicitement :
+`PROJEKT_NO_GPU=1` pour les sauter explicitement :
 
 ```
-PROJEKT_SANS_GPU=1 sh scripts/check-rust.sh
+PROJEKT_NO_GPU=1 sh scripts/check-rust.sh
 ```

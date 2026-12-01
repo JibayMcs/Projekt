@@ -1,8 +1,0 @@
-# Mesure sur un projet avec 12 nœuds Bruit hors cadre (hors des sorties) : à zoom 1 ils sont
-# hors de la zone visible et leurs aperçus ne sont plus évalués.
-projet scripts/essai-gui/branches.projekt
-attendre 3
-touche Home
-attendre 1
-zoom-vers 1.5 300 300
-attendre 6

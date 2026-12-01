@@ -1,0 +1,501 @@
+//! 3D rendering: pipelines with a depth buffer, vertex and instance buffers,
+//! point, line and triangle topologies, and a perspective [`Camera`] (view and
+//! projection matrices, orbit, field of view).
+//!
+//! The WGSL shader defines `vs` and `fs`; its resources are in group 0 (see
+//! [`crate::bindings`]), visible from both stages. Vertices come in through the
+//! `@location(n)` of the [`VertexLayout`]s, numbered in attribute order.
+
+use crate::gpu_state::DEPTH_FORMAT;
+use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
+use crate::fullscreen::clean_error;
+
+/// 4x4 column-major matrix (`m[column][row]`), like `mat4x4<f32>` in WGSL: `bytemuck`
+/// copies it as is into a uniform buffer.
+pub type Mat4 = [[f32; 4]; 4];
+
+pub fn identity() -> Mat4 {
+    [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]
+}
+
+/// Product `a * b` (b applied first).
+pub fn multiply(a: &Mat4, b: &Mat4) -> Mat4 {
+    let mut r = [[0.0; 4]; 4];
+    for (c, col) in r.iter_mut().enumerate() {
+        for (row, v) in col.iter_mut().enumerate() {
+            *v = (0..4).map(|k| a[k][row] * b[c][k]).sum();
+        }
+    }
+    r
+}
+
+fn subtract(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross_product(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot_product(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn normalize(v: [f32; 3]) -> [f32; 3] {
+    let n = dot_product(v, v).sqrt().max(1e-12);
+    [v[0] / n, v[1] / n, v[2] / n]
+}
+
+/// Perspective camera, right-handed frame (Y up), clip depth from 0 to 1 like wgpu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    pub position: [f32; 3],
+    pub target: [f32; 3],
+    pub up: [f32; 3],
+    /// Vertical field of view, in degrees.
+    pub field_of_view: f32,
+    pub aspect: f32,
+    pub near: f32,
+    pub far: f32,
+}
+
+impl Camera {
+    /// Camera orbiting around `center`: `azimuth` (around Y) and `elevation` in
+    /// degrees, `distance` from the center. Azimuth 0, elevation 0: on the +Z axis, looking toward -Z.
+    pub fn orbit(center: [f32; 3], distance: f32, azimuth: f32, elevation: f32, field_of_view: f32, aspect: f32) -> Self {
+        let (az, el) = (azimuth.to_radians(), elevation.clamp(-89.0, 89.0).to_radians());
+        let position = [
+            center[0] + distance * el.cos() * az.sin(),
+            center[1] + distance * el.sin(),
+            center[2] + distance * el.cos() * az.cos(),
+        ];
+        Self { position, target: center, up: [0.0, 1.0, 0.0], field_of_view, aspect, near: 0.05, far: 100.0 }
+    }
+
+    /// View matrix (world to camera).
+    pub fn view(&self) -> Mat4 {
+        let f = normalize(subtract(self.target, self.position));
+        let s = normalize(cross_product(f, self.up));
+        let u = cross_product(s, f);
+        [
+            [s[0], u[0], -f[0], 0.0],
+            [s[1], u[1], -f[1], 0.0],
+            [s[2], u[2], -f[2], 0.0],
+            [-dot_product(s, self.position), -dot_product(u, self.position), dot_product(f, self.position), 1.0],
+        ]
+    }
+
+    /// Perspective projection matrix (camera to clip, z from 0 to 1).
+    pub fn projection(&self) -> Mat4 {
+        let f = 1.0 / (self.field_of_view.to_radians() / 2.0).tan();
+        let (n, far) = (self.near, self.far);
+        [
+            [f / self.aspect, 0.0, 0.0, 0.0],
+            [0.0, f, 0.0, 0.0],
+            [0.0, 0.0, far / (n - far), -1.0],
+            [0.0, 0.0, n * far / (n - far), 0.0],
+        ]
+    }
+
+    /// `projection * view`, to pass to the shader as a uniform.
+    pub fn view_projection(&self) -> Mat4 {
+        multiply(&self.projection(), &self.view())
+    }
+}
+
+/// A vertex (or instance) buffer: its step mode, its stride and its attributes.
+#[derive(Debug, Clone)]
+pub struct VertexLayout {
+    /// `Vertex` (one step per vertex) or `Instance` (one step per instance).
+    pub step: wgpu::VertexStepMode,
+    pub stride: u64,
+    /// `(format, offset in bytes)`, the `@location`s continue from one buffer to the next.
+    pub attributes: Vec<(wgpu::VertexFormat, u64)>,
+}
+
+/// Configuration of a 3D render pipeline.
+#[derive(Debug, Clone)]
+pub struct Render3dConfig {
+    pub format: wgpu::TextureFormat,
+    pub topology: wgpu::PrimitiveTopology,
+    /// Depth test and write ([`DEPTH_FORMAT`]): the pass must then be given
+    /// a depth buffer.
+    pub depth: bool,
+    pub culling: Option<wgpu::Face>,
+    pub layouts: Vec<VertexLayout>,
+    pub bindings: Vec<BindingKind>,
+    /// Additive blending (color and alpha added to the target) instead of overwriting.
+    pub additive: bool,
+    /// Number of samples of the target (1 or 4): the pipeline must match the pass.
+    pub samples: u32,
+    /// Writing to the depth buffer (false for a background).
+    pub depth_write: bool,
+    /// Depth comparison (`Less` by default; `Always` disables occlusion).
+    pub comparison: wgpu::CompareFunction,
+    /// Second color target of the same format (location 1), for example the glow emission.
+    pub second_target: bool,
+}
+
+impl Render3dConfig {
+    /// Triangles, depth enabled, no culling and no bindings.
+    pub fn new(format: wgpu::TextureFormat) -> Self {
+        Self {
+            format,
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            depth: true,
+            culling: None,
+            layouts: Vec::new(),
+            bindings: Vec::new(),
+            additive: false,
+            samples: 1,
+            depth_write: true,
+            comparison: wgpu::CompareFunction::Less,
+            second_target: false,
+        }
+    }
+}
+
+/// 3D render pipeline.
+pub struct Render3dPipeline {
+    pipeline: wgpu::RenderPipeline,
+    layout: wgpu::BindGroupLayout,
+    types: Vec<BindingKind>,
+    depth: bool,
+}
+
+/// Where to draw: color and, if the pipeline has depth, depth buffer.
+pub struct Target3d<'a> {
+    pub color: &'a wgpu::TextureView,
+    pub depth: Option<&'a wgpu::TextureView>,
+    /// Clear color (linear RGBA); depth is cleared to 1.
+    pub background: [f32; 4],
+}
+
+/// What is drawn.
+pub struct Draw<'a> {
+    /// Vertex buffers, in the order of [`Render3dConfig::layouts`].
+    pub vertices: &'a [&'a wgpu::Buffer],
+    /// u32 index buffer and their count; otherwise `vertex_count` vertices are drawn.
+    pub indices: Option<(&'a wgpu::Buffer, u32)>,
+    pub vertex_count: u32,
+    pub instance_count: u32,
+}
+
+impl Render3dPipeline {
+    /// Compiles `source` (entry points `vs` and `fs`). The error is a readable message.
+    pub fn compile(device: &wgpu::Device, name: &str, source: &str, config: &Render3dConfig) -> Result<Self, String> {
+        let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let layout = bind_group_layout(device, name, &config.bindings, wgpu::ShaderStages::VERTEX_FRAGMENT);
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some(name),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(name),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let mut location = 0;
+        let attributes: Vec<Vec<wgpu::VertexAttribute>> = config
+            .layouts
+            .iter()
+            .map(|d| {
+                d.attributes
+                    .iter()
+                    .map(|&(format, offset)| {
+                        location += 1;
+                        wgpu::VertexAttribute { format, offset, shader_location: location - 1 }
+                    })
+                    .collect()
+            })
+            .collect();
+        let buffers: Vec<Option<wgpu::VertexBufferLayout>> = config
+            .layouts
+            .iter()
+            .zip(&attributes)
+            .map(|(d, a)| Some(wgpu::VertexBufferLayout { array_stride: d.stride, step_mode: d.step, attributes: a }))
+            .collect();
+        let target = Some(wgpu::ColorTargetState {
+            format: config.format,
+            blend: config.additive.then(|| {
+                let additive = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                wgpu::BlendState { color: additive, alpha: additive }
+            }),
+            write_mask: wgpu::ColorWrites::ALL,
+        });
+        let targets: Vec<Option<wgpu::ColorTargetState>> =
+            if config.second_target { vec![target.clone(), target] } else { vec![target] };
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(name),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs"),
+                compilation_options: Default::default(),
+                buffers: &buffers,
+            },
+            primitive: wgpu::PrimitiveState { topology: config.topology, cull_mode: config.culling, ..Default::default() },
+            depth_stencil: config.depth.then(|| wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(config.depth_write),
+                depth_compare: Some(config.comparison),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: config.samples, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs"),
+                compilation_options: Default::default(),
+                targets: &targets,
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        match pollster::block_on(guard.pop()) {
+            None => Ok(Self { pipeline, layout, types: config.bindings.clone(), depth: config.depth }),
+            Some(e) => Err(clean_error(&e.to_string())),
+        }
+    }
+
+    /// Encodes a pass that clears the target then draws.
+    pub fn draw(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &Target3d<'_>,
+        bindings: &[Binding<'_>],
+        draw: &Draw<'_>,
+    ) {
+        let binding = bind_group(device, &self.layout, &self.types, bindings);
+        let [r, g, b, a] = target.background.map(f64::from);
+        let depth = self.depth.then(|| wgpu::RenderPassDepthStencilAttachment {
+            view: target.depth.expect("this pipeline needs a depth buffer"),
+            depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+            stencil_ops: None,
+        });
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("projekt.pass_3d"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.color,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: depth,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &binding, &[]);
+        for (i, t) in draw.vertices.iter().enumerate() {
+            pass.set_vertex_buffer(i as u32, t.slice(..));
+        }
+        let instances = 0..draw.instance_count.max(1);
+        match draw.indices {
+            Some((buffer, n)) => {
+                pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..n, 0, instances);
+            }
+            None => pass.draw(0..draw.vertex_count, instances),
+        }
+    }
+}
+
+/// 3D render pass that hosts several draws (a scene: background, then one draw per
+/// object), with multisampling and an optional second target.
+pub struct ScenePass<'a> {
+    /// Color target; multisampled if `resolution` is given.
+    pub color: &'a wgpu::TextureView,
+    /// Single-sample texture where the multisampled target is resolved.
+    pub resolution: Option<&'a wgpu::TextureView>,
+    /// Second target (location 1) and its optional resolution.
+    pub second: Option<(&'a wgpu::TextureView, Option<&'a wgpu::TextureView>)>,
+    pub depth: &'a wgpu::TextureView,
+    /// Clear color of the first target; the second is cleared to transparent.
+    pub background: [f32; 4],
+}
+
+impl<'a> ScenePass<'a> {
+    /// Opens the pass: clears the targets and the depth (to 1).
+    pub fn open<'e>(&self, encoder: &'e mut wgpu::CommandEncoder) -> wgpu::RenderPass<'e> {
+        let [r, g, b, a] = self.background.map(f64::from);
+        let ops = |c: wgpu::Color, resolved: bool| wgpu::Operations {
+            load: wgpu::LoadOp::Clear(c),
+            // A resolved multisampled target does not need to be kept.
+            store: if resolved { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store },
+        };
+        let mut targets = vec![Some(wgpu::RenderPassColorAttachment {
+            view: self.color,
+            depth_slice: None,
+            resolve_target: self.resolution,
+            ops: ops(wgpu::Color { r, g, b, a }, self.resolution.is_some()),
+        })];
+        if let Some((view, resolution)) = self.second {
+            targets.push(Some(wgpu::RenderPassColorAttachment {
+                view: view,
+                depth_slice: None,
+                resolve_target: resolution,
+                ops: ops(wgpu::Color::TRANSPARENT, resolution.is_some()),
+            }));
+        }
+        encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("projekt.scene_pass"),
+            color_attachments: &targets,
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: self.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+}
+
+impl Render3dPipeline {
+    /// Draws into an already open pass (see [`ScenePass::open`]).
+    pub fn draw_into(&self, device: &wgpu::Device, pass: &mut wgpu::RenderPass<'_>, bindings: &[Binding<'_>], draw: &Draw<'_>) {
+        let binding = bind_group(device, &self.layout, &self.types, bindings);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &binding, &[]);
+        for (i, t) in draw.vertices.iter().enumerate() {
+            pass.set_vertex_buffer(i as u32, t.slice(..));
+        }
+        let instances = 0..draw.instance_count.max(1);
+        match draw.indices {
+            Some((buffer, n)) => {
+                pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..n, 0, instances);
+            }
+            None => pass.draw(0..draw.vertex_count, instances),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu_state::DepthBuffer;
+    use crate::tests::engine;
+    use wgpu::util::DeviceExt;
+
+    const SHADER: &str = r#"
+struct Uniforms { vp: mat4x4<f32> };
+@group(0) @binding(0) var<uniform> u: Uniforms;
+struct Output { @builtin(position) pos: vec4<f32>, @location(0) color: vec3<f32> };
+@vertex
+fn vs(@location(0) p: vec3<f32>, @location(1) offset: vec4<f32>, @location(2) color: vec4<f32>) -> Output {
+    var o: Output;
+    o.pos = u.vp * vec4<f32>(p + offset.xyz, 1.0);
+    o.color = color.rgb;
+    return o;
+}
+@fragment
+fn fs(in: Output) -> @location(0) vec4<f32> { return vec4<f32>(in.color, 1.0); }
+"#;
+
+    #[test]
+    fn the_camera_projects_the_center_to_the_middle_of_the_screen() {
+        let c = Camera::orbit([0.0; 3], 3.0, 0.0, 0.0, 60.0, 1.0);
+        let m = c.view_projection();
+        let (x, y, z, w) = (m[3][0], m[3][1], m[3][2], m[3][3]); // image of the origin
+        assert!(x.abs() < 1e-5 && y.abs() < 1e-5);
+        assert!((0.0..1.0).contains(&(z / w)), "ndc depth {}", z / w);
+        // A point closer to the camera (z = +1) has a smaller depth.
+        let p = |z: f32| (m[0][2] * 0.0 + m[1][2] * 0.0 + m[2][2] * z + m[3][2]) / (m[2][3] * z + m[3][3]);
+        assert!(p(1.0) < p(0.0));
+    }
+
+    /// Two instances of the same triangle: the near one (red) is drawn BEFORE the far one
+    /// (green). Without a depth test, the green would cover the red at the center.
+    #[test]
+    fn a_triangle_is_rendered_with_depth_and_a_perspective_camera() {
+        let Some(e) = engine() else { return };
+        let (device, queue) = (e.device(), e.queue());
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let (l, h) = (32u32, 32u32);
+        let color = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test.color"),
+            size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = color.create_view(&Default::default());
+        let depth = DepthBuffer::new(device, l, h);
+
+        let mut config = Render3dConfig::new(format);
+        config.bindings = vec![BindingKind::Uniform];
+        config.layouts = vec![
+            VertexLayout { step: wgpu::VertexStepMode::Vertex, stride: 12, attributes: vec![(wgpu::VertexFormat::Float32x3, 0)] },
+            VertexLayout {
+                step: wgpu::VertexStepMode::Instance,
+                stride: 32,
+                attributes: vec![(wgpu::VertexFormat::Float32x4, 0), (wgpu::VertexFormat::Float32x4, 16)],
+            },
+        ];
+        let pipeline = Render3dPipeline::compile(device, "test.3d", SHADER, &config).expect("compilation");
+
+        let vertices: [f32; 9] = [-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0];
+        let instances: [f32; 16] = [
+            0.0, 0.0, 1.0, 0.0, /**/ 1.0, 0.0, 0.0, 1.0, // near, red
+            0.0, 0.0, -1.0, 0.0, /**/ 0.0, 1.0, 0.0, 1.0, // far, green
+        ];
+        let buffer = |bytes: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytes,
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        };
+        let tv = buffer(bytemuck::cast_slice(&vertices));
+        let ti = buffer(bytemuck::cast_slice(&instances));
+        let camera = Camera::orbit([0.0; 3], 4.0, 0.0, 0.0, 60.0, l as f32 / h as f32);
+        let vp = camera.view_projection();
+
+        let mut enc = device.create_command_encoder(&Default::default());
+        pipeline.draw(
+            device,
+            &mut enc,
+            &Target3d { color: &view, depth: Some(&depth.view), background: [0.0, 0.0, 1.0, 1.0] },
+            &[Binding::Uniform(bytemuck::bytes_of(&vp))],
+            &Draw { vertices: &[&tv, &ti], indices: None, vertex_count: 3, instance_count: 2 },
+        );
+        let aligned_row = (l * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (aligned_row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            color.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(aligned_row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
+        );
+        queue.submit(Some(enc.finish()));
+        let (tx, rx) = std::sync::mpsc::channel();
+        readback.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        rx.recv().unwrap().unwrap();
+        let d = readback.slice(..).get_mapped_range().unwrap();
+        let px = |x: u32, y: u32| -> [u8; 4] { d[(y * aligned_row + x * 4) as usize..][..4].try_into().unwrap() };
+        assert_eq!(px(16, 18), [255, 0, 0, 255], "the near triangle must hide the far one");
+        assert_eq!(px(1, 1), [0, 0, 255, 255], "the background stays blue outside the triangle");
+    }
+}

@@ -1,27 +1,27 @@
-//! Découverte des fichiers de nœuds : chaque fichier `src/noeuds/*.rs` devient un module,
-//! sans liste à tenir à jour (ajouter un nœud = ajouter un fichier). Le module généré est
-//! inclus par `src/lib.rs` ; l'enregistrement lui-même passe par `inventory`.
+//! Node file discovery: each `src/nodes/*.rs` file becomes a module, with no list to keep
+//! up to date (adding a node = adding a file). The generated module is included by
+//! `src/lib.rs`; registration itself goes through `inventory`.
 
 use std::path::Path;
 
 fn main() {
-    let dossier = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/noeuds");
-    println!("cargo:rerun-if-changed={}", dossier.display());
-    let mut fichiers: Vec<_> = std::fs::read_dir(&dossier)
+    let dir = Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/nodes");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
         .map(|it| it.filter_map(|e| e.ok()).map(|e| e.path()).collect())
         .unwrap_or_default();
-    fichiers.retain(|p| p.extension().is_some_and(|x| x == "rs"));
-    fichiers.sort();
+    files.retain(|p| p.extension().is_some_and(|x| x == "rs"));
+    files.sort();
     let mut code = String::new();
-    for f in &fichiers {
-        let nom = f.file_stem().unwrap().to_string_lossy();
+    for f in &files {
+        let name = f.file_stem().unwrap().to_string_lossy();
         assert!(
-            nom.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !nom.starts_with(|c: char| c.is_ascii_digit()),
-            "nom de fichier de nœud invalide (lettres, chiffres et _ seulement) : {}",
+            name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !name.starts_with(|c: char| c.is_ascii_digit()),
+            "invalid node file name (letters, digits and _ only): {}",
             f.display()
         );
-        code.push_str(&format!("#[path = {:?}]\nmod {nom};\n", f.display().to_string()));
+        code.push_str(&format!("#[path = {:?}]\nmod {name};\n", f.display().to_string()));
     }
-    let sortie = Path::new(&std::env::var("OUT_DIR").unwrap()).join("noeuds.rs");
-    std::fs::write(sortie, code).unwrap();
+    let output = Path::new(&std::env::var("OUT_DIR").unwrap()).join("nodes.rs");
+    std::fs::write(output, code).unwrap();
 }

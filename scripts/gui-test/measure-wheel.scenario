@@ -1,0 +1,18 @@
+# Measures the per-frame cost during wheel zooms (see docs/gui-test.md).
+# Only uses actions already known to the older versions of the bench, to compare before / after.
+project examples/v3/soleil.projekt
+wait 3
+key Home
+wait 2
+wheel 700 400 2
+wait 0.5
+wheel 700 400 -2
+wait 0.5
+wheel 700 400 2
+wait 0.5
+wheel 700 400 -2
+wait 0.5
+wheel 700 400 2
+wait 0.5
+wheel 700 400 -2
+wait 0.5

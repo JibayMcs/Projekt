@@ -1,13 +1,13 @@
-//! Serveur MCP intégré de l'application : un vrai client rmcp (HTTP streamable) appelle les
-//! outils, et l'hôte réel de l'application (`HoteMcp`, sur ce thread, comme dans la boucle
-//! d'images) répond sur un `History` réel. Sans GPU, définir PROJEKT_SANS_GPU=1 : le moteur
-//! est alors absent et les outils de rendu répondent par une erreur claire.
+//! The application's built-in MCP server: a real rmcp client (streamable HTTP) calls the
+//! tools, and the application's real host (`McpHost`, on this thread, as in the frame
+//! loop) answers on a real `History`. Without a GPU, set PROJEKT_NO_GPU=1: the engine
+//! is then absent and the render tools answer with a clear error.
 
 use std::sync::mpsc::{self, TryRecvError};
 use std::time::Duration;
 
-use projekt_app::mcp::{self, HoteMcp};
-use projekt_app::projet::Projet;
+use projekt_app::mcp::{self, McpHost};
+use projekt_app::project::Project;
 use projekt_engine::Engine;
 use projekt_graph::Graph;
 use rmcp::ServiceExt;
@@ -16,35 +16,35 @@ use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use serde_json::{Value, json};
 
-/// Appelle un outil et renvoie son JSON, ou l'erreur décrite par le serveur.
-async fn appeler(
+/// Calls a tool and returns its JSON, or the error described by the server.
+async fn call(
     client: &rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>,
-    outil: &str,
+    tool: &str,
     args: Value,
 ) -> Result<Value, String> {
-    let mut p = CallToolRequestParams::new(outil.to_string());
+    let mut p = CallToolRequestParams::new(tool.to_string());
     if let Value::Object(m) = args {
         p = p.with_arguments(m);
     }
-    let r = client.call_tool(p).await.map_err(|e| format!("{outil} : {e}"))?;
-    let texte = match r.content.first() {
+    let r = client.call_tool(p).await.map_err(|e| format!("{tool}: {e}"))?;
+    let text = match r.content.first() {
         Some(ContentBlock::Text(t)) => t.text.clone(),
-        autre => return Err(format!("{outil} : texte attendu, reçu {autre:?}")),
+        other => return Err(format!("{tool}: expected text, got {other:?}")),
     };
-    let v: Value = serde_json::from_str(&texte).map_err(|e| format!("{outil} : JSON invalide ({e}) : {texte}"))?;
+    let v: Value = serde_json::from_str(&text).map_err(|e| format!("{tool}: invalid JSON ({e}): {text}"))?;
     if r.is_error == Some(true) {
-        return Err(format!("{outil} : erreur renvoyée : {v}"));
+        return Err(format!("{tool}: error returned: {v}"));
     }
     Ok(v)
 }
 
-/// Scénario côté client : liste les outils, ajoute deux nœuds et les relie en un lot, les
-/// annule, puis les rétablit. Renvoie les noms des outils et les réponses utiles.
+/// Client-side scenario: lists the tools, adds two nodes and links them in a batch, undoes
+/// them, then redoes them. Returns the tool names and the useful answers.
 async fn scenario(url: String) -> Result<(Vec<String>, Value), String> {
     let transport = StreamableHttpClientTransport::from_config(StreamableHttpClientTransportConfig::with_uri(url));
-    let client = ClientConfig::default().serve(transport).await.map_err(|e| format!("connexion : {e}"))?;
+    let client = ClientConfig::default().serve(transport).await.map_err(|e| format!("connection: {e}"))?;
 
-    let noms: Vec<String> = client
+    let names: Vec<String> = client
         .list_all_tools()
         .await
         .map_err(|e| format!("list_tools : {e}"))?
@@ -52,49 +52,49 @@ async fn scenario(url: String) -> Result<(Vec<String>, Value), String> {
         .map(|t| t.name.to_string())
         .collect();
 
-    let lot = json!({ "commandes": [
-        { "op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": { "couleur": [1, 0, 0.2, 1] } },
-        { "op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s", "position": [240, 0] },
-        { "op": "relier", "de": { "noeud": "c", "port": "sortie" }, "vers": { "noeud": "s", "port": "entree" } }
+    let batch = json!({ "commands": [
+        { "op": "add_node", "kind": "texture.color", "ref": "c", "params": { "color": [1, 0, 0.2, 1] } },
+        { "op": "add_node", "kind": "output.screen", "ref": "s", "position": [240, 0] },
+        { "op": "connect", "from": { "node": "c", "port": "output" }, "to": { "node": "s", "port": "input" } }
     ]});
-    let applique = appeler(&client, "apply_commands", lot).await?;
-    if applique["applique"] != json!(true) || applique["ids_crees"].as_array().map(Vec::len) != Some(2) {
-        return Err(format!("apply_commands inattendu : {applique}"));
+    let applied = call(&client, "apply_commands", batch).await?;
+    if applied["applied"] != json!(true) || applied["created_ids"].as_array().map(Vec::len) != Some(2) {
+        return Err(format!("unexpected apply_commands: {applied}"));
     }
 
-    let annule = appeler(&client, "undo", json!({})).await?;
-    if annule["effectue"] != json!(true) {
-        return Err(format!("undo inattendu : {annule}"));
+    let cancelled = call(&client, "undo", json!({})).await?;
+    if cancelled["done"] != json!(true) {
+        return Err(format!("unexpected undo: {cancelled}"));
     }
-    let graphe = appeler(&client, "get_graph", json!({})).await?;
-    let nb = graphe["graphe"]["nodes"].as_object().map_or(0, |m| m.len());
+    let graph = call(&client, "get_graph", json!({})).await?;
+    let nb = graph["graph"]["nodes"].as_object().map_or(0, |m| m.len());
     if nb != 0 {
-        return Err(format!("après undo, {nb} nœud(s) restant(s)"));
+        return Err(format!("after undo, {nb} node(s) remaining"));
     }
-    let retabli = appeler(&client, "redo", json!({})).await?;
-    if retabli["effectue"] != json!(true) {
-        return Err(format!("redo inattendu : {retabli}"));
+    let restored = call(&client, "redo", json!({})).await?;
+    if restored["done"] != json!(true) {
+        return Err(format!("unexpected redo: {restored}"));
     }
-    let ableton = appeler(&client, "get_ableton", json!({})).await?;
+    let ableton = call(&client, "get_ableton", json!({})).await?;
 
     client.cancel().await.ok();
-    Ok((noms, ableton))
+    Ok((names, ableton))
 }
 
 #[test]
-fn le_serveur_expose_les_outils_et_passe_par_history() {
-    let serveur = mcp::lancer(0).expect("serveur MCP de test");
-    let url = serveur.serveur.url();
+fn server_exposes_the_tools_and_goes_through_history() {
+    let server = mcp::launch(0).expect("test MCP server");
+    let url = server.server.url();
 
-    let mut projet = Projet::depuis_graphe(Graph::new(), None);
-    let mut principal = None;
-    let mut moteur = match Engine::new_headless() {
+    let mut project = Project::from_graph(Graph::new(), None);
+    let mut main = None;
+    let mut engine = match Engine::new_headless() {
         Ok(e) => Some(e),
-        Err(e) if std::env::var("PROJEKT_SANS_GPU").is_ok_and(|v| v == "1") => {
-            eprintln!("moteur absent (PROJEKT_SANS_GPU=1) : {e}");
+        Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+            eprintln!("engine absent (PROJEKT_NO_GPU=1): {e}");
             None
         }
-        Err(e) => panic!("aucun adaptateur GPU ({e}) ; définir PROJEKT_SANS_GPU=1 pour sauter le rendu"),
+        Err(e) => panic!("no GPU adapter ({e}); set PROJEKT_NO_GPU=1 to skip rendering"),
     };
 
     let (tx, rx) = mpsc::channel();
@@ -108,40 +108,40 @@ fn le_serveur_expose_les_outils_et_passe_par_history() {
         let _ = tx.send(r);
     });
 
-    // Boucle d'images : le serveur est traité ici, sur le thread de la « fenêtre ».
-    let resultat = loop {
+    // Frame loop: the server is handled here, on the "window" thread.
+    let result = loop {
         match rx.try_recv() {
             Ok(r) => break r,
-            Err(TryRecvError::Disconnected) => panic!("le client de test s'est arrêté sans résultat"),
+            Err(TryRecvError::Disconnected) => panic!("the test client stopped without a result"),
             Err(TryRecvError::Empty) => {}
         }
-        let mut hote = HoteMcp {
-            projet: &mut projet,
-            principal: &mut principal,
-            moteur: moteur.as_mut(),
-            composant: None,
-            temps: 0.0,
-            projet_remplace: false,
-            reglages: None,
+        let mut host = McpHost {
+            project: &mut project,
+            main: &mut main,
+            engine: engine.as_mut(),
+            component: None,
+            time: 0.0,
+            project_replaces: false,
+            settings: None,
         };
-        serveur.pont.traiter_une(&mut hote, Duration::from_millis(10));
+        server.bridge.process_one(&mut host, Duration::from_millis(10));
     };
 
-    let (noms, ableton) = resultat.expect("scénario MCP");
-    for attendu in ["apply_commands", "get_graph", "get_errors", "snapshot", "undo", "redo", "get_ableton"] {
-        assert!(noms.iter().any(|n| n == attendu), "outil « {attendu} » absent : {noms:?}");
+    let (names, ableton) = result.expect("MCP scenario");
+    for expected in ["apply_commands", "get_graph", "get_errors", "snapshot", "undo", "redo", "get_ableton"] {
+        assert!(names.iter().any(|n| n == expected), "tool « {expected} » missing: {names:?}");
     }
-    assert_eq!(ableton["disponible"], json!(false), "sans Link, get_ableton le dit");
-    // Après le redo du scénario, les deux nœuds sont de nouveau dans le projet.
-    assert_eq!(projet.history.graph().nodes().count(), 2);
-    assert!(projet.history.can_undo());
+    assert_eq!(ableton["available"], json!(false), "without Link, get_ableton says so");
+    // After the scenario's redo, both nodes are back in the project.
+    assert_eq!(project.history.graph().nodes().count(), 2);
+    assert!(project.history.can_undo());
 }
 
 #[test]
-fn un_port_occupe_donne_un_message_sans_plantage() {
-    let occupe = std::net::TcpListener::bind("127.0.0.1:0").expect("port libre");
-    let port = occupe.local_addr().unwrap().port();
-    let erreur = mcp::lancer(port).err().expect("le port est occupé");
-    assert!(erreur.contains("occupé"), "{erreur}");
-    assert!(erreur.contains(&port.to_string()), "{erreur}");
+fn busy_port_gives_a_message_without_crashing() {
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+    let port = occupied.local_addr().unwrap().port();
+    let error = mcp::launch(port).err().expect("the port is busy");
+    assert!(error.contains("occupé"), "{error}");
+    assert!(error.contains(&port.to_string()), "{error}");
 }

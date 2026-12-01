@@ -1,0 +1,6 @@
+# Zooms strongly (x3) on the node "Soleil en relief 3D", with the wheel, centered on the node.
+project examples/v3/soleil.projekt
+wait 3
+check-node Soleil en relief 3D
+zoom-node Soleil en relief 3D | 3
+check-node Soleil en relief 3D

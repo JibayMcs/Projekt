@@ -1,40 +1,42 @@
-//! Modèle du graphe de nœuds de Projekt (Texture, Canaux, Géométrie, Valeur), sans GPU.
+//! Model of Projekt's node graph (Texture, Channels, Geometry, Value), without GPU.
 //!
-//! Le graphe est une donnée sérialisable en JSON. Toute modification passe par
-//! [`Command`], appliquée par [`History`] (unique API publique de modification, avec annulation) :
-//! l'éditeur de nœuds et le futur serveur MCP partagent ainsi la même validation.
+//! The graph is data serializable to JSON. Every modification goes through
+//! [`Command`], applied by [`History`] (the only public modification API, with undo):
+//! the node editor and the future MCP server thus share the same validation.
 //!
-//! Les types de nœuds sont déclarés un par fichier dans `src/noeuds/` (voir
-//! `docs/ajouter-un-noeud.md`) et collectés par [`Registry::builtin`].
+//! Node kinds are declared one per file in `src/nodes/` (see
+//! `docs/ajouter-un-noeud.md`) and collected by [`Registry::builtin`].
 
-pub mod composant;
+pub mod component;
 mod error;
 mod graph;
 mod history;
 mod registry;
-pub mod rangement;
+pub mod arrange;
 pub mod resolution;
 mod types;
 
-// Fichiers de `src/noeuds/` : un module par fichier, découverts par build.rs.
-mod noeuds {
-    include!(concat!(env!("OUT_DIR"), "/noeuds.rs"));
+// Files of `src/nodes/`: one module per file, discovered by build.rs.
+mod nodes {
+    include!(concat!(env!("OUT_DIR"), "/nodes.rs"));
 }
 
 #[cfg(test)]
 mod tests;
 
-pub use composant::{FichierComposant, ParamExpose};
+pub use component::{ComponentFile, ExposedParam};
 pub use error::GraphError;
-pub use graph::{Ableton, Applied, Command, CommentId, Commentaire, GenreCommentaire, Graph, Liaison, Link, Node, NodeId, PortRef};
+pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
-pub use registry::{EnregistrementNoeud, NodeKindDef, PortDef, Registry, registry};
-pub use resolution::{FormatTexture, ModeResolution, SortieTexture};
+pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry};
+pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};
 pub use types::{ParamDef, ParamKind, ParamValue, PortType};
 
-/// Réexporté pour [`definir_noeud!`] : les crates qui déclarent des nœuds n'en dépendent pas.
+/// Re-exported for [`define_node!`]: crates that declare nodes do not depend on it.
 #[doc(hidden)]
 pub use inventory;
 
-/// Version du modèle de graphe (champ `version` du JSON).
-pub const MODEL_VERSION: u32 = 1;
+/// Graph model version (`version` field of the JSON).
+/// Version 2: JSON fields in English. Version 1 files are converted with
+/// `scripts/migrate-projekt.py`.
+pub const MODEL_VERSION: u32 = 2;

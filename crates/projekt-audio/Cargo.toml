@@ -1,12 +1,13 @@
 [package]
 name = "projekt-audio"
-description = "Capture d'une entrée audio (cpal) et analyse hors rendu : bandes basses, médiums, aigus, niveau et attaques"
+description = "Capture of an audio input (cpal) and analysis outside the render: bass, mids, treble bands, level and attacks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+projekt-i18n = { path = "../projekt-i18n" }
 # Capture : ALSA / PipeWire sous Linux, WASAPI sous Windows.
 cpal = "0.18"
 # FFT réelle (basée sur rustfft).

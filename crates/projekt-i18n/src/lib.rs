@@ -1,0 +1,233 @@
+//! Translation table of Projekt.
+//!
+//! Every text the user reads lives in a catalog (`locales/<language>/*.toml`) and is looked
+//! up by a stable English key (`menu.help.check_updates`, `node.texture.blur.label`...).
+//! The code never holds a user-facing sentence: it calls [`t!`].
+//!
+//! ```ignore
+//! let title = projekt_i18n::t!("menu.help.check_updates");
+//! let line = projekt_i18n::t!("toast.saved", name = file_name, count = 3);
+//! ```
+//!
+//! Catalog format: a flat subset of TOML, one `key = "value"` per line (see `parse`). A
+//! value may contain `{name}` placeholders, replaced by the named arguments of [`t!`]; `{{`
+//! and `}}` stand for literal braces.
+//!
+//! A key that is missing from the catalog is never fatal: the lookup returns the key itself
+//! and records it (see [`missing`]), so that the tests can assert that no key is missing.
+//!
+//! See `docs/dev/i18n.md` for the conventions (key names, files, tests).
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Display;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+mod parse;
+
+pub use parse::{ParseError, parse};
+
+/// A language of the interface: its code and its catalog files `(name, content)`.
+pub struct Language {
+    pub code: &'static str,
+    pub files: &'static [(&'static str, &'static str)],
+}
+
+/// Available languages. The first one is the default and the fallback of the others.
+pub static LANGUAGES: &[Language] = &[Language {
+    code: "fr",
+    files: &[
+        ("graph", include_str!("../locales/fr/graph.toml")),
+        ("engine", include_str!("../locales/fr/engine.toml")),
+        ("media", include_str!("../locales/fr/media.toml")),
+        ("app", include_str!("../locales/fr/app.toml")),
+        ("ui", include_str!("../locales/fr/ui.toml")),
+        ("plugin", include_str!("../locales/fr/plugin.toml")),
+    ],
+}];
+
+/// Index in [`LANGUAGES`] of the current language.
+static CURRENT: AtomicUsize = AtomicUsize::new(0);
+
+/// Selects the language by its code (`"fr"`). Returns false if it does not exist.
+pub fn set_language(code: &str) -> bool {
+    match LANGUAGES.iter().position(|l| l.code == code) {
+        Some(i) => {
+            CURRENT.store(i, Ordering::Relaxed);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Code of the current language.
+pub fn language() -> &'static str {
+    LANGUAGES[CURRENT.load(Ordering::Relaxed)].code
+}
+
+/// Parsed catalog of every language, merged over all the files of the language.
+/// Panics with the file and the line if a catalog is malformed or repeats a key (caught by
+/// the tests, never at the user's).
+pub fn catalog_of(index: usize) -> &'static BTreeMap<String, String> {
+    static CATALOGS: OnceLock<Vec<BTreeMap<String, String>>> = OnceLock::new();
+    &CATALOGS.get_or_init(|| {
+        LANGUAGES
+            .iter()
+            .map(|lang| {
+                let mut all = BTreeMap::new();
+                for (name, content) in lang.files {
+                    match parse(content) {
+                        Ok(entries) => {
+                            for (key, value) in entries {
+                                if all.insert(key.clone(), value).is_some() {
+                                    panic!("i18n: key `{key}` defined twice (file {}/{name}.toml)", lang.code);
+                                }
+                            }
+                        }
+                        Err(e) => panic!("i18n: {}/{name}.toml: {e}", lang.code),
+                    }
+                }
+                all
+            })
+            .collect()
+    })[index]
+}
+
+/// Catalog of the current language.
+pub fn catalog() -> &'static BTreeMap<String, String> {
+    catalog_of(CURRENT.load(Ordering::Relaxed))
+}
+
+fn missing_set() -> &'static Mutex<BTreeSet<String>> {
+    static MISSING: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
+    MISSING.get_or_init(Default::default)
+}
+
+/// Keys looked up and not found since the start (empty when the catalog is complete).
+pub fn missing() -> Vec<String> {
+    missing_set().lock().map(|s| s.iter().cloned().collect()).unwrap_or_default()
+}
+
+/// True if the key exists in the current language or in the default one.
+pub fn has(key: &str) -> bool {
+    catalog().contains_key(key) || catalog_of(0).contains_key(key)
+}
+
+/// Raw text of a key (no placeholder substitution). A missing key is recorded and returned as is.
+pub fn raw(key: &str) -> Cow<'static, str> {
+    let found = catalog().get(key).or_else(|| catalog_of(0).get(key));
+    match found {
+        Some(text) => Cow::Borrowed(text.as_str()),
+        None => {
+            if let Ok(mut s) = missing_set().lock() {
+                s.insert(key.to_string());
+            }
+            Cow::Owned(key.to_string())
+        }
+    }
+}
+
+/// Translated text of a key, with the named arguments substituted into `{name}` placeholders.
+pub fn translate(key: &str, args: &[(&str, String)]) -> String {
+    substitute(&raw(key), args)
+}
+
+/// Replaces `{name}` by the value of the argument of the same name (an unknown placeholder
+/// is kept as written), `{{` and `}}` by a brace.
+pub fn substitute(text: &str, args: &[(&str, String)]) -> String {
+    if !text.contains(['{', '}']) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut rest = text;
+    while let Some(i) = rest.find(['{', '}']) {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i..];
+        if tail.starts_with("{{") || tail.starts_with("}}") {
+            out.push_str(&tail[..1]);
+            rest = &tail[2..];
+        } else if tail.starts_with('{') {
+            match tail.find('}') {
+                Some(end) => {
+                    let name = &tail[1..end];
+                    match args.iter().find(|(n, _)| *n == name) {
+                        Some((_, v)) => out.push_str(v),
+                        None => out.push_str(&tail[..=end]),
+                    }
+                    rest = &tail[end + 1..];
+                }
+                None => {
+                    out.push_str(tail);
+                    rest = "";
+                }
+            }
+        } else {
+            out.push('}');
+            rest = &tail[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Names of the `{placeholders}` of a text, in order.
+pub fn placeholders(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut rest = text;
+    while let Some(i) = rest.find(['{', '}']) {
+        let tail = &rest[i..];
+        if tail.starts_with("{{") || tail.starts_with("}}") {
+            rest = &tail[2..];
+        } else if tail.starts_with('{') {
+            match tail.find('}') {
+                Some(end) => {
+                    found.push(tail[1..end].to_string());
+                    rest = &tail[end + 1..];
+                }
+                None => break,
+            }
+        } else {
+            rest = &tail[1..];
+        }
+    }
+    found
+}
+
+/// Text of a key, converting the arguments with `Display`. Used by [`t!`].
+#[doc(hidden)]
+pub fn __args<'a>(pairs: &[(&'a str, &dyn Display)]) -> Vec<(&'a str, String)> {
+    pairs.iter().map(|(n, v)| (*n, v.to_string())).collect()
+}
+
+/// Translated text of a key: `t!("menu.file.open")`, or with named arguments substituted
+/// into the `{name}` placeholders of the text: `t!("toast.opened", name = file_name)`.
+/// The key must be a string literal (the tests look for the keys in the sources); for a key
+/// computed at run time, call [`translate`].
+#[macro_export]
+macro_rules! t {
+    ($key:literal $(,)?) => {
+        $crate::translate($key, &[])
+    };
+    ($key:literal, $($name:ident = $value:expr),+ $(,)?) => {
+        $crate::translate($key, &$crate::__args(&[$((stringify!($name), &($value) as &dyn ::std::fmt::Display)),+]))
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn substitution() {
+        let args = [("name", "a".to_string()), ("n", "3".to_string())];
+        assert_eq!(substitute("x {name} y {n} {{z}} {?}", &args), "x a y 3 {z} {?}");
+        assert_eq!(placeholders("x {name} {{z}} {n}"), vec!["name", "n"]);
+    }
+
+    #[test]
+    fn a_missing_key_is_returned_and_recorded() {
+        assert_eq!(crate::t!("test.missing.key"), "test.missing.key");
+        assert!(missing().contains(&"test.missing.key".to_string()));
+    }
+}

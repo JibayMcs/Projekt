@@ -1,0 +1,9 @@
+# Breadcrumb, node in error (Soleil (vidéo): ffmpeg cannot find the media) and component icon,
+# inside the component "Source (Soleil ou repli)" of soleil.projekt.
+project examples/v3/soleil.projekt
+wait 3
+double-click-node Source (Soleil ou repli)
+wait-node Bruit de repli
+wait 1
+shift-drag 40 450 280 640
+wait 1

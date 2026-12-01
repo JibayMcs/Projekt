@@ -1,0 +1,13 @@
+# Exceptions to the "no French literal" test: `path: exact text of the literal`, one per
+# line. Each entry needs a comment line above it saying why the text is not translated.
+
+# Default text of `channels.constant`: user data (a channel name and its value), not a label.
+crates/projekt-graph/src/nodes/channels_constant.rs: valeur = 1
+
+# Machine-readable tab-separated result line of projekt-video-probe: a stable marker, not a sentence.
+crates/projekt-video/src/bin/projekt-video-probe.rs: RESULTAT\t{}\t{}\t{:?}\t{}\t{n}\t{rate:.1}
+# Proper name of a hardware accelerator (not translated).
+crates/projekt-engine/src/operators/texture_video.rs: D3D11VA
+# Product and brand names: the same in every language.
+crates/projekt-app/src/app.rs: Projekt
+crates/projekt-app/src/app.rs: Ableton

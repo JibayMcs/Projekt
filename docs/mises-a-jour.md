@@ -1,7 +1,7 @@
 # Mises à jour automatiques
 
 Projekt cherche une nouvelle version au démarrage, la propose dans un bandeau discret, puis
-l'installe sur place sur demande. Le code est dans `crates/projekt-app/src/mise_a_jour/`.
+l'installe sur place sur demande. Le code est dans `crates/projekt-app/src/update/`.
 
 ## Fonctionnement
 
@@ -78,7 +78,7 @@ mise à jour, il faut recopier ces deux éléments depuis l'archive à la main.
 
 ## Sécurité
 
-- La clé publique ed25519 (`CLE_PUBLIQUE` dans `mise_a_jour/manifeste.rs`) est intégrée au binaire.
+- La clé publique ed25519 (`PUBLIC_KEY` dans `update/manifest.rs`) est intégrée au binaire.
   La clé privée reste à la CI : une archive modifiée, ou signée par une autre clé, est refusée.
 - Le SHA-256 et la taille sont vérifiés en plus de la signature.
 - Les adresses doivent être en HTTPS, sauf vers la machine locale (`127.0.0.1`, `localhost`, `::1`)
@@ -90,18 +90,18 @@ mise à jour, il faut recopier ces deux éléments depuis l'archive à la main.
 
 | Réglage | Effet |
 | --- | --- |
-| Aide, « Vérifier les mises à jour au démarrage » | Préférence mémorisée dans `mises-a-jour.txt` (dossier de configuration de Projekt, `~/.config/projekt` sous Linux). Décochée : aucun accès réseau au démarrage. |
-| `--sans-mise-a-jour` | Pas de vérification pour ce lancement. |
-| `PROJEKT_MISE_A_JOUR=0` | Idem, par l'environnement. |
-| `PROJEKT_MISE_A_JOUR_URL` | Remplace l'adresse du manifeste (essais, miroir interne). |
+| Aide, « Vérifier les mises à jour au démarrage » | Préférence mémorisée dans `update.txt` (dossier de configuration de Projekt, `~/.config/projekt` sous Linux). Décochée : aucun accès réseau au démarrage. |
+| `--no-update` | Pas de vérification pour ce lancement. |
+| `PROJEKT_UPDATE=0` | Idem, par l'environnement. |
+| `PROJEKT_UPDATE_URL` | Remplace l'adresse du manifeste (essais, miroir interne). |
 | `--snapshot`, `--info` | Aucune vérification : ces modes n'ouvrent pas l'interface. |
 
-Le fichier `mises-a-jour.txt` contient `verifier=0|1` et `ignoree=<version>`. « Rechercher des
+Le fichier `update.txt` contient `check=0|1` et `ignored=<version>`. « Rechercher des
 mises à jour… » reste possible même quand la vérification au démarrage est coupée.
 
 ## Essais
 
-Les tests (`cargo test -p projekt-app mise_a_jour`) n'utilisent aucun réseau extérieur : comparaison
+Les tests (`cargo test -p projekt-app update`) n'utilisent aucun réseau extérieur : comparaison
 de versions, analyse du manifeste, refus d'un SHA-256 ou d'une signature invalide, remplacement de
 fichiers dans un dossier temporaire (zip et tar.gz), retour arrière, et un petit serveur HTTP local
 sur un port éphémère (jamais 47810 ni 47811) pour la vérification et l'installation complètes.

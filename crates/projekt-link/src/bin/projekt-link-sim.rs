@@ -1,6 +1,6 @@
-//! Simulateur du plugin Projekt Link : envoie un transport à 120 bpm, des notes et des macros
-//! vers 127.0.0.1:47810 (ou `PROJEKT_LINK_PORT`). Utile pour tester sans Ableton.
-//! Usage : projekt-link-sim [secondes] (sans argument : jusqu'à Ctrl+C).
+//! Projekt Link simulator: sends a 120 bpm transport, notes and macros to 127.0.0.1:47810
+//! (or `PROJEKT_LINK_PORT`). Useful for testing without Ableton.
+//! Usage: projekt-link-sim [seconds] (no argument: until Ctrl+C).
 
 use projekt_link_core::osc::{encode_event, encode_hello};
 use projekt_link_core::{Event, VERSION, port_from_env};
@@ -8,7 +8,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::{Duration, Instant};
 
 const BPM: f32 = 120.0;
-/// Notes jouées sur le slot 1 : une par temps.
+/// Notes played on slot 1: one per beat.
 const NOTES: [u8; 4] = [36, 48, 52, 55];
 
 fn main() -> std::io::Result<()> {

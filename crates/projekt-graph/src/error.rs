@@ -1,86 +1,101 @@
-//! Erreurs de validation du graphe.
+//! Graph validation errors.
+
+use projekt_i18n::t;
 
 use crate::{CommentId, NodeId, PortType};
 
-/// Raison pour laquelle une commande ou un chargement est refusé.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+/// Reason why a command or a load is rejected.
+#[derive(Debug, Clone, PartialEq)]
 pub enum GraphError {
-    #[error("type de nœud inconnu : {0}")]
-    TypeNoeudInconnu(String),
-    #[error("nœud inconnu : {0:?}")]
-    NoeudInconnu(NodeId),
-    #[error("le nœud {0:?} existe déjà")]
-    NoeudExistant(NodeId),
-    #[error("port inconnu « {port} » sur le nœud {node:?} (ou mauvais sens)")]
-    PortInconnu { node: NodeId, port: String },
-    #[error("ports incompatibles : {de:?} vers {vers:?}")]
-    TypesIncompatibles { de: PortType, vers: PortType },
-    #[error("l'entrée « {port} » du nœud {node:?} a déjà un lien")]
-    EntreeOccupee { node: NodeId, port: String },
-    #[error("ce lien créerait un cycle")]
+    UnknownNodeKind(String),
+    UnknownNode(NodeId),
+    NodeExists(NodeId),
+    UnknownPort { node: NodeId, port: String },
+    IncompatibleTypes { from: PortType, to: PortType },
+    InputOccupied { node: NodeId, port: String },
     Cycle,
-    #[error("lien introuvable")]
-    LienIntrouvable,
-    #[error("paramètre inconnu « {param} » pour le type {kind}")]
-    ParametreInconnu { kind: String, param: String },
-    #[error("valeur du mauvais type pour le paramètre « {0} »")]
-    MauvaisTypeValeur(String),
-    #[error("valeur hors plage pour le paramètre « {0} »")]
-    HorsPlage(String),
-    #[error("valeur non finie")]
-    NonFinie,
-    #[error("nom vide")]
-    NomVide,
-    #[error("version de graphe non prise en charge : {0}")]
-    VersionNonSupportee(u32),
-    #[error("identifiant du nœud {0:?} différent de sa clé dans le fichier")]
-    IdentifiantIncoherent(NodeId),
-    #[error("compteur d'identifiants {suivant} incohérent : un nœud porte déjà l'identifiant {max}")]
-    CompteurIncoherent { suivant: u64, max: u64 },
-    #[error("résolution invalide : {}x{} (chaque côté entre 1 et 8192)", .0[0], .0[1])]
-    ResolutionInvalide([u32; 2]),
-    #[error("le paramètre « {0} » n'est pas numérique : il ne peut pas être lié à un canal")]
-    ParametreNonLiable(String),
-    #[error("le nœud {0:?} n'a pas de sortie Canaux : il ne peut pas servir de source de liaison")]
-    SourceSansCanaux(NodeId),
-    #[error("nom de canal vide")]
-    CanalVide,
-    #[error("le paramètre « {0} » n'est lié à aucun canal")]
-    LiaisonIntrouvable(String),
-    #[error("commentaire inconnu : {0:?}")]
-    CommentaireInconnu(CommentId),
-    #[error("le commentaire {0:?} existe déjà")]
-    CommentaireExistant(CommentId),
-    #[error("identifiant du commentaire {0:?} différent de sa clé dans le fichier")]
-    CommentaireIncoherent(CommentId),
-    #[error("taille de commentaire invalide (au moins 1 de chaque côté)")]
-    TailleInvalide,
-    #[error("chemin introuvable : {0}")]
-    CheminIntrouvable(String),
-    #[error("chemin ambigu : plusieurs nœuds s'appellent « {0} » (écrire nom#id)")]
-    CheminAmbigu(String),
-    #[error("le nœud {0:?} n'est pas un composant")]
-    PasUnComposant(NodeId),
-    #[error("parent invalide pour le nœud {0:?} (un composant ne peut pas se contenir)")]
-    ParentInvalide(NodeId),
-    #[error("une entrée ou une sortie de composant doit être dans un composant")]
-    PortHorsComposant,
-    #[error("le composant a déjà un port « {0} »")]
-    PortExistant(String),
-    #[error("aucun nœud sélectionné")]
-    SelectionVide,
-    #[error("les entrées et sorties d'un composant ne peuvent pas être groupées ni déplacées")]
-    PortNonGroupable,
-    #[error("les nœuds ne sont pas au même niveau")]
-    NiveauxDifferents,
-    #[error("une liaison de paramètre traverserait la frontière du composant")]
-    LiaisonTraversante,
-    #[error("un lien traverserait la frontière du composant")]
-    LienTraversant,
-    #[error("ce paramètre est déjà exposé sur le composant")]
-    ParametreDejaExpose,
-    #[error("aucun paramètre exposé « {0} »")]
-    ExpositionIntrouvable(String),
-    #[error("JSON invalide : {0}")]
+    LinkNotFound,
+    UnknownParam { kind: String, param: String },
+    WrongValueType(String),
+    OutOfRange(String),
+    NotFinite,
+    EmptyName,
+    UnsupportedVersion(u32),
+    InconsistentId(NodeId),
+    InconsistentCounter { next: u64, max: u64 },
+    InvalidResolution([u32; 2]),
+    ParamNotBindable(String),
+    SourceWithoutChannels(NodeId),
+    EmptyChannel,
+    BindingNotFound(String),
+    UnknownComment(CommentId),
+    CommentExists(CommentId),
+    InconsistentComment(CommentId),
+    InvalidSize,
+    PathNotFound(String),
+    AmbiguousPath(String),
+    NotAComponent(NodeId),
+    InvalidParent(NodeId),
+    PortOutsideComponent,
+    PortExists(String),
+    EmptySelection,
+    PortNotGroupable,
+    DifferentLevels,
+    BindingCrossesBoundary,
+    LinkCrossesBoundary,
+    ParamAlreadyExposed,
+    ExposureNotFound(String),
+    LegacyFormat(u32),
     Json(String),
 }
+
+/// The message is the French text of the catalog (`error.graph.*`).
+impl std::fmt::Display for GraphError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::UnknownNodeKind(v) => t!("error.graph.unknown_node_kind", v = v),
+            Self::UnknownNode(v) => t!("error.graph.unknown_node", v = format!("{:?}", v)),
+            Self::NodeExists(v) => t!("error.graph.node_exists", v = format!("{:?}", v)),
+            Self::UnknownPort { node, port } => t!("error.graph.unknown_port", node = format!("{:?}", node), port = port),
+            Self::IncompatibleTypes { from, to } => t!("error.graph.incompatible_types", from = format!("{:?}", from), to = format!("{:?}", to)),
+            Self::InputOccupied { node, port } => t!("error.graph.input_occupied", node = format!("{:?}", node), port = port),
+            Self::Cycle => t!("error.graph.cycle"),
+            Self::LinkNotFound => t!("error.graph.link_not_found"),
+            Self::UnknownParam { kind, param } => t!("error.graph.unknown_param", kind = kind, param = param),
+            Self::WrongValueType(v) => t!("error.graph.wrong_value_type", v = v),
+            Self::OutOfRange(v) => t!("error.graph.out_of_range", v = v),
+            Self::NotFinite => t!("error.graph.not_finite"),
+            Self::EmptyName => t!("error.graph.empty_name"),
+            Self::UnsupportedVersion(v) => t!("error.graph.unsupported_version", v = v),
+            Self::InconsistentId(v) => t!("error.graph.inconsistent_id", v = format!("{:?}", v)),
+            Self::InconsistentCounter { next, max } => t!("error.graph.inconsistent_counter", next = next, max = max),
+            Self::InvalidResolution(v) => t!("error.graph.invalid_resolution", width = v[0], height = v[1]),
+            Self::ParamNotBindable(v) => t!("error.graph.param_not_bindable", v = v),
+            Self::SourceWithoutChannels(v) => t!("error.graph.source_without_channels", v = format!("{:?}", v)),
+            Self::EmptyChannel => t!("error.graph.empty_channel"),
+            Self::BindingNotFound(v) => t!("error.graph.binding_not_found", v = v),
+            Self::UnknownComment(v) => t!("error.graph.unknown_comment", v = format!("{:?}", v)),
+            Self::CommentExists(v) => t!("error.graph.comment_exists", v = format!("{:?}", v)),
+            Self::InconsistentComment(v) => t!("error.graph.inconsistent_comment", v = format!("{:?}", v)),
+            Self::InvalidSize => t!("error.graph.invalid_size"),
+            Self::PathNotFound(v) => t!("error.graph.path_not_found", v = v),
+            Self::AmbiguousPath(v) => t!("error.graph.ambiguous_path", v = v),
+            Self::NotAComponent(v) => t!("error.graph.not_a_component", v = format!("{:?}", v)),
+            Self::InvalidParent(v) => t!("error.graph.invalid_parent", v = format!("{:?}", v)),
+            Self::PortOutsideComponent => t!("error.graph.port_outside_component"),
+            Self::PortExists(v) => t!("error.graph.port_exists", v = v),
+            Self::EmptySelection => t!("error.graph.empty_selection"),
+            Self::PortNotGroupable => t!("error.graph.port_not_groupable"),
+            Self::DifferentLevels => t!("error.graph.different_levels"),
+            Self::BindingCrossesBoundary => t!("error.graph.binding_crosses_boundary"),
+            Self::LinkCrossesBoundary => t!("error.graph.link_crosses_boundary"),
+            Self::ParamAlreadyExposed => t!("error.graph.param_already_exposed"),
+            Self::ExposureNotFound(v) => t!("error.graph.exposure_not_found", v = v),
+            Self::LegacyFormat(v) => t!("error.graph.legacy_format", v = v),
+            Self::Json(v) => t!("error.graph.json", v = v),
+        };
+        f.write_str(&text)
+    }
+}
+
+impl std::error::Error for GraphError {}

@@ -1,16 +1,16 @@
-//! Serveur MCP de Projekt (transport HTTP streamable, local).
+//! Projekt MCP server (streamable HTTP transport, local only).
 //!
-//! Le serveur ne touche jamais le graphe : chaque outil envoie une [`Requete`] par un canal,
-//! que l'application traite sur son propre thread avec [`Pont::traiter`], en implémentant
-//! [`Hote`]. Toute modification passe ainsi par `History` (annulable, en lots atomiques :
-//! voir [`appliquer_commandes`]).
+//! The server never touches the graph: each tool sends a [`Request`] through a channel, which
+//! the application handles on its own thread with [`Bridge::process`], by implementing
+//! [`Host`]. Every change goes through `History` (undoable, in atomic batches: see
+//! [`apply_commands`]).
 
-mod canaux;
-mod catalogue;
-mod commandes;
-mod historique;
-mod outils;
-mod serveur;
+mod catalog;
+mod channels;
+mod commands;
+mod history;
+mod server;
+mod tools;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -20,244 +20,244 @@ use projekt_graph::{Graph, NodeId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use catalogue::{FORMAT_CATALOGUE, catalogue_json, types_de_noeuds};
-pub use canaux::{CanalValeur, NoeudCanaux, produit_des_canaux, rapport_canaux};
-pub use commandes::{CommandeMcp, ErreurCommande, IdCree, NoeudMcp, PortMcp, ResultatLot, appliquer_commandes, valeur_json};
-pub use historique::{REFUS_ANNULER, REFUS_REFAIRE, annuler_depuis_mcp, refaire_depuis_mcp};
-pub use serveur::{PORT_DEFAUT, Reveil, ServeurMcp, VARIABLE_PORT, demarrer, demarrer_avec_reveil, port_depuis, port_par_defaut};
+pub use catalog::{CATALOG_FORMAT, catalog_json, node_types};
+pub use channels::{ChannelValue, NodeChannels, channels_report, produces_channels};
+pub use commands::{BatchResult, CommandError, CreatedId, McpCommand, McpNode, McpPort, apply_commands, value_json};
+pub use history::{REDO_REFUSED, UNDO_REFUSED, redo_from_mcp, undo_from_mcp};
+pub use server::{DEFAULT_PORT, McpServer, PORT_VAR, Wakeup, default_port, port_from, start, start_with_wakeup};
 
-/// Taille maximale (côté le plus long, en pixels) d'un snapshot quand l'appelant n'en donne pas.
-pub const TAILLE_SNAPSHOT_DEFAUT: u32 = 512;
-/// Borne haute de la taille d'un snapshot.
-pub const TAILLE_SNAPSHOT_MAX: u32 = 2048;
+/// Largest side (in pixels) of a snapshot when the caller gives none.
+pub const DEFAULT_SNAPSHOT_SIZE: u32 = 512;
+/// Upper bound of the size of a snapshot.
+pub const MAX_SNAPSHOT_SIZE: u32 = 2048;
 
-/// Photo du graphe courant.
+/// Photo of the current graph.
 #[derive(Debug, Clone)]
-pub struct EtatGraphe {
-    /// Fichier du projet ouvert (absent : projet jamais enregistré).
-    pub chemin: Option<PathBuf>,
-    pub graphe: Graph,
-    /// Composant ouvert dans l'éditeur (absent : racine du projet).
-    pub composant_courant: Option<NodeId>,
-    pub peut_annuler: bool,
-    pub peut_refaire: bool,
+pub struct GraphState {
+    /// File of the open project (absent: the project was never saved).
+    pub path: Option<PathBuf>,
+    pub graph: Graph,
+    /// Component open in the editor (absent: the project root).
+    pub current_component: Option<NodeId>,
+    pub can_undo: bool,
+    pub can_redo: bool,
 }
 
-/// Erreur portée par un nœud (shader invalide, fichier introuvable...).
+/// Error carried by a node (invalid shader, file not found...).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ErreurNoeud {
-    pub noeud: u64,
+pub struct NodeError {
+    pub node: u64,
     pub kind: String,
-    pub nom: String,
+    pub name: String,
     pub message: String,
 }
 
-/// Erreurs courantes du graphe.
+/// Current errors of the graph.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct RapportErreurs {
-    pub erreurs: Vec<ErreurNoeud>,
-    /// Précision éventuelle (rendu indisponible : les erreurs de shader ne sont pas vérifiées).
+pub struct ErrorReport {
+    pub errors: Vec<NodeError>,
+    /// Optional precision (rendering unavailable: shader errors are not checked).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
 }
 
-/// Résultat d'un `undo` ou d'un `redo`.
+/// Result of an `undo` or a `redo`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ResultatHistorique {
-    /// Faux s'il n'y avait rien à annuler (ou à refaire).
-    pub effectue: bool,
-    pub peut_annuler: bool,
-    pub peut_refaire: bool,
+pub struct HistoryResult {
+    /// False if there was nothing to undo (or to redo).
+    pub done: bool,
+    pub can_undo: bool,
+    pub can_redo: bool,
     pub revision: u64,
 }
 
-/// Demande de réglage des aperçus (outil `set_preview_mode`). Absent : valeur inchangée.
+/// Request to read or change the previews (tool `set_preview_mode`). Absent: value unchanged.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct DemandeApercu {
-    /// Nom du mode d'aperçu (`tous`, `sortie`, `survol`, `fige`).
+pub struct PreviewRequest {
+    /// Name of the preview mode (`all`, `output`, `hover`, `frozen`).
     pub mode: Option<String>,
-    /// Pause de l'animation du projet (`true`) ou reprise (`false`).
+    /// Pause the project animation (`true`) or resume it (`false`).
     pub pause: Option<bool>,
 }
 
-/// Réglages des aperçus après la demande.
+/// Preview settings after the request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct EtatApercu {
-    /// Mode courant.
+pub struct PreviewState {
+    /// Current mode.
     pub mode: String,
-    /// Noms des modes acceptés.
+    /// Names of the accepted modes.
     pub modes: Vec<String>,
-    /// Vrai si l'animation du projet est en pause.
+    /// True if the project animation is paused.
     pub pause: bool,
 }
 
-/// Instant d'un rendu hors état visible (`snapshot_at`) : un temps du projet en secondes, ou une
-/// position du transport Ableton en noires (même conversion que `--snapshot-position`).
+/// Instant of a render outside the visible state (`snapshot_at`): a project time in seconds, or
+/// a position of the Ableton transport in quarter notes (same conversion as `--snapshot-position`).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum Moment {
-    /// Temps du projet, en secondes.
-    Temps(f32),
-    /// Position du transport, en noires (le transport simulé est arrêté à cette position).
+pub enum Instant {
+    /// Project time, in seconds.
+    Time(f32),
+    /// Transport position, in quarter notes (the simulated transport is stopped at this position).
     Position(f64),
 }
 
-/// Demande de rendu à un instant donné (outil `snapshot_at`). Ne modifie pas l'état visible.
+/// Request to render at a given instant (tool `snapshot_at`). Does not change the visible state.
 #[derive(Debug, Clone, PartialEq)]
-pub struct DemandeCadrage {
-    /// Nœud à rendre ; absent : la sortie du projet.
-    pub noeud: Option<NodeId>,
-    pub moment: Moment,
-    /// Plus grand côté de l'image (déjà borné par l'outil).
-    pub taille_max: u32,
+pub struct SnapshotRequest {
+    /// Node to render; absent: the project output.
+    pub node: Option<NodeId>,
+    pub instant: Instant,
+    /// Longest side of the image (already bounded by the tool).
+    pub max_size: u32,
 }
 
-/// Action du transport d'un nœud `audio.lecteur` (outil `transport`).
+/// Transport action of an `audio.player` node (tool `transport`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ActionTransport {
-    Lecture,
+pub enum TransportAction {
+    Play,
     Pause,
-    /// Déplace la lecture à une position, en secondes.
-    AllerA,
+    /// Moves playback to a position, in seconds.
+    Seek,
 }
 
-impl ActionTransport {
-    /// Nom de la commande côté moteur (`lecture`, `pause`, `aller_a`).
-    pub fn commande(self) -> &'static str {
+impl TransportAction {
+    /// Name of the command on the engine side (`play`, `pause`, `seek`).
+    pub fn command(self) -> &'static str {
         match self {
-            Self::Lecture => "lecture",
+            Self::Play => "play",
             Self::Pause => "pause",
-            Self::AllerA => "aller_a",
+            Self::Seek => "seek",
         }
     }
 }
 
-/// Demande de transport envoyée à l'application (outil `transport`).
+/// Transport request sent to the application (tool `transport`).
 #[derive(Debug, Clone, PartialEq)]
-pub struct DemandeTransport {
-    pub noeud: NodeId,
-    pub action: ActionTransport,
-    /// Position en secondes, pour `AllerA`.
+pub struct TransportRequest {
+    pub node: NodeId,
+    pub action: TransportAction,
+    /// Position in seconds, for `Seek`.
     pub position: Option<f32>,
 }
 
-/// L'application, vue du serveur. Toutes les méthodes sont appelées sur le thread qui
-/// appelle [`Pont::traiter`].
-pub trait Hote {
-    /// Graphe courant.
-    fn graphe(&mut self) -> EtatGraphe;
-    /// Applique un lot de façon atomique (voir [`appliquer_commandes`]).
-    fn appliquer(&mut self, commandes: Vec<CommandeMcp>) -> Result<ResultatLot, Vec<ErreurCommande>>;
-    /// Évalue le graphe si besoin et rapporte les erreurs par nœud.
-    fn erreurs(&mut self) -> RapportErreurs;
-    /// Image PNG de la texture d'un nœud, ou de la sortie si `noeud` est absent, dont le plus
-    /// grand côté ne dépasse pas `taille_max`.
-    fn snapshot(&mut self, noeud: Option<NodeId>, taille_max: u32) -> Result<Vec<u8>, String>;
-    /// Annule la dernière modification. Sans `force`, refusé si elle vient de l'utilisateur
-    /// (voir [`annuler_depuis_mcp`]).
-    fn annuler(&mut self, force: bool) -> Result<ResultatHistorique, String>;
-    /// Rétablit la dernière annulation, avec la même règle que [`Hote::annuler`].
-    fn refaire(&mut self, force: bool) -> Result<ResultatHistorique, String>;
-    /// Canaux courants des nœuds demandés (tous les nœuds Canaux si `None`), tels que la
-    /// dernière image rendue les a produits (voir [`rapport_canaux`]).
-    fn canaux(&mut self, noeuds: Option<Vec<NodeId>>) -> Result<Vec<NoeudCanaux>, String>;
-    /// Enregistre le projet ouvert, dans `chemin` s'il est donné. Renvoie le fichier écrit.
-    /// `ecraser` autorise à écraser un fichier existant qui n'est pas le projet ouvert.
-    fn enregistrer(&mut self, chemin: Option<PathBuf>, ecraser: bool) -> Result<PathBuf, String>;
-    /// Ouvre un projet à la place du projet courant. Renvoie le fichier ouvert.
-    fn ouvrir(&mut self, chemin: PathBuf) -> Result<PathBuf, String>;
-    /// Instantané de l'état Ableton, si disponible.
+/// The application, seen from the server. All methods are called on the thread that calls
+/// [`Bridge::process`].
+pub trait Host {
+    /// Current graph.
+    fn graph(&mut self) -> GraphState;
+    /// Applies a batch atomically (see [`apply_commands`]).
+    fn apply(&mut self, commands: Vec<McpCommand>) -> Result<BatchResult, Vec<CommandError>>;
+    /// Evaluates the graph if needed and reports the errors per node.
+    fn errors(&mut self) -> ErrorReport;
+    /// PNG image of the texture of a node, or of the output if `node` is absent, whose longest
+    /// side does not exceed `max_size`.
+    fn snapshot(&mut self, node: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String>;
+    /// Undoes the last change. Without `force`, refused if it comes from the user
+    /// (see [`undo_from_mcp`]).
+    fn undo(&mut self, force: bool) -> Result<HistoryResult, String>;
+    /// Redoes the last undone change, with the same rule as [`Host::undo`].
+    fn redo(&mut self, force: bool) -> Result<HistoryResult, String>;
+    /// Current channels of the requested nodes (all Channels nodes if `None`), as the last
+    /// rendered frame produced them (see [`channels_report`]).
+    fn channels(&mut self, nodes: Option<Vec<NodeId>>) -> Result<Vec<NodeChannels>, String>;
+    /// Saves the open project, to `path` if given. Returns the written file. `overwrite`
+    /// allows overwriting an existing file that is not the open project.
+    fn save(&mut self, path: Option<PathBuf>, overwrite: bool) -> Result<PathBuf, String>;
+    /// Opens a project in place of the current one. Returns the opened file.
+    fn open(&mut self, path: PathBuf) -> Result<PathBuf, String>;
+    /// Snapshot of the Ableton state, if available.
     fn ableton(&mut self) -> Option<Value> {
         None
     }
-    /// Lit ou règle le mode d'aperçu et la pause (voir [`DemandeApercu`]). Par défaut, indisponible.
-    fn apercu(&mut self, _demande: DemandeApercu) -> Result<EtatApercu, String> {
-        Err("les modes d'aperçu ne sont pas disponibles dans cette instance".into())
+    /// Reads or sets the preview mode and the pause (see [`PreviewRequest`]). Unavailable by default.
+    fn preview(&mut self, _request: PreviewRequest) -> Result<PreviewState, String> {
+        Err("preview modes are not available in this instance".into())
     }
-    /// Image PNG d'un nœud (ou de la sortie) rendue à un instant donné, sans toucher à l'état
-    /// visible (voir [`DemandeCadrage`]). Par défaut, indisponible.
-    fn snapshot_a(&mut self, _demande: DemandeCadrage) -> Result<Vec<u8>, String> {
-        Err("le rendu à un instant donné n'est pas disponible dans cette instance".into())
+    /// PNG image of a node (or of the output) rendered at a given instant, without touching the
+    /// visible state (see [`SnapshotRequest`]). Unavailable by default.
+    fn snapshot_at(&mut self, _request: SnapshotRequest) -> Result<Vec<u8>, String> {
+        Err("rendering at a given instant is not available in this instance".into())
     }
-    /// Envoie une commande de transport à un nœud `audio.lecteur` (voir [`DemandeTransport`]).
-    /// Renvoie un résumé JSON. Par défaut, indisponible.
-    fn transport(&mut self, _demande: DemandeTransport) -> Result<Value, String> {
-        Err("le transport n'est pas disponible dans cette instance".into())
+    /// Sends a transport command to an `audio.player` node (see [`TransportRequest`]).
+    /// Returns a JSON summary. Unavailable by default.
+    fn transport(&mut self, _request: TransportRequest) -> Result<Value, String> {
+        Err("the transport is not available in this instance".into())
     }
-    /// Temps GPU mesuré par image et par nœud (outil `get_performance`). Par défaut, indisponible.
+    /// GPU time measured per frame and per node (tool `get_performance`). Unavailable by default.
     fn performance(&mut self) -> Result<Value, String> {
-        Err("la mesure de performance n'est pas disponible dans cette instance".into())
+        Err("performance measurement is not available in this instance".into())
     }
-    /// Dossier des projets d'exemple (`list_examples`, `open_example`), s'il existe.
-    fn dossier_exemples(&self) -> Option<PathBuf> {
+    /// Folder of the example projects (`list_examples`, `open_example`), if it exists.
+    fn examples_folder(&self) -> Option<PathBuf> {
         None
     }
 }
 
-/// Requête d'un outil vers l'application.
+/// Request from a tool to the application.
 #[derive(Debug)]
-pub enum Requete {
-    Graphe,
-    Appliquer(Vec<CommandeMcp>),
-    Erreurs,
-    Snapshot { noeud: Option<NodeId>, taille_max: u32 },
-    Annuler { force: bool },
-    Refaire { force: bool },
-    Canaux { noeuds: Option<Vec<NodeId>> },
-    Enregistrer { chemin: Option<PathBuf>, ecraser: bool },
-    Ouvrir { chemin: PathBuf },
+pub enum Request {
+    Graph,
+    Apply(Vec<McpCommand>),
+    Errors,
+    Snapshot { node: Option<NodeId>, max_size: u32 },
+    Undo { force: bool },
+    Redo { force: bool },
+    Channels { nodes: Option<Vec<NodeId>> },
+    Save { path: Option<PathBuf>, overwrite: bool },
+    Open { path: PathBuf },
     Ableton,
-    ModeApercu(DemandeApercu),
-    CadrageA(DemandeCadrage),
-    Transport(DemandeTransport),
-    Exemples,
+    PreviewMode(PreviewRequest),
+    SnapshotAt(SnapshotRequest),
+    Transport(TransportRequest),
+    Examples,
     Performance,
 }
 
-/// Réponse de l'application, au même format que la requête.
+/// Response from the application, in the same shape as the request.
 #[derive(Debug)]
-pub enum Reponse {
-    Graphe(Box<EtatGraphe>),
-    Appliquer(Result<ResultatLot, Vec<ErreurCommande>>),
-    Erreurs(RapportErreurs),
+pub enum Response {
+    Graph(Box<GraphState>),
+    Apply(Result<BatchResult, Vec<CommandError>>),
+    Errors(ErrorReport),
     Snapshot(Result<Vec<u8>, String>),
-    Historique(Result<ResultatHistorique, String>),
-    Canaux(Result<Vec<NoeudCanaux>, String>),
-    Chemin(Result<PathBuf, String>),
+    History(Result<HistoryResult, String>),
+    Channels(Result<Vec<NodeChannels>, String>),
+    Path(Result<PathBuf, String>),
     Ableton(Option<Value>),
-    ModeApercu(Result<EtatApercu, String>),
-    CadrageA(Result<Vec<u8>, String>),
+    PreviewMode(Result<PreviewState, String>),
+    SnapshotAt(Result<Vec<u8>, String>),
     Transport(Result<Value, String>),
-    Exemples(Option<PathBuf>),
+    Examples(Option<PathBuf>),
     Performance(Result<Value, String>),
 }
 
 pub(crate) struct Message {
-    pub requete: Requete,
-    pub reponse: tokio::sync::oneshot::Sender<Reponse>,
+    pub request: Request,
+    pub response: tokio::sync::oneshot::Sender<Response>,
 }
 
-/// Côté application du canal : à interroger régulièrement (une fois par image, par exemple).
-pub struct Pont {
+/// Application side of the channel: to be polled regularly (once per frame, for example).
+pub struct Bridge {
     rx: mpsc::Receiver<Message>,
 }
 
-impl Pont {
-    /// Traite les requêtes en attente sans bloquer ; renvoie leur nombre.
-    pub fn traiter(&self, hote: &mut dyn Hote) -> usize {
+impl Bridge {
+    /// Handles the pending requests without blocking; returns their count.
+    pub fn process(&self, host: &mut dyn Host) -> usize {
         let mut n = 0;
         while let Ok(m) = self.rx.try_recv() {
-            repondre(hote, m);
+            respond(host, m);
             n += 1;
         }
         n
     }
 
-    /// Attend une requête (au plus `delai`) et la traite : pour un thread dédié (tests).
-    /// Renvoie faux si le canal est fermé ou si le délai est écoulé.
-    pub fn traiter_une(&self, hote: &mut dyn Hote, delai: Duration) -> bool {
-        match self.rx.recv_timeout(delai) {
+    /// Waits for a request (at most `timeout`) and handles it: for a dedicated thread (tests).
+    /// Returns false if the channel is closed or if the timeout elapsed.
+    pub fn process_one(&self, host: &mut dyn Host, timeout: Duration) -> bool {
+        match self.rx.recv_timeout(timeout) {
             Ok(m) => {
-                repondre(hote, m);
+                respond(host, m);
                 true
             }
             Err(_) => false,
@@ -265,47 +265,47 @@ impl Pont {
     }
 }
 
-fn repondre(hote: &mut dyn Hote, m: Message) {
-    let r = match m.requete {
-        Requete::Graphe => Reponse::Graphe(Box::new(hote.graphe())),
-        Requete::Appliquer(c) => Reponse::Appliquer(hote.appliquer(c)),
-        Requete::Erreurs => Reponse::Erreurs(hote.erreurs()),
-        Requete::Snapshot { noeud, taille_max } => Reponse::Snapshot(hote.snapshot(noeud, taille_max)),
-        Requete::Annuler { force } => Reponse::Historique(hote.annuler(force)),
-        Requete::Refaire { force } => Reponse::Historique(hote.refaire(force)),
-        Requete::Canaux { noeuds } => Reponse::Canaux(hote.canaux(noeuds)),
-        Requete::Enregistrer { chemin, ecraser } => Reponse::Chemin(hote.enregistrer(chemin, ecraser)),
-        Requete::Ouvrir { chemin } => Reponse::Chemin(hote.ouvrir(chemin)),
-        Requete::Ableton => Reponse::Ableton(hote.ableton()),
-        Requete::ModeApercu(d) => Reponse::ModeApercu(hote.apercu(d)),
-        Requete::CadrageA(d) => Reponse::CadrageA(hote.snapshot_a(d)),
-        Requete::Transport(d) => Reponse::Transport(hote.transport(d)),
-        Requete::Exemples => Reponse::Exemples(hote.dossier_exemples()),
-        Requete::Performance => Reponse::Performance(hote.performance()),
+fn respond(host: &mut dyn Host, m: Message) {
+    let r = match m.request {
+        Request::Graph => Response::Graph(Box::new(host.graph())),
+        Request::Apply(c) => Response::Apply(host.apply(c)),
+        Request::Errors => Response::Errors(host.errors()),
+        Request::Snapshot { node, max_size } => Response::Snapshot(host.snapshot(node, max_size)),
+        Request::Undo { force } => Response::History(host.undo(force)),
+        Request::Redo { force } => Response::History(host.redo(force)),
+        Request::Channels { nodes } => Response::Channels(host.channels(nodes)),
+        Request::Save { path, overwrite } => Response::Path(host.save(path, overwrite)),
+        Request::Open { path } => Response::Path(host.open(path)),
+        Request::Ableton => Response::Ableton(host.ableton()),
+        Request::PreviewMode(d) => Response::PreviewMode(host.preview(d)),
+        Request::SnapshotAt(d) => Response::SnapshotAt(host.snapshot_at(d)),
+        Request::Transport(d) => Response::Transport(host.transport(d)),
+        Request::Examples => Response::Examples(host.examples_folder()),
+        Request::Performance => Response::Performance(host.performance()),
     };
-    let _ = m.reponse.send(r);
+    let _ = m.response.send(r);
 }
 
-pub(crate) fn canal() -> (mpsc::Sender<Message>, Pont) {
+pub(crate) fn channel() -> (mpsc::Sender<Message>, Bridge) {
     let (tx, rx) = mpsc::channel();
-    (tx, Pont { rx })
+    (tx, Bridge { rx })
 }
 
-/// Encode une image en PNG, réduite si son plus grand côté dépasse `taille_max`.
-pub fn png_borne(img: &image::RgbaImage, taille_max: u32) -> Result<Vec<u8>, String> {
-    let taille_max = taille_max.clamp(1, TAILLE_SNAPSHOT_MAX);
-    let (l, h) = img.dimensions();
-    let plus_grand = l.max(h);
-    let mut sortie = std::io::Cursor::new(Vec::new());
-    let ecrire = |i: &image::RgbaImage, s: &mut std::io::Cursor<Vec<u8>>| {
-        i.write_to(s, image::ImageFormat::Png).map_err(|e| format!("encodage PNG impossible : {e}"))
+/// Encodes an image as PNG, shrunk if its longest side exceeds `max_size`.
+pub fn bounded_png(img: &image::RgbaImage, max_size: u32) -> Result<Vec<u8>, String> {
+    let max_size = max_size.clamp(1, MAX_SNAPSHOT_SIZE);
+    let (w, h) = img.dimensions();
+    let longest = w.max(h);
+    let mut output = std::io::Cursor::new(Vec::new());
+    let write = |i: &image::RgbaImage, s: &mut std::io::Cursor<Vec<u8>>| {
+        i.write_to(s, image::ImageFormat::Png).map_err(|e| format!("PNG encoding failed: {e}"))
     };
-    if plus_grand > taille_max {
-        let (nl, nh) = ((l * taille_max / plus_grand).max(1), (h * taille_max / plus_grand).max(1));
-        let reduite = image::imageops::resize(img, nl, nh, image::imageops::FilterType::Triangle);
-        ecrire(&reduite, &mut sortie)?;
+    if longest > max_size {
+        let (nw, nh) = ((w * max_size / longest).max(1), (h * max_size / longest).max(1));
+        let shrunk = image::imageops::resize(img, nw, nh, image::imageops::FilterType::Triangle);
+        write(&shrunk, &mut output)?;
     } else {
-        ecrire(img, &mut sortie)?;
+        write(img, &mut output)?;
     }
-    Ok(sortie.into_inner())
+    Ok(output.into_inner())
 }

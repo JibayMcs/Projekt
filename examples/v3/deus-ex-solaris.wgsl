@@ -72,7 +72,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let medium = clamp(p6, 0.0, 1.5);
   let snare = clamp(p7, 0.0, 1.0);
   let apogee = clamp(p8 * 1.8, 0.0, 1.0);
-  let aspect = u.globales.y / max(u.globales.z, 1.0);
+  let aspect = u.globals.y / max(u.globals.z, 1.0);
 
   // Caméra : lente plongée vers le Soleil avec la montée, à-coup sur le kick, dérive.
   let centre = vec2<f32>(0.5) + vec2<f32>(sin(t * 0.05), cos(t * 0.037)) * 0.02 * (1.0 - montee);
@@ -97,7 +97,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let tuv = q / vec2<f32>(aspect, 1.0) + vec2<f32>(0.5);
   // Hors de l'image : noir (pas d'étirement des bords).
   let dedans = step(0.0, tuv.x) * step(tuv.x, 1.0) * step(0.0, tuv.y) * step(tuv.y, 1.0);
-  var col = echantillon(a, tuv).rgb * dedans;
+  var col = sample_texture(a, tuv).rgb * dedans;
 
   // Le crâne n'a pas de trait : l'os est un plasma un peu plus dense et chaud, les
   // cavités un plasma qui s'éteint, avec des bords fondus dans la granulation.
@@ -115,7 +115,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let dir = tuv - vec2<f32>(0.5);
   for (var i = 1; i <= 12; i++) {
     let k = 1.0 - f32(i) * (0.018 + 0.02 * basse);
-    rayons += echantillon(a, vec2<f32>(0.5) + dir * k).rgb;
+    rayons += sample_texture(a, vec2<f32>(0.5) + dir * k).rgb;
   }
   rayons /= 12.0;
   col += rayons * rayons * (0.1 + 0.6 * basse + 0.5 * kick) * c1.rgb;
@@ -133,7 +133,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 
   // Vent solaire : l'image précédente s'éloigne du centre (traînées qui s'étirent).
   let z = (uv - vec2<f32>(0.5)) * (0.985 - 0.02 * kick - 0.01 * basse) + vec2<f32>(0.5);
-  let prec = echantillon(b, z).rgb;
+  let prec = sample_texture(b, z).rgb;
   col = max(col, (prec - vec3<f32>(0.04)) * (0.55 + 0.2 * montee + 0.1 * basse));
 
   // Vignette.

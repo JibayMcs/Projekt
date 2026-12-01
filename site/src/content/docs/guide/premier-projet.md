@@ -24,14 +24,14 @@ Lancez `projekt` (ou `projekt.exe`). Un projet vide affiche un accueil : des ges
 
 - Un **nœud** est une boîte avec un titre, des entrées à gauche et des sorties à droite. Dans `demo`, ce sont **Bruit**, **Ondes** (un shader), **Mélange** et **Sortie**.
 - Un **lien** est un fil entre une sortie et une entrée. L'image circule le long des fils, de gauche à droite.
-- La **sortie** est le nœud rouge, **Sortie écran** (son identifiant est `sortie.ecran`). Tout ce qui est relié à son entrée `entree` est ce que le public voit. Un projet sans ce nœud n'affiche rien en plein écran.
+- La **sortie** est le nœud rouge, **Sortie écran** (son identifiant est `output.screen`). Tout ce qui est relié à son entrée `input` est ce que le public voit. Un projet sans ce nœud n'affiche rien en plein écran.
 
 Lecture de `demo` : le Bruit alimente Ondes, Mélange réunit les deux, et le résultat part vers la Sortie.
 
 ## 4. Changer quelque chose
 
 1. Cliquez sur le nœud **Mélange**. Le panneau de droite affiche ses réglages.
-2. Faites glisser le curseur **Facteur** (paramètre `facteur`, de 0 à 1). L'image passe progressivement du Bruit aux Ondes. Le nœud Sortie suit en direct.
+2. Faites glisser le curseur **Facteur** (paramètre `factor`, de 0 à 1). L'image passe progressivement du Bruit aux Ondes. Le nœud Sortie suit en direct.
 3. Cliquez sur le nœud **Ondes** et changez **Paramètre 1** (`p1`) : les anneaux se décalent.
 
 Si le résultat ne vous plaît pas, tapez **Ctrl+Z** pour annuler. Aucun réglage n'est définitif.
@@ -40,8 +40,8 @@ Si le résultat ne vous plaît pas, tapez **Ctrl+Z** pour annuler. Aucun réglag
 
 1. Appuyez sur **Tab** : une recherche s'ouvre sous la souris.
 2. Tapez `flou`, choisissez **Flou**, validez avec Entrée.
-3. Glissez sur un lien existant : le nœud s'y insère. Ou reliez-le à la main : tirez un fil depuis la sortie `sortie` de **Mélange** jusqu'à l'entrée `entree` du **Flou**, puis de la `sortie` du **Flou** jusqu'à la Sortie.
-4. Réglez le **Rayon** (`rayon`) du flou.
+3. Glissez sur un lien existant : le nœud s'y insère. Ou reliez-le à la main : tirez un fil depuis la sortie `output` de **Mélange** jusqu'à l'entrée `input` du **Flou**, puis de la `output` du **Flou** jusqu'à la Sortie.
+4. Réglez le **Rayon** (`radius`) du flou.
 
 ## 6. Le plein écran
 

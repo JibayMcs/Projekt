@@ -7,14 +7,14 @@ sidebar:
 
 ## Envoyer l'image sur un écran
 
-Le nœud **Sortie écran** (`sortie.ecran`) est la porte de sortie. Chaque nœud de ce type a sa **propre fenêtre**. Vous pouvez donc avoir une sortie pour le projecteur et une autre pour un écran de contrôle.
+Le nœud **Sortie écran** (`output.screen`) est la porte de sortie. Chaque nœud de ce type a sa **propre fenêtre**. Vous pouvez donc avoir une sortie pour le projecteur et une autre pour un écran de contrôle.
 
-1. Reliez l'image voulue à l'entrée `entree` de la Sortie écran.
+1. Reliez l'image voulue à l'entrée `input` de la Sortie écran.
 2. Menu **Sortie** : cochez la fenêtre de la sortie. Une fenêtre s'ouvre (« Ouvrir toutes les sorties » les ouvre toutes).
-3. À côté, choisissez l'**écran** : c'est le paramètre `ecran` du nœud. `0` veut dire « l'écran où se trouve la fenêtre », `1` le premier écran détecté, `2` le deuxième, etc.
+3. À côté, choisissez l'**écran** : c'est le paramètre `screen` du nœud. `0` veut dire « l'écran où se trouve la fenêtre », `1` le premier écran détecté, `2` le deuxième, etc.
 4. Appuyez sur **F11** (ou cochez « Plein écran » dans le menu) : la sortie occupe tout l'écran choisi.
 
-**Exemple pour un concert.** Votre portable est l'écran 1, le projecteur est l'écran 2. Réglez `ecran` sur 2 sur la Sortie écran, puis F11. L'image est au projecteur, et l'éditeur reste sur votre portable.
+**Exemple pour un concert.** Votre portable est l'écran 1, le projecteur est l'écran 2. Réglez `screen` sur 2 sur la Sortie écran, puis F11. L'image est au projecteur, et l'éditeur reste sur votre portable.
 
 Vous avez branché le projecteur après le lancement ? Menu **Sortie**, **Détecter les écrans**.
 
@@ -33,7 +33,7 @@ Pour un live, il faut une image régulière. Projekt vous montre où il en est.
 ### Que faire si ça rame ?
 
 1. Ouvrez le panneau Performance et repérez le nœud en tête de liste.
-2. Réduisez ce qu'il coûte : un `rayon` de flou plus petit, une `qualite` plus basse, moins d'objets en 3D, `msaa` à Aucun.
+2. Réduisez ce qu'il coûte : un `radius` de flou plus petit, une `quality` plus basse, moins d'objets en 3D, `msaa` à Aucun.
 3. Baissez la résolution du projet (menu **Sortie**).
 4. Passez le mode d'aperçu des nœuds sur « Sortie seule » : les miniatures des autres nœuds ne sont plus mises à jour en temps réel.
 5. Pour une vidéo lourde (4K), vérifiez que le décodage matériel est actif (voir [dépannage](../depannage/)).
@@ -53,8 +53,8 @@ Projekt se lance aussi depuis un terminal (une invite de commandes sous Windows)
 | `projekt --info` | affiche la carte graphique choisie et le moteur, puis quitte |
 | `projekt --snapshot projet.projekt image.png` | rend la sortie dans un fichier PNG, sans ouvrir de fenêtre |
 | `projekt --snapshot projet.projekt image.png --snapshot-position 300` | idem, en simulant Ableton arrêté à la position 300 (en noires) |
-| `projekt --sans-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
-| `projekt --aide` | affiche cette aide |
+| `projekt --no-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
+| `projekt --help` | affiche cette aide |
 
 Sous Linux, remplacez `projekt` par `./projekt.sh` dans toutes ces commandes (le lanceur règle l'accès aux bibliothèques ffmpeg de l'archive, voir son `README.txt`).
 

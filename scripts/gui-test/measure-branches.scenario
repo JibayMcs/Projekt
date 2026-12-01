@@ -1,0 +1,8 @@
+# Measurement on a project with 12 Noise nodes outside the frame (outside the outputs): at zoom 1
+# they are outside the visible area and their previews are no longer evaluated.
+project scripts/gui-test/branches.projekt
+wait 3
+key Home
+wait 1
+zoom-to 1.5 300 300
+wait 6

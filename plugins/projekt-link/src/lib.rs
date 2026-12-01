@@ -1,8 +1,8 @@
-//! Coeur de Projekt Link (voir docs/projekt-link.md a la racine du depot).
+//! Core of Projekt Link (see docs/projekt-link.md at the repository root).
 //!
-//! Aucune dependance externe. Le thread audio n'utilise que `Emitter` : il pousse des `Event`
-//! (type `Copy`) dans une file SPSC sans verrou et sans allocation. Le thread d'envoi encode en
-//! OSC et envoie en UDP.
+//! No external dependency. The audio thread only uses `Emitter`: it pushes `Event`s
+//! (`Copy` type) into a lock-free, allocation-free SPSC queue. The sending thread encodes them as
+//! OSC and sends them over UDP.
 
 pub mod emitter;
 pub mod launch;
@@ -21,16 +21,16 @@ pub use status::{StatusShared, StatusSnapshot};
 
 pub const DEFAULT_PORT: u16 = 47810;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-/// Taille de la file entre le thread audio et le thread d'envoi (puissance de 2).
+/// Size of the queue between the audio thread and the sending thread (power of 2).
 pub const QUEUE_CAPACITY: usize = 4096;
 
-/// Trames par bloc audio envoye a Projekt (contrat : 256 a 1024).
+/// Frames per audio block sent to Projekt (contract: 256 to 1024).
 pub const AUDIO_BLOCK_FRAMES: usize = 512;
 pub const AUDIO_BLOCK_MAX_FRAMES: usize = 1024;
-/// Blocs audio prealloues dans la file (~2,7 s a 48 kHz avec des blocs de 512 trames).
+/// Audio blocks preallocated in the queue (~2.7 s at 48 kHz with blocks of 512 frames).
 pub const AUDIO_QUEUE_BLOCKS: usize = 256;
 
-/// Commande `/projekt/control` (voir le contrat, version 2).
+/// `/projekt/control` command (see the contract, version 2).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Control {
     Scene(i32),
@@ -41,15 +41,15 @@ pub enum Control {
     ExportCancel,
 }
 
-/// Bloc audio stereo (int16 entrelace) a envoyer. `Copy` et de taille fixe : aucune allocation.
+/// Stereo audio block (interleaved int16) to send. `Copy` and fixed-size: no allocation.
 #[derive(Clone, Copy)]
 pub struct AudioBlock {
-    /// position du bloc en echantillons depuis le temps 0 du morceau
+    /// block position in samples since time 0 of the song
     pub sample_pos: i64,
-    /// position du bloc en temps
+    /// block position in beats
     pub beats: f64,
     pub sample_rate: i32,
-    /// nombre de trames (2 valeurs int16 par trame dans `pcm`)
+    /// number of frames (2 int16 values per frame in `pcm`)
     pub frames: u16,
     pub pcm: [i16; AUDIO_BLOCK_MAX_FRAMES * 2],
 }
@@ -60,7 +60,7 @@ impl AudioBlock {
     }
 }
 
-/// Un evenement a envoyer. `Copy` : aucune allocation pour le pousser.
+/// An event to send. `Copy`: pushing it allocates nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Event {
     Note { slot: u8, note: u8, velocity: f32, channel: u8 },
@@ -70,7 +70,7 @@ pub enum Event {
     Control(Control),
 }
 
-/// Port : `PROJEKT_LINK_PORT` si valide, sinon 47810.
+/// Port: `PROJEKT_LINK_PORT` if valid, otherwise 47810.
 pub fn parse_port(value: Option<&str>) -> u16 {
     value
         .and_then(|v| v.trim().parse::<u16>().ok())
@@ -82,7 +82,7 @@ pub fn port_from_env() -> u16 {
     parse_port(std::env::var("PROJEKT_LINK_PORT").ok().as_deref())
 }
 
-/// Demarre le thread d'envoi vers 127.0.0.1:port et renvoie l'emetteur (cote audio) et la poignee du thread.
+/// Starts the sending thread towards 127.0.0.1:port and returns the emitter (audio side) and the thread handle.
 pub fn start(kind: Kind, initial_slot: u8) -> std::io::Result<(Emitter, SenderHandle)> {
     let (producer, consumer) = channel(QUEUE_CAPACITY);
     let slot = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(initial_slot));
@@ -96,7 +96,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn port_par_defaut_et_surcharge() {
+    fn default_port_and_override() {
         assert_eq!(parse_port(None), 47810);
         assert_eq!(parse_port(Some("50000")), 50000);
         assert_eq!(parse_port(Some(" 50001 ")), 50001);

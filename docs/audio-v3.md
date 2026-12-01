@@ -1,8 +1,8 @@
-# Audio v3 : sources de `audio.analyse`
+# Audio v3 : sources de `audio.analysis`
 
-`audio.analyse` (catégorie Canaux) analyse une entrée audio et publie sept canaux : `basses`,
+`audio.analysis` (catégorie Canaux) analyse une entrée audio et publie sept canaux : `basses`,
 `mediums`, `aigus`, `niveau`, `attaque_basses`, `attaque_mediums`, `attaque_aigus`. Il a deux
-sources, au choix du paramètre `source`. Le lecteur de fichier (`audio.lecteur`) est décrit dans
+sources, au choix du paramètre `source`. Le lecteur de fichier (`audio.player`) est décrit dans
 `docs/lecteur-audio.md` ; la différence est résumée plus bas.
 
 ## Paramètres
@@ -45,7 +45,7 @@ reste muette sans qu'il y ait de faute. L'alerte vaut aussi pour `sortie systèm
 
 ## Source Fichier
 
-Le nœud analyse un fichier mp3, wav, flac ou ogg (le même décodage que `audio.lecteur`, en Rust
+Le nœud analyse un fichier mp3, wav, flac ou ogg (le même décodage que `audio.player`, en Rust
 pur). Le décodage se fait dans un fil de fond : le rendu n'attend pas.
 
 - `fichier` : chemin relatif au dossier du projet, ou absolu. Choisi avec « Fichier audio… » puis
@@ -56,11 +56,11 @@ pur). Le décodage se fait dans un fil de fond : le rendu n'attend pas.
 - `muet` vrai : analyse seule. Une horloge interne fait avancer le fichier, aucun son n'est joué.
 - Sans carte son (Xvfb, périphérique perdu) : même chose que `muet`, l'info du nœud l'indique.
 - Commandes `lecture`, `pause` et `aller_a` (position en secondes) agissent sur le fichier via
-  `Engine::commande`, comme pour `audio.lecteur`.
+  `Engine::commande`, comme pour `audio.player`.
 - Fichier absent, illisible ou sans nom choisi : erreur lisible sur le nœud, sans blocage du rendu.
 
 Les canaux publiés sont seulement les sept canaux d'analyse. Le transport (`playing`, `bpm`,
-`beats`, `beat`, `bar`, `pulse`, `position`, `duree`) n'existe que sur `audio.lecteur`.
+`beats`, `beat`, `bar`, `pulse`, `position`, `duree`) n'existe que sur `audio.player`.
 
 ## Carte son externe sous Windows
 
@@ -69,7 +69,7 @@ sortie dédiée) alors que la sortie système de Windows reste sur autre chose (
 casque, écran HDMI).
 
 1. Vérifier que la carte apparaît dans les sorties de Windows (Paramètres, Système, Son).
-2. Dans Projekt, sur le nœud `audio.analyse` en source Périphérique, ouvrir la liste « Son à
+2. Dans Projekt, sur le nœud `audio.analysis` en source Périphérique, ouvrir la liste « Son à
    analyser » et choisir **`sortie : <nom de la carte>`** dans le groupe « Son joué par la machine ».
 3. Faire jouer la musique vers cette carte : dans le lecteur utilisé (VLC, navigateur, Ableton),
    régler la sortie sur la carte. Windows ne redirige rien tout seul : le loopback capte ce qui
@@ -84,15 +84,15 @@ Rappels :
   musique, c'est le lecteur (ou Windows) qui la dirige vers la carte.
 - Si la carte est débranchée ou renommée, le nom devient « (indisponible) » : la reprendre dans la
   liste une fois la carte rebranchée (ou après renommage).
-- Dans le paquet Windows « Deus Ex Solaris », les nœuds `audio.analyse` écoutent par défaut la
+- Dans le paquet Windows « Deus Ex Solaris », les nœuds `audio.analysis` écoutent par défaut la
   sortie système ; les avoir réglés sur une sortie précise est donc un choix à faire à la main.
 
 Point à vérifier sur une vraie machine : la capture par loopback de la carte choisie (la vérification
 faite à ce jour est celle de la compilation croisée et des tests sous Linux ; voir `docs/windows-v3.md`).
 
-## Différences avec `audio.lecteur`
+## Différences avec `audio.player`
 
-| | `audio.lecteur` | `audio.analyse` (source Fichier) | `audio.analyse` (source Périphérique) |
+| | `audio.player` | `audio.analysis` (source Fichier) | `audio.analysis` (source Périphérique) |
 |---|---|---|---|
 | Rôle | lit un fichier et l'analyse | analyse un fichier, le joue ou non | écoute une entrée ou une sortie |
 | Son joué | sur la sortie choisie (`device`) | sur la sortie par défaut, ou muet | aucun |
@@ -103,7 +103,7 @@ faite à ce jour est celle de la compilation croisée et des tests sous Linux ; 
 ## Tests
 
 - `cargo test -p projekt-graph` : `analyse_audio_dans_le_registre_avec_ses_parametres` (liste des
-  paramètres de `audio.analyse`, valeur par défaut de `source`).
+  paramètres de `audio.analysis`, valeur par défaut de `source`).
 - `cargo test -p projekt-engine` : `source_fichier_donne_des_attaques_aux_bons_instants` (fichier
   généré par ffmpeg, sauté si ffmpeg manque), `fichier_absent_donne_une_erreur_sans_bloquer`,
   `source_fichier_sans_nom_donne_une_erreur`.

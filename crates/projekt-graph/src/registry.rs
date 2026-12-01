@@ -1,8 +1,8 @@
-//! Registre des types de nœuds : une donnée interrogeable (le MCP la listera).
+//! Registry of node kinds: queryable data (the MCP will list it).
 //!
-//! Les définitions ne sont pas listées ici : chaque fichier de `src/noeuds/` déclare les
-//! siennes avec [`definir_noeud!`](crate::definir_noeud), et [`Registry::builtin`] les
-//! collecte toutes. Ajouter un nœud = ajouter un fichier.
+//! Definitions are not listed here: each file of `src/nodes/` declares its own with
+//! [`define_node!`](crate::define_node), and [`Registry::builtin`] collects them all.
+//! Adding a node = adding a file.
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -12,148 +12,152 @@ use serde::{Deserialize, Serialize};
 use crate::resolution;
 use crate::types::{ParamDef, PortType};
 
-/// Port d'entrée ou de sortie d'un type de nœud.
+/// Input or output port of a node kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PortDef {
-    pub nom: String,
+    pub name: String,
     #[serde(rename = "type")]
     pub type_: PortType,
-    /// Une entrée optionnelle peut rester sans lien.
-    pub optionnel: bool,
+    /// An optional input may stay without a link.
+    pub optional: bool,
 }
 
-/// Recadrage proportionnel d'une texture d'entrée (nœud `texture.recadrage`) : les quatre
-/// paramètres, de nom donné, valent des proportions (0 à 1) retirées de chaque bord. En
-/// mode de résolution « Héritée », la sortie a la taille de l'entrée recadrée.
+/// Proportional crop of an input texture (node `texture.crop`): the four named
+/// parameters hold proportions (0 to 1) removed from each edge. In the "Inherited"
+/// resolution mode, the output has the size of the cropped input.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CadrageEntree {
-    pub gauche: String,
-    pub droite: String,
-    pub haut: String,
-    pub bas: String,
+pub struct InputFraming {
+    pub left: String,
+    pub right: String,
+    pub top: String,
+    pub bottom: String,
 }
 
-/// Définition d'un type de nœud.
+/// Definition of a node kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeKindDef {
     pub id: String,
-    pub libelle: String,
-    pub categorie: String,
-    pub entrees: Vec<PortDef>,
-    pub sorties: Vec<PortDef>,
-    pub parametres: Vec<ParamDef>,
-    /// Résolution de sortie ajustée au recadrage (absent pour la plupart des nœuds).
+    pub label: String,
+    pub category: String,
+    pub inputs: Vec<PortDef>,
+    pub outputs: Vec<PortDef>,
+    pub params: Vec<ParamDef>,
+    /// Output resolution adjusted to the crop (absent for most nodes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cadrage: Option<CadrageEntree>,
-    /// Nœud structurel (composant, entrée ou sortie de composant) : il organise le graphe
-    /// mais n'est jamais évalué (le moteur suit les liens à travers lui).
+    pub framing: Option<InputFraming>,
+    /// Structural node (component, component input or output): it organizes the graph
+    /// but is never evaluated (the engine follows links through it).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub structurel: bool,
-    /// Noms des canaux publiés par un nœud Canaux, quand ils sont fixes (vide sinon : les
-    /// canaux dépendent alors des paramètres du nœud, ou d'un calcul à l'exécution).
+    pub structural: bool,
+    /// Names of the channels published by a Channels node, when they are fixed (empty
+    /// otherwise: the channels then depend on the node parameters, or on a runtime computation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub canaux: Vec<String>,
+    pub channels: Vec<String>,
 }
 
 impl NodeKindDef {
-    /// Définition vide, à compléter par les méthodes `avec_*`.
-    pub fn new(id: &str, libelle: &str, categorie: &str) -> Self {
+    /// Empty definition, to be completed with the `with_*` methods. The label is the text of
+    /// `node.<id>.label` in the catalog, the category the text of `category.<category>`
+    /// (`category` is an id: `texture`, `channels`, `geometry`...).
+    pub fn new(id: &str, category: &str) -> Self {
         Self {
             id: id.into(),
-            libelle: libelle.into(),
-            categorie: categorie.into(),
-            entrees: vec![],
-            sorties: vec![],
-            parametres: vec![],
-            cadrage: None,
-            structurel: false,
-            canaux: vec![],
+            label: projekt_i18n::translate(&format!("node.{id}.label"), &[]),
+            category: projekt_i18n::translate(&format!("category.{category}"), &[]),
+            inputs: vec![],
+            outputs: vec![],
+            params: vec![],
+            framing: None,
+            structural: false,
+            channels: vec![],
         }
     }
 
-    /// Déclare un canal publié par le type (nœud Canaux à noms fixes).
-    pub fn avec_canal(mut self, nom: &str) -> Self {
-        self.canaux.push(nom.into());
+    /// Declares a channel published by the kind (Channels node with fixed names).
+    pub fn with_channel(mut self, name: &str) -> Self {
+        self.channels.push(name.into());
         self
     }
 
-    /// Marque le type comme structurel (voir [`NodeKindDef::structurel`]).
-    pub fn structurel(mut self) -> Self {
-        self.structurel = true;
+    /// Marks the kind as structural (see [`NodeKindDef::structural`]).
+    pub fn structural(mut self) -> Self {
+        self.structural = true;
         self
     }
 
-    /// La résolution de sortie suit le recadrage décrit par ces quatre paramètres.
-    pub fn avec_cadrage(mut self, gauche: &str, droite: &str, haut: &str, bas: &str) -> Self {
-        self.cadrage = Some(CadrageEntree { gauche: gauche.into(), droite: droite.into(), haut: haut.into(), bas: bas.into() });
+    /// The output resolution follows the crop described by these four parameters.
+    pub fn with_framing(mut self, left: &str, right: &str, top: &str, bottom: &str) -> Self {
+        self.framing = Some(InputFraming { left: left.into(), right: right.into(), top: top.into(), bottom: bottom.into() });
         self
     }
 
-    /// Ajoute une entrée obligatoire (l'évaluation signale l'erreur tant qu'elle n'est pas reliée).
-    pub fn avec_entree(mut self, nom: &str, type_: PortType) -> Self {
-        self.entrees.push(PortDef { nom: nom.into(), type_, optionnel: false });
+    /// Adds a required input (evaluation reports an error while it is not linked).
+    pub fn with_input(mut self, name: &str, type_: PortType) -> Self {
+        self.inputs.push(PortDef { name: name.into(), type_, optional: false });
         self
     }
 
-    /// Ajoute une entrée optionnelle.
-    pub fn avec_entree_optionnelle(mut self, nom: &str, type_: PortType) -> Self {
-        self.entrees.push(PortDef { nom: nom.into(), type_, optionnel: true });
+    /// Adds an optional input.
+    pub fn with_optional_input(mut self, name: &str, type_: PortType) -> Self {
+        self.inputs.push(PortDef { name: name.into(), type_, optional: true });
         self
     }
 
-    pub fn avec_sortie(mut self, nom: &str, type_: PortType) -> Self {
-        self.sorties.push(PortDef { nom: nom.into(), type_, optionnel: false });
+    pub fn with_output(mut self, name: &str, type_: PortType) -> Self {
+        self.outputs.push(PortDef { name: name.into(), type_, optional: false });
         self
     }
 
-    pub fn avec_parametre(mut self, p: ParamDef) -> Self {
-        self.parametres.push(p);
+    /// Adds a parameter, whose label and choices are looked up in the catalog for this kind.
+    pub fn with_param(mut self, p: ParamDef) -> Self {
+        let p = p.localized(Some(&self.id));
+        self.params.push(p);
         self
     }
 
-    pub fn entree(&self, nom: &str) -> Option<&PortDef> {
-        self.entrees.iter().find(|p| p.nom == nom)
+    pub fn input(&self, name: &str) -> Option<&PortDef> {
+        self.inputs.iter().find(|p| p.name == name)
     }
-    pub fn sortie(&self, nom: &str) -> Option<&PortDef> {
-        self.sorties.iter().find(|p| p.nom == nom)
+    pub fn output(&self, name: &str) -> Option<&PortDef> {
+        self.outputs.iter().find(|p| p.name == name)
     }
-    pub fn parametre(&self, id: &str) -> Option<&ParamDef> {
-        self.parametres.iter().find(|p| p.id == id)
+    pub fn param(&self, id: &str) -> Option<&ParamDef> {
+        self.params.iter().find(|p| p.id == id)
     }
 
-    /// Vrai si le nœud produit une texture (au moins une sortie Texture) : il porte alors
-    /// les paramètres communs de résolution et de format (voir [`crate::resolution`]).
-    pub fn produit_une_texture(&self) -> bool {
-        self.sorties.iter().any(|p| p.type_ == PortType::Texture)
+    /// True if the node produces a texture (at least one Texture output): it then carries
+    /// the common resolution and format parameters (see [`crate::resolution`]).
+    pub fn produces_texture(&self) -> bool {
+        self.outputs.iter().any(|p| p.type_ == PortType::Texture)
     }
 }
 
-/// Inscription d'un type de nœud, déposée par [`definir_noeud!`](crate::definir_noeud).
-pub struct EnregistrementNoeud {
+/// Registration of a node kind, submitted by [`define_node!`](crate::define_node).
+pub struct NodeRegistration {
     pub definition: fn() -> NodeKindDef,
 }
 
-inventory::collect!(EnregistrementNoeud);
+inventory::collect!(NodeRegistration);
 
-/// Déclare la définition d'un type de nœud, depuis n'importe quel fichier du crate (en
-/// pratique `src/noeuds/<nom>.rs`). L'argument est une fonction `fn() -> NodeKindDef`.
+/// Declares the definition of a node kind, from any file of the crate (in practice
+/// `src/nodes/<name>.rs`). The argument is a `fn() -> NodeKindDef` function.
 ///
 /// ```ignore
 /// fn definition() -> NodeKindDef {
-///     NodeKindDef::new("texture.exemple", "Exemple", "Texture").avec_sortie("sortie", PortType::Texture)
+///     NodeKindDef::new("texture.example", "texture").with_output("output", PortType::Texture)
 /// }
-/// definir_noeud!(definition);
+/// define_node!(definition);
 /// ```
 #[macro_export]
-macro_rules! definir_noeud {
+macro_rules! define_node {
     ($definition:path) => {
         $crate::inventory::submit! {
-            $crate::EnregistrementNoeud { definition: $definition }
+            $crate::NodeRegistration { definition: $definition }
         }
     };
 }
 
-/// Ensemble des types de nœuds connus.
+/// Set of known node kinds.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Registry {
     kinds: BTreeMap<String, NodeKindDef>,
@@ -164,46 +168,46 @@ impl Registry {
         self.kinds.get(id)
     }
 
-    /// Tous les types, triés par identifiant.
+    /// All kinds, sorted by id.
     pub fn list(&self) -> impl Iterator<Item = &NodeKindDef> {
         self.kinds.values()
     }
 
-    /// Types d'une catégorie (sert aux tests du registre).
+    /// Kinds of a category (used by the registry tests).
     #[cfg(test)]
-    pub fn par_categorie(&self, categorie: &str) -> Vec<&NodeKindDef> {
-        self.list().filter(|k| k.categorie == categorie).collect()
+    pub fn by_category(&self, category: &str) -> Vec<&NodeKindDef> {
+        self.list().filter(|k| k.category == category).collect()
     }
 
-    /// Ajoute un type. Un nœud Texture reçoit les paramètres communs de résolution et de
-    /// format, à la suite des siens.
+    /// Adds a kind. A Texture node gets the common resolution and format parameters,
+    /// after its own.
     pub fn register(&mut self, mut kind: NodeKindDef) {
-        if kind.produit_une_texture() {
-            for p in resolution::parametres_communs() {
-                if kind.parametre(&p.id).is_none() {
-                    kind.parametres.push(p);
+        if kind.produces_texture() {
+            for p in resolution::common_params() {
+                if kind.param(&p.id).is_none() {
+                    kind.params.push(p);
                 }
             }
         }
         self.kinds.insert(kind.id.clone(), kind);
     }
 
-    /// Registre de tous les nœuds déclarés par [`definir_noeud!`](crate::definir_noeud).
+    /// Registry of all nodes declared by [`define_node!`](crate::define_node).
     ///
-    /// Panique si deux définitions portent le même identifiant (erreur de programmation,
-    /// détectée par les tests).
+    /// Panics if two definitions share the same id (programming error, caught by the
+    /// tests).
     pub fn builtin() -> Self {
         let mut r = Self::default();
-        for e in inventory::iter::<EnregistrementNoeud> {
+        for e in inventory::iter::<NodeRegistration> {
             let def = (e.definition)();
-            assert!(r.get(&def.id).is_none(), "type de nœud « {} » défini deux fois", def.id);
+            assert!(r.get(&def.id).is_none(), "node kind `{}` defined twice", def.id);
             r.register(def);
         }
         r
     }
 }
 
-/// Registre global des types intégrés.
+/// Global registry of the built-in kinds.
 pub fn registry() -> &'static Registry {
     static REG: OnceLock<Registry> = OnceLock::new();
     REG.get_or_init(Registry::builtin)

@@ -1,115 +1,140 @@
-//! Thème de Projekt : la palette et les réglages visuels sont définis ICI, et nulle part ailleurs.
-//! Sombre, sobre, avec des accents par catégorie de nœud et par type de port, dans l'esprit des
-//! éditeurs de nœuds (lisibilité d'abord) sans en copier l'identité.
+//! Projekt theme: the palette and the visual settings are defined HERE, and nowhere else.
+//! Dark, sober, with accents by node category and by port type, in the spirit of
+//! node editors (readability first) without copying their identity.
 
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Shadow, Stroke, TextStyle, Visuals};
 use projekt_graph::PortType;
 
 // --- Surfaces -----------------------------------------------------------------------------------
 
-/// Fond de l'éditeur de nœuds.
-pub const FOND_EDITEUR: Color32 = Color32::from_rgb(19, 20, 24);
-/// Lignes de la grille (très discrètes).
-pub const GRILLE: Color32 = Color32::from_rgb(29, 31, 37);
-/// Fond des panneaux (paramètres, barre d'état, menus).
-pub const FOND_PANNEAU: Color32 = Color32::from_rgb(26, 28, 33);
-/// Fond des zones en retrait (champs, aperçus, courbes).
-pub const FOND_CREUX: Color32 = Color32::from_rgb(15, 16, 19);
-/// Fond d'un nœud.
-pub const FOND_NOEUD: Color32 = Color32::from_rgb(37, 39, 46);
-/// Contour d'un nœud au repos.
-pub const BORD_NOEUD: Color32 = Color32::from_rgb(60, 63, 73);
-/// Contour des cadres et séparateurs.
-pub const BORD: Color32 = Color32::from_rgb(48, 51, 59);
+/// Node editor background.
+pub const BACKGROUND_EDITOR: Color32 = Color32::from_rgb(19, 20, 24);
+/// Grid lines (very discreet).
+pub const GRID: Color32 = Color32::from_rgb(29, 31, 37);
+/// Panel background (parameters, status bar, menus).
+pub const BACKGROUND_PANEL: Color32 = Color32::from_rgb(26, 28, 33);
+/// Background of recessed areas (fields, previews, curves).
+pub const BACKGROUND_HOLLOW: Color32 = Color32::from_rgb(15, 16, 19);
+/// Node background.
+pub const BACKGROUND_NODE: Color32 = Color32::from_rgb(37, 39, 46);
+/// Outline of a node at rest.
+pub const BORDER_NODE: Color32 = Color32::from_rgb(60, 63, 73);
+/// Outline of frames and separators.
+pub const BORDER: Color32 = Color32::from_rgb(48, 51, 59);
 
 // --- Texte --------------------------------------------------------------------------------------
 
-pub const TEXTE: Color32 = Color32::from_rgb(222, 225, 232);
-pub const TEXTE_DOUX: Color32 = Color32::from_rgb(145, 150, 162);
-/// Texte sur un en-tête coloré.
-pub const TEXTE_ENTETE: Color32 = Color32::from_rgb(246, 247, 250);
+pub const TEXT: Color32 = Color32::from_rgb(222, 225, 232);
+pub const TEXT_SOFT: Color32 = Color32::from_rgb(145, 150, 162);
+/// Text on a colored header.
+pub const TEXT_HEADER: Color32 = Color32::from_rgb(246, 247, 250);
 
-// --- États --------------------------------------------------------------------------------------
+// --- States ------------------------------------------------------------------------------------
 
-/// Sélection et survol.
+/// Selection and hover.
 pub const ACCENT: Color32 = Color32::from_rgb(96, 156, 245);
-pub const ERREUR: Color32 = Color32::from_rgb(232, 76, 76);
-pub const ERREUR_FOND: Color32 = Color32::from_rgb(58, 27, 29);
-pub const ERREUR_TEXTE: Color32 = Color32::from_rgb(255, 150, 150);
-pub const AVERTISSEMENT: Color32 = Color32::from_rgb(240, 192, 84);
+pub const ERROR: Color32 = Color32::from_rgb(232, 76, 76);
+pub const ERROR_BACKGROUND: Color32 = Color32::from_rgb(58, 27, 29);
+pub const ERROR_TEXT: Color32 = Color32::from_rgb(255, 150, 150);
+pub const WARNING: Color32 = Color32::from_rgb(240, 192, 84);
 pub const OK: Color32 = Color32::from_rgb(110, 214, 140);
-/// Paramètre lié à un canal (modulation) : la couleur des ports Canaux.
+/// Parameter bound to a channel (modulation): the color of the Channels ports.
 pub const MODULATION: Color32 = Color32::from_rgb(86, 204, 124);
 
-// --- Catégories de nœuds ------------------------------------------------------------------------
+// --- Node categories ---------------------------------------------------------------------------
 
-/// Catégories affichées, dans l'ordre de la légende.
-pub const CATEGORIES: [&str; 7] = ["Texture", "Canaux", "Ableton", "Audio", "3D", "Composant", "Sortie"];
+/// Text of a catalog key, as `&'static str` (the catalog lives for the whole run). A missing
+/// key (recorded by the i18n crate) gives the key itself, leaked once per lookup.
+pub fn label_of(key: &str) -> &'static str {
+    match projekt_i18n::raw(key) {
+        std::borrow::Cow::Borrowed(s) => s,
+        std::borrow::Cow::Owned(s) => Box::leak(s.into_boxed_str()),
+    }
+}
 
-/// Catégorie d'affichage d'un type de nœud (`kind` : identifiant du registre, `categorie` : celle
-/// du registre). Les nœuds 3D et audio sont isolés de leur catégorie d'origine.
-pub fn categorie(kind: &str, categorie: &str) -> &'static str {
-    if kind == projekt_graph::composant::KIND_COMPOSANT {
-        "Composant"
-    } else if kind == "sortie.ecran" || categorie == "Sortie" {
-        "Sortie"
-    } else if kind.contains("3d") || kind.contains("lidar") || kind.starts_with("geometrie.") {
-        "3D"
+/// Categories shown, in legend order (translated names).
+pub fn categories() -> [&'static str; 7] {
+    [
+        label_of("category.texture"),
+        label_of("category.channels"),
+        label_of("category.ableton"),
+        label_of("category.audio"),
+        label_of("theme.category.3d"),
+        label_of("category.component"),
+        label_of("category.output"),
+    ]
+}
+
+/// Display category of a node type (`kind`: registry identifier, `category`: the registry's
+/// category, translated). 3D and audio nodes are separated from their original category.
+pub fn category(kind: &str, category: &str) -> &'static str {
+    if kind == projekt_graph::component::KIND_COMPONENT {
+        label_of("category.component")
+    } else if kind == "output.screen" || category == label_of("category.output") {
+        label_of("category.output")
+    } else if kind.contains("3d") || kind.contains("lidar") || kind.starts_with("geometry.") {
+        label_of("theme.category.3d")
     } else if kind.starts_with("audio.") {
-        "Audio"
-    } else if kind.starts_with("ableton.") || categorie == "Ableton" {
-        "Ableton"
-    } else if categorie == "Canaux" || categorie == "Valeur" {
-        "Canaux"
+        label_of("category.audio")
+    } else if kind.starts_with("ableton.") || category == label_of("category.ableton") {
+        label_of("category.ableton")
+    } else if category == label_of("category.channels") || category == label_of("category.value") {
+        label_of("category.channels")
     } else {
-        "Texture"
+        label_of("category.texture")
     }
 }
 
-/// Couleur d'en-tête d'une catégorie (saturation moyenne : le texte blanc reste lisible).
-pub fn couleur_categorie(categorie: &str) -> Color32 {
-    match categorie {
-        "Canaux" => Color32::from_rgb(40, 138, 84),
-        "Ableton" => Color32::from_rgb(196, 66, 118),
-        "Audio" => Color32::from_rgb(34, 140, 150),
-        "3D" => Color32::from_rgb(112, 92, 204),
-        "Composant" => Color32::from_rgb(86, 98, 122),
-        "Sortie" => Color32::from_rgb(190, 60, 60),
-        // Texture et inconnu.
-        _ => Color32::from_rgb(196, 112, 36),
+/// Header color of a category (medium saturation: white text stays readable).
+pub fn color_category(category: &str) -> Color32 {
+    if category == label_of("category.channels") {
+        Color32::from_rgb(40, 138, 84)
+    } else if category == label_of("category.ableton") {
+        Color32::from_rgb(196, 66, 118)
+    } else if category == label_of("category.audio") {
+        Color32::from_rgb(34, 140, 150)
+    } else if category == label_of("theme.category.3d") {
+        Color32::from_rgb(112, 92, 204)
+    } else if category == label_of("category.component") {
+        Color32::from_rgb(86, 98, 122)
+    } else if category == label_of("category.output") {
+        Color32::from_rgb(190, 60, 60)
+    } else {
+        // Texture and unknown.
+        Color32::from_rgb(196, 112, 36)
     }
 }
 
-/// Titre de section d'un panneau : petites capitales discrètes, filet dessous.
-pub fn titre_section(ui: &mut egui::Ui, texte: &str) {
+/// Section title of a panel: discreet small caps, rule below.
+pub fn title_section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(6.0);
     ui.label(
-        egui::RichText::new(texte.to_uppercase())
+        egui::RichText::new(text.to_uppercase())
             .size(11.5)
             .strong()
-            .color(TEXTE_DOUX),
+            .color(TEXT_SOFT),
     );
     ui.add_space(1.0);
 }
 
-/// Taille d'une icône : celle du texte courant (suit le zoom de l'éditeur).
-fn taille_icone(ui: &egui::Ui) -> f32 {
+/// Size of an icon: that of the current text (follows the editor zoom).
+fn size_icon(ui: &egui::Ui) -> f32 {
     ui.text_style_height(&TextStyle::Body) * 0.85
 }
 
-/// Icône de composant : un carré creux contenant un carré plein (dessinée, aucune police requise).
-pub fn icone_composant(ui: &mut egui::Ui, couleur: Color32) {
-    let t = taille_icone(ui);
+/// Component icon: a hollow square containing a filled square (drawn, no font required).
+pub fn icon_component(ui: &mut egui::Ui, color: Color32) {
+    let t = size_icon(ui);
     let (r, _) = ui.allocate_exact_size(egui::vec2(t, t), egui::Sense::hover());
     let p = ui.painter();
     let e = (t / 11.0).max(1.0);
-    p.rect_stroke(r.shrink(e * 0.5), t * 0.2, Stroke::new(e * 1.3, couleur), egui::StrokeKind::Inside);
-    p.rect_filled(r.shrink(t * 0.3), t * 0.08, couleur);
+    p.rect_stroke(r.shrink(e * 0.5), t * 0.2, Stroke::new(e * 1.3, color), egui::StrokeKind::Inside);
+    p.rect_filled(r.shrink(t * 0.3), t * 0.08, color);
 }
 
-/// Icône de modulation : une petite onde (dessinée), la couleur des canaux.
-pub fn icone_modulation(ui: &mut egui::Ui, couleur: Color32) {
-    let t = taille_icone(ui);
+/// Modulation icon: a small wave (drawn), the color of the channels.
+pub fn icon_modulation(ui: &mut egui::Ui, color: Color32) {
+    let t = size_icon(ui);
     let (r, _) = ui.allocate_exact_size(egui::vec2(t * 1.3, t), egui::Sense::hover());
     let points: Vec<egui::Pos2> = (0..=16)
         .map(|i| {
@@ -117,33 +142,33 @@ pub fn icone_modulation(ui: &mut egui::Ui, couleur: Color32) {
             egui::pos2(r.left() + x * r.width(), r.center().y - (x * std::f32::consts::TAU).sin() * r.height() * 0.32)
         })
         .collect();
-    ui.painter().add(egui::Shape::line(points, Stroke::new((t / 7.0).max(1.2), couleur)));
+    ui.painter().add(egui::Shape::line(points, Stroke::new((t / 7.0).max(1.2), color)));
 }
 
-// --- Types de ports -----------------------------------------------------------------------------
+// --- Port types --------------------------------------------------------------------------------
 
-pub fn couleur_port(t: PortType) -> Color32 {
+pub fn color_port(t: PortType) -> Color32 {
     match t {
         PortType::Texture => Color32::from_rgb(240, 156, 56),
-        PortType::Canaux => Color32::from_rgb(92, 206, 128),
-        PortType::Geometrie => Color32::from_rgb(98, 160, 248),
-        PortType::Valeur => Color32::from_rgb(196, 198, 208),
+        PortType::Channels => Color32::from_rgb(92, 206, 128),
+        PortType::Geometry => Color32::from_rgb(98, 160, 248),
+        PortType::Value => Color32::from_rgb(196, 198, 208),
     }
 }
 
-pub fn nom_type(t: PortType) -> &'static str {
+pub fn name_type(t: PortType) -> &'static str {
     match t {
-        PortType::Texture => "Texture",
-        PortType::Canaux => "Canaux",
-        PortType::Geometrie => "Géométrie",
-        PortType::Valeur => "Valeur",
+        PortType::Texture => label_of("theme.port_type.texture"),
+        PortType::Channels => label_of("theme.port_type.channels"),
+        PortType::Geometry => label_of("theme.port_type.geometry"),
+        PortType::Value => label_of("theme.port_type.value"),
     }
 }
 
 // --- Formatage ----------------------------------------------------------------------------------
 
-/// Valeur numérique courte et stable (mini courbes, pastilles) : au plus 5 caractères utiles.
-pub fn format_valeur(v: f32) -> String {
+/// Short, stable numeric value (mini curves, badges): at most 5 useful characters.
+pub fn format_value(v: f32) -> String {
     if !v.is_finite() {
         return "-".into();
     }
@@ -163,22 +188,22 @@ pub fn format_valeur(v: f32) -> String {
     }
 }
 
-/// Texte tronqué à `max` caractères (avec une ellipse), pour les noms de canaux.
-pub fn tronquer(texte: &str, max: usize) -> String {
-    if texte.chars().count() <= max {
-        texte.to_string()
+/// Text truncated to `max` characters (with an ellipsis), for channel names.
+pub fn truncate(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
     } else {
-        let mut s: String = texte.chars().take(max.saturating_sub(1)).collect();
+        let mut s: String = text.chars().take(max.saturating_sub(1)).collect();
         s.push('…');
         s
     }
 }
 
-// --- Application au contexte egui ---------------------------------------------------------------
+// --- Applying to the egui context --------------------------------------------------------------
 
-/// Applique le thème : visuels, tailles de police minimales lisibles, espacements.
-pub fn appliquer(ctx: &egui::Context) {
-    ctx.set_visuals(visuels());
+/// Applies the theme: visuals, minimum readable font sizes, spacing.
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_visuals(visual());
     ctx.all_styles_mut(|s| {
         s.text_styles = [
             (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
@@ -202,50 +227,50 @@ pub fn appliquer(ctx: &egui::Context) {
     });
 }
 
-fn visuels() -> Visuals {
+fn visual() -> Visuals {
     let mut v = Visuals::dark();
     v.override_text_color = None;
-    v.panel_fill = FOND_PANNEAU;
-    v.window_fill = FOND_PANNEAU;
-    v.extreme_bg_color = FOND_CREUX;
+    v.panel_fill = BACKGROUND_PANEL;
+    v.window_fill = BACKGROUND_PANEL;
+    v.extreme_bg_color = BACKGROUND_HOLLOW;
     v.faint_bg_color = Color32::from_rgb(31, 33, 39);
-    v.code_bg_color = FOND_CREUX;
-    v.window_stroke = Stroke::new(1.0, BORD);
+    v.code_bg_color = BACKGROUND_HOLLOW;
+    v.window_stroke = Stroke::new(1.0, BORDER);
     v.window_corner_radius = CornerRadius::same(8);
     v.menu_corner_radius = CornerRadius::same(6);
     v.window_shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
     v.popup_shadow = Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(100) };
     v.hyperlink_color = ACCENT;
-    v.warn_fg_color = AVERTISSEMENT;
-    v.error_fg_color = ERREUR_TEXTE;
+    v.warn_fg_color = WARNING;
+    v.error_fg_color = ERROR_TEXT;
     v.selection.bg_fill = Color32::from_rgba_unmultiplied(96, 156, 245, 70);
     v.selection.stroke = Stroke::new(1.0, ACCENT);
 
-    let rayon = CornerRadius::same(5);
+    let radius = CornerRadius::same(5);
     let w = &mut v.widgets;
-    w.noninteractive.bg_fill = FOND_PANNEAU;
-    w.noninteractive.weak_bg_fill = FOND_PANNEAU;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORD);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXTE);
-    w.noninteractive.corner_radius = rayon;
+    w.noninteractive.bg_fill = BACKGROUND_PANEL;
+    w.noninteractive.weak_bg_fill = BACKGROUND_PANEL;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
+    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.noninteractive.corner_radius = radius;
     w.inactive.bg_fill = Color32::from_rgb(46, 49, 58);
     w.inactive.weak_bg_fill = Color32::from_rgb(42, 45, 53);
     w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(58, 62, 72));
-    w.inactive.fg_stroke = Stroke::new(1.0, TEXTE);
-    w.inactive.corner_radius = rayon;
+    w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.inactive.corner_radius = radius;
     w.hovered.bg_fill = Color32::from_rgb(58, 63, 76);
     w.hovered.weak_bg_fill = Color32::from_rgb(52, 57, 69);
     w.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
     w.hovered.fg_stroke = Stroke::new(1.5, Color32::WHITE);
-    w.hovered.corner_radius = rayon;
+    w.hovered.corner_radius = radius;
     w.active.bg_fill = Color32::from_rgb(66, 94, 150);
     w.active.weak_bg_fill = Color32::from_rgb(60, 84, 134);
     w.active.bg_stroke = Stroke::new(1.0, ACCENT);
     w.active.fg_stroke = Stroke::new(2.0, Color32::WHITE);
-    w.active.corner_radius = rayon;
+    w.active.corner_radius = radius;
     w.open.bg_fill = Color32::from_rgb(46, 49, 58);
     w.open.weak_bg_fill = Color32::from_rgb(46, 49, 58);
-    w.open.corner_radius = rayon;
+    w.open.corner_radius = radius;
     v
 }
 
@@ -254,38 +279,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn les_valeurs_sont_courtes_et_stables() {
-        assert_eq!(format_valeur(0.0), "0");
-        assert_eq!(format_valeur(0.256), "0.26");
-        assert_eq!(format_valeur(-3.14159), "-3.14");
-        assert_eq!(format_valeur(12.345), "12.3");
-        assert_eq!(format_valeur(440.4), "440");
-        assert_eq!(format_valeur(2500.0), "2.5k");
-        assert_eq!(format_valeur(44100.0), "44k");
-        assert_eq!(format_valeur(f32::NAN), "-");
-        assert!(format_valeur(-12345.678).chars().count() <= 5);
+    fn values_are_short_and_stable() {
+        assert_eq!(format_value(0.0), "0");
+        assert_eq!(format_value(0.256), "0.26");
+        assert_eq!(format_value(-3.14159), "-3.14");
+        assert_eq!(format_value(12.345), "12.3");
+        assert_eq!(format_value(440.4), "440");
+        assert_eq!(format_value(2500.0), "2.5k");
+        assert_eq!(format_value(44100.0), "44k");
+        assert_eq!(format_value(f32::NAN), "-");
+        assert!(format_value(-12345.678).chars().count() <= 5);
     }
 
     #[test]
-    fn les_categories_sont_distinguees() {
-        assert_eq!(categorie("texture.bruit", "Texture"), "Texture");
-        assert_eq!(categorie("canaux.camera3d", "Canaux"), "3D");
-        assert_eq!(categorie("texture.relief3d", "Texture"), "3D");
-        assert_eq!(categorie("geometrie.sphere", "Geometrie"), "3D");
-        assert_eq!(categorie("audio.analyse", "Canaux"), "Audio");
-        assert_eq!(categorie("ableton.notes", "Ableton"), "Ableton");
-        assert_eq!(categorie("composant", "Composant"), "Composant");
-        assert_eq!(categorie("sortie.ecran", "Sortie"), "Sortie");
-        // Chaque catégorie a sa couleur propre.
-        let mut couleurs: Vec<_> = CATEGORIES.iter().map(|c| couleur_categorie(c)).collect();
-        couleurs.sort_by_key(|c| c.to_array());
-        couleurs.dedup();
-        assert_eq!(couleurs.len(), CATEGORIES.len());
+    fn categories_are_distinguished() {
+        assert_eq!(category("texture.noise", "Texture"), "Texture");
+        assert_eq!(category("channels.camera3d", "Canaux"), "3D");
+        assert_eq!(category("texture.relief3d", "Texture"), "3D");
+        assert_eq!(category("geometry.sphere", "Geometrie"), "3D");
+        assert_eq!(category("audio.analysis", "Canaux"), "Audio");
+        assert_eq!(category("ableton.notes", "Ableton"), "Ableton");
+        assert_eq!(category("component", "Composant"), "Composant");
+        assert_eq!(category("output.screen", "Sortie"), "Sortie");
+        // Each category has its own color.
+        let mut colors: Vec<_> = categories().iter().map(|c| color_category(c)).collect();
+        colors.sort_by_key(|c| c.to_array());
+        colors.dedup();
+        assert_eq!(colors.len(), categories().len());
     }
 
     #[test]
-    fn un_nom_trop_long_est_tronque_avec_une_ellipse() {
-        assert_eq!(tronquer("abc", 5), "abc");
-        assert_eq!(tronquer("abcdefgh", 5), "abcd…");
+    fn a_too_long_name_is_truncated_with_an_ellipsis() {
+        assert_eq!(truncate("abc", 5), "abc");
+        assert_eq!(truncate("abcdefgh", 5), "abcd…");
     }
 }

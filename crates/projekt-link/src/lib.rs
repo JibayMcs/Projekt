@@ -1,7 +1,7 @@
-//! Réception de Projekt Link côté Projekt (contrat : docs/projekt-link.md).
+//! Projekt Link receiver on the Projekt side (contract: docs/projekt-link.md).
 //!
-//! Un thread dédié écoute l'OSC en UDP et met à jour un état partagé. Le rendu lit un instantané
-//! copié (`LinkHandle::snapshot`), sans tenir le verrou plus que la durée d'une copie.
+//! A dedicated thread listens for OSC over UDP and updates a shared state. Rendering reads a
+//! copied snapshot (`LinkHandle::snapshot`), holding the lock no longer than a copy takes.
 
 mod server;
 mod state;

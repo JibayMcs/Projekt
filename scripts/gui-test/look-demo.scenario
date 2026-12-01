@@ -1,0 +1,7 @@
+# Capture of the editor look on demo (before / after the visual redesign).
+project examples/v3/demo.projekt
+wait 4
+key Home
+wait 2
+zoom-to 1 300 300
+wait 1

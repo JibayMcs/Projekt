@@ -32,14 +32,14 @@ aussi en VST3 pour Ableton Live.
 
 ## Où sont les types de nœuds
 
-Un type de nœud est une définition (`crates/projekt-graph/src/noeuds/`) et un opérateur
-(`crates/projekt-engine/src/operateurs/`). Les deux sont découverts à la compilation, sans liste
+Un type de nœud est une définition (`crates/projekt-graph/src/nodes/`) et un opérateur
+(`crates/projekt-engine/src/operators/`). Les deux sont découverts à la compilation, sans liste
 centrale : voir [Ajouter un nœud](../ajouter-un-noeud/).
 
 ## Ports réseau
 
 - `47810` : réception du plugin Projekt Link (OSC).
-- `47811` : serveur MCP intégré, à l'écoute sur `127.0.0.1`. `--sans-mcp` ou `PROJEKT_MCP=0`
+- `47811` : serveur MCP intégré, à l'écoute sur `127.0.0.1`. `--no-mcp` ou `PROJEKT_MCP=0`
   le désactivent ; `PROJEKT_MCP_PORT` change le port.
 
 Les essais automatisés utilisent d'autres ports (voir [Essais](../essais/)).

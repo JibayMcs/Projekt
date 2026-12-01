@@ -1,5 +1,5 @@
-//! Point d'entrée de Projekt v3 : interface, `--info` et `--snapshot`.
+//! Entry point of Projekt v3: interface, `--info` and `--snapshot`.
 
 fn main() {
-    std::process::exit(projekt_app::cli::lancer(std::env::args().skip(1).collect()));
+    std::process::exit(projekt_app::cli::launch(std::env::args().skip(1).collect()));
 }

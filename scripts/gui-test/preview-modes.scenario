@@ -1,0 +1,27 @@
+# Preview modes and pause (see docs/gui-test.md, "Modes d'aperçu"). Toolbar at y = 48:
+# "Tous en temps réel" x=233, "Sortie seule" x=344, "Au survol" x=428, "Figés" x=491, pause button x=22.
+project examples/v3/soleil.projekt
+wait 3
+click 233 48
+wait 2
+# 01: Tous en temps réel (everything computed, all thumbnails animated)
+click 233 48
+wait 2
+click 344 48
+wait 2
+# 02: Sortie seule (thumbnails frozen, outputs rendered)
+click 344 48
+wait 2
+click 491 48
+wait 2
+# 03: Figés
+click 491 48
+wait 2
+click 428 48
+wait 2
+# 04: Au survol (no hover or selection: thumbnails frozen)
+click 22 48
+wait 3
+# 05: pause (project time is frozen, the output stays displayed)
+click 22 48
+wait 2

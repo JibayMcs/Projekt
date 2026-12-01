@@ -1,19 +1,19 @@
-//! Types de ports et valeurs de paramètres.
+//! Port types and parameter values.
 
 use serde::{Deserialize, Serialize};
 
 use crate::GraphError;
 
-/// Type de donnée circulant sur un lien.
+/// Type of data flowing over a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PortType {
     Texture,
-    Canaux,
-    Geometrie,
-    Valeur,
+    Channels,
+    Geometry,
+    Value,
 }
 
-/// Valeur d'un paramètre de nœud.
+/// Value of a node parameter.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ParamValue {
     Float(f32),
@@ -21,11 +21,11 @@ pub enum ParamValue {
     Bool(bool),
     Vec2([f32; 2]),
     Vec3([f32; 3]),
-    Couleur([f32; 4]),
-    Texte(String),
+    Color([f32; 4]),
+    Text(String),
 }
 
-/// Genre d'une valeur de paramètre (sans la valeur).
+/// Kind of a parameter value (without the value itself).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParamKind {
     Float,
@@ -33,8 +33,8 @@ pub enum ParamKind {
     Bool,
     Vec2,
     Vec3,
-    Couleur,
-    Texte,
+    Color,
+    Text,
 }
 
 impl ParamValue {
@@ -45,86 +45,115 @@ impl ParamValue {
             Self::Bool(_) => ParamKind::Bool,
             Self::Vec2(_) => ParamKind::Vec2,
             Self::Vec3(_) => ParamKind::Vec3,
-            Self::Couleur(_) => ParamKind::Couleur,
-            Self::Texte(_) => ParamKind::Texte,
+            Self::Color(_) => ParamKind::Color,
+            Self::Text(_) => ParamKind::Text,
         }
     }
 
-    /// Composantes numériques, pour la vérification de plage.
-    fn composantes(&self) -> Vec<f32> {
+    /// Numeric components, for the range check.
+    fn components(&self) -> Vec<f32> {
         match self {
             Self::Float(v) => vec![*v],
             Self::Int(v) => vec![*v as f32],
             Self::Vec2(v) => v.to_vec(),
             Self::Vec3(v) => v.to_vec(),
-            Self::Couleur(v) => v.to_vec(),
-            Self::Bool(_) | Self::Texte(_) => vec![],
+            Self::Color(v) => v.to_vec(),
+            Self::Bool(_) | Self::Text(_) => vec![],
         }
     }
 }
 
-/// Description d'un paramètre d'un type de nœud.
+/// Description of a parameter of a node kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParamDef {
     pub id: String,
-    /// Libellé affiché (français).
-    pub libelle: String,
+    /// Displayed label, looked up in the catalog when the parameter is attached to a node
+    /// kind (see [`ParamDef::localized`]).
+    pub label: String,
     #[serde(rename = "type")]
     pub type_: ParamKind,
-    pub defaut: ParamValue,
+    pub default: ParamValue,
     pub min: Option<f32>,
     pub max: Option<f32>,
-    pub unite: Option<String>,
-    /// Libellés des valeurs d'un paramètre `Int` à choix (valeur 0, 1, 2...) : l'interface
-    /// affiche alors une liste déroulante.
+    pub unit: Option<String>,
+    /// Labels of the values of a choice `Int` parameter (value 0, 1, 2...): the UI then
+    /// shows a drop-down list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub choix: Vec<String>,
+    pub choices: Vec<String>,
 }
 
 impl ParamDef {
-    pub fn new(id: &str, libelle: &str, defaut: ParamValue) -> Self {
+    /// Parameter without a label: the label and the choices come from the catalog, with the
+    /// keys of [`ParamDef::localized`], when the parameter is added to a node kind.
+    pub fn new(id: &str, default: ParamValue) -> Self {
         Self {
             id: id.into(),
-            libelle: libelle.into(),
-            type_: defaut.kind(),
-            defaut,
+            label: String::new(),
+            type_: default.kind(),
+            default,
             min: None,
             max: None,
-            unite: None,
-            choix: vec![],
+            unit: None,
+            choices: vec![],
         }
     }
 
-    /// Paramètre `Int` à choix : valeur entre 0 et `libelles.len() - 1`, plage comprise.
-    pub fn choix(mut self, libelles: &[&str]) -> Self {
-        self.choix = libelles.iter().map(|l| l.to_string()).collect();
+    /// Choice `Int` parameter with `count` values, from 0 to `count - 1`: the labels of the
+    /// values come from the catalog (see [`ParamDef::localized`]).
+    pub fn choices(mut self, count: usize) -> Self {
+        self.choices = vec![String::new(); count];
         self.min = Some(0.0);
-        self.max = Some(libelles.len().saturating_sub(1) as f32);
+        self.max = Some(count.saturating_sub(1) as f32);
         self
     }
 
-    pub fn plage(mut self, min: f32, max: f32) -> Self {
+    /// Fills the label and the choice labels from the catalog. For the parameter `id` of the
+    /// node kind `kind`, the keys are `node.<kind>.param.<id>.label` and
+    /// `node.<kind>.param.<id>.choice.<n>`; when a node has no specific text, the shared keys
+    /// `param.<id>.label` and `param.<id>.choice.<n>` apply. `None` as kind: shared keys only.
+    pub fn localized(mut self, kind: Option<&str>) -> Self {
+        use projekt_i18n::{has, translate};
+        let pick = |tail: &str| {
+            let specific = kind.map(|k| format!("node.{k}.param.{}.{tail}", self.id));
+            let shared = format!("param.{}.{tail}", self.id);
+            match specific {
+                Some(s) if has(&s) || !has(&shared) => s,
+                _ => shared,
+            }
+        };
+        if self.label.is_empty() {
+            self.label = translate(&pick("label"), &[]);
+        }
+        for i in 0..self.choices.len() {
+            if self.choices[i].is_empty() {
+                self.choices[i] = translate(&pick(&format!("choice.{i}")), &[]);
+            }
+        }
+        self
+    }
+
+    pub fn range(mut self, min: f32, max: f32) -> Self {
         self.min = Some(min);
         self.max = Some(max);
         self
     }
 
-    pub fn unite(mut self, unite: &str) -> Self {
-        self.unite = Some(unite.into());
+    pub fn unit(mut self, unit: &str) -> Self {
+        self.unit = Some(unit.into());
         self
     }
 
-    /// Vérifie le type, la finitude et la plage d'une valeur.
-    pub fn valider(&self, valeur: &ParamValue) -> Result<(), GraphError> {
-        if valeur.kind() != self.type_ {
-            return Err(GraphError::MauvaisTypeValeur(self.id.clone()));
+    /// Checks the type, the finiteness and the range of a value.
+    pub fn validate(&self, value: &ParamValue) -> Result<(), GraphError> {
+        if value.kind() != self.type_ {
+            return Err(GraphError::WrongValueType(self.id.clone()));
         }
-        for c in valeur.composantes() {
+        for c in value.components() {
             if !c.is_finite() {
-                return Err(GraphError::NonFinie);
+                return Err(GraphError::NotFinite);
             }
             if self.min.is_some_and(|m| c < m) || self.max.is_some_and(|m| c > m) {
-                return Err(GraphError::HorsPlage(self.id.clone()));
+                return Err(GraphError::OutOfRange(self.id.clone()));
             }
         }
         Ok(())

@@ -1,0 +1,9 @@
+# UX redesign: empty project (welcome state), file drop, drag from the library.
+project scripts/gui-test/redesign-empty.projekt
+wait 3
+move 640 420
+drop examples/v3/audio/ton.wav
+wait 2
+move 700 560
+drop examples/coin/mask.png
+wait 2

@@ -15,6 +15,7 @@ crate-type = ["cdylib"]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["vst3"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
 projekt-link-core = { path = ".." }
+projekt-i18n = { path = "../../../crates/projekt-i18n" }
 
 [profile.release]
 lto = "thin"

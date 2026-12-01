@@ -1,0 +1,9 @@
+# Parameters panel: modulated node (parameters bound to channels) of pendules-ableton.
+project examples/v3/pendules-ableton.projekt
+wait 4
+key Home
+wait 2
+shift-drag 225 270 380 340
+wait 1
+move 700 700
+wait 1

@@ -1,0 +1,1045 @@
+//! The MCP tools (English names, English descriptions: the descriptions are read by the AI).
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::time::Duration;
+
+use base64::Engine as _;
+use projekt_graph::{NodeId, registry};
+use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
+use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig};
+use rmcp::schemars::{self, JsonSchema};
+use rmcp::{ServerHandler, tool, tool_handler, tool_router};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::channels::produces_channels;
+use crate::commands::{McpCommand, McpNode, McpPort, value_json};
+use crate::server::Wakeup;
+use crate::{
+    DEFAULT_SNAPSHOT_SIZE, Instant, MAX_SNAPSHOT_SIZE, Message, PreviewRequest, Request, Response, SnapshotRequest,
+    TransportAction, TransportRequest,
+};
+
+/// Time given to the application to answer (it processes the channel on every frame).
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Clone)]
+pub struct Tools {
+    tx: Sender<Message>,
+    wakeup: Wakeup,
+    tool_router: ToolRouter<Self>,
+}
+
+impl Tools {
+    pub fn new(tx: Sender<Message>, wakeup: Wakeup) -> Self {
+        Self { tx, wakeup, tool_router: Self::tool_router() }
+    }
+
+    async fn ask(&self, request: Request) -> Result<Response, String> {
+        let (response, rx) = tokio::sync::oneshot::channel();
+        self.tx
+            .send(Message { request, response })
+            .map_err(|_| "the Projekt application is no longer listening".to_string())?;
+        // The interface only processes the bridge while it runs: wake it up, even minimized.
+        (self.wakeup)();
+        match tokio::time::timeout(RESPONSE_TIMEOUT, rx).await {
+            Ok(Ok(r)) => Ok(r),
+            Ok(Err(_)) => Err("the application dropped the request".to_string()),
+            Err(_) => Err("the Projekt application did not answer in time".to_string()),
+        }
+    }
+}
+
+fn json_ok(v: Value) -> CallToolResult {
+    CallToolResult::success(vec![ContentBlock::text(serde_json::to_string_pretty(&v).unwrap_or_default())])
+}
+
+fn json_error(v: Value) -> CallToolResult {
+    let mut r = json_ok(v);
+    r.is_error = Some(true);
+    r
+}
+
+fn text_error(m: impl Into<String>) -> CallToolResult {
+    json_error(json!({ "error": m.into() }))
+}
+
+fn unexpected() -> CallToolResult {
+    text_error("unexpected response from the application")
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApplyCommandsParams {
+    /// Batch of commands, applied together or not at all. Each command has an `op` field naming
+    /// the operation: add_node, remove_node, connect, disconnect, set_param, bind_modulation,
+    /// unbind_modulation, move_node, rename_node, arrange_nodes, group, ungroup, expose_param,
+    /// hide_param. Nodes are designated by id, or by the `ref` given to a node (or group)
+    /// created earlier in the same batch.
+    pub commands: Vec<McpCommand>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ArrangeNodesParams {
+    /// Id of the component whose nodes are arranged (absent: the project root).
+    pub component: Option<u64>,
+    /// Ids of the nodes to arrange, within that level (absent: all the nodes of the level).
+    pub nodes: Option<Vec<u64>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    Wgsl,
+    Glsl,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreateShaderParams {
+    /// Shader language: `wgsl` (function `image(uv, t)`) or `glsl` (GLSL 450 fragment).
+    pub language: Language,
+    /// Source code of the shader.
+    pub code: String,
+    /// Display name of the node.
+    pub name: Option<String>,
+    /// Position in the editor, `[x, y]`.
+    pub position: Option<[f32; 2]>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SnapshotParams {
+    /// Id of the node to capture; absent: the image of the output.
+    pub node: Option<u64>,
+    /// Longest side of the image in pixels (512 by default, 2048 at most).
+    pub max_size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HistoryParams {
+    /// Undo (or redo) even if the change comes from the user and not from the MCP.
+    pub force: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ChannelsParams {
+    /// Ids of the Channels nodes to read; absent: all the Channels nodes of the project.
+    pub nodes: Option<Vec<u64>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SaveParams {
+    /// `.projekt` file to save to; absent: the file of the open project.
+    pub path: Option<String>,
+    /// Allows overwriting an existing file that is not the open project (false by default).
+    pub overwrite: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OpenParams {
+    /// `.projekt` file to open in place of the current project (refused if the current project
+    /// has unsaved changes).
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetPreviewModeParams {
+    /// Preview mode: `all` (all nodes in real time), `output` (only outputs and the viewer run,
+    /// thumbnails frozen), `hover` (animated thumbnail on hover or selection), `frozen`
+    /// (previews frozen, only the outputs run). Absent: mode unchanged.
+    pub mode: Option<String>,
+    /// Pauses the project animation (`true`) or resumes it (`false`). Absent: unchanged.
+    pub pause: Option<bool>,
+}
+
+/// Designates a node by its id (see `get_graph`).
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DescribeNodeParams {
+    /// Id of the node to describe.
+    pub node: u64,
+}
+
+/// One setting: a parameter of a node and its value.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ParamSetting {
+    /// Id of the node.
+    pub node: u64,
+    /// Id of the parameter (see `describe_node`).
+    pub param: String,
+    /// New value: number, boolean, text, or array of 2 / 3 / 4 numbers (vec2, vec3, color).
+    pub value: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetParamsParams {
+    /// Settings applied together, as a single undo step (Ctrl+Z or `undo`).
+    /// Example: [{"node": 4, "param": "color", "value": [1, 0, 0.2, 1]}, {"node": 4, "param": "roughness", "value": 0.3}].
+    pub settings: Vec<ParamSetting>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LinkParams {
+    /// Output where the link starts, as `id.port` (example: "12.output").
+    pub from: String,
+    /// Input where the link ends, in the same format (example: "13.input").
+    pub to: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct GroupNodesParams {
+    /// Ids of the nodes to group; they must be at the same level and must not be tied to the
+    /// outside by a parameter binding.
+    pub nodes: Vec<u64>,
+    /// Name of the created component (absent: default name).
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct UngroupParams {
+    /// Id of the component to ungroup.
+    pub component: u64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExposeParamParams {
+    /// Id of the component that exposes the parameter.
+    pub component: u64,
+    /// Id of the node contained in the component.
+    pub node: u64,
+    /// Id of the parameter of that node.
+    pub param: String,
+    /// Name of the parameter on the component (absent: the default label).
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct OpenExampleParams {
+    /// Relative path of the example, as returned by `list_examples` (example: "v3/demo.projekt").
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SnapshotAtParams {
+    /// Id of the node to render; absent: the project output.
+    pub node: Option<u64>,
+    /// Project time in seconds (0 by default). Exclusive with `position`.
+    pub time: Option<f32>,
+    /// Position of the Ableton transport in quarter notes, like `--snapshot-position` (simulated
+    /// 120 BPM). Exclusive with `time`.
+    pub position: Option<f64>,
+    /// Longest side of the image in pixels (512 by default, 2048 at most).
+    pub max_size: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TransportParams {
+    /// Action: `play` (resume), `pause` (freeze the position) or `seek` (move playback).
+    pub action: String,
+    /// Position in seconds, required for `seek`.
+    pub position: Option<f32>,
+    /// Id of the `audio.player` node; absent: the first audio player of the project.
+    pub node: Option<u64>,
+}
+
+/// An object of the scene: a shape placed in space, dressed with a material.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SceneObject {
+    /// Shape: `sphere`, `cube`, `cylinder`, `torus` or `plane`.
+    pub shape: String,
+    /// Position `[x, y, z]` in the scene (0, 0, 0 by default).
+    pub position: Option<[f32; 3]>,
+    /// RGB or RGBA color, between 0 and 1 (white by default).
+    pub color: Option<Vec<f32>>,
+    /// Roughness: 0 glossy, 1 matte.
+    pub roughness: Option<f32>,
+    /// Emission intensity (0: none; above 1, the object glows and has a halo).
+    pub emission: Option<f32>,
+}
+
+/// Orbit camera of the scene (3D camera node). Absent values: defaults of the node.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SceneCamera {
+    /// Azimuth in degrees (-360 to 360).
+    pub azimuth: Option<f32>,
+    /// Elevation in degrees (-89 to 89).
+    pub elevation: Option<f32>,
+    /// Distance to the target (0.1 to 100).
+    pub distance: Option<f32>,
+    /// Field of view in degrees (5 to 120).
+    pub fov: Option<f32>,
+    /// Aimed point `[x, y, z]`.
+    pub target: Option<[f32; 3]>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SceneParams {
+    /// Objects to place in the scene (16 at most).
+    pub objects: Vec<SceneObject>,
+    /// Camera; absent: default camera.
+    pub camera: Option<SceneCamera>,
+    /// Adds a white directional light (true by default).
+    pub light: Option<bool>,
+}
+
+#[tool_router]
+impl Tools {
+    #[tool(
+        name = "describe_capabilities",
+        description = "Describes the available node types (ports, parameters, ranges, labels, categories), read from the registry, and the format of the commands accepted by apply_commands."
+    )]
+    async fn describe_capabilities(&self) -> CallToolResult {
+        json_ok(json!({
+            "node_types": crate::catalog::node_types(),
+            "port_types": ["Texture", "Channels", "Geometry", "Value"],
+            "commands": {
+                "add_node": {"kind": "id of a node type", "position": "[x, y]", "name": "optional", "ref": "local name for the following commands of the batch", "params": "{param: value}"},
+                "remove_node": {"node": "id or ref"},
+                "connect": {"from": {"node": "id or ref", "port": "output"}, "to": {"node": "id or ref", "port": "input"}},
+                "disconnect": "same as connect",
+                "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color)"},
+                "bind_modulation": {"node": "id or ref", "param": "id", "source": "id or ref of a Channels node", "channel": "name", "scale": 1.0, "offset": 0.0, "range": "optional [min, max]"},
+                "unbind_modulation": {"node": "id or ref", "param": "id"},
+                "move_node": {"node": "id or ref", "position": "[x, y]"},
+                "rename_node": {"node": "id or ref", "name": "text"},
+                "arrange_nodes": {"component": "optional component id (root if absent)", "nodes": "optional ids (the whole level if absent)"},
+                "group": {"nodes": "ids or refs of the same level", "name": "optional", "ref": "local name for the created component"},
+                "ungroup": {"component": "id or ref of a component"},
+                "expose_param": {"component": "id or ref", "node": "id or ref of a contained node", "param": "parameter id", "name": "optional"},
+                "hide_param": {"component": "id or ref", "name": "exposed name to remove"}
+            }
+        }))
+    }
+
+    #[tool(
+        name = "get_graph",
+        description = "Returns the current graph as JSON (nodes, links, parameters, bindings, resolution) and the component currently open in the editor."
+    )]
+    async fn get_graph(&self) -> CallToolResult {
+        match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => json_ok(json!({
+                "project": e.path,
+                "pid": std::process::id(),
+                "current_component": e.current_component.map(|c| c.0),
+                "can_undo": e.can_undo,
+                "can_redo": e.can_redo,
+                "graph": e.graph,
+            })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "arrange_nodes",
+        description = "Arranges the nodes of a component (or of the root) from left to right following the data flow: columns by depth, an order that limits crossings, spacing based on node sizes. Without `nodes`, arranges the whole level. A single batch, undone by a single undo."
+    )]
+    async fn arrange_nodes(&self, Parameters(p): Parameters<ArrangeNodesParams>) -> CallToolResult {
+        let command = McpCommand::ArrangeNodes {
+            component: p.component.map(McpNode::Id),
+            nodes: p.nodes.map(|v| v.into_iter().map(McpNode::Id).collect()),
+        };
+        match self.ask(Request::Apply(vec![command])).await {
+            Ok(Response::Apply(Ok(r))) => json_ok(json!({ "applied": true, "revision": r.revision })),
+            Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "apply_commands",
+        description = "Applies an atomic batch of commands: add, remove, connect, disconnect, set a parameter, bind a modulation, group, ungroup, expose or hide a parameter, arrange. The whole batch is validated first: on the slightest error nothing is applied and the errors are listed per command. Returns the created ids (a `ref` given to a node or a group can then be used later in the same batch). The batch is undone by a single undo. Example: {\"commands\": [{\"op\": \"add_node\", \"kind\": \"texture.color\", \"ref\": \"c\"}, {\"op\": \"add_node\", \"kind\": \"output.screen\", \"ref\": \"s\"}, {\"op\": \"connect\", \"from\": {\"node\": \"c\", \"port\": \"output\"}, \"to\": {\"node\": \"s\", \"port\": \"input\"}}]}."
+    )]
+    async fn apply_commands(&self, Parameters(p): Parameters<ApplyCommandsParams>) -> CallToolResult {
+        self.apply(p.commands).await
+    }
+
+    #[tool(
+        name = "create_shader",
+        description = "Creates a shader node (WGSL or GLSL) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
+    )]
+    async fn create_shader(&self, Parameters(p): Parameters<CreateShaderParams>) -> CallToolResult {
+        let kind = match p.language {
+            Language::Wgsl => "texture.shader",
+            Language::Glsl => "texture.glsl",
+        };
+        let cmd = McpCommand::AddNode {
+            kind: kind.into(),
+            position: p.position.unwrap_or_default(),
+            name: p.name,
+            ref_: None,
+            params: [("code".to_string(), Value::String(p.code))].into(),
+        };
+        let id = match self.ask(Request::Apply(vec![cmd])).await {
+            Ok(Response::Apply(Ok(r))) => match r.created_ids.first() {
+                Some(c) => c.id,
+                None => return unexpected(),
+            },
+            Ok(Response::Apply(Err(e))) => return json_error(json!({ "created": false, "errors": e })),
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        match self.ask(Request::Errors).await {
+            Ok(Response::Errors(r)) => {
+                let error = r.errors.iter().find(|e| e.node == id).map(|e| e.message.clone());
+                json_ok(json!({ "created": true, "id": id, "error": error, "note": r.note }))
+            }
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "get_errors",
+        description = "Lists the errors per node (invalid shader, file not found...). Evaluates the graph first if rendering is available."
+    )]
+    async fn get_errors(&self) -> CallToolResult {
+        match self.ask(Request::Errors).await {
+            Ok(Response::Errors(r)) => json_ok(json!({ "errors": r.errors, "note": r.note })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "snapshot",
+        description = "Captures the texture of a node as a PNG image, or the output if no node is given. `max_size` bounds the longest side (512 by default, 2048 at most)."
+    )]
+    async fn snapshot(&self, Parameters(p): Parameters<SnapshotParams>) -> CallToolResult {
+        let max_size = p.max_size.unwrap_or(DEFAULT_SNAPSHOT_SIZE).clamp(1, MAX_SNAPSHOT_SIZE);
+        match self.ask(Request::Snapshot { node: p.node.map(NodeId), max_size }).await {
+            Ok(Response::Snapshot(Ok(png))) => {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+                CallToolResult::success(vec![ContentBlock::image(b64, "image/png")])
+            }
+            Ok(Response::Snapshot(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "undo",
+        description = "Undoes the last change of the graph, if it comes from the MCP (a batch of apply_commands is undone at once). Refused if it comes from the user, unless force=true."
+    )]
+    async fn undo(&self, Parameters(p): Parameters<HistoryParams>) -> CallToolResult {
+        self.history(Request::Undo { force: p.force.unwrap_or(false) }).await
+    }
+
+    #[tool(
+        name = "redo",
+        description = "Redoes the last undone change, if it comes from the MCP. Refused if it comes from the user, unless force=true."
+    )]
+    async fn redo(&self, Parameters(p): Parameters<HistoryParams>) -> CallToolResult {
+        self.history(Request::Redo { force: p.force.unwrap_or(false) }).await
+    }
+
+    #[tool(
+        name = "get_channels",
+        description = "Current values of the channels of the Channels nodes (audio.analysis, value.lfo...), as the last rendered frame produced them: node name and name of each channel. All the Channels nodes if `nodes` is absent. Useful to tune audio analysis thresholds."
+    )]
+    async fn get_channels(&self, Parameters(p): Parameters<ChannelsParams>) -> CallToolResult {
+        let nodes = p.nodes.map(|ids| ids.into_iter().map(NodeId).collect());
+        match self.ask(Request::Channels { nodes }).await {
+            Ok(Response::Channels(Ok(n))) => json_ok(json!({ "nodes": n })),
+            Ok(Response::Channels(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "save_project",
+        description = "Saves the open project, to `path` if given (otherwise to the project file). `path` must end with .projekt and its folder must exist. An existing file that is not the open project is only overwritten with overwrite=true. Returns the written file."
+    )]
+    async fn save_project(&self, Parameters(p): Parameters<SaveParams>) -> CallToolResult {
+        let path = p.path.map(PathBuf::from);
+        let overwrite = p.overwrite.unwrap_or(false);
+        match self.ask(Request::Save { path, overwrite }).await {
+            Ok(Response::Path(Ok(c))) => json_ok(json!({ "saved": true, "path": c, "pid": std::process::id() })),
+            Ok(Response::Path(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "open_project",
+        description = "Opens a .projekt file in place of the current project. `path` must end with .projekt. Refused if the current project has unsaved changes: save first (save_project)."
+    )]
+    async fn open_project(&self, Parameters(p): Parameters<OpenParams>) -> CallToolResult {
+        match self.ask(Request::Open { path: PathBuf::from(p.path) }).await {
+            Ok(Response::Path(Ok(c))) => json_ok(json!({ "opened": true, "path": c, "pid": std::process::id() })),
+            Ok(Response::Path(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "set_preview_mode",
+        description = "Sets the preview mode of the nodes (all, output, hover, frozen) and the pause of the project animation. Without parameters, returns the current setting. The mode is remembered in the Projekt configuration. The pause freezes the project time: the output stays displayed."
+    )]
+    async fn set_preview_mode(&self, Parameters(p): Parameters<SetPreviewModeParams>) -> CallToolResult {
+        let request = PreviewRequest { mode: p.mode, pause: p.pause };
+        match self.ask(Request::PreviewMode(request)).await {
+            Ok(Response::PreviewMode(Ok(e))) => json_ok(json!(e)),
+            Ok(Response::PreviewMode(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "get_ableton",
+        description = "Snapshot of the Ableton Live state received by Projekt Link (transport, notes, macros, level), if available."
+    )]
+    async fn get_ableton(&self) -> CallToolResult {
+        match self.ask(Request::Ableton).await {
+            Ok(Response::Ableton(Some(v))) => json_ok(json!({ "available": true, "ableton": v })),
+            Ok(Response::Ableton(None)) => json_ok(json!({ "available": false })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "get_performance",
+        description = "Real GPU cost measured with wgpu timestamp queries: GPU time of the frame (ms), real frame rate of the output (frames per second, distinct from the interface one) and, per node, GPU time (ms) and share of the frame, sorted from the most to the least expensive. The reading is deferred by one or two frames. `available: false` if the GPU has no timestamp queries."
+    )]
+    async fn get_performance(&self) -> CallToolResult {
+        match self.ask(Request::Performance).await {
+            Ok(Response::Performance(Ok(v))) => json_ok(v),
+            Ok(Response::Performance(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "describe_node",
+        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; and, for a Channels node, the current values of its channels. Example: {\"node\": 4}."
+    )]
+    async fn describe_node(&self, Parameters(p): Parameters<DescribeNodeParams>) -> CallToolResult {
+        let e = match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => e,
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        let g = &e.graph;
+        let id = NodeId(p.node);
+        let Some(n) = g.node(id) else { return text_error(format!("node {} not found (see get_graph)", p.node)) };
+        let def = registry().get(&n.kind);
+        let params: Vec<Value> = def
+            .map(|d| {
+                d.params
+                    .iter()
+                    .map(|pd| {
+                        let value = n.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
+                        let mut o = json!({
+                            "id": pd.id,
+                            "label": pd.label,
+                            "type": pd.type_,
+                            "value": value_json(&value),
+                            "default": value_json(&pd.default),
+                        });
+                        if let Some(min) = pd.min {
+                            o["min"] = json!(min);
+                        }
+                        if let Some(max) = pd.max {
+                            o["max"] = json!(max);
+                        }
+                        if let Some(unit) = &pd.unit {
+                            o["unit"] = json!(unit);
+                        }
+                        if !pd.choices.is_empty() {
+                            o["choices"] = json!(pd.choices);
+                        }
+                        if let Some(l) = n.bindings.get(&pd.id) {
+                            o["modulation"] = json!({
+                                "source": l.source.0,
+                                "channel": l.channel,
+                                "scale": l.scale,
+                                "offset": l.offset,
+                                "range": l.range,
+                            });
+                        }
+                        o
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let inputs: Vec<Value> = g
+            .inputs_of(id)
+            .iter()
+            .map(|pd| {
+                let connected = g
+                    .links()
+                    .find(|l| l.to.node == id && l.to.port == pd.name)
+                    .map(|l| format!("{}.{}", l.from.node.0, l.from.port));
+                json!({"name": pd.name, "type": pd.type_, "optional": pd.optional, "connected": connected})
+            })
+            .collect();
+        let outputs: Vec<Value> = g
+            .outputs_of(id)
+            .iter()
+            .map(|pd| {
+                let to: Vec<String> = g
+                    .links()
+                    .filter(|l| l.from.node == id && l.from.port == pd.name)
+                    .map(|l| format!("{}.{}", l.to.node.0, l.to.port))
+                    .collect();
+                json!({"name": pd.name, "type": pd.type_, "connected_to": to})
+            })
+            .collect();
+        let (error, note) = match self.ask(Request::Errors).await {
+            Ok(Response::Errors(r)) => (r.errors.into_iter().find(|x| x.node == p.node).map(|x| x.message), r.note),
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        let mut output = json!({
+            "id": p.node,
+            "kind": n.kind,
+            "kind_label": def.map(|d| d.label.clone()),
+            "name": n.name,
+            "position": n.position,
+            "component": n.parent.map(|c| c.0),
+            "params": params,
+            "inputs": inputs,
+            "outputs": outputs,
+            "error": error,
+        });
+        if let Some(note) = note {
+            output["note"] = json!(note);
+        }
+        if produces_channels(&n.kind) {
+            match self.ask(Request::Channels { nodes: Some(vec![id]) }).await {
+                Ok(Response::Channels(Ok(v))) => {
+                    let channels = v.first().map(|c| c.channels.clone()).unwrap_or_default();
+                    output["channels"] = json!(channels);
+                }
+                Ok(Response::Channels(Err(m))) => output["channels_error"] = json!(m),
+                Ok(_) => return unexpected(),
+                Err(m) => return text_error(m),
+            }
+        }
+        json_ok(output)
+    }
+
+    #[tool(
+        name = "set_params",
+        description = "Sets several parameters of several nodes at once, as a single undo step (one undo reverts them all). Everything is validated first: a rejected value applies nothing. Example: {\"settings\": [{\"node\": 4, \"param\": \"color\", \"value\": [1, 0, 0.2, 1]}, {\"node\": 9, \"param\": \"speed\", \"value\": 0.5}]}."
+    )]
+    async fn set_params(&self, Parameters(p): Parameters<SetParamsParams>) -> CallToolResult {
+        if p.settings.is_empty() {
+            return text_error("no setting given: `settings` must be a non-empty list");
+        }
+        let commands = p
+            .settings
+            .into_iter()
+            .map(|r| McpCommand::SetParam { node: McpNode::Id(r.node), param: r.param, value: r.value })
+            .collect();
+        self.apply(commands).await
+    }
+
+    #[tool(
+        name = "connect",
+        description = "Connects an output to an input, without going through apply_commands. Ports are written `id.port`: example {\"from\": \"12.output\", \"to\": \"13.input\"}. Undone by one undo. The types must be compatible (see describe_node)."
+    )]
+    async fn connect(&self, Parameters(p): Parameters<LinkParams>) -> CallToolResult {
+        let (from, to) = match (port_from_text(&p.from), port_from_text(&p.to)) {
+            (Ok(from), Ok(to)) => (from, to),
+            (Err(m), _) | (_, Err(m)) => return text_error(m),
+        };
+        self.apply(vec![McpCommand::Connect { from, to }]).await
+    }
+
+    #[tool(
+        name = "disconnect",
+        description = "Removes the link between an output and an input. Same notation as connect: example {\"from\": \"12.output\", \"to\": \"13.input\"}. Undone by one undo."
+    )]
+    async fn disconnect(&self, Parameters(p): Parameters<LinkParams>) -> CallToolResult {
+        let (from, to) = match (port_from_text(&p.from), port_from_text(&p.to)) {
+            (Ok(from), Ok(to)) => (from, to),
+            (Err(m), _) | (_, Err(m)) => return text_error(m),
+        };
+        self.apply(vec![McpCommand::Disconnect { from, to }]).await
+    }
+
+    #[tool(
+        name = "group_nodes",
+        description = "Groups nodes of the same level into a new component. The links that leave the selection become ports of the component. Returns the id of the created component (`component`). Undone by one undo. Example: {\"nodes\": [4, 5, 6], \"name\": \"Soft blur\"}."
+    )]
+    async fn group_nodes(&self, Parameters(p): Parameters<GroupNodesParams>) -> CallToolResult {
+        if p.nodes.is_empty() {
+            return text_error("no node to group: `nodes` must be a non-empty list");
+        }
+        let command = McpCommand::Group {
+            nodes: p.nodes.into_iter().map(McpNode::Id).collect(),
+            name: p.name,
+            ref_: None,
+        };
+        self.apply_with_component(command).await
+    }
+
+    #[tool(
+        name = "ungroup",
+        description = "Ungroups a component: its content goes back to its level and the links that went through its ports are restored. The component disappears. Undone by one undo. Example: {\"component\": 12}."
+    )]
+    async fn ungroup(&self, Parameters(p): Parameters<UngroupParams>) -> CallToolResult {
+        self.apply(vec![McpCommand::Ungroup { component: McpNode::Id(p.component) }]).await
+    }
+
+    #[tool(
+        name = "expose_param",
+        description = "Exposes a parameter of a node contained in a component on the component itself, to set it from the outside. The inner parameter does not change. Example: {\"component\": 12, \"node\": 15, \"param\": \"blur\", \"name\": \"Intensity\"}. Undone by one undo."
+    )]
+    async fn expose_param(&self, Parameters(p): Parameters<ExposeParamParams>) -> CallToolResult {
+        self.apply(vec![McpCommand::ExposeParam {
+            component: McpNode::Id(p.component),
+            node: McpNode::Id(p.node),
+            param: p.param,
+            name: p.name,
+        }])
+        .await
+    }
+
+    #[tool(
+        name = "list_examples",
+        description = "Lists the example projects (.projekt files of the repository examples folder), by relative path, to pass to open_example. Example response: {\"examples\": [\"v3/demo.projekt\", \"corner/...\"]}."
+    )]
+    async fn list_examples(&self) -> CallToolResult {
+        let folder = match self.examples_folder().await {
+            Ok(d) => d,
+            Err(r) => return r,
+        };
+        let mut examples = Vec::new();
+        collect_examples(&folder, &folder, &mut examples);
+        examples.sort();
+        json_ok(json!({ "folder": folder, "examples": examples }))
+    }
+
+    #[tool(
+        name = "open_example",
+        description = "Opens an example project in place of the current project (refused if it has unsaved changes). `name` is the relative path given by list_examples, example: {\"name\": \"v3/demo.projekt\"}."
+    )]
+    async fn open_example(&self, Parameters(p): Parameters<OpenExampleParams>) -> CallToolResult {
+        let folder = match self.examples_folder().await {
+            Ok(d) => d,
+            Err(r) => return r,
+        };
+        let relative = Path::new(&p.name);
+        if relative.components().any(|c| !matches!(c, Component::Normal(_))) {
+            return text_error(format!("name refused: {} must be a relative path under the examples (see list_examples)", p.name));
+        }
+        let path = folder.join(relative);
+        if !path.is_file() {
+            return text_error(format!("example not found: {} (see list_examples)", p.name));
+        }
+        match self.ask(Request::Open { path }).await {
+            Ok(Response::Path(Ok(c))) => json_ok(json!({
+                "opened": true, "example": p.name, "path": c, "pid": std::process::id()
+            })),
+            Ok(Response::Path(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "snapshot_at",
+        description = "PNG image of the output (or of a node) at a given instant: `time` in project seconds, or `position` in quarter notes of the Ableton transport (simulated 120 BPM, like --snapshot-position). The render is done apart: it changes neither the display, nor playback, nor the state of time-dependent nodes. Examples: {\"time\": 12.5}, {\"position\": 32, \"node\": 7, \"max_size\": 1024}."
+    )]
+    async fn snapshot_at(&self, Parameters(p): Parameters<SnapshotAtParams>) -> CallToolResult {
+        let instant = match (p.time, p.position) {
+            (Some(_), Some(_)) => return text_error("give `time` or `position`, not both"),
+            (Some(t), None) if t.is_finite() && t >= 0.0 => Instant::Time(t),
+            (None, Some(q)) if q.is_finite() && q >= 0.0 => Instant::Position(q),
+            (None, None) => Instant::Time(0.0),
+            _ => return text_error("time (seconds) or position (quarter notes): a number greater than or equal to 0"),
+        };
+        let max_size = p.max_size.unwrap_or(DEFAULT_SNAPSHOT_SIZE).clamp(1, MAX_SNAPSHOT_SIZE);
+        let request = SnapshotRequest { node: p.node.map(NodeId), instant, max_size };
+        match self.ask(Request::SnapshotAt(request)).await {
+            Ok(Response::SnapshotAt(Ok(png))) => {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+                CallToolResult::success(vec![ContentBlock::image(b64, "image/png")])
+            }
+            Ok(Response::SnapshotAt(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "transport",
+        description = "Controls the transport of an audio player (audio.player node): `play` (resume), `pause` (freeze the position), `seek` (move playback to `position`, in seconds). Absent `node`: the first audio player of the project. Examples: {\"action\": \"pause\"}, {\"action\": \"seek\", \"position\": 42.5, \"node\": 3}. Positions can then be read in get_channels (channels `position` and `duration`)."
+    )]
+    async fn transport(&self, Parameters(p): Parameters<TransportParams>) -> CallToolResult {
+        let action = match p.action.as_str() {
+            "play" => TransportAction::Play,
+            "pause" => TransportAction::Pause,
+            "seek" => TransportAction::Seek,
+            other => return text_error(format!("unknown action \"{other}\": play, pause or seek")),
+        };
+        let position = match (action, p.position) {
+            (TransportAction::Seek, None) => return text_error("seek expects `position`, in seconds"),
+            (_, Some(x)) if !x.is_finite() || x < 0.0 => return text_error("`position`: a number greater than or equal to 0, in seconds"),
+            (_, x) => x,
+        };
+        let graph = match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => e.graph,
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        let node = match p.node {
+            Some(id) => match graph.node(NodeId(id)) {
+                Some(n) if n.kind == "audio.player" => NodeId(id),
+                Some(n) => return text_error(format!("node {id} is a {} and not an audio player", n.kind)),
+                None => return text_error(format!("node {id} not found (see get_graph)")),
+            },
+            None => match graph.nodes().find(|n| n.kind == "audio.player") {
+                Some(n) => n.id,
+                None => return text_error("no audio player (audio.player) in the project"),
+            },
+        };
+        match self.ask(Request::Transport(TransportRequest { node, action, position })).await {
+            Ok(Response::Transport(Ok(v))) => json_ok(v),
+            Ok(Response::Transport(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "create_scene_3d",
+        description = "Creates a typical 3D scene in one go: a 3D render connected to the output, a 3D camera, a directional light (unless `light: false`), and for each object a shape, a Transform (position) and a Material (color, roughness, emission) plugged into the render. A single batch, undone by one undo. Returns the created ids. Example: {\"objects\": [{\"shape\": \"sphere\", \"color\": [1, 0.6, 0.2], \"emission\": 2}, {\"shape\": \"cube\", \"position\": [2.5, 0, 0]}], \"camera\": {\"azimuth\": 40, \"elevation\": 15, \"distance\": 6}}."
+    )]
+    async fn create_scene_3d(&self, Parameters(p): Parameters<SceneParams>) -> CallToolResult {
+        match build_scene(&p) {
+            Ok(commands) => {
+                match self.ask(Request::Apply(commands)).await {
+                    Ok(Response::Apply(Ok(r))) => {
+                        let id = |name: &str| r.created_ids.iter().find(|c| c.ref_.as_deref() == Some(name)).map(|c| c.id);
+                        let objects: Vec<Value> = (0..p.objects.len())
+                            .map(|i| {
+                                json!({
+                                    "shape": id(&format!("shape{i}")),
+                                    "transform": id(&format!("transform{i}")),
+                                    "material": id(&format!("material{i}")),
+                                })
+                            })
+                            .collect();
+                        json_ok(json!({
+                            "applied": true,
+                            "render": id("render"),
+                            "output": id("screen"),
+                            "camera": id("camera"),
+                            "light": id("light"),
+                            "objects": objects,
+                            "revision": r.revision,
+                        }))
+                    }
+                    Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+                    Ok(_) => unexpected(),
+                    Err(m) => text_error(m),
+                }
+            }
+            Err(m) => text_error(m),
+        }
+    }
+}
+
+impl Tools {
+    /// Applies a batch and returns the same format as `apply_commands`.
+    async fn apply(&self, commands: Vec<McpCommand>) -> CallToolResult {
+        match self.ask(Request::Apply(commands)).await {
+            Ok(Response::Apply(Ok(r))) => json_ok(json!({
+                "applied": true, "created_ids": r.created_ids, "revision": r.revision
+            })),
+            Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    /// Applies a command that creates a component: returns its id in `component`.
+    async fn apply_with_component(&self, command: McpCommand) -> CallToolResult {
+        match self.ask(Request::Apply(vec![command])).await {
+            Ok(Response::Apply(Ok(r))) => json_ok(json!({
+                "applied": true,
+                "component": r.created_ids.first().map(|c| c.id),
+                "created_ids": r.created_ids,
+                "revision": r.revision,
+            })),
+            Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    /// Folder of the examples, or the error to return to the client.
+    async fn examples_folder(&self) -> Result<PathBuf, CallToolResult> {
+        match self.ask(Request::Examples).await {
+            Ok(Response::Examples(Some(d))) => Ok(d),
+            Ok(Response::Examples(None)) => Err(text_error("no examples folder reachable from this Projekt instance")),
+            Ok(_) => Err(unexpected()),
+            Err(m) => Err(text_error(m)),
+        }
+    }
+
+    async fn history(&self, request: Request) -> CallToolResult {
+        match self.ask(request).await {
+            Ok(Response::History(Ok(r))) => json_ok(json!(r)),
+            Ok(Response::History(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+}
+
+/// Port designated by `id.port` (example: "12.output"). The node must be an id.
+fn port_from_text(s: &str) -> Result<McpPort, String> {
+    let (node, port) = s
+        .trim()
+        .rsplit_once('.')
+        .ok_or_else(|| format!("port \"{s}\": write id.port, for example 12.output"))?;
+    let id: u64 = node
+        .trim()
+        .parse()
+        .map_err(|_| format!("port \"{s}\": the node must be a numeric id (see get_graph)"))?;
+    if port.trim().is_empty() {
+        return Err(format!("port \"{s}\": the port name is missing after the dot"));
+    }
+    Ok(McpPort { node: McpNode::Id(id), port: port.trim().to_string() })
+}
+
+/// `.projekt` files under `folder`, by path relative to `root` (with `/`).
+fn collect_examples(root: &Path, folder: &Path, output: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_examples(root, &path, output);
+        } else if path.extension().is_some_and(|e| e == "projekt")
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            output.push(rel.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+/// Geometry node type for a shape of `create_scene_3d`.
+fn shape_kind(shape: &str) -> Result<&'static str, String> {
+    Ok(match shape {
+        "sphere" => "geometry.sphere",
+        "cube" => "geometry.cube",
+        "cylinder" => "geometry.cylinder",
+        "torus" => "geometry.torus",
+        "plane" => "geometry.plane",
+        other => return Err(format!("unknown shape \"{other}\": sphere, cube, cylinder, torus or plane")),
+    })
+}
+
+/// RGB or RGBA color (alpha 1 by default): the material expects four numbers.
+fn color4(c: &[f32]) -> Result<[f32; 4], String> {
+    match c {
+        [r, g, b] => Ok([*r, *g, *b, 1.0]),
+        [r, g, b, a] => Ok([*r, *g, *b, *a]),
+        _ => Err("color: 3 or 4 numbers (RGB or RGBA, between 0 and 1)".into()),
+    }
+}
+
+/// Number of object inputs of the 3D render node.
+const MAX_SCENE_OBJECTS: usize = 16;
+
+fn add(kind: &str, ref_name: &str, position: [f32; 2], params: Vec<(&str, Value)>) -> McpCommand {
+    McpCommand::AddNode {
+        kind: kind.into(),
+        position,
+        name: None,
+        ref_: Some(ref_name.into()),
+        params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+    }
+}
+
+fn connect(from: &str, from_port: &str, to: &str, to_port: &str) -> McpCommand {
+    McpCommand::Connect {
+        from: McpPort { node: McpNode::Ref(from.into()), port: from_port.into() },
+        to: McpPort { node: McpNode::Ref(to.into()), port: to_port.into() },
+    }
+}
+
+/// Batch of commands of a typical 3D scene (see `create_scene_3d`). The nodes carry a `ref`
+/// (`render`, `screen`, `camera`, `light`, `shape{i}`, `transform{i}`, `material{i}`) for the response.
+fn build_scene(p: &SceneParams) -> Result<Vec<McpCommand>, String> {
+    if p.objects.len() > MAX_SCENE_OBJECTS {
+        return Err(format!("too many objects: {MAX_SCENE_OBJECTS} at most in a scene (got {})", p.objects.len()));
+    }
+    let mut cmds = vec![
+        add("texture.render3d", "render", [720.0, 0.0], vec![]),
+        add("output.screen", "screen", [960.0, 0.0], vec![]),
+        connect("render", "output", "screen", "input"),
+    ];
+    let mut cam: Vec<(&str, Value)> = vec![];
+    if let Some(c) = &p.camera {
+        for (name, value) in [("azimuth", c.azimuth), ("elevation", c.elevation), ("distance", c.distance), ("fov", c.fov)] {
+            if let Some(v) = value {
+                cam.push((name, json!(v)));
+            }
+        }
+        if let Some(t) = c.target {
+            cam.push(("target_x", json!(t[0])));
+            cam.push(("target_y", json!(t[1])));
+            cam.push(("target_z", json!(t[2])));
+        }
+    }
+    cmds.push(add("channels.camera3d", "camera", [720.0, 300.0], cam));
+    cmds.push(connect("camera", "output", "render", "camera"));
+    if p.light.unwrap_or(true) {
+        cmds.push(add("geometry.light", "light", [720.0, 520.0], vec![]));
+        cmds.push(connect("light", "output", "render", "light1"));
+    }
+    for (i, o) in p.objects.iter().enumerate() {
+        let kind = shape_kind(&o.shape)?;
+        let y = 220.0 * i as f32;
+        let (shape, transform, material) = (format!("shape{i}"), format!("transform{i}"), format!("material{i}"));
+        let t = o.position.unwrap_or([0.0; 3]);
+        let mut params: Vec<(&str, Value)> = vec![
+            ("position_x", json!(t[0])),
+            ("position_y", json!(t[1])),
+            ("position_z", json!(t[2])),
+        ];
+        let mut material_params: Vec<(&str, Value)> = vec![];
+        if let Some(c) = &o.color {
+            material_params.push(("color", json!(color4(c)?)));
+        }
+        if let Some(r) = o.roughness {
+            material_params.push(("roughness", json!(r)));
+        }
+        if let Some(e) = o.emission {
+            material_params.push(("emission_intensity", json!(e)));
+        }
+        cmds.push(add(kind, &shape, [0.0, y], vec![]));
+        cmds.push(add("geometry.transform", &transform, [240.0, y], std::mem::take(&mut params)));
+        cmds.push(add("geometry.material", &material, [480.0, y], material_params));
+        cmds.push(connect(&shape, "output", &transform, "input"));
+        cmds.push(connect(&transform, "output", &material, "geometry"));
+        cmds.push(connect(&material, "output", "render", &format!("object{}", i + 1)));
+    }
+    Ok(cmds)
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Tools {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+            "Projekt MCP server: read the graph (get_graph, describe_node, describe_capabilities), change it \
+             (apply_commands for an atomic batch; set_params, connect, disconnect, group_nodes, ungroup, expose_param, \
+             create_scene_3d, arrange_nodes, create_shader), check the result (get_errors, snapshot, snapshot_at, \
+             get_channels, get_performance), drive the transport of an audio player (transport), undo (undo and redo \
+             only revert the MCP's own changes unless force is set) and save or open projects (save_project, \
+             open_project, list_examples, open_example for the bundled examples). Every change goes through the \
+             editor history, so the user sees it and can undo it with Ctrl+Z.",
+        )
+    }
+}

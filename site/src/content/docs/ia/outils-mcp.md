@@ -5,7 +5,7 @@ sidebar:
   order: 6
 ---
 
-Les noms des outils sont en anglais, leurs descriptions en français. Un nœud se désigne par son **identifiant** (un nombre, visible avec `get_graph`). Les ports se notent `identifiant.port`, par exemple `12.sortie`.
+Les noms des outils sont en anglais, leurs descriptions en français. Un nœud se désigne par son **identifiant** (un nombre, visible avec `get_graph`). Les ports se notent `identifiant.port`, par exemple `12.output`.
 
 ## Lire
 
@@ -15,7 +15,7 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 | `describe_node` | décrit un nœud : paramètres (valeur, défaut, bornes, unité, choix, modulation), entrées, sorties, erreur, canaux courants |
 | `get_graph` | renvoie le graphe courant et le composant ouvert dans l'éditeur |
 | `get_errors` | liste les erreurs par nœud (shader invalide, fichier introuvable...) |
-| `get_canaux` | valeurs courantes des canaux des nœuds Canaux (analyse audio, LFO...) |
+| `get_channels` | valeurs courantes des canaux des nœuds Canaux (analyse audio, LFO...) |
 | `get_ableton` | état d'Ableton Live reçu par Projekt Link : tempo, lecture, position, slots, macros, niveaux |
 | `get_performance` | coût GPU de l'image et de chaque nœud, cadence réelle de la sortie |
 
@@ -25,7 +25,7 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 | --- | --- |
 | `apply_commands` | lot atomique de commandes : ajouter, supprimer, relier, délier, régler, lier une modulation, déplacer, renommer, grouper, exposer... Tout ou rien |
 | `set_params` | règle plusieurs paramètres de plusieurs nœuds en une seule étape d'annulation |
-| `connect` | relie une sortie à une entrée (`de` et `vers`) |
+| `connect` | relie une sortie à une entrée (`from` et `to`) |
 | `disconnect` | supprime un lien |
 | `group_nodes` | regroupe des nœuds dans un composant |
 | `ungroup` | dégroupe un composant |
@@ -38,15 +38,15 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 
 | Outil | Rôle |
 | --- | --- |
-| `snapshot` | image PNG d'un nœud ou de la sortie, à l'instant présent (`taille_max` : 512 par défaut) |
-| `snapshot_at` | image PNG à un instant donné (`temps` en secondes ou `position` en noires Ableton), sans changer ce que vous voyez |
-| `set_preview_mode` | règle le mode d'aperçu des nœuds (`tous`, `sortie`, `survol`, `fige`) et la pause de l'animation |
+| `snapshot` | image PNG d'un nœud ou de la sortie, à l'instant présent (`max_size` : 512 par défaut) |
+| `snapshot_at` | image PNG à un instant donné (`time` en secondes ou `position` en noires Ableton), sans changer ce que vous voyez |
+| `set_preview_mode` | règle le mode d'aperçu des nœuds (`all`, `output`, `hover`, `frozen`) et la pause de l'animation |
 
 ## Musique
 
 | Outil | Rôle |
 | --- | --- |
-| `transport` | lecture, pause ou `aller_a` (position en secondes) d'un Lecteur audio |
+| `transport` | `play`, `pause` ou `seek` (position en secondes) d'un Lecteur audio |
 
 ## Annuler
 
@@ -59,37 +59,37 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 
 | Outil | Rôle |
 | --- | --- |
-| `save_project` | enregistre le projet ouvert (`chemin` en `.projekt` optionnel, `ecraser` pour remplacer un autre fichier) |
+| `save_project` | enregistre le projet ouvert (`path` en `.projekt` optionnel, `overwrite` pour remplacer un autre fichier) |
 | `open_project` | ouvre un fichier `.projekt` (refusé si le projet courant a des modifications non enregistrées) |
 | `list_examples` | liste les projets d'exemple |
 | `open_example` | ouvre un exemple de la liste |
 
 ## Les commandes d'`apply_commands`
 
-Chaque commande est un objet avec un champ `op`. Un nœud se désigne par son identifiant ou par la `ref` d'un `ajouter_noeud` placé plus haut dans le même lot : on peut créer et relier en un seul appel.
+Chaque commande est un objet avec un champ `op`. Un nœud se désigne par son identifiant ou par la `ref` d'un `add_node` placé plus haut dans le même lot : on peut créer et relier en un seul appel.
 
 | `op` | Effet |
 | --- | --- |
-| `ajouter_noeud` | ajoute un nœud (`kind`, `ref`, `params`, `position`, `nom`) |
-| `supprimer_noeud` | supprime un nœud |
-| `relier` / `delier` | relie ou délie une sortie et une entrée |
-| `regler_parametre` | règle un paramètre (nombre, booléen, texte ou tableau de 2, 3 ou 4 nombres) |
-| `lier_modulation` | lie un paramètre à un canal (`source`, `canal`, `echelle`, `decalage`, `plage`) |
-| `delier_modulation` | enlève la modulation d'un paramètre |
-| `deplacer_noeud` / `renommer_noeud` | déplace ou renomme |
-| `grouper` / `degrouper` | regroupe ou dégroupe en composant |
-| `exposer_parametre` / `masquer_parametre` | expose ou masque un paramètre sur un composant |
+| `add_node` | ajoute un nœud (`kind`, `ref`, `params`, `position`, `name`) |
+| `remove_node` | supprime un nœud |
+| `connect` / `disconnect` | relie ou délie une sortie et une entrée |
+| `set_param` | règle un paramètre (nombre, booléen, texte ou tableau de 2, 3 ou 4 nombres) |
+| `bind_modulation` | lie un paramètre à un canal (`source`, `channel`, `scale`, `offset`, `range`) |
+| `unbind_modulation` | enlève la modulation d'un paramètre |
+| `move_node` / `rename_node` | déplace ou renomme |
+| `group` / `ungroup` | regroupe ou dégroupe en composant |
+| `expose_param` / `hide_param` | expose ou masque un paramètre sur un composant |
 
 Exemple :
 
 ```json
 {
-  "commandes": [
-    {"op": "ajouter_noeud", "kind": "texture.couleur", "ref": "c", "params": {"couleur": [1, 0, 0.2, 1]}},
-    {"op": "ajouter_noeud", "kind": "sortie.ecran", "ref": "s", "position": [240, 0]},
-    {"op": "relier", "de": {"noeud": "c", "port": "sortie"}, "vers": {"noeud": "s", "port": "entree"}}
+  "commands": [
+    {"op": "add_node", "kind": "texture.color", "ref": "c", "params": {"color": [1, 0, 0.2, 1]}},
+    {"op": "add_node", "kind": "output.screen", "ref": "s", "position": [240, 0]},
+    {"op": "connect", "from": {"node": "c", "port": "output"}, "to": {"node": "s", "port": "input"}}
   ]
 }
 ```
 
-En cas de succès, la réponse donne `applique: true` et les identifiants créés. En cas d'erreur, rien n'est appliqué et chaque erreur est listée avec sa commande.
+En cas de succès, la réponse donne `applied: true` et les identifiants créés. En cas d'erreur, rien n'est appliqué et chaque erreur est listée avec sa commande.

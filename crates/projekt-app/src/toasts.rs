@@ -1,6 +1,6 @@
-//! Notifications discrètes (toasts) : remplacent les messages bruts de la barre d'état. Elles
-//! s'empilent en bas à droite de la fenêtre, s'effacent seules (plus vite pour une information
-//! que pour une erreur) et se ferment d'un clic.
+//! Discreet notifications (toasts): replace the raw status bar messages. They
+//! stack at the bottom right of the window, fade out on their own (faster for an information
+//! than for an error) and close on click.
 
 use std::time::{Duration, Instant};
 
@@ -8,179 +8,152 @@ use egui::{Align2, Color32, Frame, Margin, RichText, Sense, Stroke, vec2};
 
 use crate::theme;
 
-/// Nombre maximal de notifications affichées en même temps (les plus anciennes disparaissent).
+/// Maximum number of notifications shown at once (the oldest disappear).
 const MAXIMUM: usize = 5;
-/// Durée du fondu final.
-const FONDU: Duration = Duration::from_millis(450);
+/// Duration of the final fade.
+const FADE: Duration = Duration::from_millis(450);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Niveau {
+pub enum Level {
     Info,
-    Succes,
-    Avertissement,
-    Erreur,
+    Success,
+    Warning,
+    Error,
 }
 
-impl Niveau {
-    fn couleur(self) -> Color32 {
+impl Level {
+    fn color(self) -> Color32 {
         match self {
-            Niveau::Info => theme::ACCENT,
-            Niveau::Succes => theme::OK,
-            Niveau::Avertissement => theme::AVERTISSEMENT,
-            Niveau::Erreur => theme::ERREUR,
+            Level::Info => theme::ACCENT,
+            Level::Success => theme::OK,
+            Level::Warning => theme::WARNING,
+            Level::Error => theme::ERROR,
         }
     }
 
-    fn titre(self) -> &'static str {
+    fn title(self) -> &'static str {
         match self {
-            Niveau::Info => "Information",
-            Niveau::Succes => "Fait",
-            Niveau::Avertissement => "Attention",
-            Niveau::Erreur => "Erreur",
+            Level::Info => theme::label_of("toast.title.info"),
+            Level::Success => theme::label_of("toast.title.success"),
+            Level::Warning => theme::label_of("toast.title.warning"),
+            Level::Error => theme::label_of("toast.title.error"),
         }
     }
 
-    /// Durée d'affichage : une erreur reste plus longtemps, elle se lit plus lentement.
-    fn duree(self) -> Duration {
+    /// Display duration: an error stays longer, it is read more slowly.
+    fn duration(self) -> Duration {
         match self {
-            Niveau::Info | Niveau::Succes => Duration::from_secs(4),
-            Niveau::Avertissement => Duration::from_secs(7),
-            Niveau::Erreur => Duration::from_secs(10),
+            Level::Info | Level::Success => Duration::from_secs(4),
+            Level::Warning => Duration::from_secs(7),
+            Level::Error => Duration::from_secs(10),
         }
     }
 
-    /// Niveau deviné d'un message de l'application (les erreurs du moteur et du projet arrivent
-    /// comme du texte brut).
-    pub fn deviner(texte: &str) -> Niveau {
-        let t = texte.to_lowercase();
-        let contient = |mots: &[&str]| mots.iter().any(|m| t.contains(m));
-        if contient(&[
-            "importé",
-            "enregistré",
-            "chargé",
-            "copié",
-            "ajouté",
-            "créé",
-            "ouvert :",
-        ]) && !contient(&["erreur", "impossible", "échec"])
-        {
-            Niveau::Succes
-        } else if contient(&[
-            "occupé",
-            "attente",
-            "indisponible",
-            "avertissement",
-            "ignoré",
-            "pas de nœuds",
-        ]) {
-            Niveau::Avertissement
-        } else if contient(&[
-            "introuvable",
-            "invalide",
-            "illisible",
-            "lecture de",
-            "écriture de",
-            "inconnu",
-            "impossible",
-            "erreur",
-            "échec",
-            "n'existe pas",
-            "refus",
-        ]) {
-            Niveau::Erreur
+    /// Guessed level of an application message (engine and project errors arrive
+    /// as raw text).
+    pub fn guess(text: &str) -> Level {
+        let t = text.to_lowercase();
+        // Keywords of each level: texts of the catalog, separated by `|`.
+        let contains = |key: &str| projekt_i18n::raw(key).split('|').any(|m| t.contains(m));
+        if contains("toast.guess.success") && !contains("toast.guess.failure_markers") {
+            Level::Success
+        } else if contains("toast.guess.warning") {
+            Level::Warning
+        } else if contains("toast.guess.error") {
+            Level::Error
         } else {
-            Niveau::Info
+            Level::Info
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub struct Toast {
-    pub texte: String,
-    pub niveau: Niveau,
-    pub depuis: Instant,
-    pub duree: Duration,
+    pub text: String,
+    pub level: Level,
+    pub from: Instant,
+    pub duration: Duration,
 }
 
-/// File des notifications en cours.
+/// Queue of the current notifications.
 #[derive(Default)]
 pub struct Toasts {
-    liste: Vec<Toast>,
+    list: Vec<Toast>,
 }
 
 impl Toasts {
-    pub fn pousser(&mut self, niveau: Niveau, texte: impl Into<String>, maintenant: Instant) {
-        let texte = texte.into();
-        // Le même message qui revient (une erreur répétée à chaque image) relance son délai au
-        // lieu de s'empiler.
+    pub fn push(&mut self, level: Level, text: impl Into<String>, now: Instant) {
+        let text = text.into();
+        // The same message coming back (an error repeated every frame) restarts its delay
+        // instead of stacking.
         if let Some(t) = self
-            .liste
+            .list
             .iter_mut()
-            .find(|t| t.texte == texte && t.niveau == niveau)
+            .find(|t| t.text == text && t.level == level)
         {
-            t.depuis = maintenant;
+            t.from = now;
             return;
         }
-        self.liste.push(Toast {
-            texte,
-            niveau,
-            depuis: maintenant,
-            duree: niveau.duree(),
+        self.list.push(Toast {
+            text,
+            level,
+            from: now,
+            duration: level.duration(),
         });
-        if self.liste.len() > MAXIMUM {
-            self.liste.remove(0);
+        if self.list.len() > MAXIMUM {
+            self.list.remove(0);
         }
     }
 
-    /// Retire les notifications expirées.
-    pub fn purger(&mut self, maintenant: Instant) {
-        self.liste
-            .retain(|t| maintenant.duration_since(t.depuis) < t.duree + FONDU);
+    /// Removes expired notifications.
+    pub fn purge(&mut self, now: Instant) {
+        self.list
+            .retain(|t| now.duration_since(t.from) < t.duration + FADE);
     }
 
-    pub fn liste(&self) -> &[Toast] {
-        &self.liste
+    pub fn list(&self) -> &[Toast] {
+        &self.list
     }
 
-    pub fn est_vide(&self) -> bool {
-        self.liste.is_empty()
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
     }
 
-    /// Opacité d'une notification : 1 puis fondu pendant les dernières 450 ms.
-    pub fn opacite(t: &Toast, maintenant: Instant) -> f32 {
-        let age = maintenant.duration_since(t.depuis);
-        if age <= t.duree {
+    /// Opacity of a notification: 1, then a fade during the last 450 ms.
+    pub fn opacity(t: &Toast, now: Instant) -> f32 {
+        let age = now.duration_since(t.from);
+        if age <= t.duration {
             1.0
         } else {
-            (1.0 - (age - t.duree).as_secs_f32() / FONDU.as_secs_f32()).clamp(0.0, 1.0)
+            (1.0 - (age - t.duration).as_secs_f32() / FADE.as_secs_f32()).clamp(0.0, 1.0)
         }
     }
 
-    /// Dessine la pile en bas à droite. Un clic sur une notification la ferme ; survoler une
-    /// notification suspend son délai (le temps de la lire).
-    pub fn afficher(&mut self, ctx: &egui::Context) {
-        let maintenant = Instant::now();
-        self.purger(maintenant);
-        if self.liste.is_empty() {
+    /// Draws the stack at the bottom right. A click on a notification closes it; hovering a
+    /// notification pauses its delay (while it is read).
+    pub fn show(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        self.purge(now);
+        if self.list.is_empty() {
             return;
         }
-        let mut fermer = None;
-        let mut survolee = None;
+        let mut close = None;
+        let mut hovered = None;
         egui::Area::new(egui::Id::unique("projekt-toasts"))
             .order(egui::Order::Tooltip)
             .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -40.0))
             .show(ctx, |ui| {
                 ui.set_max_width(380.0);
                 ui.spacing_mut().item_spacing.y = 8.0;
-                for (i, t) in self.liste.iter().enumerate().rev() {
-                    let couleur = t.niveau.couleur();
-                    let opacite = Self::opacite(t, maintenant);
-                    let reponse = ui
+                for (i, t) in self.list.iter().enumerate().rev() {
+                    let color = t.level.color();
+                    let opacity = Self::opacity(t, now);
+                    let response = ui
                         .scope(|ui| {
-                            ui.set_opacity(opacite);
+                            ui.set_opacity(opacity);
                             Frame::new()
                                 .fill(Color32::from_rgb(32, 34, 41))
-                                .stroke(Stroke::new(1.0, theme::BORD))
+                                .stroke(Stroke::new(1.0, theme::BORDER))
                                 .corner_radius(egui::CornerRadius::same(7))
                                 .inner_margin(Margin {
                                     left: 12,
@@ -198,14 +171,14 @@ impl Toasts {
                                     ui.set_min_width(260.0);
                                     ui.vertical(|ui| {
                                         ui.label(
-                                            RichText::new(t.niveau.titre())
+                                            RichText::new(t.level.title())
                                                 .small()
                                                 .strong()
-                                                .color(couleur),
+                                                .color(color),
                                         );
                                         ui.add(
                                             egui::Label::new(
-                                                RichText::new(&t.texte).color(theme::TEXTE),
+                                                RichText::new(&t.text).color(theme::TEXT),
                                             )
                                             .wrap(),
                                         );
@@ -214,40 +187,35 @@ impl Toasts {
                                 .response
                         })
                         .inner;
-                    // Liseré de couleur à gauche : le niveau se lit d'un coup d'œil.
-                    let r = reponse.rect;
+                    // Colored strip on the left: the level reads at a glance.
+                    let r = response.rect;
                     ui.painter().rect_filled(
                         egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + 3.5, r.max.y))
                             .shrink2(vec2(0.0, 1.0)),
-                        egui::CornerRadius {
-                            nw: 7,
-                            sw: 7,
-                            ne: 0,
-                            se: 0,
-                        },
-                        couleur.gamma_multiply(opacite),
+                        egui::CornerRadius { nw: 7, sw: 7, ne: 0, se: 0 },
+                        color.gamma_multiply(opacity),
                     );
-                    let reponse = ui.interact(r, egui::Id::unique(("toast", i)), Sense::click());
-                    if reponse.hovered() {
-                        survolee = Some(i);
+                    let response = ui.interact(r, egui::Id::unique(("toast", i)), Sense::click());
+                    if response.hovered() {
+                        hovered = Some(i);
                     }
-                    if reponse.clicked() {
-                        fermer = Some(i);
+                    if response.clicked() {
+                        close = Some(i);
                     }
-                    reponse.on_hover_text("Cliquer pour fermer");
+                    response.on_hover_text(projekt_i18n::t!("toast.close_hint"));
                 }
             });
-        if let Some(i) = survolee
-            && let Some(t) = self.liste.get_mut(i)
+        if let Some(i) = hovered
+            && let Some(t) = self.list.get_mut(i)
         {
-            t.depuis = maintenant;
+            t.from = now;
         }
-        if let Some(i) = fermer
-            && i < self.liste.len()
+        if let Some(i) = close
+            && i < self.list.len()
         {
-            self.liste.remove(i);
+            self.list.remove(i);
         }
-        // Le fondu doit s'animer même si rien d'autre ne bouge.
+        // The fade must animate even if nothing else moves.
         ctx.request_repaint_after(Duration::from_millis(50));
     }
 }
@@ -257,63 +225,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn le_meme_message_ne_s_empile_pas() {
+    fn the_same_message_does_not_stack() {
         let t0 = Instant::now();
         let mut t = Toasts::default();
-        t.pousser(Niveau::Erreur, "boum", t0);
-        t.pousser(Niveau::Erreur, "boum", t0 + Duration::from_secs(1));
-        assert_eq!(t.liste().len(), 1);
-        assert_eq!(t.liste()[0].depuis, t0 + Duration::from_secs(1));
-        t.pousser(Niveau::Info, "boum", t0);
-        assert_eq!(t.liste().len(), 2);
+        t.push(Level::Error, "boom", t0);
+        t.push(Level::Error, "boom", t0 + Duration::from_secs(1));
+        assert_eq!(t.list().len(), 1);
+        assert_eq!(t.list()[0].from, t0 + Duration::from_secs(1));
+        t.push(Level::Info, "boom", t0);
+        assert_eq!(t.list().len(), 2);
     }
 
     #[test]
-    fn la_pile_est_bornee_et_les_notifications_expirent() {
+    fn the_stack_is_bounded_and_notifications_expire() {
         let t0 = Instant::now();
         let mut t = Toasts::default();
         for i in 0..8 {
-            t.pousser(Niveau::Info, format!("message {i}"), t0);
+            t.push(Level::Info, format!("message {i}"), t0);
         }
-        assert_eq!(t.liste().len(), MAXIMUM);
-        assert_eq!(t.liste()[0].texte, "message 3");
-        t.purger(t0 + Duration::from_secs(3));
-        assert_eq!(t.liste().len(), MAXIMUM);
-        t.purger(t0 + Duration::from_secs(5));
-        assert!(t.est_vide());
+        assert_eq!(t.list().len(), MAXIMUM);
+        assert_eq!(t.list()[0].text, "message 3");
+        t.purge(t0 + Duration::from_secs(3));
+        assert_eq!(t.list().len(), MAXIMUM);
+        t.purge(t0 + Duration::from_secs(5));
+        assert!(t.is_empty());
     }
 
     #[test]
-    fn une_erreur_dure_plus_longtemps_qu_une_information() {
-        assert!(Niveau::Erreur.duree() > Niveau::Info.duree());
+    fn an_error_lasts_longer_than_an_information() {
+        assert!(Level::Error.duration() > Level::Info.duration());
         let t0 = Instant::now();
         let t = Toast {
-            texte: "x".into(),
-            niveau: Niveau::Info,
-            depuis: t0,
-            duree: Niveau::Info.duree(),
+            text: "x".into(),
+            level: Level::Info,
+            from: t0,
+            duration: Level::Info.duration(),
         };
-        assert_eq!(Toasts::opacite(&t, t0 + Duration::from_secs(1)), 1.0);
-        let fondu = Toasts::opacite(&t, t0 + Niveau::Info.duree() + FONDU / 2);
-        assert!((0.4..0.6).contains(&fondu), "{fondu}");
-        assert_eq!(Toasts::opacite(&t, t0 + Duration::from_secs(60)), 0.0);
+        assert_eq!(Toasts::opacity(&t, t0 + Duration::from_secs(1)), 1.0);
+        let fade = Toasts::opacity(&t, t0 + Level::Info.duration() + FADE / 2);
+        assert!((0.4..0.6).contains(&fade), "{fade}");
+        assert_eq!(Toasts::opacity(&t, t0 + Duration::from_secs(60)), 0.0);
     }
 
     #[test]
-    fn le_niveau_est_devine_du_texte() {
-        assert_eq!(Niveau::deviner("Composant importé : Flou"), Niveau::Succes);
+    fn the_level_is_guessed_from_the_text() {
+        assert_eq!(Level::guess("Composant importé : Flou"), Level::Success);
         assert_eq!(
-            Niveau::deviner("lecture de /tmp/a.projekt : fichier introuvable"),
-            Niveau::Erreur
+            Level::guess("lecture de /tmp/a.projekt : fichier introuvable"),
+            Level::Error
         );
         assert_eq!(
-            Niveau::deviner("Autre instance : port MCP occupé"),
-            Niveau::Avertissement
+            Level::guess("Autre instance : port MCP occupé"),
+            Level::Warning
         );
         assert_eq!(
-            Niveau::deviner("Le presse-papiers ne contient pas de nœuds Projekt"),
-            Niveau::Avertissement
+            Level::guess("Le presse-papiers ne contient pas de nœuds Projekt"),
+            Level::Warning
         );
-        assert_eq!(Niveau::deviner("Bonjour"), Niveau::Info);
+        assert_eq!(Level::guess("Bonjour"), Level::Info);
     }
 }

@@ -17,6 +17,7 @@ default = ["video"]
 video = ["projekt-engine/video"]
 
 [dependencies]
+projekt-i18n = { path = "../projekt-i18n" }
 projekt-graph = { path = "../projekt-graph" }
 projekt-engine = { path = "../projekt-engine" }
 projekt-link = { path = "../projekt-link" }
