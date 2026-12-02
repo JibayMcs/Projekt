@@ -16,7 +16,11 @@ de la release.
 - Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il sert au lasso. Les actions de l'ancien menu sont dans la recherche de nœuds (Tab, Maj+A) et dans le menu Édition.
 
 ### Corrections
+- Marges : les entrées des menus (barre et menus contextuels) et le texte des champs de saisie ne collent plus aux bords.
 - Liens : un fil supprimé pendant le glissé d'une broche avec une touche de modification ne réapparaît plus à la fin du geste.
+- Liens : un fil repris puis rebranché sur une entrée déjà liée remplace bien l'ancien lien, et un fil reposé sur sa propre entrée n'est plus supprimé.
+- Aperçus : chaque miniature est calculée à la taille de son nœud, un nœud agrandi ne grossit plus toutes les autres.
+- Éditeur de code : moins de calculs refaits à chaque image sur les gros shaders.
 
 ## [0.5.2] - 2026-12-02
 

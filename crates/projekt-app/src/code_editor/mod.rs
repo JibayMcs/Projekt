@@ -11,9 +11,10 @@ mod diagnostics;
 mod edit;
 mod highlight;
 
-use egui::text::{CCursor, CCursorRange, LayoutJob};
+use egui::epaint::text::FontsView;
+use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
-use egui::{Align, Color32, FontId, Id, Key, Modifiers, Order, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align, Color32, FontId, Galley, Id, Key, Modifiers, Order, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 pub use diagnostics::{Diagnostic, parse as parse_diagnostics};
 pub use highlight::Language;
@@ -21,6 +22,7 @@ pub use highlight::Language;
 use completion::{Item, ItemKind};
 use edit::{INDENT, byte_to_char, closer, find_matches};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Size of the monospace font, in points.
 const FONT_SIZE: f32 = 14.0;
@@ -40,11 +42,20 @@ pub struct CodeEditor {
     reveal: bool,
     /// Facts about the text, rebuilt only when the text changes.
     index: TextIndex,
+    /// Completion candidates at a caret position, computed once per revision.
+    candidates: Option<Candidates>,
+}
+
+struct Candidates {
+    revision: u64,
+    caret: usize,
+    language: Language,
+    items: Arc<[Item]>,
 }
 
 /// Facts about the text computed once per revision (when the buffer differs from the last one
 /// seen), so that a frame does not rescan the text: line starts, character starts and the
-/// highlighting layout.
+/// highlighted galley.
 #[derive(Default)]
 struct TextIndex {
     /// The text the index describes.
@@ -56,8 +67,16 @@ struct TextIndex {
     line_starts: Vec<usize>,
     /// Byte offset of each character, then the text length.
     char_starts: Vec<usize>,
-    /// Highlighting layout of the text for one language, built on demand.
-    layout: Option<(Language, LayoutJob)>,
+    /// Highlighted galley of the text, built on demand.
+    galley: Option<CachedGalley>,
+}
+
+struct CachedGalley {
+    language: Language,
+    /// A tiny galley laid out through egui's cache: egui hands back the same one until it drops
+    /// its galleys (fonts, glyph atlas or pixel density changed), which makes ours stale too.
+    probe: Arc<Galley>,
+    galley: Arc<Galley>,
 }
 
 impl TextIndex {
@@ -70,7 +89,7 @@ impl TextIndex {
         self.revision += 1;
         self.source.clear();
         self.source.push_str(text);
-        self.layout = None;
+        self.galley = None;
         self.line_starts.clear();
         self.line_starts.push(0);
         self.char_starts.clear();
@@ -117,12 +136,15 @@ impl TextIndex {
         self.byte_of_char(first + column.saturating_sub(1)).min(end)
     }
 
-    /// Highlighting layout of the text, built once per language.
-    fn layout(&mut self, lang: Language, font: &FontId, palette: &highlight::Palette) -> LayoutJob {
-        if self.layout.as_ref().is_none_or(|(l, _)| *l != lang) {
-            self.layout = Some((lang, highlight::layout_job(&self.source, lang, font, palette)));
+    /// Highlighted galley of the text, laid out once per revision and language.
+    fn galley(&mut self, fonts: &mut FontsView<'_>, lang: Language, font: &FontId, palette: &highlight::Palette) -> Arc<Galley> {
+        let probe = fonts.layout_no_wrap("0".to_owned(), font.clone(), Color32::PLACEHOLDER);
+        if let Some(c) = self.galley.as_ref().filter(|c| c.language == lang && Arc::ptr_eq(&c.probe, &probe)) {
+            return c.galley.clone();
         }
-        self.layout.as_ref().map(|(_, job)| job.clone()).unwrap_or_default()
+        let galley = fonts.layout_job(highlight::layout_job(&self.source, lang, font, palette));
+        self.galley = Some(CachedGalley { language: lang, probe, galley: galley.clone() });
+        galley
     }
 }
 
@@ -133,16 +155,16 @@ struct Find {
     current: usize,
     focus_query: bool,
     /// Matches of `query` in the text of a revision, computed once per revision.
-    matches: Option<(u64, String, Vec<(usize, usize)>)>,
+    matches: Option<(u64, String, Arc<[(usize, usize)]>)>,
 }
 
 impl Find {
-    fn matches(&mut self, index: &TextIndex) -> &[(usize, usize)] {
+    fn matches(&mut self, index: &TextIndex) -> Arc<[(usize, usize)]> {
         let stale = self.matches.as_ref().is_none_or(|(rev, query, _)| *rev != index.revision || *query != self.query);
         if stale {
-            self.matches = Some((index.revision, self.query.clone(), find_matches(&index.source, &self.query)));
+            self.matches = Some((index.revision, self.query.clone(), find_matches(&index.source, &self.query).into()));
         }
-        self.matches.as_ref().map_or(&[], |(_, _, m)| m.as_slice())
+        self.matches.as_ref().map(|(_, _, m)| m.clone()).unwrap_or_default()
     }
 }
 
@@ -216,7 +238,6 @@ impl CodeEditor {
         let palette = &highlight::Palette::DARK;
         let bg = ui.visuals().extreme_bg_color;
         let gutter_bg = ui.visuals().faint_bg_color;
-        let matches: Vec<(usize, usize)> = self.find.as_mut().map(|f| f.matches(&self.index).to_vec()).unwrap_or_default();
         let diag_lines: Vec<usize> = opts.diagnostics.iter().filter_map(|d| d.line).collect();
 
         let frame = egui::Frame::NONE.fill(bg).corner_radius(4.0).stroke(Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color));
@@ -233,8 +254,7 @@ impl CodeEditor {
                 .lock_focus(true)
                 .layouter(&mut |ui, buf, _wrap| {
                     index.update(buf.as_str());
-                    let job = index.layout(lang, &font, palette);
-                    ui.fonts_mut(|f| f.layout_job(job))
+                    ui.fonts_mut(|f| index.galley(f, lang, &font, palette))
                 })
                 .show(ui);
             (out, slot)
@@ -260,7 +280,8 @@ impl CodeEditor {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 14),
             ));
         }
-        for &(a, b) in &matches {
+        let matches = self.find.as_mut().map(|f| f.matches(&self.index)).unwrap_or_default();
+        for &(a, b) in matches.iter() {
             let ra = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(a)));
             let rb = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(b)));
             if (ra.top() - rb.top()).abs() < 1.0 {
@@ -341,13 +362,14 @@ impl CodeEditor {
         // Completion: opened while typing an identifier or by Ctrl+Space, refreshed each frame.
         if focused_now {
             if let Some(caret) = caret_now {
-                self.refresh_completion(text, caret, lang, typed);
-                if let Some(c) = self.completion.as_ref() {
-                    let items = visible_items(text, caret, lang);
+                self.refresh_completion(caret, lang, typed);
+                if self.completion.is_some() {
+                    let items = self.visible_items(caret, lang);
+                    let selected = self.completion.as_ref().map_or(0, |c| c.selected);
                     if items.is_empty() {
                         self.completion = None;
                     } else {
-                        let sel = c.selected.min(items.len() - 1);
+                        let sel = selected.min(items.len() - 1);
                         let anchor = origin + galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret))).left_bottom().to_vec2();
                         let mut accepted = None;
                         egui::Area::new(id.with("completion")).order(Order::Foreground).fixed_pos(anchor).show(ui.ctx(), |ui| {
@@ -401,22 +423,35 @@ impl CodeEditor {
     }
 
     /// Opens, refreshes or closes the completion popup after a frame.
-    fn refresh_completion(&mut self, text: &str, caret: usize, lang: Language, typed: bool) {
-        let (_, prefix) = completion::word_before(text, caret);
+    fn refresh_completion(&mut self, caret: usize, lang: Language, typed: bool) {
+        let (_, prefix) = completion::word_before(&self.index.source, caret);
         if let Some(c) = self.completion.as_mut() {
             if prefix.is_empty() && !c.forced {
                 self.completion = None;
             }
-        } else if typed && !prefix.is_empty() && !visible_items(text, caret, lang).is_empty() {
+        } else if typed && !prefix.is_empty() && !self.visible_items(caret, lang).is_empty() {
             self.completion = Some(Completion::default());
         }
+    }
+
+    /// Candidates matching the identifier before `caret` in the indexed text.
+    fn visible_items(&mut self, caret: usize, lang: Language) -> Arc<[Item]> {
+        let revision = self.index.revision;
+        if let Some(c) = self.candidates.as_ref().filter(|c| c.revision == revision && c.caret == caret && c.language == lang) {
+            return c.items.clone();
+        }
+        let (_, prefix) = completion::word_before(&self.index.source, caret);
+        let all = completion::candidates(lang);
+        let items: Arc<[Item]> = completion::filter(&all, prefix).into_iter().copied().collect();
+        self.candidates = Some(Candidates { revision, caret, language: lang, items: items.clone() });
+        items
     }
 
     /// Replaces the prefix before the caret by the candidate `index` of the popup.
     fn accept(&mut self, ctx: &egui::Context, id: Id, text: &mut String, lang: Language, index: usize) -> bool {
         self.index.update(text);
         let (caret, _) = selection(ctx, id, &self.index);
-        let items = visible_items(text, caret, lang);
+        let items = self.visible_items(caret, lang);
         self.completion = None;
         let Some(item) = items.get(index) else { return false };
         let (start, _) = completion::word_before(text, caret);
@@ -469,7 +504,7 @@ impl CodeEditor {
                 false
             }
             Action::CompleteMove(delta) => {
-                let n = visible_items(text, caret, lang).len();
+                let n = self.visible_items(caret, lang).len();
                 if let Some(c) = self.completion.as_mut() {
                     let last = n.saturating_sub(1) as isize;
                     c.selected = (c.selected as isize + delta).clamp(0, last) as usize;
@@ -478,7 +513,7 @@ impl CodeEditor {
             }
             Action::CompleteAccept => {
                 let index = self.completion.as_ref().map_or(0, |c| c.selected);
-                if visible_items(text, caret, lang).is_empty() {
+                if self.visible_items(caret, lang).is_empty() {
                     self.completion = None;
                     return self.apply(ctx, id, text, Action::Newline, lang);
                 }
@@ -511,7 +546,7 @@ impl CodeEditor {
     /// Find bar: query field, matches count, previous and next match, close.
     fn show_find(&mut self, ui: &mut Ui) {
         let Some(find) = self.find.as_mut() else { return };
-        let matches = find.matches(&self.index).to_vec();
+        let matches = find.matches(&self.index);
         let mut step: Option<usize> = None;
         let mut close = false;
         ui.horizontal(|ui| {
@@ -577,13 +612,6 @@ fn kind_name(kind: ItemKind) -> String {
         ItemKind::Function => projekt_i18n::t!("panel.code.kind.function"),
         ItemKind::Variable => projekt_i18n::t!("panel.code.kind.variable"),
     }
-}
-
-/// Candidates matching the identifier before `caret`.
-fn visible_items(text: &str, caret: usize, lang: Language) -> Vec<Item> {
-    let (_, prefix) = completion::word_before(text, caret);
-    let items = completion::candidates(lang);
-    completion::filter(&items, prefix).into_iter().copied().collect()
 }
 
 /// Edit made by typing the bracket `c` with the selection `start..end` (the caret at `caret`):
@@ -764,6 +792,31 @@ mod tests {
         assert_eq!(index.byte_of_column(1, 99), 5);
         assert_eq!(index.byte_of_column(2, 1), 6);
         assert_eq!(index.byte_of_char(99), 7);
+    }
+
+    #[test]
+    fn galley_and_candidates_are_reused_until_the_text_changes() {
+        let ctx = egui::Context::default();
+        let mut editor = CodeEditor::default();
+        let font = FontId::monospace(FONT_SIZE);
+        let frame = |editor: &mut CodeEditor, text: &str| {
+            let mut out = None;
+            let mut output = ctx.run_ui(Default::default(), |ui| {
+                editor.index.update(text);
+                let galley = ui.fonts_mut(|f| editor.index.galley(f, Language::Wgsl, &font, &highlight::Palette::DARK));
+                out = Some((galley, editor.visible_items(text.len(), Language::Wgsl)));
+            });
+            // No renderer here: the font atlas uploads are dropped on purpose.
+            output.textures_delta.clear();
+            out.unwrap()
+        };
+        let (galley, items) = frame(&mut editor, "let x = tex");
+        let (same_galley, same_items) = frame(&mut editor, "let x = tex");
+        assert!(Arc::ptr_eq(&galley, &same_galley));
+        assert!(Arc::ptr_eq(&items, &same_items));
+        let (new_galley, new_items) = frame(&mut editor, "let x = vec");
+        assert_eq!(new_galley.text(), "let x = vec");
+        assert!(new_items.iter().all(|i| i.label.starts_with("vec")));
     }
 
     #[test]
