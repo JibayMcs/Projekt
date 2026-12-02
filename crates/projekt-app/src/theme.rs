@@ -199,6 +199,23 @@ pub fn truncate(text: &str, max: usize) -> String {
     }
 }
 
+// --- Inner margins -----------------------------------------------------------------------------
+
+/// Horizontal inner margin of menu items, popup entries and selectable rows (pixels): the hover
+/// highlight must not touch the text.
+pub const ITEM_PADDING_X: f32 = 8.0;
+
+/// Inner margin of single-line text fields (pixels), on every side. Used with `TextEdit::margin`
+/// so that the text never sticks to the border, whatever the enclosing menu style.
+pub const FIELD_MARGIN: Margin = Margin::symmetric(8, 3);
+
+/// Restores a comfortable horizontal padding in a menu or popup. egui's menu style sets
+/// `button_padding.x` to 2 px, which glues the hover highlight to the text. Call it first in the
+/// closure of each menu (`menu_button`, `MenuBar`, context menu, popup).
+pub fn menu_padding(ui: &mut egui::Ui) {
+    ui.style_mut().spacing.button_padding.x = ITEM_PADDING_X;
+}
+
 // --- Applying to the egui context --------------------------------------------------------------
 
 /// Applies the theme: visuals, minimum readable font sizes, spacing.

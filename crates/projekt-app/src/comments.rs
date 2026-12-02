@@ -196,7 +196,7 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
     egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
         if e.kind == CommentKind::Frame {
             ui.label(projekt_i18n::t!("comments.edit.frame_name"));
-            let r = ui.add(egui::TextEdit::singleline(&mut e.title).desired_width(320.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut e.title).margin(crate::theme::FIELD_MARGIN).desired_width(320.0));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 apply_ = true;
             }

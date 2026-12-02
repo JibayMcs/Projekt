@@ -80,7 +80,7 @@ pub fn list_widget(ui: &mut egui::Ui, node: NodeId, p: &ParamDef, current: &Para
             });
             // Any other request can be typed: nearest size and rate, see `FormatRequest`.
             let mut typed = current.clone();
-            let field = ui.add(egui::TextEdit::singleline(&mut typed).desired_width(width).hint_text(projekt_i18n::t!("panel.params.camera.format_hint")));
+            let field = ui.add(egui::TextEdit::singleline(&mut typed).margin(crate::theme::FIELD_MARGIN).desired_width(width).hint_text(projekt_i18n::t!("panel.params.camera.format_hint")));
             if field.lost_focus() && typed != current {
                 chosen = Some(typed);
             }
