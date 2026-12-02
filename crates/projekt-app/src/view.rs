@@ -190,7 +190,7 @@ pub struct Search {
 /// Enter). Returns the chosen node kind. Component inputs and outputs are only offered inside
 /// a component (`in_component`).
 pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_component: bool) -> Option<String> {
-    let r = ui.add(egui::TextEdit::singleline(&mut search.text).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(240.0));
+    let r = ui.add(egui::TextEdit::singleline(&mut search.text).margin(crate::theme::FIELD_MARGIN).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(240.0));
     if focus {
         r.request_focus();
     }
@@ -757,6 +757,7 @@ impl SnarlViewer<NodeId> for View<'_> {
     }
 
     fn show_graph_menu(&mut self, pos: egui::Pos2, ui: &mut egui::Ui, _snarl: &mut Snarl<NodeId>) {
+        theme::menu_padding(ui);
         // Position given in the editor frame: back to the graph frame.
         let pos = (pos.to_vec2() / SCALE_EDITOR).to_pos2();
         ui.label(projekt_i18n::t!("node.menu.add"));
@@ -819,6 +820,7 @@ impl SnarlViewer<NodeId> for View<'_> {
     }
 
     fn show_node_menu(&mut self, node: SNode, _i: &[InPin], _o: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
+        theme::menu_padding(ui);
         let id = snarl[node];
         let kind = self
             .history

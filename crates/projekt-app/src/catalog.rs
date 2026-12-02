@@ -103,7 +103,7 @@ impl Catalog {
     pub fn show(&mut self, ui: &mut egui::Ui, in_component: bool) -> Option<Request> {
         let mut request = None;
         let field = ui.add(
-            egui::TextEdit::singleline(&mut self.search)
+            egui::TextEdit::singleline(&mut self.search).margin(crate::theme::FIELD_MARGIN)
                 .hint_text(t!("catalog.search.hint"))
                 .desired_width(f32::INFINITY),
         );

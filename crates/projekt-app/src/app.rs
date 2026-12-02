@@ -927,7 +927,7 @@ impl App {
                 for s in 1..=SLOTS as u8 {
                     ui.label(projekt_i18n::t!("ableton.window.slot_n", s = s));
                     let mut name = edit.slot_names.get(&s).cloned().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut name).desired_width(280.0)).changed() {
+                    if ui.add(egui::TextEdit::singleline(&mut name).margin(crate::theme::FIELD_MARGIN).desired_width(280.0)).changed() {
                         if name.trim().is_empty() {
                             edit.slot_names.remove(&s);
                         } else {
@@ -945,7 +945,7 @@ impl App {
                         let n = i as i32 + 1;
                         ui.label(projekt_i18n::t!("ableton.window.scene_n", n = n));
                         let loadable = !path.trim().is_empty();
-                        ui.add(egui::TextEdit::singleline(path).desired_width(280.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(280.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
                         if ui.add_enabled(loadable, egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
                             load = Some(n);
                         }
@@ -1562,7 +1562,9 @@ impl App {
     fn menu(&mut self, ui: &mut egui::Ui) -> Vec<Act> {
         let mut actions = vec![];
         egui::MenuBar::new().ui(ui, |ui| {
+            theme::menu_padding(ui);
             ui.menu_button(projekt_i18n::t!("menu.file.title"), |ui| {
+                theme::menu_padding(ui);
                 for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open), (projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
                     if ui.button(t).clicked() {
                         actions.push(a);
@@ -1576,6 +1578,7 @@ impl App {
                 }
             });
             ui.menu_button(projekt_i18n::t!("menu.edit.title"), |ui| {
+                theme::menu_padding(ui);
                 if ui.add_enabled(self.project.history.can_undo(), egui::Button::new(projekt_i18n::t!("menu.edit.undo"))).clicked() {
                     actions.push(Act::Undo);
                     ui.close();
@@ -1604,6 +1607,7 @@ impl App {
                 }
             });
             ui.menu_button(projekt_i18n::t!("menu.view.title"), |ui| {
+                theme::menu_padding(ui);
                 ui.checkbox(&mut self.mep.left_open, projekt_i18n::t!("menu.view.left_panel.label"))
                     .on_hover_text(projekt_i18n::t!("menu.view.left_panel.tooltip"));
                 for (t, a, help) in [
@@ -1636,6 +1640,7 @@ impl App {
                 }
             });
             ui.menu_button(projekt_i18n::t!("menu.help.title"), |ui| {
+                theme::menu_padding(ui);
                 if ui
                     .button(projekt_i18n::t!("menu.help.shortcuts.label"))
                     .on_hover_text(projekt_i18n::t!("menu.help.shortcuts.tooltip"))
@@ -1685,6 +1690,7 @@ impl App {
                 ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT));
             });
             ui.menu_button(projekt_i18n::t!("menu.component.title"), |ui| {
+                theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let selection = self.nodes_selected();
                 let component = selection.iter().copied().find(|n| g.is_component(*n));
@@ -1726,6 +1732,7 @@ impl App {
                 }
             });
             ui.menu_button(projekt_i18n::t!("menu.output.title"), |ui| {
+                theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let outputs = self.nodes_output();
                 ui.label(projekt_i18n::t!("menu.output.windows.tooltip"));
@@ -1877,7 +1884,7 @@ impl App {
     /// open component is in accent color.
     fn tree(&mut self, ui: &mut egui::Ui) {
         ui.add(
-            egui::TextEdit::singleline(&mut self.search_tree)
+            egui::TextEdit::singleline(&mut self.search_tree).margin(crate::theme::FIELD_MARGIN)
                 .hint_text(projekt_i18n::t!("editor.search.hint"))
                 .desired_width(f32::INFINITY),
         );
@@ -2593,7 +2600,7 @@ impl App {
             Some((id, t)) if *id == n => t.clone(),
             _ => current.to_string(),
         };
-        let r = ui.add(egui::TextEdit::singleline(&mut text).font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
+        let r = ui.add(egui::TextEdit::singleline(&mut text).margin(crate::theme::FIELD_MARGIN).font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
         if r.changed() {
             self.renaming = Some((n, text.clone()));
         }
@@ -2724,7 +2731,7 @@ impl App {
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
                     ui.label(projekt_i18n::t!("dialog.project.path_hint"));
-                    let r = ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(480.0));
+                    let r = ui.add(egui::TextEdit::singleline(&mut d.path).margin(crate::theme::FIELD_MARGIN).desired_width(480.0));
                     r.request_focus();
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         validate = true;
@@ -2794,7 +2801,7 @@ impl App {
         let title = if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_title") } else { projekt_i18n::t!("dialog.component.import_title") };
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.label(projekt_i18n::t!("dialog.component.path_hint"));
-            let r = ui.add(egui::TextEdit::singleline(&mut d.path).desired_width(480.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut d.path).margin(crate::theme::FIELD_MARGIN).desired_width(480.0));
             r.request_focus();
             validate = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.horizontal(|ui| {
@@ -3509,7 +3516,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
                 let change = ui
                     .horizontal(|ui| {
                         let width = (ui.available_width() - 104.0).max(60.0);
-                        let r = ui.add(egui::TextEdit::singleline(&mut x).desired_width(width));
+                        let r = ui.add(egui::TextEdit::singleline(&mut x).margin(crate::theme::FIELD_MARGIN).desired_width(width));
                         if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(projekt_i18n::t!("file.dialog.choose")).clicked() {
                             *browse = true;
                         }
@@ -3523,7 +3530,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
                 change |= crate::keyframes_editor::show(ui, &mut x);
                 change.then_some(ParamValue::Text(x))
             } else {
-                ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
+                ui.add(egui::TextEdit::singleline(&mut x).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
             }
         }
     };

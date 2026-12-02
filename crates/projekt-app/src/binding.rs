@@ -53,12 +53,14 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
     let Some(mut l) = existing else {
         ui.horizontal(|ui| {
             ui.menu_button(projekt_i18n::t!("binding.title"), |ui| {
+                crate::theme::menu_padding(ui);
                 let sources = sources(h.graph(), n);
                 if sources.is_empty() {
                     ui.weak(projekt_i18n::t!("binding.no_channels_node"));
                 }
                 for (src, name) in sources {
                     ui.menu_button(&name, |ui| {
+                        crate::theme::menu_padding(ui);
                         let channels: Vec<String> = engine.channels(src).iter().map(|(c, _)| c.clone()).collect();
                         if channels.is_empty() {
                             ui.weak(projekt_i18n::t!("binding.no_channel"));
