@@ -432,7 +432,7 @@ impl CodeEditor {
         let mut step: Option<usize> = None;
         let mut close = false;
         ui.horizontal(|ui| {
-            ui.label(projekt_i18n::t!("panel.code.find"));
+            ui.label(projekt_i18n::t!("panel.code.find.label"));
             let r = ui.add(egui::TextEdit::singleline(&mut find.query).desired_width(220.0));
             if find.focus_query {
                 r.request_focus();
