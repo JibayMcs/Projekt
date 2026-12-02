@@ -4,6 +4,14 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.5.2] - 2026-12-02
+
+### Améliorations
+- Recherche de nœuds : elle trouve aussi des mots-clés. Taper « export », « enregistrer » ou « mp4 » propose « Sortie fichier vidéo » ; « projecteur », « obs » ou « partage » proposent les autres sorties.
+
+### Corrections
+- Un fichier de textes vide au nom erroné est retiré du catalogue.
+
 ## [0.5.1] - 2026-12-02
 
 Version de correction.
