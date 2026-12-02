@@ -175,6 +175,21 @@ impl std::fmt::Debug for Mesh {
     }
 }
 
+/// One polyline of a [`Shape`]. Points are in the local space of the node that produced them
+/// (a 2D shape lies in the XY plane).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Contour {
+    pub points: Vec<[f32; 3]>,
+    pub closed: bool,
+}
+
+/// Vector outline carried next to the mesh by `geometry.line`, `geometry.circle` and
+/// `geometry.text`: the path read by `geometry.sweep` and the shape read by `geometry.extrude`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Shape {
+    pub contours: Vec<Contour>,
+}
+
 /// Value of a `Geometry` port: a shared mesh and its instances.
 pub struct Geometry {
     pub mesh: Rc<Mesh>,
@@ -183,6 +198,8 @@ pub struct Geometry {
     pub material: Option<Rc<Material>>,
     /// Light carried by a `geometry.light` node (empty mesh, no instance).
     pub light: Option<Light>,
+    /// Outline of a path or of a 2D shape, if the producer has one (see [`Shape`]).
+    pub shape: Option<Rc<Shape>>,
     gpu_instances: OnceCell<wgpu::Buffer>,
 }
 
@@ -193,13 +210,19 @@ impl Geometry {
     }
 
     pub fn with_instances(mesh: Rc<Mesh>, instances: Vec<Instance>) -> Self {
-        Self { mesh, instances, material: None, light: None, gpu_instances: OnceCell::new() }
+        Self { mesh, instances, material: None, light: None, shape: None, gpu_instances: OnceCell::new() }
     }
 
     /// Takes the material and the light from `other` (for nodes that rebuild the instances).
     pub fn inheriting_from(mut self, other: &Geometry) -> Self {
         self.material = other.material.clone();
         self.light = other.light;
+        self
+    }
+
+    /// Same geometry with an outline attached.
+    pub fn with_shape(mut self, shape: Shape) -> Self {
+        self.shape = Some(Rc::new(shape));
         self
     }
 

@@ -5,14 +5,15 @@
 //! waiting: if the analysis lags behind, the extra blocks are dropped rather than blocking the
 //! audio stream.
 
-use crate::analysis::{Analyzer, Measure};
+use projekt_dsp::{Analyzer, Measure};
+use crate::diagnostic::{self, LevelWatch, TARGET, XrunLog};
 #[cfg(target_os = "linux")]
 use crate::pulse;
 use cpal::Sample as _;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
@@ -197,6 +198,9 @@ struct Shared {
     values: [AtomicU32; VALUE_COUNT],
     open: AtomicBool,
     error: Mutex<Option<String>>,
+    /// Buffer underruns / overruns reported by the stream since it opened (not fatal).
+    xruns: AtomicU64,
+    xrun_log: Mutex<XrunLog>,
 }
 
 impl Shared {
@@ -205,6 +209,8 @@ impl Shared {
             values: std::array::from_fn(|_| AtomicU32::new(0)),
             open: AtomicBool::new(false),
             error: Mutex::new(None),
+            xruns: AtomicU64::new(0),
+            xrun_log: Mutex::new(XrunLog::new()),
         }
     }
 
@@ -228,10 +234,39 @@ impl Shared {
         }
     }
 
+    /// Handles an error reported by a cpal stream. A transient incident (see [`is_transient`]),
+    /// above all an xrun, is counted and journaled but leaves the stream open; any other error
+    /// closes the stream, with `message` as the reason.
+    fn stream_error(&self, e: &cpal::Error, message: impl FnOnce() -> String) {
+        let kind = e.kind();
+        if !is_transient(kind) {
+            log::error!(target: TARGET, "stream error, closing the stream: kind={kind:?} {e}");
+            self.signal_error(message());
+            return;
+        }
+        if kind == cpal::ErrorKind::Xrun {
+            let total = self.xruns.fetch_add(1, Ordering::Relaxed) + 1;
+            let line = self.xrun_log.lock().unwrap_or_else(|p| p.into_inner()).line(Instant::now(), total);
+            if let Some(line) = line {
+                log::warn!(target: TARGET, "{line}");
+            }
+        } else {
+            log::info!(target: TARGET, "transient stream event, the stream stays open: kind={kind:?} {e}");
+        }
+    }
+
     fn signal_error(&self, message: String) {
         self.open.store(false, Ordering::Release);
         *self.error.lock().unwrap_or_else(|e| e.into_inner()) = Some(message);
     }
+}
+
+/// True for an incident that does not interrupt the stream: a buffer underrun or overrun (frequent
+/// in WASAPI loopback when the sound starts or stops), a rerouting that cpal follows by itself, or
+/// a refused real-time promotion. Every other kind, including the ones added by future versions
+/// of cpal, is treated as fatal.
+pub(crate) fn is_transient(kind: cpal::ErrorKind) -> bool {
+    matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied)
 }
 
 /// A captured and analyzed audio input. The thread stops when the last handle is dropped.
@@ -272,6 +307,11 @@ impl AudioInput {
     /// True while the stream is capturing.
     pub fn is_open(&self) -> bool {
         self.shared.open.load(Ordering::Acquire)
+    }
+
+    /// Number of xruns (buffer underruns / overruns, not fatal) since the stream opened.
+    pub fn xruns(&self) -> u64 {
+        self.shared.xruns.load(Ordering::Relaxed)
     }
 
     /// Reason for the open failure (device not found, stream interrupted...), if any.
@@ -371,6 +411,38 @@ fn refresh_devices() {
         Err(_) => Vec::new(),
     };
     let list = compose_list(name_outputs(&descriptions(&outputs)), inputs);
+    publish_devices(list, outputs);
+}
+
+/// Like [`devices`], but waits up to `timeout` for a first enumeration when none is known yet (an
+/// agent asking for the sources needs the real list, not the system output alone). Past the
+/// delay, answers with what is known.
+pub fn devices_wait(timeout: Duration) -> Vec<String> {
+    let known = DEVICE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).list.is_some();
+    let first = devices();
+    if known {
+        return first;
+    }
+    poll_until(timeout, || DEVICE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).list.clone()).unwrap_or(first)
+}
+
+/// Calls `probe` until it gives a value or `timeout` has elapsed. `probe` is called at least once.
+fn poll_until<T>(timeout: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+    const STEP: Duration = Duration::from_millis(20);
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = probe() {
+            return Some(value);
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        thread::sleep(left.min(STEP));
+    }
+}
+
+fn publish_devices(list: Vec<String>, outputs: Vec<(String, String)>) {
     let mut cache = DEVICE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     cache.list = Some(list);
     cache.outputs = outputs;
@@ -417,10 +489,50 @@ fn backend_device_name(d: &cpal::Device) -> String {
 }
 
 /// Thread body: opens the stream, then analyzes the blocks until stopped.
+/// Raw capture of a device (same names as [`shared`]): mono blocks of samples, as they arrive,
+/// for a recording (`output.file`). The capture stops when the value is dropped.
+pub struct RawCapture {
+    _stream: Option<cpal::Stream>,
+    blocks: mpsc::Receiver<Vec<f32>>,
+    sample_rate: u32,
+}
+
+impl RawCapture {
+    /// Opens `device` (empty: default input, [`SYSTEM_OUTPUT`]: the sound played by the machine).
+    pub fn open(device: &str) -> Result<Self, String> {
+        let shared = Arc::new(Shared::new());
+        log::info!(target: TARGET, "raw audio capture requested: device={device:?}");
+        let (stream, blocks, sample_rate) = open_source(device, &shared).inspect_err(|e| {
+            log::error!(target: TARGET, "cannot open the raw capture of {device:?}: {e}");
+        })?;
+        if let Some(s) = stream.as_ref() {
+            s.play().map_err(|e| projekt_i18n::t!("audio.stream.start_failed", e = e))?;
+        }
+        Ok(Self { _stream: stream, blocks, sample_rate })
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Mono samples received since the last call (never waits).
+    pub fn take(&self) -> Vec<f32> {
+        let mut out = Vec::new();
+        while let Ok(b) = self.blocks.try_recv() {
+            out.extend_from_slice(&b);
+        }
+        out
+    }
+}
+
 fn run_capture(device: &str, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
+    let source = source_of(device);
+    log::info!(target: TARGET, "audio source selected: device={device:?} kind={}", source_kind(&source));
+    diagnostic::log_inventory();
     let (stream, rx, sample_rate) = match open_source(device, &shared) {
         Ok(open) => open,
         Err(e) => {
+            log::error!(target: TARGET, "cannot open the audio source {device:?}: {e}");
             shared.signal_error(e);
             return;
         }
@@ -428,14 +540,19 @@ fn run_capture(device: &str, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
     if let Some(stream) = stream.as_ref()
         && let Err(e) = stream.play()
     {
+        log::error!(target: TARGET, "cannot start the audio stream of {device:?}: {e}");
         shared.signal_error(projekt_i18n::t!("audio.stream.start_failed", e = e));
         return;
     }
     shared.open.store(true, Ordering::Release);
+    log::info!(target: TARGET, "audio stream open: device={device:?} sample_rate={sample_rate} Hz");
+    let loopback = !matches!(source, Source::DefaultInput | Source::Input(_));
+    let mut watch = LevelWatch::new(loopback, Instant::now());
     let mut analyzer = Analyzer::new(sample_rate);
     while !stop.load(Ordering::Acquire) {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(block) => {
+                watch.push(&block, Instant::now());
                 if let Some(measure) = analyzer.push(&block) {
                     shared.publish(&Snapshot::from_measure(&measure));
                 }
@@ -443,9 +560,28 @@ fn run_capture(device: &str, shared: Arc<Shared>, stop: Arc<AtomicBool>) {
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
+        for (level, text) in watch.tick(Instant::now(), shared.xruns.load(Ordering::Relaxed)) {
+            log::log!(target: TARGET, level, "device={device:?} {text}");
+        }
     }
     shared.open.store(false, Ordering::Release);
+    log::info!(
+        target: TARGET,
+        "audio stream closed: device={device:?} xruns={}",
+        shared.xruns.load(Ordering::Relaxed)
+    );
     // `stream` is dropped here: the capture stops.
+}
+
+/// Kind of source, for the journal.
+fn source_kind(source: &Source) -> &'static str {
+    match source {
+        Source::DefaultInput => "default input",
+        Source::Input(_) => "input",
+        Source::SystemOutput => "system output (loopback)",
+        Source::Monitor(_) => "monitor (loopback)",
+        Source::LoopbackOutput(_) => "output (loopback)",
+    }
 }
 
 /// cpal stream (absent for a PulseAudio capture, which has its own thread), receiver of the
@@ -537,6 +673,11 @@ fn open_output(name: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
 #[cfg(target_os = "linux")]
 fn open_pulse(source: &str, shared: &Arc<Shared>) -> Result<Opening, String> {
     let stream = pulse::open(source)?;
+    log::info!(
+        target: TARGET,
+        "opening PulseAudio source \"{source}\": {}",
+        diagnostic::format_text(pulse::SAMPLE_RATE, 1, "F32")
+    );
     let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(BLOCKS_PENDING);
     let p = shared.clone();
     thread::Builder::new()
@@ -564,6 +705,12 @@ fn backend_stream(
     let sample_rate = config.sample_rate();
     let channels = usize::from(config.channels()).max(1);
     let format = config.sample_format();
+    log::info!(
+        target: TARGET,
+        "opening device \"{}\": {}",
+        backend_device_name(audio_device),
+        diagnostic::format_text(sample_rate, config.channels(), &format!("{format:?}"))
+    );
     let config: cpal::StreamConfig = config.into();
     let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(BLOCKS_PENDING);
     let stream = match format {
@@ -596,8 +743,7 @@ where
         // Channel full: the block is dropped rather than waiting for the analysis.
         let _ = tx.try_send(mono);
     };
-    let error =
-        move |e: cpal::Error| shared.signal_error(projekt_i18n::t!("audio.stream.interrupted", e = e));
+    let error = move |e: cpal::Error| shared.stream_error(&e, || projekt_i18n::t!("audio.stream.interrupted", e = e));
     audio_device
         .build_input_stream(config.clone(), data, error, None)
         .map_err(|e| projekt_i18n::t!("audio.stream.open_failed", e = e))
@@ -606,6 +752,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_for_a_first_enumeration_is_bounded() {
+        let start = Instant::now();
+        assert_eq!(poll_until(Duration::from_secs(60), || Some(1)), Some(1), "a known value is not waited for");
+        assert!(start.elapsed() < Duration::from_secs(30));
+        let mut calls = 0;
+        let late = poll_until(Duration::from_secs(60), || {
+            calls += 1;
+            (calls == 3).then_some(calls)
+        });
+        assert_eq!(late, Some(3));
+        let start = Instant::now();
+        assert_eq!(poll_until(Duration::from_millis(50), || None::<()>), None);
+        assert!(start.elapsed() >= Duration::from_millis(50));
+        assert_eq!(poll_until(Duration::ZERO, || None::<()>), None);
+    }
 
     #[test]
     fn shared_publishes_and_reads_without_lock() {
@@ -764,5 +927,38 @@ mod tests {
         }
         assert!(!input.is_open());
         assert!(input.error().is_some());
+    }
+
+    #[test]
+    fn an_xrun_is_counted_and_does_not_close_the_stream() {
+        let shared = Shared::new();
+        shared.open.store(true, Ordering::Release);
+        for _ in 0..3 {
+            shared.stream_error(&cpal::Error::new(cpal::ErrorKind::Xrun), || panic!("an xrun is not fatal"));
+        }
+        assert!(shared.open.load(Ordering::Acquire));
+        assert!(shared.error.lock().unwrap().is_none());
+        assert_eq!(shared.xruns.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn a_device_not_available_error_closes_the_stream() {
+        let shared = Shared::new();
+        shared.open.store(true, Ordering::Release);
+        shared.stream_error(&cpal::Error::new(cpal::ErrorKind::DeviceNotAvailable), || "device lost".into());
+        assert!(!shared.open.load(Ordering::Acquire));
+        assert_eq!(shared.error.lock().unwrap().as_deref(), Some("device lost"));
+        assert_eq!(shared.xruns.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn only_transient_kinds_keep_the_stream_open() {
+        use cpal::ErrorKind::*;
+        for kind in [Xrun, DeviceChanged, RealtimeDenied] {
+            assert!(is_transient(kind), "{kind:?}");
+        }
+        for kind in [DeviceNotAvailable, HostUnavailable, StreamInvalidated, PermissionDenied, BackendError, Other] {
+            assert!(!is_transient(kind), "{kind:?}");
+        }
     }
 }

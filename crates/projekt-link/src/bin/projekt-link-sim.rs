@@ -1,4 +1,5 @@
-//! Projekt Link simulator: sends a 120 bpm transport, notes and macros to 127.0.0.1:47810
+//! Projekt Link simulator: sends a 120 bpm transport, notes, macros, a level and a band analysis
+//! (slot 2) to 127.0.0.1:47810
 //! (or `PROJEKT_LINK_PORT`). Useful for testing without Ableton.
 //! Usage: projekt-link-sim [seconds] (no argument: until Ctrl+C).
 
@@ -62,6 +63,12 @@ fn main() -> std::io::Result<()> {
             let lvl = (-(beats.fract()) * 3.0).exp();
             send(&Event::Level { slot: 2, rms: lvl * 0.5, peak: lvl });
         }
+        // Band analysis of slot 2 (~60 Hz): bass and its attack on each beat, mids and treble
+        // following the macros' sines.
+        let hit = (-(beats.fract()) * 6.0).exp();
+        let wave = |k: f32| ((t * k * std::f32::consts::TAU).sin() + 1.0) / 2.0;
+        let attack = if beats.fract() < 0.05 { 1.0 } else { 0.0 };
+        send(&Event::Analysis { slot: 2, values: [hit, wave(0.5), wave(0.75), hit * 0.5, attack, 0.0, 0.0] });
         std::thread::sleep(Duration::from_micros(16_667));
     }
     Ok(())

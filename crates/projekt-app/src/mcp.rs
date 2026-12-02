@@ -302,6 +302,78 @@ impl Host for McpHost<'_> {
     fn examples_folder(&self) -> Option<PathBuf> {
         folder_examples_by_default()
     }
+
+    fn node_details(&mut self, node: NodeId) -> Option<Value> {
+        let kind = self.project.history.graph().node(node)?.kind.clone();
+        match kind.as_str() {
+            "audio.analysis" => {
+                // Non-blocking: this runs on the interface thread. The cached list is enough, and
+                // the enumeration refreshes in the background.
+                let devices = projekt_audio::devices();
+                return Some(audio_analysis_details(&devices, self.engine.as_deref().and_then(Engine::ableton)));
+            }
+            "audio.player" => return Some(audio_player_details(&projekt_audio::outputs())),
+            "texture.camera" => {}
+            _ => return None,
+        }
+        let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
+        Some(json!({ "devices": camera_devices_json(&projekt_video::camera::device_list()), "info": info }))
+    }
+}
+
+/// `details` of an `audio.analysis`: the sources of [`projekt_audio::devices`] (system output,
+/// `output: <name>`, inputs) with their exact value for the `device` parameter, and the Ableton
+/// source (`source` = 2): the Projekt Link slots seen, and whether each one sends its analysis.
+pub fn audio_analysis_details(devices: &[String], ableton: Option<&LinkSnapshot>) -> Value {
+    let sources: Vec<(String, &str)> = devices
+        .iter()
+        .map(|d| {
+            let kind = match projekt_audio::kind_of(d) {
+                projekt_audio::DeviceKind::SystemOutput => "system output (loopback of the default output)",
+                projekt_audio::DeviceKind::LoopbackOutput => "output captured in loopback",
+                projekt_audio::DeviceKind::Input => "input (microphone, line, sound card input)",
+            };
+            (d.clone(), kind)
+        })
+        .collect();
+    let mut details = projekt_mcp::audio_sources_json(&sources);
+    let slots: Vec<Value> = ableton
+        .map(|s| {
+            s.seen_slots()
+                .into_iter()
+                .map(|n| {
+                    let kind = s.slot(n).map(|x| x.kind.clone()).unwrap_or_default();
+                    json!({ "slot": n, "kind": kind, "sends_analysis": s.analysis(n).is_some() })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    details["ableton"] = json!({
+        "source": 2,
+        "slots": slots,
+        "note": "Ableton source: set `source` to 2 and `slot` to the slot of a Projekt Link FX plugin \
+                 that sends its analysis (`sends_analysis`); `device` is then ignored. This is the \
+                 source to use when Ableton plays through an ASIO driver, which the loopback capture \
+                 of an output never hears. 0 = device, 1 = file.",
+    });
+    details
+}
+
+/// `details` of an `audio.player`: the empty value (default output), then each output by its name.
+pub fn audio_player_details(outputs: &[String]) -> Value {
+    let mut sources = vec![(String::new(), "default output of the system")];
+    sources.extend(outputs.iter().map(|o| (o.clone(), "output")));
+    projekt_mcp::audio_sources_json(&sources)
+}
+
+/// Capture devices as described to the agents (`describe_node` of a `texture.camera`).
+pub fn camera_devices_json(devices: &[projekt_video::camera::DeviceInfo]) -> Value {
+    Value::Array(
+        devices
+            .iter()
+            .map(|d| json!({ "name": d.name, "id": d.id, "modes": d.modes().iter().map(|m| m.text()).collect::<Vec<_>>() }))
+            .collect(),
+    )
 }
 
 /// Variable giving the folder of the example projects (otherwise, the repository's `examples`
@@ -323,15 +395,18 @@ const WITHOUT_GPU: &str = "rendering unavailable: no GPU adapter";
 /// Ableton snapshot (Projekt Link) readable by an agent: tempo, position, present slots.
 pub fn state_ableton(s: &LinkSnapshot) -> Value {
     let t = s.transport();
-    let slots: Vec<Value> = (0..SLOTS as u8)
-        .filter(|&i| s.present(i))
+    let slots: Vec<Value> = (1..=SLOTS as u8)
+        .filter(|&i| s.present(i) || s.analysis(i).is_some())
         .map(|i| {
             json!({
                 "slot": i,
-                "macros": (0..projekt_link::MACROS as u8).map(|m| s.macro_value(i, m)).collect::<Vec<f32>>(),
+                "macros": (1..=projekt_link::MACROS as u8).map(|m| s.macro_value(i, m)).collect::<Vec<f32>>(),
                 "level_rms": s.level_rms(i),
                 "level_peak": s.level_peak(i),
                 "kind": s.slot(i).map(|x| x.kind.clone()).unwrap_or_default(),
+                "analysis": s.analysis(i).map(|v| {
+                    projekt_audio::CHANNEL_NAMES.iter().zip(v).map(|(k, x)| (k.to_string(), json!(x))).collect::<serde_json::Map<_, _>>()
+                }),
             })
         })
         .collect();
@@ -356,6 +431,45 @@ mod tests {
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
         McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None }
+    }
+
+    #[test]
+    fn audio_nodes_list_their_sources_with_the_exact_device_value() {
+        let simulated = ["system output", "output: OUT 1-2 (BEHRINGER UMC 404HD 192k)", "IN 1-2 (BEHRINGER UMC 404HD 192k)"].map(String::from);
+        let d = audio_analysis_details(&simulated, None);
+        let sources = d["sources"].as_array().unwrap();
+        assert_eq!(sources.len(), 3);
+        assert_eq!(sources[0]["device"], "system output");
+        assert_eq!(sources[1]["device"], "output: OUT 1-2 (BEHRINGER UMC 404HD 192k)");
+        assert!(sources[1]["kind"].as_str().unwrap().contains("loopback"));
+        assert!(sources[2]["kind"].as_str().unwrap().starts_with("input"));
+        assert_eq!(d["ableton"]["source"], 2);
+        assert_eq!(d["ableton"]["slots"].as_array().map(Vec::len), Some(0));
+        let p = audio_player_details(&["Speakers".to_string()]);
+        assert_eq!(p["sources"][0]["device"], "");
+        assert_eq!(p["sources"][1]["device"], "Speakers");
+    }
+
+    #[test]
+    fn ableton_state_lists_slots_1_to_16_with_their_analysis() {
+        use projekt_link_core::{Event, osc::Incoming};
+        let t0 = std::time::Instant::now();
+        let mut state = projekt_link::LinkState::default();
+        state.apply(&Incoming::Hello { slot: 16, kind: "master".into(), version: "0.1.0".into() }, t0);
+        state.apply(&Incoming::Event(Event::Macro { slot: 16, index: 8, value: 0.5 }), t0);
+        state.apply(&Incoming::Event(Event::Analysis { slot: 2, values: [0.25, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0] }), t0);
+        let snapshot = LinkSnapshot { state, at: t0 };
+        let v = state_ableton(&snapshot);
+        let slots = v["slots"].as_array().unwrap();
+        assert_eq!(slots.iter().map(|s| s["slot"].as_u64().unwrap()).collect::<Vec<_>>(), vec![2, 16]);
+        assert_eq!(slots[0]["analysis"]["bass"], 0.25);
+        assert_eq!(slots[0]["analysis"]["level"], 0.5);
+        assert!(slots[1]["analysis"].is_null());
+        assert_eq!(slots[1]["macros"][7], 0.5);
+        let d = audio_analysis_details(&[], Some(&snapshot));
+        assert_eq!(d["ableton"]["slots"][0]["slot"], 2);
+        assert_eq!(d["ableton"]["slots"][0]["sends_analysis"], true);
+        assert_eq!(d["ableton"]["slots"][1]["sends_analysis"], false);
     }
 
     #[test]

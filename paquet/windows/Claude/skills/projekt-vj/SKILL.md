@@ -80,6 +80,13 @@ GLSL : `texture.glsl`, même principe.
 | `channels.midi_in` (contrôleur MIDI) | `cc_<n>`, `note`, `velocity`, `gate`, `pitch_bend`, `mod_wheel`, `learned` |
 | `channels.osc_in` (port UDP) | un canal par adresse reçue (`/fader/1` donne `fader_1`) |
 | `texture.to_channels` (analyse d'une zone d'image) | couleur moyenne, luminance, point le plus lumineux |
+| `channels.pattern` (oscillateur : sinus, triangle, carré, rampe, aléatoire, pas) | `value`, `step`, `phase` |
+| `channels.keyframes` (courbe de clés `keys` en JSON, `source` 2 + `channel` `position` pour suivre un `audio.player`) | `value`, `time`, `progress` |
+| `channels.mouse` (fenêtre de sortie) | `x`, `y`, `left`, `right`, `middle` |
+| `channels.keyboard` (touches listées dans `keys`) | un canal 0/1 par touche |
+| `texture.camera` | `fps`, `connected` |
+| `texture.optical_flow` (sortie `channels`) | mouvement moyen de l'image |
+| `texture.ndi`, `texture.spout` (entrées) | `fps`, `connected` |
 
 `channels.osc_out` envoie les canaux de son entrée vers un hôte et un port OSC. Ne l'utilise
 jamais vers les ports 47810 et 47811 (Projekt Link et MCP).
@@ -105,20 +112,39 @@ Consulte `describe_capabilities` pour les paramètres exacts. Points d'attention
 - `geometry.deform` : bruit, torsion, flexion et gonflement d'une géométrie (`noise_amplitude`,
   `twist_angle`, `bend_angle`, `inflate`).
 
+## Nœuds de la version 0.5
+
+Consulte `describe_capabilities` pour les paramètres exacts. Tous se créent par `add_node`.
+
+- **Image** : `texture.tile` (colonnes, rangées, décalage, miroir), `texture.remap` (entrées `input` et `map` : la carte donne les coordonnées UV, R = u, V = v), `texture.channel_mix` (matrice 4x4 et `preset`), `texture.math` (opération par pixel, `b` remplace `value`), `texture.luma_blur` (entrées `input` et `map`, rayon selon la luminance de la carte), `texture.convolve` (noyau 3x3 ou 5x5, `preset`, `strength`), `texture.optical_flow` (sorties `flow`, `preview`, `channels` ; `encoding` 2 pour des coordonnées uv utilisables par `texture.remap`).
+- **Canaux** : `channels.pattern`, `channels.keyframes`, `channels.to_texture` (canaux vers texture : barres, courbe, historique), `channels.spring`, `channels.delay`, `channels.limit` (serrer, boucler, miroir), `channels.switch` (quatre entrées `input_0` à `input_3`, `index`, `fade`), `channels.merge`, `channels.fan` (index vers canaux 0/1, ou l'inverse), `channels.keyboard`, `channels.mouse`.
+- **Géométrie** : `geometry.line` (points `x y z` par ligne dans `points`), `geometry.circle` (`rise` fait une hélice), `geometry.sweep` (entrées `path` et `profile`), `geometry.extrude` (entrée `shape`), `geometry.text` (texte en volume, `depth`, `bevel`), `geometry.shader_material` (fonction WGSL `material(s: Surface)`, `p1` à `p8`, `c1`, `c2`). `geometry.material` gagne `render_mode` : 0 Surface, 1 Fil de fer (`wire_width`, `wire_color`, `wire_edges_only`), 2 Points (`point_size`, `point_round`, `point_attenuation`).
+- **Profondeur** : `texture.render3d` a une seconde sortie `depth`. `texture.ssao` (entrées `depth` et `image`) en tire l'occlusion ambiante ; garde `near`, `far` et `fov` égaux à ceux du rendu.
+- **Caméra** : `texture.camera` (`device`, `format` comme `1280x720@30 MJPEG`, `mirror`). `describe_node` donne dans `details.devices` les valeurs exactes de `device` et de `format`. Sans périphérique, le nœud est en erreur claire et `connected` vaut 0.
+- **Partage** : `output.ndi` (runtime NDI requis), `output.spout` (Windows), `output.v4l2loopback` (Linux, module du noyau), et les entrées `texture.ndi` et `texture.spout`. Un nœud de sortie est évalué à chaque image, affiché ou non. N'envoie jamais vers les ports 47810 et 47811.
+- **Enregistrement et export** : `output.file` (nœud « Sortie fichier vidéo ») enregistre en direct : règle `folder`, `name`, `codec`, `fps`, puis `recording` à true (un canal peut le lier) et à false pour fermer le fichier. Il n'y a **pas d'outil MCP d'export hors ligne** : l'export image par image passe par le menu Fichier > Exporter la vidéo... de l'application ou par la ligne de commande `projekt --export projet.projekt sortie.mp4 --duration 10 --fps 30 --size 1920x1080` ; propose-le à l'utilisateur sans le lancer toi-même sur sa machine pendant qu'il joue.
+
+Idées de montages : un `geometry.text` en fil de fer tournant par `channels.keyframes` (source 2, `position` d'un `audio.player`), un `texture.ssao` sur le rendu, `texture.optical_flow` sur une `texture.video` ou une `texture.camera` pour déformer une image par `texture.remap`.
+
 ### `audio.analysis` : source et périphérique
 
 Paramètre `source` : `0` = Périphérique (défaut des projets existants), `1` = Fichier.
 
 - **Périphérique** : paramètre `device`, texte exact du périphérique. Valeurs :
-  - `sortie système` : le son joué par la machine (sortie par défaut de Windows) ;
-  - `sortie : <nom>` : une sortie précise, captée en loopback (ce qui est joué sur cette sortie).
+  - `system output` : le son joué par la machine (sortie par défaut de Windows) ;
+  - `output: <nom>` : une sortie précise, captée en loopback (ce qui est joué sur cette sortie).
     C'est le cas d'une **carte son externe** : quand la musique sort par la carte et que la sortie
-    par défaut est autre chose, régler `device` sur `sortie : <nom de la carte>`. Le nœud écoute,
+    par défaut est autre chose, régler `device` sur `output: <nom de la carte>`. Le nœud écoute,
     il n'envoie pas le son vers la carte : c'est le lecteur qui doit jouer sur cette carte ;
   - vide : l'entrée par défaut (micro, entrée de carte son).
-  - Le MCP ne liste pas les sorties de la machine : utiliser le nom affiché dans la liste « Son à
-    analyser » de l'application, ou le demander à l'utilisateur. Un nom absent donne
-    « (indisponible) » et une erreur sur le nœud.
+  - `describe_node` d'un `audio.analysis` (ou d'un `audio.player`) liste dans `details.sources` les
+    sources de la machine avec la **valeur exacte** à écrire dans `device` (sortie système, chaque
+    `output: <nom>`, chaque entrée de la carte son) : choisir dans cette liste, sans deviner. Un nom
+    absent donne « (indisponible) » et une erreur sur le nœud.
+  - Si la musique vient d'Ableton par un pilote **ASIO**, le loopback (`system output`, `output: ...`)
+    ne la voit pas : choisir une **entrée de la carte** reliée à une sortie par un câble, ou la source
+    Ableton (Projekt Link) de la version suivante. Le menu Aide de Projekt a « Ouvrir le journal » et
+    « Copier le diagnostic audio » pour comprendre un silence.
 - **Fichier** : paramètre `file` (chemin relatif au projet, mp3, wav, flac ou ogg), `playing`
   (lecture ou pause), `loop` (reprise en fin de fichier), `muted` (analyse seule, sans son). Sans
   `muted`, le fichier est joué sur la sortie par défaut (`device` n'est pas utilisé). Le transport

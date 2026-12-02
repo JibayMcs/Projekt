@@ -1,0 +1,15 @@
+[package]
+name = "projekt-dsp"
+description = "Analyse audio partagée par Projekt et le plugin Projekt Link : bandes, niveau, attaques (sans dépendance)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Aucune dépendance : la crate est aussi compilée dans le plugin VST3 (plugins/projekt-link), dont
+# le coeur se teste hors ligne. La FFT est écrite à la main (src/fft.rs).
+[dependencies]
+
+[dev-dependencies]
+# Référence pour le test d'équivalence de la FFT (même bibliothèque qu'avant l'extraction).
+realfft = "3.5"

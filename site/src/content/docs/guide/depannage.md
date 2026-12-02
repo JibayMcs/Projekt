@@ -39,7 +39,13 @@ Le nœud **Analyse audio** écoute le **son joué par la machine** (la « sortie
 4. **Carte son externe (interface USB, sortie dédiée).** Si la musique sort par une carte externe et que Windows garde autre chose comme sortie par défaut, « sortie système » ne l'entend pas. Dans la liste « Son à analyser », choisissez **« sortie : <nom de la carte> »**. Les étapes complètes sont dans la section [Son et Ableton](../../musique/).
 5. **Pas de lecteur séparé ?** Un nœud **Analyse audio** peut aussi analyser un fichier : réglez `source` sur « Fichier » et choisissez le fichier. Mettez `muted` si vous ne voulez pas l'entendre.
 
+6. **Ableton en pilote ASIO ?** Le son envoyé à la carte par un pilote ASIO contourne le mélangeur Windows : le loopback ne le voit pas. Écoutez une entrée de la carte reliée à une sortie par un câble, ou la source Ableton (Projekt Link) de la prochaine version. Détails dans [Carte son externe](../../musique/carte-son-externe/#ableton-en-asio).
+
 Si la carte a été débranchée, son nom affiche « (indisponible) » : rebranchez-la et reprenez-la dans la liste.
+
+## Envoyer un journal
+
+Pour demander de l'aide sur un problème de son (ou autre), joignez le journal de Projekt : menu **Aide**, **Ouvrir le journal** (fichier `projekt.log`), ou **Copier le diagnostic audio** pour coller la partie audio dans un message. Il ne contient ni contenu de projet ni clé, et le nom d'utilisateur des chemins est masqué. Détails dans [Carte son externe](../../musique/carte-son-externe/#envoyer-un-journal).
 
 ## Windows : « Windows a protégé votre ordinateur » (SmartScreen)
 

@@ -9,6 +9,7 @@ use std::rc::Rc;
 use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue};
 
 use crate::compute::ComputePipeline;
+use crate::input::InputFrame;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
 use crate::fullscreen::{FullscreenPipeline, Uniforms};
@@ -264,6 +265,12 @@ pub struct Resources {
     pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<FullscreenPipeline>, String>>,
     pipelines_compute: HashMap<String, Result<Rc<ComputePipeline>, String>>,
     pipelines_3d: HashMap<(String, wgpu::TextureFormat), Result<Rc<Render3dPipeline>, String>>,
+    /// Keyboard and mouse state of the frame, read through [`Context::input_frame`].
+    pub(crate) input: InputFrame,
+    /// Offline rendering (video export): the clock of [`Context::now`] is the project time.
+    pub(crate) offline: bool,
+    /// Instant of the project time 0 in offline rendering.
+    pub(crate) origin: std::time::Instant,
 }
 
 impl Resources {
@@ -286,7 +293,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new() }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now() }
     }
 }
 
@@ -329,6 +336,29 @@ pub struct Context<'a> {
 }
 
 impl<'a> Context<'a> {
+    /// True during an offline rendering (video export): operators must not depend on the
+    /// wall clock nor play sound, every frame is computed at the project time it shows.
+    pub fn offline(&self) -> bool {
+        self.resources.offline
+    }
+
+    /// Clock of the operators that measure elapsed time (players): the wall clock live, the
+    /// project time ([`Context::time`] after a fixed origin) offline, so that two exports give
+    /// the same frames.
+    pub fn now(&self) -> std::time::Instant {
+        if self.resources.offline {
+            self.resources.origin + std::time::Duration::from_secs_f64(f64::from(self.time.max(0.0)))
+        } else {
+            std::time::Instant::now()
+        }
+    }
+
+    /// Keyboard and mouse state of the frame (empty by default), read by `channels.keyboard`
+    /// and `channels.mouse`.
+    pub fn input_frame(&self) -> &InputFrame {
+        &self.resources.input
+    }
+
     /// What arrives on the `port` input, if it is connected.
     pub fn input(&self, port: &str) -> Option<&Input> {
         self.inputs.get(port)

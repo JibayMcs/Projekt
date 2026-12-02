@@ -13,6 +13,7 @@
 
 pub mod files;
 mod ableton;
+mod input;
 mod compute;
 mod gpu_state;
 pub mod geometry;
@@ -23,6 +24,8 @@ pub mod material;
 mod render3d;
 mod operator;
 mod fullscreen;
+// Image sharing with other applications: NDI, Spout, v4l2loopback (docs/partage-video.md).
+pub mod share;
 
 // Files of `src/operators/`: one module per file, discovered by build.rs.
 mod operators {
@@ -42,6 +45,9 @@ use projekt_graph::{TextureFormat, Graph, GraphError, NodeId, ParamValue, Textur
 
 /// Ableton state of the frame (Projekt Link): a frozen copy, see [`Engine::set_ableton`].
 pub use projekt_link::{LinkSnapshot, LinkState};
+
+/// Keyboard and mouse state of the frame, see [`Engine::set_input`].
+pub use input::InputFrame;
 
 pub use geometry::{Geometry, Instance, Mesh, Vertex};
 pub use material::{LightKind, Light, Material};
@@ -620,6 +626,24 @@ impl Engine {
     pub fn command(&mut self, node: NodeId, name: &str, value: f32) -> Result<(), String> {
         let op = self.states.get_mut(&node).and_then(|e| e.operator.as_mut());
         op.ok_or_else(|| projekt_i18n::t!("engine.error.node_not_evaluated"))?.command(name, value)
+    }
+
+    /// Offline rendering (video export, see `docs/export-video.md`): the players follow the
+    /// project time instead of the wall clock and open no audio output.
+    pub fn set_offline(&mut self, offline: bool) {
+        self.resources.offline = offline;
+    }
+
+    /// Instant of the project time 0 in offline rendering (base of [`Context::now`]): the
+    /// simulated Ableton transport of an export is dated from it.
+    pub fn offline_origin(&self) -> Instant {
+        self.resources.origin
+    }
+
+    /// Provides the keyboard and mouse state for the next frames (the default is empty: no key,
+    /// no pointer). The application fills it every frame; tests inject simulated events.
+    pub fn set_input(&mut self, input: InputFrame) {
+        self.resources.input = input;
     }
 
     /// Last Ableton state provided, if any.

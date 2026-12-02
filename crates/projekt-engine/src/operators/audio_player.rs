@@ -105,7 +105,8 @@ impl Operator for AudioPlayer {
         if let Some(e) = self.failure.as_ref() {
             return Err(e.clone());
         }
-        let now = Instant::now();
+        // Offline (video export) the clock is the project time and no sound is played.
+        let now = ctx.now();
         let bpm = f64::from(ctx.params.float("tempo")).max(1.0);
         let speed = f64::from(ctx.params.float("speed").max(0.0));
         let Some(player) = self.player.as_mut() else {
@@ -118,7 +119,11 @@ impl Operator for AudioPlayer {
         let changed = self.device.as_ref().is_none_or(|d| *d != device);
         let due_for_retry = !player.is_output_open()
             && self.last_attempt.is_none_or(|t| now.saturating_duration_since(t) >= RETRY_DELAY);
-        if changed || due_for_retry {
+        if ctx.offline() {
+            if player.is_output_open() {
+                player.close_output();
+            }
+        } else if changed || due_for_retry {
                         // The failure is not a node error: the internal clock takes over.
             let _ = player.open_output(&device);
             self.device = Some(device);

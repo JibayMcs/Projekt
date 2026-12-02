@@ -1,0 +1,87 @@
+# Textes du partage d'images : NDI, Spout, v4l2loopback (projekt-engine, module share ; docs/partage-video.md).
+
+# output.ndi
+node.output.ndi.label = "Sortie NDI"
+node.output.ndi.description = "Envoie la texture comme source NDI nommée sur le réseau local (Resolume, OBS, TouchDesigner...). Le runtime NDI (NDI Tools ou NDI Runtime) doit être installé."
+node.output.ndi.param.name.label = "Nom de la source NDI"
+node.output.ndi.param.active.label = "Envoi actif"
+node.output.ndi.param.width.label = "Largeur envoyée (0 : celle de l'entrée)"
+node.output.ndi.param.height.label = "Hauteur envoyée (0 : celle de l'entrée)"
+node.output.ndi.param.fps.label = "Images par seconde"
+node.output.ndi.info.running = "NDI « {name} » | {size} | {fps} i/s | {receivers} récepteur(s)"
+
+# texture.ndi
+node.texture.ndi.label = "Entrée NDI"
+node.texture.ndi.description = "Image d'une source NDI du réseau, choisie dans la liste des sources découvertes. Reconnexion automatique, canaux fps et connected."
+node.texture.ndi.param.source.label = "Source NDI (vide pour la première trouvée)"
+node.texture.ndi.param.active.label = "Réception active"
+node.texture.ndi.error.no_source = "Aucune source NDI trouvée sur le réseau : la réception démarre dès qu'une source apparaît."
+node.texture.ndi.error.unavailable = "Source NDI « {name} » (indisponible) : elle n'est pas visible sur le réseau, la réception reprend dès qu'elle revient."
+
+# output.spout
+node.output.spout.label = "Sortie Spout"
+node.output.spout.description = "Publie la texture comme émetteur Spout (Windows uniquement), par une texture DX11 partagée remplie depuis la mémoire du processeur."
+node.output.spout.param.name.label = "Nom de l'émetteur Spout"
+node.output.spout.param.active.label = "Envoi actif"
+node.output.spout.param.width.label = "Largeur envoyée (0 : celle de l'entrée)"
+node.output.spout.param.height.label = "Hauteur envoyée (0 : celle de l'entrée)"
+node.output.spout.param.fps.label = "Images par seconde"
+node.output.spout.info.running = "Spout « {name} » | {size} | {fps} i/s"
+
+# texture.spout
+node.texture.spout.label = "Entrée Spout"
+node.texture.spout.description = "Image d'un émetteur Spout de cette machine (Windows uniquement). Reconnexion automatique, canaux fps et connected."
+node.texture.spout.param.source.label = "Émetteur Spout (vide pour le premier trouvé)"
+node.texture.spout.param.active.label = "Réception active"
+node.texture.spout.error.no_source = "Aucun émetteur Spout actif sur cette machine : la réception démarre dès qu'un émetteur apparaît."
+node.texture.spout.error.unavailable = "Émetteur Spout « {name} » (indisponible) : la réception reprend dès qu'il revient."
+
+# output.v4l2loopback
+node.output.v4l2loopback.label = "Sortie webcam virtuelle (v4l2loopback)"
+node.output.v4l2loopback.description = "Écrit la texture dans un périphérique v4l2loopback /dev/videoN (Linux uniquement) : une webcam virtuelle pour OBS, un navigateur ou une visio."
+node.output.v4l2loopback.param.device.label = "Périphérique (/dev/videoN ou nom, vide pour le premier)"
+node.output.v4l2loopback.param.active.label = "Écriture active"
+node.output.v4l2loopback.param.width.label = "Largeur (0 : celle de l'entrée, arrondie au pair)"
+node.output.v4l2loopback.param.height.label = "Hauteur (0 : celle de l'entrée)"
+node.output.v4l2loopback.param.fps.label = "Images par seconde"
+node.output.v4l2loopback.info.running = "{device} | YUYV {size} | {fps} i/s"
+node.output.v4l2loopback.info.devices = "Périphériques v4l2loopback : {list}"
+node.output.v4l2loopback.info.none = "Aucun périphérique v4l2loopback"
+
+# Commun (projekt-engine, module share)
+share.info.stopped = "Arrêté"
+share.info.none = "aucune"
+share.info.sources = "Sources : {list}"
+share.info.receiving = "{source} | {size} | {fps} i/s reçues"
+share.error.too_large = "Image reçue trop grande pour le GPU : {width}x{height} (maximum {max})."
+share.error.incomplete = "Image reçue incomplète."
+share.error.thread = "Impossible de démarrer le fil de partage d'images."
+
+# NDI
+share.ndi.error.no_runtime = "Runtime NDI introuvable ({library}) : installez NDI Tools (https://ndi.video/tools/) ou le NDI Runtime, puis relancez Projekt. Vous pouvez aussi indiquer le fichier dans la variable {variable}."
+share.ndi.error.symbol = "{path} n'est pas un runtime NDI utilisable (fonction {name} absente) : installez NDI Tools ou le NDI Runtime 5 ou plus récent."
+share.ndi.error.initialize = "Le runtime NDI refuse de démarrer : ce processeur n'est pas pris en charge par NDI."
+share.ndi.error.send_create = "Impossible de créer la source NDI « {name} »."
+share.ndi.error.recv_create = "Impossible de créer le récepteur NDI pour « {name} »."
+share.ndi.error.format = "Format d'image NDI non pris en charge : {fourcc}."
+
+# Spout
+share.spout.error.windows_only = "Spout n'existe que sous Windows : sous Linux, utilisez NDI ou la sortie v4l2loopback."
+share.spout.error.d3d11 = "Direct3D 11 indisponible pour Spout : {e}"
+share.spout.error.shared_memory = "Mémoire partagée Spout « {name} » inaccessible."
+share.spout.error.format = "Format de texture Spout non pris en charge (DXGI {format}) : seuls RGBA8 et BGRA8 sont lus."
+
+# v4l2loopback
+share.v4l2.error.linux_only = "v4l2loopback n'existe que sous Linux : sous Windows, utilisez NDI ou Spout."
+share.v4l2.error.no_device = "Aucun périphérique v4l2loopback : créez-en un avec « sudo modprobe v4l2loopback devices=1 video_nr=10 card_label=Projekt exclusive_caps=1 » (voir docs/partage-video.md)."
+share.v4l2.error.unavailable = "Périphérique v4l2loopback « {device} » (indisponible) : il n'existe pas ou n'est pas un v4l2loopback."
+share.v4l2.error.not_loopback = "{device} n'est pas un périphérique v4l2loopback."
+share.v4l2.error.permission = "Accès refusé à {device} : ajoutez votre compte au groupe « video »."
+share.v4l2.error.busy = "{device} est occupé : fermez l'application qui l'utilise, ou chargez v4l2loopback avec exclusive_caps=1."
+share.v4l2.error.missing = "{device} a disparu (module v4l2loopback déchargé ?)."
+share.v4l2.error.io = "{device} : erreur d'écriture ({e})."
+
+# Panneau des paramètres (projekt-app) : listes de sources
+panel.params.share.first_source = "Première source trouvée"
+panel.params.share.unavailable = "{name} (indisponible)"
+panel.params.share.no_source = "Aucune source détectée"

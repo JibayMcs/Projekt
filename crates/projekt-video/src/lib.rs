@@ -3,13 +3,20 @@
 //! Without the `ffmpeg` cargo feature, the crate only exposes the types (frames, accelerators,
 //! errors). With the feature, the [`decoder`] module opens a file, picks a hardware accelerator
 //! (NVDEC, D3D11VA, VAAPI), decodes, brings the frames back to memory and converts them
-//! to RGBA or NV12. Zero-copy to wgpu is out of scope (see docs/video-v3.md).
+//! to RGBA or NV12. Zero-copy to wgpu is out of scope (see docs/video-v3.md). The [`camera`]
+//! module captures cameras and HDMI capture cards (V4L2, Media Foundation), see docs/camera.md.
 
 use std::fmt;
 use std::str::FromStr;
 
+/// Live capture from cameras and capture cards (always compiled, ffmpeg not needed).
+pub mod camera;
 #[cfg(feature = "ffmpeg")]
 pub mod decoder;
+/// Video file writing: codecs, encoders, PNG sequences, recording thread (docs/export-video.md).
+pub mod export;
+#[cfg(feature = "ffmpeg")]
+pub mod encoder;
 #[cfg(feature = "ffmpeg")]
 pub mod player;
 #[cfg(feature = "ffmpeg")]

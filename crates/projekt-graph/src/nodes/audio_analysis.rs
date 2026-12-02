@@ -14,9 +14,10 @@ fn definition() -> NodeKindDef {
         .with_param(
             ParamDef::new("smoothing", ParamValue::Float(0.0)).range(0.0, 0.99),
         )
-        // Source: 0 = device (default, existing projects), 1 = file.
+        // Source: 0 = device (default, existing projects), 1 = file, 2 = Ableton (the analysis
+        // sent by Projekt Link FX on the `slot` below).
         .with_param(
-            ParamDef::new("source", ParamValue::Int(0)).choices(2),
+            ParamDef::new("source", ParamValue::Int(0)).choices(3),
         )
         .with_param(ParamDef::new(
             "file",
@@ -28,6 +29,8 @@ fn definition() -> NodeKindDef {
             "muted",
             ParamValue::Bool(false),
         ))
+        // Slot of the Projekt Link FX plugin (Ableton source), as for the `ableton.*` nodes.
+        .with_param(ParamDef::new("slot", ParamValue::Int(1)).range(1.0, 16.0))
 }
 
 define_node!(definition);
@@ -45,7 +48,7 @@ mod tests {
         let names: Vec<&str> = def.params.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(
             names,
-            ["device", "gain", "smoothing", "source", "file", "playing", "loop", "muted"]
+            ["device", "gain", "smoothing", "source", "file", "playing", "loop", "muted", "slot"]
         );
         assert_eq!(
             def.param("device").map(|p| p.type_),
@@ -53,5 +56,6 @@ mod tests {
         );
         // Old project: the default source stays the device.
         assert_eq!(def.param("source").map(|p| p.default.clone()), Some(ParamValue::Int(0)));
+        assert_eq!(def.param("slot").map(|p| p.default.clone()), Some(ParamValue::Int(1)));
     }
 }

@@ -82,6 +82,18 @@ impl Host for MemoryHost {
         apply_commands(&mut self.history, commands)
     }
 
+    /// Simulated audio devices (the real host lists the ones of the machine).
+    fn node_details(&mut self, node: NodeId) -> Option<Value> {
+        let kind = self.history.graph().node(node)?.kind.clone();
+        (kind == "audio.analysis").then(|| {
+            projekt_mcp::audio_sources_json(&[
+                ("system output".to_string(), "system output"),
+                ("output: OUT 1-2 (BEHRINGER UMC 404HD 192k)".to_string(), "output captured in loopback"),
+                ("IN 1-2 (BEHRINGER UMC 404HD 192k)".to_string(), "input"),
+            ])
+        })
+    }
+
     fn errors(&mut self) -> ErrorReport {
         if let Err(note) = self.evaluate() {
             return ErrorReport { errors: vec![], note: Some(note) };
@@ -547,6 +559,18 @@ async fn create_shader_glsl() {
     assert!(j["error"].is_null(), "{j}");
     let g = graph(&b).await;
     assert_eq!(g["nodes"][j["id"].as_u64().unwrap().to_string()]["kind"], "texture.glsl");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_shader_material() {
+    let b = bench(false).await;
+    let code = "fn material(s: Surface) -> vec4<f32> { return s.couleur; }";
+    let j = json_of(&call(&b, "create_shader", json!({"language": "material", "code": code, "name": "Matiere"})).await);
+    assert_eq!(j["created"], true);
+    let g = graph(&b).await;
+    let node = &g["nodes"][j["id"].as_u64().unwrap().to_string()];
+    assert_eq!(node["kind"], "geometry.shader_material");
+    assert_eq!(node["params"]["code"], json!({"Text": code}));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1214,4 +1238,52 @@ async fn p1_nodes_are_described_and_creatable() {
     assert_eq!(j["applied"], true);
     assert_eq!(j["created_ids"].as_array().unwrap().len(), P1_NODES.len());
     assert_eq!(node_count(&graph(&b).await), P1_NODES.len());
+}
+
+#[tokio::test]
+async fn describe_node_of_an_audio_analysis_lists_the_sources_to_write_in_device() {
+    let b = bench(false).await;
+    let j = json_of(&call(&b, "apply_commands", json!({"commands": [{"op": "add_node", "kind": "audio.analysis", "ref": "a"}]})).await);
+    let a = batch_ids(&j)[0];
+    let d = json_of(&call(&b, "describe_node", json!({"node": a})).await);
+    let devices: Vec<&str> = d["details"]["sources"].as_array().expect("sources").iter().map(|s| s["device"].as_str().unwrap()).collect();
+    assert_eq!(devices, ["system output", "output: OUT 1-2 (BEHRINGER UMC 404HD 192k)", "IN 1-2 (BEHRINGER UMC 404HD 192k)"]);
+    // The listed value is accepted as is by the `device` parameter.
+    let set = call(&b, "set_params", json!({"settings": [{"node": a, "param": "device", "value": devices[2]}]})).await;
+    assert!(!is_error(&set), "{set:?}");
+    let d = json_of(&call(&b, "describe_node", json!({"node": a})).await);
+    let value = d["params"].as_array().unwrap().iter().find(|p| p["id"] == "device").unwrap()["value"].clone();
+    assert_eq!(value, devices[2]);
+}
+
+/// Node types added by the P2 batch (image, channels, 3D, camera, sharing, recording).
+const P2_NODES: [&str; 31] = [
+    "texture.tile", "texture.remap", "texture.channel_mix", "texture.math", "texture.luma_blur", "texture.convolve",
+    "texture.optical_flow", "texture.ssao", "texture.camera",
+    "channels.pattern", "channels.keyframes", "channels.to_texture", "channels.spring", "channels.delay", "channels.limit",
+    "channels.switch", "channels.merge", "channels.fan", "channels.keyboard", "channels.mouse",
+    "geometry.line", "geometry.circle", "geometry.sweep", "geometry.extrude", "geometry.text", "geometry.shader_material",
+    "output.file", "output.ndi", "output.spout", "output.v4l2loopback",
+    "texture.render3d",
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn describe_capabilities_lists_every_p2_node_and_apply_commands_creates_each() {
+    let b = bench(false).await;
+    let r = json_of(&call(&b, "describe_capabilities", json!({})).await);
+    let types = r["node_types"].as_array().unwrap();
+    for kind in P2_NODES {
+        assert!(types.iter().any(|t| t["id"] == kind), "missing from describe_capabilities: {kind}");
+    }
+    let commands: Vec<Value> = P2_NODES
+        .iter()
+        .enumerate()
+        .map(|(i, kind)| json!({"op": "add_node", "kind": kind, "ref": format!("n{i}"), "position": [i as f64 * 40.0, 0.0]}))
+        .collect();
+    let applied = call(&b, "apply_commands", json!({ "commands": commands })).await;
+    assert!(!is_error(&applied), "{applied:?}");
+    let j = json_of(&applied);
+    assert_eq!(j["applied"], true);
+    assert_eq!(j["created_ids"].as_array().unwrap().len(), P2_NODES.len());
+    assert_eq!(node_count(&graph(&b).await), P2_NODES.len());
 }

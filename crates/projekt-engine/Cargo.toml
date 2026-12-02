@@ -8,8 +8,9 @@ license.workspace = true
 
 [features]
 # Lecture vidéo (ffmpeg système sous Linux, voir docs/video-v3.md). Sans elle, le nœud
-# texture.video existe mais signale que la vidéo n'est pas compilée.
-video = ["dep:projekt-video", "projekt-video/ffmpeg"]
+# texture.video existe mais signale que la vidéo n'est pas compilée. The camera input
+# (`texture.camera`, projekt-video's `camera` module) needs no ffmpeg and is always built.
+video = ["projekt-video/ffmpeg"]
 
 [dependencies]
 projekt-i18n = { path = "../projekt-i18n" }
@@ -25,7 +26,7 @@ ab_glyph = "0.2"
 epaint_default_fonts = "0.37"
 inventory.workspace = true
 gltf.workspace = true
-projekt-video = { path = "../projekt-video", optional = true }
+projekt-video = { path = "../projekt-video" }
 # État Ableton (Projekt Link) lu par les nœuds `ableton.*` ; absent en headless, injectable.
 projekt-link = { path = "../projekt-link" }
 # Entrée audio (cpal) et analyse des bandes, pour le nœud `audio.analyse` ; ouverte seulement
@@ -36,6 +37,29 @@ projekt-audio = { path = "../projekt-audio" }
 midir = "=0.11.1"
 # OSC encoding and decoding (`channels.osc_in`, `channels.osc_out`).
 rosc = "0.11"
+# Keyframes of `channels.keyframes`: stored as JSON text in a parameter.
+serde_json.workspace = true
+
+# NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
+# starts without it and says clearly what to install.
+libloading = "0.8.9"
+
+# v4l2loopback output (`share::v4l2`): open, ioctl and write on /dev/videoN.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
+
+# Spout (`share::spout`): DX11 shared texture and the shared memory of the Spout sender list.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 # Messages OSC simulés pour les tests des nœuds Ableton (`tests::ableton_simule`).

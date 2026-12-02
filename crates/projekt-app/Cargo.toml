@@ -20,6 +20,8 @@ video = ["projekt-engine/video"]
 projekt-i18n = { path = "../projekt-i18n" }
 projekt-graph = { path = "../projekt-graph" }
 projekt-engine = { path = "../projekt-engine" }
+# Camera list of the `texture.camera` parameters panel and of the MCP (`camera` module, no ffmpeg).
+projekt-video = { path = "../projekt-video" }
 projekt-link = { path = "../projekt-link" }
 projekt-audio = { path = "../projekt-audio" }
 projekt-mcp = { path = "../projekt-mcp" }
@@ -30,6 +32,7 @@ wgpu.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 image.workspace = true
 dirs.workspace = true
+log.workspace = true
 rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true

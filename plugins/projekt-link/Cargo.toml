@@ -15,3 +15,5 @@ path = "src/lib.rs"
 [dependencies]
 # Table de traduction partagee avec l'application (sans dependance externe).
 projekt-i18n = { path = "../../crates/projekt-i18n" }
+# Analyse par bandes partagee avec Projekt (sans dependance) : memes valeurs que l'analyse locale.
+projekt-dsp = { path = "../../crates/projekt-dsp" }

@@ -51,7 +51,16 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_channels", include_str!("../locales/fr/nodes_channels.toml")),
         ("nodes_io", include_str!("../locales/fr/nodes_io.toml")),
         ("nodes_geometry", include_str!("../locales/fr/nodes_geometry.toml")),
+        ("nodes_p2_geometry", include_str!("../locales/fr/nodes_p2_geometry.toml")),
+        ("nodes_p2_image", include_str!("../locales/fr/nodes_p2_image.toml")),
         ("nodes_p2_image nodes_p2_channels_signal nodes_p2_channels_routing nodes_p2_geometry nodes_p2_materials nodes_optical_flow nodes_camera nodes_share nodes_export", include_str!("../locales/fr/nodes_p2_image nodes_p2_channels_signal nodes_p2_channels_routing nodes_p2_geometry nodes_p2_materials nodes_optical_flow nodes_camera nodes_share nodes_export.toml")),
+        ("nodes_p2_materials", include_str!("../locales/fr/nodes_p2_materials.toml")),
+        ("nodes_p2_channels_signal", include_str!("../locales/fr/nodes_p2_channels_signal.toml")),
+        ("nodes_p2_channels_routing", include_str!("../locales/fr/nodes_p2_channels_routing.toml")),
+        ("nodes_optical_flow", include_str!("../locales/fr/nodes_optical_flow.toml")),
+        ("nodes_camera", include_str!("../locales/fr/nodes_camera.toml")),
+        ("nodes_share", include_str!("../locales/fr/nodes_share.toml")),
+        ("nodes_export", include_str!("../locales/fr/nodes_export.toml")),
     ],
 }];
 

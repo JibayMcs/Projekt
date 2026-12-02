@@ -88,6 +88,8 @@ enum Tab {
 
 enum Act {
     New,
+    /// Opens the "Exporter la vidéo…" window.
+    ExportVideo,
     Open,
     Save,
     SaveUnder,
@@ -259,6 +261,8 @@ pub struct App {
     remote: Remote,
     /// Scene being read in the background: (number, file, expected result).
     loading_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
+    /// Audio diagnostic being built in the background, copied to the clipboard when it arrives.
+    pending_audio_diagnostic: Option<Receiver<String>>,
     /// "Ableton" window (slots and scenes) open.
     window_ableton: bool,
     /// "Performance" window (GPU cost per node) open.
@@ -267,6 +271,8 @@ pub struct App {
     show_costs: bool,
     /// Ableton settings being edited in the window, applied by "Apply".
     ableton_edit: Option<Ableton>,
+    /// Keyboard and mouse state read by the `channels.keyboard` and `channels.mouse` nodes.
+    channel_input: crate::channels_input::ChannelInput,
     /// Audio input devices offered by the audio analysis panel, and their refresh.
     /// Devices offered by `audio.analysis`, with their category (played sound or input).
     audio_devices: Vec<(String, projekt_audio::DeviceKind)>,
@@ -305,6 +311,8 @@ pub struct App {
     rect_up: Option<Rect>,
     /// "Audio source" list of the panel, captured for the test helper (`None` outside tests).
     rect_source_audio: Option<Rect>,
+    /// "Exporter la vidéo…" window (offline export in a background thread).
+    export_window: crate::export_window::ExportWindow,
 }
 
 impl App {
@@ -363,6 +371,7 @@ impl App {
         let mep = config.layout();
         let engine = Engine::new(rs.device.clone(), rs.queue.clone());
         let info = rs.adapter.get_info();
+        crate::journal::session_header(&format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type), project.path.as_deref());
         // Mode: `PROJEKT_PREVIEW` variable (session only), else the configuration, else "On hover".
         let mode = std::env::var("PROJEKT_PREVIEW")
             .ok()
@@ -399,6 +408,7 @@ impl App {
             lines_tree: Vec::new(),
             rect_up: None,
             rect_source_audio: None,
+            export_window: Default::default(),
             hover: None,
             previews_animated: BTreeSet::new(),
             curves: ChannelHistory::default(),
@@ -442,10 +452,12 @@ impl App {
             ports_occupied,
             remote: Remote::default(),
             loading_scene: None,
+            pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
             show_costs: true,
             ableton_edit: None,
+            channel_input: Default::default(),
             audio_devices: Vec::new(),
             silences: crate::audio_diagnostics::Silences::default(),
             devices_maj: None,
@@ -727,6 +739,7 @@ impl App {
             Replacement::Open(path) => match Project::open(&path) {
                 Ok(p) => {
                     self.replace_project(p);
+                    crate::journal::project_opened(Some(&path));
                     self.report(projekt_i18n::t!("toast.project.opened", path = path.display()));
                 }
                 Err(e) => self.report(e),
@@ -1209,6 +1222,10 @@ impl App {
                 Some(c) => self.save(&c),
                 None => self.run(ctx, Act::SaveUnder),
             },
+            Act::ExportVideo => {
+                let r = self.project.history.graph().resolution();
+                self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
+            }
             Act::SaveUnder => {
                 let base = self
                     .project
@@ -1552,6 +1569,11 @@ impl App {
                         ui.close();
                     }
                 }
+                ui.separator();
+                if ui.button(projekt_i18n::t!("export.menu.item")).on_hover_text(projekt_i18n::t!("export.menu.tooltip")).clicked() {
+                    actions.push(Act::ExportVideo);
+                    ui.close();
+                }
             });
             ui.menu_button(projekt_i18n::t!("menu.edit.title"), |ui| {
                 if ui.add_enabled(self.project.history.can_undo(), egui::Button::new(projekt_i18n::t!("menu.edit.undo"))).clicked() {
@@ -1620,6 +1642,25 @@ impl App {
                     .clicked()
                 {
                     actions.push(Act::Help);
+                    ui.close();
+                }
+                ui.separator();
+                if ui
+                    .button(projekt_i18n::t!("menu.help.open_journal.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.help.open_journal.tooltip"))
+                    .clicked()
+                {
+                    if let Err(e) = crate::journal::open_folder() {
+                        self.report(projekt_i18n::t!("toast.journal.open_failed", error = e));
+                    }
+                    ui.close();
+                }
+                if ui
+                    .button(projekt_i18n::t!("menu.help.copy_audio_diagnostic.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.help.copy_audio_diagnostic.tooltip"))
+                    .clicked()
+                {
+                    self.request_audio_diagnostic(ui.ctx());
                     ui.close();
                 }
                 ui.separator();
@@ -2222,6 +2263,7 @@ impl App {
                     }
                     let current = node.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let file = crate::audio_diagnostics::mode_file(node.params.get("source"));
+                    let link = crate::audio_diagnostics::mode_link(node.params.get("source"));
                     if node.kind == "audio.analysis" {
                         // The source is set in the "Audio source" list (device parameter).
                         if p.id == "source" {
@@ -2229,6 +2271,10 @@ impl App {
                         }
                         // File mode settings are only shown in File mode.
                         if !file && matches!(p.id.as_str(), "file" | "playing" | "loop" | "muted") {
+                            continue;
+                        }
+                        // The slot is only used by the Ableton source.
+                        if !link && p.id == "slot" {
                             continue;
                         }
                     }
@@ -2279,34 +2325,65 @@ impl App {
                             _ => String::new(),
                         };
                         ui.label(projekt_i18n::t!("panel.params.audio.analyzed_sound"));
+                        let ableton = crate::audio_diagnostics::ableton_slots(self.engine.ableton(), self.main().history.graph().ableton());
+                        let slot = match node.params.get("slot") {
+                            Some(ParamValue::Int(v)) => (*v).clamp(1, SLOTS as i32) as u8,
+                            _ => 1,
+                        };
+                        let mode = SourceMode { file, link: link.then_some(slot) };
                         let (choice, rect) = ui
-                            .add_enabled_ui(!bound, |ui| choice_source_audio(ui, n, &current, file, &self.audio_devices))
+                            .add_enabled_ui(!bound, |ui| choice_source_audio(ui, n, &current, mode, &self.audio_devices, &ableton))
                             .inner;
                         self.rect_source_audio = self.gui_test.is_some().then_some(rect);
                         ui.add(egui::Label::new(egui::RichText::new(help_source_audio()).small().color(theme::TEXT_SOFT)).wrap());
                         if !file && let Some(level) = self.engine.channels(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
                             crate::audio_diagnostics::level_meter(ui, ui.available_width(), level, 8.0);
                             if self.silences.alert(n, Instant::now()) {
-                                let message = crate::audio_diagnostics::message_alert(&current);
+                                let detected = crate::audio_diagnostics::ableton_detected(self.engine.ableton());
+                                let message = crate::audio_diagnostics::message_alert(&current, detected);
                                 diagnostic(ui, &projekt_i18n::t!("panel.params.audio.no_sound"), &message, theme::WARNING, theme::WARNING);
                             }
                         }
                         ui.add_space(4.0);
+                        let mut set_source = |history: &mut _, source: i32| {
+                            if let Err(e) = sync::set(history, n, "source", ParamValue::Int(source), self.gesture) {
+                                errors.push(e);
+                            }
+                        };
                         match choice {
                             None => None,
                             Some(ChoiceAudio::File) => {
-                                if !file && let Err(e) = sync::set(&mut self.project.history, n, "source", ParamValue::Int(crate::audio_diagnostics::SOURCE_FILE), self.gesture) {
+                                if !file {
+                                    set_source(&mut self.project.history, crate::audio_diagnostics::SOURCE_FILE);
+                                }
+                                None
+                            }
+                            Some(ChoiceAudio::Link(chosen)) => {
+                                if !link {
+                                    set_source(&mut self.project.history, crate::audio_diagnostics::SOURCE_LINK);
+                                }
+                                if chosen != slot && let Err(e) = sync::set(&mut self.project.history, n, "slot", ParamValue::Int(chosen as i32), self.gesture) {
                                     errors.push(e);
                                 }
                                 None
                             }
                             Some(ChoiceAudio::Device(name)) => {
-                                if file && let Err(e) = sync::set(&mut self.project.history, n, "source", ParamValue::Int(crate::audio_diagnostics::SOURCE_DEVICE), self.gesture) {
-                                    errors.push(e);
+                                if file || link {
+                                    set_source(&mut self.project.history, crate::audio_diagnostics::SOURCE_DEVICE);
                                 }
                                 (name != current).then(|| ParamValue::Text(name))
                             }
                         }
+                    } else if crate::export_window::has_button(&node.kind, &p.id) {
+                        crate::export_window::record_button(ui, &current, !bound)
+                    } else if crate::share_input::has_list(&node.kind, &p.id) {
+                        crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound)
+                    } else if crate::camera_input::has_list(&node.kind, &p.id) {
+                        let device = match node.params.get("device") {
+                            Some(ParamValue::Text(t)) => t.clone(),
+                            _ => String::new(),
+                        };
+                        crate::camera_input::list_widget(ui, n, p, &current, &device, !bound)
                     } else {
                         let mut request = false;
                         let r = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner;
@@ -2380,6 +2457,34 @@ impl App {
             self.silences.follow(n, level, now);
         }
         self.silences.keep(&analyses);
+    }
+
+    /// Starts the audio diagnostic in the background (the audio devices are slow to list); a
+    /// request already pending is kept.
+    fn request_audio_diagnostic(&mut self, ctx: &egui::Context) {
+        if self.pending_audio_diagnostic.is_none() {
+            let ctx = ctx.clone();
+            self.pending_audio_diagnostic = Some(crate::journal::request_audio_diagnostic(move || ctx.request_repaint()));
+        }
+        self.report(projekt_i18n::t!("toast.audio_diagnostic.running"));
+    }
+
+    /// Copies the audio diagnostic to the clipboard once it has been built.
+    fn receive_audio_diagnostic(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.pending_audio_diagnostic else { return };
+        let text = match rx.try_recv() {
+            Ok(text) => Some(text),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        self.pending_audio_diagnostic = None;
+        match text {
+            Some(text) => {
+                ctx.copy_text(text);
+                self.report(projekt_i18n::t!("toast.audio_diagnostic.copied"));
+            }
+            None => self.report(projekt_i18n::t!("toast.audio_diagnostic.failed")),
+        }
     }
 
     /// Opens the file dialog (system portal) in a thread: the UI does not
@@ -2716,6 +2821,7 @@ impl App {
     /// by its `screen` parameter (index of winit's `available_monitors()`).
     fn show_outputs(&mut self, ctx: &egui::Context) {
         let black = self.remote.black;
+        self.channel_input.begin_output();
         let nodes = self.nodes_output();
         self.outputs.retain(|n, _| nodes.contains(n));
         for n in nodes {
@@ -2731,10 +2837,12 @@ impl App {
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
+                let window = ui.max_rect();
                 ui.ctx().input(|i| {
                     close |= i.viewport().close_requested();
                     toggle |= i.key_pressed(Key::F11);
                     quit |= f.fullscreen && i.key_pressed(Key::Escape);
+                    self.channel_input.observe_output(i, i.viewport().focused.unwrap_or(false), window);
                 });
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
                     let area = ui.max_rect();
@@ -2849,6 +2957,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        // Keyboard of the editor counts only while its window has the focus and no text is typed.
+        let typing = ctx.egui_wants_keyboard_input();
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        ctx.input(|i| self.channel_input.observe_editor(i, focused && !typing));
         // Frame rate limit changed in the toolbar: surface presentation and memory.
         if self.limit_frame_rate != self.limit_surface {
             frame.set_wgpu_surface_config(self.limit_frame_rate.surface());
@@ -2955,6 +3067,7 @@ impl eframe::App for App {
         let time = self.settings.clock.time(now);
         self.sync_ableton();
         self.receive_scene();
+        self.receive_audio_diagnostic(&ctx);
 
         // Pending code to send, then graph to editor, evaluation and previews.
         self.send_code(false);
@@ -2983,7 +3096,9 @@ impl eframe::App for App {
         // the mode, at a limited rate. `PROJEKT_PREVIEWS=all` keeps the old behavior.
         let old = self.previews_all;
         self.hover = self.node_hovered(&ctx);
-        let outputs = self.nodes_output();
+        // Sharing outputs (NDI, Spout, v4l2loopback) send every frame, shown or not.
+        let mut outputs = self.nodes_output();
+        outputs.extend(self.project.history.graph().nodes().filter(|n| crate::share_input::SENDING_KINDS.contains(&n.kind.as_str())).map(|n| n.id));
         let visible = if old { Vec::new() } else { self.nodes_a_preview() };
         let without_image: Vec<NodeId> = if old { Vec::new() } else { visible.iter().copied().filter(|n| self.awaits_image(*n)).collect() };
         let hover = self.hover.filter(|n| self.project.history.graph().node(*n).is_some());
@@ -3010,6 +3125,7 @@ impl eframe::App for App {
         if previews_due {
             to_evaluate.extend(needs.animated.iter().copied());
         }
+        self.engine.set_input(self.channel_input.frame());
         match self.engine.evaluate(self.project.history.graph(), time, &to_evaluate) {
             Ok(r) => evaluated += r.recomputed.len(),
             Err(e) => self.report(e.to_string()),
@@ -3108,6 +3224,10 @@ impl eframe::App for App {
         self.remember_layout(&ctx);
         self.show_window_ableton(&ctx);
         self.show_window_performance(&ctx);
+        {
+            let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+            self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref());
+        }
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
         self.window_confirmation(&ctx);
@@ -3397,6 +3517,11 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
                     })
                     .inner;
                 change.then_some(ParamValue::Text(x))
+            } else if p.id == "keys" {
+                // Keys of `channels.keyframes`: JSON text and its small curve editor.
+                let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
+                change |= crate::keyframes_editor::show(ui, &mut x);
+                change.then_some(ParamValue::Text(x))
             } else {
                 ui.add(egui::TextEdit::singleline(&mut x).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
             }
@@ -3408,7 +3533,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
 
 /// Help under the "Audio source" list: the external sound card case.
 fn help_source_audio() -> String {
-    projekt_i18n::t!("param.audio.device.tooltip")
+    format!("{}\n\n{}", projekt_i18n::t!("param.audio.device.tooltip"), projekt_i18n::t!("param.audio.device.asio_help"))
 }
 
 /// Choice made in the "Audio source" list of an `audio.analysis`.
@@ -3417,6 +3542,21 @@ enum ChoiceAudio {
     Device(String),
     /// File mode (set afterwards with "Browse...").
     File,
+    /// Ableton source: the analysis of Projekt Link FX on this slot.
+    Link(u8),
+}
+
+/// Current source of an `audio.analysis` for its list: file, Ableton slot, or else the device.
+#[derive(Clone, Copy)]
+struct SourceMode {
+    file: bool,
+    link: Option<u8>,
+}
+
+impl SourceMode {
+    fn device(self) -> bool {
+        !self.file && self.link.is_none()
+    }
 }
 
 /// Entry of the "Audio source" list designated by the stored value `current`: the name itself
@@ -3437,16 +3577,40 @@ fn groups_source(list: &[(String, DeviceKind)]) -> (Vec<&str>, Vec<&str>) {
     (outputs, inputs)
 }
 
+/// Entries of the Ableton group: the slots seen (`seen`, with their text) and the current slot
+/// of the node if it is not seen (marked waiting), in slot order.
+fn entries_ableton(seen: &[(u8, String)], current: Option<u8>) -> Vec<(u8, String)> {
+    let mut entries = seen.to_vec();
+    if let Some(slot) = current
+        && !entries.iter().any(|(n, _)| *n == slot)
+    {
+        entries.push((slot, projekt_i18n::t!("audio.source.ableton_slot_waiting", slot = slot)));
+        entries.sort_by_key(|(n, _)| *n);
+    }
+    entries
+}
+
 /// "Audio source" list of an `audio.analysis`, grouped: the sound played by the machine (outputs),
-/// the inputs (microphone, sound card), then the File mode. An old monitor name is shown as
-/// the output it designates; a truly unknown name stays selected, marked "unavailable".
-/// Returns the choice made on this frame, if any.
-fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: bool, list: &[(String, DeviceKind)]) -> (Option<ChoiceAudio>, Rect) {
+/// the inputs (microphone, sound card), Ableton (the slots of Projekt Link FX, `ableton`), then
+/// the File mode. An old monitor name is shown as the output it designates; a truly unknown name
+/// stays selected, marked "unavailable". Returns the choice made on this frame, if any.
+fn choice_source_audio(
+    ui: &mut egui::Ui,
+    node: NodeId,
+    current: &str,
+    mode: SourceMode,
+    list: &[(String, DeviceKind)],
+    ableton: &[(u8, String)],
+) -> (Option<ChoiceAudio>, Rect) {
+    let file = mode.file;
     let input_default = projekt_i18n::t!("param.audio.device.default_input");
     let input = input_source(current, list, projekt_audio::display_name);
     let known = current.is_empty() || input.is_some();
+    let slots = entries_ableton(ableton, mode.link);
     let text = if file {
         projekt_i18n::t!("param.audio.source.file.label")
+    } else if let Some(slot) = mode.link {
+        slots.iter().find(|(n, _)| *n == slot).map(|(_, t)| t.clone()).unwrap_or_default()
     } else if current.is_empty() {
         input_default.clone()
     } else if let Some(name) = &input {
@@ -3455,7 +3619,7 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
         projekt_i18n::t!("param.audio.device.unavailable", current = current)
     };
     // List entry that designates the value (old name included): the only one selected.
-    let designated = input.as_deref().filter(|_| !file);
+    let designated = input.as_deref().filter(|_| mode.device());
     let (outputs, inputs) = groups_source(list);
     let width = (ui.available_width() - 8.0).max(80.0);
     let mut chosen = None;
@@ -3468,7 +3632,7 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
         }
         ui.separator();
         ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.source.inputs")).strong());
-        if ui.selectable_label(!file && current.is_empty(), &input_default).clicked() {
+        if ui.selectable_label(mode.device() && current.is_empty(), &input_default).clicked() {
             chosen = Some(ChoiceAudio::Device(String::new()));
         }
         for name in inputs {
@@ -3479,7 +3643,18 @@ fn choice_source_audio(ui: &mut egui::Ui, node: NodeId, current: &str, file: boo
         if !known {
             ui.separator();
             ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.device.unavailable_label")).strong());
-            ui.add_enabled(false, egui::Button::selectable(!file, projekt_i18n::t!("param.audio.device.unavailable", current = current)));
+            ui.add_enabled(false, egui::Button::selectable(mode.device(), projekt_i18n::t!("param.audio.device.unavailable", current = current)));
+        }
+        ui.separator();
+        let help = projekt_i18n::t!("audio.source.ableton_tooltip");
+        ui.label(egui::RichText::new(projekt_i18n::t!("audio.source.ableton_group")).strong()).on_hover_text(&help);
+        if slots.is_empty() {
+            ui.weak(projekt_i18n::t!("audio.source.ableton_none"));
+        }
+        for (slot, label) in &slots {
+            if ui.selectable_label(mode.link == Some(*slot), label).on_hover_text(&help).clicked() {
+                chosen = Some(ChoiceAudio::Link(*slot));
+            }
         }
         ui.separator();
         let help = projekt_i18n::t!("param.audio.source.file.tooltip");
@@ -3497,6 +3672,17 @@ mod tests {
 
     fn add_color(h: &mut History, x: f32) -> NodeId {
         h.apply(Command::AddNode { kind: "texture.color".into(), position: [x, 0.0], name: None }).unwrap().created.unwrap()
+    }
+
+    #[test]
+    fn ableton_entries_keep_the_current_slot_even_unseen() {
+        let seen = vec![(2u8, "Ableton, slot 2".to_string()), (9, "Ableton, slot 9 : Basse".to_string())];
+        assert_eq!(entries_ableton(&seen, None), seen);
+        assert_eq!(entries_ableton(&seen, Some(9)), seen);
+        let with_current = entries_ableton(&seen, Some(5));
+        assert_eq!(with_current.iter().map(|(n, _)| *n).collect::<Vec<_>>(), vec![2, 5, 9]);
+        assert_eq!(with_current[1].1, "Ableton, slot 5 (en attente du plugin)");
+        assert_eq!(entries_ableton(&[], Some(1)).len(), 1);
     }
 
     /// Test list: system output, a specific output, an input and a second input.

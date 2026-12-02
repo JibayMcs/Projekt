@@ -549,7 +549,7 @@ impl View<'_> {
                     Some(ParamValue::Text(t)) => t.clone(),
                     _ => String::new(),
                 };
-                let message = crate::audio_diagnostics::message_alert(&device);
+                let message = crate::audio_diagnostics::message_alert(&device, crate::audio_diagnostics::ableton_detected(self.engine.ableton()));
                 text_fixed(ui, mini.x, egui::RichText::new(message).small().color(theme::WARNING));
             }
         }

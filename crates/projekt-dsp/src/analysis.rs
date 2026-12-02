@@ -1,13 +1,12 @@
-//! Analysis of a mono audio stream, outside the render: windowed FFT (Hann), three bands, RMS
-//! level and attack detection by spectral flux with an adaptive threshold.
+//! Analysis of a mono audio stream: windowed FFT (Hann), three bands, RMS level and attack
+//! detection by spectral flux with an adaptive threshold.
 //!
 //! A measure is produced every [`STEP`] samples, from a sliding window of [`WINDOW`] samples.
-//! The analyzer does no I/O: it is tested on synthetic signals (see the tests at the bottom of
-//! this file).
+//! The analyzer does no I/O and allocates nothing after [`Analyzer::new`]: it runs as well in an
+//! analysis thread of Projekt as in the audio thread of the plugin. It is tested on synthetic
+//! signals (see the tests at the bottom of this file).
 
-use realfft::num_complex::Complex;
-use realfft::{RealFftPlanner, RealToComplex};
-use std::sync::Arc;
+use crate::fft::Fft;
 
 /// Size of the FFT window, in samples.
 pub const WINDOW: usize = 1024;
@@ -21,8 +20,9 @@ const BANDS_HZ: [(f32, f32); 3] = [(20.0, 250.0), (250.0, 2500.0), (2500.0, 1600
 const GAIN_FLOOR: f32 = 0.02;
 /// Time constant of the automatic gain release (seconds). Slow, hence smooth.
 const GAIN_RELEASE_S: f32 = 2.0;
-/// Time constant of the decay of a displayed attack (seconds).
-const ATTACK_DECAY_S: f32 = 0.15;
+/// Time constant of the decay of a displayed attack (seconds). Public: a receiver that holds the
+/// last measure between two messages extrapolates the attacks with it.
+pub const ATTACK_DECAY_S: f32 = 0.15;
 /// Minimum delay between two attacks of the same band (seconds).
 const REFRACTORY_S: f32 = 0.08;
 /// Weight of the current sample in the adaptive mean and variance of the flux.
@@ -46,18 +46,45 @@ pub struct Measure {
     pub attacks: [f32; 3],
 }
 
-/// Analyzer of a mono stream. It keeps the state of the bands (gain, flux, attacks) from one step to the next.
-pub struct Analyzer {
-    fft: Arc<dyn RealToComplex<f32>>,
+impl Measure {
+    /// The values in the order of [`crate::CHANNEL_NAMES`].
+    pub fn values(&self) -> [f32; crate::VALUE_COUNT] {
+        let [bass, mids, treble] = self.bands;
+        let [bass_attack, mids_attack, treble_attack] = self.attacks;
+        [bass, mids, treble, self.level, bass_attack, mids_attack, treble_attack]
+    }
+
+    /// Measure from values in the order of [`crate::CHANNEL_NAMES`].
+    pub fn from_values(v: [f32; crate::VALUE_COUNT]) -> Self {
+        Self { bands: [v[0], v[1], v[2]], level: v[3], attacks: [v[4], v[5], v[6]] }
+    }
+}
+
+/// Magnitude spectrum of a windowed block: the analyzer only needs `|X[k]|` for the bins
+/// `0..=WINDOW / 2`, unnormalized (see [`Fft`], the implementation used by [`Analyzer::new`]).
+pub trait Spectrum {
+    /// Writes `|X[k]|` of `input` ([`WINDOW`] samples) into `out` (`WINDOW / 2 + 1` values).
+    fn magnitudes(&mut self, input: &[f32], out: &mut [f32]);
+}
+
+impl Spectrum for Fft {
+    fn magnitudes(&mut self, input: &[f32], out: &mut [f32]) {
+        Fft::magnitudes(self, input, out);
+    }
+}
+
+/// Analyzer of a mono stream. It keeps the state of the bands (gain, flux, attacks) from one step
+/// to the next. `S` computes the spectrum: the hand-written [`Fft`] by default.
+pub struct Analyzer<S = Fft> {
+    fft: S,
     /// Samples waiting for a complete step.
     pending: Vec<f32>,
     /// Last `WINDOW` samples.
     signal: Vec<f32>,
     /// Hann window.
     hann: Vec<f32>,
-    /// FFT input (windowed) and complex output.
+    /// FFT input (windowed).
     input: Vec<f32>,
-    spectrum: Vec<Complex<f32>>,
     /// Linear magnitudes (scale: amplitude of a sine, see `process_step`) and previous ones.
     mags: Vec<f32>,
     prev_mags: Vec<f32>,
@@ -80,12 +107,16 @@ pub struct Analyzer {
 }
 
 impl Analyzer {
-    /// Analyzer for a stream at `sample_rate` Hz.
+    /// Analyzer for a stream at `sample_rate` Hz. Allocates its buffers here, never afterwards.
     pub fn new(sample_rate: u32) -> Self {
+        Self::with_spectrum(sample_rate, Fft::new(WINDOW))
+    }
+}
+
+impl<S: Spectrum> Analyzer<S> {
+    /// Analyzer for a stream at `sample_rate` Hz whose spectrum is computed by `fft`.
+    pub fn with_spectrum(sample_rate: u32, fft: S) -> Self {
         let sample_rate = sample_rate.max(1) as f32;
-        let fft = RealFftPlanner::<f32>::new().plan_fft_forward(WINDOW);
-        let input = fft.make_input_vec();
-        let spectrum = fft.make_output_vec();
         let bin_count = WINDOW / 2 + 1;
         let hz_per_bin = sample_rate / WINDOW as f32;
         let bins = BANDS_HZ.map(|(low, high)| {
@@ -101,8 +132,7 @@ impl Analyzer {
             hann: (0..WINDOW)
                 .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / WINDOW as f32).cos())
                 .collect(),
-            input,
-            spectrum,
+            input: vec![0.0; WINDOW],
             mags: vec![0.0; bin_count],
             prev_mags: vec![0.0; bin_count],
             bins,
@@ -122,13 +152,24 @@ impl Analyzer {
     pub fn push(&mut self, samples: &[f32]) -> Option<Measure> {
         let mut produced = None;
         for &e in samples {
-            self.pending.push(e);
-            if self.pending.len() == STEP {
-                produced = Some(self.process_step());
-                self.pending.clear();
+            if let Some(m) = self.push_sample(e) {
+                produced = Some(m);
             }
         }
         produced
+    }
+
+    /// Adds one mono sample. Returns the measure it completes, every [`STEP`] samples.
+    #[inline]
+    pub fn push_sample(&mut self, sample: f32) -> Option<Measure> {
+        // `pending` was created with a capacity of STEP and is cleared at STEP: no allocation.
+        self.pending.push(sample);
+        if self.pending.len() < STEP {
+            return None;
+        }
+        let m = self.process_step();
+        self.pending.clear();
+        Some(m)
     }
 
     /// Last measure produced (zero values before the first step).
@@ -147,13 +188,11 @@ impl Analyzer {
         for ((e, s), w) in self.input.iter_mut().zip(&self.signal).zip(&self.hann) {
             *e = s * w;
         }
-        self.fft
-            .process(&mut self.input, &mut self.spectrum)
-            .expect("FFT size fixed at construction");
+        self.fft.magnitudes(&self.input, &mut self.mags);
         // Scale: a sine of amplitude A gives a peak magnitude of about A / 2.
         let scale = 2.0 / WINDOW as f32;
-        for (m, c) in self.mags.iter_mut().zip(&self.spectrum) {
-            *m = c.norm() * scale;
+        for m in &mut self.mags {
+            *m *= scale;
         }
 
         let mut levels = [0.0f32; 3];
@@ -211,6 +250,93 @@ mod tests {
     use std::f32::consts::PI;
 
     const SR: u32 = 48_000;
+
+    /// Spectrum of the analysis before its extraction from `projekt-audio`: `realfft`.
+    struct RealFftReference {
+        fft: std::sync::Arc<dyn realfft::RealToComplex<f32>>,
+        input: Vec<f32>,
+        spectrum: Vec<realfft::num_complex::Complex<f32>>,
+    }
+
+    impl RealFftReference {
+        fn new() -> Self {
+            let fft = realfft::RealFftPlanner::<f32>::new().plan_fft_forward(WINDOW);
+            Self { input: fft.make_input_vec(), spectrum: fft.make_output_vec(), fft }
+        }
+    }
+
+    impl Spectrum for RealFftReference {
+        fn magnitudes(&mut self, input: &[f32], out: &mut [f32]) {
+            self.input.copy_from_slice(input);
+            self.fft.process(&mut self.input, &mut self.spectrum).unwrap();
+            for (m, c) in out.iter_mut().zip(&self.spectrum) {
+                *m = c.norm();
+            }
+        }
+    }
+
+    /// Known music-like signal: a bass line with a kick every 0.5 s, a chord in the mids, a
+    /// hi-hat burst every 0.25 s and silences in between.
+    fn known_signal(seconds: f32) -> Vec<f32> {
+        let mut seed = 7u32;
+        (0..(seconds * SR as f32) as usize)
+            .map(|i| {
+                let t = i as f32 / SR as f32;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
+                let beat = t % 0.5;
+                let kick = 0.6 * (-beat * 20.0).exp() * (2.0 * PI * 55.0 * t).sin();
+                let chord = if (1.0..2.5).contains(&t) {
+                    0.15 * ((2.0 * PI * 440.0 * t).sin() + (2.0 * PI * 554.0 * t).sin())
+                } else {
+                    0.0
+                };
+                let hat = if t % 0.25 < 0.01 { 0.3 * noise } else { 0.0 };
+                kick + chord + hat
+            })
+            .collect()
+    }
+
+    #[test]
+    fn same_measures_as_the_former_realfft_analysis() {
+        let signal = known_signal(3.0);
+        let mut computed = Analyzer::new(SR);
+        let mut reference = Analyzer::with_spectrum(SR, RealFftReference::new());
+        let mut steps = 0;
+        let mut attacks = 0;
+        for block in signal.chunks(STEP) {
+            let (Some(a), Some(b)) = (computed.push(block), reference.push(block)) else { continue };
+            steps += 1;
+            for (k, (x, y)) in a.values().iter().zip(b.values()).enumerate() {
+                assert!((x - y).abs() < 1e-4, "step {steps}, value {k}: {x} != {y}");
+            }
+            attacks += a.attacks.iter().filter(|&&v| v > 0.99).count();
+        }
+        assert!(steps > 500, "steps {steps}");
+        assert!(attacks > 5, "the known signal must trigger attacks ({attacks})");
+    }
+
+    #[test]
+    fn values_and_from_values_round_trip() {
+        let m = Measure { bands: [0.1, 0.2, 0.3], level: 0.4, attacks: [0.5, 0.6, 0.7] };
+        assert_eq!(m.values(), [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]);
+        assert_eq!(Measure::from_values(m.values()), m);
+    }
+
+    #[test]
+    fn sample_by_sample_equals_block_push() {
+        let signal = known_signal(0.5);
+        let mut by_block = Analyzer::new(SR);
+        let mut by_sample = Analyzer::new(SR);
+        for block in signal.chunks(STEP) {
+            let a = by_block.push(block);
+            let mut b = None;
+            for &x in block {
+                b = by_sample.push_sample(x).or(b);
+            }
+            assert_eq!(a, b);
+        }
+    }
 
     /// `seconds` of sine at `hz` and amplitude `amp`, analyzed step by step; returns the last measure.
     fn sine(a: &mut Analyzer, hz: f32, amp: f32, seconds: f32, offset: usize) -> Measure {

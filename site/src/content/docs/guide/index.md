@@ -22,6 +22,12 @@ Si vous découvrez Projekt, suivez les trois premières pages dans l'ordre. Elle
 - [Les nœuds et les liens](./noeuds-liens/) : relier, régler, et faire bouger un réglage avec une modulation.
 - [Écrire un shader](./shader/) : votre propre effet en quelques lignes (WGSL ou GLSL).
 - [Vidéo, scène 3D, rétroaction et datamosh](./video-3d-datamosh/) : les grands effets, et comment les utiliser.
+- [Image avancée](./image-avancee/) : tuiles, déformation, convolution, flux optique.
+- [Canaux avancés](./canaux-avances/) : motifs, clés d'animation, ressort, clavier et souris.
+- [3D : formes, texte et matériaux](./3d-formes-texte-materiaux/) : lignes, texte en volume, fil de fer, occlusion.
+- [Caméra et carte HDMI](./camera-et-carte-hdmi/) : une webcam ou une carte d'acquisition en direct.
+- [Partager l'image : NDI, Spout, v4l2loopback](./partage-image/) : Resolume, OBS, visio.
+- [Enregistrer et exporter une vidéo](./enregistrer-exporter-video/) : en direct ou hors ligne.
 - [Sortie et performance](./sortie-performance/) : l'écran, le projecteur, la fluidité.
 - [Exemples fournis](./exemples/) : ce que montrent les projets livrés avec Projekt.
 - [Questions fréquentes et dépannage](./depannage/) : écran noir, vidéo muette, pas de son analysé.

@@ -7,17 +7,124 @@ use crate::Engine;
 
 /// Headless engine. Without a GPU adapter, the test fails, unless the skip variable (see the README) is 1
 /// (machine without a GPU): the test is then explicitly skipped (`None`).
-pub(crate) fn engine() -> Option<Engine> {
+///
+/// The engine holds a shared slot of the GPU gate for its whole life: any number of tests use
+/// the GPU together, but never while a GPU budget test runs (see [`exclusive_engine`]).
+pub(crate) fn engine() -> Option<TestEngine> {
+    new_engine(GpuSlot::shared())
+}
+
+/// Engine for a GPU budget test (cost read through the GPU timestamps). The GPU runs the
+/// contexts of concurrent tests by time slices, and a timestamp pair spans the slices given to
+/// the other contexts: a pass that takes 3 ms then reads about 32 ms. This engine waits until no
+/// other test engine is alive and keeps new ones out until it is dropped, so the measurement
+/// is the cost of the node alone.
+pub(crate) fn exclusive_engine() -> Option<TestEngine> {
+    new_engine(GpuSlot::exclusive())
+}
+
+fn new_engine(slot: GpuSlot) -> Option<TestEngine> {
     match Engine::new_headless() {
         Ok(mut e) => {
             e.set_resolution(64, 36);
-            Some(e)
+            Some(TestEngine { engine: e, _slot: slot })
         }
         Err(err) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
             eprintln!("test skipped (PROJEKT_NO_GPU=1): {err}");
             None
         }
         Err(err) => panic!("no GPU adapter ({err}); set PROJEKT_NO_GPU=1 to skip these tests"),
+    }
+}
+
+/// Engine of a test, with its slot of the GPU gate (released after the engine is dropped).
+pub(crate) struct TestEngine {
+    engine: Engine,
+    _slot: GpuSlot,
+}
+
+impl std::ops::Deref for TestEngine {
+    type Target = Engine;
+    fn deref(&self) -> &Engine {
+        &self.engine
+    }
+}
+
+impl std::ops::DerefMut for TestEngine {
+    fn deref_mut(&mut self) -> &mut Engine {
+        &mut self.engine
+    }
+}
+
+/// State of the GPU gate: engines alive in shared slots, and whether a budget test holds (or is
+/// waiting for) the GPU alone.
+struct Gate {
+    shared: usize,
+    exclusive: bool,
+}
+
+static GATE: std::sync::Mutex<Gate> = std::sync::Mutex::new(Gate { shared: 0, exclusive: false });
+static GATE_CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+
+thread_local! {
+    /// Shared slots held by this thread: a test that already has an engine may open another
+    /// one even while a budget test waits (otherwise both would wait for each other).
+    static HELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn gate() -> std::sync::MutexGuard<'static, Gate> {
+    GATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn wait(g: std::sync::MutexGuard<'static, Gate>) -> std::sync::MutexGuard<'static, Gate> {
+    GATE_CHANGED.wait(g).unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+enum GpuSlot {
+    Shared,
+    Exclusive,
+}
+
+impl GpuSlot {
+    fn shared() -> Self {
+        let mut g = gate();
+        if HELD.get() == 0 {
+            while g.exclusive {
+                g = wait(g);
+            }
+        }
+        g.shared += 1;
+        HELD.set(HELD.get() + 1);
+        GpuSlot::Shared
+    }
+
+    fn exclusive() -> Self {
+        assert_eq!(HELD.get(), 0, "a GPU budget test must not hold another test engine");
+        let mut g = gate();
+        while g.exclusive {
+            g = wait(g);
+        }
+        // Taken at once so that no new engine starts, then wait for the running ones to end.
+        g.exclusive = true;
+        while g.shared > 0 {
+            g = wait(g);
+        }
+        GpuSlot::Exclusive
+    }
+}
+
+impl Drop for GpuSlot {
+    fn drop(&mut self) {
+        let mut g = gate();
+        match self {
+            GpuSlot::Shared => {
+                g.shared -= 1;
+                HELD.set(HELD.get().saturating_sub(1));
+            }
+            GpuSlot::Exclusive => g.exclusive = false,
+        }
+        drop(g);
+        GATE_CHANGED.notify_all();
     }
 }
 
@@ -761,7 +868,7 @@ mod usages_tests {
 
 #[test]
 fn heavy_node_comes_first_in_gpu_cost() {
-    let Some(mut e) = engine() else { return };
+    let Some(mut e) = exclusive_engine() else { return };
     if !e.gpu_timing_available() {
         eprintln!("test skipped: GPU timing queries unavailable");
         return;

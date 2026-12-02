@@ -8,10 +8,12 @@ license.workspace = true
 
 [dependencies]
 projekt-i18n = { path = "../projekt-i18n" }
+# Analyse par bandes, partagée avec le plugin Projekt Link (mêmes valeurs des deux côtés).
+projekt-dsp = { path = "../projekt-dsp" }
 # Capture : ALSA / PipeWire sous Linux, WASAPI sous Windows.
 cpal = "0.18"
-# FFT réelle (basée sur rustfft).
-realfft = "3.5"
+# Journal facade (the application installs the logger).
+log.workspace = true
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "flac", "ogg", "vorbis", "pcm"] }
 
 # Sous Linux : sources « monitor » de PulseAudio / PipeWire (liste et capture de la sortie système,

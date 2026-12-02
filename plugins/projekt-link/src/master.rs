@@ -105,6 +105,7 @@ mod tests {
             macros: [0.0; 8],
             transport: TransportSnapshot { playing: true, ..Default::default() },
             master,
+            analysis: false,
         }
     }
 
