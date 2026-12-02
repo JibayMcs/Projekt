@@ -37,7 +37,8 @@ fn every_available_codec_writes_a_readable_file() {
             e => e,
         };
         let path = folder.join(format!("{}.{ext}", codec.name()));
-        let (w, h, fps) = (320u32, 180u32, 30u32);
+        // Multiples of 8: some encoders (libkvazaar, the only HEVC one of the LGPL build) need it.
+        let (w, h, fps) = (320u32, 176u32, 30u32);
         let r = Recorder::start(EncodeSettings { path: path.clone(), codec, width: w, height: h, fps, bitrate_mbps: 0.0, audio: true, fragmented: codec == Codec::H264 });
         for k in 0..30u32 {
             let mut img = vec![0u8; (w * h * 4) as usize];

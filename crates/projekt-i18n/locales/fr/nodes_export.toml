@@ -35,6 +35,7 @@ export.panel.stop = "⏹ Arrêter l'enregistrement"
 export.error.no_ffmpeg = "cette version de Projekt est compilée sans ffmpeg : seule la séquence PNG est disponible"
 export.error.write = "écriture impossible de {path} : {error}"
 export.error.no_encoder = "aucun encodeur de ce codec ne s'ouvre sur cette machine ({tried})"
+export.error.multiple_of_8 = "la taille {width}x{height} doit être un multiple de 8"
 export.error.no_audio_encoder = "aucun encodeur audio ne s'ouvre ({tried})"
 export.error.odd_size = "taille {width}x{height} refusée : largeur et hauteur doivent être paires"
 

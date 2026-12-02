@@ -159,6 +159,12 @@ fn open_video(
     let mut reasons = Vec::new();
     for &name in names {
         let Some(c) = encoder::find_by_name(name) else { continue };
+        // Kvazaar only encodes sizes that are multiples of 8 (it fails with a bare ENOSYS).
+        if name == "libkvazaar" && (settings.width % 8 != 0 || settings.height % 8 != 0) {
+            let reason = projekt_i18n::t!("export.error.multiple_of_8", width = settings.width, height = settings.height);
+            reasons.push(format!("{name}: {reason}"));
+            continue;
+        }
         let attempt = (|| -> Result<_, VideoError> {
             let mut e = codec::context::Context::new_with_codec(c).encoder().video().map_err(err)?;
             e.set_width(settings.width);
@@ -488,3 +494,4 @@ pub fn probe(codec: Codec) -> Vec<String> {
         .map(|n| n.to_string())
         .collect()
 }
+
