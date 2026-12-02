@@ -84,12 +84,17 @@ Pour la musique, voir la section [Son et Ableton](../../musique/).
 
 **Exemple.** Pour qu'un flash suive les basses : liez le paramètre `factor` d'un **Mélange** au canal `bass` d'un **Analyse audio**, avec une échelle de 0,8 et un décalage de 0.
 
+## La taille d'un nœud
+
+Le corps d'un nœud, son aperçu, a une taille automatique. Pour l'agrandir ou la réduire, glissez la poignée au coin bas-droit du nœud : l'aperçu suit la taille choisie. **Double-cliquez** sur la poignée pour revenir à la taille automatique. Chaque glissé s'annule d'un coup avec Ctrl+Z.
+
 ## Se retrouver dans un gros projet
 
 - Donnez un **nom** clair aux nœuds (double-clic sur le titre).
 - Entourez des groupes de nœuds d'un **cadre** coloré, ajoutez des **notes**.
 - Groupez en **composant** (Ctrl+G) ce qui forme un tout : « Source », « Effets », « Audio ».
 - **Ctrl+R** range les nœuds en colonnes de gauche à droite.
+- Sélectionnez un groupe au **lasso** (bouton droit maintenu sur le fond, tracé, relâchement), puis groupez-le (Ctrl+G) ou encadrez-le.
 
 ## Ensuite
 
