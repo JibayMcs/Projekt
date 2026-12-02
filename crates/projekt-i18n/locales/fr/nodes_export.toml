@@ -3,6 +3,7 @@
 # output.file
 node.output.file.label = "Sortie fichier vidéo"
 node.output.file.description = "Enregistre la texture dans un fichier vidéo pendant le jeu (H.264, HEVC, AV1, VP9 ou ProRes, encodeur matériel si possible, sinon logiciel ; ou séquence PNG). Le nom reçoit la date et l'heure, le dossier est relatif au projet. Les images perdues sont comptées."
+node.output.file.keywords = "export, exporter, enregistrer, enregistrement, record, capture, film, mp4, mov, webm, prores, png"
 node.output.file.param.recording.label = "Enregistrement en cours"
 node.output.file.param.folder.label = "Dossier (relatif au projet)"
 node.output.file.param.name.label = "Début du nom de fichier"
