@@ -423,14 +423,23 @@ pub fn devices_wait(timeout: Duration) -> Vec<String> {
     if known {
         return first;
     }
+    poll_until(timeout, || DEVICE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).list.clone()).unwrap_or(first)
+}
+
+/// Calls `probe` until it gives a value or `timeout` has elapsed. `probe` is called at least once.
+fn poll_until<T>(timeout: Duration, mut probe: impl FnMut() -> Option<T>) -> Option<T> {
+    const STEP: Duration = Duration::from_millis(20);
     let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(20));
-        if let Some(list) = DEVICE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).list.clone() {
-            return list;
+    loop {
+        if let Some(value) = probe() {
+            return Some(value);
         }
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        thread::sleep(left.min(STEP));
     }
-    first
 }
 
 fn publish_devices(list: Vec<String>, outputs: Vec<(String, String)>) {
@@ -743,6 +752,23 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wait_for_a_first_enumeration_is_bounded() {
+        let start = Instant::now();
+        assert_eq!(poll_until(Duration::from_secs(60), || Some(1)), Some(1), "a known value is not waited for");
+        assert!(start.elapsed() < Duration::from_secs(30));
+        let mut calls = 0;
+        let late = poll_until(Duration::from_secs(60), || {
+            calls += 1;
+            (calls == 3).then_some(calls)
+        });
+        assert_eq!(late, Some(3));
+        let start = Instant::now();
+        assert_eq!(poll_until(Duration::from_millis(50), || None::<()>), None);
+        assert!(start.elapsed() >= Duration::from_millis(50));
+        assert_eq!(poll_until(Duration::ZERO, || None::<()>), None);
+    }
 
     #[test]
     fn shared_publishes_and_reads_without_lock() {

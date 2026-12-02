@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -108,9 +109,28 @@ fn system_name() -> String {
     std::env::consts::OS.to_string()
 }
 
+/// Builds the audio diagnostic in a background thread (never blocks the caller): the receiver
+/// gets the text once it is ready, then `wake` is called. The receiver is disconnected without a
+/// text if the thread cannot start or fails.
+pub fn request_audio_diagnostic(wake: impl FnOnce() + Send + 'static) -> Receiver<String> {
+    in_background(audio_diagnostic, wake)
+}
+
+fn in_background(produce: impl FnOnce() -> String + Send + 'static, wake: impl FnOnce() + Send + 'static) -> Receiver<String> {
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new().name("projekt-audio-diagnostic".into()).spawn(move || {
+        let _ = tx.send(produce());
+        wake();
+    });
+    if let Err(e) = spawned {
+        log::error!("cannot start the audio diagnostic thread: {e}");
+    }
+    rx
+}
+
 /// Audio part of the journal, to paste into a message: system, then a fresh list of the audio
-/// devices, then the last audio lines of the session.
-pub fn audio_diagnostic() -> String {
+/// devices, then the last audio lines of the session. Slow: see [`request_audio_diagnostic`].
+fn audio_diagnostic() -> String {
     let mut lines = vec![format!("Projekt {} - {} ({})", crate::version(), system_name(), std::env::consts::ARCH)];
     lines.push("-- audio devices now --".into());
     lines.extend(projekt_audio::diagnostic::inventory());
@@ -340,6 +360,25 @@ mod tests {
         let d = std::env::temp_dir().join(format!("projekt-journal-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn the_audio_diagnostic_is_built_without_blocking_the_caller() {
+        let (release, blocked) = mpsc::channel::<()>();
+        let (woken, wake) = mpsc::channel::<()>();
+        let rx = in_background(
+            move || {
+                let _ = blocked.recv();
+                "diagnostic".into()
+            },
+            move || {
+                let _ = woken.send(());
+            },
+        );
+        assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Empty), "the caller does not wait for the text");
+        release.send(()).unwrap();
+        wake.recv_timeout(Duration::from_secs(30)).expect("the caller is woken");
+        assert_eq!(rx.try_recv().as_deref(), Ok("diagnostic"), "the text is there when the caller is woken");
     }
 
     #[test]
