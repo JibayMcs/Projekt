@@ -14,14 +14,6 @@ pub fn line_end(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |i| at + i)
 }
 
-/// Byte offset of the `line`-th line (0-based), or the text length if there are fewer lines.
-pub fn offset_of_line(text: &str, line: usize) -> usize {
-    if line == 0 {
-        return 0;
-    }
-    text.match_indices('\n').nth(line - 1).map_or(text.len(), |(i, _)| i + 1)
-}
-
 /// Leading whitespace of a line.
 fn leading_whitespace(line: &str) -> &str {
     &line[..line.len() - line.trim_start().len()]
@@ -125,11 +117,6 @@ pub fn find_matches(text: &str, query: &str) -> Vec<(usize, usize)> {
     text.match_indices(query).map(|(i, m)| (i, i + m.len())).collect()
 }
 
-/// Byte offset of the character index `chars` (clamped to the text length).
-pub fn char_to_byte(text: &str, chars: usize) -> usize {
-    text.char_indices().nth(chars).map_or(text.len(), |(i, _)| i)
-}
-
 /// Character index of the byte offset `byte`.
 pub fn byte_to_char(text: &str, byte: usize) -> usize {
     text[..byte.min(text.len())].chars().count()
@@ -202,11 +189,8 @@ mod tests {
     fn matches_and_offsets() {
         assert_eq!(find_matches("abcabc", "bc"), vec![(1, 3), (4, 6)]);
         assert!(find_matches("abc", "").is_empty());
-        assert_eq!(offset_of_line("a\nbc\nd", 2), 5);
-        assert_eq!(offset_of_line("a\nbc", 0), 0);
         assert_eq!(line_start("a\nbc", 3), 2);
         assert_eq!(line_end("a\nbc", 0), 1);
-        assert_eq!(char_to_byte("éa", 1), 2);
         assert_eq!(byte_to_char("éa", 2), 1);
     }
 

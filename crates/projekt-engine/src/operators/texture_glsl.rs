@@ -82,6 +82,15 @@ pub(crate) fn translate(code: &str) -> Result<String, String> {
     write_string(&module, &info, WriterFlags::empty()).map_err(|e| format!("glsl : {e}"))
 }
 
+/// 1-based column of the byte offset `byte` of `source`, counted in characters. naga gives byte
+/// positions, while the editor (and naga's own WGSL reports) count characters: a multi-byte
+/// character before the error must not shift the column.
+fn char_column(source: &str, byte: usize) -> usize {
+    let byte = byte.min(source.len());
+    let line_start = source[..byte].rfind('\n').map_or(0, |i| i + 1);
+    source[line_start..byte].chars().count() + 1
+}
+
 /// Maps naga errors (byte positions in the full source) back to the lines of the entered
 /// code. Errors located in the header or after the code say so.
 fn naga_errors(errors: &[naga::front::glsl::Error], source: &str, code: &str) -> String {
@@ -95,7 +104,7 @@ fn naga_errors(errors: &[naga::front::glsl::Error], source: &str, code: &str) ->
             };
             let before = &source[..byte.min(source.len())];
             let line = before.matches('\n').count() + 1;
-            let column = byte - before.rfind('\n').map_or(0, |i| i + 1) + 1;
+            let column = char_column(source, byte);
             if line > preamble_lines && line <= preamble_lines + code_lines {
                 format!("glsl:{}:{column}: {}", line - preamble_lines, e.kind)
             } else if line <= preamble_lines {
@@ -181,7 +190,7 @@ operator!("texture.glsl", Glsl);
 
 #[cfg(test)]
 mod tests {
-    use super::{translate, uses_time};
+    use super::{char_column, translate, uses_time};
     use crate::tests::*;
     use projekt_graph::{Graph, History, ParamValue};
 
@@ -262,5 +271,15 @@ mod tests {
         e.evaluate(g.graph(), 0.2, &[s]).unwrap();
         assert!(e.error(s).is_none());
         assert_eq!(e.read_rgba8(s).unwrap().get_pixel(1, 1).0, [255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn glsl_columns_count_characters_not_bytes() {
+        // `é` takes two bytes: the `=` after `é ` is the third character of its line.
+        let source = "ok\né = 1";
+        let equal = source.find('=').unwrap();
+        assert_eq!(char_column(source, equal), 3);
+        assert_eq!(char_column(source, 0), 1);
+        assert_eq!(char_column(source, 3), 1);
     }
 }

@@ -11,7 +11,7 @@ mod diagnostics;
 mod edit;
 mod highlight;
 
-use egui::text::{CCursor, CCursorRange};
+use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::text_edit::TextEditState;
 use egui::{Align, Color32, FontId, Id, Key, Modifiers, Order, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
@@ -19,7 +19,8 @@ pub use diagnostics::{Diagnostic, parse as parse_diagnostics};
 pub use highlight::Language;
 
 use completion::{Item, ItemKind};
-use edit::{INDENT, byte_to_char, char_to_byte, closer, find_matches, line_end, offset_of_line};
+use edit::{INDENT, byte_to_char, closer, find_matches};
+use std::ops::Range;
 
 /// Size of the monospace font, in points.
 const FONT_SIZE: f32 = 14.0;
@@ -37,6 +38,92 @@ pub struct CodeEditor {
     goto: Option<Goto>,
     /// The caret must be scrolled into view on this frame.
     reveal: bool,
+    /// Facts about the text, rebuilt only when the text changes.
+    index: TextIndex,
+}
+
+/// Facts about the text computed once per revision (when the buffer differs from the last one
+/// seen), so that a frame does not rescan the text: line starts, character starts and the
+/// highlighting layout.
+#[derive(Default)]
+struct TextIndex {
+    /// The text the index describes.
+    source: String,
+    built: bool,
+    /// Incremented at each new revision: derived caches compare it to know they are stale.
+    revision: u64,
+    /// Byte offset of the start of each line; the first is 0.
+    line_starts: Vec<usize>,
+    /// Byte offset of each character, then the text length.
+    char_starts: Vec<usize>,
+    /// Highlighting layout of the text for one language, built on demand.
+    layout: Option<(Language, LayoutJob)>,
+}
+
+impl TextIndex {
+    /// Makes the index describe `text`. Cheap when the text did not change since last call.
+    fn update(&mut self, text: &str) {
+        if self.built && self.source == text {
+            return;
+        }
+        self.built = true;
+        self.revision += 1;
+        self.source.clear();
+        self.source.push_str(text);
+        self.layout = None;
+        self.line_starts.clear();
+        self.line_starts.push(0);
+        self.char_starts.clear();
+        for (i, c) in text.char_indices() {
+            if c == '\n' {
+                self.line_starts.push(i + 1);
+            }
+            self.char_starts.push(i);
+        }
+        self.char_starts.push(text.len());
+    }
+
+    fn line_count(&self) -> usize {
+        self.line_starts.len()
+    }
+
+    /// 0-based line containing the byte offset `at`.
+    fn line_of(&self, at: usize) -> usize {
+        self.line_starts.partition_point(|&s| s <= at) - 1
+    }
+
+    /// Byte range of the 0-based line `line`, newline excluded.
+    fn line_span(&self, line: usize) -> (usize, usize) {
+        let start = self.line_starts[line];
+        let end = self.line_starts.get(line + 1).map_or(self.source.len(), |&next| next - 1);
+        (start, end)
+    }
+
+    /// Byte offset of the character index `chars` (clamped to the text length).
+    fn byte_of_char(&self, chars: usize) -> usize {
+        self.char_starts.get(chars).copied().unwrap_or(self.source.len())
+    }
+
+    /// Character index of the byte offset `at`.
+    fn char_of_byte(&self, at: usize) -> usize {
+        self.char_starts.partition_point(|&s| s < at)
+    }
+
+    /// Byte offset of `column` (1-based, counted in characters, as naga and the editor do) on
+    /// the 1-based `line`, never past the end of that line.
+    fn byte_of_column(&self, line: usize, column: usize) -> usize {
+        let (start, end) = self.line_span(line - 1);
+        let first = self.char_of_byte(start);
+        self.byte_of_char(first + column.saturating_sub(1)).min(end)
+    }
+
+    /// Highlighting layout of the text, built once per language.
+    fn layout(&mut self, lang: Language, font: &FontId, palette: &highlight::Palette) -> LayoutJob {
+        if self.layout.as_ref().is_none_or(|(l, _)| *l != lang) {
+            self.layout = Some((lang, highlight::layout_job(&self.source, lang, font, palette)));
+        }
+        self.layout.as_ref().map(|(_, job)| job.clone()).unwrap_or_default()
+    }
 }
 
 #[derive(Default)]
@@ -45,6 +132,18 @@ struct Find {
     /// Index of the match selected last, in `find_matches` order.
     current: usize,
     focus_query: bool,
+    /// Matches of `query` in the text of a revision, computed once per revision.
+    matches: Option<(u64, String, Vec<(usize, usize)>)>,
+}
+
+impl Find {
+    fn matches(&mut self, index: &TextIndex) -> &[(usize, usize)] {
+        let stale = self.matches.as_ref().is_none_or(|(rev, query, _)| *rev != index.revision || *query != self.query);
+        if stale {
+            self.matches = Some((index.revision, self.query.clone(), find_matches(&index.source, &self.query)));
+        }
+        self.matches.as_ref().map_or(&[], |(_, _, m)| m.as_slice())
+    }
 }
 
 #[derive(Default)]
@@ -95,9 +194,10 @@ impl CodeEditor {
             ui.memory_mut(|m| m.request_focus(id));
             self.reveal = true;
         }
+        self.index.update(text);
         let focused = ui.memory(|m| m.has_focus(id));
         if focused {
-            let (caret, _) = selection(ui.ctx(), id, text);
+            let (caret, _) = selection(ui.ctx(), id, &self.index);
             let pair_deletable = is_pair_at(text, caret);
             for action in take_actions(ui, self.completion.is_some(), pair_deletable) {
                 changed |= self.apply(ui.ctx(), id, text, action, lang);
@@ -105,21 +205,22 @@ impl CodeEditor {
         }
 
         if self.find.is_some() {
-            self.show_find(ui, text);
+            self.show_find(ui);
         }
 
         let font = FontId::monospace(FONT_SIZE);
-        let line_count = text.matches('\n').count() + 1;
+        let line_count = self.index.line_count();
         let digit_width = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
         let digits = line_count.to_string().len().max(3);
         let gutter_w = digits as f32 * digit_width + 22.0;
         let palette = &highlight::Palette::DARK;
         let bg = ui.visuals().extreme_bg_color;
         let gutter_bg = ui.visuals().faint_bg_color;
-        let matches = self.find.as_ref().map(|f| find_matches(text, &f.query)).unwrap_or_default();
+        let matches: Vec<(usize, usize)> = self.find.as_mut().map(|f| f.matches(&self.index).to_vec()).unwrap_or_default();
         let diag_lines: Vec<usize> = opts.diagnostics.iter().filter_map(|d| d.line).collect();
 
         let frame = egui::Frame::NONE.fill(bg).corner_radius(4.0).stroke(Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color));
+        let index = &mut self.index;
         let inner = frame.show(ui, |ui| {
             let slot = ui.painter().add(Shape::Noop);
             let out = egui::TextEdit::multiline(text)
@@ -131,25 +232,27 @@ impl CodeEditor {
                 .desired_rows(line_count.max(12))
                 .lock_focus(true)
                 .layouter(&mut |ui, buf, _wrap| {
-                    let job = highlight::layout_job(buf.as_str(), lang, &font, palette);
+                    index.update(buf.as_str());
+                    let job = index.layout(lang, &font, palette);
                     ui.fonts_mut(|f| f.layout_job(job))
                 })
                 .show(ui);
             (out, slot)
         });
         let (out, slot) = inner.inner;
+        self.index.update(text);
         let typed = out.response.changed();
         changed |= typed;
         let galley = out.galley.clone();
         let origin = out.galley_pos;
         let area = out.response.rect;
-        let caret_now = out.cursor_range.map(|r| r.primary.index.0).map(|c| char_to_byte(text, c));
+        let caret_now = out.cursor_range.map(|r| self.index.byte_of_char(r.primary.index.0));
         let focused_now = ui.memory(|m| m.has_focus(id));
 
         // Current line and find matches, drawn under the text.
         let mut backdrop = Vec::new();
         if let Some(caret) = caret_now.filter(|_| focused_now) {
-            let r = galley.pos_from_cursor(CCursor::new(byte_to_char(text, caret)));
+            let r = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret)));
             let y0 = origin.y + r.top();
             backdrop.push(Shape::rect_filled(
                 Rect::from_min_max(pos2(area.left(), y0), pos2(area.right(), origin.y + r.bottom())),
@@ -158,8 +261,8 @@ impl CodeEditor {
             ));
         }
         for &(a, b) in &matches {
-            let ra = galley.pos_from_cursor(CCursor::new(byte_to_char(text, a)));
-            let rb = galley.pos_from_cursor(CCursor::new(byte_to_char(text, b)));
+            let ra = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(a)));
+            let rb = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(b)));
             if (ra.top() - rb.top()).abs() < 1.0 {
                 backdrop.push(Shape::rect_filled(
                     Rect::from_min_max(pos2(origin.x + ra.left(), origin.y + ra.top()), pos2(origin.x + rb.left(), origin.y + ra.bottom())),
@@ -173,7 +276,7 @@ impl CodeEditor {
         // Gutter: line numbers, the current one brighter, and markers for the errors.
         let gutter = Rect::from_min_size(area.min, vec2(gutter_w, area.height()));
         ui.painter().rect_filled(gutter, 0.0, gutter_bg);
-        let caret_line = caret_now.filter(|_| focused_now).map(|c| text[..c].matches('\n').count() + 1);
+        let caret_line = caret_now.filter(|_| focused_now).map(|c| self.index.line_of(c) + 1);
         let painter = ui.painter();
         let mut line_no = 1usize;
         let mut at_line_start = true;
@@ -203,12 +306,11 @@ impl CodeEditor {
         // Wavy underline of the errors, with the message on hover.
         for (i, d) in opts.diagnostics.iter().enumerate() {
             let Some(line) = d.line.filter(|&l| l >= 1 && l <= line_count) else { continue };
-            let line_start_b = offset_of_line(text, line - 1);
-            let line_end_b = line_end(text, line_start_b);
-            let start_b = (line_start_b + char_to_byte(&text[line_start_b..line_end_b], d.column.saturating_sub(1))).min(line_end_b);
+            let (_, line_end_b) = self.index.line_span(line - 1);
+            let start_b = self.index.byte_of_column(line, d.column);
             let end_b = span_end(text, start_b, line_end_b);
-            let ra = galley.pos_from_cursor(CCursor::new(byte_to_char(text, start_b)));
-            let rb = galley.pos_from_cursor(CCursor::new(byte_to_char(text, end_b)));
+            let ra = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(start_b)));
+            let rb = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(end_b)));
             if (ra.top() - rb.top()).abs() >= 1.0 {
                 continue;
             }
@@ -231,7 +333,7 @@ impl CodeEditor {
         if self.reveal {
             self.reveal = false;
             if let Some(caret) = caret_now {
-                let r = galley.pos_from_cursor(CCursor::new(byte_to_char(text, caret)));
+                let r = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret)));
                 ui.scroll_to_rect(r.translate(origin.to_vec2()), Some(Align::Center));
             }
         }
@@ -246,7 +348,7 @@ impl CodeEditor {
                         self.completion = None;
                     } else {
                         let sel = c.selected.min(items.len() - 1);
-                        let anchor = origin + galley.pos_from_cursor(CCursor::new(byte_to_char(text, caret))).left_bottom().to_vec2();
+                        let anchor = origin + galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret))).left_bottom().to_vec2();
                         let mut accepted = None;
                         egui::Area::new(id.with("completion")).order(Order::Foreground).fixed_pos(anchor).show(ui.ctx(), |ui| {
                             egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -277,16 +379,12 @@ impl CodeEditor {
 
     /// Lists the compile errors under the editor: a click on one moves the caret to it.
     pub fn show_diagnostics(&mut self, ui: &mut Ui, text: &str, diagnostics: &[Diagnostic], id: Id) {
+        self.index.update(text);
         for d in diagnostics {
             let color = Color32::from_rgb(255, 150, 150);
             match d.line {
                 Some(line) => {
-                    let text_line = match line.checked_sub(1) {
-                        Some(l) => offset_of_line(text, l),
-                        None => 0,
-                    };
-                    let end = line_end(text, text_line);
-                    let target = (text_line + char_to_byte(&text[text_line..end], d.column.saturating_sub(1))).min(end);
+                    let target = self.index.byte_of_column(line.clamp(1, self.index.line_count()), d.column);
                     let label = egui::Label::new(RichText::new(format!("{line}:{}  {}", d.column, d.message)).monospace().color(color))
                         .sense(Sense::click())
                         .wrap();
@@ -316,7 +414,8 @@ impl CodeEditor {
 
     /// Replaces the prefix before the caret by the candidate `index` of the popup.
     fn accept(&mut self, ctx: &egui::Context, id: Id, text: &mut String, lang: Language, index: usize) -> bool {
-        let (caret, _) = selection(ctx, id, text);
+        self.index.update(text);
+        let (caret, _) = selection(ctx, id, &self.index);
         let items = visible_items(text, caret, lang);
         self.completion = None;
         let Some(item) = items.get(index) else { return false };
@@ -327,7 +426,8 @@ impl CodeEditor {
     }
 
     fn apply(&mut self, ctx: &egui::Context, id: Id, text: &mut String, action: Action, lang: Language) -> bool {
-        let (caret, (start, end)) = selection(ctx, id, text);
+        self.index.update(text);
+        let (caret, (start, end)) = selection(ctx, id, &self.index);
         match action {
             Action::Newline => {
                 text.replace_range(start..end, "");
@@ -389,28 +489,11 @@ impl CodeEditor {
                 false
             }
             Action::Bracket(c) => {
-                if let Some(close) = closer(c).filter(|_| start != end) {
-                    let inner = text[start..end].to_string();
-                    text.replace_range(start..end, &format!("{c}{inner}{close}"));
-                    set_selection(ctx, id, text, start + c.len_utf8(), start + c.len_utf8() + inner.len());
-                    return true;
-                }
-                if closer(c).is_none() && text[caret..].starts_with(c) {
-                    set_selection(ctx, id, text, caret + c.len_utf8(), caret + c.len_utf8());
-                    return false;
-                }
-                let next = text[caret..].chars().next();
-                match closer(c) {
-                    Some(close) if next.is_none_or(|n| n.is_whitespace() || BRACKETS.contains(n)) => {
-                        text.insert_str(caret, &format!("{c}{close}"));
-                        set_selection(ctx, id, text, caret + 1, caret + 1);
-                    }
-                    _ => {
-                        text.insert(caret, c);
-                        set_selection(ctx, id, text, caret + c.len_utf8(), caret + c.len_utf8());
-                    }
-                }
-                true
+                let (range, insert, (a, b)) = bracket_edit(text, caret, start, end, c);
+                let changed = !(range.is_empty() && insert.is_empty());
+                text.replace_range(range, &insert);
+                set_selection(ctx, id, text, a, b);
+                changed
             }
             Action::DeletePair => {
                 if is_pair_at(text, caret) {
@@ -426,9 +509,9 @@ impl CodeEditor {
     }
 
     /// Find bar: query field, matches count, previous and next match, close.
-    fn show_find(&mut self, ui: &mut Ui, text: &str) {
+    fn show_find(&mut self, ui: &mut Ui) {
         let Some(find) = self.find.as_mut() else { return };
-        let matches = find_matches(text, &find.query);
+        let matches = find.matches(&self.index).to_vec();
         let mut step: Option<usize> = None;
         let mut close = false;
         ui.horizontal(|ui| {
@@ -503,6 +586,32 @@ fn visible_items(text: &str, caret: usize, lang: Language) -> Vec<Item> {
     completion::filter(&items, prefix).into_iter().copied().collect()
 }
 
+/// Edit made by typing the bracket `c` with the selection `start..end` (the caret at `caret`):
+/// the range of the text it replaces, the text that replaces it, and the selection after it.
+/// An opening bracket wraps the selection, a closing one replaces it, and a closing bracket
+/// typed before the same one steps over it.
+fn bracket_edit(text: &str, caret: usize, start: usize, end: usize, c: char) -> (Range<usize>, String, (usize, usize)) {
+    let len = c.len_utf8();
+    if let Some(close) = closer(c).filter(|_| start != end) {
+        let inner = &text[start..end];
+        let insert = format!("{c}{inner}{close}");
+        return (start..end, insert, (start + len, start + len + inner.len()));
+    }
+    if start != end {
+        return (start..end, c.to_string(), (start + len, start + len));
+    }
+    if closer(c).is_none() && text[caret..].starts_with(c) {
+        return (caret..caret, String::new(), (caret + len, caret + len));
+    }
+    let next = text[caret..].chars().next();
+    match closer(c) {
+        Some(close) if next.is_none_or(|n| n.is_whitespace() || BRACKETS.contains(n)) => {
+            (caret..caret, format!("{c}{close}"), (caret + 1, caret + 1))
+        }
+        _ => (caret..caret, c.to_string(), (caret + len, caret + len)),
+    }
+}
+
 /// True if the caret sits between an opening bracket and its closing one.
 fn is_pair_at(text: &str, caret: usize) -> bool {
     let prev = text[..caret].chars().next_back();
@@ -512,15 +621,15 @@ fn is_pair_at(text: &str, caret: usize) -> bool {
 
 /// Selection of the editor as byte offsets: `(caret, (start, end))`. Without state, the end
 /// of the text.
-fn selection(ctx: &egui::Context, id: Id, text: &str) -> (usize, (usize, usize)) {
+fn selection(ctx: &egui::Context, id: Id, index: &TextIndex) -> (usize, (usize, usize)) {
     let range = TextEditState::load(ctx, id).and_then(|s| s.cursor.char_range());
     match range {
         Some(r) => {
             let [lo, hi] = r.sorted_cursors();
-            let (a, b) = (char_to_byte(text, lo.index.0), char_to_byte(text, hi.index.0));
-            (char_to_byte(text, r.primary.index.0), (a, b))
+            let (a, b) = (index.byte_of_char(lo.index.0), index.byte_of_char(hi.index.0));
+            (index.byte_of_char(r.primary.index.0), (a, b))
         }
-        None => (text.len(), (text.len(), text.len())),
+        None => (index.source.len(), (index.source.len(), index.source.len())),
     }
 }
 
@@ -602,4 +711,69 @@ mod tests {
         assert!(!is_pair_at("(", 1));
     }
 
+    /// Applies a bracket edit to `text` as `apply` does, returns the new text and selection.
+    fn typed(text: &str, caret: usize, start: usize, end: usize, c: char) -> (String, (usize, usize)) {
+        let (range, insert, sel) = bracket_edit(text, caret, start, end, c);
+        let mut out = text.to_string();
+        out.replace_range(range, &insert);
+        (out, sel)
+    }
+
+    #[test]
+    fn closing_bracket_over_a_selection_replaces_it() {
+        // "a b" with `b` selected, the caret after it: typing `]` replaces `b`.
+        let (text, sel) = typed("a b", 3, 2, 3, ']');
+        assert_eq!(text, "a ]");
+        assert_eq!(sel, (3, 3));
+        // Same with a non-ASCII selection, the byte offsets must follow the characters.
+        let (text, sel) = typed("é(x)", 4, 3, 4, ')');
+        assert_eq!(text, "é())");
+        assert_eq!(sel, (4, 4));
+    }
+
+    #[test]
+    fn opening_bracket_over_a_selection_wraps_it() {
+        let (text, sel) = typed("a b", 3, 2, 3, '(');
+        assert_eq!(text, "a (b)");
+        assert_eq!(sel, (3, 4));
+    }
+
+    #[test]
+    fn closing_bracket_before_the_same_one_steps_over_it() {
+        let (text, sel) = typed("f()", 2, 2, 2, ')');
+        assert_eq!(text, "f()");
+        assert_eq!(sel, (3, 3));
+        // Without a selection, an opening bracket before a word inserts only itself.
+        let (text, _) = typed("ab", 1, 1, 1, '(');
+        assert_eq!(text, "a(b");
+    }
+
+    #[test]
+    fn text_index_maps_characters_lines_and_columns() {
+        let mut index = TextIndex::default();
+        index.update("aé=1\nb");
+        assert_eq!(index.line_count(), 2);
+        assert_eq!(index.line_span(0), (0, 5));
+        assert_eq!(index.line_span(1), (6, 7));
+        // `=` is the third character, at byte 3 after the two-byte `é`.
+        assert_eq!(index.byte_of_column(1, 3), 3);
+        assert_eq!(index.char_of_byte(3), 2);
+        assert_eq!(index.byte_of_char(2), 3);
+        assert_eq!(index.line_of(6), 1);
+        // A column past the end of its line stops at the line end.
+        assert_eq!(index.byte_of_column(1, 99), 5);
+        assert_eq!(index.byte_of_column(2, 1), 6);
+        assert_eq!(index.byte_of_char(99), 7);
+    }
+
+    #[test]
+    fn text_index_is_rebuilt_only_when_the_text_changes() {
+        let mut index = TextIndex::default();
+        index.update("ab");
+        let revision = index.revision;
+        index.update("ab");
+        assert_eq!(index.revision, revision);
+        index.update("abc");
+        assert!(index.revision > revision);
+    }
 }

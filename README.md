@@ -89,9 +89,9 @@ Sélection multiple (clic, Maj+clic, Maj+glisser pour un rectangle, Ctrl+A), dé
 suppression groupés (une seule annulation). Ctrl+C / X / V / D copient, coupent, collent (à la
 position de la souris) et dupliquent les nœuds avec leurs liens internes et leurs liaisons, via le
 presse-papiers système en JSON ; coller est un lot atomique avec de nouveaux identifiants
-(`crates/projekt-app/src/clipboard.rs`). Les notes et cadres colorés (clic droit, menu
-Édition) sont stockés dans le graphe (`Command::AddComment`, `UpdateComment`, `RemoveComment`) ;
-un cadre déplacé emmène les nœuds qu'il recouvre. Tab ouvre la recherche de nœud (filtre
+(`crates/projekt-app/src/clipboard.rs`). Les notes et cadres colorés (recherche Tab ou
+Maj+A, menu Édition) sont stockés dans le graphe (`Command::AddComment`, `UpdateComment`, `RemoveComment`) ;
+un cadre déplacé emmène les nœuds qu'il recouvre. Tab ou Maj+A ouvrent la recherche de nœud (filtre
 approximatif, flèches, Entrée ; un nœud déposé sur un lien s'y insère). Les nœuds Canaux
 affichent leurs courbes sur 5 secondes. F cadre la sélection, Accueil cadre tout ; le menu
 Aide liste les raccourcis.
