@@ -112,26 +112,7 @@ impl Mirror {
             }
         }
 
-        // Wanted links: (snarl output, snarl input).
-        let wanted: BTreeSet<(OutPinId, InPinId)> =
-            graph.links().filter_map(|l| self.link_to_snarl(graph, l)).collect();
-        let current: Vec<(OutPinId, InPinId)> = self.snarl.wires().collect();
-        for (o, i) in current {
-            if !wanted.contains(&(o, i)) {
-                self.snarl.disconnect(o, i);
-            }
-        }
-        for (o, i) in wanted {
-            self.snarl.connect(o, i);
-        }
-    }
-
-    fn link_to_snarl(&self, g: &Graph, l: &Link) -> Option<(OutPinId, InPinId)> {
-        let from = self.ids.get(&l.from.node)?;
-        let to = self.ids.get(&l.to.node)?;
-        let output = index_output(g, l.from.node, &l.from.port)?;
-        let input = index_input(g, l.to.node, &l.to.port)?;
-        Some((OutPinId { node: *from, output: output }, InPinId { node: *to, input: input }))
+        sync_wires(graph, &mut self.snarl, &self.ids);
     }
 
     /// Nodes whose position in the editor differs from the graph's (drag in progress).
@@ -163,6 +144,67 @@ pub fn name_output(g: &Graph, n: NodeId, index: usize) -> Option<String> {
 
 pub fn name_input(g: &Graph, n: NodeId, index: usize) -> Option<String> {
     g.inputs_of(n).get(index).map(|p| p.name.clone())
+}
+
+/// Editor node of each displayed graph node.
+pub fn snarl_ids(snarl: &Snarl<NodeId>) -> HashMap<NodeId, SNode> {
+    snarl.node_ids().map(|(s, n)| (*n, s)).collect()
+}
+
+/// Editor wire of a graph link, if both its nodes are displayed.
+fn wire_of(g: &Graph, ids: &HashMap<NodeId, SNode>, l: &Link) -> Option<(OutPinId, InPinId)> {
+    let from = ids.get(&l.from.node)?;
+    let to = ids.get(&l.to.node)?;
+    let output = index_output(g, l.from.node, &l.from.port)?;
+    let input = index_input(g, l.to.node, &l.to.port)?;
+    Some((OutPinId { node: *from, output }, InPinId { node: *to, input }))
+}
+
+/// Makes the editor wires match the graph links. The editor removes wires by itself during some
+/// gestures (see [`command_dropped`]), so this is called every frame the graph may have
+/// diverged from the editor, not only when the graph revision changes.
+pub fn sync_wires(g: &Graph, snarl: &mut Snarl<NodeId>, ids: &HashMap<NodeId, SNode>) {
+    let wanted: BTreeSet<(OutPinId, InPinId)> = g.links().filter_map(|l| wire_of(g, ids, l)).collect();
+    let shown: BTreeSet<(OutPinId, InPinId)> = snarl.wires().collect();
+    for (o, i) in shown.difference(&wanted).copied().collect::<Vec<_>>() {
+        snarl.disconnect(o, i);
+    }
+    for (o, i) in wanted.difference(&shown).copied().collect::<Vec<_>>() {
+        snarl.connect(o, i);
+    }
+}
+
+/// Command deleting the graph links whose wire the editor dropped by itself during a gesture.
+/// While a pin is dragged with a modifier, egui-snarl removes its wires before the drop is known.
+/// On a drop, the links touching `outs` or `ins` that the editor no longer shows are the ones
+/// the user removed: they are deleted from the graph as a single batch. `None` if there are none.
+pub fn command_dropped(g: &Graph, snarl: &Snarl<NodeId>, outs: &[OutPinId], ins: &[InPinId]) -> Option<Command> {
+    let ids = snarl_ids(snarl);
+    let shown: BTreeSet<(OutPinId, InPinId)> = snarl.wires().collect();
+    let from: Vec<(NodeId, String)> = outs
+        .iter()
+        .filter_map(|p| {
+            let n = *snarl.get_node(p.node)?;
+            Some((n, name_output(g, n, p.output)?))
+        })
+        .collect();
+    let to: Vec<(NodeId, String)> = ins
+        .iter()
+        .filter_map(|p| {
+            let n = *snarl.get_node(p.node)?;
+            Some((n, name_input(g, n, p.input)?))
+        })
+        .collect();
+    let cmds: Vec<Command> = g
+        .links()
+        .filter(|l| {
+            from.iter().any(|(n, port)| l.from.node == *n && l.from.port == *port)
+                || to.iter().any(|(n, port)| l.to.node == *n && l.to.port == *port)
+        })
+        .filter(|l| wire_of(g, &ids, l).is_some_and(|w| !shown.contains(&w)))
+        .map(command_unlink)
+        .collect();
+    (!cmds.is_empty()).then(|| Command::Batch(cmds))
 }
 
 // ---------------------------------------------------------------------------
@@ -379,6 +421,58 @@ mod tests {
         let lfo = add(&mut h, "value.lfo", 0.0);
         let m = add(&mut h, "texture.mix", 0.0);
         assert!({ let c = command_connect(h.graph(), (lfo, "output"), (m, "a")); apply(&mut h, c, None) }.is_err());
+    }
+
+    /// Link from `b` to input « a » of `m`, mirrored in the editor.
+    fn linked(h: &mut History) -> (NodeId, NodeId, Mirror) {
+        let b = add(h, "texture.noise", 0.0);
+        let m = add(h, "texture.mix", 200.0);
+        { let c = command_connect(h.graph(), (b, "output"), (m, "a")); apply(h, c, None) }.unwrap();
+        let mut mi = Mirror::new();
+        mi.reconcile(h.graph());
+        (b, m, mi)
+    }
+
+    #[test]
+    fn wire_dropped_by_a_gesture_stays_deleted_after_a_move() {
+        let mut h = History::new(Graph::new());
+        let (b, m, mut mi) = linked(&mut h);
+        // Ctrl + drag from the input: the editor picks the wire up by itself, then the drop lands in empty space.
+        let in_pin = InPinId { node: mi.snarl_id(m).unwrap(), input: 0 };
+        mi.snarl.drop_inputs(in_pin);
+        assert_eq!(mi.snarl.wires().count(), 0);
+        let cmd = command_dropped(h.graph(), &mi.snarl, &[], &[in_pin]).expect("the dropped wire is deleted");
+        apply(&mut h, cmd, None).unwrap();
+        assert_eq!(h.graph().links().count(), 0);
+        // Moving a node changes the revision: the editor must not bring the wire back.
+        apply(&mut h, Command::MoveNode { node: b, position: [5.0, 5.0] }, None).unwrap();
+        mi.reconcile(h.graph());
+        assert_eq!(h.graph().links().count(), 0);
+        assert_eq!(mi.snarl.wires().count(), 0);
+        // One undo per entry: the move, then the deletion, which restores the link everywhere.
+        h.undo().unwrap();
+        h.undo().unwrap();
+        mi.reconcile(h.graph());
+        assert_eq!(h.graph().links().count(), 1);
+        assert_eq!(mi.snarl.wires().count(), 1);
+    }
+
+    #[test]
+    fn cancelled_gesture_brings_the_wire_back_without_touching_the_graph() {
+        let mut h = History::new(Graph::new());
+        let (_, m, mut mi) = linked(&mut h);
+        let in_pin = InPinId { node: mi.snarl_id(m).unwrap(), input: 0 };
+        mi.snarl.drop_inputs(in_pin);
+        // Released outside the canvas: nothing is dropped, the per-frame sync restores the wire.
+        assert!(command_dropped(h.graph(), &mi.snarl, &[], &[in_pin]).is_some());
+        let ids = snarl_ids(&mi.snarl);
+        sync_wires(h.graph(), &mut mi.snarl, &ids);
+        assert_eq!(mi.snarl.wires().count(), 1);
+        assert_eq!(h.graph().links().count(), 1);
+        // Nothing to commit once the editor and the graph agree.
+        let mut synced = Mirror::new();
+        synced.reconcile(h.graph());
+        assert!(command_dropped(h.graph(), &synced.snarl, &[], &[in_pin]).is_none());
     }
 
     #[test]

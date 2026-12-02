@@ -5,7 +5,7 @@
 use std::time::Instant;
 
 use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
-use egui_snarl::ui::{PinInfo, SnarlViewer};
+use egui_snarl::ui::{AnyPins, PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
 use projekt_graph::{Command, Comment, CommentKind, History, NodeId, ParamValue, PortRef, PortType, component, registry};
@@ -974,7 +974,13 @@ impl SnarlViewer<NodeId> for View<'_> {
         let (Some(po), Some(pi)) = (sync::name_output(g, a, from.id.output), sync::name_input(g, b, to.id.input)) else {
             return;
         };
+        // A wire picked up from a connected pin is removed by the editor: the drop deletes it too.
+        let dropped = sync::command_dropped(g, snarl, &[from.id], &[to.id]);
         let cmd = sync::command_connect(g, (a, &po), (b, &pi));
+        let cmd = match dropped {
+            Some(d) => Command::Batch(vec![d, cmd]),
+            None => cmd,
+        };
         self.attempt(cmd);
     }
 
@@ -1021,7 +1027,28 @@ impl SnarlViewer<NodeId> for View<'_> {
         }
     }
 
-    fn current_transform(&mut self, to_global: &mut TSTransform, _snarl: &mut Snarl<NodeId>) {
+    /// A dragged wire is released in empty space: the wires the editor picked up are deleted.
+    fn has_dropped_wire_menu(&mut self, src_pins: AnyPins, snarl: &mut Snarl<NodeId>) -> bool {
+        let g = self.history.graph();
+        let dropped = match src_pins {
+            AnyPins::Out(outs) => sync::command_dropped(g, snarl, outs, &[]),
+            AnyPins::In(ins) => sync::command_dropped(g, snarl, &[], ins),
+        };
+        if let Some(cmd) = dropped {
+            self.attempt(cmd);
+        }
+        false
+    }
+
+    fn current_transform(&mut self, to_global: &mut TSTransform, snarl: &mut Snarl<NodeId>) {
+        // Editor wires back in line with the graph, once per frame. While a pointer gesture is in
+        // flight (or released this frame, before the drop is read), the wires it picked up stay out:
+        // the drop deletes them from the graph, a cancelled gesture brings them back.
+        let gesture = self.ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
+        if !gesture {
+            let ids = sync::snarl_ids(snarl);
+            sync::sync_wires(self.history.graph(), snarl, &ids);
+        }
         // The editor works at scale SCALE_EDITOR: talk to it in its frame and expose to the
         // application the view in the graph frame.
         let k = SCALE_EDITOR;
