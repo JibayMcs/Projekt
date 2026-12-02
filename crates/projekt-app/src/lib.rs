@@ -12,6 +12,7 @@ pub mod frame_rate;
 pub mod catalog;
 pub mod cli;
 pub mod code;
+pub mod code_editor;
 pub mod comments;
 pub mod curves;
 pub mod keyframes_editor;
