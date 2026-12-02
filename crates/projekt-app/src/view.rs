@@ -714,11 +714,8 @@ impl View<'_> {
             // works at SCALE_EDITOR times the graph.
             let zoom = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
             let d = response.drag_delta() / (zoom * SCALE_EDITOR);
-            if let Some(cmd) = sync::command_resize(self.history.graph(), id, [d.x, d.y]) {
-                let key = format!("resize:{}:{}", id.0, self.gesture);
-                if let Err(e) = apply(self.history, cmd, Some(&key)) {
-                    *self.message = Some(e);
-                }
+            if let Err(e) = sync::apply_resize(self.history, id, [d.x, d.y], self.gesture) {
+                *self.message = Some(e);
             }
         }
     }
@@ -1168,19 +1165,10 @@ impl SnarlViewer<NodeId> for View<'_> {
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {
-        let (a, b) = (snarl[from.id.node], snarl[to.id.node]);
-        let g = self.history.graph();
-        let (Some(po), Some(pi)) = (sync::name_output(g, a, from.id.output), sync::name_input(g, b, to.id.input)) else {
-            return;
-        };
         // A wire picked up from a connected pin is removed by the editor: the drop deletes it too.
-        let dropped = sync::command_dropped(g, snarl, &[from.id], &[to.id]);
-        let cmd = sync::command_connect(g, (a, &po), (b, &pi));
-        let cmd = match dropped {
-            Some(d) => Command::Batch(vec![d, cmd]),
-            None => cmd,
-        };
-        self.attempt(cmd);
+        if let Err(e) = sync::rewire(self.history, snarl, from.id, to.id) {
+            *self.message = Some(e);
+        }
     }
 
     fn disconnect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {

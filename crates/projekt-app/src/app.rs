@@ -195,7 +195,7 @@ pub struct App {
     previews_maj: Instant,
     previews_revision: u64,
     previews_nodes: Vec<NodeId>,
-    previews_width: u32,
+    previews_widths: Vec<u32>,
     /// `PROJEKT_PREVIEWS=all`: old behavior (everything evaluated every frame, full-resolution
     /// textures), to compare `PROJEKT_PROFILE=1` measurements.
     previews_all: bool,
@@ -400,7 +400,7 @@ impl App {
             previews_maj: Instant::now(),
             previews_revision: u64::MAX,
             previews_nodes: Vec::new(),
-            previews_width: 0,
+            previews_widths: Vec::new(),
             previews_all: std::env::var("PROJEKT_PREVIEWS").is_ok_and(|v| v == "all"),
             pinned: BTreeSet::new(),
             search_tree: String::new(),
@@ -3153,11 +3153,12 @@ impl eframe::App for App {
             pinned: &self.pinned,
         });
         let revision = self.project.history.graph().revision();
-        let px = crate::previews::display_width(self.project.history.graph(), &visible) * self.transform.scaling * ctx.pixels_per_point();
-        let width = (px.max(1.0).ceil() as u32).next_power_of_two();
+        let scale = self.transform.scaling * ctx.pixels_per_point();
+        let px: Vec<f32> = crate::previews::display_widths(self.project.history.graph(), self.level(), &visible).iter().map(|w| w * scale).collect();
+        let widths: Vec<u32> = px.iter().map(|p| (p.max(1.0).ceil() as u32).next_power_of_two()).collect();
         let previews_due = now.duration_since(self.previews_maj) >= PERIOD_PREVIEWS
             || revision != self.previews_revision
-            || width != self.previews_width
+            || widths != self.previews_widths
             || visible != self.previews_nodes
             || needs.animated != self.previews_animated;
         // A single evaluation per frame: the animated previews are added to it at a limited rate.
@@ -3172,15 +3173,15 @@ impl eframe::App for App {
         }
         if previews_due {
             if !old {
-                // Graph or size change: all visible thumbnails are redone;
-                // otherwise only the animated ones (the others keep their last frame).
-                let complete = revision != self.previews_revision || width != self.previews_width;
+                // Graph change: all visible thumbnails are redone; otherwise only the animated
+                // ones and those whose size changed (the others keep their last frame).
+                let complete = revision != self.previews_revision;
                 let refresh: Vec<NodeId> = if complete { visible.clone() } else { needs.animated.iter().copied().collect() };
-                self.previews.reduce(&mut self.engine, &self.rs, &visible, &refresh, px);
+                self.previews.reduce(&mut self.engine, &self.rs, &visible, &refresh, &px);
             }
             self.previews_maj = now;
             self.previews_revision = revision;
-            self.previews_width = width;
+            self.previews_widths = widths;
             self.previews_nodes = visible;
             self.previews_animated = needs.animated;
         }
