@@ -47,6 +47,11 @@ cat "$TMP" > Cargo.toml
 
 # Cargo.lock : ne met à jour que les membres du workspace, sans réseau.
 cargo update --workspace --offline --quiet
+# The Projekt Link plugin has its own lockfiles that pull workspace crates (projekt-dsp,
+# projekt-i18n): resolving them offline refreshes those versions too.
+for manifest in plugins/projekt-link/Cargo.toml plugins/projekt-link/plugin/Cargo.toml; do
+  [ -f "$manifest" ] && cargo metadata --offline --format-version 1 --manifest-path "$manifest" >/dev/null
+done
 
 if [ -f site/scripts/catalogue.sh ]; then
   echo "release : régénération de site/src/data/catalogue.json"
