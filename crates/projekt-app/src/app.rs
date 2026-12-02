@@ -236,6 +236,8 @@ pub struct App {
     maj_confirmation: bool,
     search_menu: Search,
     search_tab: Option<(Pos2, Search)>,
+    /// Lasso of the editor (right drag on the empty graph).
+    lasso: view::Lasso,
     transform: TSTransform,
     rect_editor: Rect,
     outputs: BTreeMap<NodeId, WindowOutput>,
@@ -440,6 +442,7 @@ impl App {
             maj_confirmation: false,
             search_menu: Search::default(),
             search_tab: None,
+            lasso: view::Lasso::default(),
             transform: TSTransform::IDENTITY,
             rect_editor: Rect::NOTHING,
             outputs: BTreeMap::new(),
@@ -1308,12 +1311,8 @@ impl App {
             Act::Wrap => self.wrap_selection(),
             Act::AddComment(kind) => {
                 let c = self.transform.inverse() * self.rect_editor.center();
-                let size = if kind == CommentKind::Note { [220.0, 120.0] } else { [420.0, 280.0] };
-                let mut comment = projekt_graph::Comment::new(kind, [c.x - size[0] / 2.0, c.y - size[1] / 2.0], size);
-                comment.parent = self.level();
-                if let Err(e) = apply(&mut self.project.history, Command::AddComment { comment: comment }, None) {
-                    self.report(e);
-                }
+                let size = comment_size(kind);
+                self.add_comment(kind, Pos2::new(c.x - size[0] / 2.0, c.y - size[1] / 2.0));
             }
             Act::Frame => self.frame(true),
             Act::All => self.frame(false),
@@ -1601,6 +1600,7 @@ impl App {
                     (projekt_i18n::t!("menu.edit.select_all"), Act::AllSelect, true),
                     (projekt_i18n::t!("menu.edit.arrange"), Act::Arrange, true),
                     (projekt_i18n::t!("menu.edit.frame_selection"), Act::Wrap, has_selection),
+                    (projekt_i18n::t!("menu.view.frame_all"), Act::All, true),
                     (projekt_i18n::t!("menu.edit.add_note"), Act::AddComment(CommentKind::Note), true),
                     (projekt_i18n::t!("menu.edit.add_frame"), Act::AddComment(CommentKind::Frame), true),
                 ] {
@@ -1994,6 +1994,7 @@ impl App {
             framing_auto_request = !focus;
         }
         let mut requests: Vec<view::Request> = Vec::new();
+        self.lasso.begin_frame();
         let mut titles = self.gui_test.as_ref().map(|_| Vec::new());
         let mut frames = self.gui_test.as_ref().map(|_| Vec::new());
         let mut clicked_node = None;
@@ -2018,6 +2019,7 @@ impl App {
                 clicked_node: &mut clicked_node,
                 frames: frames.as_mut(),
                 requests: &mut requests,
+                lasso: &mut self.lasso,
                 pinned: &self.pinned,
                 show_costs: self.show_costs,
                 silences: &self.silences,
@@ -2101,6 +2103,13 @@ impl App {
         {
             self.selection_manual = vec![n];
         }
+        // Lasso (right drag on the empty graph): selects the nodes it touches, drawn over the graph.
+        let ctx = ui.ctx().clone();
+        if let Some((mode, hit)) = self.lasso.track(&ctx, self.rect_editor, self.transform) {
+            self.selection_manual = mode.apply(&self.selection, &hit);
+        }
+        let layer = egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("projekt-lasso"));
+        self.lasso.paint(&ctx.layer_painter(layer).with_clip_rect(self.rect_editor));
         // A node that was just created (menu, Tab search, paste) takes the focus.
         self.focus_new_node();
         self.selection = if self.selection_manual.is_empty() { from_editor } else { self.selection_manual.clone() };
@@ -2754,22 +2763,44 @@ impl App {
         }
     }
 
-    /// Node search opened by Tab, at the pointer position.
+    /// Adds a note or a frame whose top left corner is `top_left` (graph frame), in the displayed level.
+    fn add_comment(&mut self, kind: CommentKind, top_left: Pos2) {
+        let mut comment = projekt_graph::Comment::new(kind, [top_left.x, top_left.y], comment_size(kind));
+        comment.parent = self.level();
+        if let Err(e) = apply(&mut self.project.history, Command::AddComment { comment: comment }, None) {
+            self.report(e);
+        }
+    }
+
+    /// Node search opened by Tab or Shift+A, at the pointer position. Below the node types, the
+    /// actions of the former graph menu (paste, select all, arrange, notes, frames...).
     fn search_tab(&mut self, ctx: &egui::Context) {
         let mut add: Option<(String, Pos2)> = None;
+        let mut extra: Option<(Extra, Pos2)> = None;
         let mut close = false;
         if let Some((pos, text)) = &mut self.search_tab {
             let in_component = self.mirror.level().is_some();
             let r = egui::Area::new(egui::Id::unique("search-tab")).order(egui::Order::Foreground).fixed_pos(*pos).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| menu_search(ui, text, in_component))
+                egui::Frame::popup(ui.style()).show(ui, |ui| (menu_search(ui, text, in_component), menu_extra(ui)))
             });
-            if let Some(kind) = r.inner.inner {
-                let g = self.transform.inverse() * *pos;
+            let g = self.transform.inverse() * *pos;
+            let (kind, picked) = r.inner.inner;
+            if let Some(kind) = kind {
                 add = Some((kind, g));
+            }
+            if let Some(e) = picked {
+                extra = Some((e, g));
             }
             if ctx.input(|i| i.key_pressed(Key::Escape)) || (r.response.clicked_elsewhere()) {
                 close = true;
             }
+        }
+        if let Some((e, g)) = extra {
+            match e {
+                Extra::Run(act) => self.run(ctx, act),
+                Extra::Comment(kind) => self.add_comment(kind, g),
+            }
+            close = true;
         }
         if let Some((kind, pos)) = add {
             // Dropped on a link: the node is inserted into it (in a single step), otherwise a plain add.
@@ -2995,7 +3026,8 @@ impl eframe::App for App {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
                 let s = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
                 let on_editor = i.pointer.hover_pos().is_some_and(|p| self.rect_editor.contains(p));
-                let t = on_editor && self.tab == Tab::Editor && i.consume_key(Modifiers::NONE, Key::Tab);
+                // Tab and Shift+A both open the node search at the pointer.
+                let t = on_editor && self.tab == Tab::Editor && (i.consume_key(Modifiers::NONE, Key::Tab) || i.consume_key(Modifiers::SHIFT, Key::A));
                 (s, t.then(|| i.pointer.hover_pos()).flatten())
             });
             // Backspace: deletes the selection, or leaves the component if there is none.
@@ -3334,6 +3366,37 @@ pub fn adjust(area: Rect, ratio: f32) -> Rect {
 fn menu_search(ui: &mut egui::Ui, text: &mut Search, in_component: bool) -> Option<String> {
     ui.label(projekt_i18n::t!("editor.add_node"));
     view::menu_add(ui, text, true, in_component)
+}
+
+/// Pick of the search popup besides a node type: an action run as usual, or a note or frame
+/// added at the pointer.
+enum Extra {
+    Run(Act),
+    Comment(CommentKind),
+}
+
+/// Actions of the former graph menu, listed under the node types of the search popup.
+fn menu_extra(ui: &mut egui::Ui) -> Option<Extra> {
+    ui.separator();
+    let mut picked = None;
+    for (text, help, extra) in [
+        (projekt_i18n::t!("node.menu.paste.label"), projekt_i18n::t!("node.menu.paste.tooltip"), Extra::Run(Act::Paste)),
+        (projekt_i18n::t!("node.menu.select_all.label"), projekt_i18n::t!("node.menu.select_all.tooltip"), Extra::Run(Act::AllSelect)),
+        (projekt_i18n::t!("node.menu.arrange.label"), projekt_i18n::t!("node.menu.arrange.tooltip"), Extra::Run(Act::Arrange)),
+        (projekt_i18n::t!("node.menu.frame_all.label"), projekt_i18n::t!("node.menu.frame_all.tooltip"), Extra::Run(Act::All)),
+        (projekt_i18n::t!("node.menu.add_note.label"), projekt_i18n::t!("node.menu.add_note.tooltip"), Extra::Comment(CommentKind::Note)),
+        (projekt_i18n::t!("node.menu.add_frame.label"), projekt_i18n::t!("node.menu.add_frame.tooltip"), Extra::Comment(CommentKind::Frame)),
+    ] {
+        if ui.button(text).on_hover_text(help).clicked() {
+            picked = Some(extra);
+        }
+    }
+    picked
+}
+
+/// Default size of a note or a frame, in graph units.
+fn comment_size(kind: CommentKind) -> [f32; 2] {
+    if kind == CommentKind::Note { [220.0, 120.0] } else { [420.0, 280.0] }
 }
 
 /// Dropdown of nodes for an `Int` parameter that designates a node (0 = none).

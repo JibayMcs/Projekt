@@ -1,4 +1,4 @@
-//! Node type search when adding (Tab, right click) and insertion on a link.
+//! Node type search when adding (Tab, Shift+A) and insertion on a link.
 //! Pure logic, no window.
 
 use projekt_graph::{Command, Graph, Link, Node, NodeId, NodeKindDef, registry};
