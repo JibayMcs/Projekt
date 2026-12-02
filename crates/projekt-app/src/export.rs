@@ -21,7 +21,7 @@ use projekt_engine::{Engine, LinkSnapshot, LinkState, files::resolve_path, new_h
 use projekt_graph::{Graph, NodeId, ParamValue, TextureFormat};
 use projekt_i18n::t;
 use projekt_link::TransportSnapshot;
-use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder};
+use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder, png_folder, remove_png_output};
 
 /// Tempo of the simulated Ableton transport (the same as `--snapshot-position`).
 pub const SIMULATED_BPM: f64 = 120.0;
@@ -355,6 +355,8 @@ pub fn run(
     let (tw, th) = engine.size(output).unwrap_or((job.width, job.height));
     let format = engine.format(output).unwrap_or(TextureFormat::Rgba16Float);
     let (w, h) = (tw & !1, th & !1);
+    // A PNG sequence only removes its own folder when the export created it.
+    let png_created = job.codec == Codec::Png && !png_folder(&job.output).exists();
     let recorder = Recorder::start(EncodeSettings {
         path: job.output.clone(),
         codec: job.codec,
@@ -372,7 +374,7 @@ pub fn run(
     let mut audio_done: u64 = 0;
     let fail = |recorder: Recorder, e: String| -> String {
         let _ = recorder.finish();
-        let _ = remove_output(&job.output, job.codec);
+        let _ = remove_output(&job.output, job.codec, png_created);
         e
     };
     for k in 0..total {
@@ -430,7 +432,7 @@ pub fn run(
     }
     let status = recorder.finish();
     if let Some(e) = status.error {
-        let _ = remove_output(&job.output, job.codec);
+        let _ = remove_output(&job.output, job.codec, png_created);
         return Err(e);
     }
     Ok(ExportReport {
@@ -445,8 +447,10 @@ pub fn run(
     })
 }
 
-fn remove_output(path: &Path, codec: Codec) -> std::io::Result<()> {
-    if codec == Codec::Png { std::fs::remove_dir_all(path.with_extension("")) } else { std::fs::remove_file(path) }
+/// Removes the output of a failed or cancelled export. A PNG sequence only loses what it wrote
+/// (see [`remove_png_output`]), so a folder that predates the export survives.
+fn remove_output(path: &Path, codec: Codec, png_created: bool) -> std::io::Result<()> {
+    if codec == Codec::Png { remove_png_output(path, png_created) } else { std::fs::remove_file(path) }
 }
 
 /// Command line arguments of `--export` (after `--export`).
