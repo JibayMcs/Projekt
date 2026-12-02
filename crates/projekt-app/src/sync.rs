@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use egui::pos2;
 use egui_snarl::{InPinId, NodeId as SNode, OutPinId, Snarl};
-use projekt_graph::{Command, CommentId, Comment, CommentKind, Graph, History, Link, NodeId, ParamValue};
+use projekt_graph::{Command, CommentId, Comment, CommentKind, Graph, History, Link, Node, NodeId, ParamValue};
 
 /// Position gap (in graph units) below which no `MoveNode` is generated.
 const THRESHOLD_MOVE: f32 = 0.01;
@@ -112,26 +112,7 @@ impl Mirror {
             }
         }
 
-        // Wanted links: (snarl output, snarl input).
-        let wanted: BTreeSet<(OutPinId, InPinId)> =
-            graph.links().filter_map(|l| self.link_to_snarl(graph, l)).collect();
-        let current: Vec<(OutPinId, InPinId)> = self.snarl.wires().collect();
-        for (o, i) in current {
-            if !wanted.contains(&(o, i)) {
-                self.snarl.disconnect(o, i);
-            }
-        }
-        for (o, i) in wanted {
-            self.snarl.connect(o, i);
-        }
-    }
-
-    fn link_to_snarl(&self, g: &Graph, l: &Link) -> Option<(OutPinId, InPinId)> {
-        let from = self.ids.get(&l.from.node)?;
-        let to = self.ids.get(&l.to.node)?;
-        let output = index_output(g, l.from.node, &l.from.port)?;
-        let input = index_input(g, l.to.node, &l.to.port)?;
-        Some((OutPinId { node: *from, output: output }, InPinId { node: *to, input: input }))
+        sync_wires(graph, &mut self.snarl, &self.ids);
     }
 
     /// Nodes whose position in the editor differs from the graph's (drag in progress).
@@ -165,6 +146,67 @@ pub fn name_input(g: &Graph, n: NodeId, index: usize) -> Option<String> {
     g.inputs_of(n).get(index).map(|p| p.name.clone())
 }
 
+/// Editor node of each displayed graph node.
+pub fn snarl_ids(snarl: &Snarl<NodeId>) -> HashMap<NodeId, SNode> {
+    snarl.node_ids().map(|(s, n)| (*n, s)).collect()
+}
+
+/// Editor wire of a graph link, if both its nodes are displayed.
+fn wire_of(g: &Graph, ids: &HashMap<NodeId, SNode>, l: &Link) -> Option<(OutPinId, InPinId)> {
+    let from = ids.get(&l.from.node)?;
+    let to = ids.get(&l.to.node)?;
+    let output = index_output(g, l.from.node, &l.from.port)?;
+    let input = index_input(g, l.to.node, &l.to.port)?;
+    Some((OutPinId { node: *from, output }, InPinId { node: *to, input }))
+}
+
+/// Makes the editor wires match the graph links. The editor removes wires by itself during some
+/// gestures (see [`command_dropped`]), so this is called every frame the graph may have
+/// diverged from the editor, not only when the graph revision changes.
+pub fn sync_wires(g: &Graph, snarl: &mut Snarl<NodeId>, ids: &HashMap<NodeId, SNode>) {
+    let wanted: BTreeSet<(OutPinId, InPinId)> = g.links().filter_map(|l| wire_of(g, ids, l)).collect();
+    let shown: BTreeSet<(OutPinId, InPinId)> = snarl.wires().collect();
+    for (o, i) in shown.difference(&wanted).copied().collect::<Vec<_>>() {
+        snarl.disconnect(o, i);
+    }
+    for (o, i) in wanted.difference(&shown).copied().collect::<Vec<_>>() {
+        snarl.connect(o, i);
+    }
+}
+
+/// Command deleting the graph links whose wire the editor dropped by itself during a gesture.
+/// While a pin is dragged with a modifier, egui-snarl removes its wires before the drop is known.
+/// On a drop, the links touching `outs` or `ins` that the editor no longer shows are the ones
+/// the user removed: they are deleted from the graph as a single batch. `None` if there are none.
+pub fn command_dropped(g: &Graph, snarl: &Snarl<NodeId>, outs: &[OutPinId], ins: &[InPinId]) -> Option<Command> {
+    let ids = snarl_ids(snarl);
+    let shown: BTreeSet<(OutPinId, InPinId)> = snarl.wires().collect();
+    let from: Vec<(NodeId, String)> = outs
+        .iter()
+        .filter_map(|p| {
+            let n = *snarl.get_node(p.node)?;
+            Some((n, name_output(g, n, p.output)?))
+        })
+        .collect();
+    let to: Vec<(NodeId, String)> = ins
+        .iter()
+        .filter_map(|p| {
+            let n = *snarl.get_node(p.node)?;
+            Some((n, name_input(g, n, p.input)?))
+        })
+        .collect();
+    let cmds: Vec<Command> = g
+        .links()
+        .filter(|l| {
+            from.iter().any(|(n, port)| l.from.node == *n && l.from.port == *port)
+                || to.iter().any(|(n, port)| l.to.node == *n && l.to.port == *port)
+        })
+        .filter(|l| wire_of(g, &ids, l).is_some_and(|w| !shown.contains(&w)))
+        .map(command_unlink)
+        .collect();
+    (!cmds.is_empty()).then(|| Command::Batch(cmds))
+}
+
 // ---------------------------------------------------------------------------
 // Editor to commands
 // ---------------------------------------------------------------------------
@@ -182,6 +224,42 @@ pub fn command_connect(g: &Graph, of: (NodeId, &str), to: (NodeId, &str)) -> Com
         ]),
         None => Command::Connect { from, to },
     }
+}
+
+/// Whole command of a wire released from pin `from` onto pin `to`, wires picked up by the
+/// gesture included (see [`command_dropped`]). Both parts are planned on the same graph: a link
+/// is disconnected once even if it was both picked up and replaced, and a wire put back where it
+/// was is left alone. `None` if a pin matches no port.
+pub fn command_rewire(g: &Graph, snarl: &Snarl<NodeId>, from: OutPinId, to: InPinId) -> Option<Command> {
+    let (a, b) = (*snarl.get_node(from.node)?, *snarl.get_node(to.node)?);
+    let (po, pi) = (name_output(g, a, from.output)?, name_input(g, b, to.input)?);
+    let kept = Command::Disconnect { from: (a, po.clone()), to: (b, pi.clone()) };
+    let mut cmds = match command_dropped(g, snarl, &[from], &[to]) {
+        Some(Command::Batch(v)) => v,
+        other => other.into_iter().collect(),
+    };
+    cmds.retain(|c| *c != kept);
+    match command_connect(g, (a, &po), (b, &pi)) {
+        Command::Batch(v) => {
+            for c in v {
+                if !cmds.contains(&c) {
+                    cmds.push(c);
+                }
+            }
+        }
+        c => cmds.push(c),
+    }
+    Some(Command::Batch(cmds))
+}
+
+/// Releases a wire from pin `from` onto pin `to` (see [`command_rewire`]). Once applied, the
+/// wire is shown in the editor right away: several picked-up wires are connected one by one in
+/// the same frame, and the next ones must not take this one for deleted.
+pub fn rewire(h: &mut History, snarl: &mut Snarl<NodeId>, from: OutPinId, to: InPinId) -> Result<(), String> {
+    let Some(cmd) = command_rewire(h.graph(), snarl, from, to) else { return Ok(()) };
+    apply(h, cmd, None)?;
+    snarl.connect(from, to);
+    Ok(())
 }
 
 pub fn command_unlink(l: &Link) -> Command {
@@ -283,6 +361,22 @@ pub fn command_wrap(g: &Graph, ids: &[NodeId], title: &str) -> Option<Command> {
     Some(Command::AddComment { comment: c })
 }
 
+/// Resizes the body of a node by `delta` (graph units, dragged corner), kept between the
+/// limits of the model. `None` if the size does not change.
+pub fn command_resize(g: &Graph, node: NodeId, delta: [f32; 2]) -> Option<Command> {
+    let n = g.node(node)?;
+    let current = n.body_size();
+    let size = [0, 1].map(|i| (current[i] + delta[i]).clamp(Node::SIZE_MIN[i], Node::SIZE_MAX[i]));
+    (size != current && size.iter().all(|c| c.is_finite())).then_some(Command::ResizeNode { node, size: Some(size) })
+}
+
+/// One step of a corner drag (see [`command_resize`]): all the steps of the same `gesture` form
+/// a single history entry.
+pub fn apply_resize(h: &mut History, node: NodeId, delta: [f32; 2], gesture: u64) -> Result<(), String> {
+    let Some(cmd) = command_resize(h.graph(), node, delta) else { return Ok(()) };
+    apply(h, cmd, Some(&format!("resize:{}:{gesture}", node.0))).map(|_| ())
+}
+
 /// Moves a frame by `delta` with the nodes it groups: a single batch.
 pub fn command_move_frame(g: &Graph, id: CommentId, nodes: &[NodeId], delta: [f32; 2]) -> Option<Command> {
     let mut c = g.comment(id)?.clone();
@@ -379,6 +473,169 @@ mod tests {
         let lfo = add(&mut h, "value.lfo", 0.0);
         let m = add(&mut h, "texture.mix", 0.0);
         assert!({ let c = command_connect(h.graph(), (lfo, "output"), (m, "a")); apply(&mut h, c, None) }.is_err());
+    }
+
+    /// Link from `b` to input « a » of `m`, mirrored in the editor.
+    fn linked(h: &mut History) -> (NodeId, NodeId, Mirror) {
+        let b = add(h, "texture.noise", 0.0);
+        let m = add(h, "texture.mix", 200.0);
+        { let c = command_connect(h.graph(), (b, "output"), (m, "a")); apply(h, c, None) }.unwrap();
+        let mut mi = Mirror::new();
+        mi.reconcile(h.graph());
+        (b, m, mi)
+    }
+
+    #[test]
+    fn wire_dropped_by_a_gesture_stays_deleted_after_a_move() {
+        let mut h = History::new(Graph::new());
+        let (b, m, mut mi) = linked(&mut h);
+        // Ctrl + drag from the input: the editor picks the wire up by itself, then the drop lands in empty space.
+        let in_pin = InPinId { node: mi.snarl_id(m).unwrap(), input: 0 };
+        mi.snarl.drop_inputs(in_pin);
+        assert_eq!(mi.snarl.wires().count(), 0);
+        let cmd = command_dropped(h.graph(), &mi.snarl, &[], &[in_pin]).expect("the dropped wire is deleted");
+        apply(&mut h, cmd, None).unwrap();
+        assert_eq!(h.graph().links().count(), 0);
+        // Moving a node changes the revision: the editor must not bring the wire back.
+        apply(&mut h, Command::MoveNode { node: b, position: [5.0, 5.0] }, None).unwrap();
+        mi.reconcile(h.graph());
+        assert_eq!(h.graph().links().count(), 0);
+        assert_eq!(mi.snarl.wires().count(), 0);
+        // One undo per entry: the move, then the deletion, which restores the link everywhere.
+        h.undo().unwrap();
+        h.undo().unwrap();
+        mi.reconcile(h.graph());
+        assert_eq!(h.graph().links().count(), 1);
+        assert_eq!(mi.snarl.wires().count(), 1);
+    }
+
+    #[test]
+    fn cancelled_gesture_brings_the_wire_back_without_touching_the_graph() {
+        let mut h = History::new(Graph::new());
+        let (_, m, mut mi) = linked(&mut h);
+        let in_pin = InPinId { node: mi.snarl_id(m).unwrap(), input: 0 };
+        mi.snarl.drop_inputs(in_pin);
+        // Released outside the canvas: nothing is dropped, the per-frame sync restores the wire.
+        assert!(command_dropped(h.graph(), &mi.snarl, &[], &[in_pin]).is_some());
+        let ids = snarl_ids(&mi.snarl);
+        sync_wires(h.graph(), &mut mi.snarl, &ids);
+        assert_eq!(mi.snarl.wires().count(), 1);
+        assert_eq!(h.graph().links().count(), 1);
+        // Nothing to commit once the editor and the graph agree.
+        let mut synced = Mirror::new();
+        synced.reconcile(h.graph());
+        assert!(command_dropped(h.graph(), &synced.snarl, &[], &[in_pin]).is_none());
+    }
+
+    fn sources(h: &History, to: NodeId) -> Vec<(NodeId, String)> {
+        let mut v: Vec<_> = h.graph().links().filter(|l| l.to.node == to).map(|l| (l.from.node, l.to.port.clone())).collect();
+        v.sort();
+        v
+    }
+
+    fn out_pin(mi: &Mirror, n: NodeId) -> OutPinId {
+        OutPinId { node: mi.snarl_id(n).unwrap(), output: 0 }
+    }
+
+    fn in_pin(mi: &Mirror, n: NodeId, input: usize) -> InPinId {
+        InPinId { node: mi.snarl_id(n).unwrap(), input }
+    }
+
+    /// A wire from the output of `from` released on input `input` of `to`, as the viewer's
+    /// `connect` handles it.
+    fn release(h: &mut History, mi: &mut Mirror, from: NodeId, to: NodeId, input: usize) -> Result<(), String> {
+        let (from, to) = (out_pin(mi, from), in_pin(mi, to, input));
+        rewire(h, &mut mi.snarl, from, to)
+    }
+
+    #[test]
+    fn picked_up_wire_released_on_another_input_moves_the_link() {
+        let mut h = History::new(Graph::new());
+        let (b, m, mut mi) = linked(&mut h);
+        // Ctrl + drag from input « a »: the editor removes the wire and drags its source.
+        mi.snarl.drop_inputs(in_pin(&mi, m, 0));
+        release(&mut h, &mut mi, b, m, 1).unwrap();
+        assert_eq!(sources(&h, m), vec![(b, "b".to_string())]);
+        h.undo().unwrap();
+        assert_eq!(sources(&h, m), vec![(b, "a".to_string())]);
+    }
+
+    #[test]
+    fn picked_up_wire_released_on_its_own_input_stays() {
+        let mut h = History::new(Graph::new());
+        let (b, m, mut mi) = linked(&mut h);
+        let revision = h.graph().revision();
+        mi.snarl.drop_inputs(in_pin(&mi, m, 0));
+        release(&mut h, &mut mi, b, m, 0).unwrap();
+        assert_eq!(sources(&h, m), vec![(b, "a".to_string())]);
+        assert_eq!(h.graph().revision(), revision, "nothing changed: no history entry");
+    }
+
+    #[test]
+    fn wires_picked_up_from_an_output_replace_the_source_of_a_busy_input() {
+        let mut h = History::new(Graph::new());
+        let (b, m, _) = linked(&mut h);
+        let other = add(&mut h, "texture.noise", 400.0);
+        let mut mi = Mirror::new();
+        mi.reconcile(h.graph());
+        // Ctrl + drag from the output of `b`: the input of `m` is dragged to another source. The
+        // old link is both picked up by the gesture and replaced by the new one.
+        mi.snarl.drop_outputs(out_pin(&mi, b));
+        release(&mut h, &mut mi, other, m, 0).unwrap();
+        assert_eq!(sources(&h, m), vec![(other, "a".to_string())]);
+        h.undo().unwrap();
+        assert_eq!(sources(&h, m), vec![(b, "a".to_string())]);
+    }
+
+    #[test]
+    fn wires_picked_up_from_an_output_and_put_back_are_all_kept() {
+        let mut h = History::new(Graph::new());
+        let (b, m, _) = linked(&mut h);
+        { let c = command_connect(h.graph(), (b, "output"), (m, "b")); apply(&mut h, c, None) }.unwrap();
+        let mut mi = Mirror::new();
+        mi.reconcile(h.graph());
+        mi.snarl.drop_outputs(out_pin(&mi, b));
+        // The editor connects the dragged inputs one by one.
+        for input in [0, 1] {
+            release(&mut h, &mut mi, b, m, input).unwrap();
+        }
+        assert_eq!(sources(&h, m), vec![(b, "a".to_string()), (b, "b".to_string())]);
+    }
+
+    #[test]
+    fn new_wire_onto_a_busy_input_replaces_its_link() {
+        let mut h = History::new(Graph::new());
+        let (b, m, _) = linked(&mut h);
+        let other = add(&mut h, "texture.noise", 400.0);
+        let mut mi = Mirror::new();
+        mi.reconcile(h.graph());
+        release(&mut h, &mut mi, other, m, 0).unwrap();
+        assert_eq!(sources(&h, m), vec![(other, "a".to_string())]);
+        h.undo().unwrap();
+        assert_eq!(sources(&h, m), vec![(b, "a".to_string())]);
+    }
+
+    #[test]
+    fn a_resize_gesture_is_one_history_entry() {
+        let mut h = History::new(Graph::new());
+        let n = add(&mut h, "texture.noise", 0.0);
+        for _ in 0..3 {
+            apply_resize(&mut h, n, [10.0, 5.0], 1).unwrap();
+        }
+        let first = [Node::SIZE_DEFAULT[0] + 30.0, Node::SIZE_DEFAULT[1] + 15.0];
+        assert_eq!(h.graph().node(n).unwrap().size, Some(first));
+        // A second drag is another entry.
+        apply_resize(&mut h, n, [10.0, 0.0], 2).unwrap();
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(n).unwrap().size, Some(first));
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(n).unwrap().size, None);
+        // Double-click: back to the automatic size, undoable.
+        h.redo().unwrap();
+        apply(&mut h, Command::ResizeNode { node: n, size: None }, None).unwrap();
+        assert_eq!(h.graph().node(n).unwrap().size, None);
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(n).unwrap().size, Some(first));
     }
 
     #[test]
@@ -480,6 +737,21 @@ mod tests {
         assert_eq!(h.graph().node(b).unwrap().position, [130.0, 5.0]);
         h.undo().unwrap();
         assert_eq!(h.graph().node(b).unwrap().position, [100.0, 0.0]);
+    }
+
+    #[test]
+    fn resize_is_clamped_and_skipped_when_unchanged() {
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.noise", 0.0);
+        // Automatic size (the thumbnail size) grown by 40 x 20.
+        let cmd = command_resize(h.graph(), a, [40.0, 20.0]).unwrap();
+        assert_eq!(cmd, Command::ResizeNode { node: a, size: Some([Node::SIZE_DEFAULT[0] + 40.0, Node::SIZE_DEFAULT[1] + 20.0]) });
+        // No change: no command. Beyond the minimum: clamped to it.
+        assert!(command_resize(h.graph(), a, [0.0, 0.0]).is_none());
+        let shrink = command_resize(h.graph(), a, [-1000.0, -1000.0]).unwrap();
+        assert_eq!(shrink, Command::ResizeNode { node: a, size: Some(Node::SIZE_MIN) });
+        apply(&mut h, shrink, None).unwrap();
+        assert!(command_resize(h.graph(), a, [-1.0, -1.0]).is_none(), "already at the minimum");
     }
 
     #[test]

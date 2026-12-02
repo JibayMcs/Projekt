@@ -693,3 +693,68 @@ fn legacy_file_is_refused_with_the_migration_script_in_the_message() {
     let legacy_component = r#"{"format": "projekt.composant", "version": 1, "noeuds": [], "liens": []}"#;
     assert_eq!(crate::ComponentFile::from_json(legacy_component), Err(GraphError::LegacyFormat(1)));
 }
+
+#[test]
+fn node_size_round_trip_with_and_without_size() {
+    let mut g = Graph::new();
+    let n = add(&mut g, "texture.noise");
+    // Automatic size: the field is not written, the file stays as before.
+    let json = g.to_json();
+    assert!(!json.contains("\"size\""));
+    assert_eq!(g.node(n).unwrap().body_size(), Node::SIZE_DEFAULT);
+    // Resized node: the field is written and reloaded identically.
+    g.apply(Command::ResizeNode { node: n, size: Some([300.0, 200.0]) }).unwrap();
+    let json = g.to_json();
+    assert!(json.contains("\"size\""));
+    let reloaded = Graph::from_json(&json).unwrap();
+    assert_eq!(reloaded, g);
+    assert_eq!(reloaded.node(n).unwrap().body_size(), [300.0, 200.0]);
+    // Back to the automatic size: the field disappears again.
+    g.apply(Command::ResizeNode { node: n, size: None }).unwrap();
+    assert!(!g.to_json().contains("\"size\""));
+    // Old files (no size anywhere) load with the automatic size.
+    let old = include_str!("../../../examples/v3/demo.projekt");
+    assert!(!old.contains("\"size\""));
+    let demo = Graph::from_json(old).unwrap();
+    assert!(demo.nodes().all(|n| n.size.is_none()));
+}
+
+#[test]
+fn resize_command_is_undoable_and_validated() {
+    let mut h = History::new(Graph::new());
+    let n = h.apply(Command::AddNode { kind: "texture.noise".into(), position: [0.0; 2], name: None }).unwrap().created.unwrap();
+    let before = h.graph().clone();
+    h.apply(Command::ResizeNode { node: n, size: Some([250.0, 150.0]) }).unwrap();
+    assert_eq!(h.graph().node(n).unwrap().size, Some([250.0, 150.0]));
+    h.undo().unwrap();
+    assert_eq!(*h.graph(), before, "undo restores the automatic size");
+    h.redo().unwrap();
+    assert_eq!(h.graph().node(n).unwrap().size, Some([250.0, 150.0]));
+    // Out of the limits or not finite: refused, graph unchanged.
+    let rev = h.graph().revision();
+    let too_small = Command::ResizeNode { node: n, size: Some([Node::SIZE_MIN[0] - 1.0, 100.0]) };
+    assert_eq!(h.apply(too_small), Err(GraphError::InvalidSize));
+    assert!(matches!(h.apply(Command::ResizeNode { node: n, size: Some([f32::NAN, 100.0]) }), Err(GraphError::NotFinite)));
+    assert_eq!(h.graph().revision(), rev);
+    assert_eq!(h.graph().node(n).unwrap().size, Some([250.0, 150.0]));
+    // A file with a size out of the limits is refused.
+    let mut v: serde_json::Value = serde_json::from_str(&h.graph().to_json()).unwrap();
+    v["nodes"][n.0.to_string()]["size"] = serde_json::json!([10.0, 10.0]);
+    assert_eq!(Graph::from_json(&v.to_string()), Err(GraphError::InvalidSize));
+}
+
+#[test]
+fn resize_drag_is_one_history_entry() {
+    let mut h = History::new(Graph::new());
+    let n = h.apply(Command::AddNode { kind: "texture.noise".into(), position: [0.0; 2], name: None }).unwrap().created.unwrap();
+    let key = format!("resize:{}:7", n.0);
+    for step in 1..=5 {
+        let w = 168.0 + 10.0 * step as f32;
+        h.apply_with_key(Command::ResizeNode { node: n, size: Some([w, 94.5]) }, &key).unwrap();
+    }
+    assert_eq!(h.graph().node(n).unwrap().size, Some([218.0, 94.5]));
+    // One undo takes the whole drag back.
+    h.undo().unwrap();
+    assert_eq!(h.graph().node(n).unwrap().size, None);
+    assert!(h.can_undo(), "l'ajout du nœud reste annulable");
+}

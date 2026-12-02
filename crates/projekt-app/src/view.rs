@@ -5,10 +5,10 @@
 use std::time::Instant;
 
 use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
-use egui_snarl::ui::{PinInfo, SnarlViewer};
+use egui_snarl::ui::{AnyPins, PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
-use projekt_graph::{Command, Comment, CommentKind, History, NodeId, ParamValue, PortRef, PortType, component, registry};
+use projekt_graph::{Command, History, Node, NodeId, ParamValue, PortRef, PortType, component, registry};
 
 use crate::previews::Previews;
 use crate::curves::{self, ChannelHistory};
@@ -18,6 +18,8 @@ use crate::theme;
 pub use crate::theme::color_port;
 
 pub const THUMBNAIL: egui::Vec2 = egui::vec2(168.0, 94.5);
+/// Side of the resize handle at the bottom right of a node, in graph units.
+const RESIZE_HANDLE: f32 = 12.0;
 
 /// Computed node shown by a component: the source of its first Texture output.
 pub fn component_preview(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
@@ -190,7 +192,7 @@ pub struct Search {
 /// Enter). Returns the chosen node kind. Component inputs and outputs are only offered inside
 /// a component (`in_component`).
 pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_component: bool) -> Option<String> {
-    let r = ui.add(egui::TextEdit::singleline(&mut search.text).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(240.0));
+    let r = ui.add(egui::TextEdit::singleline(&mut search.text).margin(crate::theme::FIELD_MARGIN).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(240.0));
     if focus {
         r.request_focus();
     }
@@ -281,10 +283,6 @@ pub enum Request {
     FullscreenOutput(NodeId),
     PlayerPlayback(NodeId),
     PlayerStart(NodeId),
-    Paste,
-    AllSelect,
-    Arrange,
-    AllFrame,
     /// Right click on a wire: wire menu, opened at point `pos` (screen).
     Fil {
         of: (NodeId, String),
@@ -322,14 +320,242 @@ pub struct View<'a> {
     pub clicked_node: &'a mut Option<NodeId>,
     /// Test helper: full frames of the nodes displayed this frame (screen frame).
     pub frames: Option<&'a mut Vec<(NodeId, String, Rect)>>,
-    /// Actions requested by the context menus (node, wire, background).
+    /// Actions requested by the context menus (node, wire).
     pub requests: &'a mut Vec<Request>,
+    /// Lasso gesture on the empty graph: the nodes displayed are recorded in it.
+    pub lasso: &'a mut Lasso,
     /// Nodes whose preview is pinned (for the menu label).
     pub pinned: &'a std::collections::BTreeSet<NodeId>,
     /// GPU cost badge on each node (View menu).
     pub show_costs: bool,
     /// Since when each `audio.analysis` node has been capturing an open device without sound.
     pub silences: &'a crate::audio_diagnostics::Silences,
+}
+
+/// How a lasso changes the selection, read from the keys held on release.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LassoMode {
+    /// The nodes touched replace the selection.
+    Replace,
+    /// Shift: the nodes touched join the selection.
+    Add,
+    /// Ctrl: the nodes touched leave the selection.
+    Remove,
+}
+
+impl LassoMode {
+    /// Mode of a release: Ctrl removes, Shift adds, no key replaces.
+    pub fn from_keys(shift: bool, command: bool) -> Self {
+        if command {
+            Self::Remove
+        } else if shift {
+            Self::Add
+        } else {
+            Self::Replace
+        }
+    }
+
+    /// Selection after a lasso touching `hit`, from the selection `base` held before it.
+    pub fn apply(self, base: &[NodeId], hit: &[NodeId]) -> Vec<NodeId> {
+        match self {
+            Self::Replace => hit.to_vec(),
+            Self::Add => base.iter().copied().chain(hit.iter().copied().filter(|n| !base.contains(n))).collect(),
+            Self::Remove => base.iter().copied().filter(|n| !hit.contains(n)).collect(),
+        }
+    }
+}
+
+/// Pointer travel (screen pixels) that turns a right press into a lasso rather than a click.
+const LASSO_DRAG: f32 = 4.0;
+/// Minimal distance between two points of the lasso outline (screen pixels).
+const LASSO_STEP: f32 = 3.0;
+
+/// Lasso on the empty graph: a right drag draws a free-form polygon (screen frame) and, on release,
+/// the nodes it touches are selected. A plain right click does nothing. While the gesture lasts the
+/// view is held still, so the drag does not pan the graph.
+#[derive(Default)]
+pub struct Lasso {
+    /// Where the right button went down on the graph, while the gesture is pending.
+    press: Option<egui::Pos2>,
+    /// Outline of the polygon, once the drag has started (empty before).
+    path: Vec<egui::Pos2>,
+    /// View at the start of the gesture, kept until the release.
+    view: Option<TSTransform>,
+    /// Rectangles (screen frame) of the nodes displayed this frame.
+    nodes: Vec<(NodeId, Rect)>,
+}
+
+impl Lasso {
+    /// Starts a frame: the nodes displayed are recorded again.
+    pub fn begin_frame(&mut self) {
+        self.nodes.clear();
+    }
+
+    /// Records a node displayed this frame, at its screen rectangle `rect`.
+    pub fn add_node(&mut self, id: NodeId, rect: Rect) {
+        self.nodes.push((id, rect));
+    }
+
+    /// View to keep while a gesture lasts (`None` outside a gesture).
+    pub fn held_view(&self) -> Option<TSTransform> {
+        self.view
+    }
+
+    /// Follows the secondary button over the editor `area` (screen), `view` being the current view.
+    /// Returns the selection change when the lasso is released: `None` for a click, a cancelled
+    /// gesture or a drag that started on a node. Call it once the nodes of the frame are recorded.
+    pub fn track(&mut self, ctx: &egui::Context, area: Rect, view: TSTransform) -> Option<(LassoMode, Vec<NodeId>)> {
+        let (pressed, down, pointer, origin, shift, command) = ctx.input(|i| {
+            (
+                i.pointer.button_pressed(egui::PointerButton::Secondary),
+                i.pointer.button_down(egui::PointerButton::Secondary),
+                i.pointer.latest_pos(),
+                i.pointer.press_origin(),
+                i.modifiers.shift,
+                i.modifiers.command,
+            )
+        });
+        if let Some(origin) = origin.filter(|o| pressed && area.contains(*o)) {
+            self.press = Some(origin);
+            self.path.clear();
+            self.view = Some(view);
+        }
+        let origin = self.press?;
+        if !down {
+            let result = (self.path.len() > 1).then(|| {
+                let hit = touched(&self.nodes, &self.path);
+                (LassoMode::from_keys(shift, command), hit)
+            });
+            self.reset();
+            return result;
+        }
+        let p = pointer?;
+        if self.path.is_empty() {
+            if p.distance(origin) >= LASSO_DRAG {
+                // A drag that starts on a node belongs to the node, not to the lasso.
+                if self.nodes.iter().any(|(_, r)| r.contains(origin)) {
+                    self.reset();
+                } else {
+                    self.path = vec![origin, p];
+                }
+            }
+        } else if self.path.last().is_some_and(|last| last.distance(p) >= LASSO_STEP) {
+            self.path.push(p);
+        }
+        None
+    }
+
+    fn reset(&mut self) {
+        self.press = None;
+        self.path.clear();
+        self.view = None;
+    }
+
+    /// Draws the lasso: a translucent fill and an outline in the accent colour.
+    pub fn paint(&self, painter: &egui::Painter) {
+        if self.path.len() < 2 {
+            return;
+        }
+        let c = theme::ACCENT;
+        let fill = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 48);
+        let mut mesh = egui::Mesh::default();
+        for p in &self.path {
+            mesh.colored_vertex(*p, fill);
+        }
+        for [i, j, k] in triangulate(&self.path) {
+            mesh.add_triangle(i as u32, j as u32, k as u32);
+        }
+        painter.add(egui::Shape::mesh(mesh));
+        let mut outline = self.path.clone();
+        outline.push(self.path[0]);
+        painter.add(egui::Shape::line(outline, Stroke::new(1.5, theme::ACCENT)));
+    }
+}
+
+/// Nodes whose rectangle is inside the lasso or crossed by it.
+pub fn touched(nodes: &[(NodeId, Rect)], polygon: &[egui::Pos2]) -> Vec<NodeId> {
+    nodes.iter().filter(|(_, r)| rect_touches_polygon(*r, polygon)).map(|(n, _)| *n).collect()
+}
+
+/// Signed doubled area of the triangle `a`, `b`, `c` (positive when turning counter-clockwise).
+fn orient(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> f32 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Even-odd rule: true when `p` is inside `polygon` (closed by its last edge).
+pub fn point_in_polygon(p: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
+    let n = polygon.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (polygon[i], polygon[j]);
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// True when the segments `ab` and `cd` cross each other.
+fn segments_cross(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, d: egui::Pos2) -> bool {
+    orient(c, d, a) * orient(c, d, b) < 0.0 && orient(a, b, c) * orient(a, b, d) < 0.0
+}
+
+/// True when `rect` and the closed `polygon` share a point: a corner or a vertex of one is in
+/// the other, or an edge of one crosses an edge of the other.
+pub fn rect_touches_polygon(rect: Rect, polygon: &[egui::Pos2]) -> bool {
+    if polygon.iter().any(|p| rect.contains(*p)) {
+        return true;
+    }
+    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
+    if corners.iter().any(|c| point_in_polygon(*c, polygon)) {
+        return true;
+    }
+    let n = polygon.len();
+    (0..n).any(|i| {
+        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
+        (0..4).any(|k| segments_cross(a, b, corners[k], corners[(k + 1) % 4]))
+    })
+}
+
+/// True when `p` is inside the triangle `a`, `b`, `c` (boundary included, any orientation).
+fn point_in_triangle(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> bool {
+    let (d1, d2, d3) = (orient(a, b, p), orient(b, c, p), orient(c, a, p));
+    let negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(negative && positive)
+}
+
+/// Triangles covering the polygon, as indices into `polygon` (ear clipping), so that a concave
+/// lasso can be filled. Stops early on a self-intersecting outline.
+pub fn triangulate(polygon: &[egui::Pos2]) -> Vec<[usize; 3]> {
+    let n = polygon.len();
+    if n < 3 {
+        return vec![];
+    }
+    // Shoelace sum: ears must turn the same way as the whole outline.
+    let turn = (0..n).map(|i| polygon[i].x * polygon[(i + 1) % n].y - polygon[(i + 1) % n].x * polygon[i].y).sum::<f32>().signum();
+    let mut order: Vec<usize> = (0..n).collect();
+    let mut out = Vec::with_capacity(n - 2);
+    while order.len() > 3 {
+        let m = order.len();
+        let ear = (0..m).find(|&i| {
+            let (a, b, c) = (order[(i + m - 1) % m], order[i], order[(i + 1) % m]);
+            orient(polygon[a], polygon[b], polygon[c]) * turn > 0.0
+                && order.iter().all(|&j| [a, b, c].contains(&j) || !point_in_triangle(polygon[j], polygon[a], polygon[b], polygon[c]))
+        });
+        let Some(i) = ear else { break };
+        out.push([order[(i + m - 1) % m], order[i], order[(i + 1) % m]]);
+        order.remove(i);
+    }
+    if order.len() == 3 {
+        out.push([order[0], order[1], order[2]]);
+    }
+    out
 }
 
 /// Port label: colored by type, with the type in a tooltip.
@@ -467,20 +693,49 @@ impl View<'_> {
         registry().get(kind)
     }
 
+    /// Handle at the bottom right of a node: a drag resizes its body (one history entry per
+    /// drag), a double-click restores the automatic size. `rect` is in the node layer frame.
+    fn resize_handle(&mut self, id: NodeId, rect: Rect, ui: &mut egui::Ui) {
+        let side = RESIZE_HANDLE * SCALE_EDITOR;
+        let handle = Rect::from_min_size(rect.max - vec2(side, side), vec2(side, side));
+        let response = ui
+            .interact(handle, egui::Id::NULL.with(("node_resize", id.0)), egui::Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe)
+            .on_hover_text(projekt_i18n::t!("node.resize.tooltip"));
+        // Grip: two short diagonal lines in the corner.
+        let grip = handle.shrink(side * 0.25);
+        let stroke = Stroke::new(SCALE_EDITOR, theme::TEXT_SOFT);
+        ui.painter().line_segment([grip.right_top(), grip.left_bottom()], stroke);
+        ui.painter().line_segment([grip.right_center() + vec2(0.0, 2.0), grip.center_bottom()], stroke);
+        if response.double_clicked() {
+            self.attempt(Command::ResizeNode { node: id, size: None });
+        } else if response.dragged() {
+            // Screen points to graph units: the layer is drawn at the view scale, and the editor
+            // works at SCALE_EDITOR times the graph.
+            let zoom = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
+            let d = response.drag_delta() / (zoom * SCALE_EDITOR);
+            if let Err(e) = sync::apply_resize(self.history, id, [d.x, d.y], self.gesture) {
+                *self.message = Some(e);
+            }
+        }
+    }
+
     /// Content of a node body (preview, curves, modulations, error), stacked.
     fn body(&mut self, id: NodeId, ui: &mut egui::Ui) {
         let k = SCALE_EDITOR;
-        let mini = THUMBNAIL * k;
+        // Body size: the node's own size if it was resized, the thumbnail size otherwise.
+        let body = self.history.graph().node(id).map_or(Node::SIZE_DEFAULT, |n| n.body_size());
+        let body = egui::vec2(body[0], body[1]) * k;
         // Fixed-width content: the node no longer depends on the length of a text.
-        ui.set_width(mini.x);
+        ui.set_width(body.x);
         if self.history.graph().is_component(id) {
             let g = self.history.graph();
             let inner_count = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
             let exposes = g.exposed_params(id).len();
-            text_fixed(ui, mini.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
+            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
             let tex = self.preview_component(id).and_then(|s| self.previews.thumbnail_id(s));
             let aspect = self.preview_component(id).and_then(|s| self.engine.size(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
-            frame_preview(ui, tex, aspect, mini, k);
+            frame_preview(ui, tex, aspect, body, k);
             return;
         }
         let curves = self.curves.series(id);
@@ -489,14 +744,14 @@ impl View<'_> {
                 ui.monospace(theme::format_value(v));
             }
         } else {
-            curves::draw(ui, vec2(mini.x, 46.0 * k), curves, self.time, k);
+            curves::draw(ui, vec2(body.x, 46.0 * k), curves, self.time, k);
         }
         let wants_image = self
             .kind_of(id)
             .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen");
         if wants_image {
             let aspect = self.engine.size(id).map(|(l, h)| h as f32 / l.max(1) as f32);
-            frame_preview(ui, self.previews.thumbnail_id(id), aspect, mini, k);
+            frame_preview(ui, self.previews.thumbnail_id(id), aspect, body, k);
         }
         let kind = self.kind_of(id);
         if kind.is_some_and(|d| d.id == "audio.player") {
@@ -509,7 +764,7 @@ impl View<'_> {
             };
             bar_player(
                 ui,
-                mini.x,
+                body.x,
                 channel("position"),
                 channel("duration"),
                 channel("playing") > 0.5,
@@ -519,7 +774,7 @@ impl View<'_> {
             let time = |s: f32| format!("{}:{:02}", (s as u32) / 60, (s as u32) % 60);
             text_fixed(
                 ui,
-                mini.x,
+                body.x,
                 egui::RichText::new(format!(
                     "{} {} / {}",
                     if channel("playing") > 0.5 {
@@ -535,7 +790,7 @@ impl View<'_> {
             );
         }
         if let Some(i) = self.engine.info(id) {
-            text_fixed(ui, mini.x, egui::RichText::new(i).small().color(theme::TEXT_SOFT));
+            text_fixed(ui, body.x, egui::RichText::new(i).small().color(theme::TEXT_SOFT));
         }
         // Device source of an audio analysis: meter of the captured level, silence alert.
         if kind.is_some_and(|d| d.id == "audio.analysis")
@@ -543,14 +798,14 @@ impl View<'_> {
             && !self.engine.channels(id).is_empty()
         {
             let level = self.engine.channels(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
-            crate::audio_diagnostics::level_meter(ui, mini.x, level, 6.0 * k);
+            crate::audio_diagnostics::level_meter(ui, body.x, level, 6.0 * k);
             if self.silences.alert(id, Instant::now()) {
                 let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
                     Some(ParamValue::Text(t)) => t.clone(),
                     _ => String::new(),
                 };
                 let message = crate::audio_diagnostics::message_alert(&device, crate::audio_diagnostics::ableton_detected(self.engine.ableton()));
-                text_fixed(ui, mini.x, egui::RichText::new(message).small().color(theme::WARNING));
+                text_fixed(ui, body.x, egui::RichText::new(message).small().color(theme::WARNING));
             }
         }
         // Modulation badge: "param <- Source.channel" and animated current value.
@@ -558,14 +813,14 @@ impl View<'_> {
             for (param, l) in &n.bindings {
                 let value = self.engine.bound_value(id, param).map(crate::binding::text_value).unwrap_or_default();
                 let text = crate::binding::summary(self.history.graph(), param, l);
-                badge_modulation(ui, mini.x, &text, &value, k);
+                badge_modulation(ui, body.x, &text, &value, k);
             }
         }
         if let Some(e) = self.engine.warning(id) {
-            text_fixed(ui, mini.x, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
+            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
         }
         if let Some(e) = self.engine.error(id) {
-            banner_error(ui, mini.x, e, k);
+            banner_error(ui, body.x, e, k);
         }
         if self.show_costs
             && let Some(d) = self.engine.gpu_cost(id)
@@ -701,6 +956,10 @@ impl SnarlViewer<NodeId> for View<'_> {
                 *self.clicked_node = Some(id);
             }
         }
+        self.lasso.add_node(id, global);
+        if self.has_body(&id) {
+            self.resize_handle(id, rect, ui);
+        }
         if let Some(frames) = self.frames.as_mut() {
             let name = self.history.graph().node(id).map(|n| n.name.clone()).unwrap_or_default();
             frames.push((id, name, global));
@@ -752,73 +1011,12 @@ impl SnarlViewer<NodeId> for View<'_> {
         ui.vertical(|ui| self.body(id, ui));
     }
 
-    fn has_graph_menu(&mut self, _pos: egui::Pos2, _snarl: &mut Snarl<NodeId>) -> bool {
-        true
-    }
-
-    fn show_graph_menu(&mut self, pos: egui::Pos2, ui: &mut egui::Ui, _snarl: &mut Snarl<NodeId>) {
-        // Position given in the editor frame: back to the graph frame.
-        let pos = (pos.to_vec2() / SCALE_EDITOR).to_pos2();
-        ui.label(projekt_i18n::t!("node.menu.add"));
-        if let Some(kind) = menu_add(ui, self.search, true, self.level.is_some()) {
-            match self.history.graph().add_command(&kind, [pos.x, pos.y], self.level) {
-                Ok(cmd) => self.attempt(cmd),
-                Err(e) => *self.message = Some(e.to_string()),
-            }
-            self.search.text.clear();
-            ui.close();
-        }
-        ui.separator();
-        for (text, kind, size) in [
-            (projekt_i18n::t!("node.menu.add_note.label"), CommentKind::Note, [220.0, 120.0]),
-            (projekt_i18n::t!("node.menu.add_frame"), CommentKind::Frame, [420.0, 280.0]),
-        ] {
-            if ui
-                .button(text)
-                .on_hover_text(projekt_i18n::t!("node.menu.add_note.tooltip"))
-                .clicked()
-            {
-                let mut comment = Comment::new(kind, [pos.x, pos.y], size);
-                comment.parent = self.level;
-                self.attempt(Command::AddComment { comment: comment });
-                ui.close();
-            }
-        }
-        ui.separator();
-        for (text, help, d) in [
-            (
-                projekt_i18n::t!("node.menu.paste.label"),
-                projekt_i18n::t!("node.menu.paste.tooltip"),
-                Request::Paste,
-            ),
-            (
-                projekt_i18n::t!("node.menu.select_all.label"),
-                projekt_i18n::t!("node.menu.select_all.tooltip"),
-                Request::AllSelect,
-            ),
-            (
-                projekt_i18n::t!("node.menu.arrange.label"),
-                projekt_i18n::t!("node.menu.arrange.tooltip"),
-                Request::Arrange,
-            ),
-            (
-                projekt_i18n::t!("node.menu.frame_all.label"),
-                projekt_i18n::t!("node.menu.frame_all.tooltip"),
-                Request::AllFrame,
-            ),
-        ] {
-            if ui.button(text).on_hover_text(help).clicked() {
-                self.requests.push(d);
-                ui.close();
-            }
-        }
-    }
-
     fn has_node_menu(&mut self, _node: &NodeId) -> bool {
         true
     }
 
     fn show_node_menu(&mut self, node: SNode, _i: &[InPin], _o: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
+        theme::menu_padding(ui);
         let id = snarl[node];
         let kind = self
             .history
@@ -967,13 +1165,10 @@ impl SnarlViewer<NodeId> for View<'_> {
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {
-        let (a, b) = (snarl[from.id.node], snarl[to.id.node]);
-        let g = self.history.graph();
-        let (Some(po), Some(pi)) = (sync::name_output(g, a, from.id.output), sync::name_input(g, b, to.id.input)) else {
-            return;
-        };
-        let cmd = sync::command_connect(g, (a, &po), (b, &pi));
-        self.attempt(cmd);
+        // A wire picked up from a connected pin is removed by the editor: the drop deletes it too.
+        if let Err(e) = sync::rewire(self.history, snarl, from.id, to.id) {
+            *self.message = Some(e);
+        }
     }
 
     fn disconnect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeId>) {
@@ -1019,10 +1214,35 @@ impl SnarlViewer<NodeId> for View<'_> {
         }
     }
 
-    fn current_transform(&mut self, to_global: &mut TSTransform, _snarl: &mut Snarl<NodeId>) {
+    /// A dragged wire is released in empty space: the wires the editor picked up are deleted.
+    fn has_dropped_wire_menu(&mut self, src_pins: AnyPins, snarl: &mut Snarl<NodeId>) -> bool {
+        let g = self.history.graph();
+        let dropped = match src_pins {
+            AnyPins::Out(outs) => sync::command_dropped(g, snarl, outs, &[]),
+            AnyPins::In(ins) => sync::command_dropped(g, snarl, &[], ins),
+        };
+        if let Some(cmd) = dropped {
+            self.attempt(cmd);
+        }
+        false
+    }
+
+    fn current_transform(&mut self, to_global: &mut TSTransform, snarl: &mut Snarl<NodeId>) {
+        // Editor wires back in line with the graph, once per frame. While a pointer gesture is in
+        // flight (or released this frame, before the drop is read), the wires it picked up stay out:
+        // the drop deletes them from the graph, a cancelled gesture brings them back.
+        let gesture = self.ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
+        if !gesture {
+            let ids = sync::snarl_ids(snarl);
+            sync::sync_wires(self.history.graph(), snarl, &ids);
+        }
         // The editor works at scale SCALE_EDITOR: talk to it in its frame and expose to the
         // application the view in the graph frame.
         let k = SCALE_EDITOR;
+        // A lasso holds the view still: the drag selects nodes instead of panning.
+        if let Some(held) = self.lasso.held_view() {
+            *to_global = TSTransform::new(held.translation, held.scaling / k);
+        }
         // Hover: the frame that ends becomes "previous" (read for the outline), the next one
         // restarts from zero; hovered nodes fill it in `final_node_rect`.
         self.ctx.data_mut(|d| {
@@ -1117,5 +1337,98 @@ mod tests_animation {
         a.advance(start, None, false, 0.016);
         let drag = TSTransform::new(vec2(30.0, -10.0), 1.0);
         assert_eq!(a.advance(drag, None, false, 0.016), drag);
+    }
+}
+
+#[cfg(test)]
+mod tests_lasso {
+    use super::*;
+    use egui::{Pos2, pos2};
+
+    fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
+        Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
+    }
+
+    /// A "U" opened at the top: its notch (x in 4..6, y < 6) is outside.
+    fn u_shape() -> Vec<Pos2> {
+        vec![pos2(0.0, 0.0), pos2(4.0, 0.0), pos2(4.0, 6.0), pos2(6.0, 6.0), pos2(6.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)]
+    }
+
+    #[test]
+    fn point_inside_and_outside_a_square() {
+        let sq = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
+        assert!(point_in_polygon(pos2(5.0, 5.0), &sq));
+        assert!(!point_in_polygon(pos2(12.0, 5.0), &sq));
+        assert!(!point_in_polygon(pos2(-1.0, -1.0), &sq));
+    }
+
+    #[test]
+    fn concave_notch_is_outside() {
+        let u = u_shape();
+        assert!(point_in_polygon(pos2(2.0, 8.0), &u));
+        assert!(!point_in_polygon(pos2(5.0, 3.0), &u), "inside the notch of the U");
+    }
+
+    #[test]
+    fn degenerate_polygon_contains_nothing() {
+        assert!(!point_in_polygon(pos2(0.0, 0.0), &[pos2(0.0, 0.0), pos2(1.0, 1.0)]));
+    }
+
+    #[test]
+    fn node_inside_the_lasso_is_touched() {
+        let sq = [pos2(0.0, 0.0), pos2(100.0, 0.0), pos2(100.0, 100.0), pos2(0.0, 100.0)];
+        assert!(rect_touches_polygon(square(10.0, 10.0, 20.0, 20.0), &sq));
+    }
+
+    #[test]
+    fn lasso_inside_a_node_touches_it() {
+        let sq = [pos2(12.0, 12.0), pos2(14.0, 12.0), pos2(14.0, 14.0), pos2(12.0, 14.0)];
+        assert!(rect_touches_polygon(square(10.0, 10.0, 20.0, 20.0), &sq));
+    }
+
+    #[test]
+    fn node_crossed_by_an_edge_is_touched() {
+        // Long thin lasso crossing the rectangle: no vertex and no corner lies inside the other.
+        let thin = [pos2(-5.0, 4.0), pos2(20.0, 4.0), pos2(20.0, 6.0), pos2(-5.0, 6.0)];
+        assert!(rect_touches_polygon(square(0.0, 0.0, 10.0, 10.0), &thin));
+    }
+
+    #[test]
+    fn node_out_of_reach_is_not_touched() {
+        let sq = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
+        assert!(!rect_touches_polygon(square(20.0, 20.0, 30.0, 30.0), &sq));
+        // Inside the bounding box of the U, but in its notch.
+        assert!(!rect_touches_polygon(square(4.5, 1.0, 5.5, 2.0), &u_shape()));
+    }
+
+    #[test]
+    fn touched_nodes_are_those_of_the_lasso() {
+        let a = NodeId(1);
+        let b = NodeId(2);
+        let nodes = [(a, square(0.0, 0.0, 10.0, 10.0)), (b, square(50.0, 50.0, 60.0, 60.0))];
+        let lasso = [pos2(-1.0, -1.0), pos2(20.0, -1.0), pos2(20.0, 20.0), pos2(-1.0, 20.0)];
+        assert_eq!(touched(&nodes, &lasso), vec![a]);
+    }
+
+    #[test]
+    fn modes_replace_add_and_remove() {
+        let (a, b, c) = (NodeId(1), NodeId(2), NodeId(3));
+        assert_eq!(LassoMode::from_keys(false, false), LassoMode::Replace);
+        assert_eq!(LassoMode::from_keys(true, false), LassoMode::Add);
+        assert_eq!(LassoMode::from_keys(false, true), LassoMode::Remove);
+        assert_eq!(LassoMode::Replace.apply(&[a], &[b]), vec![b]);
+        assert_eq!(LassoMode::Add.apply(&[a, b], &[b, c]), vec![a, b, c]);
+        assert_eq!(LassoMode::Remove.apply(&[a, b], &[b, c]), vec![a]);
+    }
+
+    #[test]
+    fn triangulation_covers_the_concave_outline() {
+        let u = u_shape();
+        let triangles = triangulate(&u);
+        assert_eq!(triangles.len(), u.len() - 2);
+        let area = |[a, b, c]: [usize; 3]| orient(u[a], u[b], u[c]).abs() / 2.0;
+        let covered: f32 = triangles.iter().map(|t| area(*t)).sum();
+        // Area of the U: 10 * 10 - 2 * 6 (the notch) = 88.
+        assert!((covered - 88.0).abs() < 1e-3, "covered {covered}");
     }
 }

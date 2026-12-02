@@ -169,7 +169,7 @@ impl ExportWindow {
                 egui::Grid::new("export_settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
                     ui.label(t!("export.window.output"));
                     ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.output).desired_width(260.0));
+                        ui.add(egui::TextEdit::singleline(&mut self.output).margin(crate::theme::FIELD_MARGIN).desired_width(260.0));
                         if ui.button(t!("export.window.browse")).clicked() {
                             self.browse();
                         }

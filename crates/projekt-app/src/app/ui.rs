@@ -672,10 +672,6 @@ impl App {
                     });
                 }
                 D::PlayerStart(n) => actions.push(Act::PlayerGo(n, 0.0)),
-                D::Paste => actions.push(Act::Paste),
-                D::AllSelect => actions.push(Act::AllSelect),
-                D::Arrange => actions.push(Act::Arrange),
-                D::AllFrame => actions.push(Act::All),
                 D::Fil { of, to, pos } => self.menu_fil = Some(FilMenu { of, to, pos }),
             }
         }

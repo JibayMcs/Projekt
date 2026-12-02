@@ -416,6 +416,7 @@ impl Graph {
             bindings: BTreeMap::new(),
             parent,
             exposed: BTreeMap::new(),
+            size: None,
         };
         Ok(Command::RestoreNode { node, links: vec![] })
     }
@@ -723,7 +724,7 @@ fn structural_node(id: NodeId, kind: &str, name: &str, position: [f32; 2], paren
         Some(t) => [(PARAM_TYPE.to_string(), ParamValue::Int(int_of_type(t)))].into_iter().collect(),
         None => BTreeMap::new(),
     };
-    Node { id, kind: kind.into(), name: name.into(), position, params, bindings: BTreeMap::new(), parent, exposed: BTreeMap::new() }
+    Node { id, kind: kind.into(), name: name.into(), position, params, bindings: BTreeMap::new(), parent, exposed: BTreeMap::new(), size: None }
 }
 
 #[cfg(test)]

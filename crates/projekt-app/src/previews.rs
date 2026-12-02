@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use eframe::egui_wgpu::RenderState;
 use egui::TextureId;
 use projekt_engine::Engine;
-use projekt_graph::{Graph, NodeId};
+use projekt_graph::{Graph, Node, NodeId};
 
 /// Format of the reduced thumbnails.
 const THUMBNAIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -305,6 +305,22 @@ pub fn reduction_steps(source: (u32, u32), target: (u32, u32)) -> Vec<(u32, u32)
     steps
 }
 
+/// Width, in graph units, the thumbnail of each of `nodes` is displayed at in the editor level
+/// `level`, in the same order: the node's own body (a resized node shows its preview larger, so
+/// its thumbnail must stay sharp), or the body of the component that shows it. Automatic size
+/// for a node displayed by neither.
+pub fn display_widths(g: &Graph, level: Option<NodeId>, nodes: &[NodeId]) -> Vec<f32> {
+    let mut widths: HashMap<NodeId, f32> = HashMap::new();
+    for n in nodes.iter().filter_map(|n| g.node(*n)).filter(|n| n.parent == level) {
+        let shown = if g.is_component(n.id) { crate::view::component_preview(g, n.id) } else { None };
+        for target in std::iter::once(n.id).chain(shown) {
+            let w = widths.entry(target).or_default();
+            *w = w.max(n.body_size()[0]);
+        }
+    }
+    nodes.iter().map(|n| widths.get(n).copied().unwrap_or(Node::SIZE_DEFAULT[0])).collect()
+}
+
 /// Width of the reduced thumbnail for a display of `px` screen pixels on a source `source`
 /// pixels wide: power of two, or `None` if the source is enough (no gain).
 pub fn thumbnail_width(px: f32, source: u32) -> Option<u32> {
@@ -358,14 +374,14 @@ impl Previews {
         }
     }
 
-    /// Reduces the textures of `nodes` (displayed as thumbnails `px` screen pixels wide) to
-    /// textures of a suitable size. A single GPU submission, no CPU readback.
+    /// Reduces the textures of `nodes` (each displayed as a thumbnail as wide, in screen pixels,
+    /// as the matching entry of `px`) to textures of a suitable size. A single GPU submission, no CPU readback.
     /// Only the thumbnails of `refresh` are recomputed (the others keep their last image,
     /// unless they do not exist yet). A node whose source is already small enough has no
     /// reduced thumbnail.
     /// The thumbnails of nodes absent from `nodes` (out of view) are released: when they
     /// reappear, they are recreated from the current content.
-    pub fn reduce(&mut self, engine: &mut Engine, rs: &RenderState, nodes: &[NodeId], refresh: &[NodeId], px: f32) {
+    pub fn reduce(&mut self, engine: &mut Engine, rs: &RenderState, nodes: &[NodeId], refresh: &[NodeId], px: &[f32]) {
         let device = &rs.device;
         let reducer = self.reducer.get_or_insert_with(|| Reducer::new(device));
         self.pool.call += 1;
@@ -378,7 +394,7 @@ impl Previews {
             }
         }
         let mut passes = 0;
-        for &n in nodes {
+        for (&n, &px) in nodes.iter().zip(px) {
             let (Some(source), Some(view)) = (engine.texture(n), engine.texture_view(n)) else { continue };
             let (sl, sh) = (source.width(), source.height());
             let Some(width) = thumbnail_width(px, sl) else {
@@ -464,6 +480,23 @@ mod tests {
         }
         // A target already reached in one step needs no half-reduction.
         assert_eq!(reduction_steps((300, 200), (256, 171)), vec![(256, 171)]);
+    }
+
+    #[test]
+    fn each_thumbnail_is_sized_by_its_own_node() {
+        use projekt_graph::{Command, History};
+        let mut h = History::new(Graph::new());
+        let mut add = |kind: &str| h.apply(Command::AddNode { kind: kind.into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let (big, small) = (add("texture.noise"), add("texture.noise"));
+        h.apply(Command::ResizeNode { node: big, size: Some([1000.0, 500.0]) }).unwrap();
+        assert_eq!(display_widths(h.graph(), None, &[big, small]), vec![1000.0, Node::SIZE_DEFAULT[0]]);
+        // A component shows the preview of an inner node at the size of its own body.
+        let screen = h.apply(Command::AddNode { kind: "output.screen".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        h.apply(Command::Connect { from: (small, "output".into()), to: (screen, "input".into()) }).unwrap();
+        let component = h.apply(Command::Group { nodes: vec![small], name: None }).unwrap().created.unwrap();
+        h.apply(Command::ResizeNode { node: component, size: Some([600.0, 300.0]) }).unwrap();
+        let inner = crate::view::component_preview(h.graph(), component).unwrap();
+        assert_eq!(display_widths(h.graph(), None, &[component, inner, big]), vec![600.0, 600.0, 1000.0]);
     }
 
     #[test]

@@ -61,7 +61,7 @@ pub fn list_widget(ui: &mut egui::Ui, node: NodeId, kind: &str, p: &ParamDef, cu
         });
         // Any other name can be typed (a source of another network, a device path).
         let mut typed = current.clone();
-        let field = ui.add(egui::TextEdit::singleline(&mut typed).desired_width(width));
+        let field = ui.add(egui::TextEdit::singleline(&mut typed).margin(crate::theme::FIELD_MARGIN).desired_width(width));
         if field.lost_focus() && typed != current {
             chosen = Some(typed);
         }
