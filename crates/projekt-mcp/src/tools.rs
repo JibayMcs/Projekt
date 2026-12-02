@@ -73,7 +73,7 @@ fn unexpected() -> CallToolResult {
 pub struct ApplyCommandsParams {
     /// Batch of commands, applied together or not at all. Each command has an `op` field naming
     /// the operation: add_node, remove_node, connect, disconnect, set_param, bind_modulation,
-    /// unbind_modulation, move_node, rename_node, arrange_nodes, group, ungroup, expose_param,
+    /// unbind_modulation, move_node, resize_node, rename_node, arrange_nodes, group, ungroup, expose_param,
     /// hide_param. Nodes are designated by id, or by the `ref` given to a node (or group)
     /// created earlier in the same batch.
     pub commands: Vec<McpCommand>,
@@ -303,6 +303,7 @@ impl Tools {
                 "bind_modulation": {"node": "id or ref", "param": "id", "source": "id or ref of a Channels node", "channel": "name", "scale": 1.0, "offset": 0.0, "range": "optional [min, max]"},
                 "unbind_modulation": {"node": "id or ref", "param": "id"},
                 "move_node": {"node": "id or ref", "position": "[x, y]"},
+                "resize_node": {"node": "id or ref", "size": "[width, height] of the body in graph units (min 120x68, max 2048x2048), or null for the automatic size"},
                 "rename_node": {"node": "id or ref", "name": "text"},
                 "arrange_nodes": {"component": "optional component id (root if absent)", "nodes": "optional ids (the whole level if absent)"},
                 "group": {"nodes": "ids or refs of the same level", "name": "optional", "ref": "local name for the created component"},
@@ -614,6 +615,7 @@ impl Tools {
             "kind_label": def.map(|d| d.label.clone()),
             "name": n.name,
             "position": n.position,
+            "size": n.size,
             "component": n.parent.map(|c| c.0),
             "params": params,
             "inputs": inputs,

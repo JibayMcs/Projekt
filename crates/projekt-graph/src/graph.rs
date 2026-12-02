@@ -148,6 +148,33 @@ pub struct Node {
     /// Internal parameters exposed on this component, by displayed name (components only).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub exposed: BTreeMap<String, ExposedParam>,
+    /// Size of the node body in the editor, `[width, height]` in graph units (the preview
+    /// fills it). Absent: the automatic size (see [`Node::SIZE_DEFAULT`]). Absent from old files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<[f32; 2]>,
+}
+
+impl Node {
+    /// Smallest body size a node can be resized to, in graph units.
+    pub const SIZE_MIN: [f32; 2] = [120.0, 68.0];
+    /// Largest body size a node can be resized to, in graph units.
+    pub const SIZE_MAX: [f32; 2] = [2048.0, 2048.0];
+    /// Automatic body size of a node (no `size`), in graph units: the size of a thumbnail.
+    pub const SIZE_DEFAULT: [f32; 2] = [168.0, 94.5];
+
+    /// Body size of the node, in graph units: its `size`, or the automatic size.
+    pub fn body_size(&self) -> [f32; 2] {
+        self.size.unwrap_or(Self::SIZE_DEFAULT)
+    }
+}
+
+/// Checks a body size: finite, and within [`Node::SIZE_MIN`] and [`Node::SIZE_MAX`].
+fn check_size(size: [f32; 2]) -> Result<(), GraphError> {
+    if !size.iter().all(|c| c.is_finite()) {
+        return Err(GraphError::NotFinite);
+    }
+    let fits = (0..2).all(|i| (Node::SIZE_MIN[i]..=Node::SIZE_MAX[i]).contains(&size[i]));
+    if fits { Ok(()) } else { Err(GraphError::InvalidSize) }
 }
 
 /// The only way to modify the graph.
@@ -159,6 +186,9 @@ pub enum Command {
     Disconnect { from: (NodeId, String), to: (NodeId, String) },
     SetParam { node: NodeId, param: String, value: ParamValue },
     MoveNode { node: NodeId, position: [f32; 2] },
+    /// Sets the body size of a node (see [`Node::size`]); `None` restores the automatic size.
+    /// Between [`Node::SIZE_MIN`] and [`Node::SIZE_MAX`].
+    ResizeNode { node: NodeId, size: Option<[f32; 2]> },
     RenameNode { node: NodeId, name: String },
     /// Changes the project resolution (width, height), between 1 and `resolution::SIDE_MAX`.
     SetResolution { resolution: [u32; 2] },
@@ -393,6 +423,9 @@ impl Graph {
             if n.name.trim().is_empty() {
                 return Err(GraphError::EmptyName);
             }
+            if let Some(s) = n.size {
+                check_size(s)?;
+            }
             let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
             for (k, v) in &n.params {
                 let pd = def
@@ -466,8 +499,17 @@ impl Graph {
                 }
                 self.next_id += 1;
                 let params = def.params.iter().map(|p| (p.id.clone(), p.default.clone())).collect();
-                let node =
-                    Node { id, kind, name, position, params, bindings: BTreeMap::new(), parent: None, exposed: BTreeMap::new() };
+                let node = Node {
+                    id,
+                    kind,
+                    name,
+                    position,
+                    params,
+                    bindings: BTreeMap::new(),
+                    parent: None,
+                    exposed: BTreeMap::new(),
+                    size: None,
+                };
                 self.nodes.insert(id, node.clone());
                 created = Some(id);
                 (Command::RestoreNode { node, links: vec![] }, Command::RemoveNode { node: id }, vec![id])
@@ -617,6 +659,14 @@ impl Graph {
                 let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
                 let previous = std::mem::replace(&mut n.position, position);
                 (Command::MoveNode { node, position }, Command::MoveNode { node, position: previous }, vec![node])
+            }
+            Command::ResizeNode { node, size } => {
+                if let Some(s) = size {
+                    check_size(s)?;
+                }
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let previous = std::mem::replace(&mut n.size, size);
+                (Command::ResizeNode { node, size }, Command::ResizeNode { node, size: previous }, vec![node])
             }
             Command::RenameNode { node, name } => {
                 if name.trim().is_empty() {

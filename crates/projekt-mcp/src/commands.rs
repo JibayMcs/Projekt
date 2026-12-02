@@ -72,6 +72,9 @@ pub enum McpCommand {
     UnbindModulation { node: McpNode, param: String },
     /// Moves a node to a position `[x, y]` in the editor.
     MoveNode { node: McpNode, position: [f32; 2] },
+    /// Sets the body size of a node, `[width, height]` in graph units (between the minimum and
+    /// the maximum of the model); `size` absent or null: the automatic size.
+    ResizeNode { node: McpNode, size: Option<[f32; 2]> },
     /// Renames a node.
     RenameNode { node: McpNode, name: String },
     /// Arranges the nodes of a component from left to right (`component` absent: the root),
@@ -282,6 +285,7 @@ fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
             vec![Command::UnbindParam { node: n(node)?, param: param.clone() }]
         }
         McpCommand::MoveNode { node, position } => vec![Command::MoveNode { node: n(node)?, position: *position }],
+        McpCommand::ResizeNode { node, size } => vec![Command::ResizeNode { node: n(node)?, size: *size }],
         McpCommand::RenameNode { node, name } => vec![Command::RenameNode { node: n(node)?, name: name.clone() }],
         McpCommand::Group { nodes, name, .. } => {
             let nodes = nodes.iter().map(n).collect::<Result<Vec<NodeId>, String>>()?;

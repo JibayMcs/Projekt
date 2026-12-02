@@ -314,7 +314,8 @@ Chaque commande est un objet avec un champ `op`. Un nœud se désigne par son id
 
 Opérations : `add_node` (`kind`, `position`, `name`, `ref`, `params`), `remove_node`, `connect`, `disconnect`
 (`from`, `to`), `set_param` (`node`, `param`, `value`), `bind_modulation` (`node`, `param`, `source`, `channel`,
-`scale`, `offset`, `range`), `unbind_modulation`, `move_node`, `rename_node`, `arrange_nodes` (`component`,
+`scale`, `offset`, `range`), `unbind_modulation`, `move_node`, `resize_node` (`node`, `size` : `[largeur, hauteur]`
+du corps du nœud, ou absent / `null` pour la taille automatique), `rename_node`, `arrange_nodes` (`component`,
 `nodes`), `group` (`nodes`, `name`, `ref`), `ungroup` (`component`), `expose_param` (`component`, `node`,
 `param`, `name`) et `hide_param` (`component`, `name`). Les valeurs de paramètres sont du JSON : nombre, booléen, texte, ou tableau de 2 / 3 / 4
 nombres (vec2 / vec3 / couleur) ; le genre attendu vient du registre.

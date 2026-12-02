@@ -8,7 +8,7 @@ use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
 use egui_snarl::ui::{AnyPins, PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
-use projekt_graph::{Command, History, NodeId, ParamValue, PortRef, PortType, component, registry};
+use projekt_graph::{Command, History, Node, NodeId, ParamValue, PortRef, PortType, component, registry};
 
 use crate::previews::Previews;
 use crate::curves::{self, ChannelHistory};
@@ -18,6 +18,8 @@ use crate::theme;
 pub use crate::theme::color_port;
 
 pub const THUMBNAIL: egui::Vec2 = egui::vec2(168.0, 94.5);
+/// Side of the resize handle at the bottom right of a node, in graph units.
+const RESIZE_HANDLE: f32 = 12.0;
 
 /// Computed node shown by a component: the source of its first Texture output.
 pub fn component_preview(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
@@ -691,20 +693,52 @@ impl View<'_> {
         registry().get(kind)
     }
 
+    /// Handle at the bottom right of a node: a drag resizes its body (one history entry per
+    /// drag), a double-click restores the automatic size. `rect` is in the node layer frame.
+    fn resize_handle(&mut self, id: NodeId, rect: Rect, ui: &mut egui::Ui) {
+        let side = RESIZE_HANDLE * SCALE_EDITOR;
+        let handle = Rect::from_min_size(rect.max - vec2(side, side), vec2(side, side));
+        let response = ui
+            .interact(handle, egui::Id::NULL.with(("node_resize", id.0)), egui::Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe)
+            .on_hover_text(projekt_i18n::t!("node.resize.tooltip"));
+        // Grip: two short diagonal lines in the corner.
+        let grip = handle.shrink(side * 0.25);
+        let stroke = Stroke::new(SCALE_EDITOR, theme::TEXT_SOFT);
+        ui.painter().line_segment([grip.right_top(), grip.left_bottom()], stroke);
+        ui.painter().line_segment([grip.right_center() + vec2(0.0, 2.0), grip.center_bottom()], stroke);
+        if response.double_clicked() {
+            self.attempt(Command::ResizeNode { node: id, size: None });
+        } else if response.dragged() {
+            // Screen points to graph units: the layer is drawn at the view scale, and the editor
+            // works at SCALE_EDITOR times the graph.
+            let zoom = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
+            let d = response.drag_delta() / (zoom * SCALE_EDITOR);
+            if let Some(cmd) = sync::command_resize(self.history.graph(), id, [d.x, d.y]) {
+                let key = format!("resize:{}:{}", id.0, self.gesture);
+                if let Err(e) = apply(self.history, cmd, Some(&key)) {
+                    *self.message = Some(e);
+                }
+            }
+        }
+    }
+
     /// Content of a node body (preview, curves, modulations, error), stacked.
     fn body(&mut self, id: NodeId, ui: &mut egui::Ui) {
         let k = SCALE_EDITOR;
-        let mini = THUMBNAIL * k;
+        // Body size: the node's own size if it was resized, the thumbnail size otherwise.
+        let body = self.history.graph().node(id).map_or(Node::SIZE_DEFAULT, |n| n.body_size());
+        let body = egui::vec2(body[0], body[1]) * k;
         // Fixed-width content: the node no longer depends on the length of a text.
-        ui.set_width(mini.x);
+        ui.set_width(body.x);
         if self.history.graph().is_component(id) {
             let g = self.history.graph();
             let inner_count = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
             let exposes = g.exposed_params(id).len();
-            text_fixed(ui, mini.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
+            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
             let tex = self.preview_component(id).and_then(|s| self.previews.thumbnail_id(s));
             let aspect = self.preview_component(id).and_then(|s| self.engine.size(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
-            frame_preview(ui, tex, aspect, mini, k);
+            frame_preview(ui, tex, aspect, body, k);
             return;
         }
         let curves = self.curves.series(id);
@@ -713,14 +747,14 @@ impl View<'_> {
                 ui.monospace(theme::format_value(v));
             }
         } else {
-            curves::draw(ui, vec2(mini.x, 46.0 * k), curves, self.time, k);
+            curves::draw(ui, vec2(body.x, 46.0 * k), curves, self.time, k);
         }
         let wants_image = self
             .kind_of(id)
             .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen");
         if wants_image {
             let aspect = self.engine.size(id).map(|(l, h)| h as f32 / l.max(1) as f32);
-            frame_preview(ui, self.previews.thumbnail_id(id), aspect, mini, k);
+            frame_preview(ui, self.previews.thumbnail_id(id), aspect, body, k);
         }
         let kind = self.kind_of(id);
         if kind.is_some_and(|d| d.id == "audio.player") {
@@ -733,7 +767,7 @@ impl View<'_> {
             };
             bar_player(
                 ui,
-                mini.x,
+                body.x,
                 channel("position"),
                 channel("duration"),
                 channel("playing") > 0.5,
@@ -743,7 +777,7 @@ impl View<'_> {
             let time = |s: f32| format!("{}:{:02}", (s as u32) / 60, (s as u32) % 60);
             text_fixed(
                 ui,
-                mini.x,
+                body.x,
                 egui::RichText::new(format!(
                     "{} {} / {}",
                     if channel("playing") > 0.5 {
@@ -759,7 +793,7 @@ impl View<'_> {
             );
         }
         if let Some(i) = self.engine.info(id) {
-            text_fixed(ui, mini.x, egui::RichText::new(i).small().color(theme::TEXT_SOFT));
+            text_fixed(ui, body.x, egui::RichText::new(i).small().color(theme::TEXT_SOFT));
         }
         // Device source of an audio analysis: meter of the captured level, silence alert.
         if kind.is_some_and(|d| d.id == "audio.analysis")
@@ -767,14 +801,14 @@ impl View<'_> {
             && !self.engine.channels(id).is_empty()
         {
             let level = self.engine.channels(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
-            crate::audio_diagnostics::level_meter(ui, mini.x, level, 6.0 * k);
+            crate::audio_diagnostics::level_meter(ui, body.x, level, 6.0 * k);
             if self.silences.alert(id, Instant::now()) {
                 let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
                     Some(ParamValue::Text(t)) => t.clone(),
                     _ => String::new(),
                 };
                 let message = crate::audio_diagnostics::message_alert(&device, crate::audio_diagnostics::ableton_detected(self.engine.ableton()));
-                text_fixed(ui, mini.x, egui::RichText::new(message).small().color(theme::WARNING));
+                text_fixed(ui, body.x, egui::RichText::new(message).small().color(theme::WARNING));
             }
         }
         // Modulation badge: "param <- Source.channel" and animated current value.
@@ -782,14 +816,14 @@ impl View<'_> {
             for (param, l) in &n.bindings {
                 let value = self.engine.bound_value(id, param).map(crate::binding::text_value).unwrap_or_default();
                 let text = crate::binding::summary(self.history.graph(), param, l);
-                badge_modulation(ui, mini.x, &text, &value, k);
+                badge_modulation(ui, body.x, &text, &value, k);
             }
         }
         if let Some(e) = self.engine.warning(id) {
-            text_fixed(ui, mini.x, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
+            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
         }
         if let Some(e) = self.engine.error(id) {
-            banner_error(ui, mini.x, e, k);
+            banner_error(ui, body.x, e, k);
         }
         if self.show_costs
             && let Some(d) = self.engine.gpu_cost(id)
@@ -926,6 +960,9 @@ impl SnarlViewer<NodeId> for View<'_> {
             }
         }
         self.lasso.add_node(id, global);
+        if self.has_body(&id) {
+            self.resize_handle(id, rect, ui);
+        }
         if let Some(frames) = self.frames.as_mut() {
             let name = self.history.graph().node(id).map(|n| n.name.clone()).unwrap_or_default();
             frames.push((id, name, global));

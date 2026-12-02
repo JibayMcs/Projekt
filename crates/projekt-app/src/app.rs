@@ -3153,7 +3153,7 @@ impl eframe::App for App {
             pinned: &self.pinned,
         });
         let revision = self.project.history.graph().revision();
-        let px = view::THUMBNAIL.x * self.transform.scaling * ctx.pixels_per_point();
+        let px = crate::previews::display_width(self.project.history.graph(), &visible) * self.transform.scaling * ctx.pixels_per_point();
         let width = (px.max(1.0).ceil() as u32).next_power_of_two();
         let previews_due = now.duration_since(self.previews_maj) >= PERIOD_PREVIEWS
             || revision != self.previews_revision
