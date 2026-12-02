@@ -4,6 +4,18 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.5.1] - 2026-12-02
+
+Version de correction.
+
+### Corrections
+- Export vidéo : sous Linux, le seul encodeur HEVC du ffmpeg fourni (libkvazaar) n'encode que des tailles multiples de 8. Il est maintenant écarté avec un message clair (« la taille doit être un multiple de 8 ») au lieu d'une erreur incompréhensible.
+- Exemples Deus Ex Solaris : le crâne caché dans le plasma est retiré.
+
+### Documentation
+- Barre du haut toujours visible pendant le défilement (recherche à portée de clic), colonne « Sur cette page » plus étroite.
+- Nouvelles illustrations tirées de BEYOND MATTER.
+
 ## [0.5.0] - 2026-12-02
 
 Version des nœuds P2 : image avancée, canaux, 3D, caméra, partage d'image et export vidéo.
