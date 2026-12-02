@@ -26,6 +26,7 @@ use crate::previews::Previews;
 use crate::library;
 use crate::catalog::Catalog;
 use crate::code::CodeBuffer;
+use crate::code_editor;
 use crate::comments::{self, CommentsState};
 use crate::curves::ChannelHistory;
 use crate::clipboard::{self, Clipboard};
@@ -202,6 +203,7 @@ pub struct App {
     comments: CommentsState,
     help: bool,
     buffer_code: CodeBuffer,
+    code_editor: crate::code_editor::CodeEditor,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -415,6 +417,7 @@ impl App {
             comments: CommentsState::default(),
             help: false,
             buffer_code: CodeBuffer::default(),
+            code_editor: Default::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -722,6 +725,7 @@ impl App {
         self.previews.clear(&self.rs);
         self.mirror.reset();
         self.buffer_code = CodeBuffer::default();
+        self.code_editor = Default::default();
         self.selection.clear();
         self.selection_manual.clear();
         self.selection_editor.clear();
@@ -2689,30 +2693,27 @@ impl App {
         } else {
             ui.label(projekt_i18n::t!("panel.code.wgsl.hint"));
         }
+        let diagnostics = self.engine.error(n).map(code_editor::parse_diagnostics).unwrap_or_default();
+        let options = code_editor::Options {
+            id: ui.scope_id().with(("code_editor", n)),
+            language: if glsl { code_editor::Language::Glsl } else { code_editor::Language::Wgsl },
+            diagnostics: &diagnostics,
+        };
         let r = egui::ScrollArea::vertical()
             .id_salt("code")
             .max_height((ui.available_height() - 140.0).max(160.0))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.buffer_code.text)
-                        .font(egui::TextStyle::Monospace)
-                        .code_editor()
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(18)
-                        .lock_focus(true),
-                )
-            });
-        if r.inner.changed() {
+            .show(ui, |ui| self.code_editor.show(ui, &mut self.buffer_code.text, &options));
+        if r.inner {
             self.buffer_code.modified(now);
         }
         if self.buffer_code.pending() {
             ui.weak(projekt_i18n::t!("panel.code.pending"));
         }
         match self.engine.error(n) {
-            Some(e) => {
+            Some(_) => {
                 ui.colored_label(Color32::from_rgb(255, 130, 130), projekt_i18n::t!("panel.code.error"));
                 egui::ScrollArea::vertical().id_salt("error").max_height(120.0).show(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(e).monospace().color(Color32::from_rgb(255, 150, 150))).wrap());
+                    self.code_editor.show_diagnostics(ui, &self.buffer_code.text, &diagnostics, options.id);
                 });
             }
             None => {
