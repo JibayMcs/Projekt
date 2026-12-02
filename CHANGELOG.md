@@ -4,7 +4,7 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
-## [0.5.0] - 2026-12-01
+## [0.5.0] - 2026-12-02
 
 Version des nœuds P2 : image avancée, canaux, 3D, caméra, partage d'image et export vidéo.
 
