@@ -200,12 +200,37 @@ struct PngSequence {
     audio: Option<Vec<i16>>,
 }
 
+/// Folder of a PNG sequence written to `path`: `name.png` gives `name/`, any other path is the folder.
+pub fn png_folder(path: &Path) -> PathBuf {
+    match path.extension() {
+        Some(e) if e.eq_ignore_ascii_case("png") => path.with_extension(""),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Removes what a failed or cancelled PNG export wrote. When the export created the folder, the
+/// whole folder goes. Otherwise the folder predates the export: only the frames and `audio.wav`
+/// written by the sequence are removed, never the other files of the folder.
+pub fn remove_png_output(path: &Path, created_folder: bool) -> std::io::Result<()> {
+    let folder = png_folder(path);
+    if created_folder {
+        return std::fs::remove_dir_all(folder);
+    }
+    for entry in std::fs::read_dir(&folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let is_frame = name.strip_prefix("frame_").and_then(|rest| rest.strip_suffix(".png")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if is_frame || name == "audio.wav" {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 impl PngSequence {
     fn create(settings: &EncodeSettings) -> Result<Self, VideoError> {
-        let folder = match settings.path.extension() {
-            Some(e) if e.eq_ignore_ascii_case("png") => settings.path.with_extension(""),
-            _ => settings.path.clone(),
-        };
+        let folder = png_folder(&settings.path);
         std::fs::create_dir_all(&folder).map_err(|e| io_error(&folder, e))?;
         Ok(Self { folder, width: settings.width, height: settings.height, audio: settings.audio.then(Vec::new) })
     }

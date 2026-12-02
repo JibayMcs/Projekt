@@ -307,7 +307,9 @@ impl Host for McpHost<'_> {
         let kind = self.project.history.graph().node(node)?.kind.clone();
         match kind.as_str() {
             "audio.analysis" => {
-                let devices = projekt_audio::devices_wait(std::time::Duration::from_secs(2));
+                // Non-blocking: this runs on the interface thread. The cached list is enough, and
+                // the enumeration refreshes in the background.
+                let devices = projekt_audio::devices();
                 return Some(audio_analysis_details(&devices, self.engine.as_deref().and_then(Engine::ableton)));
             }
             "audio.player" => return Some(audio_player_details(&projekt_audio::outputs())),
