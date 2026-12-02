@@ -36,7 +36,8 @@ header.header {
   backdrop-filter: blur(14px) saturate(140%);
   -webkit-backdrop-filter: blur(14px) saturate(140%);
   border-bottom: 1px solid var(--line);
-  position: relative;
+  /* Stays fixed at the top (Starlight's own position): search is always one click away. */
+  background-color: color-mix(in srgb, var(--sl-color-bg-nav) 82%, transparent);
 }
 header.header::after {
   content: '';
@@ -152,6 +153,17 @@ starlight-theme-select select:hover,
 }
 
 /* ---------- Table of contents ---------- */
+/* Starlight gives the right column all the space left by the content: keep it narrow and
+   centre the content in what remains. */
+@media (min-width: 72rem) {
+  .right-sidebar-container {
+    width: var(--projekt-toc-width);
+  }
+  [data-has-sidebar][data-has-toc] .main-pane {
+    --sl-content-margin-inline: auto;
+    width: calc(100% - var(--projekt-toc-width));
+  }
+}
 starlight-toc nav,
 mobile-starlight-toc nav {
   font-size: var(--step--1);

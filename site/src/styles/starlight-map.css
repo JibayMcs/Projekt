@@ -5,8 +5,9 @@
   --sl-font-system: var(--font-body);
   --sl-font-mono: var(--font-code);
   --sl-nav-height: 4rem;
-  --sl-content-width: 46rem;
+  --sl-content-width: 50rem;
   --sl-sidebar-width: 17.5rem;
+  --projekt-toc-width: 15rem;
 
   --sl-text-body: var(--step-0);
   --sl-text-h1: var(--step-5);

@@ -54,7 +54,7 @@ light): guide page, external sound card, node reference (Texture), MCP tools lis
 ## Home page (custom, `src/pages/index.astro`)
 
 Outside the Starlight template (it replaces `content/docs/index.mdx`): live shader hero, big logo,
-a tilted render (Deus Ex Solaris) with a magenta glow, three feature sections
+a tilted render (Beyond Matter) with a magenta glow, three feature sections
 (`components/home/Feature.astro`, with an optional `inset` picture and an `overlay` slot), a full-bleed
 "stage" section, a gallery of six renders, footer with the logo. Components:
 `components/home/SiteHeader.astro` (same links as the docs header, no public repository link),

@@ -27,8 +27,6 @@ Un clip construit sur une vidéo du Soleil. Il montre comment garder un grand pr
 
 Autour : une caméra orbitale, un relief 3D en sphère, des particules, et un **datamosh** qui fige l'image sur les attaques des basses.
 
-![Le projet Soleil dans l'éditeur](../../../assets/guide/soleil.png)
-
 **Important :** la vidéo `media/soleil.mp4` n'est pas fournie (elle est lourde). Le fichier `examples/v3/media/LISEZMOI.md` explique où la télécharger (NASA, domaine public) : placez-la dans `examples/v3/media/` sous le nom `soleil.mp4`.
 
 La musique est analysée à partir du **son joué par la machine** : lancez un morceau dans un autre lecteur pendant que Projekt tourne. Voir la section [Son et Ableton](../../musique/).

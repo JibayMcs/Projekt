@@ -12,14 +12,14 @@ import logoFull from '../assets/brand/projekt-dark.svg';
 import logoIcon from '../assets/brand/projekt-icon.svg';
 import { docVersion } from '../version';
 
-import showcase from '../assets/showcase/rendu-deus-ex-solaris-crane.webp';
+import showcase from '../assets/showcase/rendu-beyond-matter-eclats.webp';
 import graph from '../assets/showcase/interface-graphe.webp';
-import musicRender from '../assets/showcase/rendu-deus-ex-solaris-32.webp';
+import musicRender from '../assets/showcase/rendu-beyond-matter-double.webp';
 import musicNode from '../assets/showcase/interface-noeud-musique.webp';
 import claudeEditor from '../assets/showcase/interface-beyond-matter.webp';
 import stage from '../assets/showcase/rendu-beyond-matter.webp';
-import g1 from '../assets/showcase/rendu-deus-ex-solaris-live.webp';
-import g2 from '../assets/showcase/rendu-soleil.webp';
+import g1 from '../assets/showcase/rendu-beyond-matter-violet.webp';
+import g2 from '../assets/showcase/rendu-beyond-matter-calme.webp';
 import g3 from '../assets/showcase/rendu-beyond-matter-dechirure.webp';
 import g4 from '../assets/showcase/rendu-voyage.webp';
 import g5 from '../assets/showcase/rendu-retroaction.webp';
@@ -46,8 +46,8 @@ const downloadLabel = latest
 const urls = Object.fromEntries(available.map(([key, name]) => [key, { url: latest.assets[key].url, name }]));
 
 const gallery = [
-  [g1, 'Rendu de Deus Ex Solaris (version live) : gros plan sur la surface du Soleil en feu'],
-  [g2, 'Rendu : le Soleil en 3D, sa surface soulevée par la vidéo de la NASA'],
+  [g1, 'Rendu de Beyond Matter : une source blanche, ses rayons et des plaques violettes et roses'],
+  [g2, 'Rendu de Beyond Matter au calme : une petite étoile seule dans le noir'],
   [g3, 'Rendu de Beyond Matter : une lumière blanche déchirée en plaques irisées'],
   [g4, 'Rendu : voyage vers le Soleil à travers un champ d\'étoiles'],
   [g5, 'Rendu : une traînée de lumière rose et orangée en boucle de rétroaction'],
@@ -86,7 +86,7 @@ const gallery = [
 
       <section class="showcase" aria-label="Un rendu de Projekt">
         <figure>
-          <Image src={showcase} alt="Rendu de Deus Ex Solaris : un crâne apparaît dans la surface du Soleil, filmée par la NASA" widths={[960, 1440, 1920]} sizes="(min-width: 1200px) 1100px, 94vw" loading="eager" />
+          <Image src={showcase} alt="Rendu de Beyond Matter en 4K : une lumière blanche au centre, ses rayons longs et ses franges irisées sarcelle et rose" widths={[960, 1440, 1920]} sizes="(min-width: 1200px) 1100px, 94vw" loading="eager" />
         </figure>
       </section>
 
@@ -94,7 +94,7 @@ const gallery = [
         kicker="Le graphe"
         title="Un graphe de nœuds, sur le GPU"
         image={graph}
-        alt="L'éditeur de nœuds de Projekt : la vidéo du Soleil et deux analyses audio alimentent le shader Deus Ex Solaris, puis des lignes de niveau et des éjections ; chaque nœud montre son aperçu"
+        alt="L'éditeur de nœuds de Projekt : une couleur de départ, des traînées, le shader Beyond Matter piloté par le lecteur audio, puis la sortie projecteur ; chaque nœud montre son aperçu"
         points={[
           'Reliez des nœuds : textures, géométrie, canaux, valeurs.',
           'Écrivez vos propres shaders en WGSL ou en GLSL.',
@@ -110,8 +110,8 @@ const gallery = [
         kicker="La musique"
         title="Piloté par la musique"
         image={musicRender}
-        alt="Rendu de Deus Ex Solaris : le Soleil et le crâne, dont la lumière suit la montée du morceau"
-        inset={{ image: musicNode, alt: 'Le nœud Deus Ex Solaris dans l\'éditeur : ses paramètres p1 à p8 sont liés à l\'analyse de la musique' }}
+        alt="Rendu de Beyond Matter : la source se dédouble sur les notes du morceau"
+        inset={{ image: musicNode, alt: 'Le nœud Beyond Matter dans l\'éditeur : ses paramètres p1 à p4 suivent les graves, les aigus, les médiums et le niveau du morceau' }}
         points={[
           'Analyse audio en direct : graves, médiums, aigus, rythme.',
           'Synchronisation avec Ableton Live par le plugin Projekt Link.',
