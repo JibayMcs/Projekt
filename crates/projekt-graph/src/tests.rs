@@ -727,7 +727,7 @@ fn resize_command_is_undoable_and_validated() {
     h.apply(Command::ResizeNode { node: n, size: Some([250.0, 150.0]) }).unwrap();
     assert_eq!(h.graph().node(n).unwrap().size, Some([250.0, 150.0]));
     h.undo().unwrap();
-    assert_eq!(*h.graph(), before, "annuler rétablit la taille automatique");
+    assert_eq!(*h.graph(), before, "undo restores the automatic size");
     h.redo().unwrap();
     assert_eq!(h.graph().node(n).unwrap().size, Some([250.0, 150.0]));
     // Out of the limits or not finite: refused, graph unchanged.

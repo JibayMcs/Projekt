@@ -60,8 +60,10 @@ suspendues au survol, fermées d'un clic. Un message identique ne s'empile pas.
 
 ## Menus contextuels (clic droit)
 
-- **Fond** : ajout d'un nœud (recherche, couleurs de catégorie), note, cadre, coller, tout sélectionner,
-  ranger, tout cadrer.
+Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il trace un lasso (glissé). Les actions de
+l'ancien menu du fond (ajout d'un nœud, note, cadre, coller, tout sélectionner, ranger, tout cadrer) sont
+dans la recherche de nœuds, ouverte par Tab ou Maj+A sous la souris, et dans le menu Édition.
+
 - **Nœud** : copier, couper, dupliquer, grouper, épingler l'aperçu, cadrer, délier les entrées, supprimer ;
   entrées de composant, de Sortie écran (fenêtre, plein écran) et de Lecteur audio (lecture, début) selon le type.
 - **Fil** : délier, aller au nœud source ou destination. (egui-snarl délie un fil dès le clic droit : le menu
@@ -69,8 +71,8 @@ suspendues au survol, fermées d'un clic. Un message identique ne s'empile pas.
 
 ## État vide
 
-Un projet sans nœud affiche un accueil : gestes de départ (Tab, clic droit, déposer un fichier, Ctrl+B, Espace,
-F1), boutons Bibliothèque, Ouvrir, Importer un composant, et les exemples du dépôt (`examples/v3`, dossier
+Un projet sans nœud affiche un accueil : gestes de départ (Tab ou Maj+A, glisser le clic droit pour un lasso,
+déposer un fichier, Ctrl+B, Espace, F1), boutons Bibliothèque, Ouvrir, Importer un composant, et les exemples du dépôt (`examples/v3`, dossier
 `PROJEKT_EXAMPLES` pour un autre) à ouvrir d'un clic.
 
 ## Raccourcis
