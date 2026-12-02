@@ -82,6 +82,17 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 }
 ```
 
+## L'éditeur de code
+
+Le code s'écrit dans un éditeur dédié, pour le WGSL comme pour le GLSL :
+
+- **Coloration** : mots-clés, types, fonctions et nombres ont chacun leur couleur, et les numéros de ligne sont affichés à gauche.
+- **Erreurs en direct** : quelques instants après votre dernière frappe, le code est compilé. Une erreur est soulignée d'un trait ondulé, marquée dans la marge de gauche ; survolez-la pour lire le message, ou ouvrez la liste des erreurs et cliquez sur une ligne pour y aller.
+- **Complétion** : **Ctrl+Espace** propose les mots-clés, les types, les fonctions et les variables du nœud (`p1`, `c1`, `a`...). Flèches pour choisir, **Entrée** ou **Tab** pour accepter, **Échap** pour fermer.
+- **Commentaires** : **Ctrl+/** met en commentaire la ou les lignes sélectionnées, ou les retire.
+- **Recherche** : **Ctrl+F** ouvre la recherche dans le code, avec les résultats et les boutons Précédent et Suivant.
+- **Confort** : **Tab** indente, **Maj+Tab** désindente, la ligne suivante reprend l'indentation, et les parenthèses, crochets et accolades se referment ensemble.
+
 ## Si le code a une erreur
 
 Le rendu ne s'arrête pas. Le nœud affiche le message d'erreur, avec le numéro de ligne de **votre** code, et garde sa dernière image valide. Corrigez la ligne : l'image repart.

@@ -4,6 +4,20 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [Unreleased]
+
+### Améliorations
+- Éditeur de code des nœuds Shader et GLSL : coloration syntaxique, numéros de ligne, erreurs de compilation soulignées en direct (marque dans la marge, message au survol et liste cliquable), complétion avec Ctrl+Espace (mots-clés, types, fonctions, variables du nœud), commentaires avec Ctrl+/, recherche avec Ctrl+F, indentation et parenthèses appariées.
+- Lasso : un clic droit maintenu sur le fond trace une forme libre, et les nœuds qu'elle touche sont sélectionnés au relâchement. Maj ajoute à la sélection, Ctrl la retire.
+- Tab ou Maj+A ouvrent la recherche de nœuds. Ses dernières lignes proposent coller, tout sélectionner, ranger, tout cadrer, note et cadre, comme le menu Édition.
+- Taille des nœuds : une poignée au coin bas-droit redimensionne le corps du nœud (un glissé = une étape d'annulation), un double-clic rétablit la taille automatique.
+
+### Changements
+- Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il sert au lasso. Les actions de l'ancien menu sont dans la recherche de nœuds (Tab, Maj+A) et dans le menu Édition.
+
+### Corrections
+- Liens : un fil supprimé pendant le glissé d'une broche avec une touche de modification ne réapparaît plus à la fin du geste.
+
 ## [0.5.2] - 2026-12-02
 
 ### Améliorations

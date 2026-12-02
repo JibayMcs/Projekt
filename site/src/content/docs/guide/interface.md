@@ -23,7 +23,7 @@ Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir
 
 ## Ajouter un nœud, de trois façons
 
-1. **Tab** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée. La recherche trouve aussi les mots-clés d'un nœud : tapez « export », « enregistrer » ou « mp4 » pour trouver la sortie fichier vidéo, « projecteur » pour la sortie plein écran.
+1. **Tab** ou **Maj+A** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée. La recherche trouve aussi les mots-clés d'un nœud : tapez « export », « enregistrer » ou « mp4 » pour trouver la sortie fichier vidéo, « projecteur » pour la sortie plein écran.
 2. **Bibliothèque** (Ctrl+B) : glissez le nœud vers l'éditeur, ou double-cliquez pour le poser au centre.
 3. **Déposer un fichier** : glissez un fichier du gestionnaire de fichiers vers l'éditeur, le bon nœud est créé.
 
@@ -44,14 +44,16 @@ Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
 | Ctrl+N, Ctrl+O, Ctrl+S | Nouveau, ouvrir, enregistrer |
 | Ctrl+Maj+S | Enregistrer sous |
 | Ctrl+Z, Ctrl+Maj+Z | Annuler, rétablir |
-| Tab | Chercher et ajouter un nœud |
+| Tab, Maj+A | Chercher et ajouter un nœud sous la souris |
 | Ctrl+B, Ctrl+E | Bibliothèque, arborescence |
 | Ctrl+C, Ctrl+X, Ctrl+V | Copier, couper, coller (à la position de la souris) |
 | Ctrl+D | Dupliquer la sélection |
 | Suppr | Supprimer la sélection |
 | Ctrl+G, Ctrl+Maj+G | Grouper en composant, dégrouper |
 | Ctrl+R | Ranger les nœuds de gauche à droite |
-| Maj+clic, Maj+glisser | Ajouter à la sélection, sélection par rectangle |
+| Maj+clic | Ajouter à la sélection |
+| Maj+glisser | Sélection par rectangle |
+| Clic droit glissé | Lasso : sélectionner les nœuds qu'il touche (Maj : ajouter, Ctrl : retirer) |
 | Ctrl+A | Tout sélectionner |
 | F, Accueil | Cadrer la sélection, tout cadrer |
 | Molette, Ctrl+molette | Défiler, zoomer |
@@ -59,11 +61,13 @@ Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
 | F11 | Plein écran des sorties |
 | F1 ou ? | Aide et raccourcis |
 
-## Le clic droit
+## Le clic droit et le lasso
 
-- **Sur le fond** : ajouter un nœud, une note, un cadre, coller, tout ranger.
 - **Sur un nœud** : copier, dupliquer, grouper, épingler l'aperçu, délier les entrées, supprimer.
 - **Sur un fil** : le délier, ou aller au nœud de départ ou d'arrivée.
+- **Glissé sur le fond** : un lasso. Tracez une forme libre avec le bouton droit maintenu : à son relâchement, les nœuds touchés sont sélectionnés. **Maj** ajoute ces nœuds à la sélection, **Ctrl** les retire. Un glissé qui part d'un nœud ne trace pas de lasso.
+
+Pour ajouter un nœud, une note, un cadre, coller ou tout ranger, appuyez sur **Tab** ou **Maj+A** : la recherche de nœuds s'ouvre sous la souris. Ses dernières lignes donnent ces actions, comme le menu **Édition**.
 
 ## Annuler, rétablir
 
@@ -81,7 +85,7 @@ Les fichiers vidéo, image et audio du projet sont retrouvés par un chemin **re
 
 ## Notes, cadres et composants
 
-- **Note et cadre** (clic droit, ou menu Édition) : un texte et un cadre coloré pour s'y retrouver. Déplacer un cadre emmène les nœuds qu'il recouvre.
+- **Note et cadre** (en bas de la recherche Tab ou Maj+A, ou menu Édition) : un texte et un cadre coloré pour s'y retrouver. Déplacer un cadre emmène les nœuds qu'il recouvre.
 - **Composant** : une boîte qui en contient d'autres. Sélectionnez des nœuds et tapez **Ctrl+G**. Double-cliquez sur le titre pour entrer dedans, Échap ou Retour arrière pour en sortir. Cela garde un grand projet lisible.
 
 ## Les notifications
