@@ -10,7 +10,7 @@ use crate::theme;
 
 /// Shortcut themes: (identifier, number of lines). The texts are in the catalog
 /// (`help.shortcuts.<theme>.title`, `help.shortcuts.<theme>.<n>.keys` and `.role`).
-const SHORTCUT_THEMES: &[(&str, usize)] = &[("file", 4), ("nodes", 8), ("navigation", 8), ("playback", 3), ("notes", 3)];
+const SHORTCUT_THEMES: &[(&str, usize)] = &[("file", 4), ("nodes", 8), ("navigation", 9), ("playback", 3), ("notes", 3)];
 
 /// Shortcuts by theme: (theme, [(keys, role)]). Single source of the help window.
 pub fn shortcuts() -> Vec<(String, Vec<(String, String)>)> {
