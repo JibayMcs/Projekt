@@ -6,10 +6,8 @@
 //
 // Structure du morceau (temps Ableton, le tempo accélère de 20 à 212 bpm puis ralentit) :
 //   0-8 intro, 8-72 montée 1 (le Soleil surgit), 72-136 stabilisation, 136-264 montée 2
-//   (plongée), 264-328 apogée (le crâne), 328-456 soleil noir, 456-600 outro (il s'éloigne).
+//   (plongée), 264-328 apogée, 328-456 soleil noir, 456-600 outro (il s'éloigne).
 
-// Crâne caché dans le plasma : 0 = absent, 1 = bien visible.
-const CRANE: f32 = 0.7;
 // Rayon du disque solaire dans la vidéo, en hauteurs d'image.
 const RAYON: f32 = 0.767;
 
@@ -27,40 +25,6 @@ fn tourner(v: vec2<f32>, a: f32) -> vec2<f32> {
   let c = cos(a);
   let s = sin(a);
   return vec2<f32>(c * v.x - s * v.y, s * v.x + c * v.y);
-}
-
-fn ellipse(p: vec2<f32>, c: vec2<f32>, r: vec2<f32>) -> f32 {
-  let q = (p - c) / r;
-  return (length(q) - 1.0) * min(r.x, r.y);
-}
-
-fn boite(p: vec2<f32>, c: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-  let d = abs(p - c) - b + vec2<f32>(r);
-  return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0) - r;
-}
-
-fn union_douce(a: f32, b: f32, k: f32) -> f32 {
-  let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-  return mix(b, a, h) - k * h * (1.0 - h);
-}
-
-// Crâne de face en distance signée (y vers le haut, hauteur environ 0.5).
-// Renvoie (os, cavités) : négatif dedans.
-fn crane(p0: vec2<f32>) -> vec2<f32> {
-  let p = vec2<f32>(abs(p0.x), p0.y);
-  var os = ellipse(p, vec2<f32>(0.0, 0.07), vec2<f32>(0.19, 0.2));
-  os = union_douce(os, ellipse(p, vec2<f32>(0.1, -0.06), vec2<f32>(0.07, 0.05)), 0.04);
-  os = union_douce(os, boite(p, vec2<f32>(0.0, -0.125), vec2<f32>(0.105, 0.06), 0.035), 0.05);
-  os = max(os, -ellipse(p, vec2<f32>(0.2, -0.04), vec2<f32>(0.05, 0.08)));
-  let oe = p - vec2<f32>(0.075, -0.01);
-  let orbite = ellipse(vec2<f32>(oe.x * 0.97 + oe.y * 0.25, oe.y * 0.97 - oe.x * 0.25), vec2<f32>(0.0), vec2<f32>(0.052, 0.044));
-  let nez = max(ellipse(p, vec2<f32>(0.012, -0.08), vec2<f32>(0.022, 0.035)), p.y + 0.105 - p.x * 1.5);
-  let ligne = abs(p.y + 0.145) - 0.022;
-  let fente = abs(fract(p.x / 0.024 + 0.5) - 0.5) * 0.024 - 0.0025;
-  let dents = max(max(ligne, -fente), p.x - 0.07);
-  let bouche = max(abs(p.y + 0.145) - 0.003, p.x - 0.075);
-  let cav = min(min(orbite, nez), min(dents, bouche));
-  return vec2<f32>(os, cav);
 }
 
 // Coordonnées vidéo d'un point du repère du Soleil (q, en hauteurs d'image, centré).
@@ -149,19 +113,6 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let bande = floor(uv.y * 40.0);
   q.x += (h21(vec2<f32>(bande, floor(t * 20.0))) - 0.5) * snare * 0.05 / max(zoom, 1.0);
 
-  // Crâne : dans le repère du Soleil, sauf à l'apogée où il occupe l'écran (on est dedans).
-  let pc_soleil = vec2<f32>(q.x, -q.y) * 0.8 + vec2<f32>(0.0, 0.02);
-  let pc_ecran = vec2<f32>(s.x, -s.y) * 1.05 + vec2<f32>(sin(t * 0.21) * 0.004, 0.0);
-  let pc = mix(pc_soleil, pc_ecran, apogee);
-  // Le crâne n'apparaît qu'une fois le Soleil assez proche (sinon une tache au centre).
-  let proche = smoothstep(0.5, 1.0, zoom) * (1.0 - noir) + noir;
-  let presence = min((CRANE * (0.35 + 0.25 * plonge + 0.4 * kick + 0.2 * basse)) * proche + 0.65 * apogee + 0.4 * noir, 1.3);
-  let sk = crane(pc);
-  let e = 0.004;
-  let gx = crane(pc + vec2<f32>(e, 0.0)).y - sk.y;
-  let gy = crane(pc + vec2<f32>(0.0, e)).y - sk.y;
-  q -= vec2<f32>(gx, -gy) / e * 0.004 * presence * (1.0 - smoothstep(0.0, 0.03, abs(sk.y))) / max(zoom, 1.0);
-
   let r = length(q);
   // Vu de loin, le disque est resserré pour être complet ; de près, la vidéo telle quelle.
   let serre = 1.0 - smoothstep(0.9, 1.4, zoom);
@@ -187,21 +138,11 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   rayons /= 12.0;
   col += rayons * rayons * (0.1 + 0.6 * basse + 0.5 * kick + 0.8 * plonge * (1.0 - apogee) + 1.2 * noir * (0.5 + nappes)) * c1.rgb;
 
-  // Crâne : plasma plus dense sur l'os, éteint dans les cavités, liseré de feu.
-  let grain = bruit(pc * 14.0 + vec2<f32>(t * 0.2, 0.0)) * 0.7 + bruit(pc * 37.0 - vec2<f32>(0.0, t * 0.3)) * 0.3;
-  let dans_os = 1.0 - smoothstep(-0.03, 0.02, sk.x + (grain - 0.5) * 0.025);
-  let dans_cav = (1.0 - smoothstep(-0.02, 0.015, sk.y + (grain - 0.5) * 0.015)) * dans_os;
-  let lum_crane = dot(col, vec3<f32>(0.33));
-  col *= 1.0 + presence * (0.35 * dans_os - 0.95 * dans_cav) * (1.0 - noir);
-  let lisere = exp(-abs(sk.y) * 70.0) * dans_os;
-  col += presence * (0.35 * lisere + 0.08 * dans_os * (1.0 - dans_cav)) * c1.rgb * (lum_crane + 0.08) * (1.0 - noir);
-
   // Soleil noir : le disque s'éteint, il ne reste que le bord et la couronne qui respire sur
-  // les nappes ; le crâne y couve comme des braises.
+  // les nappes.
   let disque = 1.0 - smoothstep(RAYON * 0.94, RAYON * 1.0, r);
   col *= mix(1.0, 0.04, noir * disque);
   col += noir * c1.rgb * exp(-abs(r - RAYON) * 45.0) * (0.5 + 0.8 * nappes + 0.6 * kick);
-  col += noir * disque * c1.rgb * (lisere * 0.3 * (0.4 + grain) + dans_os * (1.0 - dans_cav) * 0.03 * grain) * (0.4 + 0.8 * nappes + 0.8 * kick);
 
   // Étalonnage : sombre et sourd au début, éclatant dans la plongée, blanc bleuté à l'apogée.
   let lum = dot(col, vec3<f32>(0.3, 0.59, 0.11));

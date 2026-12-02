@@ -20,49 +20,6 @@ fn tourner(v: vec2<f32>, a: f32) -> vec2<f32> {
   return vec2<f32>(c * v.x - s * v.y, s * v.x + c * v.y);
 }
 
-// Crâne caché dans le plasma : 0 = absent, 1 = bien visible. Reste à peine distinguable,
-// ressort un peu avec la montée et sur les impacts de basse.
-const CRANE: f32 = 0.7;
-
-fn ellipse(p: vec2<f32>, c: vec2<f32>, r: vec2<f32>) -> f32 {
-  let q = (p - c) / r;
-  return (length(q) - 1.0) * min(r.x, r.y);
-}
-
-fn boite(p: vec2<f32>, c: vec2<f32>, b: vec2<f32>, r: f32) -> f32 {
-  let d = abs(p - c) - b + vec2<f32>(r);
-  return length(max(d, vec2<f32>(0.0))) + min(max(d.x, d.y), 0.0) - r;
-}
-
-fn union_douce(a: f32, b: f32, k: f32) -> f32 {
-  let h = clamp(0.5 + 0.5 * (b - a) / k, 0.0, 1.0);
-  return mix(b, a, h) - k * h * (1.0 - h);
-}
-
-// Crâne de face en distance signée, p centré sur le disque solaire (y vers le haut,
-// hauteur totale environ 0.5). Renvoie (os, cavités) : os < 0 dans le crâne,
-// cavités < 0 dans les orbites, le nez et entre les dents.
-fn crane(p0: vec2<f32>) -> vec2<f32> {
-  let p = vec2<f32>(abs(p0.x), p0.y);
-  // Boîte crânienne, pommettes, mâchoire.
-  var os = ellipse(p, vec2<f32>(0.0, 0.07), vec2<f32>(0.19, 0.2));
-  os = union_douce(os, ellipse(p, vec2<f32>(0.1, -0.06), vec2<f32>(0.07, 0.05)), 0.04);
-  os = union_douce(os, boite(p, vec2<f32>(0.0, -0.125), vec2<f32>(0.105, 0.06), 0.035), 0.05);
-  // Tempes creusées sous la boîte crânienne.
-  os = max(os, -ellipse(p, vec2<f32>(0.2, -0.04), vec2<f32>(0.05, 0.08)));
-  // Orbites légèrement inclinées, nez en cœur inversé.
-  let oe = p - vec2<f32>(0.075, -0.01);
-  let orbite = ellipse(vec2<f32>(oe.x * 0.97 + oe.y * 0.25, oe.y * 0.97 - oe.x * 0.25), vec2<f32>(0.0), vec2<f32>(0.052, 0.044));
-  let nez = max(ellipse(p, vec2<f32>(0.012, -0.08), vec2<f32>(0.022, 0.035)), p.y + 0.105 - p.x * 1.5);
-  // Dents : fentes verticales le long de la ligne de la bouche.
-  let ligne = abs(p.y + 0.145) - 0.022;
-  let fente = abs(fract(p.x / 0.024 + 0.5) - 0.5) * 0.024 - 0.0025;
-  let dents = max(max(ligne, -fente), p.x - 0.07);
-  let bouche = max(abs(p.y + 0.145) - 0.003, p.x - 0.075);
-  let cav = min(min(orbite, nez), min(dents, bouche));
-  return vec2<f32>(os, cav);
-}
-
 fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   let montee = clamp(p1 * 1.6, 0.0, 1.0);
   let basse = clamp(p2, 0.0, 1.5);
@@ -85,30 +42,10 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
   // Tranches décalées sur la snare.
   let bande = floor(uv.y * 40.0);
   q.x += (h21(vec2<f32>(bande, floor(t * 20.0))) - 0.5) * snare * 0.05;
-  // Crâne : le plasma se courbe légèrement autour de ses contours (réfraction),
-  // il suit le Soleil (zoom, rotation) et respire avec la musique.
-  let presence = min(CRANE * (0.85 + 0.5 * montee + 0.6 * kick + 0.3 * basse), 1.0);
-  let pc = vec2<f32>(q.x, -q.y) * 0.8 + vec2<f32>(sin(t * 0.21) * 0.004, 0.02);
-  let sk = crane(pc);
-  let e = 0.004;
-  let gx = crane(pc + vec2<f32>(e, 0.0)).y - sk.y;
-  let gy = crane(pc + vec2<f32>(0.0, e)).y - sk.y;
-  q -= vec2<f32>(gx, -gy) / e * 0.004 * presence * (1.0 - smoothstep(0.0, 0.03, abs(sk.y)));
   let tuv = q / vec2<f32>(aspect, 1.0) + vec2<f32>(0.5);
   // Hors de l'image : noir (pas d'étirement des bords).
   let dedans = step(0.0, tuv.x) * step(tuv.x, 1.0) * step(0.0, tuv.y) * step(tuv.y, 1.0);
   var col = sample_texture(a, tuv).rgb * dedans;
-
-  // Le crâne n'a pas de trait : l'os est un plasma un peu plus dense et chaud, les
-  // cavités un plasma qui s'éteint, avec des bords fondus dans la granulation.
-  let grain = bruit(pc * 14.0 + vec2<f32>(t * 0.2, 0.0)) * 0.7 + bruit(pc * 37.0 - vec2<f32>(0.0, t * 0.3)) * 0.3;
-  let dans_os = 1.0 - smoothstep(-0.03, 0.02, sk.x + (grain - 0.5) * 0.025);
-  let dans_cav = (1.0 - smoothstep(-0.02, 0.015, sk.y + (grain - 0.5) * 0.015)) * dans_os;
-  let lum_crane = dot(col, vec3<f32>(0.33));
-  col *= 1.0 + presence * (0.5 * dans_os - 0.95 * dans_cav);
-  // Liseré de feu au bord des orbites et du nez, comme des boucles coronales.
-  let lisere = exp(-abs(sk.y) * 70.0) * dans_os;
-  col += presence * (0.35 * lisere + 0.08 * dans_os * (1.0 - dans_cav)) * c1.rgb * (lum_crane + 0.08);
 
   // Rayons : flou radial depuis le centre du disque, nourri par les basses.
   var rayons = vec3<f32>(0.0);
