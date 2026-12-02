@@ -178,6 +178,9 @@ struct Completion {
 struct Goto {
     start: usize,
     end: usize,
+    /// Give the keyboard focus to the text: true for a click on an error, false for a find
+    /// step, which keeps the focus in the query field.
+    focus: bool,
 }
 
 /// Parameters of [`CodeEditor::show`] that come from the node.
@@ -213,7 +216,9 @@ impl CodeEditor {
 
         if let Some(g) = self.goto.take() {
             set_selection(ui.ctx(), id, text, g.start, g.end);
-            ui.memory_mut(|m| m.request_focus(id));
+            if g.focus {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
             self.reveal = true;
         }
         self.index.update(text);
@@ -411,7 +416,7 @@ impl CodeEditor {
                         .sense(Sense::click())
                         .wrap();
                     if ui.add(label).on_hover_text(projekt_i18n::t!("panel.code.goto")).clicked() {
-                        self.goto = Some(Goto { start: target, end: target });
+                        self.goto = Some(Goto { start: target, end: target, focus: true });
                         ui.memory_mut(|m| m.request_focus(id));
                     }
                 }
@@ -587,7 +592,10 @@ impl CodeEditor {
             let next = if delta == usize::MAX { (find.current + n - 1) % n } else { (find.current + 1) % n };
             find.current = next;
             let (a, b) = matches[next];
-            self.goto = Some(Goto { start: a, end: b });
+            self.goto = Some(Goto { start: a, end: b, focus: false });
+            // Enter and the buttons take the focus away from the query field: give it back, so
+            // that the next Enter steps again instead of reaching the shader text.
+            find.focus_query = true;
         }
     }
 }
@@ -730,6 +738,35 @@ fn take_actions(ui: &Ui, completing: bool, pair_deletable: bool) -> Vec<Action> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs one frame of a code editor on `text`, with the given input events.
+    fn frame(ctx: &egui::Context, editor: &mut CodeEditor, text: &mut String, id: Id, events: Vec<egui::Event>) {
+        let input = egui::RawInput { events, ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            let opts = Options { id, language: Language::Wgsl, diagnostics: &[] };
+            editor.show(ui, text, &opts);
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn find_steps_keep_the_focus_in_the_query_field() {
+        let ctx = egui::Context::default();
+        let id = Id::new("code");
+        let mut text = String::from("let a = 1;\nlet b = a + a;\n");
+        let mut editor = CodeEditor { find: Some(Find { query: "a".into(), focus_query: true, ..Default::default() }), ..Default::default() };
+        frame(&ctx, &mut editor, &mut text, id, vec![]);
+        let query = ctx.memory(|m| m.focused()).expect("the query field has the focus");
+        assert_ne!(query, id);
+        let enter = egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        for _ in 0..2 {
+            frame(&ctx, &mut editor, &mut text, id, vec![enter.clone()]);
+            frame(&ctx, &mut editor, &mut text, id, vec![]);
+            assert_eq!(ctx.memory(|m| m.focused()), Some(query));
+        }
+        assert_eq!(text, "let a = 1;\nlet b = a + a;\n");
+        assert_eq!(editor.find.as_ref().map(|f| f.current), Some(2));
+    }
 
     #[test]
     fn pairs_are_detected_around_the_caret() {

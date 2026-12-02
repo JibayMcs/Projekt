@@ -62,7 +62,7 @@ suspendues au survol, fermées d'un clic. Un message identique ne s'empile pas.
 
 Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il trace un lasso (glissé). Les actions de
 l'ancien menu du fond (ajout d'un nœud, note, cadre, coller, tout sélectionner, ranger, tout cadrer) sont
-dans la recherche de nœuds, ouverte par Tab ou Maj+A sous la souris, et dans le menu Édition.
+dans la recherche de nœuds, ouverte par Tab ou Maj+A sous la souris, et dans les menus Édition et Affichage (tout cadrer).
 
 - **Nœud** : copier, couper, dupliquer, grouper, épingler l'aperçu, cadrer, délier les entrées, supprimer ;
   entrées de composant, de Sortie écran (fenêtre, plein écran) et de Lecteur audio (lecture, début) selon le type.
