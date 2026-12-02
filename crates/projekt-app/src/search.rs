@@ -43,8 +43,16 @@ fn note(request: &str, text: &str) -> Option<i32> {
     Some((500 - holes * 10 - last.unwrap_or(0) as i32).max(1))
 }
 
+/// Search keywords of a node type (`node.<id>.keywords` in the catalog, optional): words a
+/// user may type that are neither in the label nor in the identifier ("export" for the video
+/// file output).
+fn keywords(id: &str) -> Option<String> {
+    let key = format!("node.{id}.keywords");
+    projekt_i18n::has(&key).then(|| projekt_i18n::raw(&key).into_owned())
+}
+
 /// Node types matching `request`, from the most to the least relevant (label,
-/// then identifier, then category). Empty request: all, in registry order.
+/// then identifier, then keywords and category). Empty request: all, in registry order.
 pub fn search<'a>(request: &str, defs: impl Iterator<Item = &'a NodeKindDef>) -> Vec<&'a NodeKindDef> {
     let q = fold(request.trim());
     if q.is_empty() {
@@ -52,7 +60,8 @@ pub fn search<'a>(request: &str, defs: impl Iterator<Item = &'a NodeKindDef>) ->
     }
     let mut v: Vec<(i32, &NodeKindDef)> = defs
         .filter_map(|d| {
-            let n = [note(&q, &d.label).map(|n| n * 3), note(&q, &d.id).map(|n| n * 2), note(&q, &d.category)];
+            let words = keywords(&d.id);
+            let n = [note(&q, &d.label).map(|n| n * 3), note(&q, &d.id).map(|n| n * 2), words.and_then(|w| note(&q, &w)), note(&q, &d.category)];
             n.into_iter().flatten().max().map(|n| (n, d))
         })
         .collect();
@@ -161,6 +170,15 @@ mod tests {
         let channels = ids("canaux");
         assert!(!channels.is_empty());
         assert!(channels.iter().any(|i| i.starts_with("channels.")));
+    }
+
+    #[test]
+    fn the_filter_covers_the_keywords() {
+        for request in ["export", "enregistrer", "record", "mp4"] {
+            assert_eq!(ids(request).first().map(String::as_str), Some("output.file"), "{request}");
+        }
+        assert!(ids("projecteur").contains(&"output.screen".to_string()));
+        assert!(ids("obs").contains(&"output.v4l2loopback".to_string()));
     }
 
     #[test]
