@@ -21,6 +21,9 @@ pub const XRUN_LOG_EVERY: Duration = Duration::from_secs(5);
 /// Peak below which a block counts as digital silence.
 const SILENCE_PEAK: f32 = 1e-6;
 
+/// Longest wait of [`inventory`] for a first enumeration of the sources, when none is cached yet.
+const SOURCES_WAIT: Duration = Duration::from_millis(500);
+
 /// Warning written when an open loopback capture only receives digital silence.
 pub const ASIO_WARNING: &str = "the stream is open but only digital silence has been received for more than 10 s \
 from a loopback source: the sound may be sent to the sound card by an ASIO driver (Ableton, DAW) that bypasses \
@@ -96,7 +99,10 @@ fn format_of(config: Result<cpal::SupportedStreamConfig, cpal::Error>) -> Option
     config.ok().map(|c| format_text(c.sample_rate(), c.channels(), &format!("{:?}", c.sample_format())))
 }
 
-/// Lists the hosts and devices of the machine (can take a while: audio servers answer slowly).
+/// Lists the hosts and devices of the machine. Can take a while (audio servers answer slowly):
+/// only call it from a background thread, never from the interface thread. The selectable sources
+/// come from the cache of [`crate::service::devices`], waited for at most [`SOURCES_WAIT`] if no
+/// enumeration is known yet.
 pub fn inventory() -> Vec<String> {
     let default_id = cpal::default_host().id();
     let mut hosts = Vec::new();
@@ -138,7 +144,7 @@ pub fn inventory() -> Vec<String> {
             d.is_default = d.is_default && d.direction == Direction::Input;
         }
     }
-    inventory_lines(&hosts, &devices, &crate::service::devices_wait(Duration::from_secs(3)))
+    inventory_lines(&hosts, &devices, &crate::service::devices_wait(SOURCES_WAIT))
 }
 
 /// Writes the inventory to the journal, in a background thread (never blocks the caller).

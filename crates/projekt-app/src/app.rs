@@ -261,6 +261,8 @@ pub struct App {
     remote: Remote,
     /// Scene being read in the background: (number, file, expected result).
     loading_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
+    /// Audio diagnostic being built in the background, copied to the clipboard when it arrives.
+    pending_audio_diagnostic: Option<Receiver<String>>,
     /// "Ableton" window (slots and scenes) open.
     window_ableton: bool,
     /// "Performance" window (GPU cost per node) open.
@@ -450,6 +452,7 @@ impl App {
             ports_occupied,
             remote: Remote::default(),
             loading_scene: None,
+            pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
             show_costs: true,
@@ -1657,8 +1660,7 @@ impl App {
                     .on_hover_text(projekt_i18n::t!("menu.help.copy_audio_diagnostic.tooltip"))
                     .clicked()
                 {
-                    ui.ctx().copy_text(crate::journal::audio_diagnostic());
-                    self.report(projekt_i18n::t!("toast.audio_diagnostic.copied"));
+                    self.request_audio_diagnostic(ui.ctx());
                     ui.close();
                 }
                 ui.separator();
@@ -2457,6 +2459,34 @@ impl App {
         self.silences.keep(&analyses);
     }
 
+    /// Starts the audio diagnostic in the background (the audio devices are slow to list); a
+    /// request already pending is kept.
+    fn request_audio_diagnostic(&mut self, ctx: &egui::Context) {
+        if self.pending_audio_diagnostic.is_none() {
+            let ctx = ctx.clone();
+            self.pending_audio_diagnostic = Some(crate::journal::request_audio_diagnostic(move || ctx.request_repaint()));
+        }
+        self.report(projekt_i18n::t!("toast.audio_diagnostic.running"));
+    }
+
+    /// Copies the audio diagnostic to the clipboard once it has been built.
+    fn receive_audio_diagnostic(&mut self, ctx: &egui::Context) {
+        let Some(rx) = &self.pending_audio_diagnostic else { return };
+        let text = match rx.try_recv() {
+            Ok(text) => Some(text),
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        self.pending_audio_diagnostic = None;
+        match text {
+            Some(text) => {
+                ctx.copy_text(text);
+                self.report(projekt_i18n::t!("toast.audio_diagnostic.copied"));
+            }
+            None => self.report(projekt_i18n::t!("toast.audio_diagnostic.failed")),
+        }
+    }
+
     /// Opens the file dialog (system portal) in a thread: the UI does not
     /// freeze. The result is picked up by [`Self::receive_file_chosen`].
     fn launch_browse(&mut self, n: NodeId, param: &str, kind: &str) {
@@ -3037,6 +3067,7 @@ impl eframe::App for App {
         let time = self.settings.clock.time(now);
         self.sync_ableton();
         self.receive_scene();
+        self.receive_audio_diagnostic(&ctx);
 
         // Pending code to send, then graph to editor, evaluation and previews.
         self.send_code(false);
