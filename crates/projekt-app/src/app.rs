@@ -1600,7 +1600,6 @@ impl App {
                     (projekt_i18n::t!("menu.edit.select_all"), Act::AllSelect, true),
                     (projekt_i18n::t!("menu.edit.arrange"), Act::Arrange, true),
                     (projekt_i18n::t!("menu.edit.frame_selection"), Act::Wrap, has_selection),
-                    (projekt_i18n::t!("menu.view.frame_all"), Act::All, true),
                     (projekt_i18n::t!("menu.edit.add_note"), Act::AddComment(CommentKind::Note), true),
                     (projekt_i18n::t!("menu.edit.add_frame"), Act::AddComment(CommentKind::Frame), true),
                 ] {

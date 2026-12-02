@@ -9,7 +9,7 @@ de la release.
 ### Améliorations
 - Éditeur de code des nœuds Shader et GLSL : coloration syntaxique, numéros de ligne, erreurs de compilation soulignées en direct (marque dans la marge, message au survol et liste cliquable), complétion avec Ctrl+Espace (mots-clés, types, fonctions, variables du nœud), commentaires avec Ctrl+/, recherche avec Ctrl+F, indentation et parenthèses appariées.
 - Lasso : un clic droit maintenu sur le fond trace une forme libre, et les nœuds qu'elle touche sont sélectionnés au relâchement. Maj ajoute à la sélection, Ctrl la retire.
-- Tab ou Maj+A ouvrent la recherche de nœuds. Ses dernières lignes proposent coller, tout sélectionner, ranger, tout cadrer, note et cadre, comme le menu Édition.
+- Tab ou Maj+A ouvrent la recherche de nœuds. Ses dernières lignes proposent coller, tout sélectionner, ranger, tout cadrer, note et cadre, comme les menus Édition et Affichage (tout cadrer).
 - Taille des nœuds : une poignée au coin bas-droit redimensionne le corps du nœud (un glissé = une étape d'annulation), un double-clic rétablit la taille automatique.
 
 ### Changements
