@@ -3,6 +3,7 @@
 # output.ndi
 node.output.ndi.label = "Sortie NDI"
 node.output.ndi.description = "Envoie la texture comme source NDI nommée sur le réseau local (Resolume, OBS, TouchDesigner...). Le runtime NDI (NDI Tools ou NDI Runtime) doit être installé."
+node.output.ndi.keywords = "partage, diffusion, réseau, stream, obs, resolume"
 node.output.ndi.param.name.label = "Nom de la source NDI"
 node.output.ndi.param.active.label = "Envoi actif"
 node.output.ndi.param.width.label = "Largeur envoyée (0 : celle de l'entrée)"
@@ -21,6 +22,7 @@ node.texture.ndi.error.unavailable = "Source NDI « {name} » (indisponible) : e
 # output.spout
 node.output.spout.label = "Sortie Spout"
 node.output.spout.description = "Publie la texture comme émetteur Spout (Windows uniquement), par une texture DX11 partagée remplie depuis la mémoire du processeur."
+node.output.spout.keywords = "partage, diffusion, stream, obs, resolume, touchdesigner"
 node.output.spout.param.name.label = "Nom de l'émetteur Spout"
 node.output.spout.param.active.label = "Envoi actif"
 node.output.spout.param.width.label = "Largeur envoyée (0 : celle de l'entrée)"
@@ -39,6 +41,7 @@ node.texture.spout.error.unavailable = "Émetteur Spout « {name} » (indisponib
 # output.v4l2loopback
 node.output.v4l2loopback.label = "Sortie webcam virtuelle (v4l2loopback)"
 node.output.v4l2loopback.description = "Écrit la texture dans un périphérique v4l2loopback /dev/videoN (Linux uniquement) : une webcam virtuelle pour OBS, un navigateur ou une visio."
+node.output.v4l2loopback.keywords = "partage, diffusion, webcam, caméra virtuelle, stream, obs, visio"
 node.output.v4l2loopback.param.device.label = "Périphérique (/dev/videoN ou nom, vide pour le premier)"
 node.output.v4l2loopback.param.active.label = "Écriture active"
 node.output.v4l2loopback.param.width.label = "Largeur (0 : celle de l'entrée, arrondie au pair)"

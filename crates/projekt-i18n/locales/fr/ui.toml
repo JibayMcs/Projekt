@@ -54,6 +54,7 @@ node.geometry.instances.description = "Répète une géométrie en grille, cercl
 node.geometry.material.description = "Couleur, rugosité et métal d'une géométrie."
 node.geometry.light.description = "Lumière (directionnelle, ponctuelle) pour le rendu 3D."
 node.output.screen.description = "Fenêtre de sortie projecteur : plein écran, choix de l'écran."
+node.output.screen.keywords = "projecteur, plein écran, fenêtre, affichage, moniteur, display"
 catalog.description.source = "Source. Sorties : {outputs}."
 catalog.description.sink = "Entrées : {inputs}."
 catalog.description.through = "Entrées : {inputs}. Sorties : {outputs}."

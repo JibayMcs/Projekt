@@ -23,7 +23,7 @@ Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir
 
 ## Ajouter un nœud, de trois façons
 
-1. **Tab** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée.
+1. **Tab** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée. La recherche trouve aussi les mots-clés d'un nœud : tapez « export », « enregistrer » ou « mp4 » pour trouver la sortie fichier vidéo, « projecteur » pour la sortie plein écran.
 2. **Bibliothèque** (Ctrl+B) : glissez le nœud vers l'éditeur, ou double-cliquez pour le poser au centre.
 3. **Déposer un fichier** : glissez un fichier du gestionnaire de fichiers vers l'éditeur, le bon nœud est créé.
 
