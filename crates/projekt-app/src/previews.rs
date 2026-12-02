@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use eframe::egui_wgpu::RenderState;
 use egui::TextureId;
 use projekt_engine::Engine;
-use projekt_graph::{Graph, NodeId};
+use projekt_graph::{Graph, Node, NodeId};
 
 /// Format of the reduced thumbnails.
 const THUMBNAIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -303,6 +303,13 @@ pub fn reduction_steps(source: (u32, u32), target: (u32, u32)) -> Vec<(u32, u32)
     }
     steps.push(target);
     steps
+}
+
+/// Width, in graph units, the thumbnails of `nodes` are displayed at: the widest node body
+/// (a resized node shows its preview larger, so its thumbnail must stay sharp). Automatic
+/// size if there is no node.
+pub fn display_width(g: &Graph, nodes: &[NodeId]) -> f32 {
+    nodes.iter().filter_map(|n| g.node(*n)).map(|n| n.body_size()[0]).fold(Node::SIZE_DEFAULT[0], f32::max)
 }
 
 /// Width of the reduced thumbnail for a display of `px` screen pixels on a source `source`

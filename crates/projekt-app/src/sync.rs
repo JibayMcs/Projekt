@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use egui::pos2;
 use egui_snarl::{InPinId, NodeId as SNode, OutPinId, Snarl};
-use projekt_graph::{Command, CommentId, Comment, CommentKind, Graph, History, Link, NodeId, ParamValue};
+use projekt_graph::{Command, CommentId, Comment, CommentKind, Graph, History, Link, Node, NodeId, ParamValue};
 
 /// Position gap (in graph units) below which no `MoveNode` is generated.
 const THRESHOLD_MOVE: f32 = 0.01;
@@ -325,6 +325,15 @@ pub fn command_wrap(g: &Graph, ids: &[NodeId], title: &str) -> Option<Command> {
     Some(Command::AddComment { comment: c })
 }
 
+/// Resizes the body of a node by `delta` (graph units, dragged corner), kept between the
+/// limits of the model. `None` if the size does not change.
+pub fn command_resize(g: &Graph, node: NodeId, delta: [f32; 2]) -> Option<Command> {
+    let n = g.node(node)?;
+    let current = n.body_size();
+    let size = [0, 1].map(|i| (current[i] + delta[i]).clamp(Node::SIZE_MIN[i], Node::SIZE_MAX[i]));
+    (size != current && size.iter().all(|c| c.is_finite())).then_some(Command::ResizeNode { node, size: Some(size) })
+}
+
 /// Moves a frame by `delta` with the nodes it groups: a single batch.
 pub fn command_move_frame(g: &Graph, id: CommentId, nodes: &[NodeId], delta: [f32; 2]) -> Option<Command> {
     let mut c = g.comment(id)?.clone();
@@ -574,6 +583,21 @@ mod tests {
         assert_eq!(h.graph().node(b).unwrap().position, [130.0, 5.0]);
         h.undo().unwrap();
         assert_eq!(h.graph().node(b).unwrap().position, [100.0, 0.0]);
+    }
+
+    #[test]
+    fn resize_is_clamped_and_skipped_when_unchanged() {
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.noise", 0.0);
+        // Automatic size (the thumbnail size) grown by 40 x 20.
+        let cmd = command_resize(h.graph(), a, [40.0, 20.0]).unwrap();
+        assert_eq!(cmd, Command::ResizeNode { node: a, size: Some([Node::SIZE_DEFAULT[0] + 40.0, Node::SIZE_DEFAULT[1] + 20.0]) });
+        // No change: no command. Beyond the minimum: clamped to it.
+        assert!(command_resize(h.graph(), a, [0.0, 0.0]).is_none());
+        let shrink = command_resize(h.graph(), a, [-1000.0, -1000.0]).unwrap();
+        assert_eq!(shrink, Command::ResizeNode { node: a, size: Some(Node::SIZE_MIN) });
+        apply(&mut h, shrink, None).unwrap();
+        assert!(command_resize(h.graph(), a, [-1.0, -1.0]).is_none(), "already at the minimum");
     }
 
     #[test]

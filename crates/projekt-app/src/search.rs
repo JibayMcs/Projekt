@@ -120,6 +120,7 @@ pub fn command_insert_on_link(g: &Graph, kind: &str, position: [f32; 2], l: &Lin
         // Inserted at the level of the link (in the open component, if any).
         parent: g.parent_of(l.from.node),
         exposed: Default::default(),
+        size: None,
     };
     let of = (l.from.node, l.from.port.clone());
     let to = (l.to.node, l.to.port.clone());
