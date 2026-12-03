@@ -39,6 +39,11 @@ midir = "=0.11.1"
 rosc = "0.11"
 # Keyframes of `channels.keyframes`: stored as JSON text in a parameter.
 serde_json.workspace = true
+# Point cloud importers: LAS and LAZ files (the `laz` feature is the pure Rust port of LASzip,
+# no C library) and gzip streams (compressed point clouds). flate2 is already in the tree
+# through `image`.
+las = { version = "0.11.2", features = ["laz"] }
+flate2 = "1.1"
 
 # NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
 # starts without it and says clearly what to install.

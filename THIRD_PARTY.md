@@ -34,3 +34,17 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## las et laz (lecture des nuages de points LAS et LAZ)
+
+- **Composant** : crate `las` (lecture des fichiers LAS de l'ASPRS), avec sa fonction `laz` qui s'appuie sur la crate `laz` (portage en Rust pur de la compression LASzip, sans bibliothèque C).
+- **Version** : `las` 0.11.2, `laz` 0.13.0.
+- **Licence de `las`** : MIT, © 2015 Pete Gadomski (https://github.com/gadomski/las-rs).
+- **Licence de `laz`** : Apache-2.0, © 2023 Thomas Montaigu (https://github.com/tmontaigu/laz-rs).
+- **Dépendances ajoutées avec elles** : `chrono`, `iana-time-zone` et `iana-time-zone-haiku`, sous licence MIT OR Apache-2.0.
+
+## flate2 (flux compressés gzip et zlib)
+
+- **Composant** : crate `flate2`, déjà présente par la crate `image`, désormais dépendance directe du moteur pour les nuages de points compressés.
+- **Version** : 1.1.
+- **Licence** : MIT OR Apache-2.0 (https://github.com/rust-lang/flate2-rs).
