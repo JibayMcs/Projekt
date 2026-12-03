@@ -226,6 +226,8 @@ pub struct App {
     examples: Vec<(String, PathBuf)>,
     /// Recent projects, remembered in the configuration folder (File menu, empty state).
     recent: Recent,
+    /// Whether the files of the recent list exist, cached between frames.
+    recent_existence: recent::Existence,
     /// Last cursor position in the editor (file drops carry none).
     last_cursor: Option<Pos2>,
     gesture: u64,
@@ -448,6 +450,7 @@ impl App {
             menu_fil: None,
             examples: help::examples(8),
             recent,
+            recent_existence: recent::Existence::default(),
             last_cursor: None,
             gesture: 0,
             settings: PreviewSettings { mode, clock: preview_modes::Clock::new(Instant::now()) },
@@ -884,6 +887,7 @@ impl App {
                 time,
                 project_replaces: false,
                 settings: Some(&mut self.settings),
+                code_windows: Some(&mut self.code_windows),
             };
             let n = mcp.bridge.process(&mut host);
             (host.project_replaces, n)
@@ -1610,6 +1614,8 @@ impl App {
         if ids.is_empty() {
             return;
         }
+        // Typing still pending belongs to the node: committed first, an undo brings it back.
+        self.send_code(true);
         let cmd = sync::command_delete(&ids);
         match apply(&mut self.project.history, cmd, None) {
             Ok(_) => {
@@ -1643,7 +1649,8 @@ impl App {
                     }
                     for path in &entries {
                         let width = ui.available_width();
-                        match recent::row(ui, path, path.is_file(), width) {
+                        let exists = self.recent_existence.is_file(path, Instant::now());
+                        match recent::row(ui, path, exists, width) {
                             Some(RowAction::Open(p)) => {
                                 actions.push(Act::OpenRecent(p));
                                 ui.close();

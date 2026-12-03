@@ -148,6 +148,7 @@ pub fn state_empty(
     area: egui::Rect,
     examples: &[(String, PathBuf)],
     recent: &[PathBuf],
+    existence: &mut crate::recent::Existence,
 ) -> Option<ChoiceEmpty> {
     let mut choice = None;
     egui::Area::new(egui::Id::unique("projekt-empty-state"))
@@ -211,7 +212,8 @@ pub fn state_empty(
                         ui.add_space(2.0);
                         for path in recent {
                             let width = ui.available_width();
-                            match crate::recent::row(ui, path, path.is_file(), width) {
+                            let exists = existence.is_file(path, std::time::Instant::now());
+                            match crate::recent::row(ui, path, exists, width) {
                                 Some(crate::recent::RowAction::Open(p)) => choice = Some(ChoiceEmpty::Recent(p)),
                                 Some(crate::recent::RowAction::Remove(p)) => choice = Some(ChoiceEmpty::ForgetRecent(p)),
                                 None => {}

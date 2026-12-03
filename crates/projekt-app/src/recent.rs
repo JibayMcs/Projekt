@@ -1,11 +1,15 @@
 //! Recent projects: the last projects opened or saved, most recent first. Stored in the
 //! configuration folder (`recent.txt`, one path per line, the first line is the most recent).
+//! A path that this format cannot hold faithfully (not valid UTF-8, or containing a line break)
+//! is never remembered, see [`storable`].
 //!
 //! The logic (push to front, dedupe, cap, removal, path normalization) is pure and unit tested
 //! at the end of the file. The row widget shared by the File menu and the empty state is in the
 //! middle of it.
 
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use egui::{Sense, Stroke, vec2};
 use projekt_i18n::t;
@@ -18,6 +22,9 @@ pub const CAPACITY: usize = 10;
 /// Width of the File > Recent projects submenu.
 pub const MENU_WIDTH: f32 = 300.0;
 
+/// Age beyond which the cached existence of a file is checked again.
+const EXISTENCE_TTL: Duration = Duration::from_secs(1);
+
 /// Side of the red cross that removes a row.
 const CROSS: f32 = 14.0;
 
@@ -27,8 +34,9 @@ pub struct Recent {
 }
 
 impl Recent {
-    /// Reads the stored text. Blank lines are skipped; duplicates and entries beyond the cap
-    /// are dropped (the first occurrence wins, so the file order is kept).
+    /// Reads the stored text. Blank lines and paths that are not [`storable`] are skipped;
+    /// duplicates and entries beyond the cap are dropped (the first occurrence wins, so the
+    /// file order is kept).
     pub fn from_text(text: &str) -> Self {
         let mut recent = Self::default();
         for line in text.lines() {
@@ -37,7 +45,7 @@ impl Recent {
                 continue;
             }
             let path = PathBuf::from(line);
-            if recent.position(&path).is_none() && recent.entries.len() < CAPACITY {
+            if storable(&path) && recent.position(&path).is_none() && recent.entries.len() < CAPACITY {
                 recent.entries.push(path);
             }
         }
@@ -48,15 +56,19 @@ impl Recent {
     pub fn to_text(&self) -> String {
         self.entries
             .iter()
-            .map(|p| format!("{}\n", p.to_string_lossy()))
+            .filter_map(|p| p.to_str())
+            .map(|p| format!("{p}\n"))
             .collect()
     }
 
     /// Records a project opened or saved at `path` (relative paths are taken from `base`).
     /// It goes to the front; an earlier entry for the same file is replaced; the oldest
-    /// entry is dropped beyond [`CAPACITY`].
+    /// entry is dropped beyond [`CAPACITY`]. A path that is not [`storable`] is ignored.
     pub fn push(&mut self, path: &Path, base: &Path) {
         let path = normalize(path, base);
+        if !storable(&path) {
+            return;
+        }
         if let Some(i) = self.position(&path) {
             self.entries.remove(i);
         }
@@ -87,6 +99,37 @@ impl Recent {
 
     fn position(&self, path: &Path) -> Option<usize> {
         self.entries.iter().position(|e| same_path(e, path))
+    }
+}
+
+/// True if `path` can be written to `recent.txt` and read back unchanged: valid UTF-8, without
+/// any line break.
+pub fn storable(path: &Path) -> bool {
+    path.to_str().is_some_and(|s| !s.contains(['\n', '\r']))
+}
+
+/// Cached existence of the files of the recent list: the lists are redrawn at every frame, the
+/// file system is asked at most once per second for each path.
+#[derive(Debug, Default)]
+pub struct Existence {
+    checked: HashMap<PathBuf, (bool, Instant)>,
+}
+
+impl Existence {
+    /// True if `path` is a file, as of less than a second before `now`.
+    pub fn is_file(&mut self, path: &Path, now: Instant) -> bool {
+        self.cached(path, now, Path::is_file)
+    }
+
+    fn cached(&mut self, path: &Path, now: Instant, probe: impl FnOnce(&Path) -> bool) -> bool {
+        if let Some((exists, at)) = self.checked.get(path)
+            && now.saturating_duration_since(*at) < EXISTENCE_TTL
+        {
+            return *exists;
+        }
+        let exists = probe(path);
+        self.checked.insert(path.to_path_buf(), (exists, now));
+        exists
     }
 }
 
@@ -278,6 +321,36 @@ mod tests {
         assert_eq!(r.entries().len(), CAPACITY);
         assert_eq!(r.entries()[0], p("/a/one.projekt"));
         assert_eq!(r.entries()[1], p("/p/0.projekt"));
+    }
+
+    #[test]
+    fn paths_with_a_line_break_are_not_remembered() {
+        let mut r = Recent::default();
+        r.push(&p("/a/one\ntwo.projekt"), Path::new("/"));
+        r.push(&p("/a/one\r.projekt"), Path::new("/"));
+        assert!(r.entries().is_empty());
+        assert!(Recent::from_text("/a/one\rtwo.projekt\n").entries().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paths_that_are_not_utf8_are_not_remembered() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut r = Recent::default();
+        let bad = Path::new(std::ffi::OsStr::from_bytes(b"/a/\xff.projekt"));
+        r.push(bad, Path::new("/"));
+        assert!(r.entries().is_empty());
+    }
+
+    #[test]
+    fn existence_is_checked_at_most_once_per_second() {
+        let mut e = Existence::default();
+        let t = Instant::now();
+        let path = p("/a/one.projekt");
+        assert!(e.cached(&path, t, |_| true));
+        let soon = t + Duration::from_millis(900);
+        assert!(e.cached(&path, soon, |_| panic!("still fresh")));
+        assert!(!e.cached(&path, t + EXISTENCE_TTL, |_| false));
     }
 
     #[test]

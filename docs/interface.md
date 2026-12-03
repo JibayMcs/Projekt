@@ -35,6 +35,17 @@ couleurs d'en-tête de l'éditeur (Texture, Canaux, Ableton, Audio, 3D, Composan
   **double-clic** l'ajoute au centre de la vue ;
 - catégories repliables (la recherche les déplie toutes).
 
+## Projets récents
+
+**Fichier > Ouvrir un projet récent** liste les 10 derniers projets ouverts ou enregistrés, le plus récent en
+premier ; l'infobulle donne le dossier. Un clic ouvre le projet (avec confirmation si le projet courant est
+modifié). Au survol d'une ligne, une croix rouge la retire de la liste sans toucher au fichier ;
+**Effacer la liste** la vide. Un fichier introuvable est grisé (existence revérifiée au plus une fois par
+seconde). L'écran d'accueil montre la même liste.
+
+La liste est écrite dans `recent.txt` du dossier de configuration, un chemin par ligne. Un chemin qui n'est
+pas en UTF-8 valide, ou qui contient un saut de ligne, n'est pas mémorisé.
+
 ## Glisser-déposer de fichiers
 
 Déposer un fichier du gestionnaire de fichiers dans l'éditeur crée le bon nœud, nommé d'après le fichier,
@@ -71,7 +82,7 @@ dans la recherche de nœuds, ouverte par Tab ou Maj+A sous la souris, et dans le
 
 ## État vide
 
-Un projet sans nœud affiche un accueil : gestes de départ (Tab ou Maj+A, glisser le clic droit pour une sélection rectangulaire,
+Un projet sans nœud affiche un accueil : projets récents (voir plus haut), gestes de départ (Tab ou Maj+A, glisser le clic droit pour une sélection rectangulaire,
 déposer un fichier, Ctrl+B, Espace, F1), boutons Bibliothèque, Ouvrir, Importer un composant, et les exemples du dépôt (`examples/v3`, dossier
 `PROJEKT_EXAMPLES` pour un autre) à ouvrir d'un clic.
 

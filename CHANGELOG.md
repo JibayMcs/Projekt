@@ -7,11 +7,12 @@ de la release.
 ## [Unreleased]
 
 ### Améliorations
+- Projets récents : le menu Fichier > Ouvrir un projet récent liste les 10 derniers projets ouverts ou enregistrés. La croix rouge qui apparaît au survol d'une ligne la retire de la liste (le fichier reste en place), « Effacer la liste » la vide, et l'écran d'accueil propose la même liste. Un fichier introuvable est grisé.
 - Éditeur de code des nœuds Shader et GLSL : coloration syntaxique, numéros de ligne, erreurs de compilation soulignées en direct (marque dans la marge, message au survol et liste cliquable), complétion avec Ctrl+Espace (mots-clés, types, fonctions, variables du nœud), commentaires avec Ctrl+/, recherche avec Ctrl+F, indentation et parenthèses appariées.
 - Sélection rectangulaire : un clic droit maintenu sur le fond trace un rectangle, et les nœuds qu'il touche (même en partie) sont sélectionnés au relâchement. Maj ajoute à la sélection, Ctrl la retire.
 - Tab ou Maj+A ouvrent la recherche de nœuds. Ses dernières lignes proposent coller, tout sélectionner, ranger, tout cadrer, note et cadre, comme les menus Édition et Affichage (tout cadrer).
 - Taille des nœuds : une poignée au coin bas-droit redimensionne le corps du nœud (un glissé = une étape d'annulation), un double-clic rétablit la taille automatique.
-- Fenêtre de code : les nœuds Shader WGSL, GLSL et matériau de géométrie ouvrent leur code dans une fenêtre, par l'icône de code de leur en-tête. Amarrée à la zone d'édition (environ 60 % de sa taille, redimensionnable, taille et position gardées pendant la session), elle se détache dans une fenêtre séparée, à placer sur un autre écran, et se réintègre. Plusieurs nœuds peuvent avoir leur fenêtre ouverte, et les touches tapées dans le code ne déclenchent pas les raccourcis du graphe.
+- Fenêtre de code : les nœuds Shader WGSL, GLSL et matériau de géométrie ouvrent leur code dans une fenêtre, par l'icône de code de leur en-tête. Amarrée à la zone d'édition (environ 60 % de sa taille, déplaçable par sa barre de titre, redimensionnable, taille et position gardées pendant la session), elle se détache dans une fenêtre séparée, à placer sur un autre écran, et se réintègre. Plusieurs nœuds peuvent avoir leur fenêtre ouverte, et les touches tapées dans le code ne déclenchent pas les raccourcis du graphe.
 - Icônes : les boutons utilisent le jeu d'icônes Phosphor (licence MIT, voir `THIRD_PARTY.md`) au lieu de caractères.
 
 ### Changements
