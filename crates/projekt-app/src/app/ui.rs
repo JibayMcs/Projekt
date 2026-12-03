@@ -770,7 +770,7 @@ impl App {
         if self.project.history.graph().nodes().next().is_some() {
             return;
         }
-        match help::state_empty(ctx, self.rect_editor, &self.examples, self.recent.entries()) {
+        match help::state_empty(ctx, self.rect_editor, &self.examples, self.recent.entries(), &mut self.recent_existence) {
             Some(ChoiceEmpty::Example(p) | ChoiceEmpty::Recent(p)) => self.request_replacement(Replacement::Open(p)),
             Some(ChoiceEmpty::ForgetRecent(p)) => self.forget_recent(&p),
             Some(ChoiceEmpty::Library) => self.open_library(),

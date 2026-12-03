@@ -21,6 +21,16 @@ Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir
 - **Le panneau de droite** : les réglages du nœud sélectionné. Pour un nœud de code, il ouvre la fenêtre de code du nœud.
 - **La barre d'état**, en bas : images par seconde, temps de rendu, nombre de nœuds et de liens, carte graphique utilisée.
 
+## Rouvrir un projet récent
+
+Le menu **Fichier > Ouvrir un projet récent** liste les 10 derniers projets que vous avez ouverts ou enregistrés, le plus récent en haut. Survolez une ligne pour voir son dossier, cliquez pour ouvrir le projet. L'écran d'accueil, affiché quand le projet ne contient aucun nœud, propose la même liste.
+
+- **Retirer une ligne** : au survol, une croix rouge apparaît au bout de la ligne. Elle retire le projet de la liste sans supprimer le fichier.
+- **Tout effacer** : **Effacer la liste**, en bas du sous-menu.
+- **Fichier introuvable** (déplacé, supprimé, disque débranché) : la ligne est grisée.
+
+Un fichier dont le chemin contient un saut de ligne, ou des caractères qui ne sont pas de l'UTF-8 valide, n'est pas ajouté à la liste.
+
 ## Ajouter un nœud, de trois façons
 
 1. **Tab** ou **Maj+A** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée. La recherche trouve aussi les mots-clés d'un nœud : tapez « export », « enregistrer » ou « mp4 » pour trouver la sortie fichier vidéo, « projecteur » pour la sortie plein écran.

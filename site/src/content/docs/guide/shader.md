@@ -86,7 +86,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 
 Le code s'écrit dans une fenêtre dédiée, pour le WGSL comme pour le GLSL. Elle s'ouvre par l'icône de code de l'en-tête du nœud (info-bulle « Éditer le code ») ou par le bouton **Ouvrir l'éditeur de code** du panneau de droite, qui affiche aussi l'état de la compilation.
 
-- **Fenêtre amarrée** : elle s'ouvre dans la zone d'édition, à environ 60 % de sa taille. Vous pouvez la redimensionner et la déplacer dans cette zone, et Projekt garde sa taille et sa position pendant la session. Plusieurs nœuds peuvent avoir leur fenêtre ouverte à la fois.
+- **Fenêtre amarrée** : elle s'ouvre dans la zone d'édition, à environ 60 % de sa taille. Vous pouvez la redimensionner, et la déplacer dans cette zone en faisant glisser sa barre de titre (la ligne du nom et des icônes), et Projekt garde sa taille et sa position pendant la session. Plusieurs nœuds peuvent avoir leur fenêtre ouverte à la fois.
 - **Fenêtre détachée** : l'icône de la barre de titre la sort dans une fenêtre séparée, que vous pouvez placer sur un autre écran. L'icône de réintégration la remet dans la zone d'édition. Le bouton de fermeture de la fenêtre séparée la réintègre sans fermer le code ; la croix de la barre de titre ferme la fenêtre.
 - **Clavier** : les touches tapées dans la fenêtre sont celles du code. Tab, Suppr, Maj+A ou F ne déclenchent pas les raccourcis du graphe.
 
