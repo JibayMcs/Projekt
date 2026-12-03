@@ -691,7 +691,10 @@ impl View<'_> {
         if let Some((texture, aspect)) = preview {
             reserved = if fixed {
                 let rest = ui.ctx().data(|d| d.get_temp::<f32>(Self::body_rest_key(id))).unwrap_or(0.0);
-                preview_height(body.y, rest, PREVIEW_MIN * k)
+                // Never below the image fitted to the body width: a node whose height leaves no
+                // room (many modulation badges) grows instead of squashing its preview.
+                let fitted = body.x * aspect.unwrap_or(9.0 / 16.0);
+                preview_height(body.y, rest, PREVIEW_MIN * k).max(fitted)
             } else {
                 body.y
             };
@@ -853,7 +856,10 @@ impl SnarlViewer<NodeId> for View<'_> {
             egui::RichText::new(title).color(theme::TEXT_HEADER)
         };
         // Single-line title; a very long title is truncated rather than widening the node.
-        let maximum = THUMBNAIL.x * SCALE_EDITOR * 1.4;
+        // A node with a body has the width of its body: the title stops before its end, leaving
+        // room for the code icon, so neither the banner nor the icon spill out of the node.
+        let icon_room = if has_code { ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.x } else { 0.0 };
+        let maximum = if self.has_body(&id) { (width - icon_room).max(10.0) } else { THUMBNAIL.x * SCALE_EDITOR * 1.4 };
         let r = ui.scope(|ui| {
             ui.set_max_width(maximum);
             ui.add(egui::Label::new(text).sense(egui::Sense::hover()).truncate())
