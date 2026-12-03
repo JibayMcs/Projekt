@@ -94,7 +94,7 @@ Le corps d'un nœud, son aperçu, a une taille automatique. Pour l'agrandir ou l
 - Entourez des groupes de nœuds d'un **cadre** coloré, ajoutez des **notes**.
 - Groupez en **composant** (Ctrl+G) ce qui forme un tout : « Source », « Effets », « Audio ».
 - **Ctrl+R** range les nœuds en colonnes de gauche à droite.
-- Sélectionnez un groupe au **lasso** (bouton droit maintenu sur le fond, tracé, relâchement), puis groupez-le (Ctrl+G) ou encadrez-le.
+- Sélectionnez un groupe par **sélection rectangulaire** (bouton droit maintenu sur le fond, glissé, relâchement), puis groupez-le (Ctrl+G) ou encadrez-le.
 
 ## Ensuite
 

@@ -53,7 +53,7 @@ Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
 | Ctrl+R | Ranger les nœuds de gauche à droite |
 | Maj+clic | Ajouter à la sélection |
 | Maj+glisser | Sélection par rectangle |
-| Clic droit glissé | Lasso : sélectionner les nœuds qu'il touche (Maj : ajouter, Ctrl : retirer) |
+| Clic droit glissé | Sélection rectangulaire : sélectionner les nœuds que le rectangle touche (Maj : ajouter, Ctrl : retirer) |
 | Ctrl+A | Tout sélectionner |
 | F, Accueil | Cadrer la sélection, tout cadrer |
 | Molette, Ctrl+molette | Défiler, zoomer |
@@ -61,11 +61,11 @@ Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
 | F11 | Plein écran des sorties |
 | F1 ou ? | Aide et raccourcis |
 
-## Le clic droit et le lasso
+## Le clic droit et la sélection rectangulaire
 
 - **Sur un nœud** : copier, dupliquer, grouper, épingler l'aperçu, délier les entrées, supprimer.
 - **Sur un fil** : le délier, ou aller au nœud de départ ou d'arrivée.
-- **Glissé sur le fond** : un lasso. Tracez une forme libre avec le bouton droit maintenu : à son relâchement, les nœuds touchés sont sélectionnés. **Maj** ajoute ces nœuds à la sélection, **Ctrl** les retire. Un glissé qui part d'un nœud ne trace pas de lasso.
+- **Glissé sur le fond** : une sélection rectangulaire. Tracez un rectangle avec le bouton droit maintenu : à son relâchement, les nœuds qu'il touche (même en partie) sont sélectionnés. **Maj** ajoute ces nœuds à la sélection, **Ctrl** les retire. Un glissé qui part d'un nœud ne trace pas de rectangle.
 
 Pour ajouter un nœud, une note, un cadre, coller ou tout ranger, appuyez sur **Tab** ou **Maj+A** : la recherche de nœuds s'ouvre sous la souris. Ses dernières lignes donnent ces actions, comme le menu **Édition**.
 

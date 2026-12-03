@@ -60,7 +60,7 @@ suspendues au survol, fermées d'un clic. Un message identique ne s'empile pas.
 
 ## Menus contextuels (clic droit)
 
-Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il trace un lasso (glissé). Les actions de
+Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il trace un rectangle de sélection (glissé). Les actions de
 l'ancien menu du fond (ajout d'un nœud, note, cadre, coller, tout sélectionner, ranger, tout cadrer) sont
 dans la recherche de nœuds, ouverte par Tab ou Maj+A sous la souris, et dans les menus Édition et Affichage (tout cadrer).
 
@@ -71,7 +71,7 @@ dans la recherche de nœuds, ouverte par Tab ou Maj+A sous la souris, et dans le
 
 ## État vide
 
-Un projet sans nœud affiche un accueil : gestes de départ (Tab ou Maj+A, glisser le clic droit pour un lasso,
+Un projet sans nœud affiche un accueil : gestes de départ (Tab ou Maj+A, glisser le clic droit pour une sélection rectangulaire,
 déposer un fichier, Ctrl+B, Espace, F1), boutons Bibliothèque, Ouvrir, Importer un composant, et les exemples du dépôt (`examples/v3`, dossier
 `PROJEKT_EXAMPLES` pour un autre) à ouvrir d'un clic.
 

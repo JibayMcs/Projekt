@@ -365,20 +365,18 @@ impl LassoMode {
     }
 }
 
-/// Pointer travel (screen pixels) that turns a right press into a lasso rather than a click.
-const LASSO_DRAG: f32 = 4.0;
-/// Minimal distance between two points of the lasso outline (screen pixels).
-const LASSO_STEP: f32 = 3.0;
+/// Pointer travel (screen pixels) that turns a right press into a selection rather than a click.
+const SELECT_DRAG: f32 = 4.0;
 
-/// Lasso on the empty graph: a right drag draws a free-form polygon (screen frame) and, on release,
-/// the nodes it touches are selected. A plain right click does nothing. While the gesture lasts the
-/// view is held still, so the drag does not pan the graph.
+/// Rectangular selection on the empty graph: a right drag draws an axis-aligned rectangle (screen
+/// frame) and, on release, the nodes it intersects are selected. A plain right click does nothing.
+/// While the gesture lasts the view is held still, so the drag does not pan the graph.
 #[derive(Default)]
 pub struct Lasso {
     /// Where the right button went down on the graph, while the gesture is pending.
     press: Option<egui::Pos2>,
-    /// Outline of the polygon, once the drag has started (empty before).
-    path: Vec<egui::Pos2>,
+    /// Opposite corner of the rectangle to `press`, once the drag has started (none before).
+    corner: Option<egui::Pos2>,
     /// View at the start of the gesture, kept until the release.
     view: Option<TSTransform>,
     /// Rectangles (screen frame) of the nodes displayed this frame.
@@ -402,7 +400,7 @@ impl Lasso {
     }
 
     /// Follows the secondary button over the editor `area` (screen), `view` being the current view.
-    /// Returns the selection change when the lasso is released: `None` for a click, a cancelled
+    /// Returns the selection change when the rectangle is released: `None` for a click, a cancelled
     /// gesture or a drag that started on a node. Call it once the nodes of the frame are recorded.
     pub fn track(&mut self, ctx: &egui::Context, area: Rect, view: TSTransform) -> Option<(LassoMode, Vec<NodeId>)> {
         let (pressed, down, pointer, origin, shift, command) = ctx.input(|i| {
@@ -417,145 +415,56 @@ impl Lasso {
         });
         if let Some(origin) = origin.filter(|o| pressed && area.contains(*o)) {
             self.press = Some(origin);
-            self.path.clear();
+            self.corner = None;
             self.view = Some(view);
         }
         let origin = self.press?;
         if !down {
-            let result = (self.path.len() > 1).then(|| {
-                let hit = touched(&self.nodes, &self.path);
+            let result = self.corner.map(|corner| {
+                let hit = touched(&self.nodes, Rect::from_two_pos(origin, corner));
                 (LassoMode::from_keys(shift, command), hit)
             });
             self.reset();
             return result;
         }
         let p = pointer?;
-        if self.path.is_empty() {
-            if p.distance(origin) >= LASSO_DRAG {
-                // A drag that starts on a node belongs to the node, not to the lasso.
+        match self.corner {
+            Some(_) => self.corner = Some(p),
+            None if p.distance(origin) >= SELECT_DRAG => {
+                // A drag that starts on a node belongs to the node, not to the selection.
                 if self.nodes.iter().any(|(_, r)| r.contains(origin)) {
                     self.reset();
                 } else {
-                    self.path = vec![origin, p];
+                    self.corner = Some(p);
                 }
             }
-        } else if self.path.last().is_some_and(|last| last.distance(p) >= LASSO_STEP) {
-            self.path.push(p);
+            None => {}
         }
         None
     }
 
     fn reset(&mut self) {
         self.press = None;
-        self.path.clear();
+        self.corner = None;
         self.view = None;
     }
 
-    /// Draws the lasso: a translucent fill and an outline in the accent colour.
+    /// Draws the selection rectangle: a translucent fill and an outline in the accent colour.
     pub fn paint(&self, painter: &egui::Painter) {
-        if self.path.len() < 2 {
+        let (Some(origin), Some(corner)) = (self.press, self.corner) else {
             return;
-        }
+        };
+        let rect = Rect::from_two_pos(origin, corner);
         let c = theme::ACCENT;
         let fill = Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 48);
-        let mut mesh = egui::Mesh::default();
-        for p in &self.path {
-            mesh.colored_vertex(*p, fill);
-        }
-        for [i, j, k] in triangulate(&self.path) {
-            mesh.add_triangle(i as u32, j as u32, k as u32);
-        }
-        painter.add(egui::Shape::mesh(mesh));
-        let mut outline = self.path.clone();
-        outline.push(self.path[0]);
-        painter.add(egui::Shape::line(outline, Stroke::new(1.5, theme::ACCENT)));
+        painter.rect_filled(rect, 0.0, fill);
+        painter.rect_stroke(rect, 0.0, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
     }
 }
 
-/// Nodes whose rectangle is inside the lasso or crossed by it.
-pub fn touched(nodes: &[(NodeId, Rect)], polygon: &[egui::Pos2]) -> Vec<NodeId> {
-    nodes.iter().filter(|(_, r)| rect_touches_polygon(*r, polygon)).map(|(n, _)| *n).collect()
-}
-
-/// Signed doubled area of the triangle `a`, `b`, `c` (positive when turning counter-clockwise).
-fn orient(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> f32 {
-    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
-}
-
-/// Even-odd rule: true when `p` is inside `polygon` (closed by its last edge).
-pub fn point_in_polygon(p: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
-    let n = polygon.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (a, b) = (polygon[i], polygon[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
-/// True when the segments `ab` and `cd` cross each other.
-fn segments_cross(a: egui::Pos2, b: egui::Pos2, c: egui::Pos2, d: egui::Pos2) -> bool {
-    orient(c, d, a) * orient(c, d, b) < 0.0 && orient(a, b, c) * orient(a, b, d) < 0.0
-}
-
-/// True when `rect` and the closed `polygon` share a point: a corner or a vertex of one is in
-/// the other, or an edge of one crosses an edge of the other.
-pub fn rect_touches_polygon(rect: Rect, polygon: &[egui::Pos2]) -> bool {
-    if polygon.iter().any(|p| rect.contains(*p)) {
-        return true;
-    }
-    let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom()];
-    if corners.iter().any(|c| point_in_polygon(*c, polygon)) {
-        return true;
-    }
-    let n = polygon.len();
-    (0..n).any(|i| {
-        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-        (0..4).any(|k| segments_cross(a, b, corners[k], corners[(k + 1) % 4]))
-    })
-}
-
-/// True when `p` is inside the triangle `a`, `b`, `c` (boundary included, any orientation).
-fn point_in_triangle(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2, c: egui::Pos2) -> bool {
-    let (d1, d2, d3) = (orient(a, b, p), orient(b, c, p), orient(c, a, p));
-    let negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
-    let positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
-    !(negative && positive)
-}
-
-/// Triangles covering the polygon, as indices into `polygon` (ear clipping), so that a concave
-/// lasso can be filled. Stops early on a self-intersecting outline.
-pub fn triangulate(polygon: &[egui::Pos2]) -> Vec<[usize; 3]> {
-    let n = polygon.len();
-    if n < 3 {
-        return vec![];
-    }
-    // Shoelace sum: ears must turn the same way as the whole outline.
-    let turn = (0..n).map(|i| polygon[i].x * polygon[(i + 1) % n].y - polygon[(i + 1) % n].x * polygon[i].y).sum::<f32>().signum();
-    let mut order: Vec<usize> = (0..n).collect();
-    let mut out = Vec::with_capacity(n - 2);
-    while order.len() > 3 {
-        let m = order.len();
-        let ear = (0..m).find(|&i| {
-            let (a, b, c) = (order[(i + m - 1) % m], order[i], order[(i + 1) % m]);
-            orient(polygon[a], polygon[b], polygon[c]) * turn > 0.0
-                && order.iter().all(|&j| [a, b, c].contains(&j) || !point_in_triangle(polygon[j], polygon[a], polygon[b], polygon[c]))
-        });
-        let Some(i) = ear else { break };
-        out.push([order[(i + m - 1) % m], order[i], order[(i + 1) % m]]);
-        order.remove(i);
-    }
-    if order.len() == 3 {
-        out.push([order[0], order[1], order[2]]);
-    }
-    out
+/// Nodes whose rectangle intersects the selection rectangle `selection` (screen frame).
+pub fn touched(nodes: &[(NodeId, Rect)], selection: Rect) -> Vec<NodeId> {
+    nodes.iter().filter(|(_, r)| r.intersects(selection)).map(|(n, _)| *n).collect()
 }
 
 /// Port label: colored by type, with the type in a tooltip.
@@ -1343,71 +1252,39 @@ mod tests_animation {
 #[cfg(test)]
 mod tests_lasso {
     use super::*;
-    use egui::{Pos2, pos2};
+    use egui::pos2;
 
     fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Rect {
         Rect::from_min_max(pos2(x0, y0), pos2(x1, y1))
     }
 
-    /// A "U" opened at the top: its notch (x in 4..6, y < 6) is outside.
-    fn u_shape() -> Vec<Pos2> {
-        vec![pos2(0.0, 0.0), pos2(4.0, 0.0), pos2(4.0, 6.0), pos2(6.0, 6.0), pos2(6.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)]
+    #[test]
+    fn node_inside_the_selection_is_touched() {
+        assert_eq!(touched(&[(NodeId(1), square(10.0, 10.0, 20.0, 20.0))], square(0.0, 0.0, 100.0, 100.0)), vec![NodeId(1)]);
     }
 
     #[test]
-    fn point_inside_and_outside_a_square() {
-        let sq = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
-        assert!(point_in_polygon(pos2(5.0, 5.0), &sq));
-        assert!(!point_in_polygon(pos2(12.0, 5.0), &sq));
-        assert!(!point_in_polygon(pos2(-1.0, -1.0), &sq));
+    fn selection_inside_a_node_touches_it() {
+        assert_eq!(touched(&[(NodeId(1), square(10.0, 10.0, 20.0, 20.0))], square(12.0, 12.0, 14.0, 14.0)), vec![NodeId(1)]);
     }
 
     #[test]
-    fn concave_notch_is_outside() {
-        let u = u_shape();
-        assert!(point_in_polygon(pos2(2.0, 8.0), &u));
-        assert!(!point_in_polygon(pos2(5.0, 3.0), &u), "inside the notch of the U");
-    }
-
-    #[test]
-    fn degenerate_polygon_contains_nothing() {
-        assert!(!point_in_polygon(pos2(0.0, 0.0), &[pos2(0.0, 0.0), pos2(1.0, 1.0)]));
-    }
-
-    #[test]
-    fn node_inside_the_lasso_is_touched() {
-        let sq = [pos2(0.0, 0.0), pos2(100.0, 0.0), pos2(100.0, 100.0), pos2(0.0, 100.0)];
-        assert!(rect_touches_polygon(square(10.0, 10.0, 20.0, 20.0), &sq));
-    }
-
-    #[test]
-    fn lasso_inside_a_node_touches_it() {
-        let sq = [pos2(12.0, 12.0), pos2(14.0, 12.0), pos2(14.0, 14.0), pos2(12.0, 14.0)];
-        assert!(rect_touches_polygon(square(10.0, 10.0, 20.0, 20.0), &sq));
-    }
-
-    #[test]
-    fn node_crossed_by_an_edge_is_touched() {
-        // Long thin lasso crossing the rectangle: no vertex and no corner lies inside the other.
-        let thin = [pos2(-5.0, 4.0), pos2(20.0, 4.0), pos2(20.0, 6.0), pos2(-5.0, 6.0)];
-        assert!(rect_touches_polygon(square(0.0, 0.0, 10.0, 10.0), &thin));
+    fn partially_overlapping_node_is_touched() {
+        assert_eq!(touched(&[(NodeId(1), square(0.0, 0.0, 10.0, 10.0))], square(8.0, 8.0, 30.0, 30.0)), vec![NodeId(1)]);
     }
 
     #[test]
     fn node_out_of_reach_is_not_touched() {
-        let sq = [pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)];
-        assert!(!rect_touches_polygon(square(20.0, 20.0, 30.0, 30.0), &sq));
-        // Inside the bounding box of the U, but in its notch.
-        assert!(!rect_touches_polygon(square(4.5, 1.0, 5.5, 2.0), &u_shape()));
+        assert!(touched(&[(NodeId(1), square(20.0, 20.0, 30.0, 30.0))], square(0.0, 0.0, 10.0, 10.0)).is_empty());
+        assert!(touched(&[(NodeId(1), square(10.5, 0.0, 20.0, 10.0))], square(0.0, 0.0, 10.0, 10.0)).is_empty());
     }
 
     #[test]
-    fn touched_nodes_are_those_of_the_lasso() {
+    fn touched_nodes_are_those_of_the_selection() {
         let a = NodeId(1);
         let b = NodeId(2);
         let nodes = [(a, square(0.0, 0.0, 10.0, 10.0)), (b, square(50.0, 50.0, 60.0, 60.0))];
-        let lasso = [pos2(-1.0, -1.0), pos2(20.0, -1.0), pos2(20.0, 20.0), pos2(-1.0, 20.0)];
-        assert_eq!(touched(&nodes, &lasso), vec![a]);
+        assert_eq!(touched(&nodes, square(-1.0, -1.0, 20.0, 20.0)), vec![a]);
     }
 
     #[test]
@@ -1419,16 +1296,5 @@ mod tests_lasso {
         assert_eq!(LassoMode::Replace.apply(&[a], &[b]), vec![b]);
         assert_eq!(LassoMode::Add.apply(&[a, b], &[b, c]), vec![a, b, c]);
         assert_eq!(LassoMode::Remove.apply(&[a, b], &[b, c]), vec![a]);
-    }
-
-    #[test]
-    fn triangulation_covers_the_concave_outline() {
-        let u = u_shape();
-        let triangles = triangulate(&u);
-        assert_eq!(triangles.len(), u.len() - 2);
-        let area = |[a, b, c]: [usize; 3]| orient(u[a], u[b], u[c]).abs() / 2.0;
-        let covered: f32 = triangles.iter().map(|t| area(*t)).sum();
-        // Area of the U: 10 * 10 - 2 * 6 (the notch) = 88.
-        assert!((covered - 88.0).abs() < 1e-3, "covered {covered}");
     }
 }
