@@ -250,6 +250,12 @@ pub fn apply(ctx: &egui::Context) {
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();
     egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    // Phosphor's metrics put its glyphs below the text line: raise them to sit centred on it.
+    if let Some(data) = fonts.font_data.get_mut("phosphor") {
+        let mut tweaked = (**data).clone();
+        tweaked.tweak.y_offset_factor = -0.05;
+        *data = std::sync::Arc::new(tweaked);
+    }
     fonts
 }
 

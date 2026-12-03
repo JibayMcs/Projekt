@@ -86,7 +86,9 @@ pub fn style_editor() -> egui_snarl::ui::SnarlStyle {
             .shadow(Shadow { offset: [0, 4], blur: 10, spread: 0, color: Color32::from_black_alpha(120) }),
     );
     style.header_frame = Some(
-        egui::Frame::new().inner_margin(Margin::symmetric(8, 3)).corner_radius(CornerRadius::same(6)).fill(theme::color_category(theme::category("texture", ""))),
+        // egui-snarl grows the header around the node content by this margin: the horizontal one
+        // stays below the node frame's (7), so the coloured banner remains inside the node.
+        egui::Frame::new().inner_margin(Margin::symmetric(5, 3)).corner_radius(CornerRadius::same(6)).fill(theme::color_category(theme::category("texture", ""))),
     );
     style.select_style = Some(SelectionStyle {
         margin: Margin::same(3),
@@ -858,8 +860,21 @@ impl SnarlViewer<NodeId> for View<'_> {
         });
         let r = r.inner;
         if has_code {
-            ui.add_space(4.0);
-            if theme::icon_button(ui, egui_phosphor::regular::CODE, &projekt_i18n::t!("panel.code.header_tooltip")).clicked() {
+            // Frameless icon at the title size (the node layer is drawn at SCALE_EDITOR, a fixed
+            // icon size would be tiny), at the right end of the header, centred on the title's line.
+            // Painted by hand in an exact square: a button widget would impose its minimum height
+            // and make this header taller than the others.
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let side = r.rect.height();
+            let right = ui.min_rect().right().max(r.rect.right() + side);
+            let place = Rect::from_center_size(egui::pos2(right - side / 2.0, r.rect.center().y), vec2(side, side));
+            let button = ui.interact(place, ui.id().with(("open_code", id.0)), egui::Sense::click());
+            let color = if button.hovered() { Color32::WHITE } else { theme::TEXT_HEADER };
+            if button.hovered() {
+                ui.painter().rect_filled(place.expand(side * 0.1), side * 0.2, Color32::from_black_alpha(40));
+            }
+            ui.painter().text(place.center(), egui::Align2::CENTER_CENTER, egui_phosphor::regular::CODE, font, color);
+            if button.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(projekt_i18n::t!("panel.code.header_tooltip")).clicked() {
                 self.requests.push(Request::OpenCode(id));
             }
         }
