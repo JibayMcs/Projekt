@@ -1,2 +1,25 @@
-# French texts of the point cloud import (PLY, LAS, LAZ, XYZ, E57...) nodes: one `key = "value"` line per text.
-# Empty for now: filled by the task that adds these nodes.
+# French texts of the point cloud import (PLY, LAS, LAZ, XYZ, PTS, CSV) nodes: one `key = "value"` line per text.
+
+# geometry.import_point_cloud
+node.geometry.import_point_cloud.label = "Import nuage de points"
+node.geometry.import_point_cloud.description = "Importe un nuage de points PLY, XYZ, PTS, TXT, CSV, LAS ou LAZ avec ses couleurs (ou son intensité en gris). Un PLY avec des faces (maillage de photogrammétrie, Meshroom) reste une surface. Le fichier est rechargé quand il change."
+node.geometry.import_point_cloud.keywords = "nuage, points, lidar, scan, ply, las, laz, xyz, pts, csv, meshroom, photogrammétrie"
+node.geometry.import_point_cloud.param.file.label = "Fichier (.ply, .xyz, .pts, .txt, .csv, .las, .laz ; chemin relatif au projet)"
+node.geometry.import_point_cloud.param.center.label = "Centrer sur la boîte englobante"
+node.geometry.import_point_cloud.param.normalize.label = "Normaliser la taille"
+node.geometry.import_point_cloud.param.size.label = "Taille (plus grand côté, si normalisée)"
+node.geometry.import_point_cloud.param.up_axis.label = "Axe vertical du fichier"
+node.geometry.import_point_cloud.param.up_axis.choice.0 = "Automatique (Z pour LAS et LAZ, Y sinon)"
+node.geometry.import_point_cloud.param.up_axis.choice.1 = "Y vers le haut"
+node.geometry.import_point_cloud.param.up_axis.choice.2 = "Z vers le haut"
+node.geometry.import_point_cloud.param.max_points.label = "Points au maximum (0 : tous ; un maillage reste entier)"
+
+# Reading errors
+engine.point_import.no_file = "aucun fichier de nuage de points choisi"
+engine.point_import.read_failed = "lecture de {path} : {e}"
+engine.point_import.unknown_extension = "format non reconnu : {path} (attendu : .ply, .xyz, .pts, .txt, .csv, .las ou .laz)"
+engine.point_import.gaussian = "ce PLY contient des splats gaussiens : utilisez le nœud « Import Gaussian splats »"
+engine.point_import.empty = "aucun point dans le fichier"
+engine.point_import.bad_line = "ligne {line} invalide : « {text} » (attendu : x y z, avec en option intensité et r g b)"
+engine.point_import.too_many = "trop de points ({count}, maximum {max}) : réduisez le nombre de points au maximum"
+engine.point_import.truncated = "fichier tronqué ({read} points lus sur {total})"
