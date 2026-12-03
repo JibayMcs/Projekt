@@ -21,6 +21,10 @@ mod headless;
 mod gpu_timing;
 mod bindings;
 pub mod material;
+// Point clouds and Gaussian splats: splat data model, unified point editing, PLY reader.
+pub mod splats;
+pub mod points;
+pub mod ply;
 mod render3d;
 mod operator;
 mod fullscreen;
@@ -51,6 +55,7 @@ pub use input::InputFrame;
 
 pub use geometry::{Geometry, Instance, Mesh, Vertex};
 pub use material::{LightKind, Light, Material};
+pub use splats::{MAX_SPLATS, SplatCloud};
 pub use headless::{Headless, BACKEND_VAR, backends, backends_from, new_headless};
 pub use operator::{
     Context, Input, OperatorFactory, Operator, Params, OpResult, NodeTexture, NodeTextureArray, create_default, factory,

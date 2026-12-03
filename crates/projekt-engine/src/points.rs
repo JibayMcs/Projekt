@@ -1,0 +1,388 @@
+//! Unified point editing: the functions every point node uses, on point clouds AND on Gaussian
+//! splats in the same call.
+//!
+//! The points of a [`Geometry`] are its mesh vertices followed by its splats: point `i` is
+//! vertex `i` for `i < vertex_count`, and splat `i - vertex_count` after that. Every function
+//! takes a `&Geometry` and returns a new one:
+//!
+//! - the mesh comes out as a point cloud: the triangle indices are dropped, the normals, `uv`
+//!   and texture are kept, the colors are kept (white when the mesh had none and a function
+//!   writes colors);
+//! - the splats keep all their attributes except those the function changes;
+//! - the instances keep their matrices (the points live in the local space of the mesh, like
+//!   `geometry.deform`), the material, the light and the instance colors are kept; the outline
+//!   ([`crate::geometry::Shape`]) is dropped.
+//!
+//! Colors are LINEAR RGBA. For a splat, the color of a [`PointRef`] is its view-independent
+//! color ([`SplatCloud::linear_color`]) and its alpha is the opacity; writing a color rewrites
+//! the degree 0 term so that the splat renders with that color (see
+//! [`SplatCloud::set_linear_color`]) and writing an alpha sets the opacity.
+//!
+//! Above [`PARALLEL_THRESHOLD`] points, the work is split over the cores with
+//! `std::thread::scope`: the closures must be `Sync`, and must not rely on the call order.
+//! Use [`point_random`] for seeded, order-independent randomness.
+
+use std::rc::Rc;
+
+use crate::geometry::{Geometry, Mesh, Vertex};
+use crate::splats::SplatCloud;
+
+/// Number of points from which the functions run on several threads.
+pub const PARALLEL_THRESHOLD: usize = 50_000;
+
+/// Where a point comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointKind {
+    /// A mesh vertex.
+    Vertex,
+    /// A Gaussian splat.
+    Splat,
+}
+
+/// A point as the closures see it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointRef {
+    /// Index among all the points of the geometry (vertices first, then splats).
+    pub index: usize,
+    pub kind: PointKind,
+    /// Position in the local space of the mesh.
+    pub position: [f32; 3],
+    /// Linear RGBA color (for a splat: view-independent color and opacity).
+    pub color: [f32; 4],
+}
+
+/// Number of points: mesh vertices and splats.
+pub fn count(g: &Geometry) -> usize {
+    g.vertex_count() + g.splat_count()
+}
+
+/// Positions of all the points (vertices, then splats).
+pub fn positions(g: &Geometry) -> Vec<[f32; 3]> {
+    let mut out: Vec<[f32; 3]> = g.mesh.vertices.iter().map(|v| v.position).collect();
+    if let Some(s) = &g.splats {
+        out.extend_from_slice(&s.positions);
+    }
+    out
+}
+
+/// Linear RGBA colors of all the points (vertices, then splats).
+pub fn colors(g: &Geometry) -> Vec<[f32; 4]> {
+    let mut out: Vec<[f32; 4]> = (0..g.vertex_count()).map(|i| g.mesh.color(i)).collect();
+    if let Some(s) = &g.splats {
+        out.extend((0..s.len()).map(|i| splat_color(s, i)));
+    }
+    out
+}
+
+/// Point `index` (`None` if out of range).
+pub fn point(g: &Geometry, index: usize) -> Option<PointRef> {
+    let n = g.vertex_count();
+    if index < n {
+        return Some(VertexView::of(&g.mesh).point(index));
+    }
+    let s = g.splats.as_deref()?;
+    (index - n < s.len()).then(|| splat_ref(s, n, index - n))
+}
+
+/// Keeps the points for which `keep` is true.
+pub fn retain(g: &Geometry, keep: impl Fn(&PointRef) -> bool + Sync) -> Geometry {
+    let mesh = &g.mesh;
+    let view = VertexView::of(mesh);
+    let mask = parallel_map(&mesh.vertices, |i, _| keep(&view.point(i)));
+    let vertices: Vec<Vertex> = mesh.vertices.iter().zip(&mask).filter(|(_, k)| **k).map(|(v, _)| *v).collect();
+    let colors = mesh
+        .vertex_colors()
+        .map(|c| c.iter().zip(&mask).filter(|(_, k)| **k).map(|(c, _)| *c).collect());
+    let splats = g.splats.as_deref().map(|s| {
+        let base = mesh.vertices.len();
+        let mask = parallel_map(&s.positions, |i, _| keep(&splat_ref(s, base, i)));
+        s.retain_indices(|i| mask[i])
+    });
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+}
+
+/// Moves the points: `f(index, position)` returns the new position (local space).
+pub fn map_positions(g: &Geometry, f: impl Fn(usize, [f32; 3]) -> [f32; 3] + Sync) -> Geometry {
+    let mesh = &g.mesh;
+    let vertices = parallel_map(&mesh.vertices, |i, v| Vertex { position: f(i, v.position), ..*v });
+    let splats = g.splats.as_deref().map(|s| {
+        let base = mesh.vertices.len();
+        SplatCloud { positions: parallel_map(&s.positions, |i, p| f(base + i, *p)), ..s.clone() }
+    });
+    let colors = mesh.vertex_colors().map(<[_]>::to_vec);
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+}
+
+/// Recolors the points: `f(point)` returns the new linear RGBA color (for a splat, the alpha
+/// is its new opacity).
+pub fn map_colors(g: &Geometry, f: impl Fn(&PointRef) -> [f32; 4] + Sync) -> Geometry {
+    let mesh = &g.mesh;
+    let view = VertexView::of(mesh);
+    let colors = parallel_map(&mesh.vertices, |i, _| f(&view.point(i)));
+    let splats = g.splats.as_deref().map(|s| {
+        let base = mesh.vertices.len();
+        let new = parallel_map(&s.positions, |i, _| f(&splat_ref(s, base, i)));
+        let mut out = s.clone();
+        for (i, c) in new.iter().enumerate() {
+            let old = splat_color(s, i);
+            // An unchanged color keeps its view-dependent terms.
+            if old[..3] != c[..3] {
+                out.set_linear_color(i, [c[0], c[1], c[2]]);
+            }
+            out.opacities[i] = c[3].clamp(0.0, 1.0);
+        }
+        out
+    });
+    let vertices = mesh.vertices.clone();
+    rebuild(g, Mesh::points(vertices, Some(colors)).with_texture(mesh.texture.clone()), splats)
+}
+
+/// Sets every point to the linear RGB of `color`; its alpha MULTIPLIES the current alpha (the
+/// opacity of a splat).
+pub fn set_color(g: &Geometry, color: [f32; 4]) -> Geometry {
+    map_colors(g, |p| [color[0], color[1], color[2], p.color[3] * color[3]])
+}
+
+/// Fades the points: their alpha (the opacity of a splat) is multiplied by `f(point)`
+/// (clamped to `[0, 1]`). The RGB colors and the view-dependent terms are untouched.
+pub fn fade(g: &Geometry, f: impl Fn(&PointRef) -> f32 + Sync) -> Geometry {
+    map_colors(g, |p| [p.color[0], p.color[1], p.color[2], p.color[3] * f(p).clamp(0.0, 1.0)])
+}
+
+/// Deterministic 64-bit hash of a point index for a seed (SplitMix64 finalizer): the same
+/// `(seed, index)` always gives the same value, whatever the thread or the order.
+pub fn point_hash(seed: u64, index: u64) -> u64 {
+    let mut z = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ index.wrapping_add(0xD1B5_4A32_D192_ED03);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Deterministic random number in `[0, 1)` for a point index and a seed (see [`point_hash`]).
+pub fn point_random(seed: u64, index: u64) -> f32 {
+    // 24 bits: exactly representable, strictly below 1.
+    (point_hash(seed, index) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// The vertices and colors of a mesh, shareable between threads (a `Mesh` is not `Sync`).
+#[derive(Clone, Copy)]
+struct VertexView<'a> {
+    vertices: &'a [Vertex],
+    colors: Option<&'a [[f32; 4]]>,
+}
+
+impl<'a> VertexView<'a> {
+    fn of(mesh: &'a Mesh) -> Self {
+        Self { vertices: &mesh.vertices, colors: mesh.vertex_colors() }
+    }
+
+    fn point(&self, i: usize) -> PointRef {
+        let color = self.colors.map_or([1.0; 4], |c| c[i]);
+        PointRef { index: i, kind: PointKind::Vertex, position: self.vertices[i].position, color }
+    }
+}
+
+fn splat_color(s: &SplatCloud, i: usize) -> [f32; 4] {
+    let c = s.linear_color(i);
+    [c[0], c[1], c[2], s.opacities[i]]
+}
+
+fn splat_ref(s: &SplatCloud, base: usize, i: usize) -> PointRef {
+    PointRef { index: base + i, kind: PointKind::Splat, position: s.positions[i], color: splat_color(s, i) }
+}
+
+/// New geometry with the instances, material and light of `g`.
+fn rebuild(g: &Geometry, mesh: Mesh, splats: Option<SplatCloud>) -> Geometry {
+    let mut out = Geometry::with_instances(Rc::new(mesh), g.instances.clone()).inheriting_from(g);
+    out.splats = splats.map(Rc::new);
+    out
+}
+
+/// Number of threads for `n` items: 1 below [`PARALLEL_THRESHOLD`].
+fn threads_for(n: usize) -> usize {
+    if n < PARALLEL_THRESHOLD {
+        return 1;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |c| c.get());
+    cores.min(n / (PARALLEL_THRESHOLD / 4)).clamp(1, 64)
+}
+
+/// `f(index, item)` for every item, in order, on several threads for large inputs.
+pub fn parallel_map<T: Sync, U: Send>(src: &[T], f: impl Fn(usize, &T) -> U + Sync) -> Vec<U> {
+    let n = src.len();
+    let threads = threads_for(n);
+    if threads <= 1 {
+        return src.iter().enumerate().map(|(i, t)| f(i, t)).collect();
+    }
+    let chunk = n.div_ceil(threads);
+    let mut out: Vec<U> = Vec::with_capacity(n);
+    let f = &f;
+    std::thread::scope(|scope| {
+        for (k, (dst, part)) in out.spare_capacity_mut()[..n].chunks_mut(chunk).zip(src.chunks(chunk)).enumerate() {
+            scope.spawn(move || {
+                for (j, (d, x)) in dst.iter_mut().zip(part).enumerate() {
+                    d.write(f(k * chunk + j, x));
+                }
+            });
+        }
+    });
+    // SAFETY: the chunks cover the `n` first slots exactly once and every slot of a chunk was
+    // written by its thread; `scope` joined all the threads (a panic propagates before this
+    // line, leaving `out` empty, which only leaks the values written).
+    unsafe { out.set_len(n) };
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{Instance, cube, translation};
+    use crate::splats::{SH_C0, srgb_to_linear};
+
+    fn vertex(p: [f32; 3]) -> Vertex {
+        Vertex { position: p, normal: [0.0; 3], uv: [0.0; 2] }
+    }
+
+    fn cloud(n: usize) -> Geometry {
+        let vertices = (0..n).map(|i| vertex([i as f32, 0.0, 0.0])).collect();
+        let colors = (0..n).map(|i| [i as f32 / n as f32, 0.5, 1.0, 1.0]).collect();
+        Geometry::from_mesh(Mesh::points(vertices, Some(colors)))
+    }
+
+    fn splats(n: usize) -> SplatCloud {
+        let mut s = SplatCloud::new(1);
+        let rest = [0.25f32; 9];
+        for i in 0..n {
+            s.push([0.0, i as f32, 0.0], [0.1; 3], [1.0, 0.0, 0.0, 0.0], 0.8, [0.0; 3], &rest);
+        }
+        s
+    }
+
+    /// 3 colored points and 2 splats, two instances.
+    fn mixed() -> Geometry {
+        cloud(3)
+            .with_splats(Some(Rc::new(splats(2))))
+            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4] }])
+    }
+
+    #[test]
+    fn count_positions_and_colors_cover_vertices_then_splats() {
+        let g = mixed();
+        assert_eq!(count(&g), 5);
+        let p = positions(&g);
+        assert_eq!(p[2], [2.0, 0.0, 0.0]);
+        assert_eq!(p[4], [0.0, 1.0, 0.0]);
+        let c = colors(&g);
+        assert_eq!(c[1], [1.0 / 3.0, 0.5, 1.0, 1.0]);
+        // dc = 0: display gray 0.5, opacity 0.8.
+        assert!((c[3][0] - srgb_to_linear(0.5)).abs() < 1e-6 && c[3][3] == 0.8);
+        assert_eq!(point(&g, 4).unwrap().kind, PointKind::Splat);
+        assert_eq!(point(&g, 4).unwrap().index, 4);
+        assert!(point(&g, 5).is_none());
+    }
+
+    #[test]
+    fn retain_filters_points_and_splats_and_keeps_instances() {
+        let g = mixed();
+        let r = retain(&g, |p| p.index % 2 == 0);
+        // Vertices 0 and 2, splat index 4 (the second splat).
+        assert_eq!(r.vertex_count(), 2);
+        assert_eq!(r.mesh.vertices[1].position, [2.0, 0.0, 0.0]);
+        assert_eq!(r.mesh.vertex_colors().unwrap()[1], [2.0 / 3.0, 0.5, 1.0, 1.0]);
+        assert_eq!(r.splat_count(), 1);
+        assert_eq!(r.splats.as_ref().unwrap().positions[0], [0.0, 1.0, 0.0]);
+        assert_eq!(r.instances, g.instances);
+        // A mesh becomes a point cloud.
+        let c = retain(&Geometry::from_mesh(cube([1.0; 3], 1)), |p| p.position[1] > 0.0);
+        assert!(c.mesh.is_point_cloud());
+        assert_eq!(c.vertex_count(), 12, "the top face and the top rows of the four sides");
+        assert!(c.mesh.colors.is_none(), "no color invented by a filter");
+        // By kind.
+        assert_eq!(retain(&g, |p| p.kind == PointKind::Splat).vertex_count(), 0);
+    }
+
+    #[test]
+    fn map_positions_moves_points_and_splats() {
+        let g = mixed();
+        let m = map_positions(&g, |i, p| [p[0], p[1], p[2] + i as f32]);
+        assert_eq!(m.mesh.vertices[2].position, [2.0, 0.0, 2.0]);
+        let s = m.splats.as_ref().unwrap();
+        assert_eq!(s.positions[1], [0.0, 1.0, 4.0]);
+        assert_eq!(s.rest, g.splats.as_ref().unwrap().rest, "only the positions change");
+        assert_eq!(m.mesh.vertex_colors(), g.mesh.vertex_colors());
+        assert_eq!(m.instances.len(), 2);
+    }
+
+    #[test]
+    fn map_colors_rewrites_vertex_colors_and_splat_dc() {
+        let g = mixed();
+        let red = map_colors(&g, |p| if p.kind == PointKind::Splat { [1.0, 0.0, 0.0, 0.5] } else { [0.0, 1.0, 0.0, 1.0] });
+        assert_eq!(red.mesh.vertex_colors().unwrap()[0], [0.0, 1.0, 0.0, 1.0]);
+        let s = red.splats.as_ref().unwrap();
+        let c = s.linear_color(0);
+        assert!((c[0] - 1.0).abs() < 1e-4 && c[1].abs() < 1e-4 && c[2].abs() < 1e-4, "{c:?}");
+        assert!((s.dc[0][0] - 0.5 / SH_C0).abs() < 1e-4);
+        assert_eq!(s.opacities[0], 0.5);
+        assert!(s.rest.iter().all(|&v| v == 0.0), "the recolored splats lose their view-dependent terms");
+
+        // A mesh without colors gets some.
+        let cube = map_colors(&Geometry::from_mesh(cube([1.0; 3], 1)), |p| [p.position[0] + 0.5, 0.0, 0.0, 1.0]);
+        assert_eq!(cube.mesh.vertex_colors().unwrap().len(), 24);
+    }
+
+    #[test]
+    fn set_color_and_fade_multiply_alpha_and_opacity() {
+        let g = mixed();
+        let blue = set_color(&g, [0.0, 0.0, 1.0, 0.5]);
+        assert_eq!(blue.mesh.vertex_colors().unwrap()[2], [0.0, 0.0, 1.0, 0.5]);
+        assert!((blue.splats.as_ref().unwrap().opacities[1] - 0.4).abs() < 1e-6);
+
+        let faded = fade(&g, |p| if p.kind == PointKind::Splat { 0.5 } else { 0.25 });
+        assert_eq!(faded.mesh.vertex_colors().unwrap()[1], [1.0 / 3.0, 0.5, 1.0, 0.25]);
+        let s = faded.splats.as_ref().unwrap();
+        assert!((s.opacities[0] - 0.4).abs() < 1e-6);
+        assert_eq!(s.rest, g.splats.as_ref().unwrap().rest, "fading keeps the view-dependent terms");
+        assert_eq!(s.dc, g.splats.as_ref().unwrap().dc);
+    }
+
+    #[test]
+    fn point_hash_is_deterministic_and_spread() {
+        assert_eq!(point_hash(7, 42), point_hash(7, 42));
+        assert_ne!(point_hash(7, 42), point_hash(8, 42));
+        assert_ne!(point_hash(7, 42), point_hash(7, 43));
+        let n = 10_000;
+        let mean = (0..n).map(|i| point_random(3, i) as f64).sum::<f64>() / n as f64;
+        assert!((mean - 0.5).abs() < 0.02, "{mean}");
+        assert!((0..n).all(|i| (0.0..1.0).contains(&point_random(3, i))));
+    }
+
+    #[test]
+    fn big_inputs_run_on_several_threads_with_the_same_result() {
+        let n = PARALLEL_THRESHOLD * 4 + 17;
+        let big = cloud(n).with_splats(Some(Rc::new(splats(PARALLEL_THRESHOLD + 3))));
+        let moved = map_positions(&big, |i, p| [p[0] + point_random(1, i as u64), p[1], p[2]]);
+        for i in [0, 1, n / 2, n - 1] {
+            assert_eq!(moved.mesh.vertices[i].position[0], i as f32 + point_random(1, i as u64));
+        }
+        let last = PARALLEL_THRESHOLD + 2;
+        assert_eq!(moved.splats.as_ref().unwrap().positions[last][0], point_random(1, (n + last) as u64));
+        let kept = retain(&big, |p| point_random(9, p.index as u64) < 0.5);
+        let expected = (0..count(&big)).filter(|&i| point_random(9, i as u64) < 0.5).count();
+        assert_eq!(count(&kept), expected);
+    }
+
+    /// `cargo test --release -p projekt-engine --lib points::tests::bench -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn bench_map_positions_one_million() {
+        let g = cloud(1_000_000);
+        let start = std::time::Instant::now();
+        let runs = 20;
+        for _ in 0..runs {
+            std::hint::black_box(map_positions(&g, |_, p| [p[0] * 2.0, p[1], p[2]]));
+        }
+        println!("map_positions, 1M points: {:.2} ms", start.elapsed().as_secs_f64() * 1000.0 / runs as f64);
+    }
+}

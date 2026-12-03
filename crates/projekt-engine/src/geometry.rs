@@ -11,6 +11,11 @@
 //! seen from outside, and normals point out of the surface. The `uv` origin is at the top left
 //! of the image (like the engine textures and glTF); closed meshes repeat their vertices on the
 //! seam so that the `uv` have no jump.
+//!
+//! Point clouds: a mesh with vertices but no triangle index is a point cloud; `texture.render3d`
+//! draws it as points. Its vertices may carry a color ([`Mesh::colors`]) and a zero normal (an
+//! unlit point, see `texture.render3d`). A geometry may also carry Gaussian splats
+//! ([`Geometry::splats`], see [`crate::splats`]), in the same local space as the mesh.
 
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -20,6 +25,7 @@ use std::rc::Rc;
 use wgpu::util::DeviceExt;
 
 use crate::material::{Light, Material};
+use crate::splats::{MAX_SPLATS, SplatCloud};
 use crate::render3d::{Mat4, identity, multiply};
 
 /// Maximum number of instances of a geometry and of vertices of a baked mesh (safety limit).
@@ -55,9 +61,15 @@ pub type Rgba8Image = image::RgbaImage;
 /// Vertices, indices and optional texture: the shared part of a geometry.
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
-    /// Triangles: three indices per face.
+    /// Triangles: three indices per face. Empty with vertices: a point cloud.
     pub indices: Vec<u32>,
     pub texture: Option<Rc<Rgba8Image>>,
+    /// Optional per-vertex LINEAR RGBA colors, one per vertex (same length as `vertices`;
+    /// a mismatched length is ignored). `None` means white. The renderer multiplies them with
+    /// the material and instance colors. On the GPU they are a separate vertex stream of
+    /// `Unorm16x4` (8 bytes per vertex, clamped to `[0, 1]`). Alpha: see `texture.render3d`
+    /// (points fade by dithering, surfaces stay opaque).
+    pub colors: Option<Vec<[f32; 4]>>,
     gpu: OnceCell<MeshBuffers>,
     gpu_texture: OnceCell<(wgpu::Texture, wgpu::TextureView)>,
 }
@@ -70,11 +82,52 @@ pub struct MeshBuffers {
     /// Unique edges (two indices per edge), for the wireframe.
     pub edges: wgpu::Buffer,
     pub edge_count: u32,
+    /// Per-vertex colors as `Unorm16x4` (white when the mesh has none).
+    pub colors: wgpu::Buffer,
+}
+
+/// Linear RGBA color to the `Unorm16x4` vertex format of [`MeshBuffers::colors`].
+pub fn color_to_unorm16(c: [f32; 4]) -> [u16; 4] {
+    c.map(|v| (v.clamp(0.0, 1.0) * 65535.0 + 0.5) as u16)
 }
 
 impl Mesh {
     pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Self {
-        Self { vertices, indices, texture: None, gpu: OnceCell::new(), gpu_texture: OnceCell::new() }
+        Self { vertices, indices, texture: None, colors: None, gpu: OnceCell::new(), gpu_texture: OnceCell::new() }
+    }
+
+    /// Point cloud: vertices without triangles.
+    pub fn points(vertices: Vec<Vertex>, colors: Option<Vec<[f32; 4]>>) -> Self {
+        Self::new(vertices, Vec::new()).with_colors(colors)
+    }
+
+    /// Same mesh with per-vertex linear RGBA colors (see [`Mesh::colors`]).
+    pub fn with_colors(mut self, colors: Option<Vec<[f32; 4]>>) -> Self {
+        self.colors = colors;
+        self
+    }
+
+    /// True if the mesh has vertices but no triangle: it is drawn as points.
+    pub fn is_point_cloud(&self) -> bool {
+        !self.vertices.is_empty() && self.indices.is_empty()
+    }
+
+    /// Per-vertex colors if they match the vertices.
+    pub fn vertex_colors(&self) -> Option<&[[f32; 4]]> {
+        self.colors.as_deref().filter(|c| c.len() == self.vertices.len())
+    }
+
+    /// Color of vertex `i` (white without colors).
+    pub fn color(&self, i: usize) -> [f32; 4] {
+        self.vertex_colors().map_or([1.0; 4], |c| c[i])
+    }
+
+    /// GPU bytes of the color stream for the vertices `order` (indices into the vertices).
+    pub fn color_stream(&self, order: impl Iterator<Item = usize>) -> Vec<[u16; 4]> {
+        match self.vertex_colors() {
+            Some(c) => order.map(|i| color_to_unorm16(c[i])).collect(),
+            None => order.map(|_| [u16::MAX; 4]).collect(),
+        }
     }
 
     pub fn with_texture(mut self, texture: Option<Rc<Rgba8Image>>) -> Self {
@@ -128,12 +181,14 @@ impl Mesh {
                 })
             };
             let edges = self.edges();
+            let colors = self.color_stream(0..self.vertices.len());
             MeshBuffers {
                 vertices: create(bytemuck::cast_slice(&self.vertices), wgpu::BufferUsages::VERTEX),
                 indices: create(bytemuck::cast_slice(&self.indices), wgpu::BufferUsages::INDEX),
                 index_count: self.indices.len() as u32,
                 edges: create(bytemuck::cast_slice(&edges), wgpu::BufferUsages::INDEX),
                 edge_count: edges.len() as u32,
+                colors: create(bytemuck::cast_slice(&colors), wgpu::BufferUsages::VERTEX),
             }
         })
     }
@@ -171,7 +226,7 @@ impl Mesh {
 
 impl std::fmt::Debug for Mesh {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Mesh({} vertices, {} triangles)", self.vertices.len(), self.triangle_count())
+        write!(f, "Mesh({} vertices, {} triangles{})", self.vertices.len(), self.triangle_count(), if self.vertex_colors().is_some() { ", colors" } else { "" })
     }
 }
 
@@ -200,6 +255,9 @@ pub struct Geometry {
     pub light: Option<Light>,
     /// Outline of a path or of a 2D shape, if the producer has one (see [`Shape`]).
     pub shape: Option<Rc<Shape>>,
+    /// Gaussian splats, in the local space of the mesh (the instances place them too). Not
+    /// drawn by `texture.render3d` yet.
+    pub splats: Option<Rc<SplatCloud>>,
     gpu_instances: OnceCell<wgpu::Buffer>,
 }
 
@@ -210,14 +268,31 @@ impl Geometry {
     }
 
     pub fn with_instances(mesh: Rc<Mesh>, instances: Vec<Instance>) -> Self {
-        Self { mesh, instances, material: None, light: None, shape: None, gpu_instances: OnceCell::new() }
+        Self { mesh, instances, material: None, light: None, shape: None, splats: None, gpu_instances: OnceCell::new() }
     }
 
-    /// Takes the material and the light from `other` (for nodes that rebuild the instances).
+    /// A splat cloud alone: empty mesh, one white identity instance.
+    pub fn from_splats(splats: SplatCloud) -> Self {
+        Self::from_mesh(Mesh::new(Vec::new(), Vec::new())).with_splats(Some(Rc::new(splats)))
+    }
+
+    /// Same geometry with other splats.
+    pub fn with_splats(mut self, splats: Option<Rc<SplatCloud>>) -> Self {
+        self.splats = splats;
+        self
+    }
+
+    /// Takes the material, the light and the splats from `other` (for nodes that rebuild the
+    /// instances or the mesh: the splats follow, untouched).
     pub fn inheriting_from(mut self, other: &Geometry) -> Self {
         self.material = other.material.clone();
         self.light = other.light;
+        self.splats = other.splats.clone();
         self
+    }
+
+    pub fn splat_count(&self) -> usize {
+        self.splats.as_ref().map_or(0, |s| s.len())
     }
 
     /// Same geometry with an outline attached.
@@ -238,6 +313,7 @@ impl Geometry {
         let mut g = Self::with_instances(self.mesh.clone(), self.instances.clone());
         g.material = Some(Rc::new(material));
         g.light = self.light;
+        g.splats = self.splats.clone();
         g
     }
 
@@ -267,9 +343,19 @@ impl Geometry {
         })
     }
 
-    /// Bounding sphere (center, radius) of all the instances; `None` if empty.
+    /// Bounding box (min, max) in local space of the mesh vertices and of the splat centers;
+    /// `None` if both are empty.
+    pub fn local_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
+        let splats = self.splats.as_ref().and_then(|s| s.bounds());
+        match (self.mesh.bounds(), splats) {
+            (Some(a), Some(b)) => Some((std::array::from_fn(|k| a.0[k].min(b.0[k])), std::array::from_fn(|k| a.1[k].max(b.1[k])))),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// Bounding sphere (center, radius) of all the instances (mesh and splats); `None` if empty.
     pub fn bounding_sphere(&self) -> Option<([f32; 3], f32)> {
-        let (mn, mx) = self.mesh.bounds()?;
+        let (mn, mx) = self.local_bounds()?;
         let corners: Vec<[f32; 3]> = (0..8)
             .map(|k| [if k & 1 == 0 { mn[0] } else { mx[0] }, if k & 2 == 0 { mn[1] } else { mx[1] }, if k & 4 == 0 { mn[2] } else { mx[2] }])
             .collect();
@@ -317,19 +403,51 @@ impl Geometry {
                 indices.extend(if flipped { [a, c, b] } else { [a, b, c] });
             }
         }
-        Ok(Mesh::new(vertices, indices).with_texture(m.texture.clone()))
+        let colors = m.vertex_colors().map(|c| {
+            let mut all = Vec::with_capacity(c.len() * self.instances.len());
+            for _ in &self.instances {
+                all.extend_from_slice(c);
+            }
+            all
+        });
+        Ok(Mesh::new(vertices, indices).with_texture(m.texture.clone()).with_colors(colors))
+    }
+
+    /// Bakes the instances into the splats: one copy of the cloud per instance, transformed by
+    /// its matrix (see [`SplatCloud::transformed`]; instance colors are not kept). `None`
+    /// without splats.
+    pub fn bake_splats(&self) -> Result<Option<SplatCloud>, String> {
+        let Some(s) = self.splats.as_deref() else { return Ok(None) };
+        let count = s.len().saturating_mul(self.instances.len());
+        if count > MAX_SPLATS {
+            return Err(projekt_i18n::t!("engine.splats.too_many", count = count, max = MAX_SPLATS));
+        }
+        let mut out = SplatCloud::with_capacity(count, s.sh_degree);
+        for i in &self.instances {
+            if i.matrix == identity() {
+                out.append(s);
+            } else {
+                out.append(&s.transformed(&i.matrix));
+            }
+        }
+        Ok(Some(out))
     }
 }
 
 impl PartialEq for Geometry {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.mesh, &other.mesh) && self.instances == other.instances
+        let same_splats = match (&self.splats, &other.splats) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        Rc::ptr_eq(&self.mesh, &other.mesh) && self.instances == other.instances && same_splats
     }
 }
 
 impl std::fmt::Debug for Geometry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Geometry({:?}, {} instances)", self.mesh, self.instances.len())
+        write!(f, "Geometry({:?}, {} instances, {} splats)", self.mesh, self.instances.len(), self.splat_count())
     }
 }
 
@@ -438,26 +556,49 @@ pub fn compute_normals(vertices: &mut [Vertex], indices: &[u32]) {
 }
 
 /// Merges geometries into a single baked mesh (instances applied). The texture is only kept
-/// if all the parts share the same one.
+/// if all the parts share the same one. Vertex colors are kept if any part has some (white for
+/// the others). The splat clouds are baked the same way (each part's instances applied) and
+/// concatenated.
 pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut textures: Vec<Option<Rc<Rgba8Image>>> = Vec::new();
+    let mut colors: Option<Vec<[f32; 4]>> = None;
+    let mut splats: Option<SplatCloud> = None;
     for g in parts {
         let baked = g.bake()?;
         if vertices.len() + baked.vertices.len() > MAX_VERTICES {
             return Err(projekt_i18n::t!("engine.geometry.too_many_vertices", max = MAX_VERTICES));
         }
         let base = vertices.len() as u32;
+        match (&mut colors, baked.vertex_colors()) {
+            (Some(all), c) => all.extend(c.map_or_else(|| vec![[1.0; 4]; baked.vertices.len()], <[_]>::to_vec)),
+            (None, Some(c)) => {
+                let mut all = vec![[1.0; 4]; vertices.len()];
+                all.extend_from_slice(c);
+                colors = Some(all);
+            }
+            (None, None) => {}
+        }
         vertices.extend_from_slice(&baked.vertices);
         indices.extend(baked.indices.iter().map(|i| i + base));
         textures.push(baked.texture.clone());
+        if let Some(s) = g.bake_splats()? {
+            let total = splats.as_ref().map_or(0, |a| a.len()) + s.len();
+            if total > MAX_SPLATS {
+                return Err(projekt_i18n::t!("engine.splats.too_many", count = total, max = MAX_SPLATS));
+            }
+            match &mut splats {
+                Some(all) => all.append(&s),
+                None => splats = Some(s),
+            }
+        }
     }
     let texture = match textures.first() {
         Some(Some(t)) if textures.iter().all(|x| x.as_ref().is_some_and(|x| Rc::ptr_eq(x, t))) => Some(t.clone()),
         _ => None,
     };
-    Ok(Geometry::from_mesh(Mesh::new(vertices, indices).with_texture(texture)))
+    Ok(Geometry::from_mesh(Mesh::new(vertices, indices).with_texture(texture).with_colors(colors)).with_splats(splats.map(Rc::new)))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -772,6 +913,52 @@ mod tests {
         assert_eq!(f.vertex_count(), 24 + 9);
         assert_eq!(f.mesh.triangle_count(), 12 + 8);
         valid_indices(&f.mesh);
+    }
+
+    fn one_splat_at(p: [f32; 3]) -> SplatCloud {
+        let mut s = SplatCloud::new(0);
+        s.push(p, [0.1; 3], [1.0, 0.0, 0.0, 0.0], 1.0, [0.0; 3], &[]);
+        s
+    }
+
+    #[test]
+    fn merge_keeps_vertex_colors_and_bakes_splats() {
+        let colored = Geometry::from_mesh(Mesh::points(vec![Vertex::default(); 2], Some(vec![[1.0, 0.0, 0.0, 1.0]; 2])));
+        let plain = Geometry::from_mesh(cube([1.0; 3], 1))
+            .with_splats(Some(Rc::new(one_splat_at([1.0, 0.0, 0.0]))))
+            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([0.0, 5.0, 0.0]), color: [1.0; 4] }]);
+        let f = merge(&[&plain, &colored]).unwrap();
+        let c = f.mesh.vertex_colors().unwrap();
+        assert_eq!(c.len(), 48 + 2);
+        assert_eq!(c[0], [1.0; 4], "white for the part without colors");
+        assert_eq!(c[49], [1.0, 0.0, 0.0, 1.0]);
+        let s = f.splats.as_ref().unwrap();
+        assert_eq!(s.positions, vec![[1.0, 0.0, 0.0], [1.0, 5.0, 0.0]], "one splat per instance, transformed");
+        assert_eq!(f.instance_count(), 1);
+    }
+
+    #[test]
+    fn splats_follow_helpers_and_count_in_the_bounds() {
+        let g = Geometry::from_splats(one_splat_at([0.0, 4.0, 0.0]));
+        assert_eq!(g.vertex_count(), 0);
+        assert_eq!(g.splat_count(), 1);
+        let (center, radius) = g.bounding_sphere().unwrap();
+        assert_eq!((center, radius), ([0.0, 4.0, 0.0], 0.0));
+        let both = Geometry::from_mesh(cube([2.0; 3], 1)).with_splats(g.splats.clone());
+        assert_eq!(both.local_bounds(), Some(([-1.0; 3], [1.0, 4.0, 1.0])));
+        // Transform (other instances), material and bake keep the splats.
+        let moved = both.with_other_instances(vec![Instance { matrix: translation([1.0, 0.0, 0.0]), color: [1.0; 4] }]);
+        assert!(Rc::ptr_eq(moved.splats.as_ref().unwrap(), both.splats.as_ref().unwrap()));
+        assert!(moved.with_material(Material::default()).splats.is_some());
+        assert_eq!(moved.bake_splats().unwrap().unwrap().positions[0], [1.0, 4.0, 0.0]);
+        assert!(moved != both.with_other_instances(moved.instances.clone()).with_splats(None));
+        // Colors survive a bake, one copy per instance.
+        let n = 24;
+        let colored = Geometry::from_mesh(cube([1.0; 3], 1).with_colors(Some(vec![[0.5; 4]; n])));
+        let two = colored.with_other_instances(vec![Instance::identity(); 2]);
+        assert_eq!(two.bake().unwrap().vertex_colors().unwrap().len(), 2 * n);
+        assert!(Mesh::points(vec![Vertex::default()], None).is_point_cloud());
+        assert!(!cube([1.0; 3], 1).is_point_cloud());
     }
 
     #[test]

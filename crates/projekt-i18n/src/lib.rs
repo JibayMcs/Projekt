@@ -60,6 +60,14 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_camera", include_str!("../locales/fr/nodes_camera.toml")),
         ("nodes_share", include_str!("../locales/fr/nodes_share.toml")),
         ("nodes_export", include_str!("../locales/fr/nodes_export.toml")),
+        ("nodes_points_core", include_str!("../locales/fr/nodes_points_core.toml")),
+        ("nodes_points_import", include_str!("../locales/fr/nodes_points_import.toml")),
+        ("nodes_points_obj", include_str!("../locales/fr/nodes_points_obj.toml")),
+        ("nodes_splats", include_str!("../locales/fr/nodes_splats.toml")),
+        ("nodes_points_filter", include_str!("../locales/fr/nodes_points_filter.toml")),
+        ("nodes_points_motion", include_str!("../locales/fr/nodes_points_motion.toml")),
+        ("nodes_points_color", include_str!("../locales/fr/nodes_points_color.toml")),
+        ("nodes_points_sample", include_str!("../locales/fr/nodes_points_sample.toml")),
     ],
 }];
 
