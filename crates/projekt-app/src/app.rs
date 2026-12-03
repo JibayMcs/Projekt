@@ -40,6 +40,7 @@ use crate::layout::Layout;
 use crate::preview_modes::{self, PreviewMode, PreviewSettings, Situation};
 use crate::master::{self, Effect, Remote};
 use crate::project::{Configuration, Project, save_document, put_scene};
+use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
 use projekt_audio::DeviceKind;
@@ -92,6 +93,12 @@ enum Act {
     /// Opens the "Exporter la vidéo…" window.
     ExportVideo,
     Open,
+    /// Opens a project of the recent list (same path as Open).
+    OpenRecent(PathBuf),
+    /// Removes one project from the recent list, without opening it.
+    ForgetRecent(PathBuf),
+    /// Empties the recent list.
+    ClearRecent,
     Save,
     SaveUnder,
     Undo,
@@ -217,6 +224,8 @@ pub struct App {
     menu_fil: Option<FilMenu>,
     /// Examples offered by the empty state.
     examples: Vec<(String, PathBuf)>,
+    /// Recent projects, remembered in the configuration folder (File menu, empty state).
+    recent: Recent,
     /// Last cursor position in the editor (file drops carry none).
     last_cursor: Option<Pos2>,
     gesture: u64,
@@ -327,8 +336,18 @@ impl App {
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
         maj.at_startup(without_update);
         let mut warnings = vec![];
+        let mut recent = config.recent();
         let project = match path.map(|c| Project::open_or_create(&c)) {
-            Some(Ok(p)) => p,
+            Some(Ok(p)) => {
+                // Opened from the command line: it goes to the recent list too.
+                if let Some(file) = &p.path {
+                    recent.push(file, &std::env::current_dir().unwrap_or_default());
+                    if let Err(e) = config.remember_recent(&recent) {
+                        warnings.push(e);
+                    }
+                }
+                p
+            }
             opening => {
                 if let Some(Err(e)) = opening {
                     warnings.push(e);
@@ -428,6 +447,7 @@ impl App {
             seek: None,
             menu_fil: None,
             examples: help::examples(8),
+            recent,
             last_cursor: None,
             gesture: 0,
             settings: PreviewSettings { mode, clock: preview_modes::Clock::new(Instant::now()) },
@@ -526,6 +546,25 @@ impl App {
         if mode != self.settings.mode {
             self.settings.mode = mode;
             self.save_mode();
+        }
+    }
+
+    /// Puts a project opened or saved at the front of the recent list, and stores the list.
+    fn remember_recent(&mut self, path: &Path) {
+        self.recent.push(path, &std::env::current_dir().unwrap_or_default());
+        self.save_recent();
+    }
+
+    /// Removes one project from the recent list (the file is untouched).
+    fn forget_recent(&mut self, path: &Path) {
+        if self.recent.remove(path) {
+            self.save_recent();
+        }
+    }
+
+    fn save_recent(&mut self) {
+        if let Err(e) = self.config.remember_recent(&self.recent) {
+            self.report(e);
         }
     }
 
@@ -746,6 +785,7 @@ impl App {
             Replacement::Open(path) => match Project::open(&path) {
                 Ok(p) => {
                     self.replace_project(p);
+                    self.remember_recent(&path);
                     crate::journal::project_opened(Some(&path));
                     self.report(projekt_i18n::t!("toast.project.opened", path = path.display()));
                 }
@@ -1216,6 +1256,12 @@ impl App {
     fn run(&mut self, ctx: &egui::Context, act: Act) {
         match act {
             Act::New => self.request_replacement(Replacement::New),
+            Act::OpenRecent(path) => self.request_replacement(Replacement::Open(path)),
+            Act::ForgetRecent(path) => self.forget_recent(&path),
+            Act::ClearRecent => {
+                self.recent.clear();
+                self.save_recent();
+            }
             Act::Open => {
                 let base = self
                     .project
@@ -1350,7 +1396,10 @@ impl App {
         self.send_code(true);
         // The main project modified during a scene is saved into its own file.
         match save_document(&mut self.project, &mut self.main, Some(path)) {
-            Ok(c) => self.report(projekt_i18n::t!("toast.project.saved", path = c.display())),
+            Ok(c) => {
+                self.remember_recent(&c);
+                self.report(projekt_i18n::t!("toast.project.saved", path = c.display()));
+            }
             Err(e) => self.report(e),
         }
     }
@@ -1568,7 +1617,39 @@ impl App {
             theme::menu_padding(ui);
             ui.menu_button(projekt_i18n::t!("menu.file.title"), |ui| {
                 theme::menu_padding(ui);
-                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open), (projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
+                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open)] {
+                    if ui.button(t).clicked() {
+                        actions.push(a);
+                        ui.close();
+                    }
+                }
+                ui.menu_button(projekt_i18n::t!("menu.file.recent.title"), |ui| {
+                    theme::menu_padding(ui);
+                    ui.set_min_width(recent::MENU_WIDTH);
+                    let entries = self.recent.entries().to_vec();
+                    if entries.is_empty() {
+                        ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("menu.file.recent.empty")));
+                    }
+                    for path in &entries {
+                        let width = ui.available_width();
+                        match recent::row(ui, path, path.is_file(), width) {
+                            Some(RowAction::Open(p)) => {
+                                actions.push(Act::OpenRecent(p));
+                                ui.close();
+                            }
+                            Some(RowAction::Remove(p)) => actions.push(Act::ForgetRecent(p)),
+                            None => {}
+                        }
+                    }
+                    if !entries.is_empty() {
+                        ui.separator();
+                        if ui.button(projekt_i18n::t!("menu.file.recent.clear")).clicked() {
+                            actions.push(Act::ClearRecent);
+                            ui.close();
+                        }
+                    }
+                });
+                for (t, a) in [(projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
                     if ui.button(t).clicked() {
                         actions.push(a);
                         ui.close();
