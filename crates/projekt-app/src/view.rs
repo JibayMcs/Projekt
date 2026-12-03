@@ -285,6 +285,8 @@ pub enum Request {
     FullscreenOutput(NodeId),
     PlayerPlayback(NodeId),
     PlayerStart(NodeId),
+    /// Code button of a node header: opens the code window of the node.
+    OpenCode(NodeId),
     /// Right click on a wire: wire menu, opened at point `pos` (screen).
     Fil {
         of: (NodeId, String),
@@ -804,6 +806,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         if is_component {
             theme::icon_component(ui, theme::TEXT_HEADER);
         }
+        let has_code = self.history.graph().node(id).is_some_and(|n| crate::code_window::language_of(&n.kind).is_some());
         let text = if is_component {
             egui::RichText::new(title).strong().color(theme::TEXT_HEADER)
         } else {
@@ -816,6 +819,12 @@ impl SnarlViewer<NodeId> for View<'_> {
             ui.add(egui::Label::new(text).sense(egui::Sense::hover()).truncate())
         });
         let r = r.inner;
+        if has_code {
+            ui.add_space(4.0);
+            if theme::icon_button(ui, egui_phosphor::regular::CODE, &projekt_i18n::t!("panel.code.header_tooltip")).clicked() {
+                self.requests.push(Request::OpenCode(id));
+            }
+        }
         if let (Some(titles), Some(name)) = (self.titles.as_mut(), name_test) {
             // The response rectangle is in the node layer frame (editor zoom and framing): bring it
             // back to the screen frame, like the mouse positions.

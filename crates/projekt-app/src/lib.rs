@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod cli;
 pub mod code;
 pub mod code_editor;
+pub mod code_window;
 pub mod comments;
 pub mod curves;
 pub mod keyframes_editor;

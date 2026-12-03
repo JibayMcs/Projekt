@@ -18,7 +18,7 @@ Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir
   - la cadence : le nombre d'images par seconde, avec une pastille verte, ambre ou rouge.
 - **L'éditeur de nœuds**, au centre : le grand espace où vous posez et reliez vos nœuds.
 - **Le panneau de gauche** : la **Bibliothèque** (tous les nœuds, par catégorie, avec une recherche) et l'**Arborescence** du projet.
-- **Le panneau de droite** : les réglages du nœud sélectionné.
+- **Le panneau de droite** : les réglages du nœud sélectionné. Pour un nœud de code, il ouvre la fenêtre de code du nœud.
 - **La barre d'état**, en bas : images par seconde, temps de rendu, nombre de nœuds et de liens, carte graphique utilisée.
 
 ## Ajouter un nœud, de trois façons

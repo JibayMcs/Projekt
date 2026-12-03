@@ -93,8 +93,10 @@ presse-papiers système en JSON ; coller est un lot atomique avec de nouveaux id
 Maj+A, menu Édition) sont stockés dans le graphe (`Command::AddComment`, `UpdateComment`, `RemoveComment`) ;
 un cadre déplacé emmène les nœuds qu'il recouvre. Tab ou Maj+A ouvrent la recherche de nœud (filtre
 approximatif, flèches, Entrée ; un nœud déposé sur un lien s'y insère). Les nœuds Canaux
-affichent leurs courbes sur 5 secondes. F cadre la sélection, Accueil cadre tout ; le menu
-Aide liste les raccourcis.
+affichent leurs courbes sur 5 secondes. Les nœuds de code (Shader WGSL, GLSL, matériau de
+géométrie) ont un bouton de code dans leur en-tête : il ouvre leur fenêtre de code, amarrée à la zone
+d'édition, qui se détache dans une fenêtre séparée (un autre écran) et se réintègre. F cadre la
+sélection, Accueil cadre tout ; le menu Aide liste les raccourcis.
 
 ## Composants (sous-graphes)
 
@@ -282,3 +284,8 @@ adaptateur GPU : sans GPU, ils échouent en le disant. Sur une machine sans GPU,
 ```
 PROJEKT_NO_GPU=1 sh scripts/check-rust.sh
 ```
+
+## Licences tierces
+
+Les composants tiers embarqués (icônes Phosphor, MIT) et leurs licences sont listés dans
+`THIRD_PARTY.md`.

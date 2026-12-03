@@ -25,8 +25,8 @@ use crate::help;
 use crate::previews::Previews;
 use crate::library;
 use crate::catalog::Catalog;
-use crate::code::CodeBuffer;
 use crate::code_editor;
+use crate::code_window::{self, CodeWindows};
 use crate::comments::{self, CommentsState};
 use crate::curves::ChannelHistory;
 use crate::clipboard::{self, Clipboard};
@@ -209,8 +209,8 @@ pub struct App {
     curves: ChannelHistory,
     comments: CommentsState,
     help: bool,
-    buffer_code: CodeBuffer,
-    code_editor: crate::code_editor::CodeEditor,
+    /// Code windows of the code nodes (docked in the editor, or detached).
+    code_windows: CodeWindows,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -437,8 +437,7 @@ impl App {
             curves: ChannelHistory::default(),
             comments: CommentsState::default(),
             help: false,
-            buffer_code: CodeBuffer::default(),
-            code_editor: Default::default(),
+            code_windows: CodeWindows::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -766,8 +765,7 @@ impl App {
         self.engine = Engine::new(self.rs.device.clone(), self.rs.queue.clone());
         self.previews.clear(&self.rs);
         self.mirror.reset();
-        self.buffer_code = CodeBuffer::default();
-        self.code_editor = Default::default();
+        self.code_windows.clear();
         self.selection.clear();
         self.selection_manual.clear();
         self.selection_editor.clear();
@@ -1425,17 +1423,19 @@ impl App {
         }
     }
 
+    /// Commits the typing of the code windows to the graph (all of it if `force`).
     fn send_code(&mut self, force: bool) {
-        if let Some(e) = self.buffer_code.send(&mut self.project.history, Instant::now(), force) {
+        for e in self.code_windows.flush(&mut self.project.history, Instant::now(), force) {
             self.report(e);
         }
     }
 
     // ------------------------------------------------------------ shortcuts
 
-    fn shortcuts(&mut self, ctx: &egui::Context) -> Vec<Act> {
+    /// Shortcuts that work everywhere (save, undo...). `text`: a text field, or a code window, has
+    /// the keyboard: the keys are typed, not commands.
+    fn shortcuts(&mut self, ctx: &egui::Context, text: bool) -> Vec<Act> {
         let mut actions = vec![];
-        let text = ctx.egui_wants_keyboard_input();
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || (!text && i.consume_key(Modifiers::COMMAND, Key::Y)) {
                 if !text {
@@ -2321,7 +2321,6 @@ impl App {
                 });
         }
         ui.separator();
-        let now = Instant::now();
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
         let mut exposures: Vec<Command> = Vec::new();
@@ -2378,8 +2377,9 @@ impl App {
                             continue;
                         }
                     }
-                    if matches!(node.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
-                        self.editor_code(ui, n, now, node.kind == "texture.glsl");
+                    // Code nodes: their code is edited in a code window (the same button as the node header).
+                    if let Some(language) = code_window::language_of(&node.kind).filter(|_| p.id == "code") {
+                        self.editor_code(ui, n, language);
                         continue;
                     }
                     if node.kind == "output.screen" && p.id == "screen" {
@@ -2775,36 +2775,16 @@ impl App {
         }
     }
 
-    fn editor_code(&mut self, ui: &mut egui::Ui, n: NodeId, now: Instant, glsl: bool) {
-        self.buffer_code.sync(&mut self.project.history, n, now);
-        if glsl {
-            ui.label(projekt_i18n::t!("panel.code.glsl.hint"));
-        } else {
-            ui.label(projekt_i18n::t!("panel.code.wgsl.hint"));
-        }
-        let diagnostics = self.engine.error(n).map(code_editor::parse_diagnostics).unwrap_or_default();
-        let options = code_editor::Options {
-            id: ui.scope_id().with(("code_editor", n)),
-            language: if glsl { code_editor::Language::Glsl } else { code_editor::Language::Wgsl },
-            diagnostics: &diagnostics,
-        };
-        // Both directions: long lines scroll inside the editor instead of widening the panel.
-        let r = egui::ScrollArea::both()
-            .id_salt("code")
-            .max_height((ui.available_height() - 140.0).max(160.0))
-            .show(ui, |ui| self.code_editor.show(ui, &mut self.buffer_code.text, &options));
-        if r.inner {
-            self.buffer_code.modified(now);
-        }
-        if self.buffer_code.pending() {
-            ui.weak(projekt_i18n::t!("panel.code.pending"));
+    /// Side panel of a code node: the button opening its code window, and the compile status.
+    fn editor_code(&mut self, ui: &mut egui::Ui, n: NodeId, language: code_editor::Language) {
+        ui.weak(code_window::language_hint(language));
+        let label = format!("{} {}", egui_phosphor::regular::CODE, projekt_i18n::t!("panel.code.open"));
+        if ui.button(label).on_hover_text(projekt_i18n::t!("panel.code.header_tooltip")).clicked() {
+            self.code_windows.open(ui.ctx(), &self.project.history, n);
         }
         match self.engine.error(n) {
             Some(_) => {
-                ui.colored_label(Color32::from_rgb(255, 130, 130), projekt_i18n::t!("panel.code.error"));
-                egui::ScrollArea::vertical().id_salt("error").max_height(120.0).show(ui, |ui| {
-                    self.code_editor.show_diagnostics(ui, &self.buffer_code.text, &diagnostics, options.id);
-                });
+                ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("panel.code.error"));
             }
             None => {
                 ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
@@ -3078,7 +3058,8 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
         // Keyboard of the editor counts only while its window has the focus and no text is typed.
-        let typing = ctx.egui_wants_keyboard_input();
+        // Typing in a text field or in a code window: the keys belong to the text, not to the graph.
+        let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing();
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         ctx.input(|i| self.channel_input.observe_editor(i, focused && !typing));
         // Frame rate limit changed in the toolbar: surface presentation and memory.
@@ -3102,8 +3083,8 @@ impl eframe::App for App {
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
         // Keyboard shortcuts.
-        let mut actions = self.shortcuts(&ctx);
-        if !ctx.egui_wants_keyboard_input() {
+        let mut actions = self.shortcuts(&ctx, typing);
+        if !typing {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
                 let s = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
                 let on_editor = i.pointer.hover_pos().is_some_and(|p| self.rect_editor.contains(p));
@@ -3145,7 +3126,7 @@ impl eframe::App for App {
                         i.consume_key(Modifiers::COMMAND, Key::R),
                     )
                 });
-                if arrange && !ctx.egui_wants_keyboard_input() {
+                if arrange && !typing {
                     actions.push(Act::Arrange);
                 }
                 if copy {
@@ -3192,7 +3173,7 @@ impl eframe::App for App {
 
         // Pending code to send, then graph to editor, evaluation and previews.
         self.send_code(false);
-        if let Some(remains) = self.buffer_code.remains(now) {
+        if let Some(remains) = self.code_windows.remains(now) {
             ctx.request_repaint_after(remains);
         }
         self.mirror.reconcile(self.project.history.graph());
@@ -3362,6 +3343,8 @@ impl eframe::App for App {
         self.receive_file_chosen();
         self.window_component(&ctx);
         self.show_outputs(&ctx);
+        let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
+        self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now());
         self.toasts.show(&ctx);
 
         // Automatic save.

@@ -11,8 +11,11 @@ de la release.
 - Sélection rectangulaire : un clic droit maintenu sur le fond trace un rectangle, et les nœuds qu'il touche (même en partie) sont sélectionnés au relâchement. Maj ajoute à la sélection, Ctrl la retire.
 - Tab ou Maj+A ouvrent la recherche de nœuds. Ses dernières lignes proposent coller, tout sélectionner, ranger, tout cadrer, note et cadre, comme les menus Édition et Affichage (tout cadrer).
 - Taille des nœuds : une poignée au coin bas-droit redimensionne le corps du nœud (un glissé = une étape d'annulation), un double-clic rétablit la taille automatique.
+- Fenêtre de code : les nœuds Shader WGSL, GLSL et matériau de géométrie ouvrent leur code dans une fenêtre, par l'icône de code de leur en-tête. Amarrée à la zone d'édition (environ 60 % de sa taille, redimensionnable, taille et position gardées pendant la session), elle se détache dans une fenêtre séparée, à placer sur un autre écran, et se réintègre. Plusieurs nœuds peuvent avoir leur fenêtre ouverte, et les touches tapées dans le code ne déclenchent pas les raccourcis du graphe.
+- Icônes : les boutons utilisent le jeu d'icônes Phosphor (licence MIT, voir `THIRD_PARTY.md`) au lieu de caractères.
 
 ### Changements
+- Le panneau de droite n'affiche plus l'éditeur de code des nœuds de code : il garde le bouton « Ouvrir l'éditeur de code » et l'état de la compilation.
 - Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il sert à la sélection rectangulaire. Les actions de l'ancien menu sont dans la recherche de nœuds (Tab, Maj+A) et dans le menu Édition.
 
 ### Corrections

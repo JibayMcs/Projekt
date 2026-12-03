@@ -579,7 +579,7 @@ impl CodeEditor {
             if ui.button(projekt_i18n::t!("panel.code.find.next")).clicked() {
                 step = Some(1);
             }
-            if ui.button("✕").on_hover_text(projekt_i18n::t!("panel.code.find.close")).clicked() {
+            if crate::theme::icon_button(ui, egui_phosphor::regular::X, &projekt_i18n::t!("panel.code.find.close")).clicked() {
                 close = true;
             }
         });
