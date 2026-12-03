@@ -4,6 +4,15 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.6.1] - 2026-12-03
+
+Version de correction.
+
+### Corrections
+- En-tête des nœuds : la bannière colorée reste dans le cadre du nœud, et un titre trop long se termine par « … » au lieu d'élargir l'en-tête.
+- Icône de code des nœuds Shader et GLSL : à la taille du titre, alignée sur sa ligne et lisible, sans agrandir l'en-tête.
+- Taille des nœuds : l'aperçu n'est plus écrasé quand la hauteur choisie laisse peu de place (nombreuses modulations) : le nœud s'allonge à la place.
+
 ## [0.6.0] - 2026-12-03
 
 ### Améliorations
