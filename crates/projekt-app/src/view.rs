@@ -10,7 +10,7 @@ use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
 use projekt_graph::{Command, History, Node, NodeId, ParamValue, PortRef, PortType, component, registry};
 
-use crate::previews::Previews;
+use crate::previews::{Previews, fit_preview, preview_height};
 use crate::curves::{self, ChannelHistory};
 use crate::sync::{self, SCALE_EDITOR, apply};
 use crate::theme;
@@ -20,6 +20,8 @@ pub use crate::theme::color_port;
 pub const THUMBNAIL: egui::Vec2 = egui::vec2(168.0, 94.5);
 /// Side of the resize handle at the bottom right of a node, in graph units.
 const RESIZE_HANDLE: f32 = 12.0;
+/// Smallest height of a preview in a node with a user size, in graph units.
+const PREVIEW_MIN: f32 = 24.0;
 
 /// Computed node shown by a component: the source of its first Texture output.
 pub fn component_preview(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
@@ -524,21 +526,14 @@ fn bar_player(ui: &mut egui::Ui, width: f32, position: f32, duration: f32, plays
     );
 }
 
-/// Texture preview in a frame the size of the thumbnail: the image keeps its proportions
-/// (`aspect` = height / width) and the rest of the frame is dark.
+/// Texture preview in a frame of `size`: the image keeps its proportions (`aspect` = height /
+/// width), centred, and the rest of the frame is dark.
 fn frame_preview(ui: &mut egui::Ui, texture: Option<egui::TextureId>, aspect: Option<f32>, size: egui::Vec2, k: f32) {
     let (frame, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter();
     p.rect_filled(frame, 4.0 * k, theme::BACKGROUND_HOLLOW);
     if let Some(t) = texture {
-        let inside = frame.shrink(2.0 * k);
-        let aspect = aspect.filter(|a| a.is_finite() && *a > 0.0).unwrap_or(inside.height() / inside.width());
-        let (mut l, mut h) = (inside.width(), inside.width() * aspect);
-        if h > inside.height() {
-            h = inside.height();
-            l = h / aspect;
-        }
-        let image = Rect::from_center_size(inside.center(), vec2(l, h));
+        let image = fit_preview(frame.shrink(2.0 * k), aspect);
         p.image(t, image, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
     }
     p.rect_stroke(frame, 4.0 * k, Stroke::new(k, theme::BORDER_NODE), egui::StrokeKind::Inside);
@@ -629,39 +624,78 @@ impl View<'_> {
         }
     }
 
-    /// Content of a node body (preview, curves, modulations, error), stacked.
+    /// Key of the height the rest of a node body took on the previous frame.
+    fn body_rest_key(id: NodeId) -> egui::Id {
+        egui::Id::NULL.with(("node_body_rest", id.0))
+    }
+
+    /// Content of a node body (preview, curves, modulations, error), stacked. A node with a user
+    /// size fills it: its preview takes the height the rest of the body leaves.
     fn body(&mut self, id: NodeId, ui: &mut egui::Ui) {
         let k = SCALE_EDITOR;
+        let node = self.history.graph().node(id);
+        let fixed = node.is_some_and(|n| n.size.is_some());
         // Body size: the node's own size if it was resized, the thumbnail size otherwise.
-        let body = self.history.graph().node(id).map_or(Node::SIZE_DEFAULT, |n| n.body_size());
+        let body = node.map_or(Node::SIZE_DEFAULT, |n| n.body_size());
         let body = egui::vec2(body[0], body[1]) * k;
         // Fixed-width content: the node no longer depends on the length of a text.
         ui.set_width(body.x);
-        if self.history.graph().is_component(id) {
+        let component = self.history.graph().is_component(id);
+        if component {
             let g = self.history.graph();
             let inner_count = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
             let exposes = g.exposed_params(id).len();
             text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
-            let tex = self.preview_component(id).and_then(|s| self.previews.thumbnail_id(s));
-            let aspect = self.preview_component(id).and_then(|s| self.engine.size(s)).map(|(l, h)| h as f32 / l.max(1) as f32);
-            frame_preview(ui, tex, aspect, body, k);
-            return;
-        }
-        let curves = self.curves.series(id);
-        if curves.is_empty() {
-            if let Some(v) = self.engine.value(id) {
-                ui.monospace(theme::format_value(v));
-            }
         } else {
-            curves::draw(ui, vec2(body.x, 46.0 * k), curves, self.time, k);
+            let curves = self.curves.series(id);
+            if curves.is_empty() {
+                if let Some(v) = self.engine.value(id) {
+                    ui.monospace(theme::format_value(v));
+                }
+            } else {
+                curves::draw(ui, vec2(body.x, 46.0 * k), curves, self.time, k);
+            }
         }
-        let wants_image = self
-            .kind_of(id)
-            .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen");
-        if wants_image {
-            let aspect = self.engine.size(id).map(|(l, h)| h as f32 / l.max(1) as f32);
-            frame_preview(ui, self.previews.thumbnail_id(id), aspect, body, k);
+        // A component shows the preview of its inner node, a texture or an output its own.
+        let aspect = |(l, h): (u32, u32)| h as f32 / l.max(1) as f32;
+        let preview = if component {
+            let source = self.preview_component(id);
+            Some((source.and_then(|s| self.previews.thumbnail_id(s)), source.and_then(|s| self.engine.size(s)).map(aspect)))
+        } else if self.kind_of(id).is_some_and(|d| d.outputs.iter().any(|p| p.type_ == PortType::Texture) || d.id == "output.screen") {
+            Some((self.previews.thumbnail_id(id), self.engine.size(id).map(aspect)))
+        } else {
+            None
+        };
+        // Height reserved for the preview: with a user size, what the rest of the body leaves.
+        let mut reserved = 0.0;
+        if let Some((texture, aspect)) = preview {
+            reserved = if fixed {
+                let rest = ui.ctx().data(|d| d.get_temp::<f32>(Self::body_rest_key(id))).unwrap_or(0.0);
+                preview_height(body.y, rest, PREVIEW_MIN * k)
+            } else {
+                body.y
+            };
+            frame_preview(ui, texture, aspect, vec2(body.x, reserved), k);
         }
+        if !component {
+            self.body_details(id, body.x, ui);
+        }
+        if fixed {
+            // The rest of the body, measured now, sizes the preview of the next frame.
+            let rest = (ui.min_rect().height() - reserved).max(0.0);
+            let key = Self::body_rest_key(id);
+            let ctx = ui.ctx().clone();
+            if ctx.data(|d| d.get_temp::<f32>(key)).is_none_or(|previous| (previous - rest).abs() > 0.5) {
+                ctx.data_mut(|d| d.insert_temp(key, rest));
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    /// Content of a node body below its preview: audio player, info, analysis, modulations,
+    /// warning, error and costs, all `width` wide.
+    fn body_details(&mut self, id: NodeId, width: f32, ui: &mut egui::Ui) {
+        let k = SCALE_EDITOR;
         let kind = self.kind_of(id);
         if kind.is_some_and(|d| d.id == "audio.player") {
             let channel = |name: &str| {
@@ -673,7 +707,7 @@ impl View<'_> {
             };
             bar_player(
                 ui,
-                body.x,
+                width,
                 channel("position"),
                 channel("duration"),
                 channel("playing") > 0.5,
@@ -683,7 +717,7 @@ impl View<'_> {
             let time = |s: f32| format!("{}:{:02}", (s as u32) / 60, (s as u32) % 60);
             text_fixed(
                 ui,
-                body.x,
+                width,
                 egui::RichText::new(format!(
                     "{} {} / {}",
                     if channel("playing") > 0.5 {
@@ -699,7 +733,7 @@ impl View<'_> {
             );
         }
         if let Some(i) = self.engine.info(id) {
-            text_fixed(ui, body.x, egui::RichText::new(i).small().color(theme::TEXT_SOFT));
+            text_fixed(ui, width, egui::RichText::new(i).small().color(theme::TEXT_SOFT));
         }
         // Device source of an audio analysis: meter of the captured level, silence alert.
         if kind.is_some_and(|d| d.id == "audio.analysis")
@@ -707,14 +741,14 @@ impl View<'_> {
             && !self.engine.channels(id).is_empty()
         {
             let level = self.engine.channels(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
-            crate::audio_diagnostics::level_meter(ui, body.x, level, 6.0 * k);
+            crate::audio_diagnostics::level_meter(ui, width, level, 6.0 * k);
             if self.silences.alert(id, Instant::now()) {
                 let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
                     Some(ParamValue::Text(t)) => t.clone(),
                     _ => String::new(),
                 };
                 let message = crate::audio_diagnostics::message_alert(&device, crate::audio_diagnostics::ableton_detected(self.engine.ableton()));
-                text_fixed(ui, body.x, egui::RichText::new(message).small().color(theme::WARNING));
+                text_fixed(ui, width, egui::RichText::new(message).small().color(theme::WARNING));
             }
         }
         // Modulation badge: "param <- Source.channel" and animated current value.
@@ -722,14 +756,14 @@ impl View<'_> {
             for (param, l) in &n.bindings {
                 let value = self.engine.bound_value(id, param).map(crate::binding::text_value).unwrap_or_default();
                 let text = crate::binding::summary(self.history.graph(), param, l);
-                badge_modulation(ui, body.x, &text, &value, k);
+                badge_modulation(ui, width, &text, &value, k);
             }
         }
         if let Some(e) = self.engine.warning(id) {
-            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
+            text_fixed(ui, width, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
         }
         if let Some(e) = self.engine.error(id) {
-            banner_error(ui, body.x, e, k);
+            banner_error(ui, width, e, k);
         }
         if self.show_costs
             && let Some(d) = self.engine.gpu_cost(id)
