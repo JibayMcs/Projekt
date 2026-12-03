@@ -22,6 +22,23 @@ pub const THUMBNAIL: egui::Vec2 = egui::vec2(168.0, 94.5);
 const RESIZE_HANDLE: f32 = 12.0;
 /// Smallest height of a preview in a node with a user size, in graph units.
 const PREVIEW_MIN: f32 = 24.0;
+/// Change of the measured rest of a node body (points) that is taken into account: smaller
+/// changes are noise and neither update the preview nor request a repaint.
+const REST_TOLERANCE: f32 = 1.0;
+
+/// What a fixed-size node does with the height its rest of body measured on this frame, given
+/// the height kept from before (`None` the first time) and whether the previous frame asked for
+/// a repaint for this node. Returns the height to keep (`Some` if it changed by more than
+/// [`REST_TOLERANCE`]) and whether to request a repaint. A repaint is never asked twice in a row:
+/// a change that keeps going waits one frame, so two frames cannot ping-pong. An idle node
+/// (unchanged height) asks for nothing.
+fn rest_change(previous: Option<f32>, asked: bool, rest: f32) -> (Option<f32>, bool) {
+    let changed = previous.is_none_or(|p| (p - rest).abs() > REST_TOLERANCE);
+    if !changed {
+        return (None, false);
+    }
+    (Some(rest), !asked)
+}
 
 /// Computed node shown by a component: the source of its first Texture output.
 pub fn component_preview(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
@@ -686,12 +703,26 @@ impl View<'_> {
             // The rest of the body, measured now, sizes the preview of the next frame.
             let rest = (ui.min_rect().height() - reserved).max(0.0);
             let key = Self::body_rest_key(id);
+            let asked_key = Self::body_rest_asked_key(id);
             let ctx = ui.ctx().clone();
-            if ctx.data(|d| d.get_temp::<f32>(key)).is_none_or(|previous| (previous - rest).abs() > 0.5) {
+            let previous = ctx.data(|d| d.get_temp::<f32>(key));
+            let asked = ctx.data(|d| d.get_temp::<bool>(asked_key)).unwrap_or(false);
+            let (keep, repaint) = rest_change(previous, asked, rest);
+            if let Some(rest) = keep {
                 ctx.data_mut(|d| d.insert_temp(key, rest));
+            }
+            if repaint || asked {
+                ctx.data_mut(|d| d.insert_temp(asked_key, repaint));
+            }
+            if repaint {
                 ctx.request_repaint();
             }
         }
+    }
+
+    /// Key of whether the previous frame asked for a repaint because of the rest of the body.
+    fn body_rest_asked_key(id: NodeId) -> egui::Id {
+        egui::Id::NULL.with(("node_body_rest_asked", id.0))
     }
 
     /// Content of a node body below its preview: audio player, info, analysis, modulations,
@@ -1207,6 +1238,55 @@ impl SnarlViewer<NodeId> for View<'_> {
         let view = self.animation.advance(wanted, self.target.take(), input_zoom, dt);
         *self.transform = view;
         *to_global = TSTransform::new(view.translation, view.scaling / k);
+    }
+}
+
+#[cfg(test)]
+mod tests_rest {
+    use super::*;
+
+    /// Runs the rest measured frame by frame: returns the repaints asked, frame by frame.
+    fn run(rests: &[f32]) -> Vec<bool> {
+        let mut previous = None;
+        let mut asked = false;
+        rests
+            .iter()
+            .map(|&rest| {
+                let (keep, repaint) = rest_change(previous, asked, rest);
+                if keep.is_some() {
+                    previous = keep;
+                }
+                asked = repaint;
+                repaint
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_measure_and_a_real_change_ask_for_a_repaint() {
+        assert_eq!(rest_change(None, false, 50.0), (Some(50.0), true));
+        assert_eq!(rest_change(Some(50.0), false, 52.0), (Some(52.0), true));
+    }
+
+    #[test]
+    fn a_change_of_a_point_or_less_is_ignored() {
+        assert_eq!(rest_change(Some(50.0), false, 50.4), (None, false));
+        assert_eq!(rest_change(Some(50.0), false, 51.0), (None, false));
+    }
+
+    #[test]
+    fn an_idle_node_never_asks_for_a_repaint() {
+        let repaints = run(&[50.0; 20]);
+        // Only the first measure asks for a repaint.
+        assert!(repaints[0]);
+        assert!(repaints[1..].iter().all(|&r| !r), "{repaints:?}");
+    }
+
+    #[test]
+    fn a_fluctuating_measure_never_asks_twice_in_a_row() {
+        let repaints = run(&[50.0, 60.0, 50.0, 60.0, 50.0, 60.0, 60.0, 50.0]);
+        assert_eq!(repaints, [true, false, true, false, true, false, false, true]);
+        assert!(repaints.windows(2).all(|w| !(w[0] && w[1])), "{repaints:?}");
     }
 }
 

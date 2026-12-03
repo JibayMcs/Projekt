@@ -337,10 +337,11 @@ impl App {
         maj.at_startup(without_update);
         let mut warnings = vec![];
         let mut recent = config.recent();
-        let project = match path.map(|c| Project::open_or_create(&c)) {
-            Some(Ok(p)) => {
-                // Opened from the command line: it goes to the recent list too.
-                if let Some(file) = &p.path {
+        let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
+            Some((existed, Ok(p))) => {
+                // Opened from the command line: an existing file goes to the recent list too. A
+                // file created here is added on its first save (see `save`).
+                if let Some(file) = p.path.as_ref().filter(|_| existed) {
                     recent.push(file, &std::env::current_dir().unwrap_or_default());
                     if let Err(e) = config.remember_recent(&recent) {
                         warnings.push(e);
@@ -349,7 +350,7 @@ impl App {
                 p
             }
             opening => {
-                if let Some(Err(e)) = opening {
+                if let Some((_, Err(e))) = opening {
                     warnings.push(e);
                 }
                 let (p, warning) = config.load_session();
@@ -754,10 +755,19 @@ impl App {
 
     /// Switches project: the main project and the loaded scene are replaced.
     fn replace_project(&mut self, project: Project) {
+        self.close_code_windows();
         self.main = None;
         self.project = project;
         self.reset_document();
         let _ = self.back_up_auto();
+    }
+
+    /// Closes the code windows, committing their pending typing to the current document first:
+    /// call it before the document is replaced.
+    fn close_code_windows(&mut self) {
+        for e in self.code_windows.clear(&mut self.project.history, Instant::now()) {
+            self.report(e);
+        }
     }
 
     /// New engine (clean states) and editor rebuilt for the current document.
@@ -765,7 +775,8 @@ impl App {
         self.engine = Engine::new(self.rs.device.clone(), self.rs.queue.clone());
         self.previews.clear(&self.rs);
         self.mirror.reset();
-        self.code_windows.clear();
+        // The windows were closed (and committed) before the replacement, see `close_code_windows`.
+        self.code_windows.forget();
         self.selection.clear();
         self.selection_manual.clear();
         self.selection_editor.clear();
@@ -910,7 +921,7 @@ impl App {
             return;
         }
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        self.send_code(true);
+        self.close_code_windows();
         put_scene(&mut self.project, &mut self.main, graph, path);
         self.reset_document();
         let _ = self.back_up_auto();
@@ -3344,7 +3355,9 @@ impl eframe::App for App {
         self.window_component(&ctx);
         self.show_outputs(&ctx);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
-        self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now());
+        for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
+            self.report(e);
+        }
         self.toasts.show(&ctx);
 
         // Automatic save.

@@ -125,8 +125,18 @@ impl CodeWindows {
         self.typing
     }
 
-    /// Closes every window (the pending typing must be committed first, see [`Self::flush`]).
-    pub fn clear(&mut self) {
+    /// Closes every window, committing their pending typing to `history` first. Returns the
+    /// errors of the commits.
+    pub fn clear(&mut self, history: &mut History, now: Instant) -> Vec<String> {
+        let errors = self.flush(history, now, true);
+        self.windows.clear();
+        self.typing = false;
+        errors
+    }
+
+    /// Drops every window without committing anything: for a document that replaced the previous
+    /// one, whose windows were cleared (and committed) before the replacement, see [`Self::clear`].
+    pub fn forget(&mut self) {
         self.windows.clear();
         self.typing = false;
     }
@@ -143,11 +153,13 @@ impl CodeWindows {
     }
 
     /// Shows the windows: the docked ones inside `area` (the graph editor, `None` when it is not
-    /// displayed: they stay hidden), the detached ones as OS windows.
-    pub fn show(&mut self, ctx: &Context, history: &mut History, engine: &Engine, area: Option<Rect>, now: Instant) {
+    /// displayed: they stay hidden), the detached ones as OS windows. Returns the errors of the
+    /// commits made when windows close.
+    pub fn show(&mut self, ctx: &Context, history: &mut History, engine: &Engine, area: Option<Rect>, now: Instant) -> Vec<String> {
         // The window of a deleted node closes with it.
         self.windows.retain(|w| history.graph().node(w.node).is_some());
         let mut typing = false;
+        let mut errors = vec![];
 
         let mut steps = Vec::new();
         if let Some(area) = area {
@@ -175,7 +187,7 @@ impl CodeWindows {
                 }
             }
         }
-        self.apply(ctx, steps);
+        errors.extend(self.apply(ctx, history, now, steps));
 
         let mut steps = Vec::new();
         for w in self.windows.iter_mut().filter(|w| w.detached) {
@@ -199,13 +211,16 @@ impl CodeWindows {
                 steps.push((node, step));
             }
         }
-        self.apply(ctx, steps);
+        errors.extend(self.apply(ctx, history, now, steps));
 
         self.typing = typing;
+        errors
     }
 
-    /// Applies what the windows asked for.
-    fn apply(&mut self, ctx: &Context, steps: Vec<(NodeId, Step)>) {
+    /// Applies what the windows asked for. A window that closes commits its pending typing to
+    /// `history` first. Returns the errors of the commits.
+    fn apply(&mut self, ctx: &Context, history: &mut History, now: Instant, steps: Vec<(NodeId, Step)>) -> Vec<String> {
+        let mut errors = vec![];
         for (node, step) in steps {
             match step {
                 Step::Keep => {}
@@ -222,11 +237,16 @@ impl CodeWindows {
                     ctx.send_viewport_cmd_to(viewport_id(node), ViewportCommand::Close);
                 }
                 Step::Close => {
-                    self.windows.retain(|w| w.node != node);
+                    // Committed before the window goes: the keystrokes of the last moments count.
+                    if let Some(i) = self.windows.iter().position(|w| w.node == node) {
+                        let mut w = self.windows.remove(i);
+                        errors.extend(w.buffer.send(history, now, true));
+                    }
                     ctx.send_viewport_cmd_to(viewport_id(node), ViewportCommand::Close);
                 }
             }
         }
+        errors
     }
 }
 
@@ -298,6 +318,8 @@ fn contents(w: &mut CodeWindow, ui: &mut Ui, history: &mut History, engine: &Eng
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::apply;
+    use projekt_graph::{Command, Graph, ParamValue};
 
     #[test]
     fn code_nodes_are_the_ones_with_a_code_parameter() {
@@ -306,5 +328,101 @@ mod tests {
         assert_eq!(language_of("geometry.shader_material"), Some(Language::Wgsl));
         assert_eq!(language_of("texture.blur"), None);
         assert_eq!(language_of("no.such.node"), None);
+    }
+
+    fn add(h: &mut History, kind: &str) -> NodeId {
+        apply(h, Command::AddNode { kind: kind.into(), position: [0.0; 2], name: None }, None).unwrap().unwrap()
+    }
+
+    fn code_of(h: &History, n: NodeId) -> String {
+        match h.graph().node(n).and_then(|x| x.params.get("code")) {
+            Some(ParamValue::Text(t)) => t.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn order(w: &CodeWindows) -> Vec<NodeId> {
+        w.windows.iter().map(|w| w.node).collect()
+    }
+
+    #[test]
+    fn open_gives_one_window_per_node_and_brings_it_to_front() {
+        let ctx = Context::default();
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.shader");
+        let b = add(&mut h, "texture.shader");
+        let mut w = CodeWindows::default();
+        w.open(&ctx, &h, a);
+        w.open(&ctx, &h, b);
+        assert_eq!(order(&w), vec![a, b]);
+        w.open(&ctx, &h, a);
+        assert_eq!(order(&w), vec![b, a]);
+    }
+
+    #[test]
+    fn open_ignores_the_nodes_without_code() {
+        let ctx = Context::default();
+        let mut h = History::new(Graph::new());
+        let blur = add(&mut h, "texture.blur");
+        let mut w = CodeWindows::default();
+        w.open(&ctx, &h, blur);
+        assert!(w.windows.is_empty());
+    }
+
+    #[test]
+    fn detach_dock_and_close() {
+        let ctx = Context::default();
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.shader");
+        let mut w = CodeWindows::default();
+        let t = Instant::now();
+        w.open(&ctx, &h, a);
+        assert!(w.apply(&ctx, &mut h, t, vec![(a, Step::Detach)]).is_empty());
+        assert!(w.windows[0].detached);
+        w.apply(&ctx, &mut h, t, vec![(a, Step::Keep)]);
+        assert!(w.windows[0].detached);
+        w.apply(&ctx, &mut h, t, vec![(a, Step::Dock)]);
+        assert!(!w.windows[0].detached);
+        assert!(w.apply(&ctx, &mut h, t, vec![(a, Step::Close)]).is_empty());
+        assert!(w.windows.is_empty());
+        // A window already closed: nothing happens.
+        assert!(w.apply(&ctx, &mut h, t, vec![(a, Step::Close)]).is_empty());
+    }
+
+    #[test]
+    fn closing_commits_the_pending_typing() {
+        let ctx = Context::default();
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.shader");
+        let before = code_of(&h, a);
+        let mut w = CodeWindows::default();
+        let t = Instant::now();
+        w.open(&ctx, &h, a);
+        let win = &mut w.windows[0];
+        win.buffer.sync(&mut h, a, t);
+        win.buffer.text.push_str("// typed");
+        win.buffer.modified(t);
+        // Less than the delay after the keystroke: the close still sends it.
+        assert!(w.apply(&ctx, &mut h, t, vec![(a, Step::Close)]).is_empty());
+        assert_eq!(code_of(&h, a), format!("{before}// typed"));
+        assert!(w.windows.is_empty());
+    }
+
+    #[test]
+    fn clear_commits_the_pending_typing_of_every_window() {
+        let ctx = Context::default();
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.shader");
+        let mut w = CodeWindows::default();
+        let t = Instant::now();
+        w.open(&ctx, &h, a);
+        let win = &mut w.windows[0];
+        win.buffer.sync(&mut h, a, t);
+        win.buffer.text = "// cleared".into();
+        win.buffer.modified(t);
+        assert!(w.clear(&mut h, t).is_empty());
+        assert_eq!(code_of(&h, a), "// cleared");
+        assert!(w.windows.is_empty());
+        assert!(!w.typing());
     }
 }
