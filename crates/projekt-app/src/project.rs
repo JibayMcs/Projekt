@@ -190,6 +190,15 @@ impl Configuration {
         write(&self.folder.join("frame_rate.txt"), limit.key())
     }
 
+    /// Recent projects, most recent first (empty on first launch).
+    pub fn recent(&self) -> crate::recent::Recent {
+        std::fs::read_to_string(self.folder.join("recent.txt")).map(|t| crate::recent::Recent::from_text(&t)).unwrap_or_default()
+    }
+
+    pub fn remember_recent(&self, recent: &crate::recent::Recent) -> Result<(), String> {
+        write(&self.folder.join("recent.txt"), &recent.to_text())
+    }
+
     fn remember_path(&self, path: Option<&Path>) {
         let f = self.file_path();
         match path {
