@@ -4,7 +4,7 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
-## [Unreleased]
+## [0.6.0] - 2026-12-03
 
 ### Améliorations
 - Projets récents : le menu Fichier > Ouvrir un projet récent liste les 10 derniers projets ouverts ou enregistrés. La croix rouge qui apparaît au survol d'une ligne la retire de la liste (le fichier reste en place), « Effacer la liste » la vide, et l'écran d'accueil propose la même liste. Un fichier introuvable est grisé.
@@ -24,7 +24,8 @@ de la release.
 - Liens : un fil supprimé pendant le glissé d'une broche avec une touche de modification ne réapparaît plus à la fin du geste.
 - Liens : un fil repris puis rebranché sur une entrée déjà liée remplace bien l'ancien lien, et un fil reposé sur sa propre entrée n'est plus supprimé.
 - Aperçus : chaque miniature est calculée à la taille de son nœud, un nœud agrandi ne grossit plus toutes les autres.
-- Éditeur de code : moins de calculs refaits à chaque image sur les gros shaders.
+- Éditeur de code : moins de calculs refaits à chaque image sur les gros shaders, et une longue ligne défile dans l'éditeur au lieu d'élargir le panneau.
+- Taille des nœuds : tout le cadre suit la taille demandée (l'en-tête ne garde plus la largeur la plus grande atteinte) et la poignée suit la souris quel que soit le zoom.
 
 ## [0.5.2] - 2026-12-02
 
