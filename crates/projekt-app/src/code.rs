@@ -1,5 +1,7 @@
-//! Buffer of the WGSL code editor: typing is committed to the graph (hence recompiled
-//! by the engine) after a short pause in typing, as a single history entry.
+//! Buffer of a code window (see `code_window`): typing is committed to the graph (hence
+//! recompiled by the engine) after a short pause in typing, as a single history entry. Each
+//! window owns one buffer, bound to its node; the buffer follows the graph when no typing is
+//! pending (undo, reload).
 
 use std::time::{Duration, Instant};
 

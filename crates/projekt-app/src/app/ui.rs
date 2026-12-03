@@ -672,10 +672,10 @@ impl App {
                     });
                 }
                 D::PlayerStart(n) => actions.push(Act::PlayerGo(n, 0.0)),
+                D::OpenCode(n) => self.code_windows.open(ctx, &self.project.history, n),
                 D::Fil { of, to, pos } => self.menu_fil = Some(FilMenu { of, to, pos }),
             }
         }
-        let _ = ctx;
         actions
     }
 
@@ -770,8 +770,9 @@ impl App {
         if self.project.history.graph().nodes().next().is_some() {
             return;
         }
-        match help::state_empty(ctx, self.rect_editor, &self.examples) {
-            Some(ChoiceEmpty::Example(p)) => self.request_replacement(Replacement::Open(p)),
+        match help::state_empty(ctx, self.rect_editor, &self.examples, self.recent.entries(), &mut self.recent_existence) {
+            Some(ChoiceEmpty::Example(p) | ChoiceEmpty::Recent(p)) => self.request_replacement(Replacement::Open(p)),
+            Some(ChoiceEmpty::ForgetRecent(p)) => self.forget_recent(&p),
             Some(ChoiceEmpty::Library) => self.open_library(),
             Some(ChoiceEmpty::Open) => self.run(ctx, Act::Open),
             Some(ChoiceEmpty::ImportComponent) => self.run(ctx, Act::ImportFile),

@@ -7,6 +7,7 @@
 //! (see [`projekt_mcp::undo_from_mcp`]).
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use projekt_engine::Engine;
 use projekt_i18n::t;
@@ -19,6 +20,7 @@ use projekt_mcp::{
 };
 use serde_json::{Value, json};
 
+use crate::code_window::CodeWindows;
 use crate::preview_modes::{PreviewMode, PreviewSettings};
 use crate::project::{Project, save_document};
 
@@ -126,9 +128,21 @@ pub struct McpHost<'a> {
     /// Preview settings (mode, pause), absent outside the application (tests): the
     /// `set_preview_mode` tool then answers with an error.
     pub settings: Option<&'a mut PreviewSettings>,
+    /// Code windows of the application: their pending typing is committed before an agent
+    /// removes nodes or walks the history.
+    pub code_windows: Option<&'a mut CodeWindows>,
 }
 
 impl McpHost<'_> {
+    /// Commits all the pending typing of the code windows: once its node is gone, it would be
+    /// lost.
+    fn commit_typing(&mut self) {
+        if let Some(w) = self.code_windows.as_deref_mut() {
+            // Setting the code of an existing node is not refused: nothing to report.
+            w.flush(&mut self.project.history, Instant::now(), true);
+        }
+    }
+
     fn state_history(&self, done: bool) -> HistoryResult {
         HistoryResult {
             done: done,
@@ -156,6 +170,9 @@ impl Host for McpHost<'_> {
     }
 
     fn apply(&mut self, commands: Vec<McpCommand>) -> Result<BatchResult, Vec<CommandError>> {
+        if commands.iter().any(|c| matches!(c, McpCommand::RemoveNode { .. })) {
+            self.commit_typing();
+        }
         self.project.history.with_origin(Origin::Mcp, |h| apply_commands(h, commands))
     }
 
@@ -223,11 +240,13 @@ impl Host for McpHost<'_> {
     }
 
     fn undo(&mut self, force: bool) -> Result<HistoryResult, String> {
+        self.commit_typing();
         let done = undo_from_mcp(&mut self.project.history, force)?;
         Ok(self.state_history(done))
     }
 
     fn redo(&mut self, force: bool) -> Result<HistoryResult, String> {
+        self.commit_typing();
         let done = redo_from_mcp(&mut self.project.history, force)?;
         Ok(self.state_history(done))
     }
@@ -430,7 +449,7 @@ mod tests {
     }
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
-        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None }
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None }
     }
 
     #[test]
@@ -515,6 +534,20 @@ mod tests {
         assert!(!h.undo(false).unwrap().done, "nothing to undo");
         assert!(h.redo(false).unwrap().done);
         assert_eq!(h.graph().graph.nodes().count(), 2);
+    }
+
+    #[test]
+    fn removing_a_node_commits_its_pending_typing_first() {
+        let (mut p, mut main) = project_empty();
+        let n = p.history.apply(Command::AddNode { kind: "texture.shader".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let mut windows = CodeWindows::default();
+        windows.open(&egui::Context::default(), &p.history, n);
+        windows.type_pending(&mut p.history, n, "// typed");
+        let mut h = host(&mut p, &mut main);
+        h.code_windows = Some(&mut windows);
+        h.apply(vec![McpCommand::RemoveNode { node: McpNode::Id(n.0) }]).unwrap();
+        p.history.undo().unwrap();
+        assert_eq!(p.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// typed".into())));
     }
 
     #[test]

@@ -25,8 +25,8 @@ use crate::help;
 use crate::previews::Previews;
 use crate::library;
 use crate::catalog::Catalog;
-use crate::code::CodeBuffer;
 use crate::code_editor;
+use crate::code_window::{self, CodeWindows};
 use crate::comments::{self, CommentsState};
 use crate::curves::ChannelHistory;
 use crate::clipboard::{self, Clipboard};
@@ -40,6 +40,7 @@ use crate::layout::Layout;
 use crate::preview_modes::{self, PreviewMode, PreviewSettings, Situation};
 use crate::master::{self, Effect, Remote};
 use crate::project::{Configuration, Project, save_document, put_scene};
+use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
 use projekt_audio::DeviceKind;
@@ -92,6 +93,12 @@ enum Act {
     /// Opens the "Exporter la vidéo…" window.
     ExportVideo,
     Open,
+    /// Opens a project of the recent list (same path as Open).
+    OpenRecent(PathBuf),
+    /// Removes one project from the recent list, without opening it.
+    ForgetRecent(PathBuf),
+    /// Empties the recent list.
+    ClearRecent,
     Save,
     SaveUnder,
     Undo,
@@ -202,8 +209,8 @@ pub struct App {
     curves: ChannelHistory,
     comments: CommentsState,
     help: bool,
-    buffer_code: CodeBuffer,
-    code_editor: crate::code_editor::CodeEditor,
+    /// Code windows of the code nodes (docked in the editor, or detached).
+    code_windows: CodeWindows,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -217,6 +224,10 @@ pub struct App {
     menu_fil: Option<FilMenu>,
     /// Examples offered by the empty state.
     examples: Vec<(String, PathBuf)>,
+    /// Recent projects, remembered in the configuration folder (File menu, empty state).
+    recent: Recent,
+    /// Whether the files of the recent list exist, cached between frames.
+    recent_existence: recent::Existence,
     /// Last cursor position in the editor (file drops carry none).
     last_cursor: Option<Pos2>,
     gesture: u64,
@@ -327,10 +338,21 @@ impl App {
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
         maj.at_startup(without_update);
         let mut warnings = vec![];
-        let project = match path.map(|c| Project::open_or_create(&c)) {
-            Some(Ok(p)) => p,
+        let mut recent = config.recent();
+        let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
+            Some((existed, Ok(p))) => {
+                // Opened from the command line: an existing file goes to the recent list too. A
+                // file created here is added on its first save (see `save`).
+                if let Some(file) = p.path.as_ref().filter(|_| existed) {
+                    recent.push(file, &std::env::current_dir().unwrap_or_default());
+                    if let Err(e) = config.remember_recent(&recent) {
+                        warnings.push(e);
+                    }
+                }
+                p
+            }
             opening => {
-                if let Some(Err(e)) = opening {
+                if let Some((_, Err(e))) = opening {
                     warnings.push(e);
                 }
                 let (p, warning) = config.load_session();
@@ -418,8 +440,7 @@ impl App {
             curves: ChannelHistory::default(),
             comments: CommentsState::default(),
             help: false,
-            buffer_code: CodeBuffer::default(),
-            code_editor: Default::default(),
+            code_windows: CodeWindows::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -428,6 +449,8 @@ impl App {
             seek: None,
             menu_fil: None,
             examples: help::examples(8),
+            recent,
+            recent_existence: recent::Existence::default(),
             last_cursor: None,
             gesture: 0,
             settings: PreviewSettings { mode, clock: preview_modes::Clock::new(Instant::now()) },
@@ -526,6 +549,25 @@ impl App {
         if mode != self.settings.mode {
             self.settings.mode = mode;
             self.save_mode();
+        }
+    }
+
+    /// Puts a project opened or saved at the front of the recent list, and stores the list.
+    fn remember_recent(&mut self, path: &Path) {
+        self.recent.push(path, &std::env::current_dir().unwrap_or_default());
+        self.save_recent();
+    }
+
+    /// Removes one project from the recent list (the file is untouched).
+    fn forget_recent(&mut self, path: &Path) {
+        if self.recent.remove(path) {
+            self.save_recent();
+        }
+    }
+
+    fn save_recent(&mut self) {
+        if let Err(e) = self.config.remember_recent(&self.recent) {
+            self.report(e);
         }
     }
 
@@ -716,10 +758,19 @@ impl App {
 
     /// Switches project: the main project and the loaded scene are replaced.
     fn replace_project(&mut self, project: Project) {
+        self.close_code_windows();
         self.main = None;
         self.project = project;
         self.reset_document();
         let _ = self.back_up_auto();
+    }
+
+    /// Closes the code windows, committing their pending typing to the current document first:
+    /// call it before the document is replaced.
+    fn close_code_windows(&mut self) {
+        for e in self.code_windows.clear(&mut self.project.history, Instant::now()) {
+            self.report(e);
+        }
     }
 
     /// New engine (clean states) and editor rebuilt for the current document.
@@ -727,8 +778,8 @@ impl App {
         self.engine = Engine::new(self.rs.device.clone(), self.rs.queue.clone());
         self.previews.clear(&self.rs);
         self.mirror.reset();
-        self.buffer_code = CodeBuffer::default();
-        self.code_editor = Default::default();
+        // The windows were closed (and committed) before the replacement, see `close_code_windows`.
+        self.code_windows.forget();
         self.selection.clear();
         self.selection_manual.clear();
         self.selection_editor.clear();
@@ -746,6 +797,7 @@ impl App {
             Replacement::Open(path) => match Project::open(&path) {
                 Ok(p) => {
                     self.replace_project(p);
+                    self.remember_recent(&path);
                     crate::journal::project_opened(Some(&path));
                     self.report(projekt_i18n::t!("toast.project.opened", path = path.display()));
                 }
@@ -835,6 +887,7 @@ impl App {
                 time,
                 project_replaces: false,
                 settings: Some(&mut self.settings),
+                code_windows: Some(&mut self.code_windows),
             };
             let n = mcp.bridge.process(&mut host);
             (host.project_replaces, n)
@@ -872,7 +925,7 @@ impl App {
             return;
         }
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        self.send_code(true);
+        self.close_code_windows();
         put_scene(&mut self.project, &mut self.main, graph, path);
         self.reset_document();
         let _ = self.back_up_auto();
@@ -1216,6 +1269,12 @@ impl App {
     fn run(&mut self, ctx: &egui::Context, act: Act) {
         match act {
             Act::New => self.request_replacement(Replacement::New),
+            Act::OpenRecent(path) => self.request_replacement(Replacement::Open(path)),
+            Act::ForgetRecent(path) => self.forget_recent(&path),
+            Act::ClearRecent => {
+                self.recent.clear();
+                self.save_recent();
+            }
             Act::Open => {
                 let base = self
                     .project
@@ -1350,7 +1409,10 @@ impl App {
         self.send_code(true);
         // The main project modified during a scene is saved into its own file.
         match save_document(&mut self.project, &mut self.main, Some(path)) {
-            Ok(c) => self.report(projekt_i18n::t!("toast.project.saved", path = c.display())),
+            Ok(c) => {
+                self.remember_recent(&c);
+                self.report(projekt_i18n::t!("toast.project.saved", path = c.display()));
+            }
             Err(e) => self.report(e),
         }
     }
@@ -1376,17 +1438,19 @@ impl App {
         }
     }
 
+    /// Commits the typing of the code windows to the graph (all of it if `force`).
     fn send_code(&mut self, force: bool) {
-        if let Some(e) = self.buffer_code.send(&mut self.project.history, Instant::now(), force) {
+        for e in self.code_windows.flush(&mut self.project.history, Instant::now(), force) {
             self.report(e);
         }
     }
 
     // ------------------------------------------------------------ shortcuts
 
-    fn shortcuts(&mut self, ctx: &egui::Context) -> Vec<Act> {
+    /// Shortcuts that work everywhere (save, undo...). `text`: a text field, or a code window, has
+    /// the keyboard: the keys are typed, not commands.
+    fn shortcuts(&mut self, ctx: &egui::Context, text: bool) -> Vec<Act> {
         let mut actions = vec![];
-        let text = ctx.egui_wants_keyboard_input();
         ctx.input_mut(|i| {
             if i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || (!text && i.consume_key(Modifiers::COMMAND, Key::Y)) {
                 if !text {
@@ -1550,6 +1614,8 @@ impl App {
         if ids.is_empty() {
             return;
         }
+        // Typing still pending belongs to the node: committed first, an undo brings it back.
+        self.send_code(true);
         let cmd = sync::command_delete(&ids);
         match apply(&mut self.project.history, cmd, None) {
             Ok(_) => {
@@ -1568,7 +1634,40 @@ impl App {
             theme::menu_padding(ui);
             ui.menu_button(projekt_i18n::t!("menu.file.title"), |ui| {
                 theme::menu_padding(ui);
-                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open), (projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
+                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open)] {
+                    if ui.button(t).clicked() {
+                        actions.push(a);
+                        ui.close();
+                    }
+                }
+                ui.menu_button(projekt_i18n::t!("menu.file.recent.title"), |ui| {
+                    theme::menu_padding(ui);
+                    ui.set_min_width(recent::MENU_WIDTH);
+                    let entries = self.recent.entries().to_vec();
+                    if entries.is_empty() {
+                        ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("menu.file.recent.empty")));
+                    }
+                    for path in &entries {
+                        let width = ui.available_width();
+                        let exists = self.recent_existence.is_file(path, Instant::now());
+                        match recent::row(ui, path, exists, width) {
+                            Some(RowAction::Open(p)) => {
+                                actions.push(Act::OpenRecent(p));
+                                ui.close();
+                            }
+                            Some(RowAction::Remove(p)) => actions.push(Act::ForgetRecent(p)),
+                            None => {}
+                        }
+                    }
+                    if !entries.is_empty() {
+                        ui.separator();
+                        if ui.button(projekt_i18n::t!("menu.file.recent.clear")).clicked() {
+                            actions.push(Act::ClearRecent);
+                            ui.close();
+                        }
+                    }
+                });
+                for (t, a) in [(projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
                     if ui.button(t).clicked() {
                         actions.push(a);
                         ui.close();
@@ -2240,7 +2339,6 @@ impl App {
                 });
         }
         ui.separator();
-        let now = Instant::now();
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
         let mut exposures: Vec<Command> = Vec::new();
@@ -2297,8 +2395,9 @@ impl App {
                             continue;
                         }
                     }
-                    if matches!(node.kind.as_str(), "texture.shader" | "texture.glsl") && p.id == "code" {
-                        self.editor_code(ui, n, now, node.kind == "texture.glsl");
+                    // Code nodes: their code is edited in a code window (the same button as the node header).
+                    if let Some(language) = code_window::language_of(&node.kind).filter(|_| p.id == "code") {
+                        self.editor_code(ui, n, language);
                         continue;
                     }
                     if node.kind == "output.screen" && p.id == "screen" {
@@ -2694,36 +2793,16 @@ impl App {
         }
     }
 
-    fn editor_code(&mut self, ui: &mut egui::Ui, n: NodeId, now: Instant, glsl: bool) {
-        self.buffer_code.sync(&mut self.project.history, n, now);
-        if glsl {
-            ui.label(projekt_i18n::t!("panel.code.glsl.hint"));
-        } else {
-            ui.label(projekt_i18n::t!("panel.code.wgsl.hint"));
-        }
-        let diagnostics = self.engine.error(n).map(code_editor::parse_diagnostics).unwrap_or_default();
-        let options = code_editor::Options {
-            id: ui.scope_id().with(("code_editor", n)),
-            language: if glsl { code_editor::Language::Glsl } else { code_editor::Language::Wgsl },
-            diagnostics: &diagnostics,
-        };
-        // Both directions: long lines scroll inside the editor instead of widening the panel.
-        let r = egui::ScrollArea::both()
-            .id_salt("code")
-            .max_height((ui.available_height() - 140.0).max(160.0))
-            .show(ui, |ui| self.code_editor.show(ui, &mut self.buffer_code.text, &options));
-        if r.inner {
-            self.buffer_code.modified(now);
-        }
-        if self.buffer_code.pending() {
-            ui.weak(projekt_i18n::t!("panel.code.pending"));
+    /// Side panel of a code node: the button opening its code window, and the compile status.
+    fn editor_code(&mut self, ui: &mut egui::Ui, n: NodeId, language: code_editor::Language) {
+        ui.weak(code_window::language_hint(language));
+        let label = format!("{} {}", egui_phosphor::regular::CODE, projekt_i18n::t!("panel.code.open"));
+        if ui.button(label).on_hover_text(projekt_i18n::t!("panel.code.header_tooltip")).clicked() {
+            self.code_windows.open(ui.ctx(), &self.project.history, n);
         }
         match self.engine.error(n) {
             Some(_) => {
-                ui.colored_label(Color32::from_rgb(255, 130, 130), projekt_i18n::t!("panel.code.error"));
-                egui::ScrollArea::vertical().id_salt("error").max_height(120.0).show(ui, |ui| {
-                    self.code_editor.show_diagnostics(ui, &self.buffer_code.text, &diagnostics, options.id);
-                });
+                ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("panel.code.error"));
             }
             None => {
                 ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
@@ -2997,7 +3076,8 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
         // Keyboard of the editor counts only while its window has the focus and no text is typed.
-        let typing = ctx.egui_wants_keyboard_input();
+        // Typing in a text field or in a code window: the keys belong to the text, not to the graph.
+        let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing();
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         ctx.input(|i| self.channel_input.observe_editor(i, focused && !typing));
         // Frame rate limit changed in the toolbar: surface presentation and memory.
@@ -3021,8 +3101,8 @@ impl eframe::App for App {
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
         // Keyboard shortcuts.
-        let mut actions = self.shortcuts(&ctx);
-        if !ctx.egui_wants_keyboard_input() {
+        let mut actions = self.shortcuts(&ctx, typing);
+        if !typing {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
                 let s = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
                 let on_editor = i.pointer.hover_pos().is_some_and(|p| self.rect_editor.contains(p));
@@ -3064,7 +3144,7 @@ impl eframe::App for App {
                         i.consume_key(Modifiers::COMMAND, Key::R),
                     )
                 });
-                if arrange && !ctx.egui_wants_keyboard_input() {
+                if arrange && !typing {
                     actions.push(Act::Arrange);
                 }
                 if copy {
@@ -3111,7 +3191,7 @@ impl eframe::App for App {
 
         // Pending code to send, then graph to editor, evaluation and previews.
         self.send_code(false);
-        if let Some(remains) = self.buffer_code.remains(now) {
+        if let Some(remains) = self.code_windows.remains(now) {
             ctx.request_repaint_after(remains);
         }
         self.mirror.reconcile(self.project.history.graph());
@@ -3281,6 +3361,10 @@ impl eframe::App for App {
         self.receive_file_chosen();
         self.window_component(&ctx);
         self.show_outputs(&ctx);
+        let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
+        for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
+            self.report(e);
+        }
         self.toasts.show(&ctx);
 
         // Automatic save.

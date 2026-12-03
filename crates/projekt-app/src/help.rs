@@ -10,7 +10,7 @@ use crate::theme;
 
 /// Shortcut themes: (identifier, number of lines). The texts are in the catalog
 /// (`help.shortcuts.<theme>.title`, `help.shortcuts.<theme>.<n>.keys` and `.role`).
-const SHORTCUT_THEMES: &[(&str, usize)] = &[("file", 4), ("nodes", 8), ("navigation", 9), ("playback", 3), ("notes", 3)];
+const SHORTCUT_THEMES: &[(&str, usize)] = &[("file", 4), ("nodes", 8), ("navigation", 9), ("playback", 3), ("notes", 3), ("code", 4)];
 
 /// Shortcuts by theme: (theme, [(keys, role)]). Single source of the help window.
 pub fn shortcuts() -> Vec<(String, Vec<(String, String)>)> {
@@ -133,6 +133,10 @@ fn empty_gestures() -> Vec<(String, String)> {
 /// Action chosen in the empty state.
 pub enum ChoiceEmpty {
     Example(PathBuf),
+    /// Opens a project of the recent list.
+    Recent(PathBuf),
+    /// Removes a project from the recent list.
+    ForgetRecent(PathBuf),
     Library,
     Open,
     ImportComponent,
@@ -143,6 +147,8 @@ pub fn state_empty(
     ctx: &egui::Context,
     area: egui::Rect,
     examples: &[(String, PathBuf)],
+    recent: &[PathBuf],
+    existence: &mut crate::recent::Existence,
 ) -> Option<ChoiceEmpty> {
     let mut choice = None;
     egui::Area::new(egui::Id::unique("projekt-empty-state"))
@@ -200,6 +206,20 @@ pub fn state_empty(
                             choice = Some(ChoiceEmpty::ImportComponent);
                         }
                     });
+                    if !recent.is_empty() {
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(t!("recent.title")).strong());
+                        ui.add_space(2.0);
+                        for path in recent {
+                            let width = ui.available_width();
+                            let exists = existence.is_file(path, std::time::Instant::now());
+                            match crate::recent::row(ui, path, exists, width) {
+                                Some(crate::recent::RowAction::Open(p)) => choice = Some(ChoiceEmpty::Recent(p)),
+                                Some(crate::recent::RowAction::Remove(p)) => choice = Some(ChoiceEmpty::ForgetRecent(p)),
+                                None => {}
+                            }
+                        }
+                    }
                     if !examples.is_empty() {
                         ui.add_space(14.0);
                         ui.label(RichText::new(t!("help.empty.examples")).strong());

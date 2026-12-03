@@ -328,6 +328,27 @@ pub fn thumbnail_width(px: f32, source: u32) -> Option<u32> {
     (wanted.saturating_mul(4) < source.saturating_mul(3)).then_some(wanted)
 }
 
+/// Rectangle of a preview of proportion `aspect` (height / width) fitted in `area`: as large as
+/// the area allows, centred. Without a valid proportion, the whole area.
+pub fn fit_preview(area: egui::Rect, aspect: Option<f32>) -> egui::Rect {
+    let Some(aspect) = aspect.filter(|a| a.is_finite() && *a > 0.0) else {
+        return area;
+    };
+    // Fit the width, or the height when the preview would be too tall.
+    let (mut w, mut h) = (area.width(), area.width() * aspect);
+    if h > area.height() {
+        h = area.height();
+        w = h / aspect;
+    }
+    egui::Rect::from_center_size(area.center(), egui::vec2(w, h))
+}
+
+/// Height of the preview in a node body `body` tall, the rest of the body taking `rest`: what
+/// is left, never below `minimum`.
+pub fn preview_height(body: f32, rest: f32, minimum: f32) -> f32 {
+    (body - rest).max(minimum)
+}
+
 impl Previews {
     pub fn id(&self, n: NodeId) -> Option<TextureId> {
         self.cache.get(&n).map(|(_, id)| *id)
@@ -497,6 +518,40 @@ mod tests {
         h.apply(Command::ResizeNode { node: component, size: Some([600.0, 300.0]) }).unwrap();
         let inner = crate::view::component_preview(h.graph(), component).unwrap();
         assert_eq!(display_widths(h.graph(), None, &[component, inner, big]), vec![600.0, 600.0, 1000.0]);
+    }
+
+    #[test]
+    fn a_preview_is_fitted_in_the_body_with_its_aspect_ratio() {
+        let area = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(200.0, 100.0));
+        // Same proportion as the area: it fills it.
+        assert_eq!(fit_preview(area, Some(0.5)), area);
+        // Square in a wide area: the height is the limit, the preview is centred.
+        let square = fit_preview(area, Some(1.0));
+        assert_eq!(square, egui::Rect::from_center_size(area.center(), egui::vec2(100.0, 100.0)));
+        // Wide in a tall area: the width is the limit, centred vertically.
+        let tall = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(100.0, 300.0));
+        let wide = fit_preview(tall, Some(0.25));
+        assert_eq!(wide.size(), egui::vec2(100.0, 25.0));
+        assert_eq!(wide.center(), tall.center());
+        // Any proportion: inside the area, same ratio, and the area is used in one direction.
+        for aspect in [0.1, 0.56, 0.9, 1.7, 4.0] {
+            let r = fit_preview(area, Some(aspect));
+            assert!(area.contains_rect(r.shrink(1e-3)), "{aspect}: {r:?} outside {area:?}");
+            assert!((r.height() / r.width() - aspect).abs() < 1e-3, "{aspect}: wrong proportion {r:?}");
+            assert!(r.width() == area.width() || r.height() == area.height(), "{aspect}: dead area {r:?}");
+        }
+        // Unknown proportion: the whole area.
+        assert_eq!(fit_preview(area, None), area);
+        assert_eq!(fit_preview(area, Some(f32::NAN)), area);
+        assert_eq!(fit_preview(area, Some(0.0)), area);
+    }
+
+    #[test]
+    fn the_preview_takes_what_the_rest_of_the_body_leaves() {
+        assert_eq!(preview_height(100.0, 30.0, 24.0), 70.0);
+        assert_eq!(preview_height(100.0, 0.0, 24.0), 100.0);
+        // The rest fills the body: the preview keeps its minimum rather than growing the node.
+        assert_eq!(preview_height(100.0, 95.0, 24.0), 24.0);
     }
 
     #[test]

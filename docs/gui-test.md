@@ -58,7 +58,7 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `click-node <nom>` / `double-click-node <nom>` | Idem, au centre de l'en-tête du nœud |
 | `shift-click-node <nom>` | Maj+clic au centre de l'en-tête du nœud : le sélectionne (un clic simple ne sélectionne pas, c'est Maj+clic ou Maj+glisser dans l'éditeur) |
 | `shift-drag <x1> <y1> <x2> <y2>` | Maj+glisser du point 1 au point 2 : sélection par rectangle (les nœuds touchés sont sélectionnés) |
-| `right-click <x> <y>` | Clic droit (sur le fond, un clic seul ne fait rien ; un glissé trace un lasso) |
+| `right-click <x> <y>` | Clic droit (sur le fond, un clic seul ne fait rien ; un glissé trace un rectangle de sélection) |
 | `zoom-to <zoom> <x> <y>` | Ctrl+molette à `x,y` jusqu'à ce que le zoom de la vue (champ `zoom` du fichier de positions) soit à 25 % de la valeur donnée. Un cran de molette change le zoom d'un facteur d'environ 1,5 : la valeur atteinte est notée au rapport |
 | `wheel <x> <y> <n>` | Ctrl+molette à `x,y`, `n` crans (positif : zoom avant, négatif : arrière) |
 | `zoom-node <nom> \| <facteur>` | Zoome (ou dézoome si facteur < 1) sur le nœud, à la molette, jusqu'à ce que sa largeur atteigne `facteur` fois sa largeur au début de l'étape. Limite : 40 crans |

@@ -18,8 +18,18 @@ Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir
   - la cadence : le nombre d'images par seconde, avec une pastille verte, ambre ou rouge.
 - **L'éditeur de nœuds**, au centre : le grand espace où vous posez et reliez vos nœuds.
 - **Le panneau de gauche** : la **Bibliothèque** (tous les nœuds, par catégorie, avec une recherche) et l'**Arborescence** du projet.
-- **Le panneau de droite** : les réglages du nœud sélectionné.
+- **Le panneau de droite** : les réglages du nœud sélectionné. Pour un nœud de code, il ouvre la fenêtre de code du nœud.
 - **La barre d'état**, en bas : images par seconde, temps de rendu, nombre de nœuds et de liens, carte graphique utilisée.
+
+## Rouvrir un projet récent
+
+Le menu **Fichier > Ouvrir un projet récent** liste les 10 derniers projets que vous avez ouverts ou enregistrés, le plus récent en haut. Survolez une ligne pour voir son dossier, cliquez pour ouvrir le projet. L'écran d'accueil, affiché quand le projet ne contient aucun nœud, propose la même liste.
+
+- **Retirer une ligne** : au survol, une croix rouge apparaît au bout de la ligne. Elle retire le projet de la liste sans supprimer le fichier.
+- **Tout effacer** : **Effacer la liste**, en bas du sous-menu.
+- **Fichier introuvable** (déplacé, supprimé, disque débranché) : la ligne est grisée.
+
+Un fichier dont le chemin contient un saut de ligne, ou des caractères qui ne sont pas de l'UTF-8 valide, n'est pas ajouté à la liste.
 
 ## Ajouter un nœud, de trois façons
 
@@ -53,7 +63,7 @@ Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
 | Ctrl+R | Ranger les nœuds de gauche à droite |
 | Maj+clic | Ajouter à la sélection |
 | Maj+glisser | Sélection par rectangle |
-| Clic droit glissé | Lasso : sélectionner les nœuds qu'il touche (Maj : ajouter, Ctrl : retirer) |
+| Clic droit glissé | Sélection rectangulaire : sélectionner les nœuds que le rectangle touche (Maj : ajouter, Ctrl : retirer) |
 | Ctrl+A | Tout sélectionner |
 | F, Accueil | Cadrer la sélection, tout cadrer |
 | Molette, Ctrl+molette | Défiler, zoomer |
@@ -61,11 +71,11 @@ Appuyez sur **F1** ou **?** pour voir la liste complète dans Projekt.
 | F11 | Plein écran des sorties |
 | F1 ou ? | Aide et raccourcis |
 
-## Le clic droit et le lasso
+## Le clic droit et la sélection rectangulaire
 
 - **Sur un nœud** : copier, dupliquer, grouper, épingler l'aperçu, délier les entrées, supprimer.
 - **Sur un fil** : le délier, ou aller au nœud de départ ou d'arrivée.
-- **Glissé sur le fond** : un lasso. Tracez une forme libre avec le bouton droit maintenu : à son relâchement, les nœuds touchés sont sélectionnés. **Maj** ajoute ces nœuds à la sélection, **Ctrl** les retire. Un glissé qui part d'un nœud ne trace pas de lasso.
+- **Glissé sur le fond** : une sélection rectangulaire. Tracez un rectangle avec le bouton droit maintenu : à son relâchement, les nœuds qu'il touche (même en partie) sont sélectionnés. **Maj** ajoute ces nœuds à la sélection, **Ctrl** les retire. Un glissé qui part d'un nœud ne trace pas de rectangle.
 
 Pour ajouter un nœud, une note, un cadre, coller ou tout ranger, appuyez sur **Tab** ou **Maj+A** : la recherche de nœuds s'ouvre sous la souris. Ses dernières lignes donnent ces actions, comme le menu **Édition**.
 
