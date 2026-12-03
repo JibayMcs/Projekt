@@ -633,10 +633,9 @@ impl View<'_> {
         if response.double_clicked() {
             self.attempt(Command::ResizeNode { node: id, size: None });
         } else if response.dragged() {
-            // Screen points to graph units: the layer is drawn at the view scale, and the editor
-            // works at SCALE_EDITOR times the graph.
-            let zoom = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
-            let d = response.drag_delta() / (zoom * SCALE_EDITOR);
+            // Editor units to graph units: egui already gives the drag delta in the node layer
+            // frame (the view zoom is undone), and the editor works at SCALE_EDITOR times the graph.
+            let d = response.drag_delta() / SCALE_EDITOR;
             if let Err(e) = sync::apply_resize(self.history, id, [d.x, d.y], self.gesture) {
                 *self.message = Some(e);
             }
@@ -829,8 +828,16 @@ impl SnarlViewer<NodeId> for View<'_> {
         let is_component = self.history.graph().is_component(id);
         let title = self.title(&id);
         let name_test = self.titles.is_some().then(|| title.clone());
-        // The header spans the whole node width (width known from the previous frame).
-        let width = ui.available_width();
+        // The header spans the whole node width. A node with a body takes the width of its body
+        // (its own size once resized): the previous frame width would only ever grow, so a node
+        // shrunk after being enlarged would keep its widest frame. Other nodes take the width
+        // known from the previous frame (their ports rows).
+        let width = if self.has_body(&id) {
+            let body = self.history.graph().node(id).map_or(Node::SIZE_DEFAULT, |n| n.body_size());
+            body[0] * SCALE_EDITOR
+        } else {
+            ui.available_width()
+        };
         if width.is_finite() && width > 0.0 && width < 4000.0 {
             ui.set_min_width(width);
         }
