@@ -50,7 +50,7 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 ```
 
 1. Ajoutez un nœud **Shader** (Tab, tapez `shader`).
-2. Collez le code dans le champ **Code WGSL** du panneau de droite.
+2. Ouvrez l'éditeur de code avec l'icône de code de l'en-tête du nœud, ou avec le bouton **Ouvrir l'éditeur de code** du panneau de droite. Collez le code dans la fenêtre qui s'ouvre.
 3. Reliez la `output` du Shader à une **Sortie écran**.
 4. Changez **Couleur 1** et **Couleur 2** : les anneaux changent de teinte. Tournez **Paramètre 1** : ils se décalent.
 
@@ -84,7 +84,13 @@ fn image(uv: vec2<f32>, t: f32) -> vec4<f32> {
 
 ## L'éditeur de code
 
-Le code s'écrit dans un éditeur dédié, pour le WGSL comme pour le GLSL :
+Le code s'écrit dans une fenêtre dédiée, pour le WGSL comme pour le GLSL. Elle s'ouvre par l'icône de code de l'en-tête du nœud (info-bulle « Éditer le code ») ou par le bouton **Ouvrir l'éditeur de code** du panneau de droite, qui affiche aussi l'état de la compilation.
+
+- **Fenêtre amarrée** : elle s'ouvre dans la zone d'édition, à environ 60 % de sa taille. Vous pouvez la redimensionner et la déplacer dans cette zone, et Projekt garde sa taille et sa position pendant la session. Plusieurs nœuds peuvent avoir leur fenêtre ouverte à la fois.
+- **Fenêtre détachée** : l'icône de la barre de titre la sort dans une fenêtre séparée, que vous pouvez placer sur un autre écran. L'icône de réintégration la remet dans la zone d'édition. Le bouton de fermeture de la fenêtre séparée la réintègre sans fermer le code ; la croix de la barre de titre ferme la fenêtre.
+- **Clavier** : les touches tapées dans la fenêtre sont celles du code. Tab, Suppr, Maj+A ou F ne déclenchent pas les raccourcis du graphe.
+
+Dans l'éditeur :
 
 - **Coloration** : mots-clés, types, fonctions et nombres ont chacun leur couleur, et les numéros de ligne sont affichés à gauche.
 - **Erreurs en direct** : quelques instants après votre dernière frappe, le code est compilé. Une erreur est soulignée d'un trait ondulé, marquée dans la marge de gauche ; survolez-la pour lire le message, ou ouvrez la liste des erreurs et cliquez sur une ligne pour y aller.

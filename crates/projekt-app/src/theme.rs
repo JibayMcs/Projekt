@@ -218,9 +218,10 @@ pub fn menu_padding(ui: &mut egui::Ui) {
 
 // --- Applying to the egui context --------------------------------------------------------------
 
-/// Applies the theme: visuals, minimum readable font sizes, spacing.
+/// Applies the theme: visuals, icon font, minimum readable font sizes, spacing.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(visual());
+    ctx.set_fonts(fonts());
     ctx.all_styles_mut(|s| {
         s.text_styles = [
             (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
@@ -242,6 +243,23 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.menu_margin = Margin::same(8);
         s.spacing.window_margin = Margin::same(10);
     });
+}
+
+/// Font definitions: egui's defaults plus the Phosphor icon font, which also serves as a fallback
+/// for proportional text, so that an icon can be written in any label (see [`icon_button`]).
+fn fonts() -> egui::FontDefinitions {
+    let mut fonts = egui::FontDefinitions::default();
+    egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+    fonts
+}
+
+/// Size of the icons of the buttons (points).
+const ICON_SIZE: f32 = 16.0;
+
+/// Button showing a Phosphor icon (a `egui_phosphor::regular` glyph), with its tooltip. The
+/// glyph is the only content: the tooltip names the action for the reader and for screen readers.
+pub fn icon_button(ui: &mut egui::Ui, glyph: &str, tooltip: &str) -> egui::Response {
+    ui.add(egui::Button::new(egui::RichText::new(glyph).size(ICON_SIZE))).on_hover_text(tooltip)
 }
 
 fn visual() -> Visuals {

@@ -28,6 +28,8 @@ projekt-mcp = { path = "../projekt-mcp" }
 eframe = { workspace = true, features = ["default_fonts", "x11", "wayland", "clipboard"] }
 egui.workspace = true
 egui-snarl.workspace = true
+# Phosphor icons (MIT), font registered in `theme::apply`. Fork for egui 0.37, see THIRD_PARTY.md.
+egui-phosphor = { package = "egui-pop-phosphor", version = "0.15" }
 wgpu.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 image.workspace = true

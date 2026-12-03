@@ -672,10 +672,10 @@ impl App {
                     });
                 }
                 D::PlayerStart(n) => actions.push(Act::PlayerGo(n, 0.0)),
+                D::OpenCode(n) => self.code_windows.open(ctx, &self.project.history, n),
                 D::Fil { of, to, pos } => self.menu_fil = Some(FilMenu { of, to, pos }),
             }
         }
-        let _ = ctx;
         actions
     }
 
