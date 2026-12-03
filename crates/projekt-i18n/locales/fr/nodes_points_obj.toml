@@ -1,2 +1,26 @@
 # French texts of the OBJ point cloud and mesh import nodes: one `key = "value"` line per text.
-# Empty for now: filled by the task that adds these nodes.
+
+# geometry.import_obj
+node.geometry.import_obj.label = "Import OBJ"
+node.geometry.import_obj.description = "Importe un modèle Wavefront OBJ avec ses matériaux et textures, par exemple le texturedMesh.obj de Meshroom. Plusieurs textures sont réunies en un seul atlas (8192 px au plus). Rechargé à chaud."
+node.geometry.import_obj.keywords = "obj, mesh, maillage, meshroom, photogrammétrie, scan"
+node.geometry.import_obj.param.file.label = "Fichier (.obj ; chemin relatif au projet)"
+node.geometry.import_obj.param.center.label = "Centrer sur l'origine"
+node.geometry.import_obj.param.normalize.label = "Normaliser la taille"
+node.geometry.import_obj.param.size.label = "Taille (plus grande dimension)"
+node.geometry.import_obj.param.up_axis.label = "Axe vertical du fichier"
+node.geometry.import_obj.param.up_axis.choice.0 = "Y"
+node.geometry.import_obj.param.up_axis.choice.1 = "Z"
+node.geometry.import_obj.param.flip_v.label = "Inverser V (textures)"
+node.geometry.import_obj.param.tex_resolution.label = "Résolution de l'aperçu"
+node.geometry.import_obj.param.tex_width.label = "Largeur de l'aperçu"
+node.geometry.import_obj.param.tex_height.label = "Hauteur de l'aperçu"
+node.geometry.import_obj.param.tex_format.label = "Format de l'aperçu"
+
+engine.obj.no_file = "aucun fichier OBJ choisi"
+engine.obj.read_failed = "lecture de {path} : {e}"
+engine.obj.bad_vertex = "ligne {line} : coordonnées invalides"
+engine.obj.bad_face = "ligne {line} : face invalide"
+engine.obj.bad_index = "ligne {line} : indice hors des données déjà déclarées"
+engine.obj.no_vertex = "aucun sommet dans le fichier OBJ"
+engine.obj.too_many_vertices = "trop de sommets dans le fichier OBJ (maximum {max})"
