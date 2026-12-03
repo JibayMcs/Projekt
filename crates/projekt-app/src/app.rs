@@ -2707,7 +2707,8 @@ impl App {
             language: if glsl { code_editor::Language::Glsl } else { code_editor::Language::Wgsl },
             diagnostics: &diagnostics,
         };
-        let r = egui::ScrollArea::vertical()
+        // Both directions: long lines scroll inside the editor instead of widening the panel.
+        let r = egui::ScrollArea::both()
             .id_salt("code")
             .max_height((ui.available_height() - 140.0).max(160.0))
             .show(ui, |ui| self.code_editor.show(ui, &mut self.buffer_code.text, &options));
