@@ -269,6 +269,48 @@ pub fn map_colors(g: &Geometry, f: impl Fn(&PointRef) -> [f32; 4] + Sync) -> Geo
     rebuild(g, Mesh::points(vertices, Some(colors)).with_texture(mesh.texture.clone()), splats)
 }
 
+/// Repaints the points without touching the structure: unlike [`map_colors`], the mesh keeps its
+/// triangles and its outline (only the vertex colors change).
+///
+/// `f(point)` returns `(rgb, alpha)`: `alpha` is the new alpha (the opacity of a splat), `rgb`
+/// the new linear RGB color, or `None` to leave the color alone. A repainted splat gets a new
+/// degree 0 term; its view-dependent terms are cleared if `clear_view_dependent`, otherwise
+/// kept (they then still shift the color with the viewing angle).
+pub fn recolor(g: &Geometry, clear_view_dependent: bool, f: impl Fn(&PointRef) -> (Option<[f32; 3]>, f32) + Sync) -> Geometry {
+    let mesh = &g.mesh;
+    let new_mesh = if mesh.vertices.is_empty() {
+        mesh.clone()
+    } else {
+        let view = VertexView::of(mesh);
+        let colors = parallel_map(&mesh.vertices, |i, _| {
+            let p = view.point(i);
+            let (rgb, alpha) = f(&p);
+            let c = rgb.unwrap_or([p.color[0], p.color[1], p.color[2]]);
+            [c[0], c[1], c[2], alpha]
+        });
+        let out = Mesh::new(mesh.vertices.clone(), mesh.indices.clone());
+        Rc::new(out.with_colors(Some(colors)).with_texture(mesh.texture.clone()))
+    };
+    let splats = g.splats.as_deref().map(|s| {
+        let base = mesh.vertices.len();
+        let new = parallel_map(&s.positions, |i, _| f(&splat_ref(s, base, i)));
+        let mut out = s.clone();
+        for (i, (rgb, alpha)) in new.into_iter().enumerate() {
+            match rgb {
+                Some(rgb) if clear_view_dependent => out.set_linear_color(i, rgb),
+                Some(rgb) => out.dc[i] = rgb.map(|c| (linear_to_srgb(c) - 0.5) / SH_C0),
+                None => {}
+            }
+            out.opacities[i] = alpha.clamp(0.0, 1.0);
+        }
+        Rc::new(out)
+    });
+    let mut out = Geometry::with_instances(new_mesh, g.instances.clone()).inheriting_from(g);
+    out.splats = splats;
+    out.shape = g.shape.clone();
+    out
+}
+
 /// Sets every point to the linear RGB of `color`; its alpha MULTIPLIES the current alpha (the
 /// opacity of a splat).
 pub fn set_color(g: &Geometry, color: [f32; 4]) -> Geometry {
