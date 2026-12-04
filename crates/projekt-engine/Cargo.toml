@@ -32,7 +32,7 @@ projekt-link = { path = "../projekt-link" }
 # Entrée audio (cpal) et analyse des bandes, pour le nœud `audio.analyse` ; ouverte seulement
 # si un tel nœud existe dans le graphe.
 projekt-audio = { path = "../projekt-audio" }
-# MIDI input (`channels.midi_in`): ALSA on Linux, WinMM on Windows. Pinned below 0.11.2, which
+# MIDI input and output (`channels.midi_in`, `channels.midi_out`): ALSA on Linux, WinMM on Windows. Pinned below 0.11.2, which
 # was published less than two weeks ago.
 midir = "=0.11.1"
 # OSC encoding and decoding (`channels.osc_in`, `channels.osc_out`).
