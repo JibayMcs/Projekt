@@ -44,6 +44,9 @@ serde_json.workspace = true
 # through `image`.
 las = { version = "0.11.2", features = ["laz"] }
 flate2 = "1.1"
+# Camera hand tracking (`channels.hand_tracking`): pure Rust ONNX inference of the embedded
+# MediaPipe Hands models, no system library. Pinned to 0.22: 0.23 needs Rust 1.91.
+tract-onnx = "=0.22.5"
 
 # NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
 # starts without it and says clearly what to install.
