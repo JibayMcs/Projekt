@@ -92,7 +92,22 @@ impl<P: Producer> Operator for GeometryNode<P> {
         } else {
             projekt_i18n::t!("engine.geometry.info_copies", count = g.instance_count())
         };
-        Some(projekt_i18n::t!("engine.geometry.info", vertices = g.vertex_count(), triangles = g.mesh.triangle_count(), copies = copies))
+        let splats = g.splats.as_ref().map_or(0, |s| s.len());
+        if g.mesh.is_point_cloud() || (splats > 0 && g.mesh.vertices.is_empty()) {
+            let mut parts = Vec::new();
+            if g.mesh.is_point_cloud() {
+                parts.push(projekt_i18n::t!("engine.geometry.info_points", points = g.vertex_count()));
+            }
+            if splats > 0 {
+                parts.push(projekt_i18n::t!("engine.geometry.info_splats", splats = splats));
+            }
+            return Some(format!("{}{copies}", parts.join(", ")));
+        }
+        let mut text = projekt_i18n::t!("engine.geometry.info", vertices = g.vertex_count(), triangles = g.mesh.triangle_count(), copies = copies);
+        if splats > 0 {
+            text = format!("{text}, {}", projekt_i18n::t!("engine.geometry.info_splats", splats = splats));
+        }
+        Some(text)
     }
 
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
@@ -153,14 +168,121 @@ fn fs(i: S) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Preview of point clouds and splats: one pixel per point, colored, without lighting.
+const POINTS_SHADER: &str = r#"
+struct U {
+    vp: mat4x4<f32>,
+};
+@group(0) @binding(0) var<uniform> u: U;
+
+struct S {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) c: vec4<f32>,
+};
+
+@vertex
+fn vs(
+    @location(0) p: vec3<f32>,
+    @location(1) color: vec4<f32>,
+    @location(2) m0: vec4<f32>,
+    @location(3) m1: vec4<f32>,
+    @location(4) m2: vec4<f32>,
+    @location(5) m3: vec4<f32>,
+    @location(6) c: vec4<f32>,
+) -> S {
+    let m = mat4x4<f32>(m0, m1, m2, m3);
+    return S(u.vp * (m * vec4<f32>(p, 1.0)), color * c);
+}
+
+@fragment
+fn fs(i: S) -> @location(0) vec4<f32> {
+    return vec4<f32>(i.c.rgb, 1.0);
+}
+"#;
+
+/// Points drawn by the preview of a point cloud or of splats.
+const PREVIEW_POINTS_MAX: usize = 200_000;
+/// Splats less opaque than this are left out of the preview (floaters, haze).
+const PREVIEW_OPACITY_MIN: f32 = 0.2;
+
+/// Sampled points of a point cloud or of splats, uploaded once per geometry.
+struct PointsPreview {
+    /// The data the buffer was built from (kept alive so that `Rc::ptr_eq` is reliable).
+    mesh: Rc<crate::geometry::Mesh>,
+    splats: Option<Rc<crate::splats::SplatCloud>>,
+    buffer: wgpu::Buffer,
+    count: u32,
+    /// Framing in local space: center and radius of the 2 % to 98 % percentile box, so that a
+    /// few far floaters do not shrink the scan to a dot.
+    center: [f32; 3],
+    radius: f32,
+}
+
+/// Position and linear color of the sampled points: point cloud vertices, then splat centers.
+fn sample_points(g: &Geometry) -> Vec<[f32; 7]> {
+    let mut points = Vec::new();
+    if g.mesh.is_point_cloud() {
+        let n = g.mesh.vertices.len();
+        let step = n.div_ceil(PREVIEW_POINTS_MAX).max(1);
+        for i in (0..n).step_by(step) {
+            let p = g.mesh.vertices[i].position;
+            let c = g.mesh.color(i);
+            points.push([p[0], p[1], p[2], c[0], c[1], c[2], 1.0]);
+        }
+    }
+    if let Some(s) = &g.splats {
+        let n = s.len();
+        let step = n.div_ceil(PREVIEW_POINTS_MAX).max(1);
+        for i in (0..n).step_by(step) {
+            if s.opacities[i] < PREVIEW_OPACITY_MIN {
+                continue;
+            }
+            let p = s.positions[i];
+            let c = s.linear_color(i);
+            points.push([p[0], p[1], p[2], c[0], c[1], c[2], 1.0]);
+        }
+    }
+    points
+}
+
+/// Center and radius of the box between the 2nd and 98th percentiles of each axis.
+fn robust_sphere(points: &[[f32; 7]]) -> Option<([f32; 3], f32)> {
+    if points.is_empty() {
+        return None;
+    }
+    let mut low = [0.0; 3];
+    let mut high = [0.0; 3];
+    let mut axis: Vec<f32> = Vec::with_capacity(points.len());
+    for k in 0..3 {
+        axis.clear();
+        axis.extend(points.iter().map(|p| p[k]).filter(|v| v.is_finite()));
+        if axis.is_empty() {
+            return None;
+        }
+        axis.sort_unstable_by(f32::total_cmp);
+        let at = |q: f32| axis[((axis.len() - 1) as f32 * q).round() as usize];
+        low[k] = at(0.02);
+        high[k] = at(0.98);
+    }
+    let center = std::array::from_fn(|k| (low[k] + high[k]) / 2.0);
+    let radius = ((high[0] - low[0]).powi(2) + (high[1] - low[1]).powi(2) + (high[2] - low[2]).powi(2)).sqrt() / 2.0;
+    Some((center, radius))
+}
+
 #[derive(Default)]
 struct Preview {
     state: GpuState,
+    points: Option<PointsPreview>,
 }
 
 impl Preview {
     fn draw(&mut self, ctx: &mut Context<'_>, g: &Geometry, output: &NodeTexture) -> Result<(), String> {
         let background = [0.07, 0.08, 0.10, 1.0];
+        let has_splats = g.splats.as_ref().is_some_and(|s| !s.is_empty());
+        if !g.instances.is_empty() && (g.mesh.is_point_cloud() || (has_splats && g.mesh.indices.is_empty())) {
+            return self.draw_points(ctx, g, output, background);
+        }
+        self.points = None;
         if g.instances.is_empty() || g.mesh.indices.is_empty() {
             ctx.clear(&output.view, background);
             return Ok(());
@@ -223,6 +345,84 @@ impl Preview {
                 vertex_count: 0,
                 instance_count: g.instances.len() as u32,
             },
+        );
+        Ok(())
+    }
+
+    /// Preview of a point cloud or of splats: sampled colored points, framed on the bulk of
+    /// the points of the first instance, in slow orbit.
+    fn draw_points(&mut self, ctx: &mut Context<'_>, g: &Geometry, output: &NodeTexture, background: [f32; 4]) -> Result<(), String> {
+        let device = ctx.device;
+        let fresh = self.points.as_ref().is_some_and(|p| {
+            Rc::ptr_eq(&p.mesh, &g.mesh)
+                && match (&p.splats, &g.splats) {
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                }
+        });
+        if !fresh {
+            let points = sample_points(g);
+            let Some((center, radius)) = robust_sphere(&points) else {
+                self.points = None;
+                ctx.clear(&output.view, background);
+                return Ok(());
+            };
+            use wgpu::util::DeviceExt;
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("geometry.preview.points"),
+                contents: bytemuck::cast_slice(&points),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            self.points = Some(PointsPreview {
+                mesh: g.mesh.clone(),
+                splats: g.splats.clone(),
+                buffer,
+                count: points.len() as u32,
+                center,
+                radius,
+            });
+        }
+        let p = self.points.as_ref().expect("points preview");
+
+        let mut config = Render3dConfig::new(ctx.output_format());
+        config.topology = wgpu::PrimitiveTopology::PointList;
+        config.bindings = vec![BindingKind::Uniform];
+        config.layouts = vec![
+            VertexLayout {
+                step: wgpu::VertexStepMode::Vertex,
+                stride: 28,
+                attributes: vec![(wgpu::VertexFormat::Float32x3, 0), (wgpu::VertexFormat::Float32x4, 12)],
+            },
+            VertexLayout {
+                step: wgpu::VertexStepMode::Instance,
+                stride: 80,
+                attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
+            },
+        ];
+        let pipeline = ctx.pipeline_3d("geometry.preview.points", &config, || POINTS_SHADER.to_string())?;
+
+        // Framing on the bulk of the points, moved by the first instance.
+        let first = g.instances.first().map_or_else(crate::render3d::identity, |i| i.matrix);
+        let center = crate::geometry::transform_point(&first, p.center);
+        let scale = (0..3).map(|c| (first[c][0].powi(2) + first[c][1].powi(2) + first[c][2].powi(2)).sqrt()).fold(0.0f32, f32::max);
+        let radius = (p.radius * scale.max(1e-6)).max(1e-3);
+        let fov = 40.0f32;
+        let distance = radius / (fov.to_radians() / 2.0).sin() * 1.1;
+        let aspect = output.width as f32 / output.height.max(1) as f32;
+        let mut camera = Camera::orbit(center, distance, ctx.time * 25.0, 22.0, fov, aspect);
+        camera.near = (distance * 0.02).max(1e-4);
+        camera.far = distance + radius * 6.0 + 1.0;
+        let vp = camera.view_projection();
+        let uniforms: Vec<f32> = vp.iter().flatten().copied().collect();
+
+        let instances = g.instance_buffer(device);
+        let (depth, _) = self.state.depth(device, "depth", output.width, output.height);
+        ctx.draw_3d(
+            &pipeline,
+            &Target3d { color: &output.view, depth: Some(&depth.view), background },
+            &[Binding::Uniform(bytemuck::cast_slice(&uniforms))],
+            &Draw { vertices: &[&p.buffer, instances], indices: None, vertex_count: p.count, instance_count: g.instances.len() as u32 },
         );
         Ok(())
     }

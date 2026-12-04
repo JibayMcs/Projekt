@@ -447,4 +447,16 @@ mod tests {
         assert!(out.mesh.is_point_cloud());
         assert_eq!(out.vertex_count(), 123);
     }
+
+    #[test]
+    fn the_preview_shows_a_point_cloud() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let source = add_node(&mut g, "geometry.cube");
+        let n = add_node(&mut g, "geometry.mesh_to_points");
+        link(&mut g, source, n, "input");
+        e.evaluate(g.graph(), 0.0, &[n]).unwrap();
+        assert!(super::super::geometry_common::tests::preview_drawn(&e, n), "the preview must show the points");
+        assert_eq!(e.info(n), Some("200000 points"));
+    }
 }

@@ -45,6 +45,8 @@ pub(crate) enum UpAxis {
     YUp,
     ZUp,
     YDown,
+    /// Detected from the splats: see [`detect_up`].
+    Auto,
 }
 
 impl UpAxis {
@@ -52,7 +54,8 @@ impl UpAxis {
         match i {
             0 => Self::YUp,
             1 => Self::ZUp,
-            _ => Self::YDown,
+            2 => Self::YDown,
+            _ => Self::Auto,
         }
     }
 
@@ -64,8 +67,94 @@ impl UpAxis {
             Self::ZUp => [[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, -1.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]],
             // (x, y, z) -> (x, -y, -z): half turn around X.
             Self::YDown => crate::geometry::scale([1.0, -1.0, -1.0]),
+            // Resolved by `orient` before any use.
+            Self::Auto => crate::render3d::identity(),
         }
     }
+}
+
+/// Rotation that brings the direction `+axis` (or `-axis` if `positive` is false) to +Y.
+/// The matrix is column-major: column j is the image of the basis vector j.
+fn up_to_y(axis: usize, positive: bool) -> Mat4 {
+    let m: [[f32; 3]; 3] = match (axis, positive) {
+        (0, true) => [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        (0, false) => [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        (1, true) => [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        (1, false) => [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
+        (_, true) => [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]],
+        (_, false) => [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+    };
+    [[m[0][0], m[0][1], m[0][2], 0.0], [m[1][0], m[1][1], m[1][2], 0.0], [m[2][0], m[2][1], m[2][2], 0.0], [0.0, 0.0, 0.0, 1.0]]
+}
+
+/// Splats sampled by the up axis detection.
+const DETECT_SAMPLES: usize = 200_000;
+
+/// Up direction of a scan, as (axis, positive). A scene captured by walking around (garden,
+/// room, street) is much thinner vertically than horizontally: the up axis is the thinnest
+/// side of the 2 % to 98 % box of the centers, when it is clearly thinner than the two others.
+/// Its sign comes from the far splats: the sky (or a ceiling light) is brighter than the
+/// ground. Without a clear answer (an object turned around, a dark scene), the convention of
+/// the scenes trained from photos, Y down, is kept.
+pub(crate) fn detect_up(cloud: &SplatCloud) -> (usize, bool) {
+    const FALLBACK: (usize, bool) = (1, false);
+    let n = cloud.len();
+    if n < 16 {
+        return FALLBACK;
+    }
+    let step = n.div_ceil(DETECT_SAMPLES).max(1);
+    let sample: Vec<usize> = (0..n).step_by(step).collect();
+    let mut low = [0.0f32; 3];
+    let mut high = [0.0f32; 3];
+    let mut middle = [0.0f32; 3];
+    let mut axis_values: Vec<f32> = Vec::with_capacity(sample.len());
+    for k in 0..3 {
+        axis_values.clear();
+        axis_values.extend(sample.iter().map(|&i| cloud.positions[i][k]).filter(|v| v.is_finite()));
+        if axis_values.len() < 16 {
+            return FALLBACK;
+        }
+        axis_values.sort_unstable_by(f32::total_cmp);
+        let at = |q: f32| axis_values[((axis_values.len() - 1) as f32 * q).round() as usize];
+        low[k] = at(0.02);
+        high[k] = at(0.98);
+        middle[k] = at(0.5);
+    }
+    let extent: [f32; 3] = std::array::from_fn(|k| high[k] - low[k]);
+    let axis = (0..3).min_by(|&a, &b| extent[a].total_cmp(&extent[b])).unwrap_or(1);
+    let others = (0..3).filter(|&k| k != axis).map(|k| extent[k]).fold(f32::MAX, f32::min);
+    if !(extent[axis] < 0.6 * others) {
+        return FALLBACK;
+    }
+    // Far splats: beyond the 70th percentile of the distances to the median point.
+    let distance = |i: usize| -> f32 {
+        let p = cloud.positions[i];
+        ((p[0] - middle[0]).powi(2) + (p[1] - middle[1]).powi(2) + (p[2] - middle[2]).powi(2)).sqrt()
+    };
+    let mut distances: Vec<f32> = sample.iter().map(|&i| distance(i)).filter(|d| d.is_finite()).collect();
+    distances.sort_unstable_by(f32::total_cmp);
+    let threshold = distances[((distances.len() - 1) as f32 * 0.7) as usize];
+    let (mut above, mut below) = ((0.0f64, 0usize), (0.0f64, 0usize));
+    for &i in &sample {
+        if !(distance(i) > threshold) || cloud.opacities[i] < 0.1 {
+            continue;
+        }
+        let c = cloud.display_color(i);
+        let luma = f64::from(0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]);
+        if cloud.positions[i][axis] > middle[axis] {
+            above = (above.0 + luma, above.1 + 1);
+        } else {
+            below = (below.0 + luma, below.1 + 1);
+        }
+    }
+    if above.1 < 32 || below.1 < 32 {
+        return FALLBACK;
+    }
+    let (above, below) = (above.0 / above.1 as f64, below.0 / below.1 as f64);
+    if (above - below).abs() < 0.03 {
+        return FALLBACK;
+    }
+    (axis, above > below)
 }
 
 /// Settings of the import, read from the parameters.
@@ -166,8 +255,16 @@ pub(crate) fn orient(cloud: SplatCloud, s: &ImportSettings) -> SplatCloud {
     if cloud.sh_degree > s.sh_degree {
         cloud = cloud.with_degree(s.sh_degree);
     }
-    if s.up_axis != UpAxis::YUp {
-        cloud = cloud.transformed(&s.up_axis.matrix());
+    let matrix = match s.up_axis {
+        UpAxis::Auto => {
+            let (axis, positive) = detect_up(&cloud);
+            ((axis, positive) != (1, true)).then(|| up_to_y(axis, positive))
+        }
+        UpAxis::YUp => None,
+        other => Some(other.matrix()),
+    };
+    if let Some(m) = matrix {
+        cloud = cloud.transformed(&m);
     }
     cloud
 }
@@ -601,5 +698,79 @@ mod tests {
         assert_eq!(e.error(n), None);
         assert_eq!(e.geometry(n).unwrap().splat_count(), 3, "the modified file is read again");
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Flat outdoor scene, thin along `axis`: bright sky splats far on the `up_positive` side,
+    /// dark ground splats far on the other side, and a dense central band.
+    fn outdoor(axis: usize, up_positive: bool) -> SplatCloud {
+        let mut c = SplatCloud::default();
+        let sign = if up_positive { 1.0 } else { -1.0 };
+        let mut push = |p: [f32; 3], bright: bool| {
+            // display color = 0.5 + SH_C0 * dc: dc = +-1.5 gives about 0.92 or 0.08.
+            let dc = if bright { 1.5 } else { -1.5 };
+            c.push(p, [0.01; 3], [1.0, 0.0, 0.0, 0.0], 0.9, [dc; 3], &[]);
+        };
+        let mut seed = 1u32;
+        let mut rand = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / 16_777_216.0
+        };
+        for i in 0..4000 {
+            // Wide horizontally (-10..10), thin vertically (-1..1).
+            let (u, v, h) = (rand() * 20.0 - 10.0, rand() * 20.0 - 10.0, rand() * 2.0 - 1.0);
+            let far = i % 3 == 0;
+            let h = if far { sign * h.abs() * if i % 2 == 0 { 1.0 } else { -1.0 } } else { h * 0.2 };
+            let bright = far && h * sign > 0.0;
+            let mut p = [u, v, u];
+            p[axis] = h;
+            let others: Vec<usize> = (0..3).filter(|&k| k != axis).collect();
+            p[others[0]] = u;
+            p[others[1]] = v;
+            push(p, bright);
+        }
+        c
+    }
+
+    #[test]
+    fn up_axis_is_detected_from_thinness_and_sky_brightness() {
+        for axis in 0..3 {
+            for up in [true, false] {
+                assert_eq!(detect_up(&outdoor(axis, up)), (axis, up), "axis {axis}, positive {up}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_cube_of_splats_keeps_the_y_down_convention() {
+        let mut c = SplatCloud::default();
+        for i in 0..1000 {
+            let f = i as f32;
+            c.push([(f * 0.37).sin(), (f * 0.71).sin(), (f * 0.13).sin()], [0.01; 3], [1.0, 0.0, 0.0, 0.0], 0.9, [0.0; 3], &[]);
+        }
+        assert_eq!(detect_up(&c), (1, false));
+    }
+
+    #[test]
+    fn up_to_y_maps_each_direction_to_positive_y() {
+        for axis in 0..3 {
+            for positive in [true, false] {
+                let mut d = [0.0f32; 3];
+                d[axis] = if positive { 1.0 } else { -1.0 };
+                let r = crate::geometry::transform_point(&up_to_y(axis, positive), d);
+                assert!((r[0]).abs() < 1e-6 && (r[1] - 1.0).abs() < 1e-6 && (r[2]).abs() < 1e-6, "axis {axis} {positive}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn auto_orientation_puts_the_sky_up() {
+        let s = ImportSettings { up_axis: UpAxis::Auto, ..Default::default() };
+        let c = orient(outdoor(2, true), &s);
+        let (bright_y, dark_y): (Vec<f32>, Vec<f32>) = (
+            (0..c.len()).filter(|&i| c.display_color(i)[0] > 0.5).map(|i| c.positions[i][1]).collect(),
+            (0..c.len()).filter(|&i| c.display_color(i)[0] < 0.5).map(|i| c.positions[i][1]).collect(),
+        );
+        let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
+        assert!(mean(&bright_y) > mean(&dark_y));
     }
 }

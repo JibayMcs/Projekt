@@ -9,10 +9,10 @@ fn definition() -> NodeKindDef {
         new_node("geometry.import_splats")
             .with_param(ParamDef::new("file", ParamValue::Text(String::new())))
             .with_param(ParamDef::new("center", ParamValue::Bool(true)))
-            .with_param(ParamDef::new("normalize", ParamValue::Bool(false)))
+            .with_param(ParamDef::new("normalize", ParamValue::Bool(true)))
             .with_param(float_param("size", 2.0, 0.0001, 10000.0))
-            // 0: Y up, 1: Z up, 2: Y down (the frame of the scenes trained from photos).
-            .with_param(ParamDef::new("up_axis", ParamValue::Int(2)).choices(3))
+            // 0: Y up, 1: Z up, 2: Y down (the frame of the scenes trained from photos), 3: detected.
+            .with_param(ParamDef::new("up_axis", ParamValue::Int(3)).choices(4))
             .with_param(int_param("max_splats", 3_000_000, 1, 8_000_000))
             .with_param(int_param("sh_degree", 3, 0, 3))
             .with_param(float_param("scale_multiplier", 1.0, 0.0, 10.0))

@@ -68,15 +68,17 @@ Lit les PLY 3DGS (Meshroom, gsplat, nerfstudio, Postshot), les `.splat` et les `
 |---|---|---|
 | **Fichier** (`file`) | `.ply`, `.splat` ou `.spz` | vide |
 | **Centrer la scène** (`center`) | ramène la scène à l'origine, sans se laisser entraîner par quelques points flottants très éloignés | activé |
-| **Normaliser la taille** (`normalize`) | met le plus grand côté à la taille voulue | désactivé |
+| **Normaliser la taille** (`normalize`) | met le plus grand côté à la taille voulue | activé |
 | **Taille du plus grand côté** (`size`) | si normalisée | 2 |
-| **Axe vertical du fichier** (`up_axis`) | Y vers le haut, Z vers le haut, Y vers le bas (scènes entraînées : Meshroom, gsplat...) | Y vers le bas |
+| **Axe vertical du fichier** (`up_axis`) | Y vers le haut, Z vers le haut, Y vers le bas (scènes entraînées : Meshroom, gsplat...), Automatique (détecté sur la scène) | Automatique |
 | **Nombre maximal de splats** (`max_splats`) | décimation régulière à la lecture | 3 000 000 (8 millions au plus) |
 | **Degré maximal des harmoniques sphériques** (`sh_degree`) | 0 à 3 ; plus bas, moins de mémoire et des reflets moins fins | 3 |
 | **Multiplicateur de taille des splats** (`scale_multiplier`) | grossit ou affine les splats | 1 |
 | **Multiplicateur d'opacité** (`opacity_multiplier`) | rend la scène plus ou moins dense | 1 |
 
-La taille n'est pas normalisée par défaut : si rien n'apparaît ou si la scène déborde, activez **Normaliser la taille**.
+Par défaut, la scène est normalisée (plus grand côté à 2) et son axe vertical est détecté : une scène captée en marchant (jardin, pièce, rue) est plus fine verticalement qu'horizontalement, et son ciel est plus clair que son sol. Si la scène reste couchée ou à l'envers, choisissez l'axe à la main.
+
+Une capture à 360 degrés est entourée d'un dôme de ciel : vue de l'extérieur, la caméra du Rendu 3D ne montre que ce dôme. Placez la **Cible** du Rendu 3D au centre de la capture et réduisez la **Distance** (0,1 environ) pour vous retrouver dans la scène.
 
 ## Le rendu dans la scène 3D
 
