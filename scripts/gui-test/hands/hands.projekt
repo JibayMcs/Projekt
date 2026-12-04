@@ -1,0 +1,133 @@
+{
+  "version": 2,
+  "resolution": [
+    1280,
+    720
+  ],
+  "next_id": 5,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "channels.leap_motion",
+      "name": "Mains Leap",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "demo": {
+          "Bool": true
+        },
+        "hand_line_width": {
+          "Float": 7.0
+        },
+        "hand_joint_radius": {
+          "Float": 9.0
+        },
+        "hand_background": {
+          "Color": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ]
+        }
+      }
+    },
+    "2": {
+      "id": 2,
+      "kind": "texture.blur",
+      "name": "Halo des mains",
+      "position": [
+        300.0,
+        0.0
+      ],
+      "params": {
+        "radius": {
+          "Float": 12.0
+        },
+        "quality": {
+          "Int": 3
+        }
+      },
+      "bindings": {
+        "radius": {
+          "source": 1,
+          "channel": "l_pinch",
+          "scale": 24.0,
+          "offset": 10.0,
+          "range": [
+            0.0,
+            256.0
+          ]
+        }
+      }
+    },
+    "3": {
+      "id": 3,
+      "kind": "texture.composite",
+      "name": "Halo et squelette",
+      "position": [
+        600.0,
+        100.0
+      ],
+      "params": {
+        "mode": {
+          "Int": 1
+        }
+      }
+    },
+    "4": {
+      "id": 4,
+      "kind": "output.screen",
+      "name": "Sortie",
+      "position": [
+        900.0,
+        100.0
+      ],
+      "params": {}
+    }
+  },
+  "links": [
+    {
+      "from": {
+        "node": 1,
+        "port": "skeleton"
+      },
+      "to": {
+        "node": 2,
+        "port": "input"
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": "output"
+      },
+      "to": {
+        "node": 3,
+        "port": "bottom"
+      }
+    },
+    {
+      "from": {
+        "node": 1,
+        "port": "skeleton"
+      },
+      "to": {
+        "node": 3,
+        "port": "top"
+      }
+    },
+    {
+      "from": {
+        "node": 3,
+        "port": "output"
+      },
+      "to": {
+        "node": 4,
+        "port": "input"
+      }
+    }
+  ]
+}
