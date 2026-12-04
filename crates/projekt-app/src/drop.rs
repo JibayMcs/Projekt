@@ -1,5 +1,7 @@
 //! Drag and drop of files from the file manager: the file type (its
-//! extension) gives the node to create, at the point where the file is dropped.
+//! extension, and for `.ply` its header) gives the node to create, at the point where the file
+//! is dropped. `.txt` and `.csv` are left out: too many other files use these extensions (the
+//! point cloud node still reads them, chosen with "Browse...").
 
 use std::path::{Path, PathBuf};
 
@@ -20,8 +22,11 @@ const VIDEO: &[&str] = &["mp4", "mov", "mkv", "webm", "avi", "m4v"];
 const IMAGE: &[&str] = &["png", "jpg", "jpeg", "webp"];
 const AUDIO: &[&str] = &["mp3", "wav", "flac", "ogg", "m4a", "aac"];
 const GLTF: &[&str] = &["gltf", "glb"];
+const POINT_CLOUD: &[&str] = &["las", "laz", "xyz", "pts"];
+const SPLATS: &[&str] = &["splat", "spz"];
 
-/// Decides what a file becomes from its extension (case-insensitive).
+/// Decides what a file becomes from its extension (case-insensitive). A `.ply` file is read
+/// (header only) to tell Gaussian splats from a point cloud or a mesh.
 pub fn classify(path: &Path) -> Option<Drop> {
     let ext = path.extension()?.to_string_lossy().to_lowercase();
     let ext = ext.as_str();
@@ -37,8 +42,26 @@ pub fn classify(path: &Path) -> Option<Drop> {
         Some(Drop::Node("audio.player"))
     } else if GLTF.contains(&ext) {
         Some(Drop::Node("geometry.import_gltf"))
+    } else if ext == "obj" {
+        Some(Drop::Node("geometry.import_obj"))
+    } else if ext == "ply" {
+        Some(Drop::Node(ply_kind(path)))
+    } else if POINT_CLOUD.contains(&ext) {
+        Some(Drop::Node("geometry.import_point_cloud"))
+    } else if SPLATS.contains(&ext) {
+        Some(Drop::Node("geometry.import_splats"))
     } else {
         None
+    }
+}
+
+/// Node of a `.ply` file. An unreadable header goes to the point cloud node, which reports
+/// the read error.
+fn ply_kind(path: &Path) -> &'static str {
+    if projekt_engine::ply::ply_is_gaussian_splat(path).unwrap_or(false) {
+        "geometry.import_splats"
+    } else {
+        "geometry.import_point_cloud"
     }
 }
 
@@ -100,6 +123,14 @@ mod tests {
         assert_eq!(c("photo.jpeg"), Some(Drop::Node("texture.image")));
         assert_eq!(c("sound.flac"), Some(Drop::Node("audio.player")));
         assert_eq!(c("model.glb"), Some(Drop::Node("geometry.import_gltf")));
+        assert_eq!(c("texturedMesh.OBJ"), Some(Drop::Node("geometry.import_obj")));
+        for name in ["a.las", "a.LAZ", "a.xyz", "a.pts", "missing.ply"] {
+            assert_eq!(c(name), Some(Drop::Node("geometry.import_point_cloud")), "{name}");
+        }
+        for name in ["a.splat", "a.SPZ"] {
+            assert_eq!(c(name), Some(Drop::Node("geometry.import_splats")), "{name}");
+        }
+        assert_eq!(c("table.csv"), None);
         assert_eq!(c("blur.projekt-comp"), Some(Drop::Component));
         assert_eq!(c("sun.projekt"), Some(Drop::Project));
         assert_eq!(c("notes.txt"), None);
@@ -108,7 +139,7 @@ mod tests {
 
     #[test]
     fn every_created_node_exists_and_has_a_file_parameter() {
-        for ext in ["mp4", "png", "mp3", "gltf"] {
+        for ext in ["mp4", "png", "mp3", "gltf", "obj", "ply", "las", "splat"] {
             let Some(Drop::Node(kind)) = classify(Path::new(&format!("x.{ext}"))) else {
                 panic!("{ext}")
             };
@@ -117,6 +148,23 @@ mod tests {
                 .unwrap_or_else(|| panic!("{kind}"));
             assert!(def.param("file").is_some(), "{kind}");
         }
+    }
+
+    #[test]
+    fn a_ply_header_tells_splats_from_point_clouds() {
+        let folder = std::env::temp_dir().join(format!("projekt-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str, properties: &[&str]| {
+            let lines: String = properties.iter().map(|p| format!("property float {p}\n")).collect();
+            let file = folder.join(name);
+            std::fs::write(&file, format!("ply\nformat ascii 1.0\nelement vertex 0\n{lines}end_header\n")).unwrap();
+            file
+        };
+        let cloud = write("cloud.ply", &["x", "y", "z"]);
+        let splats = write("splats.PLY", &["x", "y", "z", "f_dc_0", "opacity", "scale_0", "rot_0"]);
+        assert_eq!(classify(&cloud), Some(Drop::Node("geometry.import_point_cloud")));
+        assert_eq!(classify(&splats), Some(Drop::Node("geometry.import_splats")));
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
