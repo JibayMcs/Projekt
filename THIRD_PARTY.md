@@ -48,3 +48,22 @@ SOFTWARE.
 - **Composant** : crate `flate2`, déjà présente par la crate `image`, désormais dépendance directe du moteur pour les nuages de points compressés.
 - **Version** : 1.1.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/rust-lang/flate2-rs).
+
+## Modèles MediaPipe Hands (suivi des mains par caméra)
+
+- **Composant** : modèles de détection des paumes et des 21 points de la main de MediaPipe Hands, embarqués dans le moteur pour le nœud « Suivi des mains » (`channels.hand_tracking`), dans leur conversion ONNX publiée par l'OpenCV Zoo : `palm_detection_mediapipe_2023feb.onnx` (https://huggingface.co/opencv/palm_detection_mediapipe) et `handpose_estimation_mediapipe_2023feb.onnx` (https://huggingface.co/opencv/handpose_estimation_mediapipe).
+- **Licence** : Apache-2.0, © Google LLC (modèles MediaPipe, https://github.com/google-ai-edge/mediapipe) et contributeurs de l'OpenCV Zoo (conversion, https://github.com/opencv/opencv_zoo). Texte de la licence : `crates/projekt-engine/assets/models/LICENSE-APACHE-2.0`.
+- **Modification** : le détecteur de paumes a été modifié pour Projekt (ses deux nœuds `Resize` reçoivent une échelle explicite au lieu d'une taille, même calcul) ; détail et provenance dans `crates/projekt-engine/assets/models/README.md`.
+
+## tract (inférence des modèles ONNX)
+
+- **Composant** : crate `tract-onnx` et ses crates `tract-core`, `tract-data`, `tract-hir`, `tract-linalg`, `tract-nnef` et `tract-onnx-opl` : exécution en Rust pur des modèles du suivi des mains, sans bibliothèque système.
+- **Version** : 0.22.5.
+- **Licence** : MIT OR Apache-2.0, © Sonos, Inc. (https://github.com/sonos/tract).
+- **Dépendances ajoutées avec elles** : notamment `ndarray`, `matrixmultiply`, `prost`, `liquid`, `pest`, `safetensors`, `string-interner`, `stacker` et `psm`, sous licence MIT OR Apache-2.0, Apache-2.0 ou MIT ; `ar_archive_writer` sous Apache-2.0 avec l'exception LLVM.
+
+## Photo de test du suivi des mains
+
+- **Composant** : photo « Proclaim peace » (main levée, signe V), utilisée seulement par les tests du moteur, pas embarquée dans Projekt : `crates/projekt-engine/assets/models/testdata/hand_peace.jpg`.
+- **Auteur** : Patrick Fore (Unsplash, https://unsplash.com/photos/hfv2GImBsfM), via Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Proclaim_peace_(Unsplash).jpg).
+- **Licence** : CC0 1.0 (domaine public).
