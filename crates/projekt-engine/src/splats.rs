@@ -22,7 +22,8 @@
 //!   coefficients per channel, splat `i` holds `[R1..Rk, G1..Gk, B1..Bk]` at
 //!   `rest[i * 3k .. (i + 1) * 3k]`. Degree 0 means `rest` is empty.
 //!
-//! This module has no renderer: `texture.render3d` ignores the splats of a geometry for now.
+//! Rendering: see [`crate::splat_render`] (drawn by `texture.render3d`). Import: the node
+//! `geometry.import_splats` (`.ply`, `.splat`, `.spz`).
 
 use crate::geometry::transform_point;
 use crate::render3d::Mat4;
@@ -220,9 +221,10 @@ impl SplatCloud {
     }
 
     /// Cloud seen through the matrix `m` (positions, orientations and sizes). Exact for a
-    /// rotation, a translation, a uniform scale and a mirror; a non-uniform scale or a shear
-    /// is applied to the covariance (`M * Sigma * M^T`) then re-decomposed into a rotation and
-    /// three scales. The higher-order spherical harmonics are not rotated.
+    /// rotation, a translation, a uniform scale and a mirror (the higher-order spherical
+    /// harmonics are rotated too, see [`rotate_sh`]); a non-uniform scale or a shear is applied
+    /// to the covariance (`M * Sigma * M^T`) then re-decomposed into a rotation and three
+    /// scales, and the higher-order spherical harmonics are then kept as they are.
     pub fn transformed(&self, m: &Mat4) -> SplatCloud {
         let a: Mat3 = [[m[0][0], m[0][1], m[0][2]], [m[1][0], m[1][1], m[1][2]], [m[2][0], m[2][1], m[2][2]]];
         let lengths = a.map(|c| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt());
@@ -252,6 +254,8 @@ impl SplatCloud {
                 *r = normalize_quaternion(quaternion_multiply(qm, local));
                 *s = s.map(|v| v * mean);
             }
+            // The view directions turn with the orthogonal part of `m` (mirror included).
+            rotate_sh(&mut out, &a.map(|c| c.map(|v| v / mean)));
         } else {
             for (r, s) in out.rotations.iter_mut().zip(out.scales.iter_mut()) {
                 let rm = quaternion_to_matrix(*r);
@@ -280,9 +284,131 @@ impl SplatCloud {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Spherical harmonics
+
+/// Constants of the real spherical harmonics basis of the 3DGS reference renderer (degree 1 to 3),
+/// signs included: see [`sh_basis`].
+pub const SH_C1: f32 = 0.488_602_5;
+pub const SH_C2: [f32; 5] = [1.092_548_4, -1.092_548_4, 0.315_391_57, -1.092_548_4, 0.546_274_2];
+pub const SH_C3: [f32; 7] = [-0.590_043_6, 2.890_611_4, -0.457_045_8, 0.373_176_33, -0.457_045_8, 1.445_305_7, -0.590_043_6];
+
+/// The 16 basis functions (degree 0 to 3) at the unit direction `d`, in the order of the
+/// coefficients (`dc`, then `rest` per channel): the color of a splat seen along `d` (from the
+/// camera towards the splat) is `0.5 + sum(coefficient_j * basis_j)`.
+pub fn sh_basis(d: [f32; 3]) -> [f32; 16] {
+    let [x, y, z] = d;
+    let (xx, yy, zz) = (x * x, y * y, z * z);
+    [
+        SH_C0,
+        -SH_C1 * y,
+        SH_C1 * z,
+        -SH_C1 * x,
+        SH_C2[0] * x * y,
+        SH_C2[1] * y * z,
+        SH_C2[2] * (2.0 * zz - xx - yy),
+        SH_C2[3] * x * z,
+        SH_C2[4] * (xx - yy),
+        SH_C3[0] * y * (3.0 * xx - yy),
+        SH_C3[1] * x * y * z,
+        SH_C3[2] * y * (4.0 * zz - xx - yy),
+        SH_C3[3] * z * (2.0 * zz - 3.0 * xx - 3.0 * yy),
+        SH_C3[4] * x * (4.0 * zz - xx - yy),
+        SH_C3[5] * z * (xx - yy),
+        SH_C3[6] * x * (xx - 3.0 * yy),
+    ]
+}
+
+/// Linear map of the coefficients of band `l` (1 to 3) under the orthogonal matrix `q`
+/// (columns; a rotation or a mirror): `new = M * old`, `M` row-major, `2l + 1` square. Solved
+/// by least squares on a fixed set of directions: `sum(new_j Y_j(d)) = sum(old_j Y_j(q^T d))`.
+fn sh_band_matrix(l: usize, q: &Mat3) -> Vec<f64> {
+    let (first, n) = (l * l, 2 * l + 1);
+    // Fibonacci sphere: well spread, deterministic directions.
+    let samples = 48;
+    let mut ata = vec![0.0f64; n * n];
+    let mut atb = vec![0.0f64; n * n];
+    for k in 0..samples {
+        let t = (k as f64 + 0.5) / samples as f64;
+        let z = 1.0 - 2.0 * t;
+        let r = (1.0 - z * z).max(0.0).sqrt();
+        let phi = k as f64 * 2.399_963_229_728_653;
+        let d = [(r * phi.cos()) as f32, (r * phi.sin()) as f32, z as f32];
+        // q^T d: the direction before the transform.
+        let before: [f32; 3] = std::array::from_fn(|i| q[i][0] * d[0] + q[i][1] * d[1] + q[i][2] * d[2]);
+        let (a, b) = (sh_basis(d), sh_basis(before));
+        for i in 0..n {
+            for j in 0..n {
+                ata[i * n + j] += f64::from(a[first + i]) * f64::from(a[first + j]);
+                atb[i * n + j] += f64::from(a[first + i]) * f64::from(b[first + j]);
+            }
+        }
+    }
+    // Gauss-Jordan elimination of [ata | atb].
+    for col in 0..n {
+        let pivot = (col..n).max_by(|&a, &b| ata[a * n + col].abs().total_cmp(&ata[b * n + col].abs())).unwrap_or(col);
+        for k in 0..n {
+            ata.swap(col * n + k, pivot * n + k);
+            atb.swap(col * n + k, pivot * n + k);
+        }
+        let p = ata[col * n + col];
+        if p.abs() < 1e-12 {
+            continue;
+        }
+        for k in 0..n {
+            ata[col * n + k] /= p;
+            atb[col * n + k] /= p;
+        }
+        for row in (0..n).filter(|&r| r != col) {
+            let f = ata[row * n + col];
+            if f != 0.0 {
+                for k in 0..n {
+                    ata[row * n + k] -= f * ata[col * n + k];
+                    atb[row * n + k] -= f * atb[col * n + k];
+                }
+            }
+        }
+    }
+    // Snap the round-off: the axis permutations and flips give exact 0 and +-1.
+    atb.iter().map(|&v| if v.abs() < 1e-6 { 0.0 } else if (v.abs() - 1.0).abs() < 1e-6 { v.signum() } else { v }).collect()
+}
+
+/// Rotates the higher-order spherical harmonics of every splat by the orthogonal matrix `q`
+/// (columns), so that the view-dependent colors follow the cloud when it is rotated or
+/// mirrored by `q`. The degree 0 term is invariant.
+pub fn rotate_sh(cloud: &mut SplatCloud, q: &Mat3) {
+    let degree = cloud.sh_degree.min(3) as usize;
+    if degree == 0 || cloud.rest.is_empty() {
+        return;
+    }
+    let k = rest_coefficients(degree as u8);
+    // Nonzero entries (row, column, value) of each band, indices into the rest of one channel.
+    let bands: Vec<(usize, usize, f32)> = (1..=degree)
+        .flat_map(|l| {
+            let (first, n) = (l * l - 1, 2 * l + 1);
+            let m = sh_band_matrix(l, q);
+            m.into_iter().enumerate().filter(|&(_, v)| v != 0.0).map(move |(e, v)| (first + e / n, first + e % n, v as f32))
+        })
+        .collect();
+    let identity = bands.len() == k && bands.iter().all(|&(r, c, v)| r == c && v == 1.0);
+    if identity {
+        return;
+    }
+    let mut old = vec![0.0f32; k];
+    for splat in cloud.rest.chunks_exact_mut(3 * k) {
+        for channel in splat.chunks_exact_mut(k) {
+            old.copy_from_slice(channel);
+            channel.fill(0.0);
+            for &(r, c, v) in &bands {
+                channel[r] += v * old[c];
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // 3x3 helpers (columns: m[column][row])
 
-type Mat3 = [[f32; 3]; 3];
+pub type Mat3 = [[f32; 3]; 3];
 
 fn apply(m: &Mat3, v: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|r| m[0][r] * v[0] + m[1][r] * v[1] + m[2][r] * v[2])
@@ -492,6 +618,34 @@ mod tests {
         // Mirror and non-uniform scale.
         assert_covariance(&scale([-1.0, 1.0, 1.0]), &c);
         assert_covariance(&crate::render3d::multiply(&rotation_z(30.0), &scale([1.0, 3.0, 0.5])), &c);
+    }
+
+    /// Color of splat `i` seen along `d` (display value, before clamping).
+    fn sh_color(c: &SplatCloud, i: usize, d: [f32; 3]) -> [f32; 3] {
+        let basis = sh_basis(d);
+        let k = rest_coefficients(c.sh_degree);
+        let rest = c.rest_of(i);
+        std::array::from_fn(|ch| 0.5 + c.dc[i][ch] * basis[0] + (0..k).map(|j| rest[ch * k + j] * basis[j + 1]).sum::<f32>())
+    }
+
+    #[test]
+    fn rotated_spherical_harmonics_follow_the_view_directions() {
+        let mut c = SplatCloud::new(3);
+        let rest: Vec<f32> = (0..45).map(|k| ((k * 37 % 11) as f32 - 5.0) * 0.1).collect();
+        c.push([0.0; 3], [0.1; 3], [1.0, 0.0, 0.0, 0.0], 1.0, [0.2, -0.1, 0.3], &rest);
+        for m in [rotation_z(30.0), scale([1.0, -1.0, -1.0]), trs_matrix([0.0; 3], [-90.0, 0.0, 0.0], [1.0; 3]), scale([-2.0, 2.0, 2.0])] {
+            let t = c.transformed(&m);
+            for d in [[0.0, 0.0, 1.0], [0.6, 0.0, 0.8], [-0.48, 0.6, 0.64]] {
+                // The new cloud seen along M d looks like the old one seen along d.
+                let md = crate::geometry::transform_point(&m, d);
+                let n = (md[0] * md[0] + md[1] * md[1] + md[2] * md[2]).sqrt();
+                let md = md.map(|v| v / n);
+                let (before, after) = (sh_color(&c, 0, d), sh_color(&t, 0, md));
+                for k in 0..3 {
+                    assert!(close(before[k], after[k], 1e-4), "{m:?} {d:?}: {before:?} != {after:?}");
+                }
+            }
+        }
     }
 
     #[test]

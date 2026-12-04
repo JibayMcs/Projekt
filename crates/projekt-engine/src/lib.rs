@@ -23,6 +23,7 @@ mod bindings;
 pub mod material;
 // Point clouds and Gaussian splats: splat data model, unified point editing, PLY reader.
 pub mod splats;
+mod splat_render;
 pub mod points;
 pub mod ply;
 mod render3d;

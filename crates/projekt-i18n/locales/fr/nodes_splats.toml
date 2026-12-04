@@ -1,2 +1,37 @@
 # French texts of the Gaussian splat (import and rendering) nodes: one `key = "value"` line per text.
-# Empty for now: filled by the task that adds these nodes.
+
+# geometry.import_splats
+node.geometry.import_splats.label = "Import Gaussian splats"
+node.geometry.import_splats.description = "Importe une scène de Gaussian splats : PLY 3DGS (Meshroom, gsplat, nerfstudio, Postshot), .splat ou .spz. Rendue par le nœud Rendu 3D, triée sur le GPU, avec les couleurs dépendantes de la vue. Le fichier est relu dès qu'il change."
+node.geometry.import_splats.keywords = "gaussian, splat, splatting, 3dgs, gsplat, meshroom, nerf, ply, spz, scan, nuage, photogrammétrie"
+node.geometry.import_splats.param.file.label = "Fichier (.ply, .splat ou .spz ; chemin relatif au projet)"
+node.geometry.import_splats.param.center.label = "Centrer la scène"
+node.geometry.import_splats.param.normalize.label = "Normaliser la taille"
+node.geometry.import_splats.param.size.label = "Taille du plus grand côté (si normalisée)"
+node.geometry.import_splats.param.up_axis.label = "Axe vertical du fichier"
+node.geometry.import_splats.param.up_axis.choice.0 = "Y vers le haut"
+node.geometry.import_splats.param.up_axis.choice.1 = "Z vers le haut"
+node.geometry.import_splats.param.up_axis.choice.2 = "Y vers le bas (scènes entraînées : Meshroom, gsplat...)"
+node.geometry.import_splats.param.max_splats.label = "Nombre maximal de splats (décimation régulière)"
+node.geometry.import_splats.param.sh_degree.label = "Degré maximal des harmoniques sphériques (0 à 3)"
+node.geometry.import_splats.param.scale_multiplier.label = "Multiplicateur de taille des splats"
+node.geometry.import_splats.param.opacity_multiplier.label = "Multiplicateur d'opacité"
+node.geometry.import_splats.param.tex_resolution.label = "Résolution de l'aperçu"
+node.geometry.import_splats.param.tex_width.label = "Largeur de l'aperçu"
+node.geometry.import_splats.param.tex_height.label = "Hauteur de l'aperçu"
+node.geometry.import_splats.param.tex_format.label = "Format de l'aperçu"
+
+# Import errors (projekt-engine, operators/geometry_import_splats.rs)
+engine.splats.no_file = "aucun fichier de splats choisi"
+engine.splats.read_failed = "lecture de {path} : {e}"
+engine.splats.unknown_format = "format de splats inconnu (extensions .ply, .splat ou .spz attendues)"
+engine.splats.empty = "le fichier ne contient aucun splat"
+engine.splats.bad_splat_size = "taille de fichier .splat invalide ({size} octets, multiple de 32 attendu)"
+engine.splats.spz_truncated = "fichier .spz tronqué"
+engine.splats.spz_bad_magic = "ce n'est pas un fichier .spz (signature NGSP absente)"
+engine.splats.spz_bad_version = "version de .spz non prise en charge ({version}, 2 ou 3 attendue)"
+engine.splats.spz_bad_degree = "degré d'harmoniques sphériques invalide dans le .spz ({degree})"
+
+# Rendering (projekt-engine, splat_render.rs and texture.render3d)
+engine.splats.gpu_too_many = "trop de splats pour la mémoire de ce GPU ({count}, maximum {max} par géométrie) : baissez le nombre maximal de splats de l'import"
+engine.render3d.info_splats = " | {count} splats"
