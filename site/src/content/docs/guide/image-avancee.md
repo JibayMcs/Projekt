@@ -1,11 +1,11 @@
 ---
 title: Image avancée
-description: "Tuiles, déformation par carte, mélange de canaux, calcul sur les pixels, flou piloté, convolution et flux optique : les nœuds d'image de la version 0.5."
+description: "Tuiles, déformation par carte, mélange de canaux, calcul sur les pixels, flou piloté, convolution, flux optique et écran CRT."
 sidebar:
   order: 15
 ---
 
-Ces sept nœuds de la catégorie **Texture** complètent les effets de base. Les quatre premiers transforment l'image pixel par pixel, les deux suivants la floutent ou la filtrent, le dernier mesure le mouvement d'une vidéo.
+Ces nœuds de la catégorie **Texture** complètent les effets de base. Les quatre premiers transforment l'image pixel par pixel, les deux suivants la floutent ou la filtrent, le **Flux optique** mesure le mouvement d'une vidéo et l'**Écran CRT** donne à l'image l'allure d'un tube cathodique.
 
 ## Tuiles (`texture.tile`)
 
@@ -42,6 +42,44 @@ Estime, pour chaque pixel, le déplacement entre deux images successives d'une v
 | `channels` | le mouvement moyen de l'image, utilisable comme n'importe quels canaux |
 
 `working_resolution` choisit la moitié ou le quart de la taille de l'image (le quart est bien plus rapide), `levels` et `iterations` règlent la précision sur les grands mouvements, `threshold` ignore le bruit et `smoothing` stabilise le résultat dans le temps.
+
+## Écran CRT (`texture.crt`)
+
+Imite un téléviseur ou un moniteur cathodique en une passe : tube bombé, signal un peu flou, halo, lignes de balayage, masque de phosphore et défauts du signal. Une entrée `input`, une sortie `output`. Les tailles en pixels sont des pixels de l'image de sortie.
+
+Le **Style** (`style`) fixe la teinte, la saturation et le masque de phosphore :
+
+| Style | Rendu |
+|---|---|
+| Téléviseur grand public (par défaut) | couleurs un peu chaudes, masque à fente |
+| Moniteur PVM | couleurs neutres, grille d'ouverture |
+| Borne d'arcade | couleurs saturées, masque à trous |
+| Monochrome vert | image en niveaux de vert, sans masque |
+| Monochrome ambre | image en niveaux d'ambre, sans masque |
+
+| Paramètre | Rôle | Par défaut |
+|---|---|---|
+| **Courbure (0 à 1)** (`curvature`) | bombé du tube | 0,25 |
+| **Rayon des coins** (`corner_radius`) | coins arrondis et noirs, 0 à 0,5 | 0,06 |
+| **Intensité des lignes de balayage** (`scanlines`) | contraste des lignes | 0,4 |
+| **Nombre de lignes** (`lines`) | 60 à 2160, au plus la moitié de la hauteur de l'image | 240 |
+| **Lignes selon la résolution** (`follow_resolution`) | une ligne pour deux pixels, sans tenir compte de **Nombre de lignes** | désactivé |
+| **Masque de phosphore** (`mask`) | Selon le style, Aucun, Grille d'ouverture, Masque à trous, Fente | Selon le style |
+| **Intensité du masque** (`mask_strength`) | visibilité du masque | 0,35 |
+| **Taille du masque** (`mask_size`) | 3 à 24 pixels | 3 |
+| **Halo** (`glow`) | les zones claires débordent | 0,25 |
+| **Flou horizontal (bande passante)** (`softness`) | 0 à 8 pixels | 1 |
+| **Erreur de convergence RVB** (`convergence`) | décale le rouge et le bleu, -10 à 10 pixels | 1 |
+| **Vignettage** (`vignette`) | assombrit les bords | 0,35 |
+| **Bruit (grain)** (`noise`) | grain animé | 0,05 |
+| **Scintillement** (`flicker`) | variations de luminosité | 0,1 |
+| **Intensité de la barre de ronflement** (`hum_strength`) | bande sombre qui défile | 0,12 |
+| **Vitesse de la barre (écrans par seconde)** (`hum_speed`) | -2 à 2 ; le signe donne le sens | 0,15 |
+| **Entrelacement** (`interlace`) | les lignes alternent d'une trame à l'autre | désactivé |
+| **Compensation de luminosité** (`brightness`) | rattrape la lumière perdue par les lignes et le masque | 1,35 |
+| **Compensation de contraste** (`contrast`) | ajuste le contraste | 1,05 |
+
+Les lignes et le masque se jugent à la taille réelle : dans une petite vignette, ils peuvent former des moirures. Placez le CRT à la fin de la chaîne, avant la **Sortie**. Pour une image fixe, mettez `noise`, `flicker` et `hum_strength` à 0 et laissez `interlace` désactivé. Une recette complète est dans [Nuages de points et Gaussian splats](../nuages-de-points-et-splats/).
 
 ## Exemple : une vidéo qui se déforme par son propre mouvement
 
