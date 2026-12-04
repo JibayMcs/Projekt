@@ -26,6 +26,8 @@ pub mod splats;
 mod splat_render;
 pub mod points;
 pub mod ply;
+// Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
+pub mod hands;
 mod render3d;
 mod operator;
 mod fullscreen;
@@ -855,6 +857,10 @@ impl Engine {
                             OpResult::Image => state.image_valid = true,
                             OpResult::Value(v) => state.channels = vec![("value".to_string(), v)],
                             OpResult::Channels(c) => state.channels = c,
+                            OpResult::ChannelsAndImage(c) => {
+                                state.channels = c;
+                                state.image_valid = true;
+                            }
                             OpResult::Geometry(g) => {
                                 state.geometry = Some(g);
                                 state.image_valid = true;

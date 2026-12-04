@@ -13,6 +13,7 @@ mod graph;
 mod history;
 mod registry;
 pub mod arrange;
+pub mod hands;
 pub mod resolution;
 mod types;
 

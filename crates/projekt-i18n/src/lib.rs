@@ -68,6 +68,11 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_points_motion", include_str!("../locales/fr/nodes_points_motion.toml")),
         ("nodes_points_color", include_str!("../locales/fr/nodes_points_color.toml")),
         ("nodes_points_sample", include_str!("../locales/fr/nodes_points_sample.toml")),
+        ("nodes_hands_core", include_str!("../locales/fr/nodes_hands_core.toml")),
+        ("nodes_hands_leap", include_str!("../locales/fr/nodes_hands_leap.toml")),
+        ("nodes_hands_camera", include_str!("../locales/fr/nodes_hands_camera.toml")),
+        ("nodes_midi_out", include_str!("../locales/fr/nodes_midi_out.toml")),
+        ("nodes_ableton_control", include_str!("../locales/fr/nodes_ableton_control.toml")),
     ],
 }];
 
