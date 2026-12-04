@@ -22,6 +22,12 @@ pub(crate) trait Producer: Default + 'static {
     /// in error) is read through `ctx.geometry(port)`, which is then `None`.
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String>;
 
+    /// Called on every evaluation, before [`Producer::key`], with write access to the frame: for
+    /// a producer that records GPU work (the readback of a texture input...).
+    fn update(&mut self, _ctx: &mut Context<'_>) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Value that forces the recomputation when it changes, in addition to the parameters and inputs
     /// (the time of an animated node, the date of a file...).
     fn key(&self, _ctx: &Context<'_>) -> u64 {
@@ -53,6 +59,7 @@ impl<P: Producer> Operator for GeometryNode<P> {
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
+        self.producer.update(ctx)?;
         let inputs: Vec<Option<Rc<Geometry>>> = P::INPUTS.iter().map(|p| ctx.geometry(p).cloned()).collect();
         let (params, key) = (ctx.params.fingerprint(), self.producer.key(ctx));
         let up_to_date = self.last.as_ref().is_some_and(|(p, k, e, _)| {
