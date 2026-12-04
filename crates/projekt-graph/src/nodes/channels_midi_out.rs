@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 /// Number of mapping rows (parameters `m<n>_*`).
-const ROWS: i32 = 16;
+pub(super) const ROWS: i32 = 16;
 
 /// A parameter of a mapping row: its label carries the row number, so it is given here rather
 /// than looked up per identifier.
@@ -20,7 +20,7 @@ fn with_choices(mut p: ParamDef, labels: Vec<String>) -> ParamDef {
 }
 
 fn definition() -> NodeKindDef {
-    let mut def = NodeKindDef::new("channels.midi_out", "channels")
+    let def = NodeKindDef::new("channels.midi_out", "channels")
         // Optional: unlinking it must still evaluate the node, which then releases its notes.
         .with_optional_input("input", PortType::Channels)
         .with_output("output", PortType::Channels)
@@ -30,6 +30,11 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("max_rate", ParamValue::Float(60.0)).range(1.0, 1000.0).unit("Hz"))
         .with_param(ParamDef::new("deadband", ParamValue::Float(0.0)).range(0.0, 0.5))
         .with_param(ParamDef::new("note_length", ParamValue::Float(100.0)).range(1.0, 10000.0).unit("ms"));
+    mapping_rows(def)
+}
+
+/// Adds the [`ROWS`] mapping rows (`m<n>_*`), shared with `ableton.control`.
+pub(super) fn mapping_rows(mut def: NodeKindDef) -> NodeKindDef {
     let types = vec![
         projekt_i18n::t!("node.channels.midi_out.type.cc7"),
         projekt_i18n::t!("node.channels.midi_out.type.cc14"),

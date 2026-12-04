@@ -21,7 +21,7 @@ use crate::{Context, OpResult, Operator, Params, operator};
 /// Delay between two attempts to open a port (and two checks that it is still there).
 const RETRY: Duration = Duration::from_secs(2);
 /// Number of mapping rows (the one of the node definition).
-const ROWS: usize = 16;
+pub(super) const ROWS: usize = 16;
 /// Name of the port when `port_name` is empty.
 const DEFAULT_NAME: &str = "Projekt";
 
@@ -108,8 +108,8 @@ fn byte(value: i32, min: u8, max: u8) -> u8 {
     value.clamp(i32::from(min), i32::from(max)) as u8
 }
 
-/// The mapping rows of the parameters.
-fn rows(params: &Params<'_>) -> Vec<MappingConfig> {
+/// The mapping rows of the parameters (shared with `ableton.control`).
+pub(super) fn rows(params: &Params<'_>) -> Vec<MappingConfig> {
     (1..=ROWS)
         .map(|n| {
             let id = |field: &str| format!("m{n}_{field}");
@@ -129,13 +129,23 @@ fn rows(params: &Params<'_>) -> Vec<MappingConfig> {
         .collect()
 }
 
+/// Shared settings and solo row of the parameters (shared with `ableton.control`).
+pub(super) fn settings(params: &Params<'_>) -> (Settings, usize) {
+    let settings = Settings {
+        deadband: params.float("deadband").clamp(0.0, 0.5),
+        max_rate: params.float("max_rate"),
+        note_length: Duration::from_secs_f32(params.float("note_length").clamp(1.0, 60_000.0) / 1000.0),
+    };
+    (settings, usize::try_from(params.int("solo")).unwrap_or(0).min(ROWS))
+}
+
 /// Row numbers (1-based) joined for a message.
 fn numbers(rows: impl Iterator<Item = usize>) -> String {
     rows.map(|i| (i + 1).to_string()).collect::<Vec<_>>().join(", ")
 }
 
-/// What the node says about its mappings.
-fn describe(configs: &[MappingConfig], channels: &[(String, f32)], solo: usize) -> Vec<String> {
+/// What the node says about its mappings (shared with `ableton.control`).
+pub(super) fn describe(configs: &[MappingConfig], channels: &[(String, f32)], solo: usize) -> Vec<String> {
     let mut lines = Vec::new();
     let used = |c: &MappingConfig| c.enabled && !c.source.trim().is_empty();
     let count = configs.iter().filter(|c| used(c)).count();
@@ -267,12 +277,7 @@ impl Operator for MidiOut {
         let wanted = Wanted::new(ctx.params.int("port_mode"), &ctx.params.text("port_name"));
         self.maintain(&wanted, now);
         let configs = rows(&ctx.params);
-        let solo = usize::try_from(ctx.params.int("solo")).unwrap_or(0).min(ROWS);
-        let settings = Settings {
-            deadband: ctx.params.float("deadband").clamp(0.0, 0.5),
-            max_rate: ctx.params.float("max_rate"),
-            note_length: Duration::from_secs_f32(ctx.params.float("note_length").clamp(1.0, 60_000.0) / 1000.0),
-        };
+        let (settings, solo) = settings(&ctx.params);
         // Without a port nothing advances: every value is due when it opens.
         if let Some(port) = self.port.as_mut() {
             let mut out = Vec::new();

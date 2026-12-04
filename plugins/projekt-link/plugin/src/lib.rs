@@ -3,12 +3,15 @@
 //! - "Projekt Link FX" (stereo audio effect, signal unchanged, sends RMS and peak, and the band
 //!   analysis of the track sound when its "analysis" parameter is on)
 //! - "Projekt Link Master" (stereo audio effect for the Master track: scene, black, capture, audio stream)
+//! - "Projekt Link Control" (instrument with MIDI output: plays the CCs and notes Projekt sends back)
 //!
 //! In `process()`: no allocation, no lock, no network. Everything goes through
 //! `projekt_link_core::Emitter` (fixed-capacity SPSC queue) to a UDP sending thread.
 
 use nih_plug::prelude::*;
-use projekt_link_core::{Emitter, Frame, Kind, MasterApi, MasterState, SenderHandle, TransportSnapshot};
+use projekt_link_core::{
+    ControlMessage, ControlPlayer, ControlThread, Emitter, Frame, Kind, MasterApi, MasterState, SenderHandle, TransportSnapshot,
+};
 use std::num::NonZeroU32;
 use nih_plug_egui::EguiState;
 use std::sync::{Arc, Mutex, RwLock};
@@ -521,4 +524,128 @@ impl Vst3Plugin for ProjektLinkMaster {
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Tools];
 }
 
-nih_export_vst3!(ProjektLinkNotes, ProjektLinkFx, ProjektLinkMaster);
+// ---------------------------------------------------------------- Control
+
+/// Parameters of the Control plugin: the slot only (same id as the other plugins).
+///
+/// The last CC values are not mirrored to display parameters: nih-plug has no output-only
+/// parameter, and a plugin can only change its own parameters through the editor's context.
+#[derive(Params)]
+pub struct ControlParams {
+    #[id = "slot"]
+    pub slot: IntParam,
+}
+
+impl Default for ControlParams {
+    fn default() -> Self {
+        Self { slot: IntParam::new(projekt_i18n::t!("plugin.param.slot"), 1, IntRange::Linear { min: 1, max: 16 }) }
+    }
+}
+
+/// MIDI event of nih-plug for a control message (`Ack` and `Panic` never reach it).
+fn midi_event(timing: u32, m: ControlMessage) -> Option<NoteEvent<()>> {
+    Some(match m {
+        ControlMessage::Note { channel, note, velocity: 0 } => {
+            NoteEvent::NoteOff { timing, voice_id: None, channel, note, velocity: 0.0 }
+        }
+        ControlMessage::Note { channel, note, velocity } => {
+            NoteEvent::NoteOn { timing, voice_id: None, channel, note, velocity: f32::from(velocity) / 127.0 }
+        }
+        ControlMessage::Cc { channel, controller, value } => {
+            NoteEvent::MidiCC { timing, channel, cc: controller, value: f32::from(value) / 127.0 }
+        }
+        ControlMessage::Bend { channel, value } => {
+            NoteEvent::MidiPitchBend { timing, channel, value: f32::from(value) / 16383.0 }
+        }
+        ControlMessage::Pressure { channel, value } => {
+            NoteEvent::MidiChannelPressure { timing, channel, pressure: f32::from(value) / 127.0 }
+        }
+        ControlMessage::Program { channel, program } => NoteEvent::MidiProgramChange { timing, channel, program },
+        ControlMessage::Ack | ControlMessage::Panic => return None,
+    })
+}
+
+pub struct ProjektLinkControl {
+    params: Arc<ControlParams>,
+    player: Option<ControlPlayer>,
+    _thread: Option<ControlThread>,
+}
+
+impl Default for ProjektLinkControl {
+    fn default() -> Self {
+        Self { params: Arc::new(ControlParams::default()), player: None, _thread: None }
+    }
+}
+
+impl Plugin for ProjektLinkControl {
+    const NAME: &'static str = "Projekt Link Control";
+    const VENDOR: &'static str = "Projekt";
+    const URL: &'static str = "";
+    const EMAIL: &'static str = "";
+    const VERSION: &'static str = env!("CARGO_PKG_VERSION");
+
+    const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
+        main_input_channels: None,
+        main_output_channels: NonZeroU32::new(2),
+        ..AudioIOLayout::const_default()
+    }];
+    const MIDI_INPUT: MidiConfig = MidiConfig::None;
+    const MIDI_OUTPUT: MidiConfig = MidiConfig::MidiCCs;
+    const SAMPLE_ACCURATE_AUTOMATION: bool = false;
+
+    type SysExMessage = ();
+    type BackgroundTask = ();
+
+    fn params(&self) -> Arc<dyn Params> {
+        self.params.clone()
+    }
+
+    fn initialize(
+        &mut self,
+        _layout: &AudioIOLayout,
+        _config: &BufferConfig,
+        _context: &mut impl InitContext<Self>,
+    ) -> bool {
+        if self.player.is_none() {
+            if let Ok((player, thread)) = projekt_link_core::start_control(self.params.slot.value() as u8) {
+                self.player = Some(player);
+                self._thread = Some(thread);
+            }
+        }
+        true
+    }
+
+    fn deactivate(&mut self) {
+        if let Some(p) = self.player.as_mut() {
+            p.deactivate();
+        }
+    }
+
+    fn process(
+        &mut self,
+        buffer: &mut Buffer,
+        _auxiliary: &mut AuxiliaryBuffers,
+        context: &mut impl ProcessContext<Self>,
+    ) -> ProcessStatus {
+        for channel in buffer.as_slice() {
+            channel.fill(0.0);
+        }
+        let slot = self.params.slot.value() as u8;
+        if let Some(p) = self.player.as_mut() {
+            p.process(buffer.samples() as u32, slot, |timing, m| {
+                if let Some(e) = midi_event(timing, m) {
+                    context.send_event(e);
+                }
+            });
+        }
+        // Keeps running without input: the messages come from the network.
+        ProcessStatus::KeepAlive
+    }
+}
+
+impl Vst3Plugin for ProjektLinkControl {
+    const VST3_CLASS_ID: [u8; 16] = *b"ProjektLinkCtrl_";
+    const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Tools];
+}
+
+nih_export_vst3!(ProjektLinkNotes, ProjektLinkFx, ProjektLinkMaster, ProjektLinkControl);
