@@ -28,6 +28,8 @@ pub mod points;
 pub mod ply;
 // Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
 pub mod hands;
+// Ultraleap LeapC, loaded at run time by the Leap Motion node.
+pub mod leapc;
 mod render3d;
 mod operator;
 mod fullscreen;
