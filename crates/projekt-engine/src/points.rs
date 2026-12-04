@@ -25,7 +25,7 @@
 use std::rc::Rc;
 
 use crate::geometry::{Geometry, Mesh, Vertex};
-use crate::splats::SplatCloud;
+use crate::splats::{SH_C0, SplatCloud, linear_to_srgb};
 
 /// Number of points from which the functions run on several threads.
 pub const PARALLEL_THRESHOLD: usize = 50_000;
@@ -141,6 +141,92 @@ pub fn filter_fade(g: &Geometry, weight: impl Fn(usize, [f32; 3]) -> f32 + Sync)
             rotations: gather(&s.rotations, &kept),
             opacities: parallel_map(&kept, |_, &i| (s.opacities[i as usize] * weights[i as usize].min(1.0)).clamp(0.0, 1.0)),
             dc: gather(&s.dc, &kept),
+            rest,
+        }
+    });
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+}
+
+/// What [`filter_style`] changes on a kept point.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointStyle {
+    /// New position (local space).
+    pub position: [f32; 3],
+    /// Linear RGB mixed into the color.
+    pub tint: [f32; 3],
+    /// Proportion of `tint` in the final color, `[0, 1]`; 0 leaves the color untouched.
+    pub amount: f32,
+    /// Proportion of the missing alpha that is added (after the weight), `[0, 1]`.
+    pub boost: f32,
+}
+
+impl PointStyle {
+    /// Only the position: color and alpha unchanged.
+    pub fn at(position: [f32; 3]) -> Self {
+        Self { position, tint: [0.0; 3], amount: 0.0, boost: 0.0 }
+    }
+
+    fn apply(&self, color: [f32; 4], weight: f32) -> [f32; 4] {
+        let t = self.amount.clamp(0.0, 1.0);
+        let rgb: [f32; 3] = std::array::from_fn(|k| color[k] + (self.tint[k] - color[k]) * t);
+        let alpha = (color[3] * weight.min(1.0)).clamp(0.0, 1.0);
+        [rgb[0], rgb[1], rgb[2], alpha + (1.0 - alpha) * self.boost.clamp(0.0, 1.0)]
+    }
+}
+
+/// [`filter_fade`] that also restyles the kept points: `style(index, position)` moves, tints
+/// and brightens a point whose `weight` is above 0 (it is not called for the removed ones).
+/// `index` is the index in the input. A tinted splat loses its view-dependent terms. A mesh
+/// without colors gets some only if one of its vertices is faded, tinted or boosted.
+pub fn filter_style(
+    g: &Geometry,
+    weight: impl Fn(usize, [f32; 3]) -> f32 + Sync,
+    style: impl Fn(usize, [f32; 3]) -> PointStyle + Sync,
+) -> Geometry {
+    let mesh = &g.mesh;
+    let view = VertexView::of(mesh);
+    let weights = parallel_map(&mesh.vertices, |i, v| weight(i, v.position));
+    let kept = kept_indices(&weights);
+    let styles = parallel_map(&kept, |_, &i| style(i as usize, view.vertices[i as usize].position));
+    let vertices = parallel_map(&kept, |k, &i| Vertex { position: styles[k].position, ..view.vertices[i as usize] });
+    let recolored = kept.iter().zip(&styles).any(|(&i, s)| weights[i as usize] < 1.0 || s.amount > 0.0 || s.boost > 0.0);
+    let colors = (recolored || view.colors.is_some())
+        .then(|| parallel_map(&kept, |k, &i| styles[k].apply(view.colors.map_or([1.0; 4], |c| c[i as usize]), weights[i as usize])));
+    let splats = g.splats.as_deref().map(|s| {
+        let base = mesh.vertices.len();
+        let weights = parallel_map(&s.positions, |i, p| weight(base + i, *p));
+        let kept = kept_indices(&weights);
+        let styles = parallel_map(&kept, |_, &i| style(base + i as usize, s.positions[i as usize]));
+        let mut rest = match s.rest_len() {
+            0 => Vec::new(),
+            9 => gather_rows::<9>(&s.rest, &kept),
+            24 => gather_rows::<24>(&s.rest, &kept),
+            _ => gather_rows::<45>(&s.rest, &kept),
+        };
+        // Same rewrite as `SplatCloud::set_linear_color`, on several threads.
+        let dc = parallel_map(&kept, |k, &i| {
+            let i = i as usize;
+            if styles[k].amount <= 0.0 {
+                return s.dc[i];
+            }
+            let c = s.linear_color(i);
+            let new = styles[k].apply([c[0], c[1], c[2], 1.0], 1.0);
+            [new[0], new[1], new[2]].map(|c| (linear_to_srgb(c) - 0.5) / SH_C0)
+        });
+        let n = s.rest_len();
+        for (k, _) in styles.iter().enumerate().filter(|(_, st)| st.amount > 0.0) {
+            rest[k * n..(k + 1) * n].fill(0.0);
+        }
+        SplatCloud {
+            sh_degree: s.sh_degree,
+            positions: parallel_map(&styles, |_, st| st.position),
+            scales: gather(&s.scales, &kept),
+            rotations: gather(&s.rotations, &kept),
+            opacities: parallel_map(&kept, |k, &i| {
+                let i = i as usize;
+                styles[k].apply([0.0, 0.0, 0.0, s.opacities[i]], weights[i])[3]
+            }),
+            dc,
             rest,
         }
     });
@@ -302,7 +388,7 @@ pub fn parallel_map<T: Sync, U: Send>(src: &[T], f: impl Fn(usize, &T) -> U + Sy
 mod tests {
     use super::*;
     use crate::geometry::{Instance, cube, translation};
-    use crate::splats::{SH_C0, srgb_to_linear};
+    use crate::splats::srgb_to_linear;
 
     fn vertex(p: [f32; 3]) -> Vertex {
         Vertex { position: p, normal: [0.0; 3], uv: [0.0; 2] }
