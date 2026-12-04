@@ -124,6 +124,14 @@ Sauf mention contraire, les scénarios utilisent `examples/v3/soleil.projekt`.
   « CRT » (lignes de balayage, masque de phosphore). Ni l'un ni l'autre ne doit être noir. Les
   miniatures des nœuds de géométrie restent vides : leur aperçu ne dessine que des triangles.
   Les deux PLY sont régénérés par `python3 -I scripts/gui-test/points/generate.py`.
+- `scripts/gui-test/hands.scenario` (projet `hands/hands.projekt`) : un **Leap Motion** en mode
+  démonstration (aucun capteur ni service Ultraleap nécessaire), dont la sortie `skeleton` (fond
+  noir opaque) alimente un **Flou** au rayon lié au canal `l_pinch`, puis un **Composite** en
+  addition (le squelette net sur son halo) et la sortie écran. La dernière capture,
+  `18-wait-2.png`, montre dans la visionneuse le squelette des deux mains (gauche bleue, droite
+  orange) ; exemple dans `docs/gui-test/hands/squelette.png`. La pose dépend de l'instant de la
+  boucle de démonstration (la main droite disparaît 0,5 s toutes les 8 s). Le scénario n'a pas de
+  nœud **Sortie MIDI** : il créerait un vrai port ALSA sur la machine.
 - `scripts/gui-test/points-drop.scenario` (projet vide) : dépose les deux PLY ; l'en-tête du fichier
   choisit « Import nuage de points » ou « Import Gaussian splats » (les nœuds portent le nom du
   fichier).
