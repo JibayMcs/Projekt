@@ -134,6 +134,9 @@ pub struct Render3dConfig {
     pub comparison: wgpu::CompareFunction,
     /// Second color target of the same format (location 1), for example the glow emission.
     pub second_target: bool,
+    /// Premultiplied alpha blending (`src + dst * (1 - src.a)`, color and alpha), for
+    /// transparent primitives drawn back to front (the Gaussian splats). Ignored if `additive`.
+    pub premultiplied: bool,
 }
 
 impl Render3dConfig {
@@ -151,6 +154,7 @@ impl Render3dConfig {
             depth_write: true,
             comparison: wgpu::CompareFunction::Less,
             second_target: false,
+            premultiplied: false,
         }
     }
 }
@@ -215,16 +219,19 @@ impl Render3dPipeline {
             .zip(&attributes)
             .map(|(d, a)| Some(wgpu::VertexBufferLayout { array_stride: d.stride, step_mode: d.step, attributes: a }))
             .collect();
+        let blend = |dst_factor| {
+            let component = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
+            wgpu::BlendState { color: component, alpha: component }
+        };
         let target = Some(wgpu::ColorTargetState {
             format: config.format,
-            blend: config.additive.then(|| {
-                let additive = wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::One,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                };
-                wgpu::BlendState { color: additive, alpha: additive }
-            }),
+            blend: if config.additive {
+                Some(blend(wgpu::BlendFactor::One))
+            } else if config.premultiplied {
+                Some(blend(wgpu::BlendFactor::OneMinusSrcAlpha))
+            } else {
+                None
+            },
             write_mask: wgpu::ColorWrites::ALL,
         });
         let targets: Vec<Option<wgpu::ColorTargetState>> =
@@ -381,6 +388,23 @@ impl Render3dPipeline {
             }
             None => pass.draw(0..draw.vertex_count, instances),
         }
+    }
+
+    /// Draws into an already open pass with the arguments of `indirect` (a buffer with
+    /// `INDIRECT` usage holding `[vertex_count, instance_count, first_vertex, first_instance]`
+    /// as `u32` at `offset`), without vertex buffers.
+    pub fn draw_indirect_into(
+        &self,
+        device: &wgpu::Device,
+        pass: &mut wgpu::RenderPass<'_>,
+        bindings: &[Binding<'_>],
+        indirect: &wgpu::Buffer,
+        offset: u64,
+    ) {
+        let binding = bind_group(device, &self.layout, &self.types, bindings);
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &binding, &[]);
+        pass.draw_indirect(indirect, offset);
     }
 }
 
