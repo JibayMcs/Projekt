@@ -3587,6 +3587,9 @@ fn extensions_file(kind: &str) -> &'static [&'static str] {
         "audio.player" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
         "audio.analysis" => &["mp3", "wav", "flac", "ogg"],
         "geometry.import_gltf" => &["gltf", "glb"],
+        "geometry.import_obj" => &["obj"],
+        "geometry.import_point_cloud" => &["ply", "xyz", "pts", "txt", "csv", "las", "laz"],
+        "geometry.import_splats" => &["ply", "splat", "spz"],
         _ => &[],
     }
 }
