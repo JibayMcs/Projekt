@@ -27,7 +27,7 @@ use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
 use crate::material::{LightKind, Light, Material, RenderMode, ShaderKind};
-use crate::geometry::Mesh;
+use crate::geometry::{Mesh, Vertex};
 use crate::operator::NodeTexture;
 use crate::fullscreen::{Uniforms, header};
 use crate::render3d::{Camera, Render3dConfig, Draw, Target3d, VertexLayout, ScenePass, Render3dPipeline};
@@ -438,11 +438,48 @@ fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
 
 /// Vertex order of a mesh whose vertices are not shared, for the wireframe (three vertices per
 /// triangle) and the points (six per vertex).
-fn unshared_order(mesh: &Mesh, mode: RenderMode) -> impl Iterator<Item = usize> + '_ {
+/// Vertex order of the wireframe and points modes, holding at most `max_vertices`: past it,
+/// every n-th triangle or point is kept so the buffer stays under the device limit.
+fn unshared_order(mesh: &Mesh, mode: RenderMode, max_vertices: usize) -> impl Iterator<Item = usize> + '_ {
     let wire = mode == RenderMode::Wireframe;
-    let triangles = wire.then(|| mesh.indices.iter().map(|&i| i as usize));
-    let points = (!wire).then(|| (0..mesh.vertices.len()).flat_map(|i| std::iter::repeat_n(i, 6)));
+    let per = if wire { 3 } else { 6 };
+    let primitives = if wire { mesh.indices.len() / 3 } else { mesh.vertices.len() };
+    let step = primitives.div_ceil((max_vertices / per).max(1)).max(1);
+    let triangles = wire.then(|| {
+        (0..primitives).step_by(step).flat_map(move |t| (0..3).map(move |k| mesh.indices[t * 3 + k] as usize))
+    });
+    let points = (!wire).then(|| (0..primitives).step_by(step).flat_map(|i| std::iter::repeat_n(i, 6)));
     triangles.into_iter().flatten().chain(points.into_iter().flatten())
+}
+
+/// Vertices and colors of the wireframe and points modes, in [`unshared_order`].
+fn unshared_streams(mesh: &Mesh, mode: RenderMode, max_vertices: usize) -> (Vec<Vertex>, Vec<[u16; 4]>) {
+    if mode == RenderMode::Wireframe {
+        let vertices = unshared_order(mesh, mode, max_vertices).map(|i| mesh.vertices[i]).collect();
+        return (vertices, mesh.color_stream(unshared_order(mesh, mode, max_vertices)));
+    }
+    // Points: a plain loop, several times faster than the iterator chain on big clouds that
+    // are rebuilt every frame.
+    let n = mesh.vertices.len();
+    let step = n.div_ceil((max_vertices / 6).max(1)).max(1);
+    let kept = n.div_ceil(step);
+    let mut vertices = Vec::with_capacity(kept * 6);
+    let mut colors = Vec::with_capacity(kept * 6);
+    let source = mesh.vertex_colors();
+    for i in (0..n).step_by(step) {
+        let v = mesh.vertices[i];
+        vertices.extend_from_slice(&[v; 6]);
+        let c = source.map_or([u16::MAX; 4], |c| crate::geometry::color_to_unorm16(c[i]));
+        colors.extend_from_slice(&[c; 6]);
+    }
+    (vertices, colors)
+}
+
+/// Largest vertex count of an unshared buffer (32 bytes per vertex) the device accepts.
+fn unshared_budget(device: &wgpu::Device) -> usize {
+    let limits = device.limits();
+    let bytes = limits.max_buffer_size.min(u64::from(u32::MAX));
+    (bytes / 32) as usize
 }
 
 #[derive(Default)]
@@ -659,20 +696,36 @@ impl Render3d {
             let unshared = (mode != RenderMode::Surface).then(|| {
                 let found = self.unshared.iter().position(|u| u.mode == mode && Rc::ptr_eq(&u.mesh, &g.mesh));
                 let index = found.unwrap_or_else(|| {
-                    let vertices: Vec<_> = unshared_order(&g.mesh, mode).map(|i| g.mesh.vertices[i]).collect();
-                    let colors = g.mesh.color_stream(unshared_order(&g.mesh, mode));
+                    let (vertices, colors) = unshared_streams(&g.mesh, mode, unshared_budget(device));
+                    let (vertex_bytes, color_bytes): (&[u8], &[u8]) = (bytemuck::cast_slice(&vertices), bytemuck::cast_slice(&colors));
+                    // An animated cloud is a new mesh every frame: the buffers of the previous
+                    // frame's mesh are rewritten in place instead of allocating new ones.
+                    let stale = self.unshared.iter().position(|u| {
+                        !u.used
+                            && u.mode == mode
+                            && u.buffer.size() >= vertex_bytes.len() as u64
+                            && u.colors.size() >= color_bytes.len() as u64
+                    });
+                    if let Some(i) = stale {
+                        let u = &mut self.unshared[i];
+                        ctx.queue.write_buffer(&u.buffer, 0, vertex_bytes);
+                        ctx.queue.write_buffer(&u.colors, 0, color_bytes);
+                        u.mesh = g.mesh.clone();
+                        u.count = vertices.len() as u32;
+                        return i;
+                    }
                     let create = |label: &str, bytes: &[u8]| {
                         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                             label: Some(label),
                             contents: bytes,
-                            usage: wgpu::BufferUsages::VERTEX,
+                            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                         })
                     };
                     self.unshared.push(UnsharedMesh {
                         mesh: g.mesh.clone(),
                         mode,
-                        buffer: create("projekt.unshared_vertices", bytemuck::cast_slice(&vertices)),
-                        colors: create("projekt.unshared_colors", bytemuck::cast_slice(&colors)),
+                        buffer: create("projekt.unshared_vertices", vertex_bytes),
+                        colors: create("projekt.unshared_colors", color_bytes),
                         count: vertices.len() as u32,
                         used: false,
                     });
@@ -1036,6 +1089,17 @@ mod tests {
     use crate::Engine;
     use crate::tests::*;
     use projekt_graph::{Graph, History, NodeId, ParamValue};
+
+    #[test]
+    fn a_cloud_too_big_for_the_device_keeps_every_nth_point() {
+        let mesh = crate::geometry::Mesh::points(vec![crate::geometry::Vertex::default(); 1000], None);
+        assert_eq!(unshared_order(&mesh, RenderMode::Points, usize::MAX).count(), 6000);
+        let kept: Vec<_> = unshared_order(&mesh, RenderMode::Points, 600).collect();
+        assert!(kept.len() <= 600 && kept.len() >= 500, "{}", kept.len());
+        assert_eq!(&kept[..12], &[0, 0, 0, 0, 0, 0, 10, 10, 10, 10, 10, 10]);
+        let (vertices, colors) = unshared_streams(&mesh, RenderMode::Points, 600);
+        assert_eq!((vertices.len(), colors.len()), (kept.len(), kept.len()));
+    }
 
     /// Sphere of radius 1 placed at (x, y, z), with an emissive material of the given color.
     fn emissive_object(g: &mut History, position: [f32; 3], color: [f32; 4]) -> NodeId {

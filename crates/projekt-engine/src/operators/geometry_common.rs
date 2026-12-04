@@ -201,7 +201,7 @@ fn fs(i: S) -> @location(0) vec4<f32> {
 "#;
 
 /// Points drawn by the preview of a point cloud or of splats.
-const PREVIEW_POINTS_MAX: usize = 200_000;
+const PREVIEW_POINTS_MAX: usize = 60_000;
 /// Splats less opaque than this are left out of the preview (floaters, haze).
 const PREVIEW_OPACITY_MIN: f32 = 0.2;
 
@@ -212,6 +212,9 @@ struct PointsPreview {
     splats: Option<Rc<crate::splats::SplatCloud>>,
     buffer: wgpu::Buffer,
     count: u32,
+    /// Vertices and splats of the source: while they stay the same (an animated cloud), the
+    /// framing is kept, so that the preview does not jitter nor sort every frame.
+    source_len: (usize, usize),
     /// Framing in local space: center and radius of the 2 % to 98 % percentile box, so that a
     /// few far floaters do not shrink the scan to a dot.
     center: [f32; 3],
@@ -259,8 +262,10 @@ fn robust_sphere(points: &[[f32; 7]]) -> Option<([f32; 3], f32)> {
         if axis.is_empty() {
             return None;
         }
-        axis.sort_unstable_by(f32::total_cmp);
-        let at = |q: f32| axis[((axis.len() - 1) as f32 * q).round() as usize];
+        let mut at = |q: f32| {
+            let rank = ((axis.len() - 1) as f32 * q).round() as usize;
+            *axis.select_nth_unstable_by(rank, f32::total_cmp).1
+        };
         low[k] = at(0.02);
         high[k] = at(0.98);
     }
@@ -363,25 +368,36 @@ impl Preview {
         });
         if !fresh {
             let points = sample_points(g);
-            let Some((center, radius)) = robust_sphere(&points) else {
-                self.points = None;
-                ctx.clear(&output.view, background);
-                return Ok(());
-            };
-            use wgpu::util::DeviceExt;
-            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("geometry.preview.points"),
-                contents: bytemuck::cast_slice(&points),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-            self.points = Some(PointsPreview {
-                mesh: g.mesh.clone(),
-                splats: g.splats.clone(),
-                buffer,
-                count: points.len() as u32,
-                center,
-                radius,
-            });
+            let source_len = (g.mesh.vertices.len(), g.splats.as_ref().map_or(0, |s| s.len()));
+            let bytes: &[u8] = bytemuck::cast_slice(&points);
+            // An animated cloud: same size as before, the framing and the buffer are reused.
+            if let Some(p) = self.points.as_mut().filter(|p| p.source_len == source_len && p.buffer.size() >= bytes.len() as u64) {
+                ctx.queue.write_buffer(&p.buffer, 0, bytes);
+                p.mesh = g.mesh.clone();
+                p.splats = g.splats.clone();
+                p.count = points.len() as u32;
+            } else {
+                let Some((center, radius)) = robust_sphere(&points) else {
+                    self.points = None;
+                    ctx.clear(&output.view, background);
+                    return Ok(());
+                };
+                use wgpu::util::DeviceExt;
+                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("geometry.preview.points"),
+                    contents: bytes,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                });
+                self.points = Some(PointsPreview {
+                    mesh: g.mesh.clone(),
+                    splats: g.splats.clone(),
+                    buffer,
+                    count: points.len() as u32,
+                    source_len,
+                    center,
+                    radius,
+                });
+            }
         }
         let p = self.points.as_ref().expect("points preview");
 
