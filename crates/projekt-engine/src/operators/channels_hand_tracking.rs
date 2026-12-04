@@ -83,15 +83,21 @@ impl HandSource for CameraHands {
             self.worker = Some(HandWorker::spawn()?);
         }
 
-        // 1. Latest result.
+        // 1. Latest result. An inference error is kept and returned once the steps 2 and 3 ran,
+        // so that the image in hand is still submitted and read back.
         let mut frame = None;
+        let mut failure = None;
         if let Some(outcome) = self.worker.as_ref().and_then(HandWorker::latest) {
             self.results.push(now);
             let ms = outcome.inference.as_secs_f32() * 1000.0;
             self.inference_ms = if self.inference_ms > 0.0 { self.inference_ms + (ms - self.inference_ms) * 0.2 } else { ms };
-            let f = outcome.frame?;
-            self.hands = f.hands.len();
-            frame = Some(f);
+            match outcome.frame {
+                Ok(f) => {
+                    self.hands = f.hands.len();
+                    frame = Some(f);
+                }
+                Err(e) => failure = Some(e),
+            }
         }
         self.results.retain(|t| now.duration_since(*t) <= Duration::from_secs(1));
 
@@ -113,7 +119,10 @@ impl HandSource for CameraHands {
         // 3. Readback of the current image (dropped by the readback ring when it is full).
         let size = analysis_size(input.width, input.height);
         self.readback.encode(ctx, &input.view, size, PixelLayout::Rgba)?;
-        Ok(frame)
+        match failure {
+            Some(e) => Err(e),
+            None => Ok(frame),
+        }
     }
 
     fn info(&self) -> Option<String> {

@@ -46,3 +46,5 @@ node.channels.midi_out.info.invalid_cc14 = "Associations ignorées (CC 14 bits :
 node.channels.midi_out.info.missing_channel = "Canal source absent de l'entrée, associations : {rows}"
 node.channels.midi_out.info.solo = "Solo : seule l'association {n} envoie"
 node.channels.midi_out.error.init = "MIDI indisponible : {e}"
+node.channels.midi_out.error.send = "Envoi MIDI échoué (des messages n'ont pas été envoyés) : {e}"
+node.channels.midi_out.error.close = "Arrêt des notes MIDI échoué, des notes peuvent rester tenues sur le synthé : {e}"

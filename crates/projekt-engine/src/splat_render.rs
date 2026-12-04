@@ -666,8 +666,31 @@ struct Entry {
     occurrence: usize,
     uploaded: Rc<Uploaded>,
     work: Workspace,
+    /// Per instance transforms (`INSTANCE_WORDS` words each), written at every re-sort. The buffer
+    /// grows with the instances and is reused otherwise.
+    instances: wgpu::Buffer,
+    instance_capacity: usize,
     sorted: Option<u64>,
     used: bool,
+}
+
+/// Words per instance in the instance buffer: the view matrix (16), the color (4) and the
+/// local camera position (4).
+const INSTANCE_WORDS: usize = 24;
+
+/// Capacity (in instances) to grow the instance buffer to, if `needed` instances do not fit in
+/// `current`: the larger of `needed` and twice `current`, so that growth is rare.
+fn grown_instance_capacity(current: usize, needed: usize) -> Option<usize> {
+    (needed > current).then(|| needed.max(current * 2))
+}
+
+fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("projekt.splats.instances"),
+        size: (capacity.max(1) * INSTANCE_WORDS * 4) as u64,
+        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 /// What the splats are seen through.
@@ -685,6 +708,8 @@ pub(crate) struct SplatRenderer {
     entries: Vec<Entry>,
     /// Number of re-sorts since creation (to check that a still view is not sorted again).
     pub(crate) sorts: u64,
+    /// Number of instance buffers created since creation (to check that they are reused).
+    pub(crate) instance_allocations: u64,
 }
 
 /// Inverse of an affine matrix (columns); `None` if singular.
@@ -728,6 +753,7 @@ impl SplatRenderer {
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         g: &Geometry,
         occurrence: usize,
@@ -754,11 +780,14 @@ impl SplatRenderer {
                     Some(e) => e.uploaded.clone(),
                     None => Rc::new(upload(device, cloud)),
                 };
+                self.instance_allocations += 1;
                 self.entries.push(Entry {
                     cloud: cloud.clone(),
                     occurrence,
                     uploaded,
                     work: Workspace::new(device, total),
+                    instances: instance_buffer(device, 1),
+                    instance_capacity: 1,
                     sorted: None,
                     used: false,
                 });
@@ -813,9 +842,14 @@ impl SplatRenderer {
         entry.sorted = Some(fingerprint);
         self.sorts += 1;
 
+        if let Some(capacity) = grown_instance_capacity(entry.instance_capacity, g.instances.len()) {
+            entry.instances = instance_buffer(device, capacity);
+            entry.instance_capacity = capacity;
+            self.instance_allocations += 1;
+        }
+        queue.write_buffer(&entry.instances, 0, bytemuck::cast_slice(&instances));
         let work = &entry.work;
         let up = &entry.uploaded;
-        let instance_buffer = storage(device, "projekt.splats.instances", bytemuck::cast_slice(&instances));
         encoder.clear_buffer(&work.counter, 0, None);
         kernels.preprocess.execute(
             device,
@@ -826,7 +860,7 @@ impl SplatRenderer {
                 Binding::Storage(&up.sh[0]),
                 Binding::Storage(&up.sh[1]),
                 Binding::Storage(&up.sh[2]),
-                Binding::Storage(&instance_buffer),
+                Binding::Storage(&entry.instances),
                 Binding::Storage(&work.projected),
                 Binding::Storage(&work.pairs[0]),
                 Binding::Storage(&work.counter),
@@ -864,6 +898,47 @@ mod tests {
             assert!((back - v).abs() <= v.abs() * 1e-3 + 6e-8, "{v} -> {back}");
         }
         assert_eq!(crate::f16_to_f32(f32_to_f16(1e9)), 65504.0, "clamped to the largest half");
+    }
+
+    #[test]
+    fn splat_instance_buffer_grows_by_steps_and_is_reused() {
+        assert_eq!(grown_instance_capacity(4, 3), None, "fits: reused");
+        assert_eq!(grown_instance_capacity(4, 4), None, "fits exactly: reused");
+        assert_eq!(grown_instance_capacity(4, 5), Some(8), "doubled");
+        assert_eq!(grown_instance_capacity(4, 100), Some(100), "needed size when larger");
+        assert_eq!(grown_instance_capacity(0, 1), Some(1));
+    }
+
+    /// Re-sorts for a moving camera reuse the instance buffer: no allocation after the first view.
+    #[test]
+    fn splat_instance_buffer_is_reused_across_re_sorts() {
+        let Some(e) = engine() else { return };
+        let (device, queue) = (e.device(), e.queue());
+        let mut cloud = crate::splats::SplatCloud::new(0);
+        for i in 0..50 {
+            cloud.push([i as f32 * 0.1, 0.0, 0.0], [0.05; 3], [1.0, 0.0, 0.0, 0.0], 1.0, [0.5; 3], &[]);
+        }
+        let mut g = crate::geometry::Geometry::from_splats(cloud);
+        g.instances = vec![crate::geometry::Instance::identity(); 3];
+        let mut renderer = SplatRenderer::default();
+        let prepare_at = |renderer: &mut SplatRenderer, azimuth: f32| {
+            let camera = crate::render3d::Camera::orbit([0.0; 3], 5.0, azimuth, 10.0, 45.0, 16.0 / 9.0);
+            let view = SplatView { camera: &camera, viewport: [64, 36], fog: [0.0; 4] };
+            renderer.begin_frame();
+            let mut enc = device.create_command_encoder(&Default::default());
+            let index = renderer.prepare(device, queue, &mut enc, &g, 0, &view).expect("prepare");
+            queue.submit(Some(enc.finish()));
+            renderer.end_frame();
+            index
+        };
+        assert!(prepare_at(&mut renderer, 0.0).is_some());
+        let allocations = renderer.instance_allocations;
+        let sorts = renderer.sorts;
+        for azimuth in [5.0, 10.0, 15.0] {
+            assert!(prepare_at(&mut renderer, azimuth).is_some());
+        }
+        assert_eq!(renderer.sorts, sorts + 3, "each moved view is sorted again");
+        assert_eq!(renderer.instance_allocations, allocations, "the instance buffer is reused");
     }
 
     #[test]

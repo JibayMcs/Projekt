@@ -95,12 +95,26 @@ impl Port {
         Ok(Some(Self { name: names[index].clone(), connection }))
     }
 
-    fn send(&mut self, messages: &[Message]) {
-        for message in messages {
-            let (bytes, len) = message.encode();
-            // A failed send is not retried: a lost port is detected and reopened.
-            let _ = self.connection.send(&bytes[..len]);
+    /// Sends the messages; a failed one is not retried (a lost port is detected and reopened),
+    /// and the others are still sent.
+    fn send(&mut self, messages: &[Message]) -> Result<(), String> {
+        send_each(messages, |bytes| self.connection.send(bytes))
+    }
+}
+
+/// Encodes and sends each message with `send`, all of them even after a failure. The first
+/// failure is returned as a message for the user.
+fn send_each<E: std::fmt::Display>(messages: &[Message], mut send: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), String> {
+    let mut failure = None;
+    for message in messages {
+        let (bytes, len) = message.encode();
+        if let Err(e) = send(&bytes[..len]) {
+            failure.get_or_insert_with(|| e.to_string());
         }
+    }
+    match failure {
+        Some(e) => Err(projekt_i18n::t!("node.channels.midi_out.error.send", e = e)),
+        None => Ok(()),
     }
 }
 
@@ -188,7 +202,10 @@ impl MidiOut {
         if let Some(port) = self.port.as_mut() {
             let mut out = Vec::new();
             self.mapper.panic(&mut out);
-            port.send(&out);
+            // Logged: the port is dropped anyway, but its notes may be left on the synth.
+            if let Err(e) = port.send(&out) {
+                eprintln!("{}", projekt_i18n::t!("node.channels.midi_out.error.close", e = e));
+            }
         }
         self.port = None;
         self.mapper.reset();
@@ -283,7 +300,9 @@ impl Operator for MidiOut {
             let mut out = Vec::new();
             let lookup = |name: &str| channels.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
             self.mapper.update(&configs, lookup, &settings, solo, now, &mut out);
-            port.send(&out);
+            if let Err(e) = port.send(&out) {
+                self.failure = Some(e);
+            }
         }
         self.lines = describe(&configs, &channels, solo);
         Ok(OpResult::Channels(channels))
@@ -311,6 +330,21 @@ mod tests {
         assert_eq!(find_port(&names, "loopMIDI"), None);
         assert_eq!(Wanted::new(1, "  ").name, DEFAULT_NAME);
         assert!(!Wanted::new(1, "x").create);
+    }
+
+    #[test]
+    fn midi_send_failures_are_reported_after_all_messages_are_tried() {
+        let messages = [Message::Control { channel: 0, controller: 20, value: 1 }, Message::Control { channel: 0, controller: 21, value: 2 }];
+        let mut tried = 0;
+        let result = send_each(&messages, |bytes| {
+            tried += 1;
+            assert!(!bytes.is_empty());
+            if tried == 1 { Err("port gone") } else { Ok(()) }
+        });
+        assert_eq!(tried, 2, "the second message is sent too");
+        let error = result.expect_err("the first failure is reported");
+        assert!(error.contains("port gone"), "{error}");
+        assert!(send_each(&messages, |_| Ok::<(), String>(())).is_ok());
     }
 
     #[test]
@@ -347,7 +381,7 @@ mod tests {
         let _connection = input
             .connect(&ports[index], "in", move |_, bytes, _| drop(tx.send(bytes.to_vec())), ())
             .unwrap();
-        port.send(&[Message::Control { channel: 0, controller: 20, value: 99 }]);
+        port.send(&[Message::Control { channel: 0, controller: 20, value: 99 }]).expect("sent");
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), vec![0xB0, 20, 99]);
     }
 }

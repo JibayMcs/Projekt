@@ -757,7 +757,7 @@ impl Render3d {
                 let Some(cloud) = g.splats.as_ref() else { continue };
                 let occurrence = seen.iter().filter(|&&p| std::ptr::eq(p, Rc::as_ptr(cloud))).count();
                 seen.push(Rc::as_ptr(cloud));
-                if let Some(index) = self.splats.prepare(device, ctx.encoder, g, occurrence, &view)? {
+                if let Some(index) = self.splats.prepare(device, ctx.queue, ctx.encoder, g, occurrence, &view)? {
                     splat_draws.push(index);
                     splat_count += cloud.len() * g.instances.len();
                 }

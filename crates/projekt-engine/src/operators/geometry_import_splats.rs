@@ -283,14 +283,19 @@ const SPZ_MAGIC: u32 = 0x5053_474e;
 const SPZ_COLOR_SCALE: f32 = 0.15;
 
 /// Niantic `.spz`, versions 2 and 3 (gzip compressed).
+///
+/// The output size is bounded before decompressing the body: the 16 byte header gives the
+/// number of splats, the degree and the version, which fix the size of every section. A stream
+/// that inflates to more than that is rejected, so a small gzip bomb cannot exhaust the memory.
 pub(crate) fn parse_spz(bytes: &[u8]) -> Result<SplatCloud, String> {
-    let mut data = Vec::new();
-    flate2::read::GzDecoder::new(bytes).read_to_end(&mut data).map_err(|e| e.to_string())?;
     let truncated = || projekt_i18n::t!("engine.splats.spz_truncated");
-    if data.len() < 16 {
-        return Err(truncated());
-    }
-    let word = |o: usize| u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]);
+    let mut decoder = flate2::read::GzDecoder::new(bytes);
+    let mut header = [0u8; 16];
+    decoder.read_exact(&mut header).map_err(|e| match e.kind() {
+        std::io::ErrorKind::UnexpectedEof => truncated(),
+        _ => e.to_string(),
+    })?;
+    let word = |o: usize| u32::from_le_bytes([header[o], header[o + 1], header[o + 2], header[o + 3]]);
     if word(0) != SPZ_MAGIC {
         return Err(projekt_i18n::t!("engine.splats.spz_bad_magic"));
     }
@@ -302,16 +307,26 @@ pub(crate) fn parse_spz(bytes: &[u8]) -> Result<SplatCloud, String> {
     if n > MAX_SPLATS {
         return Err(projekt_i18n::t!("engine.splats.too_many", count = n, max = MAX_SPLATS));
     }
-    let degree = data[12];
+    let degree = header[12];
     if degree > 3 {
         return Err(projekt_i18n::t!("engine.splats.spz_bad_degree", degree = degree));
     }
-    let fractional_bits = u32::from(data[13]);
+    let fractional_bits = u32::from(header[13]);
     let k = rest_coefficients(degree);
     let rotation_bytes = if version >= 3 { 4 } else { 3 };
     let sizes = [n * 9, n, n * 3, n * 3, n * rotation_bytes, n * k * 3];
-    if data.len() < 16 + sizes.iter().sum::<usize>() {
+    let expected = 16 + sizes.iter().sum::<usize>();
+    // One byte more than expected is read, to tell an oversized stream from an exact one.
+    let mut data = header.to_vec();
+    decoder
+        .take((expected - 16) as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| e.to_string())?;
+    if data.len() < expected {
         return Err(truncated());
+    }
+    if data.len() > expected {
+        return Err(projekt_i18n::t!("engine.splats.spz_too_large", size = expected));
     }
     let mut sections = Vec::with_capacity(6);
     let mut offset = 16;
@@ -502,6 +517,24 @@ mod tests {
             assert!(close(r[0], -127.0 / 128.0, 1e-5) && r[1] == 0.0 && r[3] == 0.0, "{r:?}");
         }
         assert!(parse_spz(b"not gzip").is_err());
+    }
+
+    #[test]
+    fn a_gzip_bomb_behind_a_valid_spz_header_is_rejected() {
+        // A header announcing one splat, then 8 MiB of zeros once inflated: refused without
+        // inflating the whole stream.
+        let mut raw = Vec::new();
+        raw.extend(SPZ_MAGIC.to_le_bytes());
+        raw.extend(2u32.to_le_bytes());
+        raw.extend(1u32.to_le_bytes());
+        raw.extend([0u8, 0, 0, 0]);
+        raw.extend(vec![0u8; 8 << 20]);
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&raw).unwrap();
+        let bomb = gz.finish().unwrap();
+        assert!(bomb.len() < 64 << 10, "the bomb is small: {} bytes", bomb.len());
+        let err = parse_spz(&bomb).expect_err("oversized stream");
+        assert!(err.contains("plus grand"), "{err}");
     }
 
     #[test]
