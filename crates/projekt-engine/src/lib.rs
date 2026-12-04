@@ -30,6 +30,8 @@ pub mod ply;
 pub mod hands;
 // Ultraleap LeapC, loaded at run time by the Leap Motion node.
 pub mod leapc;
+// Channel values to MIDI messages, without any port (`channels.midi_out`).
+pub mod midi_map;
 mod render3d;
 mod operator;
 mod fullscreen;
