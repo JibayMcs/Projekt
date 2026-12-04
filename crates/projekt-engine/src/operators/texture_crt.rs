@@ -54,6 +54,8 @@ impl Fullscreen for Crt {
     // u.s = (hum bar position, hum bar strength, saturation, interlace 0 or 1)
     // u.t = (tint * brightness * flicker, contrast)
     const FRAGMENT: &'static str = r#"
+// Same value as the Rust constant FIELD_RATE (checked by a test).
+const FIELD_RATE: f32 = 60.0;
 const TAU: f32 = 6.2831853;
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
@@ -134,7 +136,7 @@ fn grain(pos: vec2<f32>, frame: f32) -> f32 {
 fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
     let size = u.globals.yz;
     let uv = warp(in.uv);
-    let frame = floor(max(u.globals.x, 0.0) * 60.0 + 0.5);
+    let frame = floor(max(u.globals.x, 0.0) * FIELD_RATE + 0.5);
 
     // Rounded rectangle of the tube face (units of the image height), antialiased over a pixel.
     let half_size = vec2<f32>(size.x / size.y, 1.0) * 0.5;
@@ -243,6 +245,8 @@ fullscreen!("texture.crt", Crt);
 
 #[cfg(test)]
 mod tests {
+    use super::{Crt, FIELD_RATE};
+    use crate::Fullscreen;
     use crate::tests::*;
     use projekt_graph::{Graph, History, NodeId, ParamValue};
 
@@ -368,6 +372,14 @@ mod tests {
         let first = at(0.0);
         assert!(at(1.0 / 60.0) != first, "the second field equals the first one");
         assert!(at(2.0 / 60.0) == first, "the third field differs from the first one");
+    }
+
+    /// The grain and the field counter of the shader run at the Rust field rate.
+    #[test]
+    fn crt_shader_uses_the_field_rate_constant() {
+        let line = Crt::FRAGMENT.lines().find(|l| l.starts_with("const FIELD_RATE")).expect("declared in the shader");
+        assert!(line.ends_with(&format!("= {FIELD_RATE:?};")), "{line}");
+        assert!(!Crt::FRAGMENT.contains("* 60.0"), "no hard-coded field rate");
     }
 
     #[test]

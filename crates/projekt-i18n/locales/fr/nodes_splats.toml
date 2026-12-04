@@ -28,6 +28,7 @@ engine.splats.unknown_format = "format de splats inconnu (extensions .ply, .spla
 engine.splats.empty = "le fichier ne contient aucun splat"
 engine.splats.bad_splat_size = "taille de fichier .splat invalide ({size} octets, multiple de 32 attendu)"
 engine.splats.spz_truncated = "fichier .spz tronqué"
+engine.splats.spz_too_large = "fichier .spz plus grand que ce que son en-tête annonce ({size} octets attendus)"
 engine.splats.spz_bad_magic = "ce n'est pas un fichier .spz (signature NGSP absente)"
 engine.splats.spz_bad_version = "version de .spz non prise en charge ({version}, 2 ou 3 attendue)"
 engine.splats.spz_bad_degree = "degré d'harmoniques sphériques invalide dans le .spz ({degree})"

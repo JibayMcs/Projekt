@@ -326,21 +326,35 @@ fn header_of_lines(lines: &[String]) -> Result<Header, String> {
 /// Reads only the header of a file (the body is not loaded).
 pub fn read_header(path: &Path) -> Result<Header, String> {
     let file = std::fs::File::open(path).map_err(|e| read_error(path, &e))?;
-    let mut reader = BufReader::new(file);
+    let bytes = header_prefix(file).map_err(|e| read_error(path, &e))?;
+    parse_header(&bytes).map(|(h, _)| h).map_err(|e| read_error(path, &e))
+}
+
+/// The bytes of `source` up to the `end_header` line, and at most `MAX_HEADER + 1` bytes: the
+/// limit is applied to the reader itself, so a file without newlines is never loaded whole.
+fn header_prefix(source: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    let mut reader = BufReader::new(source.take(MAX_HEADER as u64 + 1));
     let mut bytes = Vec::new();
     loop {
         let before = bytes.len();
-        let n = reader.read_until(b'\n', &mut bytes).map_err(|e| read_error(path, &e))?;
+        let n = reader.read_until(b'\n', &mut bytes)?;
         let line = String::from_utf8_lossy(&bytes[before..]);
         if n == 0 || line.trim() == "end_header" || bytes.len() > MAX_HEADER {
             break;
         }
     }
-    parse_header(&bytes).map(|(h, _)| h).map_err(|e| read_error(path, &e))
+    Ok(bytes)
 }
 
 // ---------------------------------------------------------------------------------------------
 // Bodies
+
+/// Rows to reserve for an element of `count` rows read from a body of `body_len` bytes. Each row
+/// takes at least one byte of the body, so a header declaring more rows than the body can hold
+/// does not reserve memory it cannot fill: the vectors grow as the rows are read.
+fn reserve_rows(count: usize, body_len: usize) -> usize {
+    count.min(body_len)
+}
 
 /// Column being filled.
 enum Builder {
@@ -384,7 +398,7 @@ fn read_ascii(header: &Header, body: &[u8]) -> Result<Vec<Element>, String> {
     let mut tokens = text.split_ascii_whitespace();
     let mut out = Vec::with_capacity(header.elements.len());
     for def in &header.elements {
-        let mut builders: Vec<Builder> = def.properties.iter().map(|p| Builder::new(p.kind, def.count)).collect();
+        let mut builders: Vec<Builder> = def.properties.iter().map(|p| Builder::new(p.kind, reserve_rows(def.count, body.len()))).collect();
         for row in 0..def.count {
             for (p, b) in def.properties.iter().zip(&mut builders) {
                 let mut next = |t: ScalarType| -> Result<f64, String> {
@@ -477,7 +491,7 @@ fn read_binary(header: &Header, body: &[u8], big: bool) -> Result<Vec<Element>, 
                 columns
             }
             None => {
-                let mut builders: Vec<Builder> = def.properties.iter().map(|p| Builder::new(p.kind, def.count)).collect();
+                let mut builders: Vec<Builder> = def.properties.iter().map(|p| Builder::new(p.kind, reserve_rows(def.count, body.len()))).collect();
                 for row in 0..def.count {
                     for (p, b) in def.properties.iter().zip(&mut builders) {
                         let mut next = |t: ScalarType| -> Result<f64, String> {
@@ -793,6 +807,27 @@ property list uchar uint vertex_index\n";
         assert!((c[0] - srgb_to_linear(0.5)).abs() < 1e-6 && c[1] == 1.0 && c[3] == 1.0);
         // Counter-clockwise seen from +Y: the normal points up.
         assert!((m.vertices[0].normal[1] - 1.0).abs() < 1e-5, "{:?}", m.vertices[0].normal);
+    }
+
+    #[test]
+    fn header_without_newline_is_read_only_up_to_the_limit() {
+        // An endless source without a newline: the read stops at the limit instead of looping.
+        let prefix = header_prefix(std::io::repeat(0)).expect("bounded read");
+        assert_eq!(prefix.len(), MAX_HEADER + 1);
+        assert!(parse_header(&prefix).is_err());
+        let mut ply = b"ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n".to_vec();
+        ply.extend(std::iter::repeat_n(b'1', 64));
+        let prefix = header_prefix(&ply[..]).expect("short header");
+        assert!(prefix.ends_with(b"end_header\n"), "stops at the end of the header");
+    }
+
+    #[test]
+    fn declared_rows_reserve_at_most_the_body_size() {
+        assert_eq!(reserve_rows(64_000_000, 8), 8);
+        assert_eq!(reserve_rows(3, 1000), 3);
+        // A header declaring 64 million rows over a tiny body is a truncated file, not an allocation.
+        let p = Ply::parse(b"ply\nformat binary_little_endian 1.0\nelement vertex 64000000\nproperty float x\nend_header\n\0\0\0\0");
+        assert!(p.unwrap_err().contains("vertex"));
     }
 
     #[test]

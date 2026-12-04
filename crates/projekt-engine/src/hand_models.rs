@@ -39,6 +39,8 @@
 //! when the worker is idle (otherwise the image is dropped) and takes the latest result without
 //! ever waiting.
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, OnceLock};
@@ -529,6 +531,7 @@ impl HandPipeline {
 
     /// Hands of `image` (in image pixels), tracked from the previous image.
     pub fn process(&mut self, image: &Picture, s: &TrackingSettings) -> Result<Vec<HandLandmarks>, String> {
+        check_picture(image)?;
         let max = s.max_hands.clamp(1, crate::hands::MAX_HANDS);
         let mut hands: Vec<(Roi, HandLandmarks)> = Vec::new();
         for roi in std::mem::take(&mut self.tracked) {
@@ -640,6 +643,33 @@ pub fn pipeline_processor() -> Processor {
     })
 }
 
+/// Checks that the pixel buffer matches the declared size, before any sampling of it.
+pub fn check_picture(image: &Picture) -> Result<(), String> {
+    let expected = image.width.checked_mul(image.height).and_then(|n| n.checked_mul(4));
+    if expected != Some(image.data.len()) {
+        return Err(projekt_i18n::t!(
+            "node.channels.hand_tracking.error.picture",
+            width = image.width,
+            height = image.height,
+            len = image.data.len()
+        ));
+    }
+    Ok(())
+}
+
+/// The outcome of a job whose processor panicked: an error, so that the node reports it.
+fn panic_outcome(payload: Box<dyn Any + Send>, started: Instant) -> Outcome {
+    let text = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned());
+    let frame = Err(match text {
+        Some(text) => projekt_i18n::t!("node.channels.hand_tracking.error.panic", e = text),
+        None => projekt_i18n::t!("node.channels.hand_tracking.error.panic_unknown"),
+    });
+    Outcome { frame, inference: started.elapsed() }
+}
+
 /// A thread running a [`Processor`] on the images submitted while it is idle.
 pub struct HandWorker {
     jobs: Option<Sender<Job>>,
@@ -663,7 +693,11 @@ impl HandWorker {
             .spawn(move || {
                 // Ends when the node drops its sender.
                 while let Ok(job) = inbox.recv() {
-                    let outcome = processor(job);
+                    // A panic (in the models, on an unusual image) becomes an error outcome, and
+                    // the worker goes on: `busy` is always cleared, so the node never freezes.
+                    let started = Instant::now();
+                    let outcome = catch_unwind(AssertUnwindSafe(|| processor(job)))
+                        .unwrap_or_else(|payload| panic_outcome(payload, started));
                     let gone = outbox.send(outcome).is_err();
                     flag.store(false, Ordering::Release);
                     if gone {
@@ -924,6 +958,54 @@ mod tests {
         drop(worker);
         assert!(start.elapsed() < Duration::from_millis(500));
         drop(go);
+    }
+
+    #[test]
+    fn hand_tracking_worker_reports_a_panic_and_recovers() {
+        // The first image makes the processor panic; the second one is analyzed normally.
+        let mut calls = 0;
+        let processor: Processor = Box::new(move |job: Job| {
+            calls += 1;
+            if calls == 1 {
+                panic!("unusual image");
+            }
+            Outcome { frame: Ok(HandFrame::new(job.timestamp)), inference: Duration::from_millis(1) }
+        });
+        let worker = HandWorker::with_processor(processor).unwrap();
+        let job = |t: f64| Job { image: Picture::new(1, 1, vec![0; 4]), mirror: false, settings: TrackingSettings::default(), timestamp: t };
+        assert!(worker.submit(job(1.0)));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let outcome = loop {
+            if let Some(o) = worker.latest() {
+                break o;
+            }
+            assert!(Instant::now() < deadline, "no outcome after the panic");
+            std::thread::yield_now();
+        };
+        let error = outcome.frame.expect_err("the panic is an error");
+        assert!(error.contains("unusual image"), "{error}");
+        while worker.busy() {
+            assert!(Instant::now() < deadline, "busy after the panic");
+            std::thread::yield_now();
+        }
+        assert!(worker.submit(job(2.0)), "idle again after the panic");
+        let recovered = loop {
+            if let Some(o) = worker.latest() {
+                break o;
+            }
+            assert!(Instant::now() < deadline, "no result after recovery");
+            std::thread::yield_now();
+        };
+        assert_eq!(recovered.frame.unwrap().timestamp, 2.0);
+    }
+
+    #[test]
+    fn hand_tracking_short_picture_buffer_is_an_error() {
+        assert!(check_picture(&Picture::new(2, 2, vec![0; 16])).is_ok());
+        let short = Picture { width: 2, height: 2, data: vec![0; 15] };
+        assert!(check_picture(&short).is_err(), "15 bytes for 2x2 RGBA");
+        let huge = Picture { width: usize::MAX, height: 2, data: Vec::new() };
+        assert!(check_picture(&huge).is_err(), "the size does not overflow");
     }
 
     #[test]

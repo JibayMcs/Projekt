@@ -6,8 +6,14 @@
 //! says what to install and Projekt runs as usual.
 //!
 //! Only the exported C functions are used; the structures below are declared as in the public
-//! `LeapC.h` of Gemini 5.x (64-bit layout, checked by the size tests). Only the fields read by
-//! Projekt matter, but every structure keeps the complete layout of the header.
+//! `LeapC.h` of the Ultraleap tracking SDK (64-bit layout, checked by the size tests). Source:
+//! `Packages/Tracking/Core/Runtime/Plugins/iOS/LeapC.framework/Headers/LeapC.h` of the official
+//! repository `ultraleap/UnityPlugin` (fetched on 2026-12-04; its `@since` tags reach 7.3.1,
+//! and every structure and enum used here is tagged 5.x or earlier). The copy from the older
+//! `leapmotion/LeapC-samples` (3.x) still has `tip_velocity`, `stabilized_tip_position`,
+//! `interaction_box_size` and `interaction_box_center`, which the current header dropped:
+//! Projekt follows the current header. Only the fields read by Projekt matter, but every
+//! structure keeps the complete layout of the header.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -330,7 +336,7 @@ mod tests {
 
     use super::*;
 
-    /// Sizes and offsets of `LeapC.h` (Gemini 5.x, 64-bit).
+    /// Sizes and offsets of `LeapC.h` (ultraleap/UnityPlugin, 64-bit), see the module documentation.
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn leapc_struct_layouts_match_the_header() {
@@ -360,6 +366,28 @@ mod tests {
         assert_eq!(size_of::<LeapConnectionMessage>(), 24);
         assert_eq!(offset_of!(LeapConnectionMessage, event), 8);
         assert_eq!(offset_of!(LeapConnectionMessage, device_id), 16);
+    }
+
+    /// Values of the enumerations used, as in `LeapC.h` (ultraleap/UnityPlugin).
+    #[test]
+    fn leapc_enum_values_match_the_header() {
+        // eLeapEventType
+        assert_eq!(
+            [event::NONE, event::CONNECTION, event::CONNECTION_LOST, event::DEVICE, event::DEVICE_FAILURE, event::POLICY],
+            [0, 1, 2, 3, 4, 5]
+        );
+        assert_eq!([event::TRACKING, event::DEVICE_LOST, event::DEVICE_STATUS_CHANGE], [0x100, 0x104, 0x107]);
+        // eLeapPolicyFlag
+        assert_eq!(
+            [policy::BACKGROUND_FRAMES, policy::IMAGES, policy::OPTIMIZE_HMD, policy::ALLOW_PAUSE_RESUME, policy::MAP_POINTS, policy::OPTIMIZE_SCREENTOP],
+            [0x1, 0x2, 0x4, 0x8, 0x80, 0x100]
+        );
+        // eLeapTrackingMode, eLeapHandType, eLeapDeviceStatus
+        assert_eq!([tracking_mode::DESKTOP, tracking_mode::HMD, tracking_mode::SCREENTOP], [0, 1, 2]);
+        assert_eq!([HAND_LEFT, HAND_RIGHT], [0, 1]);
+        assert_eq!([DEVICE_STATUS_STREAMING, DEVICE_STATUS_PAUSED], [0x1, 0x2]);
+        // eLeapRS
+        assert_eq!([RS_SUCCESS, RS_TIMEOUT, RS_NOT_CONNECTED], [0, 0xE201_0004, 0xE201_0005]);
     }
 
     #[test]
