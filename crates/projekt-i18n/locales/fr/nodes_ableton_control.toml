@@ -1,0 +1,14 @@
+# French texts of the ableton control nodes: one `key = "value"` line per text.
+
+# ableton.control
+node.ableton.control.label = "Contrôle Ableton"
+node.ableton.control.description = "Envoie les canaux de son entrée au plugin Projekt Link Control d'un slot Ableton, qui les joue en MIDI (contrôleurs, notes, pitch bend, aftertouch, program change) sur sa piste, par les 16 associations de la sortie MIDI, sans port MIDI. Une autre piste les reçoit par son entrée MIDI From. Les canaux ressortent inchangés."
+node.ableton.control.keywords = "ableton, contrôle, midi, cc, automation, plugin, link, projekt link control, note, slot"
+node.ableton.control.param.solo.label = "Solo pour le MIDI Map (0 : tout, N : seule l'association N envoie)"
+node.ableton.control.param.max_rate.label = "Cadence maximale par association"
+node.ableton.control.param.deadband.label = "Zone morte (variation minimale, en fraction de la plage)"
+node.ableton.control.param.note_length.label = "Durée des notes déclenchées"
+node.ableton.control.info.connected = "Plugin Projekt Link Control du slot {slot} connecté"
+node.ableton.control.info.waiting = "En attente du plugin Projekt Link Control sur le slot {slot} : posez-le sur une piste MIDI d'Ableton avec ce slot"
+node.ableton.control.info.absent = "Projekt Link inactif (mode sans interface, ou port occupé) : le nœud n'envoie rien"
+node.ableton.control.info.offline = "Rendu hors ligne : rien n'est envoyé à Ableton"

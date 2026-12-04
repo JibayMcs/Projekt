@@ -179,11 +179,14 @@ impl TransportSnapshot {
 pub struct LinkState {
     pub slots: Vec<SlotSnapshot>,
     pub transport: TransportSnapshot,
+    /// The Projekt Link Control plugins and the way to send them messages (version 5). `None`
+    /// without a receiver (headless, tests): the `ableton.control` node is then inert.
+    pub control: Option<crate::ControlSender>,
 }
 
 impl Default for LinkState {
     fn default() -> Self {
-        Self { slots: (0..SLOTS).map(|_| SlotSnapshot::new()).collect(), transport: TransportSnapshot::default() }
+        Self { slots: (0..SLOTS).map(|_| SlotSnapshot::new()).collect(), transport: TransportSnapshot::default(), control: None }
     }
 }
 
@@ -232,7 +235,9 @@ impl LinkState {
                     received_at: Some(now),
                 };
             }
-            Incoming::Event(Event::Control(_)) | Incoming::Ignored => {}
+            // The Control plugins are kept by the receiver (`ControlSender::register`): they need
+            // the source address of the datagram.
+            Incoming::ControlHello { .. } | Incoming::Event(Event::Control(_)) | Incoming::Ignored => {}
         }
     }
 }
@@ -255,6 +260,16 @@ impl LinkSnapshot {
 
     pub fn present(&self, slot: u8) -> bool {
         self.slot(slot).is_some_and(|s| s.present(self.at))
+    }
+
+    /// Sender to the Projekt Link Control plugins, `None` without a receiver.
+    pub fn control(&self) -> Option<&crate::ControlSender> {
+        self.state.control.as_ref()
+    }
+
+    /// True if the Control plugin of `slot` announced itself less than 5 s before the snapshot.
+    pub fn control_connected(&self, slot: u8) -> bool {
+        self.control().is_some_and(|c| c.connected_at(slot, self.at))
     }
 
     /// Macro `index` (1-8) of the slot, 0 if out of range.

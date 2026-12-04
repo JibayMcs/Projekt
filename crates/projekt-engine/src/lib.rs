@@ -21,6 +21,17 @@ mod headless;
 mod gpu_timing;
 mod bindings;
 pub mod material;
+// Point clouds and Gaussian splats: splat data model, unified point editing, PLY reader.
+pub mod splats;
+mod splat_render;
+pub mod points;
+pub mod ply;
+// Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
+pub mod hands;
+// Ultraleap LeapC, loaded at run time by the Leap Motion node.
+pub mod leapc;
+// Channel values to MIDI messages, without any port (`channels.midi_out`).
+pub mod midi_map;
 mod render3d;
 mod operator;
 mod fullscreen;
@@ -51,6 +62,7 @@ pub use input::InputFrame;
 
 pub use geometry::{Geometry, Instance, Mesh, Vertex};
 pub use material::{LightKind, Light, Material};
+pub use splats::{MAX_SPLATS, SplatCloud};
 pub use headless::{Headless, BACKEND_VAR, backends, backends_from, new_headless};
 pub use operator::{
     Context, Input, OperatorFactory, Operator, Params, OpResult, NodeTexture, NodeTextureArray, create_default, factory,
@@ -849,6 +861,10 @@ impl Engine {
                             OpResult::Image => state.image_valid = true,
                             OpResult::Value(v) => state.channels = vec![("value".to_string(), v)],
                             OpResult::Channels(c) => state.channels = c,
+                            OpResult::ChannelsAndImage(c) => {
+                                state.channels = c;
+                                state.image_valid = true;
+                            }
                             OpResult::Geometry(g) => {
                                 state.geometry = Some(g);
                                 state.image_valid = true;

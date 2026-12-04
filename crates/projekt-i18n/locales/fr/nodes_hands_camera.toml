@@ -1,0 +1,18 @@
+# French texts of the hands camera nodes: one `key = "value"` line per text.
+
+# channels.hand_tracking
+node.channels.hand_tracking.label = "Suivi des mains"
+node.channels.hand_tracking.description = "Trouve les mains dans n'importe quelle image (caméra, vidéo, NDI...) avec un modèle d'IA local (MediaPipe Hands, sur le processeur, sans connexion) : 21 articulations par main, jusqu'à deux mains. Mêmes canaux, gestes et squelette que le nœud Leap Motion. L'image occupe toute la largeur du cube de la main : pour une image 16/9, y va de 0,22 à 0,78 (réglez le volume d'interaction pour l'étirer)."
+node.channels.hand_tracking.keywords = "mains, main, doigts, gestes, caméra, webcam, suivi, tracking, hand, mediapipe, squelette, pincement, ia"
+node.channels.hand_tracking.param.mirror.label = "Vue miroir (selfie, pour une webcam face à soi)"
+node.channels.hand_tracking.param.max_hands.label = "Mains suivies au maximum (1 ou 2)"
+node.channels.hand_tracking.param.detection_threshold.label = "Seuil de détection d'une main"
+node.channels.hand_tracking.param.presence_threshold.label = "Seuil de présence pour garder une main"
+node.channels.hand_tracking.info.no_input = "Branchez une image (caméra, vidéo...) sur l'entrée"
+node.channels.hand_tracking.info.loading = "Chargement du modèle de suivi..."
+node.channels.hand_tracking.info.running = "{fps} i/s analysées | inférence {ms} ms | {hands} main(s)"
+node.channels.hand_tracking.error.model = "Modèle de suivi des mains illisible : {e}"
+node.channels.hand_tracking.error.inference = "Échec de l'analyse de l'image : {e}"
+node.channels.hand_tracking.error.picture = "Image invalide : {len} octets pour {width} x {height} pixels RGBA"
+node.channels.hand_tracking.error.panic = "Le suivi des mains a planté sur cette image : {e}"
+node.channels.hand_tracking.error.panic_unknown = "Le suivi des mains a planté sur cette image"

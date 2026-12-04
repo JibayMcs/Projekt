@@ -1,0 +1,18 @@
+# French texts of the point cloud and Gaussian splat foundation (PLY reader, splat clouds): one `key = "value"` line per text.
+
+engine.ply.read_failed = "lecture de {path} : {e}"
+engine.ply.not_ply = "ce n'est pas un fichier PLY (en-tête « ply » absent)"
+engine.ply.no_end_header = "en-tête PLY incomplet (ligne end_header absente)"
+engine.ply.bad_format = "format PLY inconnu : {format}"
+engine.ply.bad_header_line = "ligne d'en-tête PLY invalide : {line}"
+engine.ply.unknown_type = "type de propriété PLY inconnu : {name}"
+engine.ply.property_outside_element = "propriété PLY déclarée hors d'un élément"
+engine.ply.too_many = "trop d'éléments {element} dans le PLY ({count}, maximum {max})"
+engine.ply.truncated = "fichier PLY tronqué (élément {element}, ligne {row})"
+engine.ply.bad_value = "valeur invalide dans le PLY (élément {element}, ligne {row}) : {value}"
+engine.ply.no_vertex = "aucun élément vertex dans le PLY"
+engine.ply.missing_property = "propriété {name} absente de l'élément {element}"
+engine.ply.bad_face_index = "indice de face hors des sommets ({index})"
+engine.ply.not_gaussian = "ce PLY n'est pas un nuage de splats gaussiens (propriétés f_dc_0, opacity, scale_0 et rot_0 attendues)"
+engine.ply.bad_sh_count = "nombre de coefficients f_rest inattendu ({count}) : 0, 9, 24 ou 45 attendus"
+engine.splats.too_many = "trop de splats ({count}, maximum {max})"

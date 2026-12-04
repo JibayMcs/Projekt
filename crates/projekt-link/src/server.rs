@@ -1,8 +1,9 @@
 //! UDP receiving thread and application-side handle.
 
+use crate::control::ControlSender;
 use crate::state::{LinkSnapshot, LinkState};
-use projekt_link_core::osc::{Incoming, Status, decode_incoming, encode_status};
-use projekt_link_core::{Control, Event};
+use projekt_link_core::osc::{Incoming, Status, decode_incoming, encode_control_message, encode_status};
+use projekt_link_core::{Control, ControlMessage, Event};
 use std::collections::VecDeque;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -61,6 +62,7 @@ fn status_bytes(info: &StatusInfo) -> Vec<u8> {
 /// Receiving handle: stops the thread when dropped.
 pub struct LinkHandle {
     shared: Arc<Mutex<Shared>>,
+    control: ControlSender,
     socket: UdpSocket,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -77,17 +79,26 @@ impl LinkHandle {
         let socket = UdpSocket::bind(addr)?;
         socket.set_read_timeout(Some(Duration::from_millis(100)))?;
         let rx = socket.try_clone()?;
-        let shared = Arc::new(Mutex::new(Shared::default()));
+        let control = ControlSender::new();
+        let mut initial = Shared::default();
+        initial.state.control = Some(control.clone());
+        let shared = Arc::new(Mutex::new(initial));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
-            let (shared, stop) = (shared.clone(), stop.clone());
-            std::thread::Builder::new().name("projekt-link".into()).spawn(move || receive(rx, shared, stop))?
+            let (shared, stop, control) = (shared.clone(), stop.clone(), control.clone());
+            std::thread::Builder::new().name("projekt-link".into()).spawn(move || receive(rx, shared, control, stop))?
         };
-        Ok(Self { shared, socket, stop, thread: Some(thread) })
+        Ok(Self { shared, control, socket, stop, thread: Some(thread) })
     }
 
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.socket.local_addr()
+    }
+
+    /// Sender to the Projekt Link Control plugins (also in every snapshot, see
+    /// `LinkSnapshot::control`). Non-blocking, usable from any thread.
+    pub fn control(&self) -> ControlSender {
+        self.control.clone()
     }
 
     /// Copy of the current state (lock held only for the duration of the copy).
@@ -138,11 +149,19 @@ impl Drop for LinkHandle {
     }
 }
 
-fn receive(sock: UdpSocket, shared: Arc<Mutex<Shared>>, stop: Arc<AtomicBool>) {
+fn receive(sock: UdpSocket, shared: Arc<Mutex<Shared>>, control: ControlSender, stop: Arc<AtomicBool>) {
     let mut buf = [0u8; 4096];
+    let mut ack = Vec::with_capacity(32);
     while !stop.load(Ordering::Acquire) {
         let Ok((n, src)) = sock.recv_from(&mut buf) else { continue };
         let Some(msg) = decode_incoming(&buf[..n]) else { continue };
+        if let Incoming::ControlHello { slot, version } = &msg {
+            // Acknowledged at once: the plugin stays connected even when nothing changes.
+            control.register(*slot, src, version, Instant::now());
+            encode_control_message(&mut ack, *slot, &ControlMessage::Ack);
+            let _ = sock.send_to(&ack, src);
+            continue;
+        }
         let reply = {
             let mut sh = lock(&shared);
             sh.state.apply(&msg, Instant::now());
@@ -283,6 +302,32 @@ mod tests {
         assert!(s.present(3));
         assert_eq!(s.analysis(3), None);
         assert_eq!(s.seen_slots(), vec![3]);
+    }
+
+    #[test]
+    fn control_plugin_hello_is_acknowledged_and_reachable() {
+        use projekt_link_core::osc::{decode_control_message, encode_control_hello};
+        let h = handle();
+        let dest = h.local_addr().unwrap();
+        let plugin = UdpSocket::bind("127.0.0.1:0").unwrap();
+        plugin.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        assert!(!h.snapshot().control_connected(7));
+        let mut b = Vec::new();
+        encode_control_hello(&mut b, 7, "0.1.0");
+        plugin.send_to(&b, dest).unwrap();
+        let mut rx = [0u8; 128];
+        let n = plugin.recv(&mut rx).unwrap();
+        assert_eq!(decode_control_message(&rx[..n]), Some((7, ControlMessage::Ack)));
+        let snap = h.snapshot();
+        assert!(snap.control_connected(7));
+        assert!(!snap.control_connected(8));
+        // A control hello is not a presence of the sending plugins.
+        assert!(!snap.present(7));
+        let note = ControlMessage::Note { channel: 0, note: 60, velocity: 100 };
+        assert_eq!(snap.control().unwrap().send(7, &[note]), Ok(1));
+        let n = plugin.recv(&mut rx).unwrap();
+        assert_eq!(decode_control_message(&rx[..n]), Some((7, note)));
+        assert_eq!(h.control(), *snap.control().unwrap());
     }
 
     #[test]

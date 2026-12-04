@@ -174,3 +174,77 @@ instant de réception : `snapshot.analysis(slot)` renvoie les sept valeurs, band
 attaques extrapolées (décroissance continue entre deux messages), ou rien si la dernière analyse
 date de plus d'une seconde (`ANALYSIS_TIMEOUT`). Le nœud `audio.analysis` s'en sert avec sa source
 **« Ableton (Projekt Link) »** (`source` = 2) et son paramètre `slot` (voir `docs/audio-v3.md`).
+
+## Version 5 : Projekt pilote Ableton (Projekt Link Control)
+
+Sens inverse : Projekt envoie des valeurs à Ableton, jouées en MIDI par un quatrième plugin,
+**Projekt Link Control**, sans port MIDI virtuel (ni loopMIDI). Ajout rétrocompatible :
+
+- un ancien Projekt ignore l'adresse inconnue `/projekt/control/hello` (le plugin reste
+  simplement déconnecté) ;
+- un ancien plugin n'envoie pas ce `hello` : Projekt ne lui envoie rien ;
+- les messages des versions 1 à 4 ne changent pas. Les adresses `/projekt/control/...` sont
+  distinctes de `/projekt/control` (commandes du Master, version 2).
+
+### Quatrième plugin : Projekt Link Control
+
+Instrument VST3 avec **sortie MIDI** (contrôleurs, notes, pitch bend, aftertouch, program change),
+qui sort du silence en stéréo. Un seul paramètre, **Slot** (1 à 16, défaut 1). Les slots des
+plugins Control forment une table à part : un plugin Control ne rend pas son slot « présent »
+pour les sources `link.*` ni pour le nœud `ableton.presence`.
+
+### Messages
+
+Toutes les valeurs sont des `i` (int32 big-endian). Les canaux MIDI vont de 1 à 16 sur le réseau.
+
+| Sens | Adresse | Arguments | Quand |
+|---|---|---|---|
+| plugin vers Projekt | `/projekt/control/hello` | `i slot`, `s version` | au chargement, toutes les 2 s, et tout de suite après un changement de slot |
+| Projekt vers plugin | `/projekt/control/ack` | `i slot` | en réponse à chaque `hello` |
+| Projekt vers plugin | `/projekt/control/cc` | `i slot`, `i channel` (1-16), `i controller` (0-127), `i value` (0-127) | à chaque valeur à envoyer |
+| Projekt vers plugin | `/projekt/control/note` | `i slot`, `i channel`, `i note` (0-127), `i velocity` (0-127, **0 = note off**) | à chaque note on / off |
+| Projekt vers plugin | `/projekt/control/bend` | `i slot`, `i channel`, `i value` (0-16383, 8192 = centre) | pitch bend |
+| Projekt vers plugin | `/projekt/control/pressure` | `i slot`, `i channel`, `i value` (0-127) | aftertouch de canal |
+| Projekt vers plugin | `/projekt/control/program` | `i slot`, `i channel`, `i program` (0-127) | program change |
+| Projekt vers plugin | `/projekt/control/panic` | `i slot` | relâcher toutes les notes tenues (changement de slot, nœud supprimé) |
+
+- Projekt envoie à l'adresse et au port **source** du dernier `hello` du slot (le plugin lit sur
+  le socket UDP qui envoie le `hello`). Les messages d'un autre slot que celui du plugin sont
+  ignorés, ainsi que les valeurs hors bornes. Un récepteur doit accepter des arguments
+  supplémentaires en fin de message (extension future).
+- Côté Projekt, un plugin Control est **connecté** si son dernier `hello` date de moins de 5 s.
+  Un plugin qui change de slot garde son adresse : il est retiré de son ancien slot.
+- Côté plugin, Projekt est **présent** si un message (dont `ack`) est arrivé il y a moins de 5 s.
+  Sinon, et quand l'hôte désactive le plugin, toutes les notes tenues sont relâchées (note off,
+  puis « All Notes Off », CC 123, sur chaque canal qui avait une note).
+
+### Temps réel dans le plugin
+
+Un fil réseau reçoit les messages, les horodate et les pousse dans une file sans verrou
+préallouée (1024 messages). Dans `process()`, le plugin les vide et les place dans le bloc selon
+leur instant d'arrivée dans l'intervalle du bloc précédent (un bloc de latence, sans gigue). Ni
+allocation, ni verrou, ni réseau dans le fil audio. Les notes tenues sont suivies dans un champ de
+bits fixe (16 canaux de 128 notes).
+
+### Côté Projekt (crate `projekt-link`)
+
+- `LinkHandle::control()` (et `snapshot.control()`, présent dans chaque instantané) renvoie un
+  `ControlSender` clonable : table des plugins Control par slot (`connected(slot)`,
+  `connected_at(slot, instant)`, `endpoint_at`, `connected_slots_at`) et
+  `send(slot, &[ControlMessage])`, qui n'attend jamais : socket UDP non bloquant, un datagramme
+  que le système ne prend pas tout de suite est perdu. `snapshot.control_connected(slot)` vaut
+  vrai si le plugin s'est annoncé moins de 5 s avant l'instantané.
+- Sans récepteur (mode sans interface, tests), `snapshot.control()` vaut `None`.
+
+### Nœud `ableton.control` (« Contrôle Ableton »)
+
+Catégorie Ableton. Entrée `input` (canaux, optionnelle) recopiée telle quelle sur la sortie.
+Paramètres : `slot`, puis les mêmes que `channels.midi_out` sans le port (`solo`, `max_rate`,
+`deadband`, `note_length` et les 16 associations `m<n>_*`, même logique, voir
+`crates/projekt-engine/src/midi_map.rs`). L'état du nœud dit si le plugin du slot est connecté.
+
+- Tant que le plugin du slot est absent, rien n'avance ; à sa connexion, toutes les valeurs sont
+  renvoyées.
+- Changement de slot ou nœud supprimé : note off des notes tenues, « All Notes Off », puis `panic`.
+- Sans Projekt Link (mode sans interface, port occupé) ou en rendu hors ligne, le nœud est inerte
+  et le signale.

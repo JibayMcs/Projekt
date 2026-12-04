@@ -7,8 +7,8 @@ use projekt_engine::share::{ndi, spout, v4l2};
 use projekt_graph::{NodeId, ParamDef, ParamValue};
 
 /// Kinds whose evaluation never shows on screen but must run every frame (they send images out,
-/// or record them: `output.file`).
-pub const SENDING_KINDS: [&str; 4] = ["output.ndi", "output.spout", "output.v4l2loopback", "output.file"];
+/// or record them: `output.file`), or messages (`channels.midi_out`, `ableton.control`).
+pub const SENDING_KINDS: [&str; 6] = ["output.ndi", "output.spout", "output.v4l2loopback", "output.file", "channels.midi_out", "ableton.control"];
 
 /// True for the parameters shown as a list rather than a text field.
 pub fn has_list(kind: &str, param: &str) -> bool {
@@ -73,6 +73,17 @@ pub fn list_widget(ui: &mut egui::Ui, node: NodeId, kind: &str, p: &ParamDef, cu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sending_kinds_exist_and_include_both_ableton_paths() {
+        let registry = projekt_graph::registry();
+        for kind in SENDING_KINDS {
+            assert!(registry.get(kind).is_some(), "{kind}");
+        }
+        for kind in ["channels.midi_out", "ableton.control"] {
+            assert!(SENDING_KINDS.contains(&kind), "{kind}");
+        }
+    }
 
     #[test]
     fn labels_of_the_source_list() {

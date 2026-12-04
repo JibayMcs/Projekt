@@ -1,7 +1,7 @@
 //! Hand-written OSC 1.0 encoding (one message per datagram, no bundle).
 //! `i` = int32 big-endian, `f` = float32 big-endian, `s` = NUL-terminated string, aligned on 4 bytes.
 
-use crate::{AudioBlock, Control, Event};
+use crate::{AudioBlock, Control, ControlMessage, Event};
 
 fn put_str(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(s.as_bytes());
@@ -202,6 +202,9 @@ pub fn decode_message(buf: &[u8]) -> Option<(String, Vec<Arg>)> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Incoming {
     Hello { slot: u8, kind: String, version: String },
+    /// `/projekt/control/hello` of a Projekt Link Control plugin (version 5): Projekt sends its
+    /// control messages back to the source address of this datagram.
+    ControlHello { slot: u8, version: String },
     Event(Event),
     /// `/projekt/audio` and other known addresses without any state to keep
     Ignored,
@@ -219,6 +222,8 @@ pub fn decode_incoming(buf: &[u8]) -> Option<Incoming> {
     let text = |v: &Arg| if let Arg::S(n) = v { Some(n.clone()) } else { None };
     match (addr.as_str(), a.as_slice()) {
         ("/projekt/hello", [s, k, v]) => Some(Incoming::Hello { slot: slot(s)?, kind: text(k)?, version: text(v)? }),
+        // Version 5. Extra trailing arguments are tolerated.
+        ("/projekt/control/hello", [s, v, ..]) => Some(Incoming::ControlHello { slot: slot(s)?, version: text(v)? }),
         ("/projekt/note", [s, n, v, c]) => {
             let note = int(n)?;
             let channel = int(c)?;
@@ -265,6 +270,77 @@ pub fn decode_incoming(buf: &[u8]) -> Option<Incoming> {
         ("/projekt/audio", _) => Some(Incoming::Ignored),
         _ => None,
     }
+}
+
+/// `/projekt/control/hello ,is slot version` (Projekt Link Control, version 5).
+pub fn encode_control_hello(out: &mut Vec<u8>, slot: u8, version: &str) {
+    out.clear();
+    put_str(out, "/projekt/control/hello");
+    put_str(out, ",is");
+    put_i(out, slot as i32);
+    put_str(out, version);
+}
+
+/// Encodes a message from Projekt to the Control plugin of `slot` (version 5). Every message
+/// starts with `i slot`; MIDI channels are 1 to 16 on the wire.
+pub fn encode_control_message(out: &mut Vec<u8>, slot: u8, m: &ControlMessage) {
+    out.clear();
+    let ch = |c: u8| i32::from(c & 0x0F) + 1;
+    let mut args = |addr: &str, tags: &str, values: &[i32]| {
+        put_str(out, addr);
+        put_str(out, tags);
+        put_i(out, slot as i32);
+        for v in values {
+            put_i(out, *v);
+        }
+    };
+    match *m {
+        ControlMessage::Ack => args("/projekt/control/ack", ",i", &[]),
+        ControlMessage::Panic => args("/projekt/control/panic", ",i", &[]),
+        ControlMessage::Cc { channel, controller, value } => {
+            args("/projekt/control/cc", ",iiii", &[ch(channel), i32::from(controller), i32::from(value)])
+        }
+        ControlMessage::Note { channel, note, velocity } => {
+            args("/projekt/control/note", ",iiii", &[ch(channel), i32::from(note), i32::from(velocity)])
+        }
+        ControlMessage::Bend { channel, value } => args("/projekt/control/bend", ",iii", &[ch(channel), i32::from(value)]),
+        ControlMessage::Pressure { channel, value } => {
+            args("/projekt/control/pressure", ",iii", &[ch(channel), i32::from(value)])
+        }
+        ControlMessage::Program { channel, program } => {
+            args("/projekt/control/program", ",iii", &[ch(channel), i32::from(program)])
+        }
+    }
+}
+
+/// Decodes a message from Projekt to a Control plugin: `(slot, message)`. `None` for any other
+/// address, a malformed message or a value out of range. Extra trailing arguments are tolerated
+/// (later versions may append some).
+pub fn decode_control_message(buf: &[u8]) -> Option<(u8, ControlMessage)> {
+    let (addr, a) = decode_message(buf)?;
+    let int = |i: usize| match a.get(i) {
+        Some(Arg::I(n)) => Some(*n),
+        _ => None,
+    };
+    let ranged = |i: usize, max: i32| int(i).filter(|n| (0..=max).contains(n));
+    let slot = int(0).filter(|n| (1..=16).contains(n))? as u8;
+    // Channel 1-16 on the wire, 0-15 here.
+    let channel = || int(1).filter(|n| (1..=16).contains(n)).map(|n| (n - 1) as u8);
+    let m = match addr.as_str() {
+        "/projekt/control/ack" => ControlMessage::Ack,
+        "/projekt/control/panic" => ControlMessage::Panic,
+        "/projekt/control/cc" => {
+            ControlMessage::Cc { channel: channel()?, controller: ranged(2, 127)? as u8, value: ranged(3, 127)? as u8 }
+        }
+        "/projekt/control/note" => {
+            ControlMessage::Note { channel: channel()?, note: ranged(2, 127)? as u8, velocity: ranged(3, 127)? as u8 }
+        }
+        "/projekt/control/bend" => ControlMessage::Bend { channel: channel()?, value: ranged(2, 16383)? as u16 },
+        "/projekt/control/pressure" => ControlMessage::Pressure { channel: channel()?, value: ranged(2, 127)? as u8 },
+        "/projekt/control/program" => ControlMessage::Program { channel: channel()?, program: ranged(2, 127)? as u8 },
+        _ => return None,
+    };
+    Some((slot, m))
 }
 
 /// Encodes an event into `out` (cleared first).
@@ -344,6 +420,60 @@ mod tests {
         encode_event(&mut b, &Event::Macro { slot: 1, index: 9, value: 0.0 });
         assert_eq!(decode_incoming(&b), None);
         assert_eq!(decode_incoming(b"/projekt/note\0\0\0"), None);
+    }
+
+    #[test]
+    fn control_messages_round_trip() {
+        let mut b = Vec::new();
+        encode_control_hello(&mut b, 9, "0.1.0");
+        assert_eq!(decode_incoming(&b), Some(Incoming::ControlHello { slot: 9, version: "0.1.0".into() }));
+        let all = [
+            ControlMessage::Ack,
+            ControlMessage::Panic,
+            ControlMessage::Cc { channel: 0, controller: 20, value: 127 },
+            ControlMessage::Note { channel: 15, note: 60, velocity: 100 },
+            ControlMessage::Note { channel: 3, note: 0, velocity: 0 },
+            ControlMessage::Bend { channel: 1, value: 16383 },
+            ControlMessage::Pressure { channel: 2, value: 64 },
+            ControlMessage::Program { channel: 4, program: 7 },
+        ];
+        for m in all {
+            encode_control_message(&mut b, 12, &m);
+            assert_eq!(decode_control_message(&b), Some((12, m)), "{m:?}");
+            // Older receivers: unknown to the plugin-to-Projekt decoder.
+            assert_eq!(decode_incoming(&b), None);
+        }
+        // Exact bytes of a CC: slot, channel on the wire 1-16.
+        encode_control_message(&mut b, 1, &ControlMessage::Cc { channel: 0, controller: 7, value: 99 });
+        let mut e = Vec::new();
+        e.extend_from_slice(b"/projekt/control/cc\0");
+        e.extend_from_slice(b",iiii\0\0\0");
+        for v in [1, 1, 7, 99] {
+            e.extend_from_slice(&i32::to_be_bytes(v));
+        }
+        assert_eq!(b, e);
+        // A status is not a control message, and values out of range are refused.
+        encode_status(
+            &mut b,
+            &Status { connected: true, scene: String::new(), capture: 0, export_progress: -1.0, message: String::new() },
+        );
+        assert_eq!(decode_control_message(&b), None);
+        let mut bad = Vec::new();
+        put_str(&mut bad, "/projekt/control/cc");
+        put_str(&mut bad, ",iiii");
+        for v in [1, 17, 7, 99] {
+            put_i(&mut bad, v);
+        }
+        assert_eq!(decode_control_message(&bad), None);
+        // Extra trailing arguments are accepted.
+        let mut more = Vec::new();
+        put_str(&mut more, "/projekt/control/note");
+        put_str(&mut more, ",iiiif");
+        for v in [2, 1, 60, 90] {
+            put_i(&mut more, v);
+        }
+        put_f(&mut more, 0.5);
+        assert_eq!(decode_control_message(&more), Some((2, ControlMessage::Note { channel: 0, note: 60, velocity: 90 })));
     }
 
     fn enc(ev: Event) -> Vec<u8> {

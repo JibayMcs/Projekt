@@ -3,6 +3,18 @@
 //! depth, optional MSAA and, for the halo, a second target that receives the emission
 //! alone. The halo is this blurred emission (two separable iterations at half resolution)
 //! then added to the image. See `docs/scene-3d.md`.
+//!
+//! Per-vertex colors ([`Mesh::colors`]) are a third vertex stream multiplied into the base
+//! color in every mode. A point cloud (vertices without triangles) is always drawn as points:
+//! with the material's point settings if it is in Points mode, otherwise round points of
+//! [`CLOUD_POINT_SIZE`] pixels. A vertex with a zero normal is unlit (its color is shown as is,
+//! fog and emission still apply): point clouds without normals keep their colors. In Points
+//! mode the vertex alpha fades the points by ordered dithering (objects stay opaque).
+//!
+//! The Gaussian splats of a geometry ([`Geometry::splats`]) are drawn after all the meshes,
+//! sorted back to front on the GPU, with premultiplied blending and a depth test against the
+//! meshes (no depth writes): see [`crate::splat_render`]. Their instances place them; their
+//! material is ignored; the fog applies; they leave the `depth` output to the meshes.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -15,13 +27,15 @@ use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
 use crate::material::{LightKind, Light, Material, RenderMode, ShaderKind};
-use crate::geometry::{Mesh, Vertex};
+use crate::geometry::Mesh;
 use crate::operator::NodeTexture;
 use crate::fullscreen::{Uniforms, header};
 use crate::render3d::{Camera, Render3dConfig, Draw, Target3d, VertexLayout, ScenePass, Render3dPipeline};
 use crate::{Context, Operator, Params, OpResult, operator};
 
 const OBJECTS_MAX: usize = 16;
+/// Diameter in pixels of the points of a point cloud whose material is not in Points mode.
+pub(crate) const CLOUD_POINT_SIZE: f32 = 2.0;
 const LIGHTS_MAX: usize = 4;
 
 /// Shared declarations: the scene uniforms (group 0, binding 0).
@@ -135,11 +149,14 @@ fn vs(
     @location(5) m2: vec4<f32>,
     @location(6) m3: vec4<f32>,
     @location(7) c: vec4<f32>,
+    @location(8) vc: vec4<f32>,
     /*VS_PARAMS*/
 ) -> S {
     let m = mat4x4<f32>(m0, m1, m2, m3);
-    // Cofactors of the 3x3 part: the normal stays correct with a non-uniform scale.
-    let nn = normalize(n.x * cross(m1.xyz, m2.xyz) + n.y * cross(m2.xyz, m0.xyz) + n.z * cross(m0.xyz, m1.xyz));
+    // Cofactors of the 3x3 part: the normal stays correct with a non-uniform scale. A zero
+    // normal stays zero: the vertex is unlit.
+    let nr = n.x * cross(m1.xyz, m2.xyz) + n.y * cross(m2.xyz, m0.xyz) + n.z * cross(m0.xyz, m1.xyz);
+    let nn = select(vec3<f32>(0.0), normalize(nr), dot(nr, nr) > 1e-20);
     var wp = (m * vec4<f32>(p, 1.0)).xyz;
     if obj.options.w > 0.5 {
         wp = wp + nn * luminance(textureSampleLevel(displacement_tex, smp, uv, 0.0).rgb) * obj.options.z;
@@ -149,7 +166,7 @@ fn vs(
     o.wp = wp;
     o.n = nn;
     o.uv = uv;
-    o.c = c;
+    o.c = c * vc;
     /*VS_POST*/
     return o;
 }
@@ -158,7 +175,8 @@ fn vs(
 fn fs(i: S) -> Output {
     /*FS_PRE*/
     let v = normalize(scene.camera.xyz - i.wp);
-    var n = normalize(i.n);
+    let unlit = dot(i.n, i.n) < 1e-12;
+    var n = select(normalize(i.n), v, unlit);
     if obj.options.w > 0.5 {
         // Displaced surface: the original normal no longer fits, so the facet normal is used.
         let g = cross(dpdx(i.wp), dpdy(i.wp));
@@ -185,7 +203,10 @@ fn fs(i: S) -> Output {
     var specular = vec3<f32>(0.0);
     let exponent = mix(256.0, 4.0, s.rugosite);
     let strength = (1.0 - s.rugosite) * 0.6;
-    for (var k = 0u; k < u32(scene.settings.x); k = k + 1u) {
+    if unlit {
+        diffuse = vec3<f32>(1.0);
+    }
+    for (var k = 0u; k < u32(scene.settings.x) && !unlit; k = k + 1u) {
         let a = scene.light_a[k];
         let b = scene.light_b[k];
         let kind = i32(a.w + 0.5);
@@ -287,7 +308,7 @@ const WIRE_WGSL: [&str; 6] = [
 /// Points: six vertices per mesh vertex (drawn without indices), expanded into a screen-aligned
 /// square of `obj.mode.y` pixels, divided by `1 + attenuation * distance`.
 const POINTS_WGSL: [&str; 6] = [
-    "@location(4) corner: vec2<f32>,",
+    "@location(4) corner: vec2<f32>, @location(5) point_alpha: f32,",
     "@builtin(vertex_index) vi: u32,",
     r#"
     var corners = array<vec2<f32>, 6>(
@@ -298,8 +319,14 @@ const POINTS_WGSL: [&str; 6] = [
     let size = obj.mode.y / (1.0 + obj.mode.w * length(scene.camera.xyz - wp));
     o.pos = vec4<f32>(o.pos.xy + corner * size / scene.viewport.xy * o.pos.w, o.pos.z, o.pos.w);
     o.corner = corner;
+    o.point_alpha = vc.a;
 "#,
-    "if obj.mode.z > 0.5 && dot(i.corner, i.corner) > 1.0 { discard; }",
+    r#"
+    if obj.mode.z > 0.5 && dot(i.corner, i.corner) > 1.0 { discard; }
+    // Vertex alpha: interleaved gradient noise dithering (screen-door transparency).
+    let dither = fract(52.9829189 * fract(dot(i.pos.xy, vec2<f32>(0.06711056, 0.00583715))));
+    if i.point_alpha < 0.999 && i.point_alpha <= dither { discard; }
+"#,
     "",
     "",
 ];
@@ -409,13 +436,13 @@ fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Mesh whose vertices are not shared, for the wireframe (three vertices per triangle) and the
-/// points (six per vertex).
-fn unshared_vertices(mesh: &Mesh, mode: RenderMode) -> Vec<Vertex> {
-    match mode {
-        RenderMode::Wireframe => mesh.indices.iter().map(|&i| mesh.vertices[i as usize]).collect(),
-        _ => mesh.vertices.iter().flat_map(|v| std::iter::repeat_n(*v, 6)).collect(),
-    }
+/// Vertex order of a mesh whose vertices are not shared, for the wireframe (three vertices per
+/// triangle) and the points (six per vertex).
+fn unshared_order(mesh: &Mesh, mode: RenderMode) -> impl Iterator<Item = usize> + '_ {
+    let wire = mode == RenderMode::Wireframe;
+    let triangles = wire.then(|| mesh.indices.iter().map(|&i| i as usize));
+    let points = (!wire).then(|| (0..mesh.vertices.len()).flat_map(|i| std::iter::repeat_n(i, 6)));
+    triangles.into_iter().flatten().chain(points.into_iter().flatten())
 }
 
 #[derive(Default)]
@@ -427,6 +454,8 @@ pub(crate) struct Render3d {
     /// Vertex buffers of the wireframe and points modes, by mesh and mode, kept as long as
     /// the mesh is drawn.
     unshared: Vec<UnsharedMesh>,
+    /// GPU caches and sort of the Gaussian splats.
+    splats: crate::splat_render::SplatRenderer,
 }
 
 struct UnsharedMesh {
@@ -434,6 +463,8 @@ struct UnsharedMesh {
     mesh: Rc<Mesh>,
     mode: RenderMode,
     buffer: wgpu::Buffer,
+    /// Colors in the same order (see [`crate::geometry::MeshBuffers::colors`]).
+    colors: wgpu::Buffer,
     count: u32,
     used: bool,
 }
@@ -555,6 +586,7 @@ impl Render3d {
                 stride: 80,
                 attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
             },
+            VertexLayout { step: wgpu::VertexStepMode::Vertex, stride: 8, attributes: vec![(wgpu::VertexFormat::Unorm16x4, 0)] },
         ];
         let mut config = Render3dConfig::new(format);
         config.samples = r.samples;
@@ -585,15 +617,24 @@ impl Render3d {
         let mut instances = 0usize;
         self.has_shader = false;
         for (index, g) in objects.iter().enumerate() {
-            if g.instances.is_empty() || g.mesh.indices.is_empty() {
+            // Splats alone (empty mesh) are not drawn yet.
+            if g.instances.is_empty() || g.mesh.vertices.is_empty() {
                 continue;
             }
             instances += g.instances.len();
             let m = g.material.as_deref().unwrap_or(&default_material);
+            // A point cloud has no triangle: always points.
+            let cloud = g.mesh.is_point_cloud();
+            let mode = if cloud { RenderMode::Points } else { m.mode };
+            let (point_size, point_round, point_attenuation) = if cloud && m.mode != RenderMode::Points {
+                (CLOUD_POINT_SIZE, true, 0.0)
+            } else {
+                (m.point_size, m.point_round, m.point_attenuation)
+            };
             let code = m.shader.as_deref().filter(|s| !s.trim().is_empty());
             self.has_shader |= code.is_some();
             // The render modes are variants of the module; the default one keeps its old key.
-            let variant = match (m.mode, m.shader_kind) {
+            let variant = match (mode, m.shader_kind) {
                 (RenderMode::Surface, ShaderKind::Surface) => String::new(),
                 (mode, kind) => format!(".{mode:?}.{kind:?}"),
             };
@@ -605,7 +646,7 @@ impl Render3d {
                 code.map_or(0, fingerprint)
             );
             let pipeline = ctx
-                .pipeline_3d(&pipeline_key, &config, || object_source(code, m.shader_kind, m.mode, halo))
+                .pipeline_3d(&pipeline_key, &config, || object_source(code, m.shader_kind, mode, halo))
                 .map_err(|e| {
                     if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e }
                 })?;
@@ -615,19 +656,23 @@ impl Render3d {
                 m.displacement_texture.clone(),
             );
             let empty = || ctx.view_or_empty("");
-            let unshared = (m.mode != RenderMode::Surface).then(|| {
-                let found = self.unshared.iter().position(|u| u.mode == m.mode && Rc::ptr_eq(&u.mesh, &g.mesh));
+            let unshared = (mode != RenderMode::Surface).then(|| {
+                let found = self.unshared.iter().position(|u| u.mode == mode && Rc::ptr_eq(&u.mesh, &g.mesh));
                 let index = found.unwrap_or_else(|| {
-                    let vertices = unshared_vertices(&g.mesh, m.mode);
-                    let bytes: &[u8] = bytemuck::cast_slice(&vertices);
-                    self.unshared.push(UnsharedMesh {
-                        mesh: g.mesh.clone(),
-                        mode: m.mode,
-                        buffer: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                            label: Some("projekt.unshared_vertices"),
+                    let vertices: Vec<_> = unshared_order(&g.mesh, mode).map(|i| g.mesh.vertices[i]).collect();
+                    let colors = g.mesh.color_stream(unshared_order(&g.mesh, mode));
+                    let create = |label: &str, bytes: &[u8]| {
+                        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some(label),
                             contents: bytes,
                             usage: wgpu::BufferUsages::VERTEX,
-                        }),
+                        })
+                    };
+                    self.unshared.push(UnsharedMesh {
+                        mesh: g.mesh.clone(),
+                        mode,
+                        buffer: create("projekt.unshared_vertices", bytemuck::cast_slice(&vertices)),
+                        colors: create("projekt.unshared_colors", bytemuck::cast_slice(&colors)),
                         count: vertices.len() as u32,
                         used: false,
                     });
@@ -636,14 +681,14 @@ impl Render3d {
                 self.unshared[index].used = true;
                 index
             });
-            let round_or_edges = match m.mode {
+            let round_or_edges = match mode {
                 RenderMode::Wireframe => m.wire_edges_only,
-                _ => m.point_round,
+                _ => point_round,
             };
-            let (mode_id, mode_size, mode_attenuation) = match m.mode {
+            let (mode_id, mode_size, mode_attenuation) = match mode {
                 RenderMode::Surface => (0.0, 0.0, 0.0),
                 RenderMode::Wireframe => (1.0, m.wire_width.max(0.1), 0.0),
-                RenderMode::Points => (2.0, m.point_size.max(1.0), m.point_attenuation.max(0.0)),
+                RenderMode::Points => (2.0, point_size.max(1.0), point_attenuation.max(0.0)),
             };
             let options = [
                 f32::from(color_tex.is_some()),
@@ -700,6 +745,37 @@ impl Render3d {
                 ],
             });
         }
+
+        // Gaussian splats: preprocessing and sort (compute) before the pass, drawn after the meshes.
+        self.splats.begin_frame();
+        let mut splat_draws: Vec<usize> = Vec::new();
+        let mut splat_count = 0usize;
+        {
+            let view = crate::splat_render::SplatView { camera, viewport: [w, h], fog: r.fog };
+            let mut seen: Vec<*const crate::splats::SplatCloud> = Vec::new();
+            for g in objects {
+                let Some(cloud) = g.splats.as_ref() else { continue };
+                let occurrence = seen.iter().filter(|&&p| std::ptr::eq(p, Rc::as_ptr(cloud))).count();
+                seen.push(Rc::as_ptr(cloud));
+                if let Some(index) = self.splats.prepare(device, ctx.queue, ctx.encoder, g, occurrence, &view)? {
+                    splat_draws.push(index);
+                    splat_count += cloud.len() * g.instances.len();
+                }
+            }
+        }
+        let splat_pipeline = if splat_draws.is_empty() {
+            None
+        } else {
+            let mut c = Render3dConfig::new(format);
+            c.samples = r.samples;
+            c.second_target = halo;
+            c.depth_write = false;
+            c.comparison = comparison;
+            c.premultiplied = true;
+            c.bindings = crate::splat_render::DRAW_BINDINGS.to_vec();
+            let key = format!("render3d.splats.{}.{}.{}", r.samples, halo, r.depth);
+            Some(ctx.pipeline_3d(&key, &c, || crate::splat_render::draw_source(halo))?)
+        };
 
         // Background: environment pipeline if a texture is connected.
         let background_pipeline = match &environment {
@@ -790,7 +866,7 @@ impl Render3d {
                             Binding::Sampler(&sampler),
                         ],
                         &Draw {
-                            vertices: &[&shared.buffer, inst],
+                            vertices: &[&shared.buffer, inst, &shared.colors],
                             indices: None,
                             vertex_count: shared.count,
                             instance_count: d.geometry.instances.len() as u32,
@@ -811,16 +887,23 @@ impl Render3d {
                         Binding::Sampler(&sampler),
                     ],
                     &Draw {
-                        vertices: &[&buffers.vertices, inst],
+                        vertices: &[&buffers.vertices, inst, &buffers.colors],
                         indices: Some((&buffers.indices, buffers.index_count)),
                         vertex_count: 0,
                         instance_count: d.geometry.instances.len() as u32,
                     },
                 );
             }
+            if let Some(p) = &splat_pipeline {
+                for &index in &splat_draws {
+                    self.splats.draw(index, device, &mut pass, p, [w, h]);
+                }
+            }
         }
 
         self.unshared.retain(|u| u.used);
+        // After the draws: freeing shifts the indices of the entries.
+        self.splats.end_frame();
 
         // Linear depth for the `depth` output (and the SSAO node).
         {
@@ -873,6 +956,11 @@ impl Render3d {
             lights = lights.len(),
             halo = if halo { projekt_i18n::t!("engine.render3d.info_halo") } else { String::new() }
         ));
+        if splat_count > 0
+            && let Some(info) = &mut self.info
+        {
+            info.push_str(&projekt_i18n::t!("engine.render3d.info_splats", count = splat_count));
+        }
         Ok(())
     }
 }
@@ -1496,6 +1584,347 @@ mod tests {
         let darkest = img.pixels().map(|p| p.0[0]).min().unwrap();
         assert!(darkest < 235, "the corner between the floor and the wall is occluded ({darkest})");
         assert_eq!(img.get_pixel(1, 1).0[0], 255, "the background is not occluded");
+    }
+
+    /// Renders geometries directly (no graph) into a 128x72 RGBA8 image, camera on +Z at 6
+    /// units looking at the origin, black background, no halo or MSAA.
+    fn render_geometries(e: &Engine, objects: &[Rc<Geometry>], lights: &[Light]) -> image::RgbaImage {
+        let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
+        render_geometries_with(e, &mut Render3d::default(), objects, lights, &camera, 1)
+    }
+
+    /// Same as [`render_geometries`] with a camera, a renderer (kept between frames) and samples.
+    fn render_geometries_with(
+        e: &Engine,
+        renderer: &mut Render3d,
+        objects: &[Rc<Geometry>],
+        lights: &[Light],
+        camera: &Camera,
+        samples: u32,
+    ) -> image::RgbaImage {
+        let (device, queue) = (e.device(), e.queue());
+        let (w, h) = (128u32, 72u32);
+        let mut g = History::new(Graph::new());
+        let r = add_node(&mut g, "texture.render3d");
+        let node = g.graph().node(r).unwrap().clone();
+        let def = projekt_graph::registry().get("texture.render3d");
+        let output = crate::create_texture(device, w, h, TextureFormat::Rgba8, "test.points");
+        let settings = Settings {
+            depth: true,
+            background: [0.0, 0.0, 0.0, 1.0],
+            environment: 1.0,
+            fog: [0.0; 4],
+            halo: 0.0,
+            halo_radius: 16.0,
+            samples,
+            default_lighting: false,
+        };
+        let mut resources = crate::operator::Resources::new(device);
+        let (inputs, states, waiting) = (Default::default(), Default::default(), Default::default());
+        let mut enc = device.create_command_encoder(&Default::default());
+        {
+            let mut ctx = Context {
+                device,
+                queue,
+                encoder: &mut enc,
+                node: r,
+                params: Params::new(&node, def),
+                time: 0.0,
+                dt: 0.0,
+                output: Some(&output),
+                project_resolution: [w, h],
+                project_folder: None,
+                ableton: None,
+                inputs: &inputs,
+                states: &states,
+                pending: &waiting,
+                resources: &mut resources,
+            };
+            renderer.render(&mut ctx, objects, lights, camera, &settings).expect("render");
+        }
+        let row = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            output.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        queue.submit(Some(enc.finish()));
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = buffer.slice(..).get_mapped_range().unwrap();
+        image::RgbaImage::from_fn(w, h, |x, y| {
+            let p = &data[(y * row + x * 4) as usize..][..4];
+            image::Rgba([p[0], p[1], p[2], p[3]])
+        })
+    }
+
+    /// Grid of `n` x `n` points in the XY plane (side 2), facing the camera, without normals.
+    fn point_grid(n: usize, color: [f32; 4]) -> crate::geometry::Mesh {
+        let vertices = (0..n * n)
+            .map(|k| crate::geometry::Vertex {
+                position: [(k % n) as f32 / (n - 1) as f32 * 2.0 - 1.0, (k / n) as f32 / (n - 1) as f32 * 2.0 - 1.0, 0.0],
+                normal: [0.0; 3],
+                uv: [0.0; 2],
+            })
+            .collect();
+        crate::geometry::Mesh::points(vertices, Some(vec![color; n * n]))
+    }
+
+    fn count_pixels(img: &image::RgbaImage, f: impl Fn([u8; 4]) -> bool) -> usize {
+        img.pixels().filter(|p| f(p.0)).count()
+    }
+
+    fn sun() -> Light {
+        Light { kind: LightKind::Directional, color: [1.0; 3], direction: [0.0, 0.0, 1.0], position: [0.0; 3], range: 1.0 }
+    }
+
+    #[test]
+    fn a_point_cloud_is_drawn_as_colored_unlit_points_with_the_default_material() {
+        let Some(e) = engine() else { return };
+        let cloud = Rc::new(Geometry::from_mesh(point_grid(8, [1.0, 0.0, 0.0, 1.0])));
+        assert!(cloud.material.is_none());
+        // A sun that lights nothing the camera sees: unlit points keep their color anyway.
+        let img = render_geometries(&e, &[cloud.clone()], &[sun()]);
+        let red = count_pixels(&img, |p| p == [255, 0, 0, 255]);
+        assert!(red >= 64, "every point is visible in its color ({red} red pixels)");
+        assert_eq!(count_pixels(&img, |p| p[1] > 0 || p[2] > 0), 0, "nothing else is drawn");
+        assert!(red <= 64 * 9, "small default points ({red} pixels)");
+
+        // The Points settings of a material still apply.
+        let big = Rc::new(cloud.with_material(Material { mode: RenderMode::Points, point_size: 6.0, point_round: false, ..Default::default() }));
+        let bigger = count_pixels(&render_geometries(&e, &[big], &[]), |p| p == [255, 0, 0, 255]);
+        assert!(bigger > red * 3, "default {red}, 6 px squares {bigger}");
+
+        // A transparent vertex alpha fades the points away.
+        let faded = Rc::new(Geometry::from_mesh(point_grid(8, [1.0, 0.0, 0.0, 0.0])));
+        assert_eq!(count_pixels(&render_geometries(&e, &[faded], &[]), |p| p[0] > 0), 0);
+    }
+
+    #[test]
+    fn vertex_colors_multiply_the_material_color_on_surfaces() {
+        let Some(e) = engine() else { return };
+        // A quad facing +Z, yellow vertices, magenta material, ambient light: red.
+        let mut quad = crate::geometry::plane(2.0, 2.0, 1, 1);
+        for v in &mut quad.vertices {
+            v.position = [v.position[0], -v.position[2], 0.0];
+            v.normal = [0.0, 0.0, 1.0];
+        }
+        let n = quad.vertices.len();
+        let quad = Geometry::from_mesh(quad.with_colors(Some(vec![[1.0, 1.0, 0.0, 1.0]; n])));
+        let quad = Rc::new(quad.with_material(Material { color: [1.0, 0.0, 1.0, 1.0], roughness: 1.0, ..Default::default() }));
+        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0 };
+        let img = render_geometries(&e, &[quad], &[ambient]);
+        assert_eq!(img.get_pixel(64, 36).0, [255, 0, 0, 255]);
+        assert_eq!(img.get_pixel(1, 1).0, [0, 0, 0, 255]);
+    }
+
+    /// One splat of linear color `rgb`, isotropic standard deviation `sigma`, at `position`.
+    fn splat(position: [f32; 3], sigma: f32, opacity: f32, rgb: [f32; 3]) -> crate::splats::SplatCloud {
+        let mut s = crate::splats::SplatCloud::new(0);
+        s.push(position, [sigma; 3], [1.0, 0.0, 0.0, 0.0], opacity, [0.0; 3], &[]);
+        s.set_linear_color(0, rgb);
+        s
+    }
+
+    fn center(img: &image::RgbaImage) -> [u8; 4] {
+        img.get_pixel(64, 36).0
+    }
+
+    #[test]
+    fn a_single_opaque_red_splat_colors_the_center_red() {
+        let Some(e) = engine() else { return };
+        let g = Rc::new(Geometry::from_splats(splat([0.0; 3], 0.3, 1.0, [1.0, 0.0, 0.0])));
+        let img = render_geometries(&e, &[g.clone()], &[]);
+        let p = center(&img);
+        assert!(p[0] >= 245 && p[1] <= 3 && p[2] <= 3, "{p:?}");
+        assert_eq!(img.get_pixel(1, 1).0, [0, 0, 0, 255], "the background stays black around the splat");
+        // With MSAA too.
+        let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
+        let p = center(&render_geometries_with(&e, &mut Render3d::default(), &[g], &[], &camera, 4));
+        assert!(p[0] >= 245 && p[1] <= 3, "MSAA: {p:?}");
+    }
+
+    #[test]
+    fn a_splat_behind_an_opaque_cube_is_hidden() {
+        let Some(e) = engine() else { return };
+        let cube = Rc::new(Geometry::from_mesh(crate::geometry::cube([1.0; 3], 1)).with_material(Material {
+            color: [0.0, 0.0, 0.0, 1.0],
+            emission: [0.0, 1.0, 0.0],
+            ..Default::default()
+        }));
+        let behind = Rc::new(Geometry::from_splats(splat([0.0, 0.0, -2.0], 0.3, 1.0, [1.0, 0.0, 0.0])));
+        let in_front = Rc::new(Geometry::from_splats(splat([0.0, 0.0, 2.0], 0.3, 1.0, [1.0, 0.0, 0.0])));
+        // Whatever the input order, the cube hides the splat behind it.
+        for objects in [[behind.clone(), cube.clone()], [cube.clone(), behind]] {
+            assert_eq!(center(&render_geometries(&e, &objects, &[])), [0, 255, 0, 255]);
+        }
+        let p = center(&render_geometries(&e, &[cube, in_front], &[]));
+        assert!(p[0] >= 245 && p[1] <= 5, "a splat in front covers the cube: {p:?}");
+    }
+
+    #[test]
+    fn two_overlapping_splats_blend_in_depth_order() {
+        let Some(e) = engine() else { return };
+        let near = splat([0.0, 0.0, 1.0], 0.5, 0.5, [1.0, 0.0, 0.0]);
+        let far = splat([0.0, 0.0, -1.0], 0.5, 0.5, [0.0, 1.0, 0.0]);
+        for near_first in [true, false] {
+            let mut cloud = if near_first { near.clone() } else { far.clone() };
+            cloud.append(if near_first { &far } else { &near });
+            let p = center(&render_geometries(&e, &[Rc::new(Geometry::from_splats(cloud))], &[]));
+            // Red over green over black: about 0.5 red and 0.25 green.
+            assert!((115..=135).contains(&p[0]) && (55..=72).contains(&p[1]) && p[2] == 0, "near first {near_first}: {p:?}");
+        }
+    }
+
+    #[test]
+    fn instances_place_and_scale_the_splats() {
+        let Some(e) = engine() else { return };
+        let cloud = Rc::new(splat([0.0; 3], 0.1, 1.0, [1.0, 1.0, 1.0]));
+        let instance = |m| crate::geometry::Instance { matrix: m, color: [1.0, 0.0, 0.0, 1.0] };
+        let g = Geometry::with_instances(Rc::new(crate::geometry::Mesh::new(Vec::new(), Vec::new())), vec![
+            instance(crate::geometry::translation([1.5, 0.0, 0.0])),
+            instance(crate::geometry::trs_matrix([-1.5, 0.0, 0.0], [0.0, 0.0, 45.0], [3.0; 3])),
+        ])
+        .with_splats(Some(cloud));
+        let img = render_geometries(&e, &[Rc::new(g)], &[]);
+        assert_eq!(center(&img), [0, 0, 0, 255], "nothing at the origin");
+        let red = |x0: u32, x1: u32| (x0..x1).flat_map(|x| (0..72).map(move |y| (x, y))).filter(|&(x, y)| img.get_pixel(x, y).0[0] > 128).count();
+        let (left, right) = (red(0, 64), red(64, 128));
+        assert!(right > 0 && img.get_pixel(64 + 22, 36).0[0] > 150, "translated to the right ({right} pixels)");
+        assert!(left > right * 4, "the scaled instance is bigger: {left} vs {right}");
+        assert!(img.pixels().all(|p| p.0[1] == 0), "the instance color tints the splats");
+    }
+
+    #[test]
+    fn spherical_harmonics_of_degree_1_change_the_color_with_the_view() {
+        let Some(e) = engine() else { return };
+        let mut s = crate::splats::SplatCloud::new(1);
+        // Neutral color with a red term on the X basis (-C1 x): seen from +X the direction
+        // towards the splat is -X, so the red channel rises by C1.
+        let mut rest = [0.0f32; 9];
+        rest[2] = 1.0;
+        s.push([0.0; 3], [0.4; 3], [1.0, 0.0, 0.0, 0.0], 1.0, [0.0; 3], &rest);
+        let g = Rc::new(Geometry::from_splats(s));
+        let mut renderer = Render3d::default();
+        let mut seen = |azimuth: f32| {
+            let camera = Camera::orbit([0.0; 3], 6.0, azimuth, 0.0, 45.0, 128.0 / 72.0);
+            center(&render_geometries_with(&e, &mut renderer, &[g.clone()], &[], &camera, 1))
+        };
+        let front = seen(0.0);
+        let side = seen(90.0);
+        let other = seen(-90.0);
+        assert!((front[0] as i32 - front[1] as i32).abs() <= 2, "gray from the front: {front:?}");
+        assert!(side[0] > front[0] + 40 && side[1] == front[1], "red from +X: {front:?} {side:?}");
+        assert!(other[0] + 40 < front[0], "less red from -X: {other:?}");
+    }
+
+    #[test]
+    fn splats_are_sorted_again_only_when_the_view_changes() {
+        let Some(e) = engine() else { return };
+        let g = Rc::new(Geometry::from_splats(splat([0.0; 3], 0.3, 1.0, [1.0, 0.0, 0.0])));
+        let mut renderer = Render3d::default();
+        let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
+        for _ in 0..3 {
+            render_geometries_with(&e, &mut renderer, &[g.clone()], &[], &camera, 1);
+        }
+        assert_eq!(renderer.splats.sorts, 1);
+        let moved = Camera::orbit([0.0; 3], 6.0, 10.0, 0.0, 45.0, 128.0 / 72.0);
+        let p = center(&render_geometries_with(&e, &mut renderer, &[g], &[], &moved, 1));
+        assert_eq!(renderer.splats.sorts, 2);
+        assert!(p[0] > 240, "{p:?}");
+    }
+
+    /// Splat frame time (1080p, 1 million random splats of degree 3, camera turning so that every
+    /// frame sorts again): `cargo test -p projekt-engine bench_splat -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measurement, not a check"]
+    fn bench_splat_frame_time() {
+        let Some(e) = engine() else { return };
+        let (device, queue) = (e.device(), e.queue());
+        let mut g = History::new(Graph::new());
+        let r = add_node(&mut g, "texture.render3d");
+        let node = g.graph().node(r).unwrap().clone();
+        let def = projekt_graph::registry().get("texture.render3d");
+        let output = crate::create_texture(device, 1920, 1080, TextureFormat::Rgba16Float, "bench");
+        let n = 1_000_000;
+        let mut cloud = crate::splats::SplatCloud::with_capacity(n, 3);
+        let mut seed = 7u32;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let rest: Vec<f32> = (0..45).map(|k| (k as f32 * 0.37).sin() * 0.1).collect();
+        for _ in 0..n {
+            let p = [random() * 4.0 - 2.0, random() * 4.0 - 2.0, random() * 4.0 - 2.0];
+            let q = [random() - 0.5, random() - 0.5, random() - 0.5, random() - 0.5];
+            cloud.push(p, [0.01 + random() * 0.02; 3], q, random(), [random() * 2.0 - 1.0; 3], &rest);
+        }
+        let objects = [Rc::new(Geometry::from_splats(cloud))];
+        let settings = Settings {
+            depth: true,
+            background: [0.0, 0.0, 0.0, 1.0],
+            environment: 1.0,
+            fog: [0.0; 4],
+            halo: 0.0,
+            halo_radius: 16.0,
+            samples: 4,
+            default_lighting: false,
+        };
+        let mut renderer = Render3d::default();
+        let mut resources = crate::operator::Resources::new(device);
+        let mut frame = 0u32;
+        let mut image = |renderer: &mut Render3d, turn: bool| {
+            let camera = Camera::orbit([0.0; 3], 6.0, if turn { frame as f32 } else { 0.0 }, 20.0, 45.0, 1920.0 / 1080.0);
+            frame += 1;
+            let (inputs, states, waiting) = (Default::default(), Default::default(), Default::default());
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut ctx = Context {
+                    device,
+                    queue,
+                    encoder: &mut enc,
+                    node: r,
+                    params: Params::new(&node, def),
+                    time: 0.0,
+                    dt: 0.0,
+                    output: Some(&output),
+                    project_resolution: [1920, 1080],
+                    project_folder: None,
+                    ableton: None,
+                    inputs: &inputs,
+                    states: &states,
+                    pending: &waiting,
+                    resources: &mut resources,
+                };
+                renderer.render(&mut ctx, &objects, &[], &camera, &settings).expect("render");
+            }
+            queue.submit(Some(enc.finish()));
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        };
+        for turn in [true, false] {
+            for _ in 0..5 {
+                image(&mut renderer, turn);
+            }
+            let start = std::time::Instant::now();
+            for _ in 0..30 {
+                image(&mut renderer, turn);
+            }
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / 30.0;
+            let what = if turn { "sorted every frame" } else { "still camera, no sort" };
+            eprintln!("SPLATS 1080p MSAA x4, 1M splats degree 3, {what}: {ms:.2} ms per frame (GPU + submission)");
+            assert!(ms < 1000.0, "the frame must stay reasonable ({ms:.1} ms)");
+        }
     }
 
     /// Frame-rate measurement (1080p): `cargo test -p projekt-engine bench_frame_rate -- --ignored --nocapture`.

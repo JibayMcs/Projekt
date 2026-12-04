@@ -1,0 +1,23 @@
+# Leap Motion node in demo mode (no sensor): its skeleton feeds a blur whose radius follows the
+# left pinch, then a composite of that halo under the sharp skeleton, then the output.
+project scripts/gui-test/hands/hands.projekt
+wait 5
+key Home
+wait 3
+check-node Mains Leap
+check-node Halo des mains
+check-node Halo et squelette
+check-node Sortie
+# Parameter panel of the source, then of the modulated blur.
+click-node Mains Leap
+wait 1
+check-panel Mains Leap
+click-node Halo des mains
+wait 1
+check-panel Halo des mains
+# Viewer: the composite (skeleton over its halo).
+click-node Halo et squelette
+wait 1
+check-panel Halo et squelette
+click 373 94
+wait 2

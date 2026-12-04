@@ -1,0 +1,33 @@
+# French texts of the point sampling nodes: one `key = "value"` line per text.
+
+# geometry.mesh_to_points
+node.geometry.mesh_to_points.label = "Mesh vers points"
+node.geometry.mesh_to_points.description = "Échantillonne uniformément la surface d'un maillage en nuage de points coloré (texture, sinon couleurs des sommets, sinon couleur d'instance). Un nuage de points passe tel quel ; des Gaussian splats deviennent des points colorés placés à leurs centres."
+node.geometry.mesh_to_points.keywords = "nuage, points, lidar, scan, balayage, échantillonner, surface, mesh, splat, maillage, convertir"
+node.geometry.mesh_to_points.param.count.label = "Nombre de points (sur la surface)"
+node.geometry.mesh_to_points.param.seed.label = "Graine"
+node.geometry.mesh_to_points.param.jitter.label = "Dispersion hors de la surface (le long de la normale)"
+
+# geometry.points_sweep
+node.geometry.points_sweep.label = "Balayage lidar"
+node.geometry.points_sweep.description = "Révèle un nuage de points ou des Gaussian splats au passage d'un front de balayage (plan, sphère ou faisceau tournant) : les points restent un moment puis s'effacent, avec une tête de balayage colorée et un bruit de mesure en option."
+node.geometry.points_sweep.keywords = "nuage, points, lidar, scan, balayage, échantillonner, surface, mesh, splat, révéler, apparition"
+node.geometry.points_sweep.param.shape.label = "Forme du front"
+node.geometry.points_sweep.param.shape.choice.0 = "Plan le long d'un axe"
+node.geometry.points_sweep.param.shape.choice.1 = "Sphère depuis un centre"
+node.geometry.points_sweep.param.shape.choice.2 = "Rotation autour d'un axe"
+node.geometry.points_sweep.param.axis.label = "Axe (plan, rotation)"
+node.geometry.points_sweep.param.axis.choice.0 = "X"
+node.geometry.points_sweep.param.axis.choice.1 = "Y"
+node.geometry.points_sweep.param.axis.choice.2 = "Z"
+node.geometry.points_sweep.param.center.label = "Centre (sphère, rotation)"
+node.geometry.points_sweep.param.speed.label = "Vitesse (passes par seconde, 0 = position manuelle)"
+node.geometry.points_sweep.param.position.label = "Position (si vitesse nulle)"
+node.geometry.points_sweep.param.loop_mode.label = "Répétition"
+node.geometry.points_sweep.param.loop_mode.choice.0 = "Boucle"
+node.geometry.points_sweep.param.loop_mode.choice.1 = "Aller-retour"
+node.geometry.points_sweep.param.persistence.label = "Persistance"
+node.geometry.points_sweep.param.fade.label = "Durée du fondu"
+node.geometry.points_sweep.param.head_width.label = "Largeur de la tête (part du parcours)"
+node.geometry.points_sweep.param.head_color.label = "Couleur de la tête"
+node.geometry.points_sweep.param.noise.label = "Bruit de mesure"

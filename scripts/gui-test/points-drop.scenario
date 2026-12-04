@@ -1,0 +1,13 @@
+# Drop of a point cloud PLY then of a 3DGS PLY on an empty project: the header chooses the node.
+project scripts/gui-test/redesign-empty.projekt
+wait 3
+move 450 300
+drop scripts/gui-test/points/cloud.ply
+wait 3
+check-node cloud
+check-panel cloud
+move 800 500
+drop scripts/gui-test/points/splats.ply
+wait 3
+check-node splats
+check-panel splats

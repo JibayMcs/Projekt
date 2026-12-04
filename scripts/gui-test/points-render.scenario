@@ -1,0 +1,22 @@
+# Point cloud and Gaussian splats: import, decimate, noise, color, sweep, render 3D, CRT.
+project scripts/gui-test/points/points.projekt
+wait 5
+key Home
+wait 3
+check-node Nuage
+check-node Splats
+check-node Rendu 3D
+check-node CRT
+# Viewer: the 3D render (point cloud on the left, splats on the right), then the CRT effect.
+click-node Rendu 3D
+wait 1
+check-panel Rendu 3D
+click 373 94
+wait 2
+click 287 94
+wait 1
+click-node CRT
+wait 1
+check-panel CRT
+click 373 94
+wait 2

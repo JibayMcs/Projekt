@@ -32,13 +32,21 @@ projekt-link = { path = "../projekt-link" }
 # Entrée audio (cpal) et analyse des bandes, pour le nœud `audio.analyse` ; ouverte seulement
 # si un tel nœud existe dans le graphe.
 projekt-audio = { path = "../projekt-audio" }
-# MIDI input (`channels.midi_in`): ALSA on Linux, WinMM on Windows. Pinned below 0.11.2, which
+# MIDI input and output (`channels.midi_in`, `channels.midi_out`): ALSA on Linux, WinMM on Windows. Pinned below 0.11.2, which
 # was published less than two weeks ago.
 midir = "=0.11.1"
 # OSC encoding and decoding (`channels.osc_in`, `channels.osc_out`).
 rosc = "0.11"
 # Keyframes of `channels.keyframes`: stored as JSON text in a parameter.
 serde_json.workspace = true
+# Point cloud importers: LAS and LAZ files (the `laz` feature is the pure Rust port of LASzip,
+# no C library) and gzip streams (compressed point clouds). flate2 is already in the tree
+# through `image`.
+las = { version = "0.11.2", features = ["laz"] }
+flate2 = "1.1"
+# Camera hand tracking (`channels.hand_tracking`): pure Rust ONNX inference of the embedded
+# MediaPipe Hands models, no system library. Pinned to 0.22: 0.23 needs Rust 1.91.
+tract-onnx = "=0.22.5"
 
 # NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
 # starts without it and says clearly what to install.

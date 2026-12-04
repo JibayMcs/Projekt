@@ -1,0 +1,21 @@
+# French texts of the hands leap nodes: one `key = "value"` line per text.
+
+# channels.leap_motion
+node.channels.leap_motion.label = "Leap Motion"
+node.channels.leap_motion.description = "Suit les mains avec un capteur Ultraleap Leap Motion (service Ultraleap Hand Tracking Gemini 5.x, chargé au lancement si installé) : position, orientation, doigts, pincement, poing et gestes de chaque main en canaux, et squelette des mains en texture. Le mode démonstration fournit des mains synthétiques sans capteur."
+node.channels.leap_motion.keywords = "leap, motion, ultraleap, mains, main, doigts, gestes, pincement, poing, squelette, capteur, hand, hands, tracking, gemini, leapc"
+node.channels.leap_motion.param.orientation.label = "Orientation du capteur"
+node.channels.leap_motion.param.orientation.choice.0 = "Bureau, face vers le haut"
+node.channels.leap_motion.param.orientation.choice.1 = "Suspendu, face vers le bas"
+node.channels.leap_motion.param.orientation.choice.2 = "Face à l'utilisateur"
+node.channels.leap_motion.param.leap_volume_min.label = "Zone du capteur : coin minimal (x, y = distance au capteur, z)"
+node.channels.leap_motion.param.leap_volume_max.label = "Zone du capteur : coin maximal (x, y = distance au capteur, z)"
+node.channels.leap_motion.status.starting = "Recherche du service Ultraleap..."
+node.channels.leap_motion.status.no_service = "Service Ultraleap Hand Tracking injoignable : démarrez le service (Gemini 5.x). Nouvel essai toutes les 2 s."
+node.channels.leap_motion.status.no_device = "Service Ultraleap trouvé, aucun capteur branché. Nouvel essai toutes les 2 s."
+node.channels.leap_motion.status.idle = "Capteur branché, en attente d'images (en pause ou en démarrage)"
+node.channels.leap_motion.status.streaming = "Capteur actif : {fps} images/s"
+node.channels.leap_motion.error.no_library = "Service Ultraleap introuvable ({library} absent) : installez Ultraleap Hand Tracking Gemini 5.x (ultraleap.com/downloads), ou indiquez le fichier dans la variable {variable}. Nouvel essai toutes les 2 s."
+node.channels.leap_motion.error.symbol = "{path} n'est pas une bibliothèque LeapC compatible (fonction {name} absente) : installez Ultraleap Hand Tracking Gemini 5.x."
+node.channels.leap_motion.error.call = "Erreur LeapC dans {name} (code {code}). Nouvel essai toutes les 2 s."
+node.channels.leap_motion.error.thread = "Impossible de lancer la lecture du capteur : {e}"

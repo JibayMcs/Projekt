@@ -341,4 +341,29 @@ mod tests {
         assert!(by_desc.contains(&"geometry.import_gltf"));
         assert!(groups("zzzzqqq", registry().list(), false).is_empty());
     }
+
+    /// The import, point cloud and CRT nodes: offered in the add menu under their category, and
+    /// found by the node search (Tab) through their keywords.
+    #[test]
+    fn point_cloud_splat_and_crt_nodes_are_offered_and_found_by_keyword() {
+        let cases = [
+            ("geometry.import_point_cloud", "3D", "photogrammétrie"),
+            ("geometry.import_obj", "3D", "meshroom"),
+            ("geometry.import_splats", "3D", "3dgs"),
+            ("geometry.points_decimate", "3D", "alléger"),
+            ("geometry.points_crop", "3D", "recadrer"),
+            ("geometry.points_noise", "3D", "turbulence"),
+            ("geometry.points_scatter", "3D", "explosion"),
+            ("geometry.points_color", "3D", "teinte"),
+            ("geometry.mesh_to_points", "3D", "échantillonner"),
+            ("geometry.points_sweep", "3D", "balayage"),
+            ("texture.crt", "Texture", "scanline"),
+        ];
+        let menu = groups("", registry().list(), false);
+        for (id, category, keyword) in cases {
+            assert!(menu.iter().any(|(c, v)| *c == category && v.iter().any(|k| k.id == id)), "{id} not in {category}");
+            let found = crate::search::search(keyword, registry().list());
+            assert!(found.iter().any(|k| k.id == id), "{id} not found by {keyword}");
+        }
+    }
 }

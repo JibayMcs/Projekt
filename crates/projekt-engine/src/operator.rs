@@ -77,6 +77,11 @@ pub enum OpResult {
     Value(f32),
     /// Named channels (Channels nodes): `(name, value)`, in list order.
     Channels(Vec<(String, f32)>),
+    /// Named channels, and the output texture has been drawn too: a Channels node that also
+    /// has a Texture output (hand tracking skeleton, see [`crate::hands`]). The texture is the
+    /// node texture ([`Context::output`]), published on the secondary port by
+    /// [`Operator::secondary_textures`].
+    ChannelsAndImage(Vec<(String, f32)>),
     /// Geometry produced (Geometry nodes): it becomes the value of the `Geometry` output port
     /// for downstream nodes. The node also drew its preview in the output texture.
     Geometry(Rc<Geometry>),

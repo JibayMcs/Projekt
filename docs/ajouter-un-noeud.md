@@ -17,7 +17,8 @@ Comment ça marche :
 - le moteur (`Engine::evaluate`) ne connaît aucun nom de nœud : il crée une instance de
   l'opérateur par nœud du graphe et l'appelle quand le nœud doit être recalculé.
 
-Ne touchez donc ni à `registry.rs`, ni à `lib.rs`, ni à `tests.rs` pour ajouter un nœud.
+Ne touchez donc ni à `registry.rs`, ni à `lib.rs`, ni à `tests.rs` pour ajouter un nœud
+(seule exception : les [nœuds qui envoient](#nœuds-qui-envoient)).
 Le test `every_registry_node_has_an_operator_and_vice_versa` (projekt-engine) échoue si
 une définition n'a pas d'opérateur, ou l'inverse.
 
@@ -175,11 +176,38 @@ vidéo, pipeline compilé...). L'enregistrement : `operator!("kind", Type)` si
   par `ctx.value(port)`, et par `Engine::value`) ;
 - `Ok(OpResult::Channels(vec![(name, v), ...]))` : canaux nommés d'un nœud Canaux (lus en aval
   par `ctx.channels(port)` et `ctx.channel(port, name)`, et par `Engine::channels`) ;
+- `Ok(OpResult::ChannelsAndImage(vec![...]))` : canaux nommés **et** texture de sortie déjà
+  dessinée (voir « Canaux et texture sur un même nœud » ci-dessous) ;
 - `Ok(OpResult::Relay(port))` : le nœud montre la texture de cette entrée (`output.screen`) ;
 - `Ok(OpResult::Unchanged)` : rien de neuf, les dépendants ne sont pas recalculés ;
 - `Err(message)` : erreur portée par le nœud (`Engine::error`, affichée dans l'éditeur),
   le rendu continue et le nœud garde sa dernière image valide (transparente s'il n'en a
   jamais eu).
+
+### Canaux et texture sur un même nœud
+
+Un nœud peut publier des canaux et une image, comme les sources de mains
+(`channels.leap_motion`, `channels.hand_tracking` : sortie `output` en canaux, sortie
+`skeleton` en texture). Il faut :
+
+- dans la définition, la sortie Canaux d'abord, puis une sortie Texture : le moteur alloue la
+  texture du nœud dès qu'une sortie est une Texture (le nœud reçoit donc aussi les paramètres
+  de résolution et de format) ;
+- dans l'opérateur, dessiner dans `ctx.output_texture()?`, la rendre sous le nom du port par
+  `secondary_textures()` (toute sortie autre que la première passe par là), et renvoyer
+  `OpResult::ChannelsAndImage(canaux)`. Avec `OpResult::Channels`, le moteur effacerait une
+  texture fraîchement allouée après le dessin.
+
+Pour une nouvelle source de mains, rien de tout cela n'est à écrire : implémentez
+`projekt_engine::hands::HandSource` (des images de mains dans le cube unité brut, voir la
+documentation du module `hands`), déclarez `operator!("channels.x", HandSourceNode<X>)` et
+construisez la définition avec `projekt_graph::hands::source_node`.
+
+### Nœuds qui envoient
+
+Un nœud qui envoie quelque chose hors de Projekt (image, fichier, MIDI) et qui ne tire aucune
+sortie écran doit figurer dans `SENDING_KINDS` (`crates/projekt-app/src/share_input.rs`) :
+sinon l'application ne l'évalue que lorsque son aperçu est animé.
 
 Le `Context` donne :
 
