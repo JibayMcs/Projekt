@@ -4,6 +4,7 @@
 //! (`Copy` type) into a lock-free, allocation-free SPSC queue. The sending thread encodes them as
 //! OSC and sends them over UDP.
 
+pub mod control;
 pub mod emitter;
 pub mod launch;
 pub mod master;
@@ -12,6 +13,7 @@ pub mod queue;
 pub mod sender;
 pub mod status;
 
+pub use control::{start_control, ControlPlayer, ControlThread};
 pub use emitter::{Emitter, Frame, MasterState, TransportSnapshot};
 pub use launch::{default_path, launch_projekt, LaunchOutcome};
 pub use queue::{channel, Consumer, Producer};
@@ -44,6 +46,22 @@ pub enum Control {
     Capture(bool),
     Export { width: i32, height: i32, fps: i32 },
     ExportCancel,
+}
+
+/// Message from Projekt to the Projekt Link Control plugin (contract version 5). MIDI channels
+/// are 0 to 15 here (1 to 16 on the wire), data values 0 to 127 (bend: 0 to 16383, 8192 = center).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlMessage {
+    /// `/projekt/control/ack`: reply to a hello, keeps the plugin connected when nothing changes.
+    Ack,
+    Cc { channel: u8, controller: u8, value: u8 },
+    /// Velocity 0 = note off.
+    Note { channel: u8, note: u8, velocity: u8 },
+    Bend { channel: u8, value: u16 },
+    Pressure { channel: u8, value: u8 },
+    Program { channel: u8, program: u8 },
+    /// `/projekt/control/panic`: release every note the plugin holds.
+    Panic,
 }
 
 /// Stereo audio block (interleaved int16) to send. `Copy` and fixed-size: no allocation.
