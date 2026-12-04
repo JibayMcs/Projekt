@@ -101,6 +101,52 @@ pub fn retain(g: &Geometry, keep: impl Fn(&PointRef) -> bool + Sync) -> Geometry
     rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
 }
 
+/// Filters and fades in a single pass: `weight(index, position)` is the weight of a point. A
+/// point whose weight is not above 0 is removed; below 1, the weight multiplies its alpha (the
+/// opacity of a splat); from 1 up, the point is kept as it is. A mesh without colors gets some
+/// only if one of its vertices is faded.
+///
+/// Faster than [`retain`] followed by [`fade`] on large inputs: the colors are not read to
+/// decide, and the attributes are gathered on several threads.
+pub fn filter_fade(g: &Geometry, weight: impl Fn(usize, [f32; 3]) -> f32 + Sync) -> Geometry {
+    let mesh = &g.mesh;
+    let view = VertexView::of(mesh);
+    let weights = parallel_map(&mesh.vertices, |i, v| weight(i, v.position));
+    let kept = kept_indices(&weights);
+    let vertices = gather(&mesh.vertices, &kept);
+    let faded = kept.iter().any(|&i| weights[i as usize] < 1.0);
+    let colors = (faded || view.colors.is_some()).then(|| {
+        parallel_map(&kept, |_, &i| {
+            let mut c = view.colors.map_or([1.0; 4], |c| c[i as usize]);
+            if faded {
+                c[3] *= weights[i as usize].min(1.0);
+            }
+            c
+        })
+    });
+    let splats = g.splats.as_deref().map(|s| {
+        let base = mesh.vertices.len();
+        let weights = parallel_map(&s.positions, |i, p| weight(base + i, *p));
+        let kept = kept_indices(&weights);
+        let rest = match s.rest_len() {
+            0 => Vec::new(),
+            9 => gather_rows::<9>(&s.rest, &kept),
+            24 => gather_rows::<24>(&s.rest, &kept),
+            _ => gather_rows::<45>(&s.rest, &kept),
+        };
+        SplatCloud {
+            sh_degree: s.sh_degree,
+            positions: gather(&s.positions, &kept),
+            scales: gather(&s.scales, &kept),
+            rotations: gather(&s.rotations, &kept),
+            opacities: parallel_map(&kept, |_, &i| (s.opacities[i as usize] * weights[i as usize].min(1.0)).clamp(0.0, 1.0)),
+            dc: gather(&s.dc, &kept),
+            rest,
+        }
+    });
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+}
+
 /// Moves the points: `f(index, position)` returns the new position (local space).
 pub fn map_positions(g: &Geometry, f: impl Fn(usize, [f32; 3]) -> [f32; 3] + Sync) -> Geometry {
     let mesh = &g.mesh;
@@ -191,6 +237,23 @@ fn splat_color(s: &SplatCloud, i: usize) -> [f32; 4] {
 
 fn splat_ref(s: &SplatCloud, base: usize, i: usize) -> PointRef {
     PointRef { index: base + i, kind: PointKind::Splat, position: s.positions[i], color: splat_color(s, i) }
+}
+
+/// Indices of the weights above 0, in order.
+fn kept_indices(weights: &[f32]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(weights.len());
+    out.extend(weights.iter().enumerate().filter(|(_, w)| **w > 0.0).map(|(i, _)| i as u32));
+    out
+}
+
+/// The items of `src` at the indices `kept`.
+fn gather<T: Copy + Send + Sync>(src: &[T], kept: &[u32]) -> Vec<T> {
+    parallel_map(kept, |_, &i| src[i as usize])
+}
+
+/// The rows of `N` floats of `src` at the indices `kept`.
+fn gather_rows<const N: usize>(src: &[f32], kept: &[u32]) -> Vec<f32> {
+    gather(src.as_chunks::<N>().0, kept).into_flattened()
 }
 
 /// New geometry with the instances, material and light of `g`.
@@ -345,6 +408,34 @@ mod tests {
         assert!((s.opacities[0] - 0.4).abs() < 1e-6);
         assert_eq!(s.rest, g.splats.as_ref().unwrap().rest, "fading keeps the view-dependent terms");
         assert_eq!(s.dc, g.splats.as_ref().unwrap().dc);
+    }
+
+    #[test]
+    fn filter_fade_removes_fades_and_keeps_attributes() {
+        let g = mixed();
+        // Vertex 0 removed, vertex 1 faded, the others kept; first splat faded, second removed.
+        let w = [0.0, 0.5, 2.0, 0.25, -1.0];
+        let out = filter_fade(&g, |i, _| w[i]);
+        assert!(out.mesh.is_point_cloud());
+        assert_eq!(out.vertex_count(), 2);
+        assert_eq!(out.mesh.vertex_colors().unwrap(), [[1.0 / 3.0, 0.5, 1.0, 0.5], [2.0 / 3.0, 0.5, 1.0, 1.0]]);
+        let (s, before) = (out.splats.as_ref().unwrap(), g.splats.as_ref().unwrap());
+        assert!(s.is_consistent());
+        assert_eq!(s.len(), 1);
+        assert!((s.opacities[0] - 0.2).abs() < 1e-6);
+        assert_eq!(s.rest, before.rest_of(0));
+        assert_eq!(out.instances, g.instances);
+        // Without fading, no color is invented.
+        let plain = Geometry::from_mesh(cube([1.0; 3], 1));
+        assert!(filter_fade(&plain, |_, _| 1.0).mesh.colors.is_none());
+        assert_eq!(filter_fade(&plain, |_, _| 0.5).mesh.vertex_colors().unwrap()[0], [1.0, 1.0, 1.0, 0.5]);
+        // Large inputs give the same result as the sequential filter.
+        let n = PARALLEL_THRESHOLD * 3 + 5;
+        let big = cloud(n).with_splats(Some(Rc::new(splats(n))));
+        let out = filter_fade(&big, |i, _| if i % 3 == 0 { 1.0 } else { 0.0 });
+        let expected = retain(&big, |p| p.index % 3 == 0);
+        assert_eq!(positions(&out), positions(&expected));
+        assert_eq!(out.splats.as_ref().unwrap().rest, expected.splats.as_ref().unwrap().rest);
     }
 
     #[test]

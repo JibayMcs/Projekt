@@ -1,2 +1,31 @@
 # French texts of the point filtering nodes: one `key = "value"` line per text.
-# Empty for now: filled by the task that adds these nodes.
+
+# geometry.points_decimate
+node.geometry.points_decimate.label = "Décimer des points"
+node.geometry.points_decimate.description = "Ne garde qu'une partie des points d'un nuage, des sommets d'un maillage (rendus en nuage de points) ou de Gaussian splats : un point sur N, un nombre cible ou une proportion, de façon régulière ou aléatoire."
+node.geometry.points_decimate.keywords = "nuage, points, splat, décimer, réduire, alléger, sous-échantillonner"
+node.geometry.points_decimate.param.mode.label = "Mode"
+node.geometry.points_decimate.param.mode.choice.0 = "Un sur N"
+node.geometry.points_decimate.param.mode.choice.1 = "Nombre cible"
+node.geometry.points_decimate.param.mode.choice.2 = "Proportion"
+node.geometry.points_decimate.param.value.label = "Valeur (N, nombre de points, ou proportion de 0 à 1)"
+node.geometry.points_decimate.param.random.label = "Choix aléatoire (sinon régulier)"
+node.geometry.points_decimate.param.seed.label = "Graine (choix aléatoire)"
+
+# geometry.points_crop
+node.geometry.points_crop.label = "Recadrer des points"
+node.geometry.points_crop.description = "Coupe un nuage de points, les sommets d'un maillage (rendus en nuage de points) ou des Gaussian splats avec une boîte, une sphère, un cylindre vertical ou un plan, avec inversion et bord progressif en option."
+node.geometry.points_crop.keywords = "nuage, points, splat, recadrer, couper, crop, boîte, sphère, cylindre, plan, masque"
+node.geometry.points_crop.param.shape.label = "Forme"
+node.geometry.points_crop.param.shape.choice.0 = "Boîte"
+node.geometry.points_crop.param.shape.choice.1 = "Sphère"
+node.geometry.points_crop.param.shape.choice.2 = "Cylindre vertical"
+node.geometry.points_crop.param.shape.choice.3 = "Demi-espace / plan"
+node.geometry.points_crop.param.center.label = "Centre (ou point du plan)"
+node.geometry.points_crop.param.size.label = "Taille (boîte ; hauteur Y du cylindre)"
+node.geometry.points_crop.param.radius.label = "Rayon (sphère, cylindre)"
+node.geometry.points_crop.param.rotation.label = "Rotation de la boîte"
+node.geometry.points_crop.param.normal.label = "Normale du plan (côté conservé)"
+node.geometry.points_crop.param.invert.label = "Inverser"
+node.geometry.points_crop.param.soft.label = "Bord progressif"
+node.geometry.points_crop.param.fade_width.label = "Largeur du fondu"
