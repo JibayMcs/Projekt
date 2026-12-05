@@ -11,7 +11,7 @@ struct ApplyMaterial;
 
 impl Operator for ApplyMaterial {
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
-        let input = ctx.geometry("geometry").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+        let input = ctx.geometry_deferred("geometry").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let p = ctx.params;
         let e = p.color("emission_color");
         let k = p.float("emission_intensity").max(0.0);
@@ -43,7 +43,7 @@ impl Operator for ApplyMaterial {
         };
         // Always a new value: a linked texture may have changed without the parameters
         // changing, and the render must re-read its views.
-        Ok(OpResult::Geometry(Rc::new(input.with_material(material))))
+        Ok(OpResult::Geometry(Rc::new(input.with_material(material).baking_from(input))))
     }
 }
 

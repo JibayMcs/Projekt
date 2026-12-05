@@ -19,7 +19,8 @@ pub(crate) trait Producer: Default + 'static {
     const INPUTS: &'static [&'static str] = &[];
 
     /// Computes the geometry. A connected Geometry input that has no geometry yet (upstream node
-    /// in error) is read through `ctx.geometry(port)`, which is then `None`.
+    /// in error) is read through `ctx.geometry(port)`, which is then `None`. Nodes that do not
+    /// read the points use `ctx.geometry_deferred(port)` (no bake).
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String>;
 
     /// Called on every evaluation, before [`Producer::key`], with write access to the frame: for
@@ -60,7 +61,9 @@ impl<P: Producer> Operator for GeometryNode<P> {
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
         self.producer.update(ctx)?;
-        let inputs: Vec<Option<Rc<Geometry>>> = P::INPUTS.iter().map(|p| ctx.geometry(p).cloned()).collect();
+        // The received geometries, not baked: their bake is cached on them, so the same ones
+        // give the same baked points.
+        let inputs: Vec<Option<Rc<Geometry>>> = P::INPUTS.iter().map(|p| ctx.geometry_deferred(p).cloned()).collect();
         let (params, key) = (ctx.params.fingerprint(), self.producer.key(ctx));
         let up_to_date = self.last.as_ref().is_some_and(|(p, k, e, _)| {
             *p == params
@@ -210,6 +213,7 @@ struct PointsPreview {
     /// The data the buffer was built from (kept alive so that `Rc::ptr_eq` is reliable).
     mesh: Rc<crate::geometry::Mesh>,
     splats: Option<Rc<crate::splats::SplatCloud>>,
+    deformers: Rc<[crate::deform::Deformer]>,
     buffer: wgpu::Buffer,
     count: u32,
     /// Vertices and splats of the source: while they stay the same (an animated cloud), the
@@ -222,14 +226,25 @@ struct PointsPreview {
 }
 
 /// Position and linear color of the sampled points: point cloud vertices, then splat centers.
+/// The deformers of `g` are applied to the sampled points only (see
+/// [`crate::deform::Deformer::apply_point`]): the cost does not grow with the number of points.
 fn sample_points(g: &Geometry) -> Vec<[f32; 7]> {
     let mut points = Vec::new();
+    let deformed = |index: usize| {
+        let mut p = crate::deform::raw_point(g, index).expect("sampled point in range");
+        crate::deform::deform_point(&g.deformers, &mut p);
+        p
+    };
+    let vertices = g.mesh.vertices.len();
     if g.mesh.is_point_cloud() {
-        let n = g.mesh.vertices.len();
-        let step = n.div_ceil(PREVIEW_POINTS_MAX).max(1);
-        for i in (0..n).step_by(step) {
-            let p = g.mesh.vertices[i].position;
-            let c = g.mesh.color(i);
+        let step = vertices.div_ceil(PREVIEW_POINTS_MAX).max(1);
+        for i in (0..vertices).step_by(step) {
+            let (p, c) = if g.deformers.is_empty() {
+                (g.mesh.vertices[i].position, g.mesh.color(i))
+            } else {
+                let d = deformed(i);
+                (d.position, d.color)
+            };
             points.push([p[0], p[1], p[2], c[0], c[1], c[2], 1.0]);
         }
     }
@@ -237,11 +252,16 @@ fn sample_points(g: &Geometry) -> Vec<[f32; 7]> {
         let n = s.len();
         let step = n.div_ceil(PREVIEW_POINTS_MAX).max(1);
         for i in (0..n).step_by(step) {
-            if s.opacities[i] < PREVIEW_OPACITY_MIN {
+            let (p, c) = if g.deformers.is_empty() {
+                let c = s.linear_color(i);
+                (s.positions[i], [c[0], c[1], c[2], s.opacities[i]])
+            } else {
+                let d = deformed(vertices + i);
+                (d.position, d.color)
+            };
+            if c[3] < PREVIEW_OPACITY_MIN {
                 continue;
             }
-            let p = s.positions[i];
-            let c = s.linear_color(i);
             points.push([p[0], p[1], p[2], c[0], c[1], c[2], 1.0]);
         }
     }
@@ -360,6 +380,7 @@ impl Preview {
         let device = ctx.device;
         let fresh = self.points.as_ref().is_some_and(|p| {
             Rc::ptr_eq(&p.mesh, &g.mesh)
+                && Rc::ptr_eq(&p.deformers, &g.deformers)
                 && match (&p.splats, &g.splats) {
                     (Some(a), Some(b)) => Rc::ptr_eq(a, b),
                     (None, None) => true,
@@ -375,6 +396,7 @@ impl Preview {
                 ctx.queue.write_buffer(&p.buffer, 0, bytes);
                 p.mesh = g.mesh.clone();
                 p.splats = g.splats.clone();
+                p.deformers = g.deformers.clone();
                 p.count = points.len() as u32;
             } else {
                 let Some((center, radius)) = robust_sphere(&points) else {
@@ -391,6 +413,7 @@ impl Preview {
                 self.points = Some(PointsPreview {
                     mesh: g.mesh.clone(),
                     splats: g.splats.clone(),
+                    deformers: g.deformers.clone(),
                     buffer,
                     count: points.len() as u32,
                     source_len,

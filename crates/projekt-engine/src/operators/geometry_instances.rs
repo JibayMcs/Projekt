@@ -174,7 +174,7 @@ impl Producer for Instances {
     const INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
-        let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+        let input = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let r = Settings::from_params(&ctx.params);
         if r.total().saturating_mul(input.instances.len()) > MAX_INSTANCES {
             return Err(projekt_i18n::t!("engine.geometry.too_many_instances", count = r.total() * input.instances.len(), max = MAX_INSTANCES));
@@ -188,7 +188,7 @@ impl Producer for Instances {
                 });
             }
         }
-        Ok(Geometry::with_instances(Rc::clone(&input.mesh), instances).inheriting_from(&input))
+        Ok(Geometry::with_instances(Rc::clone(&input.mesh), instances).inheriting_from(input).baking_from(input))
     }
 
         /// Orbits advance with time; the other layouts are fixed.

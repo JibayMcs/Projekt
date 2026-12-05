@@ -15,7 +15,7 @@ impl Producer for Transformation {
     const INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
-        let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+        let input = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let p = &ctx.params;
         let s = p.float("scale");
         let m = trs_matrix(
@@ -24,7 +24,7 @@ impl Producer for Transformation {
             [s * p.float("scale_x"), s * p.float("scale_y"), s * p.float("scale_z")],
         );
         let instances = input.instances.iter().map(|i| Instance { matrix: multiply(&m, &i.matrix), color: i.color }).collect();
-        Ok(Geometry::with_instances(Rc::clone(&input.mesh), instances).inheriting_from(&input))
+        Ok(Geometry::with_instances(Rc::clone(&input.mesh), instances).inheriting_from(input).baking_from(input))
     }
 }
 

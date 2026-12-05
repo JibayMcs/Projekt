@@ -3,39 +3,22 @@
 //!
 //! The noise is either a curl noise (a divergence-free field: the points swirl without
 //! clumping) or a plain value noise (one independent channel per axis), summed over a few
-//! octaves. Time slides the sampled domain, along another direction for each octave so that
-//! the field changes shape instead of merely scrolling. The work is in the local space of the
-//! mesh. Without any displacement the input is passed through unchanged.
+//! octaves (see [`PointsNoise`]). The work is in the local space of the mesh.
+//!
+//! The node does not move the points itself: its output shares the points of its input and
+//! appends a [`Deformer::Noise`] at the current time (see [`crate::deform`]), in O(1) per frame.
+//! A mesh with triangles comes out as a point cloud of its vertices (converted once while the
+//! input stays the same). Without any displacement the input is passed through unchanged.
+
+use std::rc::Rc;
 
 use super::geometry_common::{GeometryNode, Producer};
-use super::geometry_points_motion::{Block, Lanes, Mover, columns, pass_through, value_noise};
+use crate::deform::{Deformer, NOISE_MAX_OCTAVES, PointCloudCache, PointsNoise};
 use crate::geometry::Geometry;
 use crate::{Context, Params, operator};
 
 /// Value of the `mode` parameter for the plain value noise (0 is the curl noise).
 const MODE_VALUE: i32 = 1;
-
-const MAX_OCTAVES: usize = 4;
-
-/// Brings the curl to about the range of the value noise.
-const CURL_GAIN: f32 = 0.5;
-
-/// Direction in which each octave slides with time (unit vectors).
-const DRIFT: [[f32; 3]; MAX_OCTAVES] =
-    [[0.267, 0.535, 0.802], [-0.802, 0.267, 0.535], [0.535, -0.802, 0.267], [-0.577, -0.577, -0.577]];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct PointsNoise {
-    pub curl: bool,
-    pub amplitude: f32,
-    pub frequency: f32,
-    /// Noise cells per second.
-    pub speed: f32,
-    pub seed: u32,
-    /// Share of the displacement kept on each axis.
-    pub axis_amount: [f32; 3],
-    pub octaves: usize,
-}
 
 impl PointsNoise {
     fn from_params(p: &Params<'_>) -> Self {
@@ -46,64 +29,31 @@ impl PointsNoise {
             speed: p.float("speed"),
             seed: p.int("seed").max(0) as u32,
             axis_amount: p.vec3("axis_amount"),
-            octaves: p.int("octaves").clamp(1, MAX_OCTAVES as i32) as usize,
+            octaves: p.int("octaves").clamp(1, NOISE_MAX_OCTAVES as i32) as usize,
         }
-    }
-
-    /// True if no point moves.
-    fn is_identity(&self) -> bool {
-        self.amplitude == 0.0 || self.axis_amount == [0.0; 3]
-    }
-
-    /// True if the result changes with time.
-    fn is_animated(&self) -> bool {
-        !self.is_identity() && self.speed != 0.0
-    }
-
-    /// New positions of a block of points. Each octave doubles the frequency and halves the
-    /// weight; the weights add up to 1.
-    #[inline]
-    fn moved(&self, block: &Block, travel: f32) -> Block {
-        let p = columns(block);
-        let k = Lanes::splat;
-        let mut sum = [k(0.0); 3];
-        let (mut frequency, mut weight, mut total) = (self.frequency, 1.0f32, 0.0f32);
-        for (octave, drift) in DRIFT.iter().enumerate().take(self.octaves) {
-            let q = std::array::from_fn(|a| p[a] * k(frequency) + k(drift[a] * travel));
-            let noise = value_noise(&q, self.seed.wrapping_add(octave as u32 * 7919));
-            let v = if self.curl { noise.curl().map(|c| c * k(CURL_GAIN)) } else { noise.value };
-            for a in 0..3 {
-                sum[a] = sum[a] + v[a] * k(weight);
-            }
-            total += weight;
-            frequency *= 2.0;
-            weight *= 0.5;
-        }
-        let gain = self.amplitude / total;
-        let moved: [Lanes; 3] = std::array::from_fn(|a| p[a] + sum[a] * k(gain * self.axis_amount[a]));
-        std::array::from_fn(|i| std::array::from_fn(|a| moved[a].0[i]))
     }
 }
 
-pub(crate) fn displace(mover: &mut Mover, g: &Geometry, n: &PointsNoise, time: f32) -> Geometry {
+/// Output of the node for `input`: the input itself without displacement, else the input with
+/// one more deformer. O(1) in the number of points (but for the first conversion of a mesh).
+fn noise_output(cache: &mut PointCloudCache, input: &Rc<Geometry>, n: &PointsNoise, time: f32) -> Geometry {
     if n.is_identity() {
-        return pass_through(g);
+        return input.passed_through();
     }
-    let travel = time * n.speed;
-    mover.move_points(g, 0.0, 0.0, |_, block| n.moved(block, travel), |_| 0.0)
+    input.with_deformer(cache.of(&input.mesh), Deformer::Noise { noise: *n, time })
 }
 
 #[derive(Default)]
 struct NoiseNode {
-    mover: Mover,
+    points: PointCloudCache,
 }
 
 impl Producer for NoiseNode {
     const INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
-        let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
-        Ok(displace(&mut self.mover, input, &PointsNoise::from_params(&ctx.params), ctx.time))
+        let input = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+        Ok(noise_output(&mut self.points, input, &PointsNoise::from_params(&ctx.params), ctx.time))
     }
 
     fn key(&self, ctx: &Context<'_>) -> u64 {
@@ -117,15 +67,25 @@ operator!("geometry.points_noise", GeometryNode<NoiseNode>);
 mod tests {
     use std::rc::Rc;
 
-    use super::super::geometry_points_motion::fixtures::{cloud, splats, time_one_million};
     use super::*;
+    use crate::deform::displace;
+    use crate::deform::motion::Mover;
+    use crate::deform::motion::fixtures::{cloud, splats, time_one_million};
     use crate::geometry::cube;
     use crate::points;
     use crate::tests::*;
     use projekt_graph::{Graph, History, ParamValue};
 
-    fn fresh(g: &Geometry, n: &PointsNoise, time: f32) -> Geometry {
-        displace(&mut Mover::default(), g, n, time)
+    /// A shared copy of `g` (same points), as the node receives it.
+    fn shared(g: &Geometry) -> Rc<Geometry> {
+        let mut out = Geometry::with_instances(g.mesh.clone(), g.instances.clone()).inheriting_from(g);
+        out.shape = g.shape.clone();
+        Rc::new(out)
+    }
+
+    /// The output of the node, baked.
+    fn fresh(g: &Geometry, n: &PointsNoise, time: f32) -> Rc<Geometry> {
+        Rc::new(noise_output(&mut PointCloudCache::default(), &shared(g), n, time)).baked()
     }
 
     fn noise() -> PointsNoise {
@@ -172,10 +132,31 @@ mod tests {
     }
 
     #[test]
+    fn the_baked_deformer_equals_the_direct_displacement() {
+        let mut g = splats(300, 1);
+        g.mesh = cloud(500).mesh;
+        let input = shared(&g);
+        for n in [noise(), PointsNoise { curl: false, octaves: 4, ..noise() }] {
+            let out = Rc::new(noise_output(&mut PointCloudCache::default(), &input, &n, 0.8));
+            assert!(Rc::ptr_eq(&out.mesh, &input.mesh) && Rc::ptr_eq(out.splats.as_ref().unwrap(), input.splats.as_ref().unwrap()));
+            assert_eq!(out.deformers.len(), 1);
+            let direct = displace(&mut Mover::default(), &g, &n, 0.8);
+            let baked = out.baked();
+            assert_eq!(points::positions(&baked), points::positions(&direct));
+            assert_eq!(baked.splats, direct.splats);
+        }
+    }
+
+    #[test]
     fn a_mesh_is_moved_as_its_vertices() {
         let mesh = Geometry::from_mesh(cube([1.0; 3], 2));
         let out = fresh(&mesh, &noise(), 0.0);
         assert!(out.mesh.is_point_cloud());
+        // The raw output is already a point cloud, converted once for the same input.
+        let (mut cache, input) = (PointCloudCache::default(), shared(&mesh));
+        let a = noise_output(&mut cache, &input, &noise(), 0.0);
+        let b = noise_output(&mut cache, &input, &noise(), 1.0);
+        assert!(a.mesh.is_point_cloud() && Rc::ptr_eq(&a.mesh, &b.mesh));
         assert_eq!(out.vertex_count(), mesh.vertex_count());
         assert_ne!(points::positions(&out), points::positions(&mesh));
     }
@@ -194,11 +175,49 @@ mod tests {
         assert!(Rc::ptr_eq(&first, e.geometry(n).unwrap()));
         param(&mut g, n, "speed", ParamValue::Float(1.0));
         e.evaluate(g.graph(), 1.0, &[n]).unwrap();
-        let moving = points::positions(e.geometry(n).unwrap());
+        let moving = points::positions(&e.geometry(n).unwrap().baked());
         e.evaluate(g.graph(), 2.0, &[n]).unwrap();
-        assert_ne!(moving, points::positions(e.geometry(n).unwrap()));
+        assert_ne!(moving, points::positions(&e.geometry(n).unwrap().baked()));
     }
 
+    #[test]
+    fn a_crop_after_the_noise_sees_the_moved_points() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let cube = add_node(&mut g, "geometry.cube");
+        let n = add_node(&mut g, "geometry.points_noise");
+        let crop = add_node(&mut g, "geometry.points_crop");
+        link(&mut g, cube, n, "input");
+        link(&mut g, n, crop, "input");
+        param(&mut g, n, "amplitude", ParamValue::Float(0.4));
+        param(&mut g, crop, "size", ParamValue::Vec3([100.0; 3]));
+        e.evaluate(g.graph(), 0.5, &[crop]).unwrap();
+        assert_eq!(e.error(crop), None);
+        let moved = points::positions(&e.geometry(n).unwrap().baked());
+        assert_ne!(moved, points::positions(e.geometry(cube).unwrap()));
+        assert_eq!(points::positions(e.geometry(crop).unwrap()), moved);
+    }
+
+    /// `cargo test --release -p projekt-engine --lib points_noise::tests::node_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn node_cost_on_one_million_points_is_constant() {
+        for (kind, g) in [("points", shared(&cloud(1_000_000))), ("splats", shared(&splats(1_000_000, 3))), ("mesh", shared(&Geometry::from_mesh(crate::geometry::sphere(1.0, 1000, 1000))))] {
+            let mut cache = PointCloudCache::default();
+            let mut last = noise_output(&mut cache, &g, &noise(), 0.0);
+            let runs = 1000;
+            let start = std::time::Instant::now();
+            for frame in 0..runs {
+                last = std::hint::black_box(noise_output(&mut cache, &g, &noise(), frame as f32 / 60.0));
+            }
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+            println!("points_noise node, 1M {kind}: {ms:.4} ms per frame");
+            assert_eq!(last.deformers.len(), 1);
+            assert!(ms < 0.5, "{ms} ms per frame");
+        }
+    }
+
+    /// Cost of the bake (the CPU displacement itself).
     /// `cargo test --release -p projekt-engine --lib points_noise::tests::bench -- --ignored --nocapture`
     #[test]
     #[ignore]

@@ -1040,11 +1040,12 @@ impl Operator for Render3d {
         let output = ctx.output_texture()?;
         let r = Settings::from_params(&ctx.params);
         let objects: Vec<Rc<Geometry>> = (1..=OBJECTS_MAX)
-            .filter_map(|i| ctx.geometry(&format!("object{i}")).cloned())
+            // Deformers are not drawn on the GPU yet: the objects are baked on the CPU.
+            .filter_map(|i| ctx.geometry_deferred(&format!("object{i}")).map(|g| g.baked()))
             .filter(|g| g.light.is_none())
             .collect();
         let mut lights: Vec<Light> = (1..=LIGHTS_MAX)
-            .filter_map(|i| ctx.geometry(&format!("light{i}")).and_then(|g| g.light))
+            .filter_map(|i| ctx.geometry_deferred(&format!("light{i}")).and_then(|g| g.light))
             .collect();
         if lights.is_empty() && r.default_lighting {
             lights = vec![
