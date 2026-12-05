@@ -1415,7 +1415,7 @@ mod tests_lasso {
     }
 
     #[test]
-    fn selection_inside_a_node_touches_it() {
+    fn selection_inside_a_node_selects_it() {
         assert_eq!(touched(&[(NodeId(1), square(10.0, 10.0, 20.0, 20.0))], square(12.0, 12.0, 14.0, 14.0)), vec![NodeId(1)]);
     }
 

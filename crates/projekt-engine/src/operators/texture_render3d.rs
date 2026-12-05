@@ -2376,6 +2376,86 @@ mod tests {
         assert!(median < 3.0, "{median:.3} ms");
     }
 
+    /// End to end, engine and graph: 1M points through noise, scatter, color and a Points material
+    /// into a 1280x720 render, animated over 60 frames. The CPU time of the whole evaluation must
+    /// stay under 8 ms per frame in release (median; every frame is printed). The full frame time,
+    /// waiting for the GPU, gives the frame rate.
+    /// `cargo test --release -p projekt-engine --lib bench_animated_million_point_graph -- --ignored --nocapture`
+    #[test]
+    #[ignore = "performance measurement, run by hand in release"]
+    fn bench_animated_million_point_graph() {
+        const POINTS: usize = 1_000_000;
+        const FRAMES: usize = 60;
+        const WARMUP: usize = 30;
+        let Some(mut e) = crate::tests::exclusive_engine() else { return };
+        e.set_resolution(1280, 720);
+        let mut g = History::new(Graph::new());
+        let sphere = add_node(&mut g, "geometry.sphere");
+        let cloud = add_node(&mut g, "geometry.mesh_to_points");
+        link(&mut g, sphere, cloud, "input");
+        int(&mut g, cloud, "count", POINTS as i32);
+        let noise = add_node(&mut g, "geometry.points_noise");
+        link(&mut g, cloud, noise, "input");
+        param(&mut g, noise, "amplitude", ParamValue::Float(0.2));
+        let scatter = add_node(&mut g, "geometry.points_scatter");
+        link(&mut g, noise, scatter, "input");
+        param(&mut g, scatter, "amount", ParamValue::Float(0.3));
+        let color = add_node(&mut g, "geometry.points_color");
+        link(&mut g, scatter, color, "input");
+        let material = add_node(&mut g, "geometry.material");
+        link(&mut g, color, material, "geometry");
+        int(&mut g, material, "render_mode", 2);
+        let render = add_node(&mut g, "texture.render3d");
+        link(&mut g, material, render, "object1");
+
+        let wait = |e: &Engine| e.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let (mut cpu, mut total) = (Vec::new(), Vec::new());
+        for frame in 0..WARMUP + FRAMES {
+            // The scatter amount moves too, as when audio drives it.
+            let amount = 0.3 + 0.2 * (frame as f32 * 0.2).sin();
+            param(&mut g, scatter, "amount", ParamValue::Float(amount));
+            let start = std::time::Instant::now();
+            let report = e.evaluate(g.graph(), frame as f32 / 60.0, &[render]).unwrap();
+            let submitted = start.elapsed();
+            wait(&e);
+            let done = start.elapsed();
+            // The first frames sample the cloud, build the pipelines and upload the points.
+            if frame >= WARMUP {
+                assert!(report.recomputed.contains(&render), "frame {frame}: the render is redrawn");
+                cpu.push(submitted.as_secs_f64() * 1000.0);
+                total.push(done.as_secs_f64() * 1000.0);
+            }
+        }
+        for n in [sphere, cloud, noise, scatter, color, material, render] {
+            assert_eq!(e.error(n), None);
+        }
+        let out = e.geometry(material).unwrap();
+        assert_eq!((out.vertex_count(), out.deformers.len()), (POINTS, 3));
+        assert!(!out.is_baked(), "the points are never deformed on the CPU");
+        let image = e.read_rgba8(render).unwrap();
+        assert_eq!(image.dimensions(), (1280, 720));
+        assert!(bright_pixels(&e, render) > 10_000, "the cloud is drawn");
+
+        for (frame, (c, t)) in cpu.iter().zip(&total).enumerate() {
+            eprintln!("frame {frame:2}: evaluation CPU {c:.3} ms, with the GPU {t:.3} ms");
+        }
+        let stats = |v: &[f64]| {
+            let mut sorted = v.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            (v.iter().sum::<f64>() / v.len() as f64, sorted[sorted.len() / 2], sorted[sorted.len() - 1])
+        };
+        let (mean, median, max) = stats(&cpu);
+        eprintln!("1M ANIMATED POINTS 720p, evaluation CPU: mean {mean:.3} ms, median {median:.3} ms, max {max:.3} ms");
+        let (mean, frame_median, max) = stats(&total);
+        eprintln!(
+            "1M ANIMATED POINTS 720p, CPU + GPU: mean {mean:.3} ms, median {frame_median:.3} ms, max {max:.3} ms ({:.0} frames/s)",
+            1000.0 / frame_median
+        );
+        if !cfg!(debug_assertions) {
+            assert!(median < 8.0, "evaluation CPU {median:.3} ms per frame");
+        }
+    }
+
     /// Frame-rate measurement (1080p): `cargo test -p projekt-engine bench_frame_rate -- --ignored --nocapture`.
     #[test]
     #[ignore = "measurement, not a check"]
