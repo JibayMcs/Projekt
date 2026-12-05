@@ -8,8 +8,9 @@ use crate::Engine;
 /// Headless engine. Without a GPU adapter, the test fails, unless the skip variable (see the README) is 1
 /// (machine without a GPU): the test is then explicitly skipped (`None`).
 ///
-/// The engine holds a shared slot of the GPU gate for its whole life: any number of tests use
-/// the GPU together, but never while a GPU budget test runs (see [`exclusive_engine`]).
+/// The engine holds a shared slot of the GPU gate for its whole life: at most
+/// [`MAX_SHARED_ENGINES`] tests use the GPU together, and never while a GPU budget test runs
+/// (see [`exclusive_engine`]).
 pub(crate) fn engine() -> Option<TestEngine> {
     new_engine(GpuSlot::shared())
 }
@@ -58,6 +59,12 @@ impl std::ops::DerefMut for TestEngine {
 
 /// State of the GPU gate: engines alive in shared slots, and whether a budget test holds (or is
 /// waiting for) the GPU alone.
+/// Most test engines alive at once. Every engine is a GPU device of its own (about 130 MB of
+/// video memory once it has rendered): with one test per core, a few tens of devices fill the
+/// memory of a laptop GPU shared with other processes, and the next device creation fails
+/// ("Not enough memory left", "Parent device is lost").
+const MAX_SHARED_ENGINES: usize = 12;
+
 struct Gate {
     shared: usize,
     exclusive: bool,
@@ -88,8 +95,9 @@ enum GpuSlot {
 impl GpuSlot {
     fn shared() -> Self {
         let mut g = gate();
+        // A thread that already holds a slot never waits (it would wait for itself).
         if HELD.get() == 0 {
-            while g.exclusive {
+            while g.exclusive || g.shared >= MAX_SHARED_ENGINES {
                 g = wait(g);
             }
         }
