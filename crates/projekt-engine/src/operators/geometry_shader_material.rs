@@ -16,7 +16,7 @@ impl Operator for ShaderMaterial {
     /// A material shader can read `s.temps` (the time): this node does not know, and the render
     /// node of the scene is time dependent as soon as a shader is present, so nothing is needed here.
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
-        let input = ctx.geometry("geometry").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+        let input = ctx.geometry_deferred("geometry").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let p = ctx.params;
         let code = p.text("code");
         validate_material_shader(ctx.device, &code, ShaderKind::Color)?;
@@ -40,7 +40,7 @@ impl Operator for ShaderMaterial {
             shader_colors: [p.color("c1"), p.color("c2")],
             ..Default::default()
         };
-        Ok(OpResult::Geometry(Rc::new(input.with_material(material))))
+        Ok(OpResult::Geometry(Rc::new(input.with_material(material).baking_from(input))))
     }
 }
 

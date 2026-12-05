@@ -1,5 +1,5 @@
-//! Building blocks shared by the point motion nodes (this file declares no operator):
-//! `geometry.points_noise` and `geometry.points_scatter`.
+//! Building blocks of the point motion deformers ([`super::PointsNoise`] and [`super::Scatter`],
+//! produced by `geometry.points_noise` and `geometry.points_scatter`):
 //!
 //! - [`Mover`]: new positions for all the points (mesh vertices and splats, with the
 //!   conventions of [`crate::points`]), with an optional shrink and fade. These nodes are
@@ -12,6 +12,7 @@
 use std::mem::MaybeUninit;
 use std::rc::{Rc, Weak};
 
+use super::lattice_hash;
 use crate::geometry::{Geometry, Mesh, Vertex};
 use crate::points::{PARALLEL_THRESHOLD, parallel_map};
 use crate::splats::SplatCloud;
@@ -305,17 +306,13 @@ fn split(x: Lanes) -> ([u32; BLOCK], Lanes) {
     (cell.map(|c| c as u32), Lanes(std::array::from_fn(|i| x.0[i] - cell[i] as f32)))
 }
 
-/// The three values of the lattice points of a block, from a single hash each.
+/// The three values of the lattice points of a block, from a single hash each (see
+/// [`lattice_hash`]).
 #[inline(always)]
 fn lattice(x: &[u32; BLOCK], y: &[u32; BLOCK], z: &[u32; BLOCK], seed: u32) -> [Lanes; 3] {
     let mut out = [Lanes::splat(0.0); 3];
     for i in 0..BLOCK {
-        let mut h = seed ^ x[i] ^ y[i] ^ z[i];
-        h ^= h >> 15;
-        h = h.wrapping_mul(0x2C1B_3C6D);
-        h ^= h >> 12;
-        h = h.wrapping_mul(0x297A_2D39);
-        h ^= h >> 15;
+        let h = lattice_hash(x[i], y[i], z[i], seed);
         // 10, 11 and 11 bits of the hash, as signed numbers to convert them quickly.
         out[0].0[i] = (h & 0x3FF) as i32 as f32 * (2.0 / 1023.0) - 1.0;
         out[1].0[i] = ((h >> 10) & 0x7FF) as i32 as f32 * (2.0 / 2047.0) - 1.0;
@@ -327,6 +324,10 @@ fn lattice(x: &[u32; BLOCK], y: &[u32; BLOCK], z: &[u32; BLOCK], seed: u32) -> [
 /// Value noise at the places `p` (see [`columns`]): the random values of the corners of each
 /// cell, interpolated with the quintic curve `6t^5 - 15t^4 + 10t^3` (continuous second
 /// derivative). Uses AVX2 when the processor has it, with the same results.
+///
+/// Only 32-bit integer operations and plain float arithmetic: the WGSL port gives the same
+/// lattice values (see [`super::pcg_hash`]). The cell coordinates are multiplied by the
+/// constants `X`, `Y`, `Z` below and the seed by `0x9E3779B9`, all wrapping.
 pub(crate) fn value_noise(p: &[Lanes; 3], seed: u32) -> Noise {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {

@@ -7,17 +7,29 @@
 //! (replace, multiply, add), then mixed in by `mix` times its own alpha. The `alpha` parameter
 //! multiplies the alpha of the points (the opacity of the splats).
 //!
+//! Outside the texture mode the node does not repaint the points itself: it appends a
+//! [`Deformer::Color`] to its input (see [`crate::deform`]), with an automatic gradient range
+//! measured once on the received points. The texture mode outputs a recolored geometry, baked
+//! on the CPU.
+//!
 //! Everything lives in the local space of the mesh. The texture is read back asynchronously,
 //! reduced to [`MAX_READBACK`] pixels: the geometry lags by a frame or two, and keeps its
 //! original colors until the first image arrives. A new image only recomputes the geometry if
 //! its pixels changed.
 
+use std::rc::Rc;
+
 use super::geometry_common::{GeometryNode, Producer};
-use crate::geometry::Geometry;
+use crate::deform::{BlendMode, ColorBlend, ColorDeform, ColorSource, Deformer, Measure, extent};
+use crate::geometry::{Geometry, Mesh};
 use crate::points::{self, PointRef};
 use crate::share::readback::Readback;
 use crate::share::{Frame, PixelLayout};
+use crate::splats::SplatCloud;
 use crate::{Context, Params, operator};
+
+#[cfg(test)]
+use crate::deform::{gradient, normalized};
 
 /// Largest side, in pixels, of the image read back from the `texture` input.
 const MAX_READBACK: u32 = 512;
@@ -31,25 +43,6 @@ const TEXTURE: i32 = 4;
 /// Values of the `blend` parameter (0 replaces).
 const MULTIPLY: i32 = 1;
 const ADD: i32 = 2;
-
-/// What a gradient is applied to.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Measure {
-    Height,
-    Distance([f32; 3]),
-    /// Signed position along a unit direction.
-    Along([f32; 3]),
-}
-
-impl Measure {
-    fn of(&self, p: [f32; 3]) -> f32 {
-        match *self {
-            Measure::Height => p[1],
-            Measure::Distance(c) => length(std::array::from_fn(|k| p[k] - c[k])),
-            Measure::Along(d) => p[0] * d[0] + p[1] * d[1] + p[2] * d[2],
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
@@ -100,48 +93,48 @@ impl Paint {
         }
     }
 
-    /// New `(rgb, alpha)` of a point of color `original` whose source color is `source`.
-    fn blend(&self, original: [f32; 4], source: Option<[f32; 4]>) -> (Option<[f32; 3]>, f32) {
-        let alpha = original[3] * self.alpha;
-        let Some(s) = source else { return (None, alpha) };
-        let t = self.mix * s[3].clamp(0.0, 1.0);
-        // Not `<= 0.0`: a NaN must not repaint either.
-        if !(t > 0.0) {
-            return (None, alpha);
-        }
-        let rgb = std::array::from_fn(|k| {
-            let o = original[k];
-            let blended = match self.blend {
-                MULTIPLY => o * s[k],
-                ADD => o + s[k],
-                _ => s[k],
-            };
-            (o + (blended - o) * t).clamp(0.0, 1.0)
-        });
-        (Some(rgb), alpha)
+    fn blending(&self) -> ColorBlend {
+        let mode = match self.blend {
+            MULTIPLY => BlendMode::Multiply,
+            ADD => BlendMode::Add,
+            _ => BlendMode::Replace,
+        };
+        ColorBlend { mode, mix: self.mix, alpha: self.alpha }
+    }
+
+    /// The deformer of a gradient or solid paint (`None` for the texture mode, which is
+    /// applied on the CPU). `auto_range` measures an automatic gradient range.
+    fn deformer(&self, auto_range: impl FnOnce(&Measure) -> (f32, f32)) -> Option<ColorDeform> {
+        let source = match &self.source {
+            Source::Solid(c) => ColorSource::Solid(*c),
+            Source::Gradient { measure, stops, range } => {
+                ColorSource::gradient(*measure, stops, range.unwrap_or_else(|| auto_range(measure)))
+            }
+            Source::Texture { .. } => return None,
+        };
+        Some(ColorDeform { source, blend: self.blending(), clear_view_dependent: self.clear_view_dependent })
     }
 }
 
-/// Recolors `g`. `image` is the projected texture (RGBA), used by the texture mode only; without
-/// it that mode leaves the colors as they are.
+/// Recolors `g` on the CPU. `image` is the projected texture (RGBA), used by the texture mode
+/// only; without it that mode leaves the colors as they are. For the other modes this is the
+/// bake of the deformer the node appends (automatic range measured on `g`).
 fn paint(g: &Geometry, paint: &Paint, image: Option<&Frame>) -> Geometry {
+    if let Some(d) = paint.deformer(|measure| extent(g, |p| measure.of(p))) {
+        return d.apply(g);
+    }
+    let Source::Texture { axis } = paint.source else { unreachable!("only the texture mode has no deformer") };
+    let blending = paint.blending();
     let run = |source: &(dyn Fn(&PointRef) -> Option<[f32; 4]> + Sync)| {
-        points::recolor(g, paint.clear_view_dependent, |p| paint.blend(p.color, source(p)))
+        points::recolor(g, paint.clear_view_dependent, |p| blending.apply(p.color, source(p)))
     };
-    match &paint.source {
-        Source::Solid(c) => run(&|_| Some(*c)),
-        Source::Gradient { measure, stops, range } => {
-            let (lo, hi) = range.unwrap_or_else(|| extent(g, |p| measure.of(p)));
-            run(&|p| Some(gradient(stops, normalized(measure.of(p.position), lo, hi))))
+    match image.filter(|f| f.width > 0 && f.height > 0 && f.complete()) {
+        Some(image) => {
+            let bounds: [(f32, f32); 3] = std::array::from_fn(|k| extent(g, |p| p[k]));
+            run(&|p| Some(sample(image, projected_uv(axis, p.position, &bounds))))
         }
-        Source::Texture { axis } => match image.filter(|f| f.width > 0 && f.height > 0 && f.complete()) {
-            Some(image) => {
-                let bounds: [(f32, f32); 3] = std::array::from_fn(|k| extent(g, |p| p[k]));
-                run(&|p| Some(sample(image, projected_uv(*axis, p.position, &bounds))))
-            }
-            None if paint.alpha < 1.0 => run(&|_| None),
-            None => unchanged(g),
-        },
+        None if paint.alpha < 1.0 => run(&|_| None),
+        None => unchanged(g),
     }
 }
 
@@ -152,34 +145,40 @@ fn unchanged(g: &Geometry) -> Geometry {
     out
 }
 
-/// Smallest and largest finite value of `f` over the points; `(0, 0)` without any.
-fn extent(g: &Geometry, f: impl Fn([f32; 3]) -> f32) -> (f32, f32) {
-    let splats = g.splats.as_deref().map_or(&[][..], |s| &s.positions);
-    let values = g.mesh.vertices.iter().map(|v| v.position).chain(splats.iter().copied()).map(f);
-    let (lo, hi) = values.filter(|v| v.is_finite()).fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    if lo <= hi { (lo, hi) } else { (0.0, 0.0) }
+/// Automatic gradient range measured on the points received by the node (before its own
+/// deformer, and before the deformers of its input: only the received mesh and splats are
+/// read), kept while they and the measure stay the same so that it costs nothing per frame.
+#[derive(Default)]
+struct RangeCache {
+    last: Option<(Rc<Mesh>, Option<Rc<SplatCloud>>, Measure, (f32, f32))>,
 }
 
-/// Position of `v` between `lo` (0) and `hi` (1), clamped; a step at `lo` if they are equal.
-/// `lo > hi` reverses the direction.
-fn normalized(v: f32, lo: f32, hi: f32) -> f32 {
-    if (hi - lo).abs() <= f32::EPSILON * lo.abs().max(1.0) {
-        return if v > lo { 1.0 } else { 0.0 };
+impl RangeCache {
+    fn of(&mut self, g: &Geometry, measure: &Measure) -> (f32, f32) {
+        if let Some((mesh, splats, m, range)) = &self.last
+            && Rc::ptr_eq(mesh, &g.mesh)
+            && m == measure
+            && match (splats, &g.splats) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+        {
+            return *range;
+        }
+        let range = extent(g, |p| measure.of(p));
+        self.last = Some((g.mesh.clone(), g.splats.clone(), *measure, range));
+        range
     }
-    ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
 }
 
-/// Color of the gradient at `t`; the end colors extend beyond the end stops.
-fn gradient(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
-    let next = stops.partition_point(|s| s.0 <= t);
-    if next == 0 {
-        return stops[0].1;
-    }
-    let Some(&(end, b)) = stops.get(next) else { return stops[next - 1].1 };
-    let (start, a) = stops[next - 1];
-    // `start <= t < end`, so the span is positive.
-    let k = (t - start) / (end - start);
-    std::array::from_fn(|c| a[c] + (b[c] - a[c]) * k)
+/// Output of the node outside the texture mode: the input with one more deformer, sharing its
+/// points (the triangles and the outline are kept). O(1) in the number of points while the
+/// automatic range is cached.
+fn color_output(input: &Rc<Geometry>, d: ColorDeform) -> Geometry {
+    let mut out = input.with_deformer(input.mesh.clone(), Deformer::Color(d));
+    out.shape = input.shape.clone();
+    out
 }
 
 /// Image coordinates (origin at the top left) of a point projected along `axis` over `bounds`.
@@ -236,6 +235,7 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
 
 #[derive(Default)]
 struct PointsColor {
+    ranges: RangeCache,
     readback: Readback,
     /// Last image read back from the `texture` input.
     image: Option<Frame>,
@@ -267,8 +267,14 @@ impl Producer for PointsColor {
     }
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
+        let p = Paint::from_params(&ctx.params);
+        let deferred = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+        let ranges = &mut self.ranges;
+        if let Some(d) = p.deformer(|measure| ranges.of(deferred, measure)) {
+            return Ok(color_output(deferred, d));
+        }
         let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
-        Ok(paint(input, &Paint::from_params(&ctx.params), self.image.as_ref()))
+        Ok(paint(input, &p, self.image.as_ref()))
     }
 
     fn key(&self, _ctx: &Context<'_>) -> u64 {
@@ -434,6 +440,34 @@ mod tests {
         let waiting = paint(&g, &p, None);
         assert!(Rc::ptr_eq(&waiting.mesh, &g.mesh));
         assert!(Rc::ptr_eq(waiting.splats.as_ref().unwrap(), g.splats.as_ref().unwrap()));
+    }
+
+    #[test]
+    fn the_node_appends_a_deformer_whose_bake_equals_the_paint() {
+        let blended = Paint { blend: MULTIPLY, mix: 0.5, alpha: 0.5, ..with(Source::Solid([0.4, 1.0, 0.0, 1.0])) };
+        let manual = with(Source::Gradient { measure: Measure::Height, stops: vec![(0.0, BLUE), (1.0, RED)], range: Some((0.0, 2.0)) });
+        for input in [cloud(), mesh(), splats()].map(Rc::new) {
+            for p in [ramp(Measure::Height), ramp(Measure::Distance([0.5; 3])), blended.clone(), manual.clone()] {
+                let mut ranges = RangeCache::default();
+                let d = p.deformer(|m| ranges.of(&input, m)).unwrap();
+                let out = Rc::new(color_output(&input, d));
+                assert!(Rc::ptr_eq(&out.mesh, &input.mesh), "the points are shared");
+                assert_eq!(out.deformers.len(), 1);
+                let (baked, direct) = (out.baked(), paint(&input, &p, None));
+                assert_eq!(baked.mesh.indices, input.mesh.indices);
+                assert_eq!(points::colors(&baked), points::colors(&direct));
+                assert_eq!(baked.splats, direct.splats);
+            }
+        }
+        // The automatic range is measured once for the same points and measure.
+        let input = Rc::new(cloud());
+        let mut ranges = RangeCache::default();
+        assert_eq!(ranges.of(&input, &Measure::Height), (-1.0, 1.0));
+        let cached = ranges.last.as_ref().map(|l| Rc::as_ptr(&l.0));
+        assert_eq!(ranges.of(&input, &Measure::Height), (-1.0, 1.0));
+        assert_eq!(ranges.last.as_ref().map(|l| Rc::as_ptr(&l.0)), cached);
+        assert_eq!(ranges.of(&input, &Measure::Along([1.0, 0.0, 0.0])), (-1.0, 1.0));
+        assert!(with(Source::Texture { axis: 1 }).deformer(|_| unreachable!()).is_none());
     }
 
     #[test]

@@ -25,6 +25,8 @@ pub mod material;
 pub mod splats;
 mod splat_render;
 pub mod points;
+// Deformer stack of point geometries: deferred point edits, baked on the CPU on demand.
+pub mod deform;
 pub mod ply;
 // Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
 pub mod hands;
