@@ -10,7 +10,7 @@
 //! [`Geometry::baked`] applies the stack on the CPU, once per geometry, with the algorithms
 //! below ([`motion::Mover`] for noise and scatter, [`crate::points::recolor`] for the color).
 //! `Context::geometry` returns that baked geometry: every node that reads the points sees them
-//! deformed. A GPU path (later) applies the same stack in a shader: [`Deformer::apply_point`]
+//! deformed. The GPU path ([`crate::deform_gpu`]) applies the same stack in a shader: [`Deformer::apply_point`]
 //! is the per-point reference it must match.
 //!
 //! Point identity: a deformer only sees a point through its index among all the points of the
