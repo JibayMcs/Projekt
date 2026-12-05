@@ -22,7 +22,9 @@
 //! The Gaussian splats of a geometry ([`Geometry::splats`]) are drawn after all the meshes,
 //! sorted back to front on the GPU, with premultiplied blending and a depth test against the
 //! meshes (no depth writes): see [`crate::splat_render`]. Their instances place them; their
-//! material is ignored; the fog applies; they leave the `depth` output to the meshes.
+//! material is ignored; the fog applies; they leave the `depth` output to the meshes. Their
+//! deformers run in the preprocessing pass of the splat renderer (the cloud is uploaded once),
+//! except for stacks too deep for the GPU, whose bake is drawn.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -905,8 +907,9 @@ impl Render3d {
                 if g.splats.is_none() {
                     continue;
                 }
-                // The splat renderer draws baked splats.
-                let g = if g.deformers.is_empty() { g } else { g.baked_ref() };
+                // The splat renderer applies the deformers in its preprocessing pass; a stack too
+                // deep for the GPU is baked.
+                let g = if crate::deform_gpu::pack(&g.deformers).is_ok() { g } else { g.baked_ref() };
                 let Some(cloud) = g.splats.as_ref() else { continue };
                 let occurrence = seen.iter().filter(|&&p| std::ptr::eq(p, Rc::as_ptr(cloud))).count();
                 seen.push(Rc::as_ptr(cloud));
@@ -2202,6 +2205,98 @@ mod tests {
         assert_eq!(validate_material_shader(e.device(), DEFAULT_COLOR_SHADER, ShaderKind::Color), Ok(()));
         let error = validate_material_shader(e.device(), "fn material(s: Surface) -> Surface {\n    return unknown;\n}", ShaderKind::Surface);
         assert!(error.is_err());
+    }
+
+    /// 10 x 10 splats of `degree` 0 or 1 facing the camera, after 50 mesh vertices behind the
+    /// camera (so that the hash index of a splat adds the vertex count to its own index).
+    fn splats_after_vertices(degree: u8) -> Rc<Geometry> {
+        let mut s = crate::splats::SplatCloud::new(degree);
+        let rest: Vec<f32> = (0..9 * usize::from(degree)).map(|k| 0.15 * (k as f32 * 1.3).sin()).collect();
+        for k in 0..100 {
+            let (x, y) = ((k % 10) as f32 / 9.0 * 3.0 - 1.5, (k / 10) as f32 / 9.0 * 1.6 - 0.8);
+            s.push([x, y, 0.0], [0.07; 3], [1.0, 0.0, 0.0, 0.0], 0.9, [0.4, (k % 7) as f32 * 0.1 - 0.3, -0.2], &rest);
+        }
+        let behind = (0..50)
+            .map(|k| crate::geometry::Vertex { position: [k as f32 * 0.01, 0.0, 50.0], normal: [0.0; 3], uv: [0.0; 2] })
+            .collect();
+        Rc::new(Geometry::from_mesh(crate::geometry::Mesh::points(behind, None)).with_splats(Some(Rc::new(s))))
+    }
+
+    fn splat_scatter() -> Deformer {
+        Deformer::Scatter(crate::deform::Scatter {
+            amount: 0.5,
+            distance: 0.6,
+            mode: crate::deform::SCATTER_RANDOM,
+            center: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            turbulence: 0.0,
+            turbulence_scale: 1.0,
+            delay: 0.6,
+            spread: 0.5,
+            seed: 11,
+            gravity: 0.2,
+            shrink: 0.7,
+            fade: 0.6,
+        })
+    }
+
+    fn deformed_splats_look_like_their_bake(e: &Engine) {
+        // A partial blend applies to the view-dependent color on the GPU, to the flat color in
+        // the bake (which drops the higher-order terms): they only agree at degree 0.
+        let stacks = [
+            ("noise, scatter, gradient", 1, vec![noise_at(1.7), splat_scatter(), gradient_along_x()]),
+            ("scatter alone", 1, vec![splat_scatter()]),
+            (
+                "solid multiply at half mix",
+                0,
+                vec![noise_at(0.4), Deformer::Color(ColorDeform {
+                    source: ColorSource::Solid([0.2, 1.0, 0.4, 1.0]),
+                    blend: ColorBlend { mode: BlendMode::Multiply, mix: 0.5, alpha: 0.8 },
+                    clear_view_dependent: true,
+                })],
+            ),
+        ];
+        for (name, degree, stack) in stacks {
+            let raw = splats_after_vertices(degree);
+            let unmoved = render_geometries(e, &[raw.clone()], &[]);
+            let g = with_stack(raw.clone(), &stack);
+            let gpu = render_geometries(e, &[g.clone()], &[]);
+            let cpu = render_geometries(e, &[g.baked()], &[]);
+            let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
+            assert!(visible > 400, "{name}: the splats are visible ({visible} pixels)");
+            let off = differing(&gpu, &cpu, 10);
+            assert!(off <= visible / 40 + 4, "{name}: {off} of {visible} pixels differ from the bake");
+            assert!(differing(&gpu, &unmoved, 10) > visible / 10, "{name}: the deformers are applied");
+        }
+    }
+
+    fn an_animated_splat_stack_does_not_upload_the_cloud_again(e: &Engine) {
+        let raw = splats_after_vertices(1);
+        let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
+        let mut renderer = Render3d::default();
+        let mut images = Vec::new();
+        for frame in 0..4 {
+            // A new geometry every frame, as the point nodes output it: same splats, new stack.
+            let g = with_stack(raw.clone(), &[noise_at(frame as f32 * 0.5), gradient_along_x()]);
+            images.push(render_geometries_with(e, &mut renderer, &[g.clone()], &[], &camera, 1));
+            assert!(!g.is_baked(), "frame {frame}: the splats are not baked");
+        }
+        assert_eq!(renderer.splats.uploads, 1, "the cloud is uploaded once");
+        assert_eq!(renderer.splats.sorts, 4, "every new stack is sorted again with its depths");
+        assert!(differing(&images[0], &images[3], 8) > 0, "the splats move");
+
+        // Deeper than the GPU takes: the bake is drawn.
+        let deep = with_stack(raw, &vec![noise_at(0.3); crate::deform_gpu::MAX_GPU_DEFORMERS + 1]);
+        let img = render_geometries_with(e, &mut renderer, &[deep.clone()], &[], &camera, 1);
+        assert!(deep.is_baked() && count_pixels(&img, |p| p[0] > 0) > 100);
+    }
+
+    /// The deformed splat checks share one engine (see [`deformers_run_in_the_vertex_shader`]).
+    #[test]
+    fn splat_deformers_run_in_the_preprocessing_pass() {
+        let Some(e) = engine() else { return };
+        deformed_splats_look_like_their_bake(&e);
+        an_animated_splat_stack_does_not_upload_the_cloud_again(&e);
     }
 
     /// CPU time of the node for an animated cloud of 1M points (1080p, Points mode):
