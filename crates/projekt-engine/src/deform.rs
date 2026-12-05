@@ -216,8 +216,14 @@ impl Scatter {
     /// New positions of the block of points that starts at point `first`.
     #[inline]
     pub(crate) fn moved(&self, first: usize, block: &Block) -> Block {
+        self.moved_at(&std::array::from_fn(|i| (first + i) as u32), block)
+    }
+
+    /// New positions of a block of points of any indices.
+    #[inline]
+    fn moved_at(&self, indices: &[u32; BLOCK], block: &Block) -> Block {
         let progress: [([u32; 2], f32); BLOCK] = std::array::from_fn(|i| {
-            let h = self.hashes((first + i) as u32);
+            let h = self.hashes(indices[i]);
             (h, self.progress(&h))
         });
         // The noise of the turbulence is sampled for the whole block at once, along the
@@ -486,29 +492,46 @@ impl Deformer {
     }
 
     /// Applies the deformer to one point: the per-point reference of [`Deformer::apply`] (same
-    /// result up to the float rounding), for the GPU port and for the previews that only show
-    /// a sample of the points.
+    /// result up to the float rounding), for the GPU port.
     pub fn apply_point(&self, p: &mut DeformedPoint) {
+        self.apply_block(std::slice::from_mut(p));
+    }
+
+    /// Applies the deformer to at most [`BLOCK`] points of any indices, computed together.
+    #[inline]
+    fn apply_block(&self, points: &mut [DeformedPoint]) {
+        debug_assert!(points.len() <= BLOCK);
+        // A short block is padded: the lanes do not depend on each other.
+        let positions = |points: &[DeformedPoint]| -> Block { std::array::from_fn(|i| points.get(i).map_or([0.0; 3], |p| p.position)) };
         match self {
             Deformer::Noise { noise, time } => {
                 if !noise.is_identity() {
-                    p.position = noise.moved(&[p.position; BLOCK], time * noise.speed)[0];
+                    let moved = noise.moved(&positions(points), time * noise.speed);
+                    for (p, q) in points.iter_mut().zip(moved) {
+                        p.position = q;
+                    }
                 }
             }
             Deformer::Scatter(s) => {
                 if s.amount > 0.0 {
-                    p.position = s.moved(p.index as usize, &[p.position; BLOCK])[0];
-                    let t = s.progress_of(p.index);
-                    p.scale *= (1.0 - s.shrink * t).clamp(0.0, 1.0);
-                    p.color[3] *= (1.0 - s.fade * t).clamp(0.0, 1.0);
+                    let indices = std::array::from_fn(|i| points.get(i).map_or(0, |p| p.index));
+                    let moved = s.moved_at(&indices, &positions(points));
+                    for (p, q) in points.iter_mut().zip(moved) {
+                        p.position = q;
+                        let t = s.progress_of(p.index);
+                        p.scale *= (1.0 - s.shrink * t).clamp(0.0, 1.0);
+                        p.color[3] *= (1.0 - s.fade * t).clamp(0.0, 1.0);
+                    }
                 }
             }
             Deformer::Color(c) => {
-                let (rgb, alpha) = c.paint(p.position, p.color);
-                if let Some(rgb) = rgb {
-                    p.color[..3].copy_from_slice(&rgb);
+                for p in points {
+                    let (rgb, alpha) = c.paint(p.position, p.color);
+                    if let Some(rgb) = rgb {
+                        p.color[..3].copy_from_slice(&rgb);
+                    }
+                    p.color[3] = alpha;
                 }
-                p.color[3] = alpha;
             }
         }
     }
@@ -516,9 +539,42 @@ impl Deformer {
 
 /// Applies a whole stack to one point, in order (see [`Deformer::apply_point`]).
 pub fn deform_point(stack: &[Deformer], p: &mut DeformedPoint) {
+    deform_block(stack, std::slice::from_mut(p));
+}
+
+fn deform_block(stack: &[Deformer], points: &mut [DeformedPoint]) {
     for d in stack {
-        d.apply_point(p);
+        d.apply_block(points);
     }
+}
+
+/// Points per thread under which [`deform_points`] does not use one more thread.
+const POINTS_PER_THREAD: usize = 8_192;
+
+/// [`deform_point`] on many points of any indices (a sample of a geometry, for the previews):
+/// computed by blocks, on a few threads for large samples.
+pub fn deform_points(stack: &[Deformer], points: &mut [DeformedPoint]) {
+    if stack.is_empty() {
+        return;
+    }
+    let run = |part: &mut [DeformedPoint]| part.chunks_mut(BLOCK).for_each(|block| deform_block(stack, block));
+    let cores = std::thread::available_parallelism().map_or(1, |c| c.get());
+    let threads = cores.min(points.len() / POINTS_PER_THREAD).max(1);
+    if threads == 1 {
+        return run(points);
+    }
+    let size = points.len().div_ceil(threads).next_multiple_of(BLOCK);
+    std::thread::scope(|scope| {
+        let mut parts = points.chunks_mut(size);
+        // The calling thread takes the first part.
+        let own = parts.next();
+        for part in parts {
+            scope.spawn(move || run(part));
+        }
+        if let Some(part) = own {
+            run(part);
+        }
+    });
 }
 
 /// The point `index` of `g` before its deformers (`None` if out of range).

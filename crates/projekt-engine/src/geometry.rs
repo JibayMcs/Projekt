@@ -364,6 +364,12 @@ impl Geometry {
         self.baked.get_or_init(|| Rc::new(crate::deform::bake(self)))
     }
 
+    /// True once the deformed points have been computed (see [`Geometry::baked`]).
+    #[cfg(test)]
+    pub(crate) fn is_baked(&self) -> bool {
+        self.baked.get().is_some()
+    }
+
     pub fn splat_count(&self) -> usize {
         self.splats.as_ref().map_or(0, |s| s.len())
     }
