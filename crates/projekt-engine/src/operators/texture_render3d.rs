@@ -2205,6 +2205,9 @@ mod tests {
         assert_eq!(validate_material_shader(e.device(), DEFAULT_COLOR_SHADER, ShaderKind::Color), Ok(()));
         let error = validate_material_shader(e.device(), "fn material(s: Surface) -> Surface {\n    return unknown;\n}", ShaderKind::Surface);
         assert!(error.is_err());
+        // A name the deform snippet declares is a clash: the check compiles the whole object module.
+        let clash = "fn deform_point(index: u32) -> u32 {\n    return index;\n}\nfn material(s: Surface) -> Surface {\n    return s;\n}";
+        assert!(validate_material_shader(e.device(), clash, ShaderKind::Surface).is_err());
     }
 
     /// 10 x 10 splats of `degree` 0 or 1 facing the camera, after 50 mesh vertices behind the
@@ -2241,20 +2244,28 @@ mod tests {
     }
 
     fn deformed_splats_look_like_their_bake(e: &Engine) {
-        // A partial blend applies to the view-dependent color on the GPU, to the flat color in
-        // the bake (which drops the higher-order terms): they only agree at degree 0.
+        // The color deformers repaint the degree 0 color on both sides. A repainted splat that
+        // they clear has only that color; the others keep their higher-order terms, which the
+        // GPU shifts linearly and the bake through the sRGB code: the two agree up to the sRGB
+        // curve, which the tolerance of the comparison allows.
+        let solid_multiply = |clear_view_dependent| {
+            vec![noise_at(0.4), Deformer::Color(ColorDeform {
+                source: ColorSource::Solid([0.2, 1.0, 0.4, 1.0]),
+                blend: ColorBlend { mode: BlendMode::Multiply, mix: 0.5, alpha: 0.8 },
+                clear_view_dependent,
+            })]
+        };
         let stacks = [
             ("noise, scatter, gradient", 1, vec![noise_at(1.7), splat_scatter(), gradient_along_x()]),
             ("scatter alone", 1, vec![splat_scatter()]),
-            (
-                "solid multiply at half mix",
-                0,
-                vec![noise_at(0.4), Deformer::Color(ColorDeform {
-                    source: ColorSource::Solid([0.2, 1.0, 0.4, 1.0]),
-                    blend: ColorBlend { mode: BlendMode::Multiply, mix: 0.5, alpha: 0.8 },
-                    clear_view_dependent: true,
-                })],
-            ),
+            ("solid multiply at half mix", 0, solid_multiply(true)),
+            ("solid multiply at half mix, degree 3 keeps the terms", 3, solid_multiply(false)),
+            ("solid multiply at half mix, degree 3 clears the terms", 3, solid_multiply(true)),
+            ("gradient at half mix, degree 3 keeps the terms", 3, vec![Deformer::Color(ColorDeform {
+                source: ColorSource::gradient(Measure::Height, &[(-1.0, [0.9, 0.1, 0.0, 1.0]), (1.0, [0.0, 0.2, 1.0, 1.0])], (-1.0, 1.0)),
+                blend: ColorBlend { mode: BlendMode::Replace, mix: 0.5, alpha: 1.0 },
+                clear_view_dependent: false,
+            })]),
         ];
         for (name, degree, stack) in stacks {
             let raw = splats_after_vertices(degree);

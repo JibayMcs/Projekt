@@ -432,6 +432,24 @@ pub fn extent(g: &Geometry, f: impl Fn([f32; 3]) -> f32) -> (f32, f32) {
     if lo <= hi { (lo, hi) } else { (0.0, 0.0) }
 }
 
+/// Most points that [`sampled_extent`] deforms.
+pub const RANGE_SAMPLE_POINTS: usize = 4_096;
+
+/// [`extent`] of `f` over the points of `g` once its deformers are applied, measured on a fixed
+/// sample rather than on every point: at most [`RANGE_SAMPLE_POINTS`] points, evenly spread over
+/// the vertices then the splats of `g`, each keeping its index so that the random numbers of its
+/// deformers are those of the whole cloud. Its cost does not grow with the number of points, so
+/// it can be measured every frame. `(0, 0)` without any finite value.
+pub fn sampled_extent(g: &Geometry, f: impl Fn([f32; 3]) -> f32) -> (f32, f32) {
+    let n = g.vertex_count() + g.splats.as_ref().map_or(0, |s| s.len());
+    let count = n.min(RANGE_SAMPLE_POINTS);
+    let mut sample: Vec<DeformedPoint> = (0..count).filter_map(|k| raw_point(g, k * n / count)).collect();
+    deform_points(&g.deformers, &mut sample);
+    let values = sample.iter().map(|p| f(p.position)).filter(|v| v.is_finite());
+    let (lo, hi) = values.fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    if lo <= hi { (lo, hi) } else { (0.0, 0.0) }
+}
+
 /// Position of `v` between `lo` (0) and `hi` (1), clamped; a step at `lo` if they are equal.
 /// `lo > hi` reverses the direction.
 pub fn normalized(v: f32, lo: f32, hi: f32) -> f32 {
@@ -477,6 +495,9 @@ pub struct DeformedPoint {
     pub color: [f32; 4],
     /// Factor of the scale of a splat (1 for a vertex, unused).
     pub scale: f32,
+    /// A color deformer with `clear_view_dependent` repainted the point: its view-dependent
+    /// terms are gone (see [`points::recolor`]).
+    pub cleared: bool,
 }
 
 impl Deformer {
@@ -529,6 +550,7 @@ impl Deformer {
                     let (rgb, alpha) = c.paint(p.position, p.color);
                     if let Some(rgb) = rgb {
                         p.color[..3].copy_from_slice(&rgb);
+                        p.cleared |= c.clear_view_dependent;
                     }
                     p.color[3] = alpha;
                 }
@@ -551,8 +573,21 @@ fn deform_block(stack: &[Deformer], points: &mut [DeformedPoint]) {
 /// Points per thread under which [`deform_points`] does not use one more thread.
 const POINTS_PER_THREAD: usize = 8_192;
 
-/// [`deform_point`] on many points of any indices (a sample of a geometry, for the previews):
-/// computed by blocks, on a few threads for large samples.
+/// [`deform_point`] on each of `points` (copied by blocks: the slice itself is not changed),
+/// on the calling thread, handing each result to `emit` in order. For the previews, which redo
+/// a small sample every frame: neither a copy of the sample nor a thread per frame.
+pub fn for_each_deformed(stack: &[Deformer], points: &[DeformedPoint], mut emit: impl FnMut(&DeformedPoint)) {
+    let mut block = [DeformedPoint { index: 0, position: [0.0; 3], color: [0.0; 4], scale: 1.0, cleared: false }; BLOCK];
+    for part in points.chunks(BLOCK) {
+        let lanes = &mut block[..part.len()];
+        lanes.copy_from_slice(part);
+        deform_block(stack, lanes);
+        lanes.iter().for_each(&mut emit);
+    }
+}
+
+/// [`deform_point`] on many points of any indices (a sample of a geometry): computed by blocks,
+/// on a few threads for large samples.
 pub fn deform_points(stack: &[Deformer], points: &mut [DeformedPoint]) {
     if stack.is_empty() {
         return;
@@ -580,7 +615,7 @@ pub fn deform_points(stack: &[Deformer], points: &mut [DeformedPoint]) {
 /// The point `index` of `g` before its deformers (`None` if out of range).
 pub fn raw_point(g: &Geometry, index: usize) -> Option<DeformedPoint> {
     let p = points::point(g, index)?;
-    Some(DeformedPoint { index: index as u32, position: p.position, color: p.color, scale: 1.0 })
+    Some(DeformedPoint { index: index as u32, position: p.position, color: p.color, scale: 1.0, cleared: false })
 }
 
 /// The stack of `g` applied on the CPU: a geometry without deformers (see [`Geometry::baked`],

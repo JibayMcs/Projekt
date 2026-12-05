@@ -244,18 +244,17 @@ impl PointSample {
     }
 
     /// Writes into `out` the position and linear color of the sampled points once `stack` is
-    /// applied to them, without the nearly transparent splats. The cost does not grow with the
-    /// number of points of the source. `work` is a reused buffer.
-    fn deform_into(&self, stack: &[Deformer], work: &mut Vec<DeformedPoint>, out: &mut Vec<[f32; 7]>) {
-        work.clone_from(&self.points);
-        crate::deform::deform_points(stack, work);
+    /// applied to them, without the nearly transparent splats. The sample is at most
+    /// [`PREVIEW_POINTS_MAX`] points, deformed on this thread without copying it: the cost does
+    /// not grow with the number of points of the source.
+    fn deform_into(&self, stack: &[Deformer], out: &mut Vec<[f32; 7]>) {
         let vertices = self.mesh.vertices.len();
         out.clear();
-        out.extend(
-            work.iter()
-                .filter(|p| (p.index as usize) < vertices || p.color[3] >= PREVIEW_OPACITY_MIN)
-                .map(|p| [p.position[0], p.position[1], p.position[2], p.color[0], p.color[1], p.color[2], 1.0]),
-        );
+        crate::deform::for_each_deformed(stack, &self.points, |p| {
+            if (p.index as usize) < vertices || p.color[3] >= PREVIEW_OPACITY_MIN {
+                out.push([p.position[0], p.position[1], p.position[2], p.color[0], p.color[1], p.color[2], 1.0]);
+            }
+        });
     }
 }
 
@@ -264,8 +263,6 @@ impl PointSample {
 struct PointsPreview {
     sample: PointSample,
     deformers: Rc<[Deformer]>,
-    /// Reused from frame to frame (see [`PointSample::deform_into`]).
-    work: Vec<DeformedPoint>,
     vertices: Vec<[f32; 7]>,
     /// Large enough for the whole sample.
     buffer: wgpu::Buffer,
@@ -288,7 +285,6 @@ impl PointsPreview {
             buffer: Self::buffer(device, sample.points.len()),
             sample,
             deformers: g.deformers.clone(),
-            work: Vec::new(),
             vertices: Vec::new(),
             source_len: Self::source_len(g),
             framing: None,
@@ -328,7 +324,7 @@ impl PointsPreview {
     }
 
     fn upload(&mut self, queue: &wgpu::Queue) {
-        self.sample.deform_into(&self.deformers, &mut self.work, &mut self.vertices);
+        self.sample.deform_into(&self.deformers, &mut self.vertices);
         if self.framing.is_none() {
             self.framing = robust_sphere(&self.vertices);
         }
@@ -565,8 +561,8 @@ pub(crate) mod tests {
         });
         let g = deformed(&source, &[noise(0.7), scatter, color]);
         let sample = PointSample::new(&g);
-        let (mut work, mut out) = (Vec::new(), Vec::new());
-        sample.deform_into(&g.deformers, &mut work, &mut out);
+        let mut out = Vec::new();
+        sample.deform_into(&g.deformers, &mut out);
         assert!(!g.is_baked(), "the preview does not bake");
         let baked = g.baked();
         let vertices = g.vertex_count();
@@ -612,13 +608,13 @@ pub(crate) mod tests {
         use crate::deform::motion::fixtures::{cloud, splats};
         for (kind, source) in [("points", cloud(1_000_000)), ("splats", splats(1_000_000, 3))] {
             let sample = PointSample::new(&source);
-            let (mut work, mut out) = (Vec::new(), Vec::new());
+            let mut out = Vec::new();
             let runs = 300;
             let start = std::time::Instant::now();
             for frame in 0..runs {
                 let g = deformed(&source, &[noise(frame as f32 / 60.0)]);
                 assert!(sample.is_of(&g));
-                sample.deform_into(&g.deformers, &mut work, &mut out);
+                sample.deform_into(&g.deformers, &mut out);
                 std::hint::black_box(&out);
             }
             let ms = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;

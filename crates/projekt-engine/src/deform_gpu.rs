@@ -49,6 +49,14 @@
 //! exactly as on the CPU (see [`crate::deform`]): the random numbers are bit-identical. The
 //! float parts (interpolation, trigonometry, square roots) may differ by rounding only. The
 //! tests of this module run the snippet in a compute shader and compare it with the CPU bake.
+//!
+//! Splats: the color deformers repaint the linear degree 0 color, as [`crate::points::recolor`]
+//! does. The `cleared` field tells whether a deformer that clears the view-dependent terms
+//! repainted the point: then those terms are dropped, as on the CPU. Otherwise the renderer
+//! adds the change of the color to the shaded color (`shaded + (deformed - original)`, in linear
+//! space), while the bake shifts the sRGB coded degree 0 term. The two differ by the sRGB curve
+//! on the view-dependent part: a known gap, a few percent of the pixels at most in the tests of
+//! `texture_render3d`. Points that the deformers do not repaint keep their terms on both sides.
 
 use crate::deform::{BlendMode, ColorSource, Deformer, MAX_GRADIENT_STOPS, Measure, NOISE_MAX_OCTAVES};
 
@@ -59,7 +67,7 @@ pub const MAX_GPU_DEFORMERS: usize = 16;
 pub const HEADER_WORDS: usize = 1;
 
 /// Words of one record, whatever its kind.
-pub const RECORD_WORDS: usize = 56;
+pub const RECORD_WORDS: usize = 57;
 
 /// Words of the largest packed stack.
 pub const MAX_PACKED_WORDS: usize = HEADER_WORDS + MAX_GPU_DEFORMERS * RECORD_WORDS;
@@ -113,8 +121,11 @@ const COLOR_RANGE: usize = 10;
 const COLOR_SOLID: usize = 12;
 /// `MAX_GRADIENT_STOPS` stops of 5 words: position, then RGBA.
 const COLOR_STOPS: usize = 16;
+/// 1 if the deformer clears the view-dependent terms of the points it repaints.
+const COLOR_CLEAR: usize = 56;
 
-const _: () = assert!(COLOR_STOPS + MAX_GRADIENT_STOPS * 5 <= RECORD_WORDS);
+const _: () = assert!(COLOR_STOPS + MAX_GRADIENT_STOPS * 5 <= COLOR_CLEAR);
+const _: () = assert!(COLOR_CLEAR < RECORD_WORDS);
 const _: () = assert!(SCATTER_FADE < RECORD_WORDS && NOISE_OCTAVES < RECORD_WORDS);
 
 /// The stack has more effective deformers than [`MAX_GPU_DEFORMERS`]: the renderer must use
@@ -229,6 +240,7 @@ fn pack_record(d: &Deformer, r: &mut [u32]) {
                 BlendMode::Multiply => 1,
                 BlendMode::Add => 2,
             };
+            r[COLOR_CLEAR] = u32::from(c.clear_view_dependent);
         }
     }
 }
@@ -252,9 +264,11 @@ struct DeformedPoint {
     scale: f32,
     // Product of the factors applied to the alpha.
     opacity: f32,
+    // 1 if a color deformer that clears the view-dependent terms repainted the point.
+    cleared: u32,
 }
 
-const DEFORM_RECORD_WORDS: u32 = 56u;
+const DEFORM_RECORD_WORDS: u32 = 57u;
 const DEFORM_TAU: f32 = 6.2831855;
 const DEFORM_PI: f32 = 3.1415927;
 
@@ -534,6 +548,9 @@ fn deform_color(r: u32, p_in: DeformedPoint) -> DeformedPoint {
             blended = o + source.rgb;
         }
         p.color = vec4<f32>(clamp(o + (blended - o) * t, vec3<f32>(0.0), vec3<f32>(1.0)), p.color.a);
+        if deform_u(r + 56u) == 1u {
+            p.cleared = 1u;
+        }
     }
     p.color.a = alpha;
     p.opacity = p.opacity * blend_alpha;
@@ -543,7 +560,7 @@ fn deform_color(r: u32, p_in: DeformedPoint) -> DeformedPoint {
 // ----- Stack
 
 fn deform_point(index: u32, position: vec3<f32>, color: vec4<f32>) -> DeformedPoint {
-    var p = DeformedPoint(position, color, 1.0, 1.0);
+    var p = DeformedPoint(position, color, 1.0, 1.0, 0u);
     let count = deform_u(0u);
     for (var k = 0u; k < count; k++) {
         let r = 1u + k * DEFORM_RECORD_WORDS;
