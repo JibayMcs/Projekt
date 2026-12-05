@@ -17,10 +17,10 @@
 //!    transparent are culled. The color comes from the spherical harmonics (up to degree 3)
 //!    evaluated along the direction from the camera to the splat, in the LOCAL space of the
 //!    splat (camera position transformed by the inverse instance matrix), then converted from
-//!    the display encoding to linear, blended by the color deformers of the stack (run again
-//!    on that view-dependent color when the cloud has higher-order terms), multiplied by the
-//!    instance color, and fogged like the surfaces (exponential fog on the distance to the
-//!    camera). Visible splats are compacted
+//!    the display encoding to linear, then repainted by the color deformers of the stack (see
+//!    the shader: a splat they clear keeps only that color, the others keep their view-dependent
+//!    part shifted by the change of the degree 0 color), multiplied by the instance color, and
+//!    fogged like the surfaces (exponential fog on the distance to the camera). Visible splats are compacted
 //!    (atomic counter) with a sort key (the view depth, inverted so that the far ones come
 //!    first) and their slot as payload;
 //! 2. a GPU radix sort of the u32 keys with their u32 payload: 4 passes of 8 bits, each a
@@ -201,7 +201,8 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec
     // its view-independent linear color and its opacity, like on the CPU.
     let dc = coefficient(s, 0u);
     let index = u.deform.x + s;
-    let deformed = deform_point(index, raw, vec4<f32>(srgb_to_linear(0.28209479 * dc + 0.5), raw_szo.y));
+    let dc_in = srgb_to_linear(0.28209479 * dc + 0.5);
+    let deformed = deform_point(index, raw, vec4<f32>(dc_in, raw_szo.y));
     let p = deformed.position;
     let sxy = unpack2x16float(base[b + 3u]) * deformed.scale;
     // Stored clamped like the opacity of a baked splat.
@@ -282,14 +283,15 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec
         }
     }
     var shaded = srgb_to_linear(rgb + 0.5);
-    // The color deformers blend into the view-dependent color. Without higher-order terms it is
-    // the color the stack already saw; otherwise the stack runs again on it (the positions
-    // come out the same, only the colors differ).
+    // The color deformers repaint the view-independent color, as points::recolor does on the
+    // CPU: a repainted splat that they clear keeps only that color; the others keep their
+    // view-dependent part and shift it by the change of the color (the bake shifts the sRGB
+    // coded degree 0 term instead, the two differ by the sRGB curve).
     if u.deform.y != 0u {
-        if degree == 0u {
+        if degree == 0u || deformed.cleared != 0u {
             shaded = deformed.color.rgb;
         } else {
-            shaded = deform_point(index, raw, vec4<f32>(shaded, raw_szo.y)).color.rgb;
+            shaded = shaded + (deformed.color.rgb - dc_in);
         }
     }
     var color = shaded * inst.color.rgb;

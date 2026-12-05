@@ -9,8 +9,8 @@
 //!
 //! Outside the texture mode the node does not repaint the points itself: it appends a
 //! [`Deformer::Color`] to its input (see [`crate::deform`]), with an automatic gradient range
-//! measured once on the received points. The texture mode outputs a recolored geometry, baked
-//! on the CPU.
+//! measured on a fixed sample of the received points once their deformers are applied (see
+//! [`sampled_extent`]). The texture mode outputs a recolored geometry, baked on the CPU.
 //!
 //! Everything lives in the local space of the mesh. The texture is read back asynchronously,
 //! reduced to [`MAX_READBACK`] pixels: the geometry lags by a frame or two, and keeps its
@@ -20,12 +20,11 @@
 use std::rc::Rc;
 
 use super::geometry_common::{GeometryNode, Producer};
-use crate::deform::{BlendMode, ColorBlend, ColorDeform, ColorSource, Deformer, Measure, extent};
-use crate::geometry::{Geometry, Mesh};
+use crate::deform::{BlendMode, ColorBlend, ColorDeform, ColorSource, Deformer, Measure, extent, sampled_extent};
+use crate::geometry::Geometry;
 use crate::points::{self, PointRef};
 use crate::share::readback::Readback;
 use crate::share::{Frame, PixelLayout};
-use crate::splats::SplatCloud;
 use crate::{Context, Params, operator};
 
 #[cfg(test)]
@@ -118,9 +117,9 @@ impl Paint {
 
 /// Recolors `g` on the CPU. `image` is the projected texture (RGBA), used by the texture mode
 /// only; without it that mode leaves the colors as they are. For the other modes this is the
-/// bake of the deformer the node appends (automatic range measured on `g`).
+/// bake of the deformer the node appends (automatic range measured as the node does it).
 fn paint(g: &Geometry, paint: &Paint, image: Option<&Frame>) -> Geometry {
-    if let Some(d) = paint.deformer(|measure| extent(g, |p| measure.of(p))) {
+    if let Some(d) = paint.deformer(|measure| sampled_extent(g, |p| measure.of(p))) {
         return d.apply(g);
     }
     let Source::Texture { axis } = paint.source else { unreachable!("only the texture mode has no deformer") };
@@ -145,36 +144,9 @@ fn unchanged(g: &Geometry) -> Geometry {
     out
 }
 
-/// Automatic gradient range measured on the points received by the node (before its own
-/// deformer, and before the deformers of its input: only the received mesh and splats are
-/// read), kept while they and the measure stay the same so that it costs nothing per frame.
-#[derive(Default)]
-struct RangeCache {
-    last: Option<(Rc<Mesh>, Option<Rc<SplatCloud>>, Measure, (f32, f32))>,
-}
-
-impl RangeCache {
-    fn of(&mut self, g: &Geometry, measure: &Measure) -> (f32, f32) {
-        if let Some((mesh, splats, m, range)) = &self.last
-            && Rc::ptr_eq(mesh, &g.mesh)
-            && m == measure
-            && match (splats, &g.splats) {
-                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-                (None, None) => true,
-                _ => false,
-            }
-        {
-            return *range;
-        }
-        let range = extent(g, |p| measure.of(p));
-        self.last = Some((g.mesh.clone(), g.splats.clone(), *measure, range));
-        range
-    }
-}
-
 /// Output of the node outside the texture mode: the input with one more deformer, sharing its
-/// points (the triangles and the outline are kept). O(1) in the number of points while the
-/// automatic range is cached.
+/// points (the triangles and the outline are kept). O(1) in the number of points: the automatic
+/// range is measured on a fixed sample (see [`sampled_extent`]).
 fn color_output(input: &Rc<Geometry>, d: ColorDeform) -> Geometry {
     let mut out = input.with_deformer(input.mesh.clone(), Deformer::Color(d));
     out.shape = input.shape.clone();
@@ -235,7 +207,6 @@ fn unit(v: [f32; 3]) -> [f32; 3] {
 
 #[derive(Default)]
 struct PointsColor {
-    ranges: RangeCache,
     readback: Readback,
     /// Last image read back from the `texture` input.
     image: Option<Frame>,
@@ -269,8 +240,7 @@ impl Producer for PointsColor {
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let p = Paint::from_params(&ctx.params);
         let deferred = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
-        let ranges = &mut self.ranges;
-        if let Some(d) = p.deformer(|measure| ranges.of(deferred, measure)) {
+        if let Some(d) = p.deformer(|measure| sampled_extent(deferred, |q| measure.of(q))) {
             return Ok(color_output(deferred, d));
         }
         let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
@@ -289,6 +259,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
+    use crate::deform::{SCATTER_RANDOM, Scatter};
     use crate::geometry::{Mesh, Vertex, cube};
     use crate::splats::SplatCloud;
     use crate::tests::*;
@@ -448,8 +419,7 @@ mod tests {
         let manual = with(Source::Gradient { measure: Measure::Height, stops: vec![(0.0, BLUE), (1.0, RED)], range: Some((0.0, 2.0)) });
         for input in [cloud(), mesh(), splats()].map(Rc::new) {
             for p in [ramp(Measure::Height), ramp(Measure::Distance([0.5; 3])), blended.clone(), manual.clone()] {
-                let mut ranges = RangeCache::default();
-                let d = p.deformer(|m| ranges.of(&input, m)).unwrap();
+                let d = p.deformer(|m| sampled_extent(&input, |q| m.of(q))).unwrap();
                 let out = Rc::new(color_output(&input, d));
                 assert!(Rc::ptr_eq(&out.mesh, &input.mesh), "the points are shared");
                 assert_eq!(out.deformers.len(), 1);
@@ -459,15 +429,39 @@ mod tests {
                 assert_eq!(baked.splats, direct.splats);
             }
         }
-        // The automatic range is measured once for the same points and measure.
         let input = Rc::new(cloud());
-        let mut ranges = RangeCache::default();
-        assert_eq!(ranges.of(&input, &Measure::Height), (-1.0, 1.0));
-        let cached = ranges.last.as_ref().map(|l| Rc::as_ptr(&l.0));
-        assert_eq!(ranges.of(&input, &Measure::Height), (-1.0, 1.0));
-        assert_eq!(ranges.last.as_ref().map(|l| Rc::as_ptr(&l.0)), cached);
-        assert_eq!(ranges.of(&input, &Measure::Along([1.0, 0.0, 0.0])), (-1.0, 1.0));
+        assert_eq!(sampled_extent(&input, |q| Measure::Height.of(q)), (-1.0, 1.0));
+        assert_eq!(sampled_extent(&input, |q| Measure::Along([1.0, 0.0, 0.0]).of(q)), (-1.0, 1.0));
         assert!(with(Source::Texture { axis: 1 }).deformer(|_| unreachable!()).is_none());
+    }
+
+    #[test]
+    fn automatic_range_is_measured_on_the_deformed_points() {
+        let raw = Rc::new(cloud());
+        let scatter = Scatter {
+            amount: 1.0,
+            distance: 2.0,
+            mode: SCATTER_RANDOM,
+            center: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            turbulence: 0.0,
+            turbulence_scale: 1.0,
+            delay: 0.0,
+            spread: 0.0,
+            seed: 7,
+            gravity: 0.0,
+            shrink: 0.0,
+            fade: 0.0,
+        };
+        let moved = Rc::new(raw.with_deformer(raw.mesh.clone(), Deformer::Scatter(scatter)));
+        let height = |g: &Geometry| sampled_extent(g, |q| Measure::Height.of(q));
+        let range = height(&moved);
+        // The 5 points are all sampled: the range is the one of their deformed positions.
+        let baked = moved.baked();
+        assert_eq!(range, extent(&baked, |q| Measure::Height.of(q)));
+        assert_ne!(range, height(&raw), "the scatter moves the points away from the input range");
+        let d = ramp(Measure::Height).deformer(|m| sampled_extent(&moved, |q| m.of(q))).unwrap();
+        assert_eq!(d.source, ColorSource::gradient(Measure::Height, &[(0.0, BLUE), (1.0, RED)], range));
     }
 
     #[test]
