@@ -101,6 +101,20 @@ Les nœuds **Transformation 3D** et **Instances** fonctionnent sur les splats co
 
 Ils prennent une géométrie sur leur entrée `input` et sortent `output` et `preview`. Ils agissent sur un nuage de points, sur les sommets d'un maillage ou sur des Gaussian splats (jugés par leur centre). Sauf **Coloration de points**, un maillage en ressort sous forme de nuage de points : ses triangles sont retirés (le **Bruit** et la **Dispersion** à 0 laissent toutefois l'entrée telle quelle). Pour un nuage dense à partir d'un maillage, passez d'abord par **Mesh vers points**.
 
+### Sur la carte graphique ou sur le processeur
+
+**Bruit de points**, **Dispersion de points** et **Coloration de points** (hors mode Projection de texture) ne réécrivent pas les points : ils ajoutent une déformation à la géométrie, que le **Rendu 3D** calcule sur la carte graphique au moment du rendu. On peut les animer en direct sur des millions de points ou de splats, par exemple en pilotant la **Quantité** avec le son, et on peut les enchaîner.
+
+Les autres nœuds qui lisent les points, comme **Recadrer des points**, **Décimer des points**, **Balayage lidar**, **Mesh vers points**, **Déformation 3D** ou **Fusion**, ont besoin des positions et des couleurs finales. Placés après un bruit, une dispersion ou une coloration, ils font calculer le résultat sur le processeur à cet endroit, à chaque fois qu'il change : avec une animation, c'est à chaque image.
+
+**Pour aller vite, mettez le bruit, la dispersion et la coloration en dernier dans la chaîne**, juste avant le rendu :
+
+**Import** → **Recadrer** / **Décimer** / **Balayage lidar** → **Bruit** → **Dispersion** → **Coloration** → **Matériau** → **Rendu 3D**
+
+**Transformation 3D**, **Instances**, **Matériau** et **Matériau shader** ne lisent pas les points : ils peuvent se placer après sans rien coûter. Un ordre différent reste possible quand l'effet le demande (la **Dispersion** avant le **Balayage lidar**, par exemple) : si les réglages en amont ne bougent pas, le calcul n'est fait qu'une fois.
+
+Le résultat est aussi calculé sur le processeur dans deux autres cas : un **Matériau** en mode Fil de fer, et plus de 16 déformations empilées sur la même géométrie.
+
 ### Décimer des points (`geometry.points_decimate`)
 
 Ne garde qu'une partie des points.
@@ -130,7 +144,7 @@ Coupe le nuage avec un volume.
 
 ### Bruit de points (`geometry.points_noise`)
 
-Déplace les points avec un bruit 3D animé.
+Déplace les points avec un bruit 3D animé, calculé sur la carte graphique au rendu.
 
 | Paramètre | Rôle | Par défaut |
 |---|---|---|
@@ -144,7 +158,7 @@ Déplace les points avec un bruit 3D animé.
 
 ### Dispersion de points (`geometry.points_scatter`)
 
-Fait exploser ou imploser le nuage. Le résultat ne dépend pas du temps : c'est la **Quantité** que l'on pilote.
+Fait exploser ou imploser le nuage, sur la carte graphique au rendu. Le résultat ne dépend pas du temps : c'est la **Quantité** que l'on pilote.
 
 | Paramètre | Rôle | Par défaut |
 |---|---|---|
@@ -164,7 +178,7 @@ Fait exploser ou imploser le nuage. Le résultat ne dépend pas du temps : c'est
 
 ### Coloration de points (`geometry.points_color`)
 
-Recolore un nuage, les sommets d'un maillage (les triangles sont conservés) ou des splats. Une entrée facultative `texture` sert à la projection.
+Recolore un nuage, les sommets d'un maillage (les triangles sont conservés) ou des splats. Une entrée facultative `texture` sert à la projection. Les modes Hauteur, Distance à un point, Le long d'un axe et Couleur unie sont calculés sur la carte graphique au rendu ; le mode Projection de texture reste calculé sur le processeur (et fait aussi calculer là les déformations placées avant lui).
 
 | Paramètre | Rôle | Par défaut |
 |---|---|---|
@@ -183,7 +197,9 @@ Recolore un nuage, les sommets d'un maillage (les triangles sont conservés) ou 
 | **Opacité (multiplie l'alpha des points)** (`alpha`) | transparence | 1 |
 | **Splats : supprimer les reflets selon l'angle de vue** (`clear_view_dependent`) | la nouvelle couleur reste la même sous tous les angles | activé |
 
-La projection d'une texture suit avec une ou deux images de retard.
+L'**Étendue automatique** est mesurée sur les points tels qu'ils sont avant les bruits et dispersions placés en amont : le dégradé ne se recale pas pendant qu'ils s'animent.
+
+La projection d'une texture suit avec une ou deux images de retard. Sur un gros nuage animé, elle coûte cher : préférez un dégradé.
 
 ### Mesh vers points (`geometry.mesh_to_points`)
 
@@ -251,8 +267,9 @@ Tous ses réglages sont décrits dans [Image avancée](../image-avancee/#écran-
 ## Performances
 
 - **Limitez à l'import.** **Points au maximum** et **Nombre maximal de splats** sont les réglages les plus efficaces. Commencez bas (500 000), puis montez.
-- **Décimez avant d'animer.** **Bruit de points**, **Dispersion de points** et **Balayage lidar** recalculent les points sur le processeur à chaque image quand ils bougent. Placez **Recadrer des points** et **Décimer des points** juste après l'import, avant eux.
-- **Une scène immobile coûte moins.** Les splats ne sont triés à nouveau que lorsque la caméra, la scène ou la taille de l'image changent.
+- **Déformez en dernier.** **Bruit de points**, **Dispersion de points** et **Coloration de points** (hors texture) tournent sur la carte graphique : placez-les après les nœuds qui calculent sur le processeur, juste avant le rendu (voir [Sur la carte graphique ou sur le processeur](#sur-la-carte-graphique-ou-sur-le-processeur)).
+- **Décimez tôt.** Le **Balayage lidar** recalcule les points sur le processeur à chaque image quand il bouge, et la carte graphique dessine d'autant plus vite qu'il y a moins de points. Placez **Recadrer des points** et **Décimer des points** juste après l'import.
+- **Une scène immobile coûte moins.** Les splats ne sont triés à nouveau que lorsque la caméra, la scène, leurs déformations ou la taille de l'image changent.
 - **Mémoire graphique.** Une géométrie de splats est limitée par la carte graphique, souvent autour de 4 millions. Si Projekt signale qu'il y a trop de splats pour ce GPU, baissez **Nombre maximal de splats**.
 - **Allégez les splats.** Un **Degré maximal des harmoniques sphériques** à 0 ou 1 réduit fortement la mémoire d'une scène.
 - **Instances.** Chaque copie de splats compte dans le tri : dix copies coûtent comme un nuage dix fois plus gros.

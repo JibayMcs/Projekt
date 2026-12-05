@@ -245,7 +245,7 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
-/// Font definitions: egui's defaults plus the Phosphor icon font, which also serves as a fallback
+/// Font definitions: egui's defaults and the Phosphor icon font, also used as a fallback
 /// for proportional text, so that an icon can be written in any label (see [`icon_button`]).
 fn fonts() -> egui::FontDefinitions {
     let mut fonts = egui::FontDefinitions::default();

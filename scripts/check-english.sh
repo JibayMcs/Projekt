@@ -1,8 +1,9 @@
 #!/bin/sh
 # Heuristic check that the code is written in English.
 #
-# Usage: sh scripts/check-english.sh [-q] PATH...
-#   PATH   a directory (searched for *.rs) or a Rust file, e.g. crates/projekt-graph
+# Usage: sh scripts/check-english.sh [-q] [PATH...]
+#   PATH   a directory (searched for *.rs) or a Rust file, e.g. crates/projekt-graph;
+#          without any, all the Rust sources of the repository (crates and plugins)
 #   -q     print only the summary
 #
 # It lists, with file:line, what still looks French in Rust sources:
@@ -26,8 +27,8 @@ if [ "$1" = "-q" ]; then
     shift
 fi
 if [ "$#" -eq 0 ]; then
-    echo "usage: sh scripts/check-english.sh [-q] PATH..." >&2
-    exit 2
+    cd "$(dirname "$0")/.." || exit 2
+    set -- crates plugins
 fi
 
 # French words (accents removed, lowercase) that are not English words. Identifiers are split on
