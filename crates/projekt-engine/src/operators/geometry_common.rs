@@ -3,10 +3,13 @@
 //!   geometry; it is recomputed only if its parameters, its inputs or [`Producer::key`]
 //!   change (so downstream nodes are not recomputed on every frame);
 //! - the preview: the geometry drawn shaded or in wireframe, slowly rotating, framed
-//!   on its bounding sphere, in the node's `preview` output texture.
+//!   on its bounding sphere, in the node's `preview` output texture. Point clouds and splats
+//!   are drawn from a sample of their points: with deformers, only the sample is deformed
+//!   (the preview never bakes the geometry).
 
 use std::rc::Rc;
 
+use crate::deform::{DeformedPoint, Deformer};
 use crate::gpu_state::GpuState;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
@@ -208,64 +211,129 @@ const PREVIEW_POINTS_MAX: usize = 60_000;
 /// Splats less opaque than this are left out of the preview (floaters, haze).
 const PREVIEW_OPACITY_MIN: f32 = 0.2;
 
-/// Sampled points of a point cloud or of splats, uploaded once per geometry.
-struct PointsPreview {
-    /// The data the buffer was built from (kept alive so that `Rc::ptr_eq` is reliable).
+/// Sampled points of a point cloud or of splats before any deformer (point cloud vertices, then
+/// splat centers), read once per source. They keep their index among all the points of the
+/// geometry, so that the random numbers of the deformers match those of the bake.
+struct PointSample {
+    /// The data the sample was read from (kept alive so that `Rc::ptr_eq` is reliable).
     mesh: Rc<crate::geometry::Mesh>,
     splats: Option<Rc<crate::splats::SplatCloud>>,
-    deformers: Rc<[crate::deform::Deformer]>,
+    points: Vec<DeformedPoint>,
+}
+
+impl PointSample {
+    fn new(g: &Geometry) -> Self {
+        let vertices = g.mesh.vertices.len();
+        let splats = g.splats.as_ref().map_or(0, |s| s.len());
+        let sampled = |n: usize| (0..n).step_by(n.div_ceil(PREVIEW_POINTS_MAX).max(1));
+        let cloud = if g.mesh.is_point_cloud() { vertices } else { 0 };
+        let points = sampled(cloud)
+            .chain(sampled(splats).map(|i| vertices + i))
+            .map(|i| crate::deform::raw_point(g, i).expect("sampled point in range"))
+            .collect();
+        Self { mesh: g.mesh.clone(), splats: g.splats.clone(), points }
+    }
+
+    fn is_of(&self, g: &Geometry) -> bool {
+        Rc::ptr_eq(&self.mesh, &g.mesh)
+            && match (&self.splats, &g.splats) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
+    /// Writes into `out` the position and linear color of the sampled points once `stack` is
+    /// applied to them, without the nearly transparent splats. The cost does not grow with the
+    /// number of points of the source. `work` is a reused buffer.
+    fn deform_into(&self, stack: &[Deformer], work: &mut Vec<DeformedPoint>, out: &mut Vec<[f32; 7]>) {
+        work.clone_from(&self.points);
+        crate::deform::deform_points(stack, work);
+        let vertices = self.mesh.vertices.len();
+        out.clear();
+        out.extend(
+            work.iter()
+                .filter(|p| (p.index as usize) < vertices || p.color[3] >= PREVIEW_OPACITY_MIN)
+                .map(|p| [p.position[0], p.position[1], p.position[2], p.color[0], p.color[1], p.color[2], 1.0]),
+        );
+    }
+}
+
+/// Preview of a point cloud or of splats: the sample of its source and, in `buffer`, the sample
+/// deformed by `deformers`.
+struct PointsPreview {
+    sample: PointSample,
+    deformers: Rc<[Deformer]>,
+    /// Reused from frame to frame (see [`PointSample::deform_into`]).
+    work: Vec<DeformedPoint>,
+    vertices: Vec<[f32; 7]>,
+    /// Large enough for the whole sample.
     buffer: wgpu::Buffer,
-    count: u32,
     /// Vertices and splats of the source: while they stay the same (an animated cloud), the
     /// framing is kept, so that the preview does not jitter nor sort every frame.
     source_len: (usize, usize),
     /// Framing in local space: center and radius of the 2 % to 98 % percentile box, so that a
-    /// few far floaters do not shrink the scan to a dot.
-    center: [f32; 3],
-    radius: f32,
+    /// few far floaters do not shrink the scan to a dot. `None` while no point is visible.
+    framing: Option<([f32; 3], f32)>,
 }
 
-/// Position and linear color of the sampled points: point cloud vertices, then splat centers.
-/// The deformers of `g` are applied to the sampled points only (see
-/// [`crate::deform::Deformer::apply_point`]): the cost does not grow with the number of points.
-fn sample_points(g: &Geometry) -> Vec<[f32; 7]> {
-    let mut points = Vec::new();
-    let deformed = |index: usize| {
-        let mut p = crate::deform::raw_point(g, index).expect("sampled point in range");
-        crate::deform::deform_point(&g.deformers, &mut p);
-        p
-    };
-    let vertices = g.mesh.vertices.len();
-    if g.mesh.is_point_cloud() {
-        let step = vertices.div_ceil(PREVIEW_POINTS_MAX).max(1);
-        for i in (0..vertices).step_by(step) {
-            let (p, c) = if g.deformers.is_empty() {
-                (g.mesh.vertices[i].position, g.mesh.color(i))
-            } else {
-                let d = deformed(i);
-                (d.position, d.color)
-            };
-            points.push([p[0], p[1], p[2], c[0], c[1], c[2], 1.0]);
-        }
+impl PointsPreview {
+    fn source_len(g: &Geometry) -> (usize, usize) {
+        (g.mesh.vertices.len(), g.splats.as_ref().map_or(0, |s| s.len()))
     }
-    if let Some(s) = &g.splats {
-        let n = s.len();
-        let step = n.div_ceil(PREVIEW_POINTS_MAX).max(1);
-        for i in (0..n).step_by(step) {
-            let (p, c) = if g.deformers.is_empty() {
-                let c = s.linear_color(i);
-                (s.positions[i], [c[0], c[1], c[2], s.opacities[i]])
-            } else {
-                let d = deformed(vertices + i);
-                (d.position, d.color)
-            };
-            if c[3] < PREVIEW_OPACITY_MIN {
-                continue;
+
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, g: &Geometry) -> Self {
+        let sample = PointSample::new(g);
+        let mut preview = Self {
+            buffer: Self::buffer(device, sample.points.len()),
+            sample,
+            deformers: g.deformers.clone(),
+            work: Vec::new(),
+            vertices: Vec::new(),
+            source_len: Self::source_len(g),
+            framing: None,
+        };
+        preview.upload(queue);
+        preview
+    }
+
+    fn buffer(device: &wgpu::Device, points: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("geometry.preview.points"),
+            size: (points.max(1) * std::mem::size_of::<[f32; 7]>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Brings the preview up to date with `g`, rewriting the buffer in place when possible. The
+    /// source is only sampled again when its mesh or splats change.
+    fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, g: &Geometry) {
+        if !self.sample.is_of(g) {
+            if self.source_len != Self::source_len(g) {
+                *self = Self::new(device, queue, g);
+                return;
             }
-            points.push([p[0], p[1], p[2], c[0], c[1], c[2], 1.0]);
+            // An animated cloud: same size as before, the framing is kept.
+            self.sample = PointSample::new(g);
+            let size = (self.sample.points.len() * std::mem::size_of::<[f32; 7]>()) as u64;
+            if self.buffer.size() < size {
+                self.buffer = Self::buffer(device, self.sample.points.len());
+            }
+        } else if Rc::ptr_eq(&self.deformers, &g.deformers) {
+            return;
         }
+        self.deformers = g.deformers.clone();
+        self.upload(queue);
     }
-    points
+
+    fn upload(&mut self, queue: &wgpu::Queue) {
+        self.sample.deform_into(&self.deformers, &mut self.work, &mut self.vertices);
+        if self.framing.is_none() {
+            self.framing = robust_sphere(&self.vertices);
+        }
+        queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.vertices));
+    }
 }
 
 /// Center and radius of the box between the 2nd and 98th percentiles of each axis.
@@ -378,51 +446,15 @@ impl Preview {
     /// the points of the first instance, in slow orbit.
     fn draw_points(&mut self, ctx: &mut Context<'_>, g: &Geometry, output: &NodeTexture, background: [f32; 4]) -> Result<(), String> {
         let device = ctx.device;
-        let fresh = self.points.as_ref().is_some_and(|p| {
-            Rc::ptr_eq(&p.mesh, &g.mesh)
-                && Rc::ptr_eq(&p.deformers, &g.deformers)
-                && match (&p.splats, &g.splats) {
-                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-                    (None, None) => true,
-                    _ => false,
-                }
-        });
-        if !fresh {
-            let points = sample_points(g);
-            let source_len = (g.mesh.vertices.len(), g.splats.as_ref().map_or(0, |s| s.len()));
-            let bytes: &[u8] = bytemuck::cast_slice(&points);
-            // An animated cloud: same size as before, the framing and the buffer are reused.
-            if let Some(p) = self.points.as_mut().filter(|p| p.source_len == source_len && p.buffer.size() >= bytes.len() as u64) {
-                ctx.queue.write_buffer(&p.buffer, 0, bytes);
-                p.mesh = g.mesh.clone();
-                p.splats = g.splats.clone();
-                p.deformers = g.deformers.clone();
-                p.count = points.len() as u32;
-            } else {
-                let Some((center, radius)) = robust_sphere(&points) else {
-                    self.points = None;
-                    ctx.clear(&output.view, background);
-                    return Ok(());
-                };
-                use wgpu::util::DeviceExt;
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("geometry.preview.points"),
-                    contents: bytes,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                });
-                self.points = Some(PointsPreview {
-                    mesh: g.mesh.clone(),
-                    splats: g.splats.clone(),
-                    deformers: g.deformers.clone(),
-                    buffer,
-                    count: points.len() as u32,
-                    source_len,
-                    center,
-                    radius,
-                });
-            }
+        match &mut self.points {
+            Some(p) => p.update(device, ctx.queue, g),
+            None => self.points = Some(PointsPreview::new(device, ctx.queue, g)),
         }
         let p = self.points.as_ref().expect("points preview");
+        let Some((center, radius)) = p.framing else {
+            ctx.clear(&output.view, background);
+            return Ok(());
+        };
 
         let mut config = Render3dConfig::new(ctx.output_format());
         config.topology = wgpu::PrimitiveTopology::PointList;
@@ -443,9 +475,9 @@ impl Preview {
 
         // Framing on the bulk of the points, moved by the first instance.
         let first = g.instances.first().map_or_else(crate::render3d::identity, |i| i.matrix);
-        let center = crate::geometry::transform_point(&first, p.center);
+        let center = crate::geometry::transform_point(&first, center);
         let scale = (0..3).map(|c| (first[c][0].powi(2) + first[c][1].powi(2) + first[c][2].powi(2)).sqrt()).fold(0.0f32, f32::max);
-        let radius = (p.radius * scale.max(1e-6)).max(1e-3);
+        let radius = (radius * scale.max(1e-6)).max(1e-3);
         let fov = 40.0f32;
         let distance = radius / (fov.to_radians() / 2.0).sin() * 1.1;
         let aspect = output.width as f32 / output.height.max(1) as f32;
@@ -461,7 +493,7 @@ impl Preview {
             &pipeline,
             &Target3d { color: &output.view, depth: Some(&depth.view), background },
             &[Binding::Uniform(bytemuck::cast_slice(&uniforms))],
-            &Draw { vertices: &[&p.buffer, instances], indices: None, vertex_count: p.count, instance_count: g.instances.len() as u32 },
+            &Draw { vertices: &[&p.buffer, instances], indices: None, vertex_count: p.vertices.len() as u32, instance_count: g.instances.len() as u32 },
         );
         Ok(())
     }
@@ -485,5 +517,113 @@ pub(crate) mod tests {
 
     pub(crate) fn new_history() -> History {
         History::new(Graph::new())
+    }
+
+    use std::rc::Rc;
+
+    use super::{PREVIEW_OPACITY_MIN, PointSample};
+    use crate::deform::{BlendMode, ColorBlend, ColorDeform, ColorSource, Deformer, Measure, PointsNoise, Scatter};
+    use crate::geometry::Geometry;
+    use crate::points;
+
+    fn noise(time: f32) -> Deformer {
+        let noise = PointsNoise { curl: true, amplitude: 0.5, frequency: 1.3, speed: 1.0, seed: 4, axis_amount: [1.0; 3], octaves: 2 };
+        Deformer::Noise { noise, time }
+    }
+
+    fn deformed(source: &Geometry, stack: &[Deformer]) -> Rc<Geometry> {
+        let mut g = Geometry::with_instances(source.mesh.clone(), source.instances.clone()).with_splats(source.splats.clone());
+        g.deformers = stack.to_vec().into();
+        Rc::new(g)
+    }
+
+    #[test]
+    fn geometry_preview_sample_matches_the_bake() {
+        use crate::deform::motion::fixtures::{cloud, splats};
+        let mut source = splats(70_000, 1);
+        source.mesh = cloud(130_001).mesh;
+        let scatter = Deformer::Scatter(Scatter {
+            amount: 0.7,
+            distance: 2.0,
+            mode: 0,
+            center: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            turbulence: 0.3,
+            turbulence_scale: 1.0,
+            delay: 0.5,
+            spread: 0.5,
+            seed: 3,
+            gravity: 1.0,
+            shrink: 0.5,
+            fade: 1.0,
+        });
+        let stops = [(0.0, [0.0, 0.0, 1.0, 1.0]), (1.0, [1.0, 0.0, 0.0, 1.0])];
+        let color = Deformer::Color(ColorDeform {
+            source: ColorSource::gradient(Measure::Height, &stops, (-1.0, 1.0)),
+            blend: ColorBlend { mode: BlendMode::Replace, mix: 0.8, alpha: 0.7 },
+            clear_view_dependent: true,
+        });
+        let g = deformed(&source, &[noise(0.7), scatter, color]);
+        let sample = PointSample::new(&g);
+        let (mut work, mut out) = (Vec::new(), Vec::new());
+        sample.deform_into(&g.deformers, &mut work, &mut out);
+        assert!(!g.is_baked(), "the preview does not bake");
+        let baked = g.baked();
+        let vertices = g.vertex_count();
+        let visible: Vec<_> = sample
+            .points
+            .iter()
+            .map(|p| (p.index as usize, points::point(&baked, p.index as usize).unwrap()))
+            .filter(|(i, b)| *i < vertices || b.color[3] >= PREVIEW_OPACITY_MIN)
+            .collect();
+        assert!(visible.len() < sample.points.len(), "some splats faded out");
+        assert_eq!(out.len(), visible.len());
+        for (v, (i, b)) in out.iter().zip(visible) {
+            for k in 0..3 {
+                assert!((v[k] - b.position[k]).abs() < 1e-5, "point {i}: {v:?} != {:?}", b.position);
+                assert!((v[3 + k] - b.color[k]).abs() < 2e-3, "point {i}: {v:?} != {:?}", b.color);
+            }
+        }
+    }
+
+    #[test]
+    fn geometry_preview_of_an_animated_noise_does_not_bake() {
+        use crate::tests::*;
+        let Some(mut e) = engine() else { return };
+        let mut g = new_history();
+        let cube = add_node(&mut g, "geometry.cube");
+        let n = add_node(&mut g, "geometry.points_noise");
+        link(&mut g, cube, n, "input");
+        for time in [0.0, 0.5] {
+            e.evaluate(g.graph(), time, &[n]).unwrap();
+            assert_eq!(e.error(n), None);
+            assert!(preview_drawn(&e, n));
+            assert!(e.info(n).is_some());
+            let out = e.geometry(n).unwrap();
+            assert_eq!(out.deformers.len(), 1);
+            assert!(!out.is_baked());
+        }
+    }
+
+    /// `cargo test --release -p projekt-engine --lib geometry_common::tests::geometry_preview_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "performance measurement, run by hand in release"]
+    fn geometry_preview_cost_of_an_animated_noise_on_one_million_points() {
+        use crate::deform::motion::fixtures::{cloud, splats};
+        for (kind, source) in [("points", cloud(1_000_000)), ("splats", splats(1_000_000, 3))] {
+            let sample = PointSample::new(&source);
+            let (mut work, mut out) = (Vec::new(), Vec::new());
+            let runs = 300;
+            let start = std::time::Instant::now();
+            for frame in 0..runs {
+                let g = deformed(&source, &[noise(frame as f32 / 60.0)]);
+                assert!(sample.is_of(&g));
+                sample.deform_into(&g.deformers, &mut work, &mut out);
+                std::hint::black_box(&out);
+            }
+            let ms = start.elapsed().as_secs_f64() * 1000.0 / runs as f64;
+            println!("preview of a noise on 1M {kind}: {ms:.3} ms per frame ({} points)", out.len());
+            assert!(ms < 2.0, "{ms} ms per frame");
+        }
     }
 }

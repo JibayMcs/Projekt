@@ -275,7 +275,7 @@ mod tests {
 
     #[test]
     fn glsl_columns_count_characters_not_bytes() {
-        // `é` takes two bytes: the `=` after `é ` is the third character of its line.
+        // The accented letter takes two bytes: the `=` is still the third character of its line.
         let source = "ok\né = 1";
         let equal = source.find('=').unwrap();
         assert_eq!(char_column(source, equal), 3);
