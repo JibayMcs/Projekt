@@ -97,3 +97,5 @@ engine.subtitles.bad_shift = "décalage invalide : un nombre de secondes est att
 engine.subtitles.not_utf8 = "fichier non UTF-8 ({path}) : l'enregistrement est refusé pour ne pas altérer les accents. Convertissez le fichier en UTF-8 avec un éditeur de texte, puis rechargez-le"
 engine.subtitles.changed_on_disk = "le fichier ({path}) a été modifié hors de Projekt depuis son ouverture : enregistrement refusé pour ne pas écraser cette version"
 engine.subtitles.lrc_shortened = "{count} phrase(s) chevauchent la suivante : en LRC, leur fin sera ramenée au début de la phrase suivante"
+engine.subtitles.lines_dropped = "{count} ligne(s) sans horaire du fichier LRC ne sont pas gardées par la réécriture"
+engine.subtitles.empty_dropped = "{count} phrase(s) sans texte ne sont pas écrites dans le fichier"

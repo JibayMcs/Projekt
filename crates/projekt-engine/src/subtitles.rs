@@ -157,7 +157,8 @@ pub fn parse_srt(content: &str) -> Result<Vec<Cue>, String> {
 
 /// LRC: `[mm:ss.xx]text` lines (several time tags per line allowed, `[ar:...]` style metadata and
 /// `<mm:ss.xx>` word timings ignored). A line ends where the next one starts, or after
-/// `max_duration` seconds. A line without text only ends the previous one.
+/// `max_duration` seconds. A line without text only ends the previous one, and that explicit end
+/// is kept as it is (`max_duration` only bounds lines whose end is not written).
 pub fn parse_lrc(content: &str, max_duration: f64) -> Vec<Cue> {
     let text = normalize(content);
     let max_duration = max_duration.max(0.001);
@@ -192,6 +193,8 @@ pub fn parse_lrc(content: &str, max_duration: f64) -> Vec<Cue> {
         }
         let limit = start + max_duration;
         let end = match lines[i + 1..].iter().find(|(t, _)| *t > *start) {
+            // An explicit end (empty line): kept, even past `max_duration`.
+            Some((next, text)) if text.is_empty() => *next,
             Some((next, _)) => next.min(limit),
             None => limit,
         };
@@ -305,8 +308,10 @@ pub fn write(original: &str, cues: &[Cue], format: Format) -> String {
             for (i, c) in list.iter().enumerate() {
                 let text = c.text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
                 lines.push(format!("[{}]{text}", timestamp_lrc(c.start)));
-                // A line ends where the next starts: an empty line marks any other end.
-                let joined = list.get(i + 1).is_some_and(|next| millis(next.start) <= millis(c.end));
+                // A line ends where the next starts: an empty line marks any other end, and a long
+                // phrase, which the reader would otherwise bound by `max_duration`.
+                let joined = c.end - c.start <= LRC_IMPLICIT_END_MAX
+                    && list.get(i + 1).is_some_and(|next| millis(next.start) <= millis(c.end));
                 if !joined {
                     lines.push(format!("[{}]", timestamp_lrc(c.end)));
                 }
@@ -323,6 +328,19 @@ pub fn write(original: &str, cues: &[Cue], format: Format) -> String {
         out.push_str(eol);
     }
     out
+}
+
+/// Longest phrase (seconds) whose end an LRC file may leave to the next line: a longer one gets an
+/// explicit end, so no `max_duration` of the reader shortens it.
+const LRC_IMPLICIT_END_MAX: f64 = 3.0;
+
+/// Lines of an LRC text a rewrite drops: neither a time-tagged phrase nor a metadata tag.
+fn lrc_free_lines(original: &str) -> usize {
+    normalize(original)
+        .split('\n')
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.strip_prefix('[').is_some_and(|tag| tag.contains(']')))
+        .count()
 }
 
 /// The phrases an LRC file holds, in start order (a phrase without text is not written).
@@ -516,6 +534,8 @@ pub struct Document {
     utf8: bool,
     /// The file as it was read or last written, to detect a change made elsewhere.
     stamp: Option<FileStamp>,
+    /// Lines of `original` the last read or rewrite dropped (LRC lines without time tag).
+    lost_lines: usize,
 }
 
 impl Document {
@@ -534,7 +554,8 @@ impl Document {
         let format = Format::detect(file, &original);
         let cues = parse(&original, format, max_duration)
             .map_err(|e| projekt_i18n::t!("engine.subtitles.invalid", path = path.display(), e = e))?;
-        Ok(Document { path, format, original, cues, utf8, stamp })
+        let lost_lines = if format == Format::Lrc { lrc_free_lines(&original) } else { 0 };
+        Ok(Document { path, format, original, cues, utf8, stamp, lost_lines })
     }
 
     /// The file text for the current phrases.
@@ -590,6 +611,13 @@ impl Document {
                 out.push(projekt_i18n::t!("engine.subtitles.lrc_shortened", count = n));
             }
         }
+        if self.lost_lines > 0 {
+            out.push(projekt_i18n::t!("engine.subtitles.lines_dropped", count = self.lost_lines));
+        }
+        let empty = self.cues.iter().filter(|c| c.text.lines().all(|l| l.trim().is_empty())).count();
+        if empty > 0 {
+            out.push(projekt_i18n::t!("engine.subtitles.empty_dropped", count = empty));
+        }
         out
     }
 
@@ -601,12 +629,18 @@ impl Document {
         }
     }
 
-    /// Path of the copy of the file as found on disk, when a rewrite overwrites it.
+    /// Path of the copy of the file as found on disk, when a rewrite overwrites it: named after
+    /// the time (milliseconds), with a counter when that name is taken, so no copy replaces another.
     fn external_copy_path(&self) -> PathBuf {
-        let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let mut name = self.path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
-        name.push(format!(".externe-{seconds}.bak"));
-        self.path.with_file_name(name)
+        let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let base = self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut path = self.path.with_file_name(format!("{base}.externe-{millis}.bak"));
+        let mut n = 1;
+        while path.exists() {
+            path = self.path.with_file_name(format!("{base}.externe-{millis}-{n}.bak"));
+            n += 1;
+        }
+        path
     }
 
     /// The backup of the first rewrite, then the file itself; the stamp is taken again.
@@ -617,12 +651,32 @@ impl Document {
                 .map_err(|e| projekt_i18n::t!("engine.subtitles.cannot_backup", path = backup.display(), e = e))?;
         }
         let text = self.text();
-        std::fs::write(&self.path, &text)
+        write_atomic(&self.path, &text)
             .map_err(|e| projekt_i18n::t!("engine.subtitles.cannot_write", path = self.path.display(), e = e))?;
+        self.lost_lines = if self.format == Format::Lrc { lrc_free_lines(&self.original) } else { 0 };
         self.original = text;
         self.stamp = FileStamp::of(&self.path);
         Ok(())
     }
+}
+
+/// Writes `text` to a temporary file in the folder of `path`, then renames it over `path`: an
+/// interrupted write leaves the old file whole. A symbolic link is followed; permissions are kept.
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = target.with_file_name(format!(".{name}.tmp-{}", std::process::id()));
+    let result = (|| {
+        std::fs::write(&tmp, text)?;
+        if let Ok(meta) = std::fs::metadata(&target) {
+            std::fs::set_permissions(&tmp, meta.permissions()).ok();
+        }
+        std::fs::rename(&tmp, &target)
+    })();
+    if result.is_err() {
+        std::fs::remove_file(&tmp).ok();
+    }
+    result
 }
 
 /// Reads `file`, applies `edits` and `shift` (see [`apply_edits`]) and rewrites it when there is
@@ -1011,13 +1065,74 @@ mod tests {
     }
 
     #[test]
+    fn lrc_explicit_end_survives_a_short_max_duration() {
+        let dir = temp_dir("lrc-long");
+        let file = dir.join("paroles.lrc");
+        std::fs::write(&file, "[00:01.000]Un\n[00:03.000]\n[00:12.000]Deux\n").unwrap();
+        let mut doc = Document::load("paroles.lrc", Some(&dir), 5.0).unwrap();
+        set_end(&mut doc.cues, 0, 9.0);
+        doc.save().unwrap();
+        let reread = Document::load("paroles.lrc", Some(&dir), 5.0).unwrap();
+        approx(reread.cues[0].end, 9.0);
+        // Joined phrase longer than max_duration: its end is written too.
+        let cues = vec![cue(1.0, 9.0, "long"), cue(9.0, 10.0, "suite")];
+        let back = parse_lrc(&write("", &cues, Format::Lrc), 5.0);
+        approx(back[0].end, 9.0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn external_copies_never_replace_each_other() {
+        let dir = temp_dir("copies");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n").unwrap();
+        let doc = Document::load("paroles.srt", Some(&dir), 5.0).unwrap();
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..5 {
+            let path = doc.external_copy_path();
+            assert!(seen.insert(path.clone()), "{path:?} given twice");
+            std::fs::write(&path, "x").unwrap();
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn atomic_write_leaves_no_temporary_file() {
+        let dir = temp_dir("atomic");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "old").unwrap();
+        write_atomic(&file, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn dropped_lines_and_empty_phrases_are_reported() {
+        let dir = temp_dir("dropped");
+        let file = dir.join("paroles.lrc");
+        std::fs::write(&file, "[ti:T]\nune ligne libre\n[00:01.000]Un\n[00:03.000]\n").unwrap();
+        let mut doc = Document::load("paroles.lrc", Some(&dir), 5.0).unwrap();
+        assert_eq!(doc.warnings().len(), 1);
+        doc.cues.push(cue(5.0, 6.0, "  "));
+        assert_eq!(doc.warnings().len(), 2);
+        doc.save().unwrap();
+        // The lines lost by this rewrite are still reported once, then nothing is left to lose.
+        assert_eq!(doc.warnings().len(), 2);
+        doc.cues.pop();
+        doc.save().unwrap();
+        assert!(doc.warnings().is_empty(), "{:?}", doc.warnings());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn lrc_phrases_overlapping_the_next_are_reported() {
         let cues = vec![cue(1.0, 4.0, "un"), cue(3.0, 5.0, "deux"), cue(5.0, 6.0, "trois")];
         assert_eq!(lrc_overlaps(&cues), 1);
         // The rewrite ends the overlapping phrase where the next one starts.
         let back = parse_lrc(&write("", &cues, Format::Lrc), 5.0);
         assert_eq!((back[0].start, back[0].end), (1.0, 3.0));
-        let lrc = Document { path: PathBuf::from("a.lrc"), format: Format::Lrc, original: String::new(), cues: cues.clone(), utf8: true, stamp: None };
+        let lrc = Document { path: PathBuf::from("a.lrc"), format: Format::Lrc, original: String::new(), cues: cues.clone(), utf8: true, stamp: None, lost_lines: 0 };
         assert_eq!(lrc.warnings().len(), 1);
         let srt = Document { format: Format::Srt, ..lrc.clone() };
         assert!(srt.warnings().is_empty());
