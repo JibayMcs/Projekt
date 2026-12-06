@@ -4,6 +4,11 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [Prochaine version]
+
+### Nouveautés
+- Sous-titres : nœud **Sous-titres** (`texture.subtitles`) qui lit un fichier `.srt` ou `.lrc` (paroles synchronisées), affiche la phrase en cours avec le style du nœud Texte (casse, fondu d'entrée et de sortie) et publie des canaux d'événements (`line`, `trigger`, `progress`, `age`, `active`, `count`) pour déclencher d'autres nœuds à chaque phrase. Lecture sur le temps du projet, le transport d'Ableton ou un canal (lecteur audio), avec décalage. Voir la page « Sous-titres ».
+
 ## [0.7.0] - 2026-12-06
 
 ### Nouveautés
