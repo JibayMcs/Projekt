@@ -301,7 +301,7 @@ pub fn write(original: &str, cues: &[Cue], format: Format) -> String {
         }
         Format::Lrc => {
             lines.extend(style.header.iter().cloned());
-            let list: Vec<&Cue> = sorted(cues).into_iter().filter(|c| !c.text.trim().is_empty()).collect();
+            let list = lrc_list(cues);
             for (i, c) in list.iter().enumerate() {
                 let text = c.text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
                 lines.push(format!("[{}]{text}", timestamp_lrc(c.start)));
@@ -323,6 +323,17 @@ pub fn write(original: &str, cues: &[Cue], format: Format) -> String {
         out.push_str(eol);
     }
     out
+}
+
+/// The phrases an LRC file holds, in start order (a phrase without text is not written).
+fn lrc_list(cues: &[Cue]) -> Vec<&Cue> {
+    sorted(cues).into_iter().filter(|c| !c.text.trim().is_empty()).collect()
+}
+
+/// Number of phrases whose end an LRC file cannot keep: it runs past the start of the next phrase,
+/// so the rewrite ends it where the next one starts (SRT keeps every end: not asked there).
+pub fn lrc_overlaps(cues: &[Cue]) -> usize {
+    lrc_list(cues).windows(2).filter(|w| millis(w[0].end) > millis(w[1].start)).count()
 }
 
 /// Sorts the phrases by start (stable) and returns the new index of the phrase `selected`.
@@ -445,8 +456,9 @@ pub struct CueEdit {
 
 /// Applies `edits` (indexes refer to the phrases as they are before any edit), then shifts every
 /// phrase by `shift` seconds. Strict: an unknown index, a negative time, an end not after the start
-/// or an empty text refuses the whole request and changes nothing.
-pub fn apply_edits(cues: &mut Vec<Cue>, edits: &[CueEdit], shift: Option<f64>) -> Result<(), String> {
+/// or an empty text refuses the whole request and changes nothing. Returns the shift really applied
+/// (smaller than asked when a phrase would start before 0), 0 without shift.
+pub fn apply_edits(cues: &mut Vec<Cue>, edits: &[CueEdit], shift: Option<f64>) -> Result<f64, String> {
     let mut next = cues.clone();
     for e in edits {
         let Some(c) = next.get_mut(e.index) else {
@@ -465,15 +477,31 @@ pub fn apply_edits(cues: &mut Vec<Cue>, edits: &[CueEdit], shift: Option<f64>) -
             c.text = t.clone();
         }
     }
+    let mut applied = 0.0;
     if let Some(s) = shift {
         if !s.is_finite() {
             return Err(projekt_i18n::t!("engine.subtitles.bad_shift"));
         }
-        shift_all(&mut next, s);
+        applied = shift_all(&mut next, s);
     }
     order_by_start(&mut next, None);
     *cues = next;
-    Ok(())
+    Ok(applied)
+}
+
+/// Size and modification time of a file: a change of either means it was edited elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    /// The stamp of `path` now, `None` when there is no such file.
+    fn of(path: &Path) -> Option<FileStamp> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(FileStamp { len: meta.len(), modified: meta.modified().ok() })
+    }
 }
 
 /// A subtitle file read in memory, to be rewritten with its style.
@@ -484,6 +512,10 @@ pub struct Document {
     /// The text as read (or as last written): the style of the rewrite.
     pub original: String,
     pub cues: Vec<Cue>,
+    /// False when the file is not valid UTF-8: rewriting it would replace its bad bytes.
+    utf8: bool,
+    /// The file as it was read or last written, to detect a change made elsewhere.
+    stamp: Option<FileStamp>,
 }
 
 impl Document {
@@ -493,12 +525,16 @@ impl Document {
             return Err(projekt_i18n::t!("engine.subtitles.no_file"));
         }
         let path = crate::files::resolve_path(file, folder);
+        let stamp = FileStamp::of(&path);
         let bytes = std::fs::read(&path).map_err(|e| projekt_i18n::t!("engine.subtitles.unreadable", path = path.display(), e = e))?;
-        let original = String::from_utf8_lossy(&bytes).into_owned();
+        let (original, utf8) = match String::from_utf8(bytes) {
+            Ok(text) => (text, true),
+            Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), false),
+        };
         let format = Format::detect(file, &original);
         let cues = parse(&original, format, max_duration)
             .map_err(|e| projekt_i18n::t!("engine.subtitles.invalid", path = path.display(), e = e))?;
-        Ok(Document { path, format, original, cues })
+        Ok(Document { path, format, original, cues, utf8, stamp })
     }
 
     /// The file text for the current phrases.
@@ -513,9 +549,68 @@ impl Document {
         self.path.with_file_name(name)
     }
 
+    /// True when the file changed on disk since it was read or last written.
+    pub fn changed_on_disk(&self) -> bool {
+        FileStamp::of(&self.path) != self.stamp
+    }
+
     /// Rewrites the file in UTF-8, keeping a `.bak` copy of the file as it was before the first
-    /// rewrite (an existing backup is never overwritten).
+    /// rewrite (an existing backup is never overwritten). Refused, and the file left as it is, when
+    /// the file is not UTF-8 or changed on disk since it was read ([`Document::save_over_disk`]).
     pub fn save(&mut self) -> Result<(), String> {
+        self.check_writable()?;
+        if self.changed_on_disk() {
+            return Err(projekt_i18n::t!("engine.subtitles.changed_on_disk", path = self.path.display()));
+        }
+        self.write_file()
+    }
+
+    /// [`Document::save`] even if the file changed on disk. The version on disk is first copied
+    /// next to the file (`paroles.srt.externe-<seconds>.bak`); returns the path of that copy.
+    pub fn save_over_disk(&mut self) -> Result<Option<PathBuf>, String> {
+        self.check_writable()?;
+        let copy = if self.changed_on_disk() && self.path.exists() {
+            let copy = self.external_copy_path();
+            std::fs::copy(&self.path, &copy)
+                .map_err(|e| projekt_i18n::t!("engine.subtitles.cannot_backup", path = copy.display(), e = e))?;
+            Some(copy)
+        } else {
+            None
+        };
+        self.write_file()?;
+        Ok(copy)
+    }
+
+    /// What the rewrite does not keep exactly, for the user (empty when nothing is lost).
+    pub fn warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.format == Format::Lrc {
+            let n = lrc_overlaps(&self.cues);
+            if n > 0 {
+                out.push(projekt_i18n::t!("engine.subtitles.lrc_shortened", count = n));
+            }
+        }
+        out
+    }
+
+    fn check_writable(&self) -> Result<(), String> {
+        if self.utf8 {
+            Ok(())
+        } else {
+            Err(projekt_i18n::t!("engine.subtitles.not_utf8", path = self.path.display()))
+        }
+    }
+
+    /// Path of the copy of the file as found on disk, when a rewrite overwrites it.
+    fn external_copy_path(&self) -> PathBuf {
+        let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let mut name = self.path.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        name.push(format!(".externe-{seconds}.bak"));
+        self.path.with_file_name(name)
+    }
+
+    /// The backup of the first rewrite, then the file itself; the stamp is taken again.
+    fn write_file(&mut self) -> Result<(), String> {
         let backup = self.backup_path();
         if self.path.exists() && !backup.exists() {
             std::fs::copy(&self.path, &backup)
@@ -525,20 +620,22 @@ impl Document {
         std::fs::write(&self.path, &text)
             .map_err(|e| projekt_i18n::t!("engine.subtitles.cannot_write", path = self.path.display(), e = e))?;
         self.original = text;
+        self.stamp = FileStamp::of(&self.path);
         Ok(())
     }
 }
 
 /// Reads `file`, applies `edits` and `shift` (see [`apply_edits`]) and rewrites it when there is
 /// something to change, with the `.bak` of [`Document::save`]. Returns the document as it is
-/// afterwards.
-pub fn edit_file(file: &str, folder: Option<&Path>, max_duration: f64, edits: &[CueEdit], shift: Option<f64>) -> Result<Document, String> {
+/// afterwards and the shift really applied.
+pub fn edit_file(file: &str, folder: Option<&Path>, max_duration: f64, edits: &[CueEdit], shift: Option<f64>) -> Result<(Document, f64), String> {
     let mut doc = Document::load(file, folder, max_duration)?;
+    let mut applied = 0.0;
     if !edits.is_empty() || shift.is_some() {
-        apply_edits(&mut doc.cues, edits, shift)?;
+        applied = apply_edits(&mut doc.cues, edits, shift)?;
         doc.save()?;
     }
-    Ok(doc)
+    Ok((doc, applied))
 }
 
 /// [`edit_file`] for the file of a `texture.subtitles` node of `graph` (its `file` and
@@ -549,7 +646,7 @@ pub fn edit_node_file(
     folder: Option<&Path>,
     edits: &[CueEdit],
     shift: Option<f64>,
-) -> Result<Document, String> {
+) -> Result<(Document, f64), String> {
     use projekt_graph::ParamValue;
     let n = graph.node(node).ok_or_else(|| format!("node {} not found", node.0))?;
     let file = match n.params.get("file") {
@@ -563,8 +660,24 @@ pub fn edit_node_file(
     edit_file(&file, folder, max_duration, edits, shift)
 }
 
+/// [`edit_node_file`] as the JSON answer of the `subtitles` MCP tool: the phrases (see
+/// [`Document::to_json`]) and `shift_applied`, the shift really done.
+pub fn edit_node_json(
+    graph: &projekt_graph::Graph,
+    node: projekt_graph::NodeId,
+    folder: Option<&Path>,
+    edits: &[CueEdit],
+    shift: Option<f64>,
+) -> Result<serde_json::Value, String> {
+    let (document, shift_applied) = edit_node_file(graph, node, folder, edits, shift)?;
+    let mut value = document.to_json();
+    value["shift_applied"] = serde_json::json!(shift_applied);
+    Ok(value)
+}
+
 impl Document {
-    /// The phrases as JSON for the MCP: `file`, `format`, `count`, `cues` (index, start, end, text).
+    /// The phrases as JSON for the MCP: `file`, `format`, `count`, `cues` (index, start, end, text),
+    /// `warnings` (what the rewrite does not keep exactly).
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::json!({
             "file": self.path.display().to_string(),
@@ -573,6 +686,7 @@ impl Document {
             "cues": self.cues.iter().enumerate()
                 .map(|(i, c)| serde_json::json!({"index": i, "start": c.start, "end": c.end, "text": c.text}))
                 .collect::<Vec<_>>(),
+            "warnings": self.warnings(),
         })
     }
 }
@@ -845,5 +959,78 @@ mod tests {
         assert!(Document::load("", Some(&dir), 5.0).is_err());
         assert!(Document::load("absent.srt", Some(&dir), 5.0).is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("projekt-subtitles-{}-{name}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn non_utf8_file_is_refused_and_left_intact() {
+        let dir = temp_dir("latin1");
+        let file = dir.join("paroles.srt");
+        // "Été" in Windows-1252: not valid UTF-8.
+        let bytes = b"1\n00:00:01,000 --> 00:00:02,000\n\xC9t\xE9\n".to_vec();
+        std::fs::write(&file, &bytes).unwrap();
+        let mut doc = Document::load("paroles.srt", Some(&dir), 5.0).unwrap();
+        set_end(&mut doc.cues, 0, 2.5);
+        let err = doc.save().unwrap_err();
+        assert!(err.contains("UTF-8"), "{err}");
+        assert!(doc.save_over_disk().is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        assert!(!dir.join("paroles.srt.bak").exists());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn file_changed_on_disk_is_not_overwritten_without_asking() {
+        let dir = temp_dir("conflict");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n").unwrap();
+        let mut doc = Document::load("paroles.srt", Some(&dir), 5.0).unwrap();
+        set_end(&mut doc.cues, 0, 2.5);
+        // Another editor writes the file while Projekt has it open (length changes too).
+        let external = "1\n00:00:01,000 --> 00:00:02,000\nUn mot de plus\n";
+        std::fs::write(&file, external).unwrap();
+        assert!(doc.changed_on_disk());
+        assert!(doc.save().is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), external);
+        // Explicit overwrite: the version on disk is kept in a copy.
+        let copy = doc.save_over_disk().unwrap().expect("a copy of the version on disk");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), external);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("00:00:01,000 --> 00:00:02,500") && !written.contains("de plus"), "{written}");
+        assert!(!doc.changed_on_disk());
+        // Our own rewrite is not a change: a plain save works again.
+        set_end(&mut doc.cues, 0, 3.0);
+        doc.save().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn lrc_phrases_overlapping_the_next_are_reported() {
+        let cues = vec![cue(1.0, 4.0, "un"), cue(3.0, 5.0, "deux"), cue(5.0, 6.0, "trois")];
+        assert_eq!(lrc_overlaps(&cues), 1);
+        // The rewrite ends the overlapping phrase where the next one starts.
+        let back = parse_lrc(&write("", &cues, Format::Lrc), 5.0);
+        assert_eq!((back[0].start, back[0].end), (1.0, 3.0));
+        let lrc = Document { path: PathBuf::from("a.lrc"), format: Format::Lrc, original: String::new(), cues: cues.clone(), utf8: true, stamp: None };
+        assert_eq!(lrc.warnings().len(), 1);
+        let srt = Document { format: Format::Srt, ..lrc.clone() };
+        assert!(srt.warnings().is_empty());
+        assert_eq!(lrc_overlaps(&lyrics()), 0);
+    }
+
+    #[test]
+    fn shift_applied_is_the_shift_really_done() {
+        let mut c = lyrics();
+        // The first phrase starts at 1.0: the shift stops there.
+        assert_eq!(apply_edits(&mut c, &[], Some(-10.0)).unwrap(), -1.0);
+        assert_eq!(c[0].start, 0.0);
+        assert_eq!(apply_edits(&mut c, &[], Some(0.5)).unwrap(), 0.5);
+        assert_eq!(apply_edits(&mut c, &[], None).unwrap(), 0.0);
     }
 }

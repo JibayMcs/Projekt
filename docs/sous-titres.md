@@ -125,9 +125,11 @@ la lecture (Espace, ou le lecteur audio), puis :
    une seconde touche, **Y**. Un appui court sur T laisse la phrase ouverte : elle se termine à
    la touche Y ou au début de la phrase suivante.
 
-Chaque marque est annulable. Si le nœud réagit avec un retard fixe (carte son, écran), le champ
-**Latence** (ms) le retire de chaque marque. Le mode tap ne touche que les phrases marquées : la
-fin d'une phrase dont on n'a marqué que le début est conservée (avec sa durée d'origine).
+Chaque marque est annulable (Ctrl+Z, une marque après l'autre). Si le nœud réagit avec un retard
+fixe (carte son, écran), le champ **Latence** (ms) le retire de chaque marque. Le mode tap ne touche
+que les phrases marquées. Quand on pose seulement le début d'une phrase : si ce début tombe après la
+fin actuelle, la fin suit le début et la phrase garde sa durée d'origine ; sinon la fin actuelle
+est gardée telle quelle.
 
 ### Enregistrer
 
@@ -138,12 +140,19 @@ sauvegarde existante n'est jamais écrasée. Le nœud relit le fichier de lui-m�
 modification a changé) et l'affichage suit. **Recharger** relit le fichier et remplace les
 modifications non enregistrées (annulable).
 
+L'enregistrement est refusé, et le fichier laissé intact, dans deux cas. Un fichier qui n'est pas en
+UTF-8 (par exemple en Windows-1252) : le réécrire remplacerait ses accents ; il faut le convertir en
+UTF-8 puis le recharger. Un fichier modifié hors de Projekt depuis son ouverture : l'éditeur l'indique
+et propose **Recharger** (reprendre la version du disque) ou **Écraser le fichier** ; dans ce second
+cas, la version du disque est gardée dans une copie `<fichier>.externe-<secondes>.bak`.
+
 Ce que la réécriture ne conserve pas : les balises `<i>` et `{\an8}` du SRT (le nœud les retire
 déjà à la lecture), les horaires par mot du LRC, et les retours à la ligne d'une phrase LRC (une
-ligne LRC n'a qu'une ligne de texte). Dans un LRC, la fin de chaque phrase qui ne rejoint pas
-le début de la suivante est écrite comme une ligne vide horodatée (`[00:05.000]`), ce qui garde
-la durée réglée quelle que soit la valeur de `max_duration`. Les métadonnées `[ti:...]` et
-`[ar:...]` sont conservées.
+ligne LRC n'a qu'une ligne de texte). Dans un LRC, la fin de chaque phrase qui ne chevauche pas le
+début de la suivante est écrite comme une ligne vide horodatée (`[00:05.000]`), ce qui garde la durée
+réglée quelle que soit la valeur de `max_duration`. Une phrase qui chevauche la suivante ne peut pas
+garder sa fin en LRC : elle se termine au début de la suivante, et l'éditeur l'annonce après
+l'enregistrement. Les métadonnées `[ti:...]` et `[ar:...]` sont conservées.
 
 ### Outil MCP `subtitles`
 
@@ -159,7 +168,10 @@ fichier, avant `offset`). Avec l'un des deux, le fichier est réécrit comme par
 (même format, `.bak` avant la première réécriture) puis le nœud le relit. Les index sont ceux de la
 liste avant modification ; le décalage `shift` s'applique après les `edits`. La demande est refusée
 en entier (fichier intact) pour un index inconnu, un temps négatif, une fin qui n'est pas après le
-début ou un texte vide. Comme pour l'éditeur, ces changements sont dans le fichier, pas dans
+début, un texte vide, un fichier non UTF-8 ou modifié hors de Projekt depuis sa lecture. La réponse
+donne `shift_applied`, le décalage réellement appliqué (plus petit que demandé si une phrase
+commencerait avant 0), et `warnings`, ce que la réécriture ne garde pas exactement (phrases LRC qui
+chevauchent la suivante). Comme pour l'éditeur, ces changements sont dans le fichier, pas dans
 l'historique du projet : pour revenir en arrière, restaurer le `.bak`.
 
 ## Canaux de la sortie `events`

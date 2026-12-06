@@ -111,6 +111,143 @@ fn hit(blocks: &[(usize, f32, f32)], x: f32) -> Option<(usize, Grab)> {
     })
 }
 
+/// Undo and redo steps of one editor. `base` is the list of phrases as of the end of the last
+/// frame: whatever changed since then (a mark, a button, a drag...) is one step.
+#[derive(Default)]
+struct History {
+    past: Vec<Vec<Cue>>,
+    future: Vec<Vec<Cue>>,
+    base: Vec<Cue>,
+    /// The change of the last frame already made its step: a gesture still going on adds none.
+    gesture_open: bool,
+}
+
+impl History {
+    /// A history whose baseline is `cues`, with no step yet.
+    #[cfg(test)]
+    fn starting_from(cues: &[Cue]) -> History {
+        History { base: cues.to_vec(), ..History::default() }
+    }
+
+    fn can_undo(&self) -> bool {
+        !self.past.is_empty()
+    }
+
+    fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+
+    fn push_past(&mut self, cues: Vec<Cue>) {
+        self.past.push(cues);
+        if self.past.len() > UNDO_DEPTH {
+            self.past.remove(0);
+        }
+    }
+
+    /// Records what changed since the last frame. `active`: a pointer button or a key is held, so
+    /// the change may still belong to the gesture that already made its step.
+    fn record(&mut self, cues: &[Cue], active: bool) {
+        if cues != self.base.as_slice() {
+            if !(active && self.gesture_open) {
+                self.push_past(self.base.clone());
+            }
+            self.future.clear();
+            self.gesture_open = active;
+            self.base = cues.to_vec();
+        } else if !active {
+            self.gesture_open = false;
+        }
+    }
+
+    /// Replaces the phrases (a reload) as one step, when `undoable` and they change.
+    fn replace(&mut self, cues: &mut Vec<Cue>, next: Vec<Cue>, undoable: bool) {
+        if undoable && *cues != next {
+            self.push_past(cues.clone());
+            self.future.clear();
+        }
+        *cues = next.clone();
+        self.base = next;
+        self.gesture_open = false;
+    }
+
+    /// Steps back: `cues` takes the previous phrases. The step is not a change to record.
+    fn undo(&mut self, cues: &mut Vec<Cue>) -> bool {
+        let Some(previous) = self.past.pop() else { return false };
+        self.future.push(std::mem::replace(cues, previous));
+        self.base = cues.clone();
+        self.gesture_open = false;
+        true
+    }
+
+    /// Steps forward: the inverse of [`History::undo`].
+    fn redo(&mut self, cues: &mut Vec<Cue>) -> bool {
+        let Some(next) = self.future.pop() else { return false };
+        self.push_past(std::mem::replace(cues, next));
+        self.base = cues.clone();
+        self.gesture_open = false;
+        true
+    }
+}
+
+/// A key of the tap mode, as pressed (`true`) or released.
+type TapKeyEvent = (Key, bool, bool);
+
+/// What the tap mode did with one frame of keys.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct TapResult {
+    /// Phrase started by a key, to select in the list.
+    selected: Option<usize>,
+    /// A key asked for a phrase but every phrase is already tapped.
+    all_tapped: bool,
+}
+
+/// Applies the tap-mode keys of one frame. `keys` are (key, pressed, repeat). `t` is the file time
+/// of the playhead less the latency; without a playhead (`None`) no mark is placed and a held T is
+/// only forgotten. `now` is the frame time (seconds). While the mode is off, marks are ignored and
+/// a held T is forgotten, so its later release cannot end a phrase.
+fn tap_frame(
+    armed: bool,
+    tap: &mut Tap,
+    cues: &mut [Cue],
+    pressed_at: &mut Option<f64>,
+    keys: &[TapKeyEvent],
+    t: Option<f64>,
+    now: f64,
+) -> TapResult {
+    let mut result = TapResult::default();
+    if !armed {
+        *pressed_at = None;
+        return result;
+    }
+    for &(key, pressed, repeat) in keys {
+        match (key, pressed, repeat) {
+            (Key::T, true, false) => {
+                let Some(t) = t else { continue };
+                if tap.start(cues, t) {
+                    result.selected = Some(tap.next - 1);
+                    *pressed_at = Some(now);
+                } else {
+                    result.all_tapped = true;
+                }
+            }
+            (Key::T, false, _) => {
+                // A long press is "start, then end on release"; a short one leaves the phrase open.
+                let held_long = pressed_at.take().is_some_and(|at| now - at >= HOLD_SECONDS);
+                if let (true, Some(t)) = (held_long, t) {
+                    tap.end(cues, t);
+                }
+            }
+            (Key::Y, true, false) => {
+                if let Some(t) = t {
+                    tap.end(cues, t);
+                }
+            }
+            _ => {}
+        }
+    }
+    result
+}
+
 /// Result of one frame of an editor.
 #[derive(Default)]
 pub struct Outcome {
@@ -127,10 +264,9 @@ pub struct SubtitlesEditor {
     cues: Vec<Cue>,
     /// The phrases as last read or written, to know whether something is unsaved.
     saved: Vec<Cue>,
-    undo: Vec<Vec<Cue>>,
-    redo: Vec<Vec<Cue>>,
-    /// An edit gesture (drag, typing) already made its undo step.
-    gesture_open: bool,
+    history: History,
+    /// The file changed on disk since it was read: saving needs an explicit overwrite.
+    conflict: bool,
     selected: Option<usize>,
     drag: Option<Drag>,
     /// Left edge of the timeline (seconds) and zoom (points per second).
@@ -157,9 +293,8 @@ impl SubtitlesEditor {
             loaded_file: String::new(),
             cues: vec![],
             saved: vec![],
-            undo: vec![],
-            redo: vec![],
-            gesture_open: false,
+            history: History::default(),
+            conflict: false,
             selected: None,
             drag: None,
             view_start: 0.0,
@@ -182,60 +317,66 @@ impl SubtitlesEditor {
     /// Reads the file again: the edits in memory are replaced (undoable).
     fn load(&mut self, env: &Env) {
         self.loaded_file = env.file.clone();
+        self.conflict = false;
         match Document::load(&env.file, env.folder.as_deref(), env.max_duration) {
             Ok(doc) => {
-                if !self.cues.is_empty() && self.cues != doc.cues {
-                    self.push_undo(self.cues.clone());
-                }
-                self.cues = doc.cues.clone();
+                // A reload is one undo step (none for the first load, when there is nothing to undo).
+                let undoable = !self.cues.is_empty();
+                self.history.replace(&mut self.cues, doc.cues.clone(), undoable);
                 self.saved = doc.cues.clone();
                 self.doc = Ok(doc);
                 self.selected = self.selected.filter(|i| *i < self.cues.len());
                 self.tap = Tap::default();
+                self.tap_pressed_at = None;
                 self.fitted = false;
             }
             Err(e) => self.doc = Err(e),
         }
     }
 
-    fn push_undo(&mut self, cues: Vec<Cue>) {
-        self.undo.push(cues);
-        if self.undo.len() > UNDO_DEPTH {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
-    }
-
     fn dirty(&self) -> bool {
         self.cues != self.saved
     }
 
+    /// Steps back (button or Ctrl+Z).
     pub fn undo(&mut self) {
-        if let Some(previous) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.cues, previous));
+        if self.history.undo(&mut self.cues) {
             self.selected = self.selected.filter(|i| *i < self.cues.len());
         }
     }
 
+    /// Steps forward (button or Ctrl+Shift+Z).
     pub fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.cues, next));
+        if self.history.redo(&mut self.cues) {
             self.selected = self.selected.filter(|i| *i < self.cues.len());
         }
     }
 
-    /// Writes the file (sorted by start), keeping its format; the node reloads it.
-    fn save(&mut self) -> String {
+    /// Writes the file (sorted by start), keeping its format; the node reloads it. `force`: write
+    /// even if the file changed on disk, which keeps its version in a copy. Returns the message.
+    fn save(&mut self, force: bool) -> String {
         subtitles::order_by_start(&mut self.cues, None);
         self.selected = None;
         let Ok(doc) = &mut self.doc else { return String::new() };
         doc.cues = self.cues.clone();
-        match doc.save() {
-            Ok(()) => {
+        let result = if force { doc.save_over_disk() } else { doc.save().map(|()| None) };
+        match result {
+            Ok(copy) => {
                 self.saved = self.cues.clone();
-                projekt_i18n::t!("subtitles.editor.saved", path = doc.path.display(), backup = doc.backup_path().display())
+                self.conflict = false;
+                let mut note = projekt_i18n::t!("subtitles.editor.saved", path = doc.path.display(), backup = doc.backup_path().display());
+                if let Some(copy) = copy {
+                    note = format!("{note} {}", projekt_i18n::t!("subtitles.editor.external_kept", path = copy.display()));
+                }
+                for warning in doc.warnings() {
+                    note = format!("{note} {warning}.");
+                }
+                note
             }
-            Err(e) => e,
+            Err(e) => {
+                self.conflict = doc.changed_on_disk();
+                e
+            }
         }
     }
 
@@ -265,39 +406,29 @@ impl SubtitlesEditor {
     /// Keys of the tap mode: `T` marks the start of the next phrase (and its end when released
     /// after a long press), `Y` marks the end of the open phrase.
     fn tap_keys(&mut self, ctx: &egui::Context, env: &Env) -> Vec<String> {
-        let mut notes = vec![];
-        if !self.tap_armed || ctx.egui_wants_keyboard_input() {
-            return notes;
-        }
-        let Some(playhead) = env.playhead else { return notes };
-        let t = (playhead - self.latency_ms / 1000.0).max(0.0);
-        let events = ctx.input(|i| i.events.clone());
+        // While a field is typed in, no key is a mark (a held T is still released by tap_frame).
+        let keys: Vec<TapKeyEvent> = if ctx.egui_wants_keyboard_input() {
+            vec![]
+        } else {
+            ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key, pressed, repeat, modifiers, .. } if !modifiers.command && !modifiers.alt => {
+                            Some((*key, *pressed, *repeat))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            })
+        };
+        let t = env.playhead.map(|p| (p - self.latency_ms / 1000.0).max(0.0));
         let now = ctx.input(|i| i.time);
-        for e in events {
-            let egui::Event::Key { key, pressed, repeat, modifiers, .. } = e else { continue };
-            if modifiers.command || modifiers.alt {
-                continue;
-            }
-            match (key, pressed, repeat) {
-                (Key::T, true, false) => {
-                    if self.tap.start(&mut self.cues, t) {
-                        self.selected = Some(self.tap.next - 1);
-                        self.tap_pressed_at = Some(now);
-                    } else {
-                        notes.push(projekt_i18n::t!("subtitles.editor.tap_done"));
-                    }
-                }
-                (Key::T, false, _) => {
-                    // A long press is "start, then end on release"; a short one leaves it open.
-                    if self.tap_pressed_at.take().is_some_and(|at| now - at >= HOLD_SECONDS) {
-                        self.tap.end(&mut self.cues, t);
-                    }
-                }
-                (Key::Y, true, false) => self.tap.end(&mut self.cues, t),
-                _ => {}
-            }
+        let result = tap_frame(self.tap_armed, &mut self.tap, &mut self.cues, &mut self.tap_pressed_at, &keys, t, now);
+        if let Some(i) = result.selected {
+            self.selected = Some(i);
         }
-        notes
+        if result.all_tapped { vec![projekt_i18n::t!("subtitles.editor.tap_done")] } else { vec![] }
     }
 
     fn time_at(&self, rect: Rect, x: f32) -> f64 {
@@ -315,7 +446,6 @@ impl SubtitlesEditor {
             self.load(env);
         }
         out.notes.extend(self.tap_keys(ctx, env));
-        let before = self.cues.clone();
         let mut open = true;
         let title = projekt_i18n::t!("subtitles.editor.title", name = env.name);
         let response = egui::Window::new(title)
@@ -327,17 +457,9 @@ impl SubtitlesEditor {
         self.rect = response.map(|r| r.response.rect);
         out.close = !open;
 
-        // Undo step: one per gesture (a drag, the typing of a field), one per click or key.
+        // Undo steps: every change of the frame (marks, buttons, drags, typing), one per gesture.
         let active = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
-        if self.cues != before {
-            if !(active && self.gesture_open) {
-                self.push_undo(before);
-            }
-            self.redo.clear();
-            self.gesture_open = active;
-        } else if !active {
-            self.gesture_open = false;
-        }
+        self.history.record(&self.cues, active);
         // The playhead moves: keep drawing.
         ctx.request_repaint();
         out
@@ -355,7 +477,7 @@ impl SubtitlesEditor {
         }
         self.toolbar(ui, env, out);
         ui.separator();
-        self.controls(ui, env);
+        self.controls(ui, env, out);
         ui.separator();
         self.tap_row(ui, env);
         ui.separator();
@@ -369,21 +491,31 @@ impl SubtitlesEditor {
             let dirty = self.dirty();
             let save = egui::Button::new(format!("{} {}", egui_phosphor::regular::FLOPPY_DISK, projekt_i18n::t!("subtitles.editor.save")));
             if ui.add_enabled(dirty, save).on_hover_text(projekt_i18n::t!("subtitles.editor.save_tooltip")).clicked() {
-                let note = self.save();
+                let note = self.save(false);
                 if !note.is_empty() {
                     out.notes.push(note);
                 }
             }
-            if ui.add_enabled(!self.undo.is_empty(), egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE)).on_hover_text(projekt_i18n::t!("subtitles.editor.undo")).clicked() {
+            if ui.add_enabled(self.history.can_undo(), egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE)).on_hover_text(projekt_i18n::t!("subtitles.editor.undo")).clicked() {
                 self.undo();
             }
-            if ui.add_enabled(!self.redo.is_empty(), egui::Button::new(egui_phosphor::regular::ARROW_CLOCKWISE)).on_hover_text(projekt_i18n::t!("subtitles.editor.redo")).clicked() {
+            if ui.add_enabled(self.history.can_redo(), egui::Button::new(egui_phosphor::regular::ARROW_CLOCKWISE)).on_hover_text(projekt_i18n::t!("subtitles.editor.redo")).clicked() {
                 self.redo();
             }
             if ui.button(projekt_i18n::t!("subtitles.editor.reload")).on_hover_text(projekt_i18n::t!("subtitles.editor.reload_tooltip")).clicked() {
                 self.load(env);
             }
-            if dirty {
+            if self.conflict {
+                ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("subtitles.editor.conflict"));
+                let overwrite = ui.button(projekt_i18n::t!("subtitles.editor.overwrite")).on_hover_text(projekt_i18n::t!("subtitles.editor.overwrite_tooltip"));
+                if overwrite.clicked() {
+                    let note = self.save(true);
+                    if !note.is_empty() {
+                        out.notes.push(note);
+                    }
+                }
+            }
+            if self.dirty() {
                 ui.colored_label(theme::WARNING, projekt_i18n::t!("subtitles.editor.unsaved"));
             }
             if let Ok(doc) = &self.doc {
@@ -394,7 +526,7 @@ impl SubtitlesEditor {
     }
 
     /// Playhead, edge buttons, global shift, zoom and grid.
-    fn controls(&mut self, ui: &mut egui::Ui, env: &Env) {
+    fn controls(&mut self, ui: &mut egui::Ui, env: &Env, out: &mut Outcome) {
         ui.horizontal_wrapped(|ui| {
             match env.playhead {
                 Some(t) => {
@@ -436,7 +568,10 @@ impl SubtitlesEditor {
             ui.label(projekt_i18n::t!("subtitles.editor.shift_all"));
             ui.add(egui::DragValue::new(&mut self.shift).speed(0.01).fixed_decimals(3).suffix(" s"));
             if ui.button(projekt_i18n::t!("subtitles.editor.shift_apply")).on_hover_text(projekt_i18n::t!("subtitles.editor.shift_tooltip")).clicked() {
-                subtitles::shift_all(&mut self.cues, self.shift);
+                let applied = subtitles::shift_all(&mut self.cues, self.shift);
+                if (applied - self.shift).abs() > 1e-9 {
+                    out.notes.push(projekt_i18n::t!("subtitles.editor.shift_clamped", applied = format!("{applied:.3}")));
+                }
             }
             ui.separator();
             ui.label(projekt_i18n::t!("subtitles.editor.zoom"));
@@ -471,7 +606,11 @@ impl SubtitlesEditor {
                 }
             }
             if self.tap_armed {
-                ui.label(projekt_i18n::t!("subtitles.editor.tap_next", n = self.tap.next + 1, count = self.cues.len()));
+                if self.tap.next < self.cues.len() {
+                    ui.label(projekt_i18n::t!("subtitles.editor.tap_next", n = self.tap.next + 1, count = self.cues.len()));
+                } else {
+                    ui.label(projekt_i18n::t!("subtitles.editor.tap_done"));
+                }
                 if ui.button(projekt_i18n::t!("subtitles.editor.tap_from_selection")).clicked() {
                     self.tap = Tap::from(self.selected.unwrap_or(0));
                 }
@@ -857,16 +996,243 @@ mod tests {
         assert_eq!(hit(&blocks, 300.0), None);
     }
 
+    fn lyrics() -> Vec<Cue> {
+        vec![
+            Cue { start: 1.0, end: 2.5, text: "un".into() },
+            Cue { start: 3.0, end: 4.0, text: "deux".into() },
+            Cue { start: 4.0, end: 7.0, text: "trois".into() },
+        ]
+    }
+
+    /// An editor holding `cues` (no file), with its history starting from them.
+    fn editor_with(cues: Vec<Cue>) -> SubtitlesEditor {
+        let mut e = SubtitlesEditor::new(&Env::default());
+        e.history = History::starting_from(&cues);
+        e.cues = cues;
+        e
+    }
+
+    /// As in a frame: the change made by the code above, then the end of the frame.
+    fn frame(e: &mut SubtitlesEditor) {
+        e.history.record(&e.cues, false);
+    }
+
     #[test]
     fn editing_history_goes_back_and_forth() {
-        let mut e = SubtitlesEditor::new(&Env::default());
-        e.cues = vec![Cue { start: 1.0, end: 2.0, text: "a".into() }];
-        e.push_undo(e.cues.clone());
+        let mut e = editor_with(vec![Cue { start: 1.0, end: 2.0, text: "a".into() }]);
         subtitles::move_cue(&mut e.cues, 0, 3.0);
+        frame(&mut e);
         e.undo();
         assert_eq!(e.cues[0].start, 1.0);
         e.redo();
         assert_eq!(e.cues[0].start, 3.0);
         assert!(e.dirty());
+    }
+
+    #[test]
+    fn undo_buttons_do_not_clear_the_redo_stack() {
+        let mut e = editor_with(lyrics());
+        let original = lyrics();
+        subtitles::move_cue(&mut e.cues, 0, 5.0);
+        frame(&mut e);
+        subtitles::move_cue(&mut e.cues, 1, 6.0);
+        frame(&mut e);
+        // Two clicks on Annuler: the frame after each click records nothing.
+        e.undo();
+        frame(&mut e);
+        assert_eq!(e.cues[1].start, 3.0);
+        e.undo();
+        frame(&mut e);
+        assert_eq!(e.cues, original);
+        assert!(!e.history.can_undo());
+        // Rétablir twice gives back both moves.
+        assert!(e.history.can_redo());
+        e.redo();
+        frame(&mut e);
+        assert_eq!(e.cues[0].start, 5.0);
+        e.redo();
+        frame(&mut e);
+        assert_eq!(e.cues[1].start, 6.0);
+        assert!(!e.history.can_redo());
+    }
+
+    #[test]
+    fn a_new_change_after_undo_clears_the_redo_stack() {
+        let mut e = editor_with(lyrics());
+        subtitles::move_cue(&mut e.cues, 0, 5.0);
+        frame(&mut e);
+        e.undo();
+        frame(&mut e);
+        subtitles::move_cue(&mut e.cues, 2, 8.0);
+        frame(&mut e);
+        assert!(!e.history.can_redo());
+    }
+
+    #[test]
+    fn tap_marks_are_undone_one_by_one() {
+        let mut e = editor_with(lyrics());
+        let mut tap = Tap::from(0);
+        let mut pressed = None;
+        tap_frame(true, &mut tap, &mut e.cues, &mut pressed, &[(Key::T, true, false)], Some(10.0), 1.0);
+        frame(&mut e);
+        // The start mark carried the end along: 1.5 s, as the phrase was.
+        assert_eq!((e.cues[0].start, e.cues[0].end), (10.0, 11.5));
+        tap_frame(true, &mut tap, &mut e.cues, &mut pressed, &[(Key::Y, true, false)], Some(11.0), 1.5);
+        frame(&mut e);
+        assert_eq!((e.cues[0].start, e.cues[0].end), (10.0, 11.0));
+        // Ctrl+Z removes the end mark only, the start mark stays.
+        e.undo();
+        frame(&mut e);
+        assert_eq!((e.cues[0].start, e.cues[0].end), (10.0, 11.5));
+        e.undo();
+        frame(&mut e);
+        assert_eq!(e.cues, lyrics());
+    }
+
+    #[test]
+    fn a_reload_is_a_single_undo_step() {
+        let mut e = editor_with(lyrics());
+        let mut reloaded = lyrics();
+        reloaded[0].end = 9.0;
+        let past = e.history.past.len();
+        e.history.replace(&mut e.cues, reloaded.clone(), true);
+        frame(&mut e);
+        assert_eq!(e.history.past.len(), past + 1);
+        assert_eq!(e.cues, reloaded);
+        e.undo();
+        assert_eq!(e.cues, lyrics());
+        assert!(!e.history.can_undo());
+    }
+
+    #[test]
+    fn a_release_after_the_mode_is_turned_off_ends_nothing() {
+        let mut cues = lyrics();
+        let mut tap = Tap::from(0);
+        let mut pressed = None;
+        tap_frame(true, &mut tap, &mut cues, &mut pressed, &[(Key::T, true, false)], Some(10.0), 1.0);
+        assert_eq!(pressed, Some(1.0));
+        // The mode is switched off while T is held: the press is forgotten.
+        tap_frame(false, &mut tap, &mut cues, &mut pressed, &[], Some(10.5), 2.0);
+        assert_eq!(pressed, None);
+        // T released later, the mode on again: the open phrase stays open.
+        let before = cues.clone();
+        tap_frame(true, &mut tap, &mut cues, &mut pressed, &[(Key::T, false, false)], Some(12.0), 3.0);
+        assert_eq!(cues, before);
+        assert_eq!(tap.open, Some(0));
+    }
+
+    #[test]
+    fn tap_hold_ends_the_phrase_and_a_short_press_does_not() {
+        let mut cues = lyrics();
+        let mut tap = Tap::from(0);
+        let mut pressed = None;
+        let press = |cues: &mut Vec<Cue>, tap: &mut Tap, pressed: &mut Option<f64>, t: f64, now: f64| {
+            tap_frame(true, tap, cues, pressed, &[(Key::T, true, false)], Some(t), now)
+        };
+        let release = |cues: &mut Vec<Cue>, tap: &mut Tap, pressed: &mut Option<f64>, t: f64, now: f64| {
+            tap_frame(true, tap, cues, pressed, &[(Key::T, false, false)], Some(t), now)
+        };
+        assert_eq!(press(&mut cues, &mut tap, &mut pressed, 10.0, 1.0).selected, Some(0));
+        release(&mut cues, &mut tap, &mut pressed, 11.0, 1.5);
+        assert_eq!((cues[0].start, cues[0].end), (10.0, 11.0));
+        assert_eq!(press(&mut cues, &mut tap, &mut pressed, 12.0, 2.0).selected, Some(1));
+        // Released after 0.1 s: a short press, the phrase stays open.
+        release(&mut cues, &mut tap, &mut pressed, 12.1, 2.1);
+        assert_eq!(tap.open, Some(1));
+        // The next start closes the open phrase.
+        assert_eq!(press(&mut cues, &mut tap, &mut pressed, 14.0, 3.0).selected, Some(2));
+        assert_eq!(cues[1].end, 14.0);
+        // Nothing left to tap: the press says so, once.
+        let done = press(&mut cues, &mut tap, &mut pressed, 15.0, 3.5);
+        assert!(done.all_tapped);
+        assert_eq!(done.selected, None);
+    }
+
+    #[test]
+    fn tap_marks_need_a_playhead_but_a_release_still_counts() {
+        let mut cues = lyrics();
+        let mut tap = Tap::from(0);
+        let mut pressed = None;
+        let result = tap_frame(true, &mut tap, &mut cues, &mut pressed, &[(Key::T, true, false)], None, 1.0);
+        assert_eq!(result, TapResult::default());
+        assert_eq!((tap.next, pressed), (0, None));
+        assert_eq!(cues, lyrics());
+        // T held, then the playhead is lost: the release forgets the press but places no end.
+        tap_frame(true, &mut tap, &mut cues, &mut pressed, &[(Key::T, true, false)], Some(10.0), 2.0);
+        tap_frame(true, &mut tap, &mut cues, &mut pressed, &[(Key::T, false, false)], None, 3.0);
+        assert_eq!(tap.open, Some(0));
+        assert_eq!(pressed, None);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("projekt-editor-{}-{name}", std::process::id()));
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn env_for(file: &std::path::Path) -> Env {
+        Env { name: "test".into(), file: file.display().to_string(), max_duration: 5.0, ..Env::default() }
+    }
+
+    #[test]
+    fn save_writes_the_file_and_keeps_a_backup() {
+        let dir = temp_dir("save");
+        let file = dir.join("paroles.srt");
+        let original = "1\n00:00:01,000 --> 00:00:02,000\nUn\n";
+        std::fs::write(&file, original).unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        e.cues[0].end = 2.5;
+        let note = e.save(false);
+        assert!(note.contains("paroles.srt"), "{note}");
+        assert!(!e.dirty());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("00:00:01,000 --> 00:00:02,500"));
+        assert_eq!(std::fs::read_to_string(dir.join("paroles.srt.bak")).unwrap(), original);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn save_refuses_a_file_that_is_not_utf8() {
+        let dir = temp_dir("latin1");
+        let file = dir.join("paroles.srt");
+        let bytes = b"1\n00:00:01,000 --> 00:00:02,000\n\xC9t\xE9\n".to_vec();
+        std::fs::write(&file, &bytes).unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        e.cues[0].end = 2.5;
+        let note = e.save(false);
+        assert!(note.contains("UTF-8"), "{note}");
+        assert!(e.dirty());
+        assert!(!e.conflict);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_conflict_is_kept_until_an_explicit_overwrite() {
+        let dir = temp_dir("conflict");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n").unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        e.cues[0].end = 2.5;
+        // Another editor changes the file meanwhile.
+        let external = "1\n00:00:01,000 --> 00:00:02,000\nUn mot de plus\n";
+        std::fs::write(&file, external).unwrap();
+        let note = e.save(false);
+        assert!(e.conflict);
+        assert!(!note.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), external);
+        assert!(e.dirty());
+        // Explicit overwrite: the version on disk is kept next to the file.
+        e.save(true);
+        assert!(!e.conflict);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("00:00:01,000 --> 00:00:02,500"));
+        let copies: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("paroles.srt.externe-")))
+            .collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), external);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

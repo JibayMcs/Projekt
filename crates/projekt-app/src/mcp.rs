@@ -321,7 +321,7 @@ impl Host for McpHost<'_> {
             .map(|e| projekt_engine::subtitles::CueEdit { index: e.index, start: e.start, end: e.end, text: e.text })
             .collect();
         let folder = self.project.path.as_deref().and_then(Path::parent);
-        projekt_engine::subtitles::edit_node_file(self.project.history.graph(), request.node, folder, &edits, request.shift).map(|d| d.to_json())
+        projekt_engine::subtitles::edit_node_json(self.project.history.graph(), request.node, folder, &edits, request.shift)
     }
 
     fn performance(&mut self) -> Result<Value, String> {
