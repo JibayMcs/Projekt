@@ -3,6 +3,2067 @@
   "node_types": [
     {
       "category": "Ableton",
+      "description": "Envoie les canaux de son entrée au plugin Projekt Link Control d'un slot Ableton, qui les joue en MIDI (contrôleurs, notes, pitch bend, aftertouch, program change) sur sa piste, par les 16 associations de la sortie MIDI, sans port MIDI. Une autre piste les reçoit par son entrée MIDI From. Les canaux ressortent inchangés.",
+      "id": "ableton.control",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Contrôle Ableton",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "slot",
+          "label": "Slot Ableton",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "solo",
+          "label": "Solo pour le MIDI Map (0 : tout, N : seule l'association N envoie)",
+          "max": 16.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 60.0
+          },
+          "id": "max_rate",
+          "label": "Cadence maximale par association",
+          "max": 1000.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "Hz"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "deadband",
+          "label": "Zone morte (variation minimale, en fraction de la plage)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 100.0
+          },
+          "id": "note_length",
+          "label": "Durée des notes déclenchées",
+          "max": 10000.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "ms"
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m1_enabled",
+          "label": "1 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m1_channel",
+          "label": "1 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m1_type",
+          "label": "1 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 20
+          },
+          "id": "m1_number",
+          "label": "1 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m1_midi_channel",
+          "label": "1 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m1_min",
+          "label": "1 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m1_max",
+          "label": "1 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m1_curve",
+          "label": "1 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m1_velocity",
+          "label": "1 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m1_velocity_channel",
+          "label": "1 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m2_enabled",
+          "label": "2 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m2_channel",
+          "label": "2 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m2_type",
+          "label": "2 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 21
+          },
+          "id": "m2_number",
+          "label": "2 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m2_midi_channel",
+          "label": "2 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m2_min",
+          "label": "2 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m2_max",
+          "label": "2 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m2_curve",
+          "label": "2 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m2_velocity",
+          "label": "2 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m2_velocity_channel",
+          "label": "2 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m3_enabled",
+          "label": "3 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m3_channel",
+          "label": "3 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m3_type",
+          "label": "3 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 22
+          },
+          "id": "m3_number",
+          "label": "3 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m3_midi_channel",
+          "label": "3 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m3_min",
+          "label": "3 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m3_max",
+          "label": "3 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m3_curve",
+          "label": "3 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m3_velocity",
+          "label": "3 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m3_velocity_channel",
+          "label": "3 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m4_enabled",
+          "label": "4 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m4_channel",
+          "label": "4 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m4_type",
+          "label": "4 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 23
+          },
+          "id": "m4_number",
+          "label": "4 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m4_midi_channel",
+          "label": "4 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m4_min",
+          "label": "4 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m4_max",
+          "label": "4 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m4_curve",
+          "label": "4 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m4_velocity",
+          "label": "4 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m4_velocity_channel",
+          "label": "4 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m5_enabled",
+          "label": "5 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m5_channel",
+          "label": "5 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m5_type",
+          "label": "5 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 24
+          },
+          "id": "m5_number",
+          "label": "5 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m5_midi_channel",
+          "label": "5 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m5_min",
+          "label": "5 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m5_max",
+          "label": "5 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m5_curve",
+          "label": "5 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m5_velocity",
+          "label": "5 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m5_velocity_channel",
+          "label": "5 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m6_enabled",
+          "label": "6 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m6_channel",
+          "label": "6 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m6_type",
+          "label": "6 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 25
+          },
+          "id": "m6_number",
+          "label": "6 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m6_midi_channel",
+          "label": "6 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m6_min",
+          "label": "6 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m6_max",
+          "label": "6 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m6_curve",
+          "label": "6 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m6_velocity",
+          "label": "6 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m6_velocity_channel",
+          "label": "6 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m7_enabled",
+          "label": "7 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m7_channel",
+          "label": "7 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m7_type",
+          "label": "7 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 26
+          },
+          "id": "m7_number",
+          "label": "7 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m7_midi_channel",
+          "label": "7 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m7_min",
+          "label": "7 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m7_max",
+          "label": "7 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m7_curve",
+          "label": "7 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m7_velocity",
+          "label": "7 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m7_velocity_channel",
+          "label": "7 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m8_enabled",
+          "label": "8 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m8_channel",
+          "label": "8 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m8_type",
+          "label": "8 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 27
+          },
+          "id": "m8_number",
+          "label": "8 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m8_midi_channel",
+          "label": "8 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m8_min",
+          "label": "8 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m8_max",
+          "label": "8 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m8_curve",
+          "label": "8 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m8_velocity",
+          "label": "8 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m8_velocity_channel",
+          "label": "8 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m9_enabled",
+          "label": "9 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m9_channel",
+          "label": "9 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m9_type",
+          "label": "9 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 28
+          },
+          "id": "m9_number",
+          "label": "9 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m9_midi_channel",
+          "label": "9 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m9_min",
+          "label": "9 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m9_max",
+          "label": "9 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m9_curve",
+          "label": "9 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m9_velocity",
+          "label": "9 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m9_velocity_channel",
+          "label": "9 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m10_enabled",
+          "label": "10 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m10_channel",
+          "label": "10 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m10_type",
+          "label": "10 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 29
+          },
+          "id": "m10_number",
+          "label": "10 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m10_midi_channel",
+          "label": "10 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m10_min",
+          "label": "10 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m10_max",
+          "label": "10 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m10_curve",
+          "label": "10 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m10_velocity",
+          "label": "10 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m10_velocity_channel",
+          "label": "10 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m11_enabled",
+          "label": "11 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m11_channel",
+          "label": "11 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m11_type",
+          "label": "11 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 30
+          },
+          "id": "m11_number",
+          "label": "11 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m11_midi_channel",
+          "label": "11 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m11_min",
+          "label": "11 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m11_max",
+          "label": "11 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m11_curve",
+          "label": "11 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m11_velocity",
+          "label": "11 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m11_velocity_channel",
+          "label": "11 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m12_enabled",
+          "label": "12 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m12_channel",
+          "label": "12 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m12_type",
+          "label": "12 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 31
+          },
+          "id": "m12_number",
+          "label": "12 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m12_midi_channel",
+          "label": "12 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m12_min",
+          "label": "12 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m12_max",
+          "label": "12 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m12_curve",
+          "label": "12 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m12_velocity",
+          "label": "12 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m12_velocity_channel",
+          "label": "12 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m13_enabled",
+          "label": "13 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m13_channel",
+          "label": "13 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m13_type",
+          "label": "13 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 32
+          },
+          "id": "m13_number",
+          "label": "13 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m13_midi_channel",
+          "label": "13 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m13_min",
+          "label": "13 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m13_max",
+          "label": "13 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m13_curve",
+          "label": "13 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m13_velocity",
+          "label": "13 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m13_velocity_channel",
+          "label": "13 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m14_enabled",
+          "label": "14 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m14_channel",
+          "label": "14 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m14_type",
+          "label": "14 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 33
+          },
+          "id": "m14_number",
+          "label": "14 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m14_midi_channel",
+          "label": "14 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m14_min",
+          "label": "14 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m14_max",
+          "label": "14 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m14_curve",
+          "label": "14 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m14_velocity",
+          "label": "14 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m14_velocity_channel",
+          "label": "14 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m15_enabled",
+          "label": "15 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m15_channel",
+          "label": "15 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m15_type",
+          "label": "15 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 34
+          },
+          "id": "m15_number",
+          "label": "15 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m15_midi_channel",
+          "label": "15 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m15_min",
+          "label": "15 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m15_max",
+          "label": "15 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m15_curve",
+          "label": "15 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m15_velocity",
+          "label": "15 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m15_velocity_channel",
+          "label": "15 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m16_enabled",
+          "label": "16 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m16_channel",
+          "label": "16 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m16_type",
+          "label": "16 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 35
+          },
+          "id": "m16_number",
+          "label": "16 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m16_midi_channel",
+          "label": "16 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m16_min",
+          "label": "16 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m16_max",
+          "label": "16 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m16_curve",
+          "label": "16 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m16_velocity",
+          "label": "16 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m16_velocity_channel",
+          "label": "16 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Ableton",
       "channels": [
         "rms",
         "peak"
@@ -1168,6 +3229,521 @@
     },
     {
       "category": "Canaux",
+      "channels": [
+        "l_presence",
+        "l_confidence",
+        "l_palm_x",
+        "l_palm_y",
+        "l_palm_z",
+        "l_roll",
+        "l_pitch",
+        "l_yaw",
+        "l_vel_x",
+        "l_vel_y",
+        "l_vel_z",
+        "l_speed",
+        "l_thumb_x",
+        "l_thumb_y",
+        "l_thumb_z",
+        "l_index_x",
+        "l_index_y",
+        "l_index_z",
+        "l_middle_x",
+        "l_middle_y",
+        "l_middle_z",
+        "l_ring_x",
+        "l_ring_y",
+        "l_ring_z",
+        "l_pinky_x",
+        "l_pinky_y",
+        "l_pinky_z",
+        "l_pinch",
+        "l_fist",
+        "l_openness",
+        "l_curl_thumb",
+        "l_curl_index",
+        "l_curl_middle",
+        "l_curl_ring",
+        "l_curl_pinky",
+        "l_spread",
+        "l_tap",
+        "l_swipe_left",
+        "l_swipe_right",
+        "l_swipe_up",
+        "l_swipe_down",
+        "l_pinch_press",
+        "l_pinch_release",
+        "l_pinch_gate",
+        "l_fist_press",
+        "l_fist_release",
+        "l_fist_gate",
+        "l_enter",
+        "l_leave",
+        "r_presence",
+        "r_confidence",
+        "r_palm_x",
+        "r_palm_y",
+        "r_palm_z",
+        "r_roll",
+        "r_pitch",
+        "r_yaw",
+        "r_vel_x",
+        "r_vel_y",
+        "r_vel_z",
+        "r_speed",
+        "r_thumb_x",
+        "r_thumb_y",
+        "r_thumb_z",
+        "r_index_x",
+        "r_index_y",
+        "r_index_z",
+        "r_middle_x",
+        "r_middle_y",
+        "r_middle_z",
+        "r_ring_x",
+        "r_ring_y",
+        "r_ring_z",
+        "r_pinky_x",
+        "r_pinky_y",
+        "r_pinky_z",
+        "r_pinch",
+        "r_fist",
+        "r_openness",
+        "r_curl_thumb",
+        "r_curl_index",
+        "r_curl_middle",
+        "r_curl_ring",
+        "r_curl_pinky",
+        "r_spread",
+        "r_tap",
+        "r_swipe_left",
+        "r_swipe_right",
+        "r_swipe_up",
+        "r_swipe_down",
+        "r_pinch_press",
+        "r_pinch_release",
+        "r_pinch_gate",
+        "r_fist_press",
+        "r_fist_release",
+        "r_fist_gate",
+        "r_enter",
+        "r_leave",
+        "a_presence",
+        "a_confidence",
+        "a_palm_x",
+        "a_palm_y",
+        "a_palm_z",
+        "a_roll",
+        "a_pitch",
+        "a_yaw",
+        "a_vel_x",
+        "a_vel_y",
+        "a_vel_z",
+        "a_speed",
+        "a_thumb_x",
+        "a_thumb_y",
+        "a_thumb_z",
+        "a_index_x",
+        "a_index_y",
+        "a_index_z",
+        "a_middle_x",
+        "a_middle_y",
+        "a_middle_z",
+        "a_ring_x",
+        "a_ring_y",
+        "a_ring_z",
+        "a_pinky_x",
+        "a_pinky_y",
+        "a_pinky_z",
+        "a_pinch",
+        "a_fist",
+        "a_openness",
+        "a_curl_thumb",
+        "a_curl_index",
+        "a_curl_middle",
+        "a_curl_ring",
+        "a_curl_pinky",
+        "a_spread",
+        "a_tap",
+        "a_swipe_left",
+        "a_swipe_right",
+        "a_swipe_up",
+        "a_swipe_down",
+        "a_pinch_press",
+        "a_pinch_release",
+        "a_pinch_gate",
+        "a_fist_press",
+        "a_fist_release",
+        "a_fist_gate",
+        "a_enter",
+        "a_leave",
+        "hands_count",
+        "hands_distance",
+        "hands_angle",
+        "hands_x",
+        "hands_y",
+        "hands_z"
+      ],
+      "description": "Trouve les mains dans n'importe quelle image (caméra, vidéo, NDI...) avec un modèle d'IA local (MediaPipe Hands, sur le processeur, sans connexion) : 21 articulations par main, jusqu'à deux mains. Mêmes canaux, gestes et squelette que le nœud Leap Motion. L'image occupe toute la largeur du cube de la main : pour une image 16/9, y va de 0,22 à 0,78 (réglez le volume d'interaction pour l'étirer).",
+      "id": "channels.hand_tracking",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Suivi des mains",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        },
+        {
+          "name": "skeleton",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "demo",
+          "label": "Mains de démonstration (sans capteur)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05000000074505806
+          },
+          "id": "hand_smoothing",
+          "label": "Lissage des canaux",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "hand_volume_min",
+          "label": "Volume d'interaction : coin minimal (x, y, z)",
+          "max": null,
+          "min": null,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "hand_volume_max",
+          "label": "Volume d'interaction : coin maximal (x, y, z)",
+          "max": null,
+          "min": null,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "hand_mirror_x",
+          "label": "Miroir horizontal",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.15000000596046448
+          },
+          "id": "hand_hold",
+          "label": "Délai avant de perdre une main",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "choices": [
+            "Garder les dernières valeurs",
+            "Revenir au repos"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "hand_on_loss",
+          "label": "Main perdue",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.800000011920929
+          },
+          "id": "hand_pinch_on",
+          "label": "Pincement : seuil d'appui",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.6000000238418579
+          },
+          "id": "hand_pinch_off",
+          "label": "Pincement : seuil de relâche",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.75
+          },
+          "id": "hand_fist_on",
+          "label": "Poing : seuil d'appui",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.550000011920929
+          },
+          "id": "hand_fist_off",
+          "label": "Poing : seuil de relâche",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "hand_swipe_speed",
+          "label": "Balayage : vitesse de la paume (volumes par seconde)",
+          "max": 20.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "hand_tap_speed",
+          "label": "Tape : vitesse de l'index (volumes par seconde)",
+          "max": 20.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "hand_cooldown",
+          "label": "Délai entre deux gestes",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Color": [
+              0.20000000298023224,
+              0.6000000238418579,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "hand_left_color",
+          "label": "Couleur de la main gauche",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              0.44999998807907104,
+              0.15000000596046448,
+              1.0
+            ]
+          },
+          "id": "hand_right_color",
+          "label": "Couleur de la main droite",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "hand_background",
+          "label": "Fond du squelette (alpha 0 : transparent)",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 3.0
+          },
+          "id": "hand_line_width",
+          "label": "Épaisseur des os",
+          "max": 64.0,
+          "min": 0.5,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Float": 5.0
+          },
+          "id": "hand_joint_radius",
+          "label": "Rayon des articulations",
+          "max": 64.0,
+          "min": 0.5,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "mirror",
+          "label": "Vue miroir (selfie, pour une webcam face à soi)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 2
+          },
+          "id": "max_hands",
+          "label": "Mains suivies au maximum (1 ou 2)",
+          "max": 2.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "detection_threshold",
+          "label": "Seuil de détection d'une main",
+          "max": 0.9900000095367432,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "presence_threshold",
+          "label": "Seuil de présence pour garder une main",
+          "max": 0.9900000095367432,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
       "description": "Touches du clavier en canaux 0/1, en bascule ou en maintien. Actif seulement quand la fenêtre de sortie ou l'éditeur a le focus.",
       "id": "channels.keyboard",
       "inputs": [],
@@ -1317,6 +3893,517 @@
           "max": 100000.0,
           "min": -100000.0,
           "type": "Float",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
+        "l_presence",
+        "l_confidence",
+        "l_palm_x",
+        "l_palm_y",
+        "l_palm_z",
+        "l_roll",
+        "l_pitch",
+        "l_yaw",
+        "l_vel_x",
+        "l_vel_y",
+        "l_vel_z",
+        "l_speed",
+        "l_thumb_x",
+        "l_thumb_y",
+        "l_thumb_z",
+        "l_index_x",
+        "l_index_y",
+        "l_index_z",
+        "l_middle_x",
+        "l_middle_y",
+        "l_middle_z",
+        "l_ring_x",
+        "l_ring_y",
+        "l_ring_z",
+        "l_pinky_x",
+        "l_pinky_y",
+        "l_pinky_z",
+        "l_pinch",
+        "l_fist",
+        "l_openness",
+        "l_curl_thumb",
+        "l_curl_index",
+        "l_curl_middle",
+        "l_curl_ring",
+        "l_curl_pinky",
+        "l_spread",
+        "l_tap",
+        "l_swipe_left",
+        "l_swipe_right",
+        "l_swipe_up",
+        "l_swipe_down",
+        "l_pinch_press",
+        "l_pinch_release",
+        "l_pinch_gate",
+        "l_fist_press",
+        "l_fist_release",
+        "l_fist_gate",
+        "l_enter",
+        "l_leave",
+        "r_presence",
+        "r_confidence",
+        "r_palm_x",
+        "r_palm_y",
+        "r_palm_z",
+        "r_roll",
+        "r_pitch",
+        "r_yaw",
+        "r_vel_x",
+        "r_vel_y",
+        "r_vel_z",
+        "r_speed",
+        "r_thumb_x",
+        "r_thumb_y",
+        "r_thumb_z",
+        "r_index_x",
+        "r_index_y",
+        "r_index_z",
+        "r_middle_x",
+        "r_middle_y",
+        "r_middle_z",
+        "r_ring_x",
+        "r_ring_y",
+        "r_ring_z",
+        "r_pinky_x",
+        "r_pinky_y",
+        "r_pinky_z",
+        "r_pinch",
+        "r_fist",
+        "r_openness",
+        "r_curl_thumb",
+        "r_curl_index",
+        "r_curl_middle",
+        "r_curl_ring",
+        "r_curl_pinky",
+        "r_spread",
+        "r_tap",
+        "r_swipe_left",
+        "r_swipe_right",
+        "r_swipe_up",
+        "r_swipe_down",
+        "r_pinch_press",
+        "r_pinch_release",
+        "r_pinch_gate",
+        "r_fist_press",
+        "r_fist_release",
+        "r_fist_gate",
+        "r_enter",
+        "r_leave",
+        "a_presence",
+        "a_confidence",
+        "a_palm_x",
+        "a_palm_y",
+        "a_palm_z",
+        "a_roll",
+        "a_pitch",
+        "a_yaw",
+        "a_vel_x",
+        "a_vel_y",
+        "a_vel_z",
+        "a_speed",
+        "a_thumb_x",
+        "a_thumb_y",
+        "a_thumb_z",
+        "a_index_x",
+        "a_index_y",
+        "a_index_z",
+        "a_middle_x",
+        "a_middle_y",
+        "a_middle_z",
+        "a_ring_x",
+        "a_ring_y",
+        "a_ring_z",
+        "a_pinky_x",
+        "a_pinky_y",
+        "a_pinky_z",
+        "a_pinch",
+        "a_fist",
+        "a_openness",
+        "a_curl_thumb",
+        "a_curl_index",
+        "a_curl_middle",
+        "a_curl_ring",
+        "a_curl_pinky",
+        "a_spread",
+        "a_tap",
+        "a_swipe_left",
+        "a_swipe_right",
+        "a_swipe_up",
+        "a_swipe_down",
+        "a_pinch_press",
+        "a_pinch_release",
+        "a_pinch_gate",
+        "a_fist_press",
+        "a_fist_release",
+        "a_fist_gate",
+        "a_enter",
+        "a_leave",
+        "hands_count",
+        "hands_distance",
+        "hands_angle",
+        "hands_x",
+        "hands_y",
+        "hands_z"
+      ],
+      "description": "Suit les mains avec un capteur Ultraleap Leap Motion (service Ultraleap Hand Tracking Gemini 5.x, chargé au lancement si installé) : position, orientation, doigts, pincement, poing et gestes de chaque main en canaux, et squelette des mains en texture. Le mode démonstration fournit des mains synthétiques sans capteur.",
+      "id": "channels.leap_motion",
+      "inputs": [],
+      "label": "Leap Motion",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        },
+        {
+          "name": "skeleton",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "demo",
+          "label": "Mains de démonstration (sans capteur)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05000000074505806
+          },
+          "id": "hand_smoothing",
+          "label": "Lissage des canaux",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "hand_volume_min",
+          "label": "Volume d'interaction : coin minimal (x, y, z)",
+          "max": null,
+          "min": null,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "hand_volume_max",
+          "label": "Volume d'interaction : coin maximal (x, y, z)",
+          "max": null,
+          "min": null,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "hand_mirror_x",
+          "label": "Miroir horizontal",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.15000000596046448
+          },
+          "id": "hand_hold",
+          "label": "Délai avant de perdre une main",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "choices": [
+            "Garder les dernières valeurs",
+            "Revenir au repos"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "hand_on_loss",
+          "label": "Main perdue",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.800000011920929
+          },
+          "id": "hand_pinch_on",
+          "label": "Pincement : seuil d'appui",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.6000000238418579
+          },
+          "id": "hand_pinch_off",
+          "label": "Pincement : seuil de relâche",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.75
+          },
+          "id": "hand_fist_on",
+          "label": "Poing : seuil d'appui",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.550000011920929
+          },
+          "id": "hand_fist_off",
+          "label": "Poing : seuil de relâche",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "hand_swipe_speed",
+          "label": "Balayage : vitesse de la paume (volumes par seconde)",
+          "max": 20.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "hand_tap_speed",
+          "label": "Tape : vitesse de l'index (volumes par seconde)",
+          "max": 20.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "hand_cooldown",
+          "label": "Délai entre deux gestes",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Color": [
+              0.20000000298023224,
+              0.6000000238418579,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "hand_left_color",
+          "label": "Couleur de la main gauche",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              0.44999998807907104,
+              0.15000000596046448,
+              1.0
+            ]
+          },
+          "id": "hand_right_color",
+          "label": "Couleur de la main droite",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "hand_background",
+          "label": "Fond du squelette (alpha 0 : transparent)",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 3.0
+          },
+          "id": "hand_line_width",
+          "label": "Épaisseur des os",
+          "max": 64.0,
+          "min": 0.5,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Float": 5.0
+          },
+          "id": "hand_joint_radius",
+          "label": "Rayon des articulations",
+          "max": 64.0,
+          "min": 0.5,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "Bureau, face vers le haut",
+            "Suspendu, face vers le bas",
+            "Face à l'utilisateur"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "orientation",
+          "label": "Orientation du capteur",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              -200.0,
+              80.0,
+              -150.0
+            ]
+          },
+          "id": "leap_volume_min",
+          "label": "Zone du capteur : coin minimal (x, y = distance au capteur, z)",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Vec3",
+          "unit": "mm"
+        },
+        {
+          "default": {
+            "Vec3": [
+              200.0,
+              450.0,
+              150.0
+            ]
+          },
+          "id": "leap_volume_max",
+          "label": "Zone du capteur : coin maximal (x, y = distance au capteur, z)",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Vec3",
+          "unit": "mm"
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
           "unit": null
         }
       ]
@@ -1726,6 +4813,2082 @@
           "max": 127.0,
           "min": -1.0,
           "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "description": "Envoie les canaux de son entrée en MIDI (contrôleurs, notes, pitch bend, aftertouch, program change) par 16 associations, vers un port virtuel (Linux) ou un port existant, par exemple pour piloter Ableton Live. Les canaux ressortent inchangés.",
+      "id": "channels.midi_out",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Sortie MIDI",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Port virtuel (Linux ; sous Windows, port existant)",
+            "Port existant"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "port_mode",
+          "label": "Type de port",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "Projekt"
+          },
+          "id": "port_name",
+          "label": "Nom du port (créé, ou nom ou partie du nom d'un port existant)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "solo",
+          "label": "Solo pour le MIDI Map (0 : tout, N : seule l'association N envoie)",
+          "max": 16.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 60.0
+          },
+          "id": "max_rate",
+          "label": "Cadence maximale par association",
+          "max": 1000.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "Hz"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "deadband",
+          "label": "Zone morte (variation minimale, en fraction de la plage)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 100.0
+          },
+          "id": "note_length",
+          "label": "Durée des notes déclenchées",
+          "max": 10000.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "ms"
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m1_enabled",
+          "label": "1 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m1_channel",
+          "label": "1 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m1_type",
+          "label": "1 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 20
+          },
+          "id": "m1_number",
+          "label": "1 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m1_midi_channel",
+          "label": "1 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m1_min",
+          "label": "1 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m1_max",
+          "label": "1 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m1_curve",
+          "label": "1 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m1_velocity",
+          "label": "1 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m1_velocity_channel",
+          "label": "1 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m2_enabled",
+          "label": "2 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m2_channel",
+          "label": "2 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m2_type",
+          "label": "2 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 21
+          },
+          "id": "m2_number",
+          "label": "2 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m2_midi_channel",
+          "label": "2 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m2_min",
+          "label": "2 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m2_max",
+          "label": "2 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m2_curve",
+          "label": "2 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m2_velocity",
+          "label": "2 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m2_velocity_channel",
+          "label": "2 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m3_enabled",
+          "label": "3 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m3_channel",
+          "label": "3 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m3_type",
+          "label": "3 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 22
+          },
+          "id": "m3_number",
+          "label": "3 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m3_midi_channel",
+          "label": "3 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m3_min",
+          "label": "3 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m3_max",
+          "label": "3 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m3_curve",
+          "label": "3 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m3_velocity",
+          "label": "3 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m3_velocity_channel",
+          "label": "3 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m4_enabled",
+          "label": "4 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m4_channel",
+          "label": "4 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m4_type",
+          "label": "4 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 23
+          },
+          "id": "m4_number",
+          "label": "4 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m4_midi_channel",
+          "label": "4 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m4_min",
+          "label": "4 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m4_max",
+          "label": "4 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m4_curve",
+          "label": "4 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m4_velocity",
+          "label": "4 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m4_velocity_channel",
+          "label": "4 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m5_enabled",
+          "label": "5 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m5_channel",
+          "label": "5 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m5_type",
+          "label": "5 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 24
+          },
+          "id": "m5_number",
+          "label": "5 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m5_midi_channel",
+          "label": "5 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m5_min",
+          "label": "5 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m5_max",
+          "label": "5 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m5_curve",
+          "label": "5 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m5_velocity",
+          "label": "5 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m5_velocity_channel",
+          "label": "5 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m6_enabled",
+          "label": "6 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m6_channel",
+          "label": "6 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m6_type",
+          "label": "6 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 25
+          },
+          "id": "m6_number",
+          "label": "6 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m6_midi_channel",
+          "label": "6 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m6_min",
+          "label": "6 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m6_max",
+          "label": "6 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m6_curve",
+          "label": "6 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m6_velocity",
+          "label": "6 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m6_velocity_channel",
+          "label": "6 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m7_enabled",
+          "label": "7 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m7_channel",
+          "label": "7 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m7_type",
+          "label": "7 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 26
+          },
+          "id": "m7_number",
+          "label": "7 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m7_midi_channel",
+          "label": "7 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m7_min",
+          "label": "7 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m7_max",
+          "label": "7 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m7_curve",
+          "label": "7 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m7_velocity",
+          "label": "7 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m7_velocity_channel",
+          "label": "7 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m8_enabled",
+          "label": "8 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m8_channel",
+          "label": "8 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m8_type",
+          "label": "8 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 27
+          },
+          "id": "m8_number",
+          "label": "8 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m8_midi_channel",
+          "label": "8 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m8_min",
+          "label": "8 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m8_max",
+          "label": "8 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m8_curve",
+          "label": "8 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m8_velocity",
+          "label": "8 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m8_velocity_channel",
+          "label": "8 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m9_enabled",
+          "label": "9 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m9_channel",
+          "label": "9 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m9_type",
+          "label": "9 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 28
+          },
+          "id": "m9_number",
+          "label": "9 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m9_midi_channel",
+          "label": "9 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m9_min",
+          "label": "9 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m9_max",
+          "label": "9 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m9_curve",
+          "label": "9 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m9_velocity",
+          "label": "9 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m9_velocity_channel",
+          "label": "9 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m10_enabled",
+          "label": "10 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m10_channel",
+          "label": "10 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m10_type",
+          "label": "10 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 29
+          },
+          "id": "m10_number",
+          "label": "10 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m10_midi_channel",
+          "label": "10 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m10_min",
+          "label": "10 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m10_max",
+          "label": "10 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m10_curve",
+          "label": "10 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m10_velocity",
+          "label": "10 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m10_velocity_channel",
+          "label": "10 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m11_enabled",
+          "label": "11 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m11_channel",
+          "label": "11 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m11_type",
+          "label": "11 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 30
+          },
+          "id": "m11_number",
+          "label": "11 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m11_midi_channel",
+          "label": "11 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m11_min",
+          "label": "11 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m11_max",
+          "label": "11 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m11_curve",
+          "label": "11 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m11_velocity",
+          "label": "11 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m11_velocity_channel",
+          "label": "11 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m12_enabled",
+          "label": "12 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m12_channel",
+          "label": "12 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m12_type",
+          "label": "12 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 31
+          },
+          "id": "m12_number",
+          "label": "12 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m12_midi_channel",
+          "label": "12 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m12_min",
+          "label": "12 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m12_max",
+          "label": "12 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m12_curve",
+          "label": "12 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m12_velocity",
+          "label": "12 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m12_velocity_channel",
+          "label": "12 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m13_enabled",
+          "label": "13 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m13_channel",
+          "label": "13 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m13_type",
+          "label": "13 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 32
+          },
+          "id": "m13_number",
+          "label": "13 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m13_midi_channel",
+          "label": "13 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m13_min",
+          "label": "13 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m13_max",
+          "label": "13 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m13_curve",
+          "label": "13 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m13_velocity",
+          "label": "13 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m13_velocity_channel",
+          "label": "13 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m14_enabled",
+          "label": "14 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m14_channel",
+          "label": "14 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m14_type",
+          "label": "14 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 33
+          },
+          "id": "m14_number",
+          "label": "14 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m14_midi_channel",
+          "label": "14 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m14_min",
+          "label": "14 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m14_max",
+          "label": "14 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m14_curve",
+          "label": "14 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m14_velocity",
+          "label": "14 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m14_velocity_channel",
+          "label": "14 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m15_enabled",
+          "label": "15 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m15_channel",
+          "label": "15 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m15_type",
+          "label": "15 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 34
+          },
+          "id": "m15_number",
+          "label": "15 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m15_midi_channel",
+          "label": "15 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m15_min",
+          "label": "15 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m15_max",
+          "label": "15 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m15_curve",
+          "label": "15 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m15_velocity",
+          "label": "15 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m15_velocity_channel",
+          "label": "15 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "m16_enabled",
+          "label": "16 - Active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m16_channel",
+          "label": "16 - Canal source",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "CC 7 bits",
+            "CC 14 bits (MSB/LSB)",
+            "Note déclenchée",
+            "Note tenue (gate)",
+            "Pitch bend",
+            "Aftertouch canal",
+            "Program change"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m16_type",
+          "label": "16 - Message",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 35
+          },
+          "id": "m16_number",
+          "label": "16 - Numéro de CC ou de note",
+          "max": 127.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "m16_midi_channel",
+          "label": "16 - Canal MIDI",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "m16_min",
+          "label": "16 - Entrée minimale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "m16_max",
+          "label": "16 - Entrée maximale",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Exponentielle",
+            "Logarithmique"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "m16_curve",
+          "label": "16 - Courbe",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 100
+          },
+          "id": "m16_velocity",
+          "label": "16 - Vélocité fixe",
+          "max": 127.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "m16_velocity_channel",
+          "label": "16 - Canal de vélocité (vide : fixe)",
+          "max": null,
+          "min": null,
+          "type": "Text",
           "unit": null
         }
       ]
@@ -3567,6 +8730,519 @@
     },
     {
       "category": "Geometrie",
+      "description": "Importe un modèle Wavefront OBJ avec ses matériaux et textures, par exemple le texturedMesh.obj de Meshroom. Plusieurs textures sont réunies en un seul atlas (8192 px au plus). Rechargé à chaud.",
+      "id": "geometry.import_obj",
+      "inputs": [],
+      "label": "Import OBJ",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier (.obj ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "center",
+          "label": "Centrer sur l'origine",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "normalize",
+          "label": "Normaliser la taille",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 2.0
+          },
+          "id": "size",
+          "label": "Taille (plus grande dimension)",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Y",
+            "Z"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "up_axis",
+          "label": "Axe vertical du fichier",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "flip_v",
+          "label": "Inverser V (textures)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Importe un nuage de points PLY, XYZ, PTS, TXT, CSV, LAS ou LAZ avec ses couleurs (ou son intensité en gris). Un PLY avec des faces (maillage de photogrammétrie, Meshroom) reste une surface. Le fichier est rechargé quand il change.",
+      "id": "geometry.import_point_cloud",
+      "inputs": [],
+      "label": "Import nuage de points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier (.ply, .xyz, .pts, .txt, .csv, .las, .laz ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "center",
+          "label": "Centrer sur la boîte englobante",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "normalize",
+          "label": "Normaliser la taille",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "size",
+          "label": "Taille (plus grand côté, si normalisée)",
+          "max": 10000.0,
+          "min": 0.00009999999747378752,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Automatique (Z pour LAS et LAZ, Y sinon)",
+            "Y vers le haut",
+            "Z vers le haut"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "up_axis",
+          "label": "Axe vertical du fichier",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 2000000
+          },
+          "id": "max_points",
+          "label": "Points au maximum (0 : tous ; un maillage reste entier)",
+          "max": 8000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Importe une scène de Gaussian splats : PLY 3DGS (Meshroom, gsplat, nerfstudio, Postshot), .splat ou .spz. Rendue par le nœud Rendu 3D, triée sur le GPU, avec les couleurs dépendantes de la vue. Le fichier est relu dès qu'il change.",
+      "id": "geometry.import_splats",
+      "inputs": [],
+      "label": "Import Gaussian splats",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier (.ply, .splat ou .spz ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "center",
+          "label": "Centrer la scène",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "normalize",
+          "label": "Normaliser la taille",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 2.0
+          },
+          "id": "size",
+          "label": "Taille du plus grand côté (si normalisée)",
+          "max": 10000.0,
+          "min": 0.00009999999747378752,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Y vers le haut",
+            "Z vers le haut",
+            "Y vers le bas (scènes entraînées : Meshroom, gsplat...)",
+            "Automatique (détecté sur la scène)"
+          ],
+          "default": {
+            "Int": 3
+          },
+          "id": "up_axis",
+          "label": "Axe vertical du fichier",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 3000000
+          },
+          "id": "max_splats",
+          "label": "Nombre maximal de splats (décimation régulière)",
+          "max": 8000000.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 3
+          },
+          "id": "sh_degree",
+          "label": "Degré maximal des harmoniques sphériques (0 à 3)",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "scale_multiplier",
+          "label": "Multiplicateur de taille des splats",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "opacity_multiplier",
+          "label": "Multiplicateur d'opacité",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution de l'aperçu",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur de l'aperçu",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
       "description": "Répète une géométrie en grille, cercle ou aléatoire.",
       "id": "geometry.instances",
       "inputs": [
@@ -4522,6 +10198,134 @@
     },
     {
       "category": "Geometrie",
+      "description": "Échantillonne uniformément la surface d'un maillage en nuage de points coloré (texture, sinon couleurs des sommets, sinon couleur d'instance). Un nuage de points passe tel quel ; des Gaussian splats deviennent des points colorés placés à leurs centres.",
+      "id": "geometry.mesh_to_points",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Mesh vers points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 200000
+          },
+          "id": "count",
+          "label": "Nombre de points (sur la surface)",
+          "max": 8000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "seed",
+          "label": "Graine",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "jitter",
+          "label": "Dispersion hors de la surface (le long de la normale)",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
       "description": "Plan : un maillage 3D de base.",
       "id": "geometry.plane",
       "inputs": [],
@@ -4646,6 +10450,1417 @@
           },
           "id": "tex_format",
           "label": "Format de l'aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Colore un nuage de points, les sommets d'un maillage (les triangles sont conservés) ou des Gaussian splats : dégradé selon la hauteur, la distance à un point ou un axe, couleur unie, ou projection d'une texture.",
+      "id": "geometry.points_color",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "texture",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Coloration de points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Hauteur",
+            "Distance à un point",
+            "Le long d'un axe",
+            "Couleur unie",
+            "Projection de texture"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mode",
+          "label": "Mode",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 3
+          },
+          "id": "count",
+          "label": "Nombre de couleurs du dégradé",
+          "max": 4.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.10000000149011612,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "color_1",
+          "label": "Couleur 1",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_1",
+          "label": "Position 1",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              0.05000000074505806,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "color_2",
+          "label": "Couleur 2",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "position_2",
+          "label": "Position 2",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              1.0,
+              0.20000000298023224,
+              1.0
+            ]
+          },
+          "id": "color_3",
+          "label": "Couleur 3",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "position_3",
+          "label": "Position 3",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              0.800000011920929,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "color_4",
+          "label": "Couleur 4",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.75
+          },
+          "id": "position_4",
+          "label": "Position 4",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "color",
+          "label": "Couleur unie",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "point",
+          "label": "Point (distance)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              1.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "direction",
+          "label": "Direction de l'axe",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "choices": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "projection_axis",
+          "label": "Axe de projection de la texture",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "auto_range",
+          "label": "Étendue automatique",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "range_min",
+          "label": "Minimum (étendue manuelle)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "range_max",
+          "label": "Maximum (étendue manuelle)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Remplacer",
+            "Multiplier",
+            "Ajouter"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "blend",
+          "label": "Fusion avec la couleur d'origine",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "mix",
+          "label": "Dosage",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "alpha",
+          "label": "Opacité (multiplie l'alpha des points)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "clear_view_dependent",
+          "label": "Splats : supprimer les reflets selon l'angle de vue",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Coupe un nuage de points, les sommets d'un maillage (rendus en nuage de points) ou des Gaussian splats avec une boîte, une sphère, un cylindre vertical ou un plan, avec inversion et bord progressif en option.",
+      "id": "geometry.points_crop",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Recadrer des points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Boîte",
+            "Sphère",
+            "Cylindre vertical",
+            "Demi-espace / plan"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "shape",
+          "label": "Forme",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "center",
+          "label": "Centre (ou point du plan)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "size",
+          "label": "Taille (boîte ; hauteur Y du cylindre)",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "radius",
+          "label": "Rayon (sphère, cylindre)",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "rotation",
+          "label": "Rotation de la boîte",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Vec3",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "normal",
+          "label": "Normale du plan (côté conservé)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Inverser",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "soft",
+          "label": "Bord progressif",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.10000000149011612
+          },
+          "id": "fade_width",
+          "label": "Largeur du fondu",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Ne garde qu'une partie des points d'un nuage, des sommets d'un maillage (rendus en nuage de points) ou de Gaussian splats : un point sur N, un nombre cible ou une proportion, de façon régulière ou aléatoire.",
+      "id": "geometry.points_decimate",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Décimer des points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Un sur N",
+            "Nombre cible",
+            "Proportion"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mode",
+          "label": "Mode",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 2.0
+          },
+          "id": "value",
+          "label": "Valeur (N, nombre de points, ou proportion de 0 à 1)",
+          "max": 16000000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "random",
+          "label": "Choix aléatoire (sinon régulier)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "seed",
+          "label": "Graine (choix aléatoire)",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Déplace en 3D et de façon animée les points d'un nuage, les sommets d'un maillage (rendus en nuage de points) ou des Gaussian splats : bruit tourbillonnant (curl) ou bruit de valeur, sur une à quatre octaves.",
+      "id": "geometry.points_noise",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Bruit de points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Curl (tourbillons)",
+            "Bruit de valeur"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mode",
+          "label": "Type de bruit",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.10000000149011612
+          },
+          "id": "amplitude",
+          "label": "Amplitude",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "frequency",
+          "label": "Fréquence",
+          "max": 100.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "speed",
+          "label": "Vitesse",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "seed",
+          "label": "Graine",
+          "max": 100000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "axis_amount",
+          "label": "Quantité par axe",
+          "max": 10.0,
+          "min": -10.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "octaves",
+          "label": "Octaves",
+          "max": 4.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Fait exploser ou imploser un nuage de points, les sommets d'un maillage (rendus en nuage de points) ou des Gaussian splats autour d'un centre. La quantité va de 0 (intact) à 1 (dispersé) et se pilote bien par l'audio.",
+      "id": "geometry.points_scatter",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Dispersion de points",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "amount",
+          "label": "Quantité (0 intact, 1 dispersé)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "distance",
+          "label": "Distance (négative : implosion)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Radial depuis le centre",
+            "Le long d'un axe",
+            "Aléatoire"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mode",
+          "label": "Direction",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "center",
+          "label": "Centre",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "axis",
+          "label": "Axe (mode le long d'un axe)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.20000000298023224
+          },
+          "id": "turbulence",
+          "label": "Turbulence",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "turbulence_scale",
+          "label": "Fréquence de la turbulence",
+          "max": 100.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "delay",
+          "label": "Dispersion des départs",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "spread",
+          "label": "Dispersion des forces",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "seed",
+          "label": "Graine",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "gravity",
+          "label": "Gravité (chute)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shrink",
+          "label": "Rétrécir les splats",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "fade",
+          "label": "Estomper",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Révèle un nuage de points ou des Gaussian splats au passage d'un front de balayage (plan, sphère ou faisceau tournant) : les points restent un moment puis s'effacent, avec une tête de balayage colorée et un bruit de mesure en option.",
+      "id": "geometry.points_sweep",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Balayage lidar",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Plan le long d'un axe",
+            "Sphère depuis un centre",
+            "Rotation autour d'un axe"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "shape",
+          "label": "Forme du front",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "axis",
+          "label": "Axe (plan, rotation)",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "center",
+          "label": "Centre (sphère, rotation)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.25
+          },
+          "id": "speed",
+          "label": "Vitesse (passes par seconde, 0 = position manuelle)",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "position",
+          "label": "Position (si vitesse nulle)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Boucle",
+            "Aller-retour"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "loop_mode",
+          "label": "Répétition",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "persistence",
+          "label": "Persistance",
+          "max": 3600.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "fade",
+          "label": "Durée du fondu",
+          "max": 3600.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.029999999329447746
+          },
+          "id": "head_width",
+          "label": "Largeur de la tête (part du parcours)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.3499999940395355,
+              1.0,
+              0.800000011920929,
+              1.0
+            ]
+          },
+          "id": "head_color",
+          "label": "Couleur de la tête",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "noise",
+          "label": "Bruit de mesure",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
           "max": 1.0,
           "min": 0.0,
           "type": "Int",
@@ -8149,6 +15364,315 @@
           "id": "bottom",
           "label": "Bas (0 à 0,99, proportion)",
           "max": 0.9900000095367432,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Imite un téléviseur ou un moniteur cathodique : courbure, lignes de balayage, masque de phosphore, halo et défauts du signal.",
+      "id": "texture.crt",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Écran CRT",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Téléviseur grand public",
+            "Moniteur PVM",
+            "Borne d'arcade",
+            "Monochrome vert",
+            "Monochrome ambre"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "style",
+          "label": "Style",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.25
+          },
+          "id": "curvature",
+          "label": "Courbure (0 à 1)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05999999865889549
+          },
+          "id": "corner_radius",
+          "label": "Rayon des coins",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.4000000059604645
+          },
+          "id": "scanlines",
+          "label": "Intensité des lignes de balayage (minimum 0,25 quand l'entrelacement est activé)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 240.0
+          },
+          "id": "lines",
+          "label": "Nombre de lignes",
+          "max": 2160.0,
+          "min": 60.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "follow_resolution",
+          "label": "Lignes selon la résolution",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Selon le style",
+            "Aucun",
+            "Grille d'ouverture",
+            "Masque à trous",
+            "Fente"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mask",
+          "label": "Masque de phosphore",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.3499999940395355
+          },
+          "id": "mask_strength",
+          "label": "Intensité du masque",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 3.0
+          },
+          "id": "mask_size",
+          "label": "Taille du masque",
+          "max": 24.0,
+          "min": 3.0,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Float": 0.25
+          },
+          "id": "glow",
+          "label": "Halo",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "softness",
+          "label": "Flou horizontal (bande passante)",
+          "max": 8.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "convergence",
+          "label": "Erreur de convergence RVB",
+          "max": 10.0,
+          "min": -10.0,
+          "type": "Float",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Float": 0.3499999940395355
+          },
+          "id": "vignette",
+          "label": "Vignettage",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05000000074505806
+          },
+          "id": "noise",
+          "label": "Bruit (grain)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.10000000149011612
+          },
+          "id": "flicker",
+          "label": "Scintillement",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.11999999731779099
+          },
+          "id": "hum_strength",
+          "label": "Intensité de la barre de ronflement",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.15000000596046448
+          },
+          "id": "hum_speed",
+          "label": "Vitesse de la barre (écrans par seconde)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "interlace",
+          "label": "Entrelacement",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.350000023841858
+          },
+          "id": "brightness",
+          "label": "Compensation de luminosité",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0499999523162842
+          },
+          "id": "contrast",
+          "label": "Compensation de contraste",
+          "max": 2.0,
           "min": 0.0,
           "type": "Float",
           "unit": null
@@ -14169,5 +21693,5 @@
       ]
     }
   ],
-  "projekt": "0.6.1"
+  "projekt": "0.7.0"
 }
