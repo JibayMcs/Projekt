@@ -94,3 +94,6 @@ engine.subtitles.bad_index = "phrase {index} inexistante ({count} phrases, numé
 engine.subtitles.bad_times = "phrase {index} : horaires invalides (début à partir de 0, fin après le début)"
 engine.subtitles.empty_text = "phrase {index} : texte vide"
 engine.subtitles.bad_shift = "décalage invalide : un nombre de secondes est attendu"
+engine.subtitles.not_utf8 = "fichier non UTF-8 ({path}) : l'enregistrement est refusé pour ne pas altérer les accents. Convertissez le fichier en UTF-8 avec un éditeur de texte, puis rechargez-le"
+engine.subtitles.changed_on_disk = "le fichier ({path}) a été modifié hors de Projekt depuis son ouverture : enregistrement refusé pour ne pas écraser cette version"
+engine.subtitles.lrc_shortened = "{count} phrase(s) chevauchent la suivante : en LRC, leur fin sera ramenée au début de la phrase suivante"

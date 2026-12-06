@@ -195,7 +195,7 @@ impl Host for MemoryHost {
             .map(|e| projekt_engine::subtitles::CueEdit { index: e.index, start: e.start, end: e.end, text: e.text })
             .collect();
         let folder = self.path.as_deref().and_then(|p| p.parent());
-        projekt_engine::subtitles::edit_node_file(self.history.graph(), d.node, folder, &edits, d.shift).map(|doc| doc.to_json())
+        projekt_engine::subtitles::edit_node_json(self.history.graph(), d.node, folder, &edits, d.shift)
     }
 
     fn examples_folder(&self) -> Option<PathBuf> {
@@ -1231,7 +1231,7 @@ async fn subtitles_node_is_described_and_creatable() {
     let t = r["node_types"].as_array().unwrap().iter().find(|t| t["id"] == "texture.subtitles").expect("texture.subtitles is not listed");
     let text = t.to_string();
     for needle in ["file", "source", "offset", "max_duration", "pulse", "transform_case", "fade", "events", "output", "trigger"] {
-        assert!(text.contains(&format!("\"{needle}\"")) || text.contains(needle), "{needle} missing from {text}");
+        assert!(text.contains(&format!("\"{needle}\"")), "{needle} missing from {text}");
     }
     let r = call(&b, "apply_commands", json!({ "commands": [{"op": "add_node", "kind": "texture.subtitles", "ref": "s"}] })).await;
     assert!(r.is_error != Some(true), "{r:?}");
@@ -1260,6 +1260,8 @@ async fn subtitles_tool_reads_and_retimes_the_phrases() {
 
     // Retiming: an edit and a global shift.
     let r = json_of(&call(&b, "subtitles", json!({ "node": id, "edits": [{"index": 0, "end": 2.5}], "shift": 0.5 })).await);
+    assert_eq!(r["shift_applied"], 0.5);
+    assert_eq!(r["warnings"], json!([]));
     assert_eq!(r["cues"][0]["start"], 1.5);
     assert_eq!(r["cues"][0]["end"], 3.0);
     assert_eq!(r["cues"][1]["start"], 3.5);
