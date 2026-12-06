@@ -84,6 +84,84 @@ avec un fin contour noir. En plus :
 
 Hors de toute phrase, la texture est transparente.
 
+## Éditer les phrases
+
+Le bouton **Éditer les phrases** de l'inspecteur du nœud (sous le paramètre `file`) ouvre l'éditeur
+de sous-titres dans une fenêtre flottante, une par nœud. Il sert à corriger à l'oreille un calage
+automatique : le début des phrases est souvent bon, leur durée moins. Rien n'est écrit tant que
+vous n'avez pas cliqué sur **Enregistrer**.
+
+- **Liste** : une ligne par phrase, avec le texte, le début et la fin (secondes, au millième).
+  La phrase en cours de lecture est surlignée et la liste la suit. Avec la source « Transport
+  d'Ableton », le survol des horaires donne la position en `mesure.temps.centièmes` (par exemple
+  `17.2.50`, soit la mesure 17, deuxième temps, à mi-temps) d'après le tempo reçu d'Ableton.
+- **Frise** : chaque phrase est un bloc, sur deux pistes qui alternent pour que les
+  chevauchements restent lisibles. Glisser le bloc **recale** la phrase (sa durée est conservée),
+  glisser son bord gauche ou droit la **rallonge** ou la **raccourcit** (une phrase ne dure jamais
+  moins de 10 ms). La tête de lecture rouge indique la position lue par le nœud (avec `offset`).
+  La molette zoome autour du pointeur, glisser le fond fait défiler, **Tout voir** ajuste le zoom
+  et **Suivre la lecture** garde la tête de lecture à l'écran. Quand le tempo est connu
+  (transport d'Ableton, ou canal en beats avec le paramètre `tempo`), la frise affiche la grille
+  des mesures et des temps, et **Aimanter** cale les blocs sur le temps, le demi-temps ou le
+  quart de temps.
+- **Début ici** et **Fin ici** posent le bord de la phrase choisie à la position de lecture
+  courante. Un début posé après la fin emporte la fin avec lui (même durée). Les boutons
+  **-100 ms, -10 ms, +10 ms, +100 ms** décalent la fin de la phrase choisie, **Décaler tout**
+  ajoute un décalage (en secondes, négatif pour avancer) à toutes les phrases sans jamais
+  passer sous 0.
+- **Annuler / Rétablir** : Ctrl+Z et Ctrl+Maj+Z (ou Ctrl+Y) quand le pointeur est sur l'éditeur,
+  et les deux boutons de la barre d'outils. Les modifications portent sur le fichier et pas sur
+  le graphe : elles ont leur propre historique, séparé de celui du projet (le Ctrl+Z du graphe
+  n'y touche pas, et inversement).
+
+### Mode tap
+
+Le mode **tap** recale les phrases d'une traite pendant que la musique joue. Activez-le, choisissez
+éventuellement la première phrase à marquer (**Depuis la sélection**, **Depuis le début**), lancez
+la lecture (Espace, ou le lecteur audio), puis :
+
+1. **T** marque le **début** de la phrase suivante, à la position de lecture ;
+2. la **fin** se marque soit en maintenant T et en le relâchant (appui de 0,2 s ou plus), soit avec
+   une seconde touche, **Y**. Un appui court sur T laisse la phrase ouverte : elle se termine à
+   la touche Y ou au début de la phrase suivante.
+
+Chaque marque est annulable. Si le nœud réagit avec un retard fixe (carte son, écran), le champ
+**Latence** (ms) le retire de chaque marque. Le mode tap ne touche que les phrases marquées : la
+fin d'une phrase dont on n'a marqué que le début est conservée (avec sa durée d'origine).
+
+### Enregistrer
+
+**Enregistrer** réécrit le fichier `.srt` ou `.lrc` source, dans le même format, en UTF-8, avec
+les fins de ligne et le BOM d'origine, et les phrases triées par début. Avant la **première**
+réécriture, le fichier d'origine est copié dans `<fichier>.bak` (`paroles.srt.bak`) ; une
+sauvegarde existante n'est jamais écrasée. Le nœud relit le fichier de lui-même (sa date de
+modification a changé) et l'affichage suit. **Recharger** relit le fichier et remplace les
+modifications non enregistrées (annulable).
+
+Ce que la réécriture ne conserve pas : les balises `<i>` et `{\an8}` du SRT (le nœud les retire
+déjà à la lecture), les horaires par mot du LRC, et les retours à la ligne d'une phrase LRC (une
+ligne LRC n'a qu'une ligne de texte). Dans un LRC, la fin de chaque phrase qui ne rejoint pas
+le début de la suivante est écrite comme une ligne vide horodatée (`[00:05.000]`), ce qui garde
+la durée réglée quelle que soit la valeur de `max_duration`. Les métadonnées `[ti:...]` et
+`[ar:...]` sont conservées.
+
+### Outil MCP `subtitles`
+
+Un agent peut lire et recaler les phrases d'un nœud `texture.subtitles` avec l'outil `subtitles` :
+
+```json
+{"node": 5}
+{"node": 5, "edits": [{"index": 2, "start": 12.4, "end": 14.1, "text": "Nouveau texte"}], "shift": 0.08}
+```
+
+Sans `edits` ni `shift`, l'outil liste les phrases (`index`, `start`, `end`, `text`, en secondes du
+fichier, avant `offset`). Avec l'un des deux, le fichier est réécrit comme par **Enregistrer**
+(même format, `.bak` avant la première réécriture) puis le nœud le relit. Les index sont ceux de la
+liste avant modification ; le décalage `shift` s'applique après les `edits`. La demande est refusée
+en entier (fichier intact) pour un index inconnu, un temps négatif, une fin qui n'est pas après le
+début ou un texte vide. Comme pour l'éditeur, ces changements sont dans le fichier, pas dans
+l'historique du projet : pour revenir en arrière, restaurer le `.bak`.
+
 ## Canaux de la sortie `events`
 
 | Canal | Valeur |

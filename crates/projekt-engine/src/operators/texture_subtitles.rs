@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use super::subtitles_parser::{Cue, Format, parse};
+use crate::subtitles::{Cue, Format, parse};
 use super::texture_text::TextPainter;
 use crate::files::resolve_path;
 use crate::{Context, OpResult, Operator, Params, operator};
