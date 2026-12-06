@@ -4,11 +4,11 @@ version = 4
 
 [[package]]
 name = "projekt-dsp"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "projekt-i18n"
-version = "0.7.0"
+version = "0.8.0"
 
 [[package]]
 name = "projekt-link-core"

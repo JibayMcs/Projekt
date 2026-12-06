@@ -20423,6 +20423,366 @@
     },
     {
       "category": "Texture",
+      "channels": [
+        "line",
+        "trigger",
+        "progress",
+        "age",
+        "active",
+        "count",
+        "time",
+        "duration"
+      ],
+      "description": "Lit un fichier .srt ou .lrc et affiche la phrase en cours (style du nœud Texte). La sortie Événements publie la phrase courante, un déclencheur à chaque phrase et sa progression.",
+      "id": "texture.subtitles",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Sous-titres",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "events",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier .srt ou .lrc (chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Temps du projet",
+            "Transport d'Ableton",
+            "Canal en entrée (lecteur audio...)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "source",
+          "label": "Lecture",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Secondes",
+            "Beats"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "unit",
+          "label": "Unité du canal en entrée",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "position"
+          },
+          "id": "channel",
+          "label": "Canal d'entrée",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 120.0
+          },
+          "id": "tempo",
+          "label": "Tempo de repli (beats sans tempo d'Ableton)",
+          "max": 400.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "BPM"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "offset",
+          "label": "Décalage (secondes, positif ou négatif)",
+          "max": 100000.0,
+          "min": -100000.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 5.0
+          },
+          "id": "max_duration",
+          "label": "Durée maximale d'une ligne .lrc (secondes)",
+          "max": 600.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.10000000149011612
+          },
+          "id": "pulse",
+          "label": "Durée du déclencheur (secondes)",
+          "max": 10.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "choices": [
+            "Inchangée",
+            "MAJUSCULES"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "transform_case",
+          "label": "Casse",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "fade",
+          "label": "Fondu d'entrée et de sortie (secondes)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "font",
+          "label": "Police (fichier .ttf ou .otf ; chemin relatif au projet, vide pour la police intégrée)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.07999999821186066
+          },
+          "id": "size",
+          "label": "Taille (en hauteur d'image, 0,005 à 2)",
+          "max": 2.0,
+          "min": 0.004999999888241291,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "line_spacing",
+          "label": "Interlignage (0,3 à 4)",
+          "max": 4.0,
+          "min": 0.30000001192092896,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Gauche",
+            "Centré",
+            "Droite"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "align",
+          "label": "Alignement",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.5,
+              0.8500000238418579
+            ]
+          },
+          "id": "position",
+          "label": "Position du centre (0 à 1)",
+          "max": 2.0,
+          "min": -1.0,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "color",
+          "label": "Couleur",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.004000000189989805
+          },
+          "id": "outline_width",
+          "label": "Épaisseur du contour (en hauteur d'image, 0 à 0,1)",
+          "max": 0.10000000149011612,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ]
+          },
+          "id": "outline_color",
+          "label": "Couleur du contour",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec2": [
+              0.009999999776482582,
+              0.009999999776482582
+            ]
+          },
+          "id": "shadow_offset",
+          "label": "Décalage de l'ombre (en hauteur d'image)",
+          "max": 0.5,
+          "min": -0.5,
+          "type": "Vec2",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "shadow_color",
+          "label": "Couleur de l'ombre",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "antialiasing",
+          "label": "Antialiasing",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Montre l'une de huit entrées, choisie par un index modulable, avec un fondu enchaîné optionnel.",
       "id": "texture.switch",
       "inputs": [
@@ -21693,5 +22053,5 @@
       ]
     }
   ],
-  "projekt": "0.7.0"
+  "projekt": "0.8.0"
 }
