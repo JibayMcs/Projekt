@@ -338,6 +338,27 @@ impl SubtitlesEditor {
         self.cues != self.saved
     }
 
+    /// Follows the file on disk: edited elsewhere (an MCP tool, a text editor) and nothing unsaved
+    /// here, it is read again (one undo step); with unsaved edits, the conflict is shown and
+    /// nothing is overwritten.
+    fn sync_with_disk(&mut self, env: &Env) {
+        let Ok(doc) = &self.doc else { return };
+        if !doc.changed_on_disk() || !doc.path.exists() {
+            return;
+        }
+        if self.dirty() {
+            self.conflict = true;
+        } else {
+            self.load(env);
+        }
+    }
+
+    /// The tap keys are for the active editor, and only while the document is readable (otherwise
+    /// the marks could not be saved nor seen).
+    fn taps_enabled(&self, active: bool) -> bool {
+        active && self.doc.is_ok()
+    }
+
     /// Steps back (button or Ctrl+Z).
     pub fn undo(&mut self) {
         if self.history.undo(&mut self.cues) {
@@ -405,9 +426,9 @@ impl SubtitlesEditor {
 
     /// Keys of the tap mode: `T` marks the start of the next phrase (and its end when released
     /// after a long press), `Y` marks the end of the open phrase.
-    fn tap_keys(&mut self, ctx: &egui::Context, env: &Env) -> Vec<String> {
+    fn tap_keys(&mut self, ctx: &egui::Context, env: &Env, active: bool) -> Vec<String> {
         // While a field is typed in, no key is a mark (a held T is still released by tap_frame).
-        let keys: Vec<TapKeyEvent> = if ctx.egui_wants_keyboard_input() {
+        let keys: Vec<TapKeyEvent> = if ctx.egui_wants_keyboard_input() || !self.taps_enabled(active) {
             vec![]
         } else {
             ctx.input(|i| {
@@ -440,12 +461,13 @@ impl SubtitlesEditor {
     }
 
     /// Shows the window. Called once per frame while the editor is open.
-    pub fn show(&mut self, ctx: &egui::Context, node: NodeId, env: &Env) -> Outcome {
+    pub fn show(&mut self, ctx: &egui::Context, node: NodeId, env: &Env, active: bool) -> Outcome {
         let mut out = Outcome::default();
         if env.file != self.loaded_file {
             self.load(env);
         }
-        out.notes.extend(self.tap_keys(ctx, env));
+        self.sync_with_disk(env);
+        out.notes.extend(self.tap_keys(ctx, env, active));
         let mut open = true;
         let title = projekt_i18n::t!("subtitles.editor.title", name = env.name);
         let response = egui::Window::new(title)
@@ -905,16 +927,15 @@ fn grid_label(step: f64) -> String {
 #[derive(Default)]
 pub struct Editors {
     open: BTreeMap<NodeId, SubtitlesEditor>,
+    /// The editor the tap keys go to: the last one opened or clicked.
+    active: Option<NodeId>,
 }
 
 impl Editors {
     /// Opens (or brings back) the editor of `node`.
     pub fn open(&mut self, node: NodeId, env: &Env) {
         self.open.entry(node).or_insert_with(|| SubtitlesEditor::new(env));
-    }
-
-    pub fn is_open(&self, node: NodeId) -> bool {
-        self.open.contains_key(&node)
+        self.active = Some(node);
     }
 
     pub fn ids(&self) -> Vec<NodeId> {
@@ -923,23 +944,22 @@ impl Editors {
 
     pub fn close(&mut self, node: NodeId) {
         self.open.remove(&node);
-    }
-
-    pub fn clear(&mut self) {
-        self.open.clear();
-    }
-
-    /// True if an editor has unsaved edits.
-    pub fn dirty(&self) -> bool {
-        self.open.values().any(SubtitlesEditor::dirty)
+        if self.active == Some(node) {
+            self.active = self.open.keys().next().copied();
+        }
     }
 
     /// Shows the editor of `node`; it closes itself when its window is closed.
     pub fn show(&mut self, ctx: &egui::Context, node: NodeId, env: &Env) -> Vec<String> {
         let Some(editor) = self.open.get_mut(&node) else { return vec![] };
-        let out = editor.show(ctx, node, env);
+        let out = editor.show(ctx, node, env, self.active == Some(node));
+        let clicked_inside = editor.rect.zip(ctx.input(|i| i.pointer.interact_pos())).is_some_and(|(r, p)| r.contains(p))
+            && ctx.input(|i| i.pointer.any_pressed());
+        if clicked_inside {
+            self.active = Some(node);
+        }
         if out.close {
-            self.open.remove(&node);
+            self.close(node);
         }
         out.notes
     }
@@ -1173,6 +1193,48 @@ mod tests {
 
     fn env_for(file: &std::path::Path) -> Env {
         Env { name: "test".into(), file: file.display().to_string(), max_duration: 5.0, ..Env::default() }
+    }
+
+    #[test]
+    fn tap_is_off_while_the_document_is_in_error_or_the_editor_is_not_active() {
+        let dir = temp_dir("tap-error");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n").unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        assert!(e.taps_enabled(true));
+        assert!(!e.taps_enabled(false));
+        // The file becomes unreadable: the reload fails, the old phrases stay but cannot be tapped.
+        std::fs::write(&file, "1\nnot a time --> x\nUn\n").unwrap();
+        e.load(&env_for(&file));
+        assert!(e.doc.is_err() && !e.cues.is_empty());
+        assert!(!e.taps_enabled(true));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_clean_editor_follows_the_disk_and_a_dirty_one_shows_the_conflict() {
+        let dir = temp_dir("follow");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n").unwrap();
+        let env = env_for(&file);
+        let mut e = SubtitlesEditor::new(&env);
+        let external = "1\n00:00:03,000 --> 00:00:04,500\nUn mot de plus\n";
+        std::fs::write(&file, external).unwrap();
+        e.sync_with_disk(&env);
+        assert_eq!(e.cues.len(), 1);
+        assert_eq!(e.cues[0].start, 3.0);
+        assert!(!e.dirty() && !e.conflict);
+        // One undo step brings the previous phrases back.
+        e.undo();
+        assert_eq!(e.cues[0].start, 1.0);
+        e.redo();
+        // With unsaved edits: nothing is read again, the conflict is shown.
+        e.cues[0].end = 6.0;
+        std::fs::write(&file, "1\n00:00:05,000 --> 00:00:06,000\nAutre texte encore\n").unwrap();
+        e.sync_with_disk(&env);
+        assert!(e.conflict && e.dirty());
+        assert_eq!(e.cues[0].end, 6.0);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
