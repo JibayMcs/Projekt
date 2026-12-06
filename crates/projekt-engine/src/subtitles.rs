@@ -352,11 +352,13 @@ pub fn write(original: &str, cues: &[Cue], format: Format) -> String {
             for (i, c) in list.iter().enumerate() {
                 let text = c.text.lines().map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
                 lines.push(format!("[{}]{text}", timestamp_lrc(c.start)));
-                // A line ends where the next starts: an empty line marks any other end, and a long
-                // phrase, which the reader would otherwise bound by `max_duration`.
-                let joined = c.end - c.start <= LRC_IMPLICIT_END_MAX
-                    && list.get(i + 1).is_some_and(|next| millis(next.start) <= millis(c.end));
-                if !joined {
+                // Every end is written as an empty line, so no `max_duration` of the reader
+                // shortens a phrase. An end equal to the next start is written too, before the next
+                // line (the reader takes the first later line, and keeps that order). A phrase
+                // running past the next start ends there (see [`lrc_overlaps`]): its end is not
+                // written, it would end the next phrase.
+                let overlaps = list.get(i + 1).is_some_and(|next| millis(next.start) < millis(c.end));
+                if !overlaps {
                     lines.push(format!("[{}]", timestamp_lrc(c.end)));
                 }
             }
@@ -373,10 +375,6 @@ pub fn write(original: &str, cues: &[Cue], format: Format) -> String {
     }
     out
 }
-
-/// Longest phrase (seconds) whose end an LRC file may leave to the next line: a longer one gets an
-/// explicit end, so no `max_duration` of the reader shortens it.
-const LRC_IMPLICIT_END_MAX: f64 = 3.0;
 
 /// Lines of an LRC text a rewrite drops: neither a time-tagged phrase nor a metadata tag.
 fn lrc_free_lines(original: &str) -> usize {
@@ -929,8 +927,25 @@ mod tests {
         // The same phrases come back, even with another `max_duration`.
         assert_eq!(parse_lrc(&text, 4.0), cues);
         assert_eq!(parse_lrc(&text, 30.0), cues);
-        // Joined phrases need no end line.
-        assert!(text.contains("[00:01.000]Première\n[00:03.500]Deuxième\n"));
+        // A joined phrase gets its end line too, written before the next one.
+        assert!(text.contains("[00:01.000]Première\n[00:03.500]\n[00:03.500]Deuxième\n"));
+        assert_eq!(parse_lrc(&text, 1.0), cues);
+    }
+
+    #[test]
+    fn lrc_ends_survive_a_short_max_duration() {
+        // Short phrases followed by a gap, and long ones: every end is written, so a reader with
+        // `max_duration` 1 gets the same phrases.
+        let cues = vec![
+            cue(1.0, 2.5, "un"),
+            cue(3.0, 5.75, "deux"),
+            cue(6.0, 6.5, "trois"),
+            cue(8.0, 11.0, "quatre"),
+            cue(11.0, 13.0, "cinq"),
+        ];
+        let text = write("", &cues, Format::Lrc);
+        assert_eq!(parse_lrc(&text, 1.0), cues);
+        assert!(text.contains("[00:01.000]un\n[00:02.500]\n[00:03.000]deux\n[00:05.750]\n"));
     }
 
     #[test]

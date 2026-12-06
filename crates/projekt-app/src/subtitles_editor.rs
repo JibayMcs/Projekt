@@ -298,6 +298,8 @@ pub struct SubtitlesEditor {
     /// Delay between the key and the sound it answers (ms): removed from the marks.
     latency_ms: f64,
     rect: Option<Rect>,
+    /// The window was closed with unsaved edits: « Enregistrer / Abandonner / Annuler » is asked.
+    confirm_close: bool,
 }
 
 impl SubtitlesEditor {
@@ -324,6 +326,7 @@ impl SubtitlesEditor {
             tap_pressed_at: None,
             latency_ms: 0.0,
             rect: None,
+            confirm_close: false,
         };
         e.load(env);
         e
@@ -408,6 +411,8 @@ impl SubtitlesEditor {
     /// even if the file changed on disk, which keeps its version in a copy. Returns the message.
     fn save(&mut self, force: bool) -> String {
         subtitles::order_by_start(&mut self.cues, None);
+        // The sort is no edit: the next frame records no undo step for it.
+        self.history.base = self.cues.clone();
         self.selected = None;
         let Ok(doc) = &mut self.doc else { return String::new() };
         doc.cues = self.cues.clone();
@@ -458,8 +463,13 @@ impl SubtitlesEditor {
     /// Keys of the tap mode: `T` marks the start of the next phrase (and its end when released
     /// after a long press), `Y` marks the end of the open phrase.
     fn tap_keys(&mut self, ctx: &egui::Context, env: &Env, active: bool) -> Vec<String> {
-        // While a field is typed in, no key is a mark (a held T is still released by tap_frame).
-        let keys: Vec<TapKeyEvent> = if ctx.egui_wants_keyboard_input() || !self.taps_enabled(active) {
+        // While a field is typed in, no key is a mark, and its release does not reach tap_frame:
+        // a T held when typing starts is forgotten, so a later release ends nothing.
+        let typing = ctx.egui_wants_keyboard_input();
+        if typing {
+            self.tap_pressed_at = None;
+        }
+        let keys: Vec<TapKeyEvent> = if typing || !self.taps_enabled(active) {
             vec![]
         } else {
             ctx.input(|i| {
@@ -506,7 +516,17 @@ impl SubtitlesEditor {
             .resizable(true)
             .show(ctx, |ui| self.content(ui, env, &mut out));
         self.rect = response.map(|r| r.response.rect);
-        out.close = !open;
+        if !open {
+            // Unsaved edits are not dropped without asking.
+            if self.doc.is_ok() && self.dirty() {
+                self.confirm_close = true;
+            } else {
+                out.close = true;
+            }
+        }
+        if self.confirm_close {
+            self.close_dialog(ctx, node, &mut out);
+        }
 
         // Undo steps: every change of the frame (marks, buttons, drags, typing), one per gesture.
         let active = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
@@ -514,6 +534,66 @@ impl SubtitlesEditor {
         // The playhead moves: keep drawing.
         ctx.request_repaint();
         out
+    }
+
+    /// « Modifications non enregistrées » asked when the window is closed with unsaved edits:
+    /// save then close, close without saving, or keep the editor open.
+    fn close_dialog(&mut self, ctx: &egui::Context, node: NodeId, out: &mut Outcome) {
+        let mut choice = None;
+        egui::Window::new(projekt_i18n::t!("subtitles.editor.close_title"))
+            .id(Id::unique(("subtitles-editor-close", node.0)))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(projekt_i18n::t!("subtitles.editor.close_question"));
+                ui.horizontal(|ui| {
+                    if ui.button(projekt_i18n::t!("subtitles.editor.close_save")).clicked() {
+                        choice = Some(CloseChoice::Save);
+                    }
+                    if ui.button(projekt_i18n::t!("subtitles.editor.close_discard")).clicked() {
+                        choice = Some(CloseChoice::Discard);
+                    }
+                    if ui.button(projekt_i18n::t!("subtitles.editor.close_cancel")).clicked() {
+                        choice = Some(CloseChoice::Cancel);
+                    }
+                });
+            });
+        if let Some(choice) = choice {
+            self.answer_close(choice, out);
+        }
+    }
+
+    /// Applies the answer to the close question. A failed save keeps the editor open (the error
+    /// is shown, the edits stay).
+    fn answer_close(&mut self, choice: CloseChoice, out: &mut Outcome) {
+        self.confirm_close = false;
+        match choice {
+            CloseChoice::Save => {
+                let note = self.save(false);
+                if !note.is_empty() {
+                    out.notes.push(note);
+                }
+                out.close = !self.dirty();
+            }
+            CloseChoice::Discard => out.close = true,
+            CloseChoice::Cancel => {}
+        }
+    }
+
+    /// The node is gone while edits are unsaved: they are written to a copy next to the file
+    /// (`paroles.secours-<ms>.srt`), never over it. Returns the message for the user, if any.
+    fn rescue(&self) -> Option<String> {
+        let Ok(doc) = &self.doc else { return None };
+        if !self.dirty() {
+            return None;
+        }
+        let path = rescue_path(&doc.path);
+        let text = subtitles::write(&doc.original, &self.cues, doc.format);
+        Some(match std::fs::write(&path, text) {
+            Ok(()) => projekt_i18n::t!("subtitles.editor.rescued", path = path.display()),
+            Err(e) => projekt_i18n::t!("subtitles.editor.rescue_failed", path = path.display(), e = e),
+        })
     }
 
     fn content(&mut self, ui: &mut egui::Ui, env: &Env, out: &mut Outcome) {
@@ -961,6 +1041,29 @@ fn grid_label(step: f64) -> String {
     }
 }
 
+/// Answer to « Modifications non enregistrées » when an editor is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseChoice {
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// A free path for the rescue copy of `file`: `paroles.secours-<ms>.srt` (same extension, so the
+/// copy opens as subtitles too).
+fn rescue_path(file: &std::path::Path) -> PathBuf {
+    let millis = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let stem = file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let mut path = file.with_file_name(format!("{stem}.secours-{millis}{ext}"));
+    let mut n = 1;
+    while path.exists() {
+        path = file.with_file_name(format!("{stem}.secours-{millis}-{n}{ext}"));
+        n += 1;
+    }
+    path
+}
+
 /// The open editors, one per node.
 #[derive(Default)]
 pub struct Editors {
@@ -985,6 +1088,14 @@ impl Editors {
         if self.active == Some(node) {
             self.active = self.open.keys().next().copied();
         }
+    }
+
+    /// Closes the editor of a node that is gone. Unsaved edits are kept in a rescue copy next to
+    /// the file; returns the warning for the user, if any.
+    pub fn close_lost(&mut self, node: NodeId) -> Option<String> {
+        let note = self.open.get(&node).and_then(SubtitlesEditor::rescue);
+        self.close(node);
+        note
     }
 
     /// Shows the editor of `node`; it closes itself when its window is closed.
@@ -1345,6 +1456,90 @@ mod tests {
         assert!(!e.dirty());
         assert!(std::fs::read_to_string(&file).unwrap().contains("00:00:01,000 --> 00:00:02,500"));
         assert_eq!(std::fs::read_to_string(dir.join("paroles.srt.bak")).unwrap(), original);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_sort_of_a_save_is_no_undo_step() {
+        let dir = temp_dir("save-sort");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n\n2\n00:00:03,000 --> 00:00:04,000\nDeux\n").unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        // Moving the second phrase before the first: one step, then the save sorts them.
+        e.cues[1].start = 0.5;
+        frame(&mut e);
+        e.save(false);
+        frame(&mut e);
+        assert_eq!(e.history.past.len(), 1);
+        assert_eq!(e.cues[0].text, "Deux");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn closing_with_unsaved_edits_asks_first() {
+        let dir = temp_dir("close");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n").unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        e.cues[0].end = 2.5;
+        // Cancel: the editor stays, with its edits.
+        let mut out = Outcome::default();
+        e.answer_close(CloseChoice::Cancel, &mut out);
+        assert!(!out.close && e.dirty() && !e.confirm_close);
+        // Save: written, then closed.
+        let mut out = Outcome::default();
+        e.answer_close(CloseChoice::Save, &mut out);
+        assert!(out.close && !e.dirty());
+        assert!(std::fs::read_to_string(&file).unwrap().contains("00:00:02,500"));
+        // Discard: closed, the file is left as it is.
+        e.cues[0].end = 3.0;
+        let mut out = Outcome::default();
+        e.answer_close(CloseChoice::Discard, &mut out);
+        assert!(out.close);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("00:00:02,500"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_failed_save_on_close_keeps_the_editor() {
+        let dir = temp_dir("close-fail");
+        let file = dir.join("paroles.srt");
+        std::fs::write(&file, b"1\n00:00:01,000 --> 00:00:02,000\n\xC9t\xE9\n").unwrap();
+        let mut e = SubtitlesEditor::new(&env_for(&file));
+        e.cues[0].end = 2.5;
+        let mut out = Outcome::default();
+        e.answer_close(CloseChoice::Save, &mut out);
+        assert!(!out.close && e.dirty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_lost_node_keeps_its_unsaved_edits_in_a_rescue_copy() {
+        let dir = temp_dir("rescue");
+        let file = dir.join("paroles.lrc");
+        let original = "[00:01.000]Un\n[00:02.000]\n";
+        std::fs::write(&file, original).unwrap();
+        let env = env_for(&file);
+        let mut editors = Editors::default();
+        let node = NodeId(7);
+        editors.open(node, &env);
+        // Nothing unsaved: no copy, no message.
+        assert_eq!(editors.close_lost(node), None);
+        editors.open(node, &env);
+        editors.open.get_mut(&node).unwrap().cues[0].end = 2.75;
+        let note = editors.close_lost(node).expect("a warning");
+        assert!(editors.ids().is_empty());
+        let copies: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains(".secours-"))
+            .collect();
+        assert_eq!(copies.len(), 1, "{note}");
+        assert!(copies[0].extension().is_some_and(|x| x == "lrc"));
+        assert!(note.contains(&copies[0].display().to_string()), "{note}");
+        assert!(std::fs::read_to_string(&copies[0]).unwrap().contains("[00:02.750]"));
+        // The source file is left as it is.
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
         std::fs::remove_dir_all(&dir).ok();
     }
 
