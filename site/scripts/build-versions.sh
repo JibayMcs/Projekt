@@ -67,6 +67,12 @@ site_de_tag() {
   # Home page: the custom one of main (src/pages/index.astro, already copied with the site), so a
   # tag's own docs index is dropped.
   rm -f "$dossier/src/content/docs/index.mdx"
+  # Release notes page: regenerated from the tag's own CHANGELOG.md (the committed page can lag
+  # behind the CHANGELOG).
+  if git -C "$ROOT" cat-file -e "$2:CHANGELOG.md" 2>/dev/null && [ -f "$dossier/src/content/docs/nouveautes.mdx" ]; then
+    git -C "$ROOT" show "$2:CHANGELOG.md" > "$TMP/changelog-$1.md"
+    (cd "$dossier" && sh scripts/generer-nouveautes.sh "$TMP/changelog-$1.md" 2>/dev/null)
+  fi
 
   donnees_ci "$dossier"
   echo "$dossier"

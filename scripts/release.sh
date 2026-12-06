@@ -58,6 +58,11 @@ if [ -f site/scripts/catalogue.sh ]; then
   sh site/scripts/catalogue.sh
 fi
 
+# The site's release notes page is generated from CHANGELOG.md.
+if [ -f site/scripts/generer-nouveautes.sh ]; then
+  sh site/scripts/generer-nouveautes.sh
+fi
+
 git add -A
 git commit -q -m "Release $VERSION"
 git tag -a "$TAG" -m "Projekt $VERSION"

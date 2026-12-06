@@ -5,6 +5,96 @@ description: Historique des versions de Projekt.
 
 {/* Page générée depuis CHANGELOG.md par scripts/generer-nouveautes.sh */}
 
+## [0.7.0] - 2026-12-06
+
+### Nouveautés
+- Nuages de points : **Import nuage de points** (PLY, XYZ/PTS/TXT/CSV, LAS/LAZ), **Import OBJ** texturé (exports Meshroom), **Mesh vers points**, **Décimer des points**, **Recadrer des points** (boîte, sphère, cylindre, plan, bord progressif), **Coloration de points** (unie, dégradé selon la hauteur, la distance ou un axe, texture projetée), **Bruit de points**, **Dispersion de points** et **Balayage lidar**.
+- Gaussian splats : **Import Gaussian splats** (.ply, .splat, .spz) avec axe vertical détecté automatiquement et taille normalisée, rendu des splats triés dans le **Rendu 3D**, aperçu du nuage dans le nœud.
+- Déformations sur la carte graphique : Bruit, Dispersion et Coloration de points s'appliquent pendant le rendu, sur les points comme sur les splats, sans recalculer le nuage à chaque image. Un nuage d'un million de points animé reste fluide.
+- Mains : **Leap Motion** (Ultraleap) et **Suivi des mains** par caméra (IA locale), avec des canaux communs (positions, ouverture, pincement, gestes) et un squelette affichable. Un mode démonstration fonctionne sans capteur.
+- MIDI : nœud **Sortie MIDI** (port virtuel ou port existant) pour piloter un logiciel ou un instrument depuis les canaux de Projekt.
+- Ableton : nœud **Contrôle Ableton** et plugin Projekt Link Control, pour piloter les paramètres de Live depuis Projekt (association en MIDI Map, cadence et zone morte réglables).
+- Image : nœud **Écran CRT** (courbure, lignes de balayage, masque, coins arrondis).
+
+### Changements
+- Exemples : seul le projet `demo.projekt` est livré. Les autres exemples sont retirés.
+
+### Corrections
+- Points : plus de plantage sur les très gros nuages (le rendu garde un point sur N au-delà de la limite de la carte graphique), et rendu et aperçus des nuages animés environ 3 fois plus rapides.
+
+## [0.6.1] - 2026-12-03
+
+Version de correction.
+
+### Corrections
+- En-tête des nœuds : la bannière colorée reste dans le cadre du nœud, et un titre trop long se termine par « … » au lieu d'élargir l'en-tête.
+- Icône de code des nœuds Shader et GLSL : à la taille du titre, alignée sur sa ligne et lisible, sans agrandir l'en-tête.
+- Taille des nœuds : l'aperçu n'est plus écrasé quand la hauteur choisie laisse peu de place (nombreuses modulations) : le nœud s'allonge à la place.
+
+## [0.6.0] - 2026-12-03
+
+### Améliorations
+- Projets récents : le menu Fichier > Ouvrir un projet récent liste les 10 derniers projets ouverts ou enregistrés. La croix rouge qui apparaît au survol d'une ligne la retire de la liste (le fichier reste en place), « Effacer la liste » la vide, et l'écran d'accueil propose la même liste. Un fichier introuvable est grisé.
+- Éditeur de code des nœuds Shader et GLSL : coloration syntaxique, numéros de ligne, erreurs de compilation soulignées en direct (marque dans la marge, message au survol et liste cliquable), complétion avec Ctrl+Espace (mots-clés, types, fonctions, variables du nœud), commentaires avec Ctrl+/, recherche avec Ctrl+F, indentation et parenthèses appariées.
+- Sélection rectangulaire : un clic droit maintenu sur le fond trace un rectangle, et les nœuds qu'il touche (même en partie) sont sélectionnés au relâchement. Maj ajoute à la sélection, Ctrl la retire.
+- Tab ou Maj+A ouvrent la recherche de nœuds. Ses dernières lignes proposent coller, tout sélectionner, ranger, tout cadrer, note et cadre, comme les menus Édition et Affichage (tout cadrer).
+- Taille des nœuds : une poignée au coin bas-droit redimensionne le corps du nœud (un glissé = une étape d'annulation), un double-clic rétablit la taille automatique.
+- Fenêtre de code : les nœuds Shader WGSL, GLSL et matériau de géométrie ouvrent leur code dans une fenêtre, par l'icône de code de leur en-tête. Amarrée à la zone d'édition (environ 60 % de sa taille, déplaçable par sa barre de titre, redimensionnable, taille et position gardées pendant la session), elle se détache dans une fenêtre séparée, à placer sur un autre écran, et se réintègre. Plusieurs nœuds peuvent avoir leur fenêtre ouverte, et les touches tapées dans le code ne déclenchent pas les raccourcis du graphe.
+- Icônes : les boutons utilisent le jeu d'icônes Phosphor (licence MIT, voir `THIRD_PARTY.md`) au lieu de caractères.
+
+### Changements
+- Le panneau de droite n'affiche plus l'éditeur de code des nœuds de code : il garde le bouton « Ouvrir l'éditeur de code » et l'état de la compilation.
+- Le clic droit sur le fond de l'éditeur n'ouvre plus de menu : il sert à la sélection rectangulaire. Les actions de l'ancien menu sont dans la recherche de nœuds (Tab, Maj+A) et dans le menu Édition.
+
+### Corrections
+- Marges : les entrées des menus (barre et menus contextuels) et le texte des champs de saisie ne collent plus aux bords.
+- Liens : un fil supprimé pendant le glissé d'une broche avec une touche de modification ne réapparaît plus à la fin du geste.
+- Liens : un fil repris puis rebranché sur une entrée déjà liée remplace bien l'ancien lien, et un fil reposé sur sa propre entrée n'est plus supprimé.
+- Aperçus : chaque miniature est calculée à la taille de son nœud, un nœud agrandi ne grossit plus toutes les autres.
+- Éditeur de code : moins de calculs refaits à chaque image sur les gros shaders, et une longue ligne défile dans l'éditeur au lieu d'élargir le panneau.
+- Taille des nœuds : tout le cadre suit la taille demandée (l'en-tête ne garde plus la largeur la plus grande atteinte) et la poignée suit la souris quel que soit le zoom.
+
+## [0.5.2] - 2026-12-02
+
+### Améliorations
+- Recherche de nœuds : elle trouve aussi des mots-clés. Taper « export », « enregistrer » ou « mp4 » propose « Sortie fichier vidéo » ; « projecteur », « obs » ou « partage » proposent les autres sorties.
+
+### Corrections
+- Un fichier de textes vide au nom erroné est retiré du catalogue.
+
+## [0.5.1] - 2026-12-02
+
+Version de correction.
+
+### Corrections
+- Export vidéo : sous Linux, le seul encodeur HEVC du ffmpeg fourni (libkvazaar) n'encode que des tailles multiples de 8. Il est maintenant écarté avec un message clair (« la taille doit être un multiple de 8 ») au lieu d'une erreur incompréhensible.
+- Exemples Deus Ex Solaris : le crâne caché dans le plasma est retiré.
+
+### Documentation
+- Barre du haut toujours visible pendant le défilement (recherche à portée de clic), colonne « Sur cette page » plus étroite.
+- Nouvelles illustrations tirées de BEYOND MATTER.
+
+## [0.5.0] - 2026-12-02
+
+Version des nœuds P2 : image avancée, canaux, 3D, caméra, partage d'image et export vidéo.
+
+### Corrections
+- Audio : un xrun (dépassement de tampon, fréquent en loopback WASAPI) ne ferme plus le flux ni ne le rouvre toutes les 2 s ; seules les erreurs fatales le font. Même règle pour la sortie du lecteur audio.
+
+### Ajouts
+- Image : `texture.tile` (tuiles), `texture.remap` (déformation par carte), `texture.channel_mix`, `texture.math`, `texture.luma_blur` (flou par luminance), `texture.convolve` et `texture.optical_flow` (flux optique, avec aperçu et canaux de mouvement).
+- Canaux : `channels.pattern`, `channels.keyframes`, `channels.to_texture`, `channels.spring`, `channels.delay`, `channels.limit`, `channels.switch`, `channels.merge`, `channels.fan`, `channels.keyboard` et `channels.mouse`.
+- 3D : `geometry.line`, `geometry.circle`, `geometry.sweep`, `geometry.extrude`, `geometry.text` (texte en volume) et `geometry.shader_material` ; modes de rendu Fil de fer et Points du matériau ; sortie `depth` du `texture.render3d` et `texture.ssao` (occlusion ambiante).
+- Caméra et cartes d'acquisition HDMI : `texture.camera` (V4L2 sous Linux, Media Foundation sous Windows).
+- Partage d'image : `output.ndi` et `texture.ndi`, `output.spout` et `texture.spout` (Windows), `output.v4l2loopback` (webcam virtuelle sous Linux).
+- Vidéo : `output.file` (enregistrement en direct) et export hors ligne image par image (`projekt --export`, menu Fichier > Exporter la vidéo...), avec le son du lecteur audio et les codecs matériels et logiciels disponibles (`projekt --codecs`).
+- Exemple `examples/v3/p2-showcase.projekt` (texte 3D en fil de fer, SSAO, tuiles, convolution, clés calées sur un lecteur audio, flux optique) et sa capture.
+- Documentation : six nouvelles pages du guide (Image avancée, Canaux avancés, 3D : formes, texte et matériaux, Caméra et carte HDMI, Partager l'image, Enregistrer et exporter une vidéo), catalogue des nœuds régénéré, skill `projekt-vj` mise à jour, test MCP de tous les nouveaux nœuds.
+- Journal `projekt.log` tournant (5 fichiers de 2 Mo) dans le dossier de configuration, niveau réglable par `PROJEKT_LOG`, sans donnée sensible ; diagnostic audio détaillé (hôtes, périphériques, formats, xruns, silence prolongé en loopback avec l'explication du cas ASIO).
+- Menu Aide : « Ouvrir le journal » et « Copier le diagnostic audio ».
+- MCP : `describe_node` d'un `audio.analysis` ou d'un `audio.player` liste les sources avec la valeur exacte de `device`.
+- Analyse audio dans Ableton : le plugin Projekt Link FX analyse le son de sa piste (même code que l'analyse locale, nouvelle crate `projekt-dsp`) et l'envoie par le nouveau message `/projekt/analysis` (contrat Projekt Link version 4, rétrocompatible ; paramètre « Analyse audio », actif par défaut). Le nœud `audio.analysis` gagne la source « Ableton (Projekt Link) » (`source` = 2, paramètre `slot`), proposée dans « Son à analyser » et par l'alerte de silence quand Ableton est connecté : la solution quand Ableton joue par un pilote ASIO. Réinstallez le plugin (case Projekt Link de l'installateur Windows).
+
 ## [0.4.0] - 2026-12-01
 
 **Version avec rupture de compatibilité** : le code et tous les contrats de Projekt passent en anglais. Les textes de l'interface et la documentation restent en français.
@@ -13,17 +103,23 @@ description: Historique des versions de Projekt.
 - Noms techniques en anglais : types de nœuds (`texture.flou` devient `texture.blur`, `audio.lecteur` devient `audio.player`, `sortie.ecran` devient `output.screen`...), paramètres, ports (`entree` et `sortie` deviennent `input` et `output`), canaux (`basses`, `mediums`, `aigus` deviennent `bass`, `mids`, `treble`), types de ports (`Canaux`, `Geometrie`, `Valeur` deviennent `Channels`, `Geometry`, `Value`) et champs JSON des fichiers `.projekt`.
 - Serveur MCP : outils, opérations de `apply_commands`, champs et réponses renommés (`get_canaux` devient `get_channels`, `ajouter_noeud` devient `add_node`, `relier` devient `connect`, `noeud`, `de` et `vers` deviennent `node`, `from` et `to`). La skill `projekt-vj` et le dossier Claude du paquet Windows sont mis à jour : réinstallez-les.
 - Ligne de commande et environnement : `--sans-mcp`, `--sans-mise-a-jour` et `--catalogue-json` deviennent `--no-mcp`, `--no-update` et `--catalog-json` ; `PROJEKT_SANS_GPU`, `PROJEKT_EXEMPLES`, `PROJEKT_MISE_A_JOUR`... deviennent `PROJEKT_NO_GPU`, `PROJEKT_EXAMPLES`, `PROJEKT_UPDATE`... ; `PROJEKT_MCP=non` devient `PROJEKT_MCP=no`.
-- Shaders : `echantillon` devient `sample_texture`, `u.globales` devient `u.globals`, la fonction `materiau` devient `material`, et `effet` devient `effect`.
-- Valeurs de données : le périphérique de l'analyse audio est nommé `system output` et `output: <nom>` dans les fichiers ; l'interface affiche toujours les libellés en français.
+- Shaders : `echantillon` devient `sample_texture`, `u.globales` devient `u.globals`, la fonction `materiau` (matériau de `geometry.material` et `texture.render3d`) devient `material`, et `effet` (ancien code par défaut de `texture.shader`) devient `effect`.
+- Valeurs de données : le périphérique de `audio.analysis` est nommé `system output` (au lieu de `sortie système`) et `output: &lt;nom>` (au lieu de `sortie : &lt;nom>`) dans les fichiers ; l'interface affiche toujours les libellés en français.
 - Plus aucune compatibilité avec l'ancien format : les fichiers de la version 0.3 sont refusés avec un message qui indique la conversion.
 
 ### Migration
-- Les anciens projets (`.projekt` et `.projekt-comp`) se convertissent une fois avec `python3 scripts/migrate-projekt.py --in-place fichier.projekt` (option `--check` pour simuler, `--rename-shader-api` pour le code des shaders). Le contenu (valeurs, noms de nœuds, textes, shaders) n'est pas touché. Voir la page « Migrer un ancien projet » de la documentation.
+- Les anciens projets (`.projekt` et `.projekt-comp`) se convertissent une fois avec `python3 scripts/migrate-projekt.py --in-place fichier.projekt` (option `--check` pour simuler, `--rename-shader-api` pour le code des shaders). Le contenu (noms de nœuds, textes, shaders) n'est pas touché ; seuls les noms de périphériques audio listés plus haut sont convertis. Voir la page « Migrer un ancien projet » de la documentation.
 - Les projets d'exemple livrés sont déjà convertis.
 
 ### Nouveautés
 - Table de traduction de l'interface (`projekt-i18n`) : tous les textes affichés sont dans un catalogue français, le code ne contient que des clés anglaises.
 - Documentation, skill `projekt-vj` et paquet Windows mis à jour avec les nouveaux noms.
+- 17 nouveaux nœuds venus de TouchDesigner :
+  - Image : `texture.bloom` (halo), `texture.hsv` (teinte et saturation), `texture.mirror` (symétries et kaléidoscope), `texture.text` (texte avec contour et ombre), `texture.shape` (cercle, rectangle, polygone, étoile, anneau), `texture.switch` (sélecteur de huit textures avec fondu), `texture.time_cache` (cache temporel, retard et slit-scan).
+  - Projection et analyse : `texture.corner_pin` (coin 4 points), `texture.to_channels` (texture vers canaux).
+  - Canaux : `channels.envelope` (ADSR), `channels.counter` (compteur), `channels.logic` (logique), `channels.beat` (tempo sans Ableton), `channels.midi_in` (contrôleurs MIDI), `channels.osc_in` et `channels.osc_out` (OSC).
+  - Géométrie : `geometry.deform` (bruit, torsion, flexion).
+- Nouvel exemple `p1-showcase.projekt` et pages du guide : Lumière et halo, Texte et formes, Temps et sélection, Projection, Logique et tempo, Contrôleurs MIDI et OSC. La référence des nœuds du site est régénérée.
 
 ## [0.3.1] - 2026-12-01
 
