@@ -45,7 +45,7 @@ Depuis l'interface : **Fichier > Exporter la vidéo...** (fichier de sortie, dur
 En ligne de commande :
 
 ```sh
-projekt --export examples/v3/p2-showcase.projekt clip.mp4 --duration 10 --fps 30 --size 1920x1080
+projekt --export mon-clip.projekt clip.mp4 --duration 10 --fps 30 --size 1920x1080
 ```
 
 Options : `--start <s>` (début en secondes) ou `--position <temps>` (début en noires d'un transport Ableton simulé), `--codec`, `--bitrate`.
@@ -55,13 +55,13 @@ Options : `--start <s>` (début en secondes) ou `--position <temps>` (début en 
 - **Calage sur des temps** : `--position` simule un transport d'Ableton qui joue à 120 BPM à partir de ce temps, pour que les nœuds Ableton suivent aussi.
 - **Déterministe** : deux exports du même projet donnent les mêmes images. Un export annulé ou en échec ne laisse pas de fichier partiel.
 
-## Exemple : exporter le projet p2-showcase
+## Exemple : un export court pour vérifier
 
 ```sh
-projekt --export examples/v3/p2-showcase.projekt p2.mp4 --duration 2 --fps 30 --size 640x360
-ffprobe p2.mp4
+projekt --export examples/v3/demo.projekt demo.mp4 --duration 2 --fps 30 --size 640x360
+ffprobe demo.mp4
 ```
 
-Le fichier fait 2 secondes, 60 images en 640 x 360 à 30 images par seconde, en H.264 avec une piste AAC : le texte 3D tourne au rythme des clés d'animation calées sur le lecteur audio, et la vidéo de flux optique avance avec l'horloge du projet.
+Le fichier fait 2 secondes, 60 images en 640 x 360 à 30 images par seconde, en H.264. Si votre projet contient un Lecteur audio avec un fichier, la vidéo a aussi une piste AAC, et les clés d'animation calées sur le lecteur le suivent image par image.
 
 Voir aussi [Sortie et performance](../sortie-performance/) et [Partager l'image](../partage-image/).

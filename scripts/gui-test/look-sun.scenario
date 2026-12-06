@@ -1,5 +1,5 @@
 # Capture of the editor look on soleil (before / after the visual redesign).
-project examples/v3/soleil.projekt
+project tests/fixtures/soleil.projekt
 wait 4
 key Home
 wait 2

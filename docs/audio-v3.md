@@ -87,8 +87,8 @@ Rappels :
   musique, c'est le lecteur (ou Windows) qui la dirige vers la carte.
 - Si la carte est débranchée ou renommée, le nom devient « (indisponible) » : la reprendre dans la
   liste une fois la carte rebranchée (ou après renommage).
-- Dans le paquet Windows « Deus Ex Solaris », les nœuds `audio.analysis` écoutent par défaut la
-  sortie système ; les avoir réglés sur une sortie précise est donc un choix à faire à la main.
+- Un nœud `audio.analysis` écoute par défaut la sortie système ; le régler sur une sortie précise
+  est un choix à faire à la main.
 
 Point à vérifier sur une vraie machine : la capture par loopback de la carte choisie (la vérification
 faite à ce jour est celle de la compilation croisée et des tests sous Linux ; voir `docs/windows-v3.md`).

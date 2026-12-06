@@ -18,8 +18,6 @@ Vérifiez dans cet ordre :
 5. **Les valeurs sont-elles à zéro ?** Un `factor` de Mélange à 0 ou une `opacity` à 0 cachent l'image. Cliquez sur les nœuds un à un en remontant depuis la sortie : l'aperçu de chaque nœud montre où l'image disparaît.
 6. **Le moteur graphique pose-t-il problème ?** Lancez `projekt --info` (`./projekt.sh --info` sous Linux). Si ça échoue, mettez à jour le pilote de la carte graphique, puis essayez un autre moteur avec `PROJEKT_BACKEND` (voir [Sortie et performance](../sortie-performance/)).
 
-**Cas particulier : un exemple Soleil noir ou orange.** La vidéo `soleil.mp4` n'est pas fournie : voir [Exemples fournis](../exemples/).
-
 ## La vidéo ne se lit pas
 
 - **Le chemin est-il bon ?** `file` est relatif au dossier du projet. Si vous avez déplacé le projet sans la vidéo, le nœud signale « fichier introuvable ». Mettez la vidéo à côté du fichier `.projekt`, ou déposez-la de nouveau dans l'éditeur.

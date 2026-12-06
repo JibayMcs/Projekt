@@ -89,6 +89,6 @@ Les lignes et le masque se jugent à la taille réelle : dans une petite vignett
 4. Pour déformer plutôt que superposer : reliez la vidéo à l'entrée `input` d'un **Déformation par carte** et la sortie `flow` du Flux optique (`encoding` « Coordonnées normalisées (uv) ») à son entrée `map`, avec `strength` autour de 0,3.
 5. Terminez par une **Convolution** en Netteté (`strength` 0,6) pour redonner du contour.
 
-Le projet `examples/v3/p2-showcase.projekt` assemble ce montage avec une scène 3D (voir [Exemples](../exemples/)).
+Ce montage se pose aussi bien sur une scène 3D, comme celle de [3D : formes, texte et matériaux](../3d-formes-texte-materiaux/).
 
 Voir aussi [Vidéo, 3D et datamosh](../video-3d-datamosh/) pour le nœud Vidéo, et la [Référence des nœuds](../../reference/) pour tous les paramètres.

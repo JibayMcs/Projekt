@@ -41,7 +41,7 @@ Versions retenues : wgpu 30, egui/eframe 0.37 (rendu wgpu), egui-snarl 0.13. Ces
 résolvent ensemble (une seule version de wgpu dans l'arbre) ; egui-snarl 0.13 est la version
 la plus récente compatible avec egui 0.37.
 
-Les exemples de la v2 restent dans `examples/` comme référence pour porter les effets.
+Des exemples de la v2, seul `examples/demo/` reste dans le dépôt, comme référence.
 
 ## Compiler
 
@@ -55,7 +55,7 @@ cargo run -p projekt-app -- projet.projekt # lance l'éditeur sur un projet
 cargo run -p projekt-app -- --version      # affiche la version, puis quitte
 cargo run -p projekt-app -- --info         # affiche l'adaptateur GPU choisi, puis quitte
 cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png   # rendu sans fenêtre
-cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt sortie.png --snapshot-position 300
+cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt sortie.png --snapshot-position 300
 ```
 
 `PROJEKT_BACKEND=vulkan|dx12|metal|gl` force le backend graphique, pour la fenêtre comme pour
@@ -163,111 +163,21 @@ bash scripts/video-probe.sh        # sonde de décodage sous Linux, puis sous Wi
 
 ## Exemples
 
-`examples/v3/` contient les projets de référence. Ils s'ouvrent dans l'éditeur, et se rendent
-sans fenêtre avec `--snapshot`.
-
-- `demo.projekt`, `retroaction.projekt`, `glsl.projekt` : les premiers essais de rendu.
-- `pendules-ableton.projekt` : les pendules de la v2 (effet orbitesPendules) recréés en nœuds,
-  pilotés par Ableton Live. Le shader est celui de `glsl.projekt`, mais ses paramètres sont liés
-  à l'état Ableton (Projekt Link) par des liaisons de paramètres :
-  - la position des pendules suit le transport : le paramètre `p1` du nœud GLSL est lié au canal
-    `beats` du nœud `ableton.transport` (la position en noires) ; à 0 les pendules sont alignés
-    et l'image est presque noire ;
-  - une note du slot 1 (nœud `ableton.notes`, mode frappe) donne une impulsion de choc sur les
-    orbites (`p3`) et un flash de luminosité sur la sortie (nœud « Flash ») ;
-  - la macro 1 du slot 1 (nœud `ableton.macros`) règle la traînée : la rétroaction garde une
-    part de l'image précédente (la macro à 0 ne garde aucune traînée, à 1 la traînée est longue).
-
-Rendu sans Live, à une position donnée du transport (arrêté, sans note) :
+`examples/v3/demo.projekt` est le projet d'exemple fourni : un Bruit et un Shader WGSL
+(« Ondes ») mélangés, envoyés vers une Sortie. Il s'ouvre dans l'éditeur et se rend sans fenêtre :
 
 ```
-cargo run -p projekt-app -- --snapshot examples/v3/pendules-ableton.projekt pendules.png --snapshot-position 300
+cargo run -p projekt-app -- --snapshot examples/v3/demo.projekt demo.png
 ```
 
 L'option `--snapshot-position <noires>` simule un transport Ableton arrêté à cette position, comme
 un Live réel le ferait : les nœuds `ableton.*` lisent cet état. Sans l'option, le rendu se fait
-sans état Ableton (valeurs neutres).
+sans état Ableton (valeurs neutres). `--snapshot` signale un nœud en erreur sur stderr
+(avertissement) et rend quand même l'image, au lieu d'échouer.
 
-- `soleil.projekt` : un clip sur la vidéo du Soleil (`examples/v3/media/soleil.mp4`, à télécharger
-  comme indiqué dans `examples/v3/media/LISEZMOI.md`). Le graphe reste lisible grâce à trois
-  composants (sous-graphes) :
-  - « Source (Soleil ou repli) » : la vidéo sur un bruit animé orangé. Sans fichier vidéo, le nœud
-    vidéo signale l'erreur, sa sortie reste transparente et le repli orangé s'affiche seul.
-  - « Lignes de niveau » : contours en lignes de niveau sur la granulation de la source, avec sa
-    propre analyse audio (médiums) qui fait défiler les lignes.
-  - « Disque solaire » : incrustation par luminance qui isole le disque, mélangé à 30 % au rendu.
-
-  Hors composants : une caméra orbitale, un relief 3D en sphère (profondeur = luminance de la
-  source, couleurs = carte de couleurs), des particules émises par les zones brillantes, et un
-  datamosh qui reçoit les vecteurs de mouvement du codec (sortie « mouvement » du composant
-  Source, une cellule de 8 x 8 pixels par vecteur, voir `docs/datamosh.md`). Réactivité : les basses déforment le relief, les médiums font défiler les lignes, et
-  l'attaque des basses déclenche les particules (explosion) et le datamosh (image figée). Ces
-  canaux viennent de `audio.analysis` sur « sortie système ». La carte de couleurs suit la phase
-  de la mesure du transport Ableton (`bar`) : sans Live, elle reste à sa valeur de base.
-
-  Le nœud vidéo est en mode « Calé sur l'horloge du projet » : il attend l'image voulue, donc un
-  rendu hors ligne est déterministe. Pour le rendre sans fenêtre :
-
-  ```
-  cargo run -p projekt-app -- --snapshot examples/v3/soleil.projekt soleil.png
-  ```
-
-  `--snapshot` signale désormais un nœud en erreur sur stderr (avertissement) et rend quand même
-  l'image, au lieu d'échouer : c'est ce qui permet de rendre le repli sans vidéo.
-
-- `systeme-solaire-3d.projekt` : un système solaire en vraie scène 3D (nœuds Scène 3D, sans
-  shader), sur la même idée que `voyage.wgsl` : un voyage dans un système de soleils, piloté par
-  la musique. Le graphe est découpé en composants (sous-graphes), disposé par colonnes selon le même
-  principe que la commande Ranger (`projekt_graph::rangement`) :
-  - « Transport : Ableton, lecteur ou clic » : trois sources de temps en noires (Ableton Live
-    par Projekt Link, Lecteur audio sur `media/musique.mp3`, clic généré à 120 BPM). Une seule
-    est pondérée à 1 (les constantes « Poids … ») ; par défaut c'est Ableton, sans Live la caméra
-    reste immobile. Pour choisir une autre source, mettre 1 sur son poids et 0 sur les deux autres.
-  - « Soleil : vidéo recolorée » : `media/soleil.mp4` passée dans une carte de couleurs
-    (noir, rouge, orange, jaune) ; « Soleil central » en fait l'émission d'une sphère de rayon 2,4.
-  - « Planètes : orbites » (6 sphères en instances sur orbites), « Pendules : 34 billes sur
-    orbites » (34 instances sur orbites), « Lumière du Soleil » (ponctuelle au centre),
-    « Champ d'étoiles » (bruit seuillé, en environnement).
-  - Hors composants : la caméra fait un tour du système en 898 noires ; sa distance suit les
-    basses et son champ l'attaque des basses (coup de zoom) ; son élévation suit les médiums.
-    Le Soleil gonfle avec les basses, le halo du rendu aussi. Les traînées viennent d'une
-    rétroaction de la sortie (persistance de 0,12 s, indépendante de la cadence) éclaircie
-    avec le rendu. La poussière est émise par les parties
-    brillantes du rendu, et explose sur l'attaque des basses.
-
-  Médias : `media/soleil.mp4` est à télécharger comme indiqué dans `examples/v3/media/LISEZMOI.md`
-  (ou à générer, voir plus bas). `media/musique.mp3` est optionnel, mais tant qu'il manque, le
-  nœud « Lecteur audio » signale une erreur (avertissement sur stderr) ; les autres sources
-  restent valides. La vidéo est en mode « Libre » : sur un fichier généré, le mode « Calé sur
-  l'horloge » attendait plus de 10 s la première image à partir d'une position non nulle, et le
-  Soleil restait noir au rendu hors ligne.
-
-  Rendu sans fenêtre à plusieurs positions d'Ableton (le transport est simulé, comme pour les
-  pendules) :
-
-  ```
-  cargo run -p projekt-app -- --snapshot examples/v3/systeme-solaire-3d.projekt systeme.png --snapshot-position 300
-  ```
-
-  Vidéo de remplacement, générée par ffmpeg (1920x1080, 20 s, un disque lumineux bruité) :
-
-  ```sh
-  ffmpeg -f lavfi -i "color=c=black:s=1920x1080:d=20:r=30,geq=lum='clip(230*exp(-pow(hypot(X-960,Y-540)/560,2))+60*random(0)*exp(-pow(hypot(X-960,Y-540)/700,2))+25*sin(hypot(X-960,Y-540)/23+T*2),0,255)':cb=128:cr=128" -c:v libx264 -pix_fmt yuv420p media/soleil.mp4
-  ```
-
-  Vérification : à `--snapshot-position` 0, 150, 300, 600 et 800, les cinq images sont non noires
-  et diffèrent (la caméra tourne). Les rendus ont été faits avec `--release`, sans fenêtre,
-  sur une machine partagée.
-
-Cadence mesurée (1080p, sortie 1920x1080, vidéo H.264 1080p générée par ffmpeg, `--release`,
-300 images après échauffement, une seule mesure sur une machine partagée) : **195 i/s** (datamosh en mode « 1/4 (fin) », alors le défaut ; depuis, le défaut est « 1/8 (rapide) » et la mesure n'a pas été refaite), donc
-temps réel. Avant le réglage du datamosh (estimation de mouvement GPU, blocs 8 x 8, sans
-vecteurs du codec), la même mesure donnait 18 i/s : c'est le goulot de l'estimation, pas le
-reste du graphe (la source seule tourne à plus de 350 i/s).
-
-```
-cargo test -p projekt-engine --release --features video mesure_de_cadence_soleil -- --ignored --nocapture
-```
+Les projets qui servent aux tests (pendules pilotés par Ableton, rétroaction, clip du Soleil,
+scène 3D avec Lecteur audio) sont dans `tests/fixtures/` : ils ne sont pas proposés aux
+utilisateurs.
 
 ## Tests
 

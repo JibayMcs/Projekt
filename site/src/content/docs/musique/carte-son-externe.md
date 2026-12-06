@@ -79,6 +79,6 @@ Rien de sensible n'y figure : pas de contenu de projet, pas de clé, pas de vari
 
 Ce que le journal dit de l'audio : à chaque démarrage et à chaque changement de source, la liste des hôtes (WASAPI, ASIO s'il est présent, ALSA, PulseAudio, PipeWire), des périphériques d'entrée et de sortie (nom exact, format par défaut, périphérique par défaut), la sortie par défaut du système, le périphérique réellement ouvert avec son format, les erreurs d'ouverture, le nombre de **xruns** (dépassements de tampon, passagers : ils ne ferment pas le flux), et toutes les 10 s le niveau reçu. Si une sortie captée en loopback ne reçoit que du silence numérique pendant plus de 10 s, un avertissement explique le cas ASIO ci-dessous.
 
-## Cas du clip Deus Ex Solaris
+## Projet reçu d'une autre machine
 
-Dans le clip d'exemple Deus Ex Solaris, les nœuds d'analyse écoutent par défaut la `sortie système`. Si la musique sort chez vous par une carte externe, réglez leur `device` sur `sortie : <nom de la carte>`.
+Dans un projet qui vient d'ailleurs, les nœuds d'analyse écoutent souvent la `sortie système`. Si la musique sort chez vous par une carte externe, réglez leur `device` sur `sortie : <nom de la carte>`.

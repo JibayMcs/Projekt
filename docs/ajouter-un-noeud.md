@@ -322,7 +322,7 @@ Quand la cible est déjà évaluée (en amont), ou sans cible, l'opérateur gard
 une copie de la source (cible, sinon entrée) et la rend à l'image suivante. La première
 image est l'entrée. Un nœud qui n'est pas dans l'évaluation (non relié à une sortie
 demandée) est ignoré : la cible doit mener à la sortie. `--snapshot` évalue 30 images avant
-de lire le résultat, pour que ces états s'établissent (voir `examples/v3/retroaction.projekt`).
+de lire le résultat, pour que ces états s'établissent (voir `tests/fixtures/retroaction.projekt`).
 
 ### Compute et 3D : passes avancées
 

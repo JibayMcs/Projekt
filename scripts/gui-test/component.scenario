@@ -1,6 +1,6 @@
 # Enters the component "Source (Soleil ou repli)" of the Sun example: its nodes must be visible
 # in the editor (regression of the black editor, fixed by 3e8d809).
-project examples/v3/soleil.projekt
+project tests/fixtures/soleil.projekt
 wait 3
 check-node Source (Soleil ou repli)
 double-click-node Source (Soleil ou repli)

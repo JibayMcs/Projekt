@@ -46,7 +46,7 @@ hors du dépôt).
 
 Claude Desktop ne lance que des serveurs en ligne de commande : on passe par le pont `mcp-remote`
 (Node.js). Guide complet, script d'installation pour Windows et skill `projekt-vj` :
-`paquet/windows/Claude/` (assemblés dans l'archive par `scripts/paquet-windows.sh`).
+`paquet/windows/Claude/` (assemblés dans l'archive Windows par `scripts/paquet-claude.sh`).
 
 ```json
 {"mcpServers": {"projekt": {"command": "cmd", "args": ["/c", "npx", "-y", "mcp-remote", "http://127.0.0.1:47811/mcp"]}}}

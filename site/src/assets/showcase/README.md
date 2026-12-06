@@ -8,10 +8,6 @@ dossier : environ 0,6 Mo.
 
 ## Médias utilisés
 
-- Vidéo du Soleil : `examples/v3/media/soleil.mp4` n'est pas versionné. Pour ces rendus, il est lié depuis
-  le cache local (lecture seule) : `ln -s ~/.cache/projekt/media/soleil.mp4 examples/v3/media/soleil.mp4`
-  (le dossier `media/` est ignoré par git, voir `examples/v3/media/LISEZMOI.md`). Aucun rendu ne repose
-  sur le fond de repli orangé.
 - BEYOND MATTER : `beyond-matter.projekt`, `beyond-matter.wgsl` et `bliss.wav` du projet musical
   (dossier `09-beyond-matter/visuel/projekt`, lecture seule) ont été copiés dans un dossier temporaire
   avant rendu. En mode `--snapshot`, le lecteur audio n'analyse pas `bliss.wav` : les paramètres liés au
@@ -25,7 +21,10 @@ dossier : environ 0,6 Mo.
   - `calme` : p1 0.55, p2 0.3, p3 0.8, p4 0.6, c1 bleu (0.35, 0.6, 1.0).
 
 Le projet Soleil et Deus Ex Solaris ne servent plus d'illustration sur le site (consigne du 02/12/2026) :
-toutes les images de rendu viennent de BEYOND MATTER ou des autres exemples.
+toutes les images de rendu viennent de BEYOND MATTER ou d'anciens exemples. `voyage.projekt` et
+`glsl.projekt` ont depuis été retirés du dépôt (il ne garde que `examples/v3/demo.projekt`) ;
+`retroaction.projekt` est devenu un projet de test, `tests/fixtures/retroaction.projekt`. Les images
+restent, mais `rendu-voyage.webp` et `rendu-glsl.webp` ne peuvent plus être refaites depuis le dépôt.
 
 ## Rendus (sans fenêtre)
 
@@ -36,15 +35,15 @@ configuration de l'utilisateur touchés). La résolution (`resolution` du projet
 
 | Fichier | Projet | Instant (noires) | Rendu | Traitement |
 | --- | --- | --- | --- | --- |
-| `rendu-voyage.webp` | `examples/v3/voyage.projekt` | 96 | 3840x2160 | réduit à 2560 |
+| `rendu-voyage.webp` | `examples/v3/voyage.projekt` (retiré) | 96 | 3840x2160 | réduit à 2560 |
 | `rendu-beyond-matter.webp` | copie de `beyond-matter.projekt`, variante `climax` | 133 | 3840x2160 | réduit à 2560 |
 | `rendu-beyond-matter-dechirure.webp` | copie de `beyond-matter.projekt`, variante `dechirure` | 133 | 1920x1080 | réduit à 1600 |
 | `rendu-beyond-matter-eclats.webp` | copie de `beyond-matter.projekt`, variante `climax2` | 141 | 3840x2160 | réduit à 1920 |
 | `rendu-beyond-matter-double.webp` | copie de `beyond-matter.projekt`, variante `double` | 141 | 3840x2160 | réduit à 1600 |
 | `rendu-beyond-matter-violet.webp` | copie de `beyond-matter.projekt`, variante `violet` | 141 | 3840x2160 | réduit à 1600 |
 | `rendu-beyond-matter-calme.webp` | copie de `beyond-matter.projekt`, variante `calme` | 141 | 3840x2160 | réduit à 1600 |
-| `rendu-retroaction.webp` | `examples/v3/retroaction.projekt` | 48 | 1920x1080 | réduit à 1600 |
-| `rendu-glsl.webp` | `examples/v3/glsl.projekt` | 120 | 1920x1080 | réduit à 1600 |
+| `rendu-retroaction.webp` | `examples/v3/retroaction.projekt` (aujourd'hui `tests/fixtures/`) | 48 | 1920x1080 | réduit à 1600 |
+| `rendu-glsl.webp` | `examples/v3/glsl.projekt` (retiré) | 120 | 1920x1080 | réduit à 1600 |
 
 Conversion : `convert sortie.png [-gravity center -crop 3000x1688+0+0 +repage] -resize <largeur>x -strip
 -quality 80 -define webp:method=6 fichier.webp`.

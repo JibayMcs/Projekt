@@ -35,5 +35,3 @@ Le nœud **Miroir** (`texture.mirror`) a quatre modes (`mode`) : Horizontal, Ver
 3. Reliez le Bloom à un **Miroir** en Kaléidoscope (`segments` 6).
 4. Ajoutez une **Teinte / Saturation** à la suite, et reliez son `hue` à un LFO ou à un canal de musique : les couleurs tournent au rythme du morceau.
 5. Reliez le tout à la **Sortie écran**.
-
-Le projet `p1-showcase.projekt` contient une version de ce montage (voir [Exemples fournis](../exemples/)).

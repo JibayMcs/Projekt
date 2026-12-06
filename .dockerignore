@@ -4,6 +4,6 @@ target/
 **/dist/
 release/
 packages/
-examples/v3/media/
+tests/fixtures/media/
 .ideuh/
 graphify-out/

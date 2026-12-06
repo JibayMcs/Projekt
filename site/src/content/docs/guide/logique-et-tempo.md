@@ -34,4 +34,4 @@ Le **Tempo** (`channels.beat`) donne un tempo sans Ableton, à partir de frappes
 3. Liez le paramètre `index` d'un **Sélecteur de textures** au canal `count_mod` du Compteur.
 4. Reliez trois images aux entrées `input_0`, `input_1` et `input_2` du Sélecteur.
 
-L'image change à chaque temps, en cycle de trois. Le projet `p1-showcase.projekt` fait exactement cela.
+L'image change à chaque temps, en cycle de trois.

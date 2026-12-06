@@ -1,5 +1,5 @@
 # Navigation without breadcrumb: Tree panel, floating Up button, Escape.
-project examples/v3/soleil.projekt
+project tests/fixtures/soleil.projekt
 wait 3
 # Ctrl+E: shows the tree (the left panel shows the library by default).
 key ctrl+e

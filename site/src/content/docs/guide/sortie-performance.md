@@ -91,4 +91,4 @@ Pour vérifier que le choix est pris en compte, lancez d'abord `projekt --info` 
 
 ## Ensuite
 
-Regardez les [exemples fournis](../exemples/) pour voir tout cela dans de vrais projets.
+Ouvrez l'[exemple fourni](../exemples/) pour essayer tout cela sur un vrai projet.

@@ -1,5 +1,5 @@
 # Node text sharpness at zoom 0.5, 1 and 3 (captures), then framing with Home.
-project examples/v3/soleil.projekt
+project tests/fixtures/soleil.projekt
 wait 3
 key Home
 wait 1

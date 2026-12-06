@@ -73,7 +73,7 @@ Les réglages : `persistence` (en secondes, la durée des traînées, de 0 à 10
 4. Reliez la `output` de la Rétroaction à l'entrée `dessous` du Composite (en passant, si vous voulez, par un petit shader qui assombrit l'image de 6 % à chaque tour).
 5. Réglez `persistence` sur 0,5 : les mouvements laissent une queue d'une demi-seconde.
 
-Le plus simple est de partir de l'exemple `examples/v3/retroaction.projekt` : un disque tourne, et sa trace est atténuée et légèrement tournée à chaque image. Ouvrez-le et regardez comment la Rétroaction est reliée.
+Pour une traînée qui tourne, glissez entre la Rétroaction et le Composite un shader qui atténue l'image et la fait pivoter un peu à chaque tour : un disque qui tourne laisse alors une trace en spirale.
 
 ## Datamosh
 

@@ -2,8 +2,8 @@
 project scripts/gui-test/redesign-empty.projekt
 wait 3
 move 640 420
-drop examples/v3/audio/ton.wav
+drop tests/fixtures/audio/ton.wav
 wait 2
 move 700 560
-drop examples/coin/mask.png
+drop examples/demo/mask.png
 wait 2

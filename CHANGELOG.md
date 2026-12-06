@@ -4,6 +4,23 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.7.0] - 2026-12-06
+
+### Nouveautés
+- Nuages de points : **Import nuage de points** (PLY, XYZ/PTS/TXT/CSV, LAS/LAZ), **Import OBJ** texturé (exports Meshroom), **Mesh vers points**, **Décimer des points**, **Recadrer des points** (boîte, sphère, cylindre, plan, bord progressif), **Coloration de points** (unie, dégradé selon la hauteur, la distance ou un axe, texture projetée), **Bruit de points**, **Dispersion de points** et **Balayage lidar**.
+- Gaussian splats : **Import Gaussian splats** (.ply, .splat, .spz) avec axe vertical détecté automatiquement et taille normalisée, rendu des splats triés dans le **Rendu 3D**, aperçu du nuage dans le nœud.
+- Déformations sur la carte graphique : Bruit, Dispersion et Coloration de points s'appliquent pendant le rendu, sur les points comme sur les splats, sans recalculer le nuage à chaque image. Un nuage d'un million de points animé reste fluide.
+- Mains : **Leap Motion** (Ultraleap) et **Suivi des mains** par caméra (IA locale), avec des canaux communs (positions, ouverture, pincement, gestes) et un squelette affichable. Un mode démonstration fonctionne sans capteur.
+- MIDI : nœud **Sortie MIDI** (port virtuel ou port existant) pour piloter un logiciel ou un instrument depuis les canaux de Projekt.
+- Ableton : nœud **Contrôle Ableton** et plugin Projekt Link Control, pour piloter les paramètres de Live depuis Projekt (association en MIDI Map, cadence et zone morte réglables).
+- Image : nœud **Écran CRT** (courbure, lignes de balayage, masque, coins arrondis).
+
+### Changements
+- Exemples : seul le projet `demo.projekt` est livré. Les autres exemples sont retirés.
+
+### Corrections
+- Points : plus de plantage sur les très gros nuages (le rendu garde un point sur N au-delà de la limite de la carte graphique), et rendu et aperçus des nuages animés environ 3 fois plus rapides.
+
 ## [0.6.1] - 2026-12-03
 
 Version de correction.

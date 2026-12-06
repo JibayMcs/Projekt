@@ -133,9 +133,8 @@ jobs:
           # Bibliothèques ffmpeg (liens symboliques conservés), sans les outils ni les en-têtes.
           cp -a "$FFMPEG_DIR"/lib/libav*.so* "$FFMPEG_DIR"/lib/libsw*.so* "$D/lib/"
           cp "$FFMPEG_DIR/LICENSE.txt" "$D/LICENSE-ffmpeg.txt"
-          # Examples sans media (vidéos et sons volumineux, non livrés).
+          # Exemple livré : le projet de démonstration.
           cp -r examples/v3 "$D/examples/v3"
-          rm -rf "$D/examples/v3/media"
           cat > "$D/projekt.sh" <<'LANCEUR'
           #!/bin/sh
           # Lance Projekt avec les bibliothèques ffmpeg livrées dans lib/.
@@ -165,7 +164,7 @@ jobs:
             projekt                  l'application (interface, GPU via wgpu)
             lib/                     ffmpeg (build LGPL, bibliothèques partagées) : lecture vidéo
             LICENSE-ffmpeg.txt       licence de ffmpeg
-            examples/v3/             projets d'exemple (sans les médias volumineux)
+            examples/v3/             projet de démonstration (demo.projekt)
             share/                   entrée projekt.desktop et icônes hicolor (à copier dans ~/.local/share)
 
           Installation (facultative, sans sudo) :

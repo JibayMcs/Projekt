@@ -1,4 +1,4 @@
-project examples/v3/pendules-ableton.projekt
+project tests/fixtures/pendules-ableton.projekt
 wait 5
 right-click 700 400
 wait 1

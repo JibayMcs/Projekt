@@ -1,5 +1,5 @@
 # UX redesign: context menus (background, node, wire), help, library and drag to the editor.
-project examples/v3/scene-3d-audio.projekt
+project tests/fixtures/scene-3d-audio.projekt
 wait 4
 right-click 700 200
 wait 1

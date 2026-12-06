@@ -1,6 +1,6 @@
 # Preview modes and pause (see docs/gui-test.md, "Modes d'aperçu"). Toolbar at y = 48:
 # "Tous en temps réel" x=233, "Sortie seule" x=344, "Au survol" x=428, "Figés" x=491, pause button x=22.
-project examples/v3/soleil.projekt
+project tests/fixtures/soleil.projekt
 wait 3
 click 233 48
 wait 2

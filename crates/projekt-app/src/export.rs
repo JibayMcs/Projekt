@@ -600,7 +600,7 @@ mod tests {
             eprintln!("test skipped: ffprobe unavailable");
             return;
         }
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/v3");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures");
         let graph = Graph::from_json(&std::fs::read_to_string(root.join("scene-3d-audio.projekt")).unwrap()).unwrap();
         let folder = std::env::temp_dir().join(format!("projekt-export-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

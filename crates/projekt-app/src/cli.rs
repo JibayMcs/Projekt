@@ -394,7 +394,7 @@ mod tests {
 
     #[test]
     fn ableton_pendulums_example_renders_at_nonzero_position() {
-        let g = Graph::from_json(include_str!("../../../examples/v3/pendules-ableton.projekt")).unwrap();
+        let g = Graph::from_json(include_str!("../../../tests/fixtures/pendules-ableton.projekt")).unwrap();
         let img = match render_at_position(&g, 300.0, None) {
             Ok(img) => img,
             Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
@@ -408,7 +408,7 @@ mod tests {
 
     #[test]
     fn feedback_example_shows_trails() {
-        let g = Graph::from_json(include_str!("../../../examples/v3/retroaction.projekt")).unwrap();
+        let g = Graph::from_json(include_str!("../../../tests/fixtures/retroaction.projekt")).unwrap();
         let (single, trails) = match (render_images(&g, 1.0, 1), render(&g, 1.0)) {
             (Ok(a), Ok(b)) => (a, b),
             (Err(e), _) | (_, Err(e)) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {

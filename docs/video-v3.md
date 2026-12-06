@@ -278,9 +278,8 @@ décode la même vidéo sans erreur) ; à relancer après correction de la liais
 ## Vidéo UHD du Soleil (NASA SDO / SVS) : formats 10 bits, ProRes, mouvement
 
 Cible : lire sans à-coups les vidéos UHD du Soleil de la NASA (souvent H.264 4K 8 bits, HEVC 4K
-10 bits, ou ProRes 422 4K en `.mov`). Où les télécharger et sous quel nom :
-`examples/v3/media/LISEZMOI.md` (fichier attendu : `examples/v3/media/soleil.mp4`, dossier
-`media/` ignoré par git).
+10 bits, ou ProRes 422 4K en `.mov`). Pour les essais, le projet de test `tests/fixtures/soleil.projekt` attend la vidéo dans
+`tests/fixtures/media/soleil.mp4` (dossier `media/` ignoré par git).
 
 ### Formats pris en charge
 

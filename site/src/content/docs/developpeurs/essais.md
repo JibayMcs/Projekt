@@ -19,8 +19,8 @@ Les tests qui ont besoin d'un GPU échouent s'il n'y en a pas. Sur une machine s
 ## Rendre un projet sans fenêtre
 
 ```sh
-projekt --snapshot examples/v3/soleil.projekt rendu.png
-projekt --snapshot examples/v3/pendules-ableton.projekt rendu.png --snapshot-position 16
+projekt --snapshot examples/v3/demo.projekt rendu.png
+projekt --snapshot tests/fixtures/pendules-ableton.projekt rendu.png --snapshot-position 16
 ```
 
 `--snapshot` rend la sortie d'un projet dans un PNG, sans ouvrir de fenêtre, puis quitte.

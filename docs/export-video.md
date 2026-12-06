@@ -83,7 +83,7 @@ Ableton…). Un nouveau clic ferme le fichier.
 projekt --export <projet> <sortie> --duration <s> --fps <n> --size <LxH> \
         [--start <s>] [--position <temps>] [--codec <codec>] [--bitrate <Mbit/s>]
 
-projekt --export examples/v3/scene-3d-audio.projekt clip.mp4 --duration 30 --fps 60 --size 3840x2160
+projekt --export tests/fixtures/scene-3d-audio.projekt clip.mp4 --duration 30 --fps 60 --size 3840x2160
 ```
 
 La même chose depuis l'interface : **Fichier > Exporter la vidéo…** (fichier de sortie, durée,

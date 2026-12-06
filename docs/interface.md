@@ -102,8 +102,8 @@ Les valeurs sont bornées (160 à 700 px) : un fichier abîmé ne casse pas l'in
 Les nœuds Géométrie (catégorie « Geometrie » du registre) ont la couleur de la catégorie 3D, et leur aperçu
 est la sortie `apercu` (ombré ou fil de fer). Le Lecteur audio garde la couleur Audio et montre sa
 position : barre de progression et `Lecture m:ss / m:ss` dans le nœud. `value.lfo` (catégorie « Valeur »)
-prend la couleur Canaux. L'exemple `examples/v3/scene-3d-audio.projekt` réunit une scène 3D pilotée par
-un Lecteur audio (`examples/v3/audio/ton.wav`).
+prend la couleur Canaux. Le projet de test `tests/fixtures/scene-3d-audio.projekt` réunit une scène 3D pilotée par
+un Lecteur audio (`tests/fixtures/audio/ton.wav`).
 
 ## Captures avant / après
 

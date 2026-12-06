@@ -31,7 +31,7 @@ Copiez le dossier `projekt-vj` (celui qui contient `SKILL.md`) dans le dossier `
 
 ## Donner le contexte d'un projet
 
-La skill est générale. Pour un clip précis, ajoutez un fichier d'explications : rôle de chaque nœud, intentions artistiques, règles à respecter. Le clip d'exemple Deus Ex Solaris en fournit un, `CLAUDE.md`, qui décrit le graphe nœud par nœud, les paramètres du shader principal et la structure du morceau.
+La skill est générale. Pour un clip précis, ajoutez un fichier d'explications : rôle de chaque nœud, intentions artistiques, règles à respecter. Écrivez-le dans un fichier `CLAUDE.md` à côté du projet : par exemple le graphe nœud par nœud, les paramètres du shader principal et la structure du morceau.
 
 - **Claude Code** lit ce fichier automatiquement quand vous ouvrez le dossier.
 - **Claude Desktop** : créez un **Projet** et collez le contenu du fichier dans ses **instructions**.

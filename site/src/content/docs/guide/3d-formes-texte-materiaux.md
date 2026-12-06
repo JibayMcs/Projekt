@@ -45,8 +45,8 @@ Le **Rendu 3D** a une seconde sortie `depth` : la distance de chaque pixel, de 0
 3. Les deux vers `object1` et `object2` d'un **Rendu 3D** (`distance` 5, `elevation` 12).
 4. La sortie `output` vers l'entrée `image` d'une **Occlusion ambiante**, la sortie `depth` vers son entrée `depth` (`radius` 0,7, `intensity` 1,6).
 
-Le tore plein reçoit des ombres de contact ; le texte, en fil de fer, reste net. C'est la partie 3D de `examples/v3/p2-showcase.projekt`.
+Le tore plein reçoit des ombres de contact ; le texte, en fil de fer, reste net.
 
-![Le projet p2-showcase](../../../assets/guide/p2-showcase.png)
+![Un « P2 » en fil de fer devant un tore, avec occlusion ambiante](../../../assets/guide/p2-showcase.png)
 
 Voir aussi [Vidéo, 3D et datamosh](../video-3d-datamosh/) et [Image avancée](../image-avancee/).

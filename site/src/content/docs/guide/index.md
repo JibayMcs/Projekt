@@ -29,7 +29,7 @@ Si vous découvrez Projekt, suivez les trois premières pages dans l'ordre. Elle
 - [Partager l'image : NDI, Spout, v4l2loopback](./partage-image/) : Resolume, OBS, visio.
 - [Enregistrer et exporter une vidéo](./enregistrer-exporter-video/) : en direct ou hors ligne.
 - [Sortie et performance](./sortie-performance/) : l'écran, le projecteur, la fluidité.
-- [Exemples fournis](./exemples/) : ce que montrent les projets livrés avec Projekt.
+- [Exemple fourni](./exemples/) : ce que montre le projet livré avec Projekt.
 - [Questions fréquentes et dépannage](./depannage/) : écran noir, vidéo muette, pas de son analysé.
 
 ## Et la musique ?

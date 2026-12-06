@@ -123,4 +123,4 @@ Si vous avez un code Shadertoy, la fonction `void mainImage(out vec4 fragColor, 
 
 ## Aller plus loin
 
-Les projets `examples/v3/demo.projekt` (shader « Ondes »), `retroaction.projekt` (disque et traînée) et `glsl.projekt` (le nœud GLSL) contiennent des shaders complets à lire et à modifier. Voir [Exemples fournis](../exemples/).
+Le projet `examples/v3/demo.projekt` contient un shader complet, « Ondes », à lire et à modifier. Voir [Exemple fourni](../exemples/).

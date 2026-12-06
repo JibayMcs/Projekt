@@ -114,7 +114,7 @@ Pour lister les nœuds relevés à la main : `python3 -I scripts/gui-test/node.p
 
 ## Scénarios fournis
 
-Sauf mention contraire, les scénarios utilisent `examples/v3/soleil.projekt`.
+Sauf mention contraire, les scénarios utilisent `tests/fixtures/soleil.projekt`.
 
 - `scripts/gui-test/points-render.scenario` (projet `points/points.projekt`) : importe un petit nuage
   de points PLY (`points/cloud.ply`) et un petit PLY 3DGS (`points/splats.ply`), chacun passé par
@@ -141,7 +141,7 @@ Sauf mention contraire, les scénarios utilisent `examples/v3/soleil.projekt`.
   Soleil (vidéo), Vidéo sur le repli, mouvement) sont visibles dans l'éditeur. C'est la
   régression de l'éditeur noir, corrigée par 3e8d809. Le fil d'Ariane affiche « Projet › Source
   (Soleil ou repli) ». Le nœud « Soleil (vidéo) » porte une erreur ffmpeg (« No such file ») :
-  c'est normal, le dossier `examples/v3/media/` n'est pas dans le dépôt.
+  c'est normal tant que la vidéo `tests/fixtures/media/soleil.mp4` manque (dossier ignoré par git).
 - `scripts/gui-test/zoom-sharp.scenario` : captures à zoom 0,5, 1 (atteints à 25 % près) et 3, puis
   `Home`. C'est le scénario de netteté du texte (voir « Zoom net »).
 - `scripts/gui-test/measure.scenario`, `measure-wheel.scenario`, `measure-branches.scenario` : zooms
@@ -196,7 +196,7 @@ garder des positions cohérentes :
 - Les tailles fixes dessinées dans les corps de nœud (miniatures, courbes, contours d'erreur) sont
   multipliées par 3 (`THUMBNAIL * SCALE_EDITOR`).
 
-Captures (`scripts/gui-test/zoom-sharp.scenario`, projet `examples/v3/soleil.projekt`) : le texte et les
+Captures (`scripts/gui-test/zoom-sharp.scenario`, projet `tests/fixtures/soleil.projekt`) : le texte et les
 broches sont nets à 3 (`docs/gui-test/zoom-3.png`) et à 0,85 (`zoom-1.png`) ; à 0,54
 (`zoom-0.5.png`) le texte est réduit, donc petit, sans flou d'agrandissement. Le cadre créé par le
 menu « Ajouter un cadre » à zoom 2 apparaît exactement à l'emplacement du menu : le menu d'ajout
@@ -306,7 +306,7 @@ Mesure avec `PROJEKT_PROFILE=1` (médiane des images après les deux premières 
 interaction de 12 s, Xvfb, machine partagée (mesures bruitées, les écarts de quelques dixièmes de
 ms ne sont pas significatifs).
 
-`examples/v3/soleil.projekt` (deux passages par mode) :
+`tests/fixtures/soleil.projekt` (deux passages par mode) :
 
 | Mode | Évaluation (ms CPU) | Image (ms CPU) | Nœuds recalculés/image |
 | --- | --- | --- | --- |

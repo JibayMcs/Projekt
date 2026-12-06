@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn the_repository_examples_are_found() {
         let e = examples(50);
-        assert!(e.iter().any(|(n, _)| n == "Soleil"), "{e:?}");
+        assert!(e.iter().any(|(n, _)| n == "Demo"), "{e:?}");
         assert!(e.iter().all(|(_, p)| p.is_file()));
     }
 

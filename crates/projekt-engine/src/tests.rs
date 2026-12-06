@@ -594,7 +594,7 @@ fn two_instances_of_a_component_each_have_their_own_state() {
 fn ableton_pendulums_follow_the_position_and_flash() {
     use std::time::{Duration, Instant};
     let Some(mut e) = engine() else { return };
-    let g = Graph::from_json(include_str!("../../../examples/v3/pendules-ableton.projekt")).unwrap();
+    let g = Graph::from_json(include_str!("../../../tests/fixtures/pendules-ableton.projekt")).unwrap();
     let output = g.nodes().find(|n| n.kind == "output.screen").unwrap().id;
     let t0 = Instant::now();
     // Frame after 30 evaluated frames, with the transport stopped at `beats` and the `messages` received.
@@ -631,7 +631,7 @@ fn ableton_pendulums_follow_the_position_and_flash() {
 
 /// Project `soleil.projekt`: video of the Sun (`media/soleil.mp4`), contours, 3D relief, particles,
 /// datamosh, overlay, reactive to audio and Ableton.
-const SUN: &str = include_str!("../../../examples/v3/soleil.projekt");
+const SUN: &str = include_str!("../../../tests/fixtures/soleil.projekt");
 
 /// Average luminance (0 to 255) of the image, RGB channels.
 fn average_luma(img: &image::RgbaImage) -> f64 {

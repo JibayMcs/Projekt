@@ -340,12 +340,12 @@ mod tests {
         assert_eq!(g, before);
     }
 
-    /// The v3 examples: after arranging all levels, no node overlaps.
+    /// The v3 example and the test projects: after arranging all levels, no node overlaps.
     #[test]
-    fn v3_examples_have_no_overlap_after_arranging() {
-        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/v3");
+    fn v3_projects_have_no_overlap_after_arranging() {
+        let dirs = [concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/v3"), concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures")];
         let mut found = 0;
-        for input in std::fs::read_dir(dir).unwrap() {
+        for input in dirs.iter().flat_map(|dir| std::fs::read_dir(dir).unwrap()) {
             let path = input.unwrap().path();
             if path.extension().is_none_or(|e| e != "projekt") {
                 continue;
@@ -361,6 +361,6 @@ mod tests {
                 assert_no_overlap(&rects);
             }
         }
-        assert!(found >= 5, "exemples v3 introuvables dans {dir}");
+        assert!(found >= 5, "v3 projects not found in {dirs:?}");
     }
 }

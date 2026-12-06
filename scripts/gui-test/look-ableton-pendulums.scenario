@@ -1,5 +1,5 @@
 # Capture of the editor look on pendules-ableton (before / after the visual redesign).
-project examples/v3/pendules-ableton.projekt
+project tests/fixtures/pendules-ableton.projekt
 wait 4
 key Home
 wait 2

@@ -1,8 +1,7 @@
 #!/bin/sh
 # Assemble le dossier « Claude » du paquet Windows (Claude Desktop) : README, configuration
 # d'exemple, script d'installation PowerShell et la skill projekt-vj (dossier skills/projekt-vj,
-# et archive projekt-vj.zip à importer). Utilisé par la CI de release (job Windows) et par
-# scripts/paquet-windows.sh, qui y ajoute les médias du clip.
+# et archive projekt-vj.zip à importer). Utilisé par la CI de release (job Windows).
 #
 # Usage : sh scripts/paquet-claude.sh DESTINATION
 #   DESTINATION ne doit pas exister ; le dossier est créé.

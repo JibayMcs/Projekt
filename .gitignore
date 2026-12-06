@@ -7,10 +7,8 @@ node_modules/
 out/
 release/
 packages/
-# vidéos et médias lourds posés à la main (voir examples/v3/media/LISEZMOI.md) : seul le
-# LISEZMOI des exemples est suivi
-examples/v3/media/*
-!examples/v3/media/LISEZMOI.md
+# vidéos lourdes des projets de test, posées à la main (jamais suivies)
+tests/fixtures/media/
 
 # site de doc : binaires et manifeste posés par la CI
 site/public/telechargements/

@@ -73,22 +73,22 @@ Installation : **Paramètres, Capacités** (ou « Skills »), **Importer une ski
 `projekt-vj.zip`. Les skills doivent être activées dans les paramètres (exécution de code
 activée).
 
-## 4. Le projet Deus Ex Solaris
+## 4. Instructions pour un clip
 
-Pour que Claude connaisse le clip (rôle de chaque nœud, des paramètres p1 à p8, intentions
-artistiques), créer un **Projet** dans Claude Desktop et coller le contenu de
-`Deus Ex Solaris\CLAUDE.md` dans ses **instructions**. (Avec Claude Code, ce fichier est lu
+Pour que Claude connaisse un clip précis (rôle de chaque nœud, paramètres du shader, intentions
+artistiques), créer un **Projet** dans Claude Desktop et écrire ces explications dans ses
+**instructions**. (Avec Claude Code, un fichier `CLAUDE.md` placé dans le dossier du clip est lu
 automatiquement quand on ouvre le dossier.)
 
 ## 5. Essai rapide
 
-Projekt ouvert sur `deus-ex-solaris.projekt`, demander à Claude :
+Projekt ouvert sur un projet (par exemple `examples\v3\demo.projekt`), demander à Claude :
 
 > Décris le graphe ouvert dans Projekt, puis fais une capture de la sortie.
 
 puis par exemple :
 
-> Rends le crâne un peu plus visible pendant les kicks et montre-moi une capture.
+> Rends les ondes plus rapides et montre-moi une capture.
 
 Chaque modification de Claude s'annule avec **Ctrl+Z** dans Projekt (un lot = un Ctrl+Z).
 
