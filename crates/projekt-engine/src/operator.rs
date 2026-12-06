@@ -406,9 +406,17 @@ impl<'a> Context<'a> {
         crate::texture_of(self.states, id)
     }
 
-    /// Geometry received on the `port` input (shared: compare with `Rc::ptr_eq` to know whether
-    /// it changed).
+    /// Geometry received on the `port` input, BAKED: its deformers are applied (see
+    /// [`Geometry::baked`]), so its points are final. Shared: the same input gives the same
+    /// `Rc` (the bake is cached on the received geometry).
     pub fn geometry(&self, port: &str) -> Option<&Rc<Geometry>> {
+        Some(self.inputs.get(port)?.geometry.as_ref()?.baked_ref())
+    }
+
+    /// Geometry received on the `port` input as it is, with its deformers not applied: for the
+    /// nodes that do not read the points (instances, material...) or that append a deformer.
+    /// Compare with `Rc::ptr_eq` to know whether it changed.
+    pub fn geometry_deferred(&self, port: &str) -> Option<&Rc<Geometry>> {
         self.inputs.get(port)?.geometry.as_ref()
     }
 

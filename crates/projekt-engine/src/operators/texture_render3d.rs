@@ -11,10 +11,20 @@
 //! fog and emission still apply): point clouds without normals keep their colors. In Points
 //! mode the vertex alpha fades the points by ordered dithering (objects stay opaque).
 //!
+//! The deformers of a geometry ([`Geometry::deformers`]) run in the object vertex shader
+//! ([`crate::deform_gpu`]): the packed stack is bound at binding [`DEFORM_BINDING`] and applied
+//! to every vertex before the instance transform, in the Surface mode (indexed draw, color
+//! deformers recolor the vertices) and the Points mode. The mesh buffers stay those of the
+//! undeformed mesh, so an animated stack costs no per point work on the CPU. The wireframe
+//! (its vertices are not the mesh vertices) and stacks deeper than
+//! [`crate::deform_gpu::MAX_GPU_DEFORMERS`] draw the CPU bake ([`Geometry::baked`]) instead.
+//!
 //! The Gaussian splats of a geometry ([`Geometry::splats`]) are drawn after all the meshes,
 //! sorted back to front on the GPU, with premultiplied blending and a depth test against the
 //! meshes (no depth writes): see [`crate::splat_render`]. Their instances place them; their
-//! material is ignored; the fog applies; they leave the `depth` output to the meshes.
+//! material is ignored; the fog applies; they leave the `depth` output to the meshes. Their
+//! deformers run in the preprocessing pass of the splat renderer (the cloud is uploaded once),
+//! except for stacks too deep for the GPU, whose bake is drawn.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -26,6 +36,7 @@ use super::scene_3d;
 use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
+use crate::deform_gpu::{MAX_PACKED_WORDS, deform_wgsl};
 use crate::material::{LightKind, Light, Material, RenderMode, ShaderKind};
 use crate::geometry::{Mesh, Vertex};
 use crate::operator::NodeTexture;
@@ -37,6 +48,8 @@ const OBJECTS_MAX: usize = 16;
 /// Diameter in pixels of the points of a point cloud whose material is not in Points mode.
 pub(crate) const CLOUD_POINT_SIZE: f32 = 2.0;
 const LIGHTS_MAX: usize = 4;
+/// Binding of the deformer stack in the object pipelines (group 0).
+const DEFORM_BINDING: u32 = 6;
 
 /// Shared declarations: the scene uniforms (group 0, binding 0).
 const SCENE_WGSL: &str = r#"
@@ -101,7 +114,7 @@ struct ObjectUniforms {
     // x: render mode, y: line width or point diameter in pixels, z: 1 if edges only (wireframe)
     // or round (points), w: size attenuation (points)
     mode: vec4<f32>,
-    // rgb: wireframe color
+    // rgb: wireframe color, w: points mode only, one point drawn every `w` mesh vertices
     wire: vec4<f32>,
     // p1 to p8 of a color shader
     values: array<vec4<f32>, 2>,
@@ -141,7 +154,7 @@ fn luminance(c: vec3<f32>) -> f32 {
 
 @vertex
 fn vs(
-    @location(0) p: vec3<f32>,
+    @location(0) p_in: vec3<f32>,
     @location(1) n: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) m0: vec4<f32>,
@@ -149,9 +162,21 @@ fn vs(
     @location(5) m2: vec4<f32>,
     @location(6) m3: vec4<f32>,
     @location(7) c: vec4<f32>,
-    @location(8) vc: vec4<f32>,
+    @location(8) vc_in: vec4<f32>,
+    @builtin(vertex_index) vi: u32,
     /*VS_PARAMS*/
 ) -> S {
+    // Deformers of the geometry, in the local space of the mesh (an empty stack changes
+    // nothing). Indexed draws: `vi` is the mesh vertex. Points: six vertices per point, one
+    // point kept every `obj.wire.w` mesh vertices.
+    var point = vi;
+    if obj.mode.x > 1.5 {
+        point = (vi / 6u) * u32(obj.wire.w);
+    }
+    let deformed = deform_point(point, p_in, vc_in);
+    let p = deformed.position;
+    // Clamped like the colors of a baked mesh.
+    let vc = clamp(deformed.color, vec4<f32>(0.0), vec4<f32>(1.0));
     let m = mat4x4<f32>(m0, m1, m2, m3);
     // Cofactors of the 3x3 part: the normal stays correct with a non-uniform scale. A zero
     // normal stays zero: the vertex is unlit.
@@ -286,7 +311,7 @@ const COLOR_CALL_WGSL: &str = r#"
 /// corner of the triangle tells the barycentric coordinates, hence the distance to the edges.
 const WIRE_WGSL: [&str; 6] = [
     "@location(4) bary: vec3<f32>,",
-    "@builtin(vertex_index) vi: u32,",
+    "",
     "o.bary = vec3<f32>(f32(vi % 3u == 0u), f32(vi % 3u == 1u), f32(vi % 3u == 2u));",
     r#"
     let fw = fwidth(i.bary);
@@ -309,7 +334,7 @@ const WIRE_WGSL: [&str; 6] = [
 /// square of `obj.mode.y` pixels, divided by `1 + attenuation * distance`.
 const POINTS_WGSL: [&str; 6] = [
     "@location(4) corner: vec2<f32>, @location(5) point_alpha: f32,",
-    "@builtin(vertex_index) vi: u32,",
+    "",
     r#"
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
@@ -334,7 +359,7 @@ const POINTS_WGSL: [&str; 6] = [
 /// Complete WGSL module of an object pipeline: the user code (BEFORE, so that the line numbers
 /// of an error are theirs), the scene, the object, then the variant for the render mode.
 pub(crate) fn object_source(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool) -> String {
-    let mut source = format!("{}\n{}{}", code.unwrap_or(""), SCENE_WGSL, OBJECT_WGSL);
+    let mut source = format!("{}\n{}{}{}", code.unwrap_or(""), SCENE_WGSL, deform_wgsl(0, DEFORM_BINDING), OBJECT_WGSL);
     if code.is_none() {
         source.push('\n');
         source.push_str(if kind == ShaderKind::Color { DEFAULT_COLOR_SHADER } else { DEFAULT_SHADER });
@@ -444,12 +469,18 @@ fn unshared_order(mesh: &Mesh, mode: RenderMode, max_vertices: usize) -> impl It
     let wire = mode == RenderMode::Wireframe;
     let per = if wire { 3 } else { 6 };
     let primitives = if wire { mesh.indices.len() / 3 } else { mesh.vertices.len() };
-    let step = primitives.div_ceil((max_vertices / per).max(1)).max(1);
+    let step = if wire { primitives.div_ceil((max_vertices / per).max(1)).max(1) } else { point_step(primitives, max_vertices) };
     let triangles = wire.then(|| {
         (0..primitives).step_by(step).flat_map(move |t| (0..3).map(move |k| mesh.indices[t * 3 + k] as usize))
     });
     let points = (!wire).then(|| (0..primitives).step_by(step).flat_map(|i| std::iter::repeat_n(i, 6)));
     triangles.into_iter().flatten().chain(points.into_iter().flatten())
+}
+
+/// Points mode: one point drawn every `step` vertices so that six vertices per point stay
+/// within `max_vertices` (the shader recovers the mesh vertex as `(vertex / 6) * step`).
+fn point_step(vertices: usize, max_vertices: usize) -> usize {
+    vertices.div_ceil((max_vertices / 6).max(1)).max(1)
 }
 
 /// Vertices and colors of the wireframe and points modes, in [`unshared_order`].
@@ -458,10 +489,9 @@ fn unshared_streams(mesh: &Mesh, mode: RenderMode, max_vertices: usize) -> (Vec<
         let vertices = unshared_order(mesh, mode, max_vertices).map(|i| mesh.vertices[i]).collect();
         return (vertices, mesh.color_stream(unshared_order(mesh, mode, max_vertices)));
     }
-    // Points: a plain loop, several times faster than the iterator chain on big clouds that
-    // are rebuilt every frame.
+    // Points: a plain loop, several times faster than the iterator chain on big clouds.
     let n = mesh.vertices.len();
-    let step = n.div_ceil((max_vertices / 6).max(1)).max(1);
+    let step = point_step(n, max_vertices);
     let kept = n.div_ceil(step);
     let mut vertices = Vec::with_capacity(kept * 6);
     let mut colors = Vec::with_capacity(kept * 6);
@@ -493,6 +523,38 @@ pub(crate) struct Render3d {
     unshared: Vec<UnsharedMesh>,
     /// GPU caches and sort of the Gaussian splats.
     splats: crate::splat_render::SplatRenderer,
+    /// Deformer stacks, one per draw of the frame (several draws share one submission, so
+    /// they cannot share one buffer), rewritten only when the stack changes.
+    deform_slots: Vec<DeformSlot>,
+}
+
+struct DeformSlot {
+    /// [`MAX_PACKED_WORDS`] words, storage.
+    buffer: wgpu::Buffer,
+    /// The stack last written into `buffer`.
+    packed: Vec<u32>,
+}
+
+/// Empty stack: the header alone.
+const NO_DEFORMERS: [u32; 1] = [0];
+
+/// Render mode of `g`: a point cloud (vertices without triangles) is always drawn as points.
+fn draw_mode(g: &Geometry, m: &Material) -> RenderMode {
+    if g.mesh.is_point_cloud() { RenderMode::Points } else { m.mode }
+}
+
+/// The geometry to draw and its packed stack for the vertex shader: `g` itself with its
+/// deformers, or its CPU bake with an empty stack for the wireframe (its vertices are not the
+/// mesh vertices) and for stacks too deep for the GPU.
+fn deform_plan(g: &Rc<Geometry>, default_material: &Material) -> (Rc<Geometry>, Vec<u32>) {
+    if g.deformers.is_empty() {
+        return (g.clone(), NO_DEFORMERS.to_vec());
+    }
+    let m = g.material.as_deref().unwrap_or(default_material);
+    match crate::deform_gpu::pack(&g.deformers) {
+        Ok(packed) if draw_mode(g, m) != RenderMode::Wireframe => (g.clone(), packed),
+        _ => (g.baked(), NO_DEFORMERS.to_vec()),
+    }
 }
 
 struct UnsharedMesh {
@@ -503,6 +565,8 @@ struct UnsharedMesh {
     /// Colors in the same order (see [`crate::geometry::MeshBuffers::colors`]).
     colors: wgpu::Buffer,
     count: u32,
+    /// Points mode: one point drawn every `step` mesh vertices (see [`point_step`]).
+    step: u32,
     used: bool,
 }
 
@@ -569,6 +633,28 @@ fn with_emission(source: &str, halo: bool, value: &str) -> String {
 }
 
 impl Render3d {
+    /// Writes `packed` into the deformer slot `index` (created if needed, rewritten only when
+    /// the stack changed) and returns `index`.
+    fn deform_slot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, index: usize, packed: &[u32]) -> usize {
+        while self.deform_slots.len() <= index {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("projekt.render3d.deformers"),
+                size: (MAX_PACKED_WORDS * 4) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            // A fresh buffer is zeroed: an empty stack.
+            self.deform_slots.push(DeformSlot { buffer, packed: NO_DEFORMERS.to_vec() });
+        }
+        let slot = &mut self.deform_slots[index];
+        if slot.packed != packed {
+            queue.write_buffer(&slot.buffer, 0, bytemuck::cast_slice(packed));
+            slot.packed.clear();
+            slot.packed.extend_from_slice(packed);
+        }
+        index
+    }
+
     /// Renders the scene into the node's output texture. `objects`: geometries (with their
     /// optional material); `lights`: at most [`LIGHTS_MAX`].
     pub(crate) fn render(
@@ -637,6 +723,7 @@ impl Render3d {
             BindingKind::FilterableTexture,
             BindingKind::FilterableTexture,
             BindingKind::Sampler,
+            BindingKind::Storage { read_only: true },
         ];
 
         struct Draw3d {
@@ -646,6 +733,8 @@ impl Render3d {
             views: [wgpu::TextureView; 3],
             /// Index into `self.unshared` for the wireframe and points modes.
             unshared: Option<usize>,
+            /// Index into `self.deform_slots`.
+            deform: usize,
         }
         for u in &mut self.unshared {
             u.used = false;
@@ -654,7 +743,9 @@ impl Render3d {
         let mut instances = 0usize;
         self.has_shader = false;
         for (index, g) in objects.iter().enumerate() {
-            // Splats alone (empty mesh) are not drawn yet.
+            let (g, packed) = deform_plan(g, &default_material);
+            let g = &g;
+            // Splats alone (empty mesh) are not drawn here.
             if g.instances.is_empty() || g.mesh.vertices.is_empty() {
                 continue;
             }
@@ -662,7 +753,7 @@ impl Render3d {
             let m = g.material.as_deref().unwrap_or(&default_material);
             // A point cloud has no triangle: always points.
             let cloud = g.mesh.is_point_cloud();
-            let mode = if cloud { RenderMode::Points } else { m.mode };
+            let mode = draw_mode(g, m);
             let (point_size, point_round, point_attenuation) = if cloud && m.mode != RenderMode::Points {
                 (CLOUD_POINT_SIZE, true, 0.0)
             } else {
@@ -696,10 +787,13 @@ impl Render3d {
             let unshared = (mode != RenderMode::Surface).then(|| {
                 let found = self.unshared.iter().position(|u| u.mode == mode && Rc::ptr_eq(&u.mesh, &g.mesh));
                 let index = found.unwrap_or_else(|| {
-                    let (vertices, colors) = unshared_streams(&g.mesh, mode, unshared_budget(device));
+                    let budget = unshared_budget(device);
+                    let (vertices, colors) = unshared_streams(&g.mesh, mode, budget);
+                    let step = point_step(g.mesh.vertices.len(), budget) as u32;
                     let (vertex_bytes, color_bytes): (&[u8], &[u8]) = (bytemuck::cast_slice(&vertices), bytemuck::cast_slice(&colors));
-                    // An animated cloud is a new mesh every frame: the buffers of the previous
-                    // frame's mesh are rewritten in place instead of allocating new ones.
+                    // Another mesh in place of one drawn last frame: its buffers are rewritten
+                    // in place instead of allocating new ones. (An animated cloud keeps its
+                    // mesh, its deformers move it in the shader.)
                     let stale = self.unshared.iter().position(|u| {
                         !u.used
                             && u.mode == mode
@@ -712,6 +806,7 @@ impl Render3d {
                         ctx.queue.write_buffer(&u.colors, 0, color_bytes);
                         u.mesh = g.mesh.clone();
                         u.count = vertices.len() as u32;
+                        u.step = step;
                         return i;
                     }
                     let create = |label: &str, bytes: &[u8]| {
@@ -727,6 +822,7 @@ impl Render3d {
                         buffer: create("projekt.unshared_vertices", vertex_bytes),
                         colors: create("projekt.unshared_colors", color_bytes),
                         count: vertices.len() as u32,
+                        step,
                         used: false,
                     });
                     self.unshared.len() - 1
@@ -772,7 +868,7 @@ impl Render3d {
                     m.wire_color[0],
                     m.wire_color[1],
                     m.wire_color[2],
-                    0.0,
+                    unshared.map_or(1.0, |i| self.unshared[i].step as f32),
                     m.shader_params[0],
                     m.shader_params[1],
                     m.shader_params[2],
@@ -791,6 +887,7 @@ impl Render3d {
                     m.shader_colors[1][3],
                 ],
                 unshared,
+                deform: self.deform_slot(device, ctx.queue, draws.len(), &packed),
                 views: [
                     color_tex.unwrap_or_else(empty),
                     emission_tex.unwrap_or_else(empty),
@@ -807,6 +904,12 @@ impl Render3d {
             let view = crate::splat_render::SplatView { camera, viewport: [w, h], fog: r.fog };
             let mut seen: Vec<*const crate::splats::SplatCloud> = Vec::new();
             for g in objects {
+                if g.splats.is_none() {
+                    continue;
+                }
+                // The splat renderer applies the deformers in its preprocessing pass; a stack too
+                // deep for the GPU is baked.
+                let g = if crate::deform_gpu::pack(&g.deformers).is_ok() { g } else { g.baked_ref() };
                 let Some(cloud) = g.splats.as_ref() else { continue };
                 let occurrence = seen.iter().filter(|&&p| std::ptr::eq(p, Rc::as_ptr(cloud))).count();
                 seen.push(Rc::as_ptr(cloud));
@@ -917,6 +1020,7 @@ impl Render3d {
                             Binding::Texture(&d.views[1]),
                             Binding::Texture(&d.views[2]),
                             Binding::Sampler(&sampler),
+                            Binding::Storage(&self.deform_slots[d.deform].buffer),
                         ],
                         &Draw {
                             vertices: &[&shared.buffer, inst, &shared.colors],
@@ -938,6 +1042,7 @@ impl Render3d {
                         Binding::Texture(&d.views[1]),
                         Binding::Texture(&d.views[2]),
                         Binding::Sampler(&sampler),
+                        Binding::Storage(&self.deform_slots[d.deform].buffer),
                     ],
                     &Draw {
                         vertices: &[&buffers.vertices, inst, &buffers.colors],
@@ -1040,11 +1145,12 @@ impl Operator for Render3d {
         let output = ctx.output_texture()?;
         let r = Settings::from_params(&ctx.params);
         let objects: Vec<Rc<Geometry>> = (1..=OBJECTS_MAX)
-            .filter_map(|i| ctx.geometry(&format!("object{i}")).cloned())
+            // Deferred: the deformers run in the vertex shader (see `deform_plan`).
+            .filter_map(|i| ctx.geometry_deferred(&format!("object{i}")).cloned())
             .filter(|g| g.light.is_none())
             .collect();
         let mut lights: Vec<Light> = (1..=LIGHTS_MAX)
-            .filter_map(|i| ctx.geometry(&format!("light{i}")).and_then(|g| g.light))
+            .filter_map(|i| ctx.geometry_deferred(&format!("light{i}")).and_then(|g| g.light))
             .collect();
         if lights.is_empty() && r.default_lighting {
             lights = vec![
@@ -1087,6 +1193,7 @@ operator!("texture.render3d", Render3d);
 mod tests {
     use super::*;
     use crate::Engine;
+    use crate::deform::{BlendMode, ColorBlend, ColorDeform, ColorSource, Deformer, Measure, PointsNoise};
     use crate::tests::*;
     use projekt_graph::{Graph, History, NodeId, ParamValue};
 
@@ -1654,7 +1761,7 @@ mod tests {
     /// units looking at the origin, black background, no halo or MSAA.
     fn render_geometries(e: &Engine, objects: &[Rc<Geometry>], lights: &[Light]) -> image::RgbaImage {
         let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
-        render_geometries_with(e, &mut Render3d::default(), objects, lights, &camera, 1)
+        render_geometries_with(&e, &mut Render3d::default(), objects, lights, &camera, 1)
     }
 
     /// Same as [`render_geometries`] with a camera, a renderer (kept between frames) and samples.
@@ -1988,6 +2095,375 @@ mod tests {
             let what = if turn { "sorted every frame" } else { "still camera, no sort" };
             eprintln!("SPLATS 1080p MSAA x4, 1M splats degree 3, {what}: {ms:.2} ms per frame (GPU + submission)");
             assert!(ms < 1000.0, "the frame must stay reasonable ({ms:.1} ms)");
+        }
+    }
+
+    fn noise_at(time: f32) -> Deformer {
+        Deformer::Noise {
+            noise: PointsNoise { curl: true, amplitude: 0.3, frequency: 1.1, speed: 1.0, seed: 7, axis_amount: [1.0; 3], octaves: 2 },
+            time,
+        }
+    }
+
+    /// Gradient along X from orange to cyan over `[-1, 1]`.
+    fn gradient_along_x() -> Deformer {
+        Deformer::Color(ColorDeform {
+            source: ColorSource::gradient(Measure::Along([1.0, 0.0, 0.0]), &[(0.0, [1.0, 0.4, 0.0, 1.0]), (1.0, [0.0, 0.8, 1.0, 1.0])], (-1.0, 1.0)),
+            blend: ColorBlend { mode: BlendMode::Replace, mix: 1.0, alpha: 1.0 },
+            clear_view_dependent: true,
+        })
+    }
+
+    /// `g` with `stack` recorded, not applied (as the point nodes leave it).
+    fn with_stack(g: Rc<Geometry>, stack: &[Deformer]) -> Rc<Geometry> {
+        stack.iter().fold(g, |g, d| Rc::new(g.with_deformer(g.mesh.clone(), d.clone())))
+    }
+
+    /// Pixels of `a` and `b` that differ by more than `threshold` on a channel.
+    fn differing(a: &image::RgbaImage, b: &image::RgbaImage, threshold: u8) -> usize {
+        a.pixels().zip(b.pixels()).filter(|(p, q)| (0..4).any(|k| p.0[k].abs_diff(q.0[k]) > threshold)).count()
+    }
+
+    fn a_deformed_cloud_drawn_on_the_gpu_looks_like_its_bake(e: &Engine) {
+        let grid = Geometry::from_mesh(point_grid(24, [1.0; 4]));
+        let points = Material { mode: RenderMode::Points, point_size: 3.0, point_round: false, ..Default::default() };
+        let raw = Rc::new(grid.with_material(points));
+        let cloud = with_stack(raw.clone(), &[noise_at(1.7), gradient_along_x()]);
+        assert_eq!(deform_plan(&cloud, &Material::default()).1.len(), 1 + 2 * crate::deform_gpu::RECORD_WORDS, "drawn on the GPU");
+        let gpu = render_geometries(e, &[cloud.clone()], &[]);
+        let cpu = render_geometries(e, &[cloud.baked()], &[]);
+        let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
+        assert!(visible > 24 * 24, "the points are visible ({visible} pixels)");
+        let off = differing(&gpu, &cpu, 8);
+        assert!(off <= visible / 50 + 4, "{off} of {visible} pixels differ from the bake");
+        let unmoved = render_geometries(e, &[raw], &[]);
+        assert!(differing(&gpu, &unmoved, 8) > visible / 4, "the deformers are applied");
+
+        // Surface mode: a color deformer recolors the vertices of a mesh.
+        let mut quad = crate::geometry::plane(2.0, 2.0, 8, 8);
+        for v in &mut quad.vertices {
+            v.position = [v.position[0], -v.position[2], 0.0];
+            v.normal = [0.0, 0.0, 1.0];
+        }
+        let quad = Rc::new(Geometry::from_mesh(quad).with_material(Material { roughness: 1.0, ..Default::default() }));
+        let painted = with_stack(quad, &[gradient_along_x()]);
+        assert!(!painted.mesh.is_point_cloud());
+        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0 };
+        let gpu = render_geometries(e, &[painted.clone()], &[ambient]);
+        let cpu = render_geometries(e, &[painted.baked()], &[ambient]);
+        assert_eq!(differing(&gpu, &cpu, 2), 0);
+        let (left, right) = (gpu.get_pixel(52, 36).0, gpu.get_pixel(76, 36).0);
+        assert!(left[0] > left[2] && right[2] > right[0], "gradient from orange to cyan: {left:?} {right:?}");
+    }
+
+    fn an_animated_cloud_keeps_one_unshared_buffer_across_frames(e: &Engine) {
+        let base = Rc::new(Geometry::from_mesh(point_grid(16, [1.0; 4])));
+        let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
+        let mut renderer = Render3d::default();
+        let mut first: Option<(wgpu::Buffer, wgpu::Buffer)> = None;
+        let mut images = Vec::new();
+        for frame in 0..4 {
+            // A new geometry every frame, as the noise node outputs it: same mesh, new stack.
+            let g = with_stack(base.clone(), &[noise_at(frame as f32 * 0.5)]);
+            images.push(render_geometries_with(e, &mut renderer, &[g], &[], &camera, 1));
+            assert_eq!(renderer.unshared.len(), 1, "frame {frame}");
+            let u = &renderer.unshared[0];
+            assert!(Rc::ptr_eq(&u.mesh, &base.mesh));
+            let buffers = (u.buffer.clone(), u.colors.clone());
+            assert_eq!(first.get_or_insert_with(|| buffers.clone()), &buffers, "frame {frame}: the buffers are kept");
+            assert_eq!(renderer.deform_slots.len(), 1);
+        }
+        assert!(differing(&images[0], &images[3], 8) > 0, "the cloud moves");
+    }
+
+    fn the_wireframe_and_deep_stacks_draw_the_bake(e: &Engine) {
+        let wire = Material { mode: RenderMode::Wireframe, wire_width: 2.0, ..Default::default() };
+        let cube = Rc::new(Geometry::from_mesh(crate::geometry::cube([1.5; 3], 1)).with_material(wire));
+        let painted = with_stack(cube, &[gradient_along_x()]);
+        let (drawn, packed) = deform_plan(&painted, &Material::default());
+        assert!(Rc::ptr_eq(&drawn, &painted.baked()) && drawn.deformers.is_empty());
+        assert_eq!(packed, NO_DEFORMERS);
+        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0 };
+        let gpu = render_geometries(e, &[painted.clone()], &[ambient]);
+        assert_eq!(differing(&gpu, &render_geometries(e, &[painted.baked()], &[ambient]), 0), 0);
+        assert!(count_pixels(&gpu, |p| p[0] > 0) > 50, "the edges are drawn");
+
+        // Deeper than the GPU takes: baked, in every mode.
+        let cloud = Rc::new(Geometry::from_mesh(point_grid(8, [1.0; 4])));
+        let deep = with_stack(cloud.clone(), &vec![noise_at(0.3); crate::deform_gpu::MAX_GPU_DEFORMERS + 1]);
+        let (drawn, packed) = deform_plan(&deep, &Material::default());
+        assert!(Rc::ptr_eq(&drawn, &deep.baked()) && packed == NO_DEFORMERS);
+        assert!(count_pixels(&render_geometries(e, &[deep], &[]), |p| p[0] > 0) > 0);
+        // Within the limit: the geometry itself, with its stack.
+        let shallow = with_stack(cloud, &[noise_at(0.3)]);
+        assert!(Rc::ptr_eq(&deform_plan(&shallow, &Material::default()).0, &shallow));
+    }
+
+    fn material_shaders_still_compile_with_the_deformers(e: &Engine) {
+        let surface = "fn material(s: Surface) -> Surface {\n    var t = s;\n    t.emission = vec3<f32>(0.0, 0.0, 1.0);\n    return t;\n}";
+        assert_eq!(validate_material_shader(e.device(), surface, ShaderKind::Surface), Ok(()));
+        assert_eq!(validate_material_shader(e.device(), DEFAULT_COLOR_SHADER, ShaderKind::Color), Ok(()));
+        let error = validate_material_shader(e.device(), "fn material(s: Surface) -> Surface {\n    return unknown;\n}", ShaderKind::Surface);
+        assert!(error.is_err());
+        // A name the deform snippet declares is a clash: the check compiles the whole object module.
+        let clash = "fn deform_point(index: u32) -> u32 {\n    return index;\n}\nfn material(s: Surface) -> Surface {\n    return s;\n}";
+        assert!(validate_material_shader(e.device(), clash, ShaderKind::Surface).is_err());
+    }
+
+    /// 10 x 10 splats of `degree` 0 or 1 facing the camera, after 50 mesh vertices behind the
+    /// camera (so that the hash index of a splat adds the vertex count to its own index).
+    fn splats_after_vertices(degree: u8) -> Rc<Geometry> {
+        let mut s = crate::splats::SplatCloud::new(degree);
+        let rest: Vec<f32> = (0..9 * usize::from(degree)).map(|k| 0.15 * (k as f32 * 1.3).sin()).collect();
+        for k in 0..100 {
+            let (x, y) = ((k % 10) as f32 / 9.0 * 3.0 - 1.5, (k / 10) as f32 / 9.0 * 1.6 - 0.8);
+            s.push([x, y, 0.0], [0.07; 3], [1.0, 0.0, 0.0, 0.0], 0.9, [0.4, (k % 7) as f32 * 0.1 - 0.3, -0.2], &rest);
+        }
+        let behind = (0..50)
+            .map(|k| crate::geometry::Vertex { position: [k as f32 * 0.01, 0.0, 50.0], normal: [0.0; 3], uv: [0.0; 2] })
+            .collect();
+        Rc::new(Geometry::from_mesh(crate::geometry::Mesh::points(behind, None)).with_splats(Some(Rc::new(s))))
+    }
+
+    fn splat_scatter() -> Deformer {
+        Deformer::Scatter(crate::deform::Scatter {
+            amount: 0.5,
+            distance: 0.6,
+            mode: crate::deform::SCATTER_RANDOM,
+            center: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            turbulence: 0.0,
+            turbulence_scale: 1.0,
+            delay: 0.6,
+            spread: 0.5,
+            seed: 11,
+            gravity: 0.2,
+            shrink: 0.7,
+            fade: 0.6,
+        })
+    }
+
+    fn deformed_splats_look_like_their_bake(e: &Engine) {
+        // The color deformers repaint the degree 0 color on both sides. A repainted splat that
+        // they clear has only that color; the others keep their higher-order terms, which the
+        // GPU shifts linearly and the bake through the sRGB code: the two agree up to the sRGB
+        // curve, which the tolerance of the comparison allows.
+        let solid_multiply = |clear_view_dependent| {
+            vec![noise_at(0.4), Deformer::Color(ColorDeform {
+                source: ColorSource::Solid([0.2, 1.0, 0.4, 1.0]),
+                blend: ColorBlend { mode: BlendMode::Multiply, mix: 0.5, alpha: 0.8 },
+                clear_view_dependent,
+            })]
+        };
+        let stacks = [
+            ("noise, scatter, gradient", 1, vec![noise_at(1.7), splat_scatter(), gradient_along_x()]),
+            ("scatter alone", 1, vec![splat_scatter()]),
+            ("solid multiply at half mix", 0, solid_multiply(true)),
+            ("solid multiply at half mix, degree 3 keeps the terms", 3, solid_multiply(false)),
+            ("solid multiply at half mix, degree 3 clears the terms", 3, solid_multiply(true)),
+            ("gradient at half mix, degree 3 keeps the terms", 3, vec![Deformer::Color(ColorDeform {
+                source: ColorSource::gradient(Measure::Height, &[(-1.0, [0.9, 0.1, 0.0, 1.0]), (1.0, [0.0, 0.2, 1.0, 1.0])], (-1.0, 1.0)),
+                blend: ColorBlend { mode: BlendMode::Replace, mix: 0.5, alpha: 1.0 },
+                clear_view_dependent: false,
+            })]),
+        ];
+        for (name, degree, stack) in stacks {
+            let raw = splats_after_vertices(degree);
+            let unmoved = render_geometries(e, &[raw.clone()], &[]);
+            let g = with_stack(raw.clone(), &stack);
+            let gpu = render_geometries(e, &[g.clone()], &[]);
+            let cpu = render_geometries(e, &[g.baked()], &[]);
+            let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
+            assert!(visible > 400, "{name}: the splats are visible ({visible} pixels)");
+            let off = differing(&gpu, &cpu, 10);
+            assert!(off <= visible / 40 + 4, "{name}: {off} of {visible} pixels differ from the bake");
+            assert!(differing(&gpu, &unmoved, 10) > visible / 10, "{name}: the deformers are applied");
+        }
+    }
+
+    fn an_animated_splat_stack_does_not_upload_the_cloud_again(e: &Engine) {
+        let raw = splats_after_vertices(1);
+        let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
+        let mut renderer = Render3d::default();
+        let mut images = Vec::new();
+        for frame in 0..4 {
+            // A new geometry every frame, as the point nodes output it: same splats, new stack.
+            let g = with_stack(raw.clone(), &[noise_at(frame as f32 * 0.5), gradient_along_x()]);
+            images.push(render_geometries_with(e, &mut renderer, &[g.clone()], &[], &camera, 1));
+            assert!(!g.is_baked(), "frame {frame}: the splats are not baked");
+        }
+        assert_eq!(renderer.splats.uploads, 1, "the cloud is uploaded once");
+        assert_eq!(renderer.splats.sorts, 4, "every new stack is sorted again with its depths");
+        assert!(differing(&images[0], &images[3], 8) > 0, "the splats move");
+
+        // Deeper than the GPU takes: the bake is drawn.
+        let deep = with_stack(raw, &vec![noise_at(0.3); crate::deform_gpu::MAX_GPU_DEFORMERS + 1]);
+        let img = render_geometries_with(e, &mut renderer, &[deep.clone()], &[], &camera, 1);
+        assert!(deep.is_baked() && count_pixels(&img, |p| p[0] > 0) > 100);
+    }
+
+    /// The deformed splat checks share one engine (see [`deformers_run_in_the_vertex_shader`]).
+    #[test]
+    fn splat_deformers_run_in_the_preprocessing_pass() {
+        let Some(e) = engine() else { return };
+        deformed_splats_look_like_their_bake(&e);
+        an_animated_splat_stack_does_not_upload_the_cloud_again(&e);
+    }
+
+    /// CPU time of the node for an animated cloud of 1M points (1080p, Points mode):
+    /// `cargo test -p projekt-engine --lib bench_deformed_cloud_cpu_time -- --ignored --nocapture`.
+    /// Target: under 3 ms per frame (only the stack is uploaded, the points never are).
+    /// The deformer checks share one engine: every GPU test opens its own device and they all
+    /// run at once, so a few more devices can exhaust the memory of a shared GPU.
+    #[test]
+    fn deformers_run_in_the_vertex_shader() {
+        let Some(e) = engine() else { return };
+        a_deformed_cloud_drawn_on_the_gpu_looks_like_its_bake(&e);
+        an_animated_cloud_keeps_one_unshared_buffer_across_frames(&e);
+        the_wireframe_and_deep_stacks_draw_the_bake(&e);
+        material_shaders_still_compile_with_the_deformers(&e);
+    }
+
+    #[test]
+    #[ignore = "measurement, not a check"]
+    fn bench_deformed_cloud_cpu_time() {
+        let Some(e) = engine() else { return };
+        let (device, queue) = (e.device(), e.queue());
+        let mut g = History::new(Graph::new());
+        let r = add_node(&mut g, "texture.render3d");
+        let node = g.graph().node(r).unwrap().clone();
+        let def = projekt_graph::registry().get("texture.render3d");
+        let output = crate::create_texture(device, 1920, 1080, TextureFormat::Rgba16Float, "bench");
+        let base = Rc::new(crate::deform::motion::fixtures::cloud(1_000_000));
+        let camera = Camera::orbit([0.0; 3], 4.0, 20.0, 25.0, 45.0, 1920.0 / 1080.0);
+        let settings = Settings {
+            depth: true,
+            background: [0.0, 0.0, 0.0, 1.0],
+            environment: 1.0,
+            fog: [0.0; 4],
+            halo: 0.0,
+            halo_radius: 16.0,
+            samples: 1,
+            default_lighting: false,
+        };
+        let mut renderer = Render3d::default();
+        let mut resources = crate::operator::Resources::new(device);
+        let mut cpu = Vec::new();
+        for frame in 0..60 {
+            let objects = [with_stack(base.clone(), &[noise_at(frame as f32 / 60.0), gradient_along_x()])];
+            let (inputs, states, waiting) = (Default::default(), Default::default(), Default::default());
+            let mut enc = device.create_command_encoder(&Default::default());
+            let start = std::time::Instant::now();
+            {
+                let mut ctx = Context {
+                    device,
+                    queue,
+                    encoder: &mut enc,
+                    node: r,
+                    params: Params::new(&node, def),
+                    time: 0.0,
+                    dt: 0.0,
+                    output: Some(&output),
+                    project_resolution: [1920, 1080],
+                    project_folder: None,
+                    ableton: None,
+                    inputs: &inputs,
+                    states: &states,
+                    pending: &waiting,
+                    resources: &mut resources,
+                };
+                renderer.render(&mut ctx, &objects, &[], &camera, &settings).expect("render");
+            }
+            // The first frames build the pipeline and the unshared buffers.
+            if frame >= 10 {
+                cpu.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            queue.submit(Some(enc.finish()));
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        }
+        cpu.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = cpu[cpu.len() / 2];
+        eprintln!("DEFORMED CLOUD 1M points 1080p: render node CPU {median:.3} ms per frame (median)");
+        assert!(median < 3.0, "{median:.3} ms");
+    }
+
+    /// End to end, engine and graph: 1M points through noise, scatter, color and a Points material
+    /// into a 1280x720 render, animated over 60 frames. The CPU time of the whole evaluation must
+    /// stay under 8 ms per frame in release (median; every frame is printed). The full frame time,
+    /// waiting for the GPU, gives the frame rate.
+    /// `cargo test --release -p projekt-engine --lib bench_animated_million_point_graph -- --ignored --nocapture`
+    #[test]
+    #[ignore = "performance measurement, run by hand in release"]
+    fn bench_animated_million_point_graph() {
+        const POINTS: usize = 1_000_000;
+        const FRAMES: usize = 60;
+        const WARMUP: usize = 30;
+        let Some(mut e) = crate::tests::exclusive_engine() else { return };
+        e.set_resolution(1280, 720);
+        let mut g = History::new(Graph::new());
+        let sphere = add_node(&mut g, "geometry.sphere");
+        let cloud = add_node(&mut g, "geometry.mesh_to_points");
+        link(&mut g, sphere, cloud, "input");
+        int(&mut g, cloud, "count", POINTS as i32);
+        let noise = add_node(&mut g, "geometry.points_noise");
+        link(&mut g, cloud, noise, "input");
+        param(&mut g, noise, "amplitude", ParamValue::Float(0.2));
+        let scatter = add_node(&mut g, "geometry.points_scatter");
+        link(&mut g, noise, scatter, "input");
+        param(&mut g, scatter, "amount", ParamValue::Float(0.3));
+        let color = add_node(&mut g, "geometry.points_color");
+        link(&mut g, scatter, color, "input");
+        let material = add_node(&mut g, "geometry.material");
+        link(&mut g, color, material, "geometry");
+        int(&mut g, material, "render_mode", 2);
+        let render = add_node(&mut g, "texture.render3d");
+        link(&mut g, material, render, "object1");
+
+        let wait = |e: &Engine| e.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let (mut cpu, mut total) = (Vec::new(), Vec::new());
+        for frame in 0..WARMUP + FRAMES {
+            // The scatter amount moves too, as when audio drives it.
+            let amount = 0.3 + 0.2 * (frame as f32 * 0.2).sin();
+            param(&mut g, scatter, "amount", ParamValue::Float(amount));
+            let start = std::time::Instant::now();
+            let report = e.evaluate(g.graph(), frame as f32 / 60.0, &[render]).unwrap();
+            let submitted = start.elapsed();
+            wait(&e);
+            let done = start.elapsed();
+            // The first frames sample the cloud, build the pipelines and upload the points.
+            if frame >= WARMUP {
+                assert!(report.recomputed.contains(&render), "frame {frame}: the render is redrawn");
+                cpu.push(submitted.as_secs_f64() * 1000.0);
+                total.push(done.as_secs_f64() * 1000.0);
+            }
+        }
+        for n in [sphere, cloud, noise, scatter, color, material, render] {
+            assert_eq!(e.error(n), None);
+        }
+        let out = e.geometry(material).unwrap();
+        assert_eq!((out.vertex_count(), out.deformers.len()), (POINTS, 3));
+        assert!(!out.is_baked(), "the points are never deformed on the CPU");
+        let image = e.read_rgba8(render).unwrap();
+        assert_eq!(image.dimensions(), (1280, 720));
+        assert!(bright_pixels(&e, render) > 10_000, "the cloud is drawn");
+
+        for (frame, (c, t)) in cpu.iter().zip(&total).enumerate() {
+            eprintln!("frame {frame:2}: evaluation CPU {c:.3} ms, with the GPU {t:.3} ms");
+        }
+        let stats = |v: &[f64]| {
+            let mut sorted = v.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            (v.iter().sum::<f64>() / v.len() as f64, sorted[sorted.len() / 2], sorted[sorted.len() - 1])
+        };
+        let (mean, median, max) = stats(&cpu);
+        eprintln!("1M ANIMATED POINTS 720p, evaluation CPU: mean {mean:.3} ms, median {median:.3} ms, max {max:.3} ms");
+        let (mean, frame_median, max) = stats(&total);
+        eprintln!(
+            "1M ANIMATED POINTS 720p, CPU + GPU: mean {mean:.3} ms, median {frame_median:.3} ms, max {max:.3} ms ({:.0} frames/s)",
+            1000.0 / frame_median
+        );
+        if !cfg!(debug_assertions) {
+            assert!(median < 8.0, "evaluation CPU {median:.3} ms per frame");
         }
     }
 

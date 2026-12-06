@@ -16,6 +16,9 @@
 //! draws it as points. Its vertices may carry a color ([`Mesh::colors`]) and a zero normal (an
 //! unlit point, see `texture.render3d`). A geometry may also carry Gaussian splats
 //! ([`Geometry::splats`], see [`crate::splats`]), in the same local space as the mesh.
+//!
+//! Deformers: a geometry may carry a stack of point edits not applied yet
+//! ([`Geometry::deformers`], see [`crate::deform`]); [`Geometry::baked`] applies them.
 
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -24,6 +27,7 @@ use std::rc::Rc;
 
 use wgpu::util::DeviceExt;
 
+use crate::deform::Deformer;
 use crate::material::{Light, Material};
 use crate::splats::{MAX_SPLATS, SplatCloud};
 use crate::render3d::{Mat4, identity, multiply};
@@ -258,6 +262,16 @@ pub struct Geometry {
     /// Gaussian splats, in the local space of the mesh (the instances place them too). Not
     /// drawn by `texture.render3d` yet.
     pub splats: Option<Rc<SplatCloud>>,
+    /// Point edits recorded but not applied to `mesh` and `splats` (empty for most geometries),
+    /// applied in order by [`Geometry::baked`]. They work in the local space of the mesh and
+    /// index the points like [`crate::points`]: nodes that only change the instances, the
+    /// material or the light carry them along.
+    pub deformers: Rc<[Deformer]>,
+    /// A geometry whose stack is a prefix of `deformers` and whose points, once baked, are
+    /// those of this one before the remaining deformers: its bake is reused (see
+    /// [`Geometry::baking_from`]).
+    bake_source: Option<Rc<Geometry>>,
+    baked: OnceCell<Rc<Geometry>>,
     gpu_instances: OnceCell<wgpu::Buffer>,
 }
 
@@ -268,7 +282,18 @@ impl Geometry {
     }
 
     pub fn with_instances(mesh: Rc<Mesh>, instances: Vec<Instance>) -> Self {
-        Self { mesh, instances, material: None, light: None, shape: None, splats: None, gpu_instances: OnceCell::new() }
+        Self {
+            mesh,
+            instances,
+            material: None,
+            light: None,
+            shape: None,
+            splats: None,
+            deformers: Rc::new([]),
+            bake_source: None,
+            baked: OnceCell::new(),
+            gpu_instances: OnceCell::new(),
+        }
     }
 
     /// A splat cloud alone: empty mesh, one white identity instance.
@@ -282,13 +307,67 @@ impl Geometry {
         self
     }
 
-    /// Takes the material, the light and the splats from `other` (for nodes that rebuild the
-    /// instances or the mesh: the splats follow, untouched).
+    /// Takes the material, the light, the splats and the deformers from `other` (for nodes that
+    /// rebuild the instances or the mesh: the splats follow, untouched). A node that rebuilds
+    /// the points reads a baked geometry, whose stack is empty.
     pub fn inheriting_from(mut self, other: &Geometry) -> Self {
         self.material = other.material.clone();
         self.light = other.light;
         self.splats = other.splats.clone();
+        self.deformers = other.deformers.clone();
         self
+    }
+
+    /// Declares that the points of this geometry are those of `source` followed by the
+    /// deformers of this one beyond the stack of `source` (same vertices and splats, or a point
+    /// cloud of the same vertices): its bake then starts from the bake of `source` instead of
+    /// starting over. For nodes that only change the instances, the material or the stack.
+    pub fn baking_from(mut self, source: &Rc<Geometry>) -> Self {
+        if !source.deformers.is_empty() {
+            self.bake_source = Some(source.clone());
+        }
+        self
+    }
+
+    pub(crate) fn bake_source(&self) -> Option<&Rc<Geometry>> {
+        self.bake_source.as_ref()
+    }
+
+    /// Same instances, material, light, splats, outline and deformers, sharing everything.
+    pub fn passed_through(self: &Rc<Self>) -> Self {
+        let mut out = Self::with_instances(self.mesh.clone(), self.instances.clone()).inheriting_from(self);
+        out.shape = self.shape.clone();
+        out.baking_from(self)
+    }
+
+    /// Same geometry with `mesh` (the same vertices, possibly as a point cloud) and one more
+    /// deformer: O(1) in the number of points. The outline is dropped.
+    pub fn with_deformer(self: &Rc<Self>, mesh: Rc<Mesh>, deformer: Deformer) -> Self {
+        debug_assert_eq!(mesh.vertices.len(), self.mesh.vertices.len());
+        let mut out = Self::with_instances(mesh, self.instances.clone()).inheriting_from(self);
+        out.deformers = self.deformers.iter().cloned().chain(std::iter::once(deformer)).collect();
+        out.bake_source = Some(self.clone());
+        out
+    }
+
+    /// The geometry with its deformers applied on the CPU (see [`crate::deform::bake`]),
+    /// computed once per geometry. A geometry without deformers is its own bake.
+    pub fn baked(self: &Rc<Self>) -> Rc<Geometry> {
+        self.baked_ref().clone()
+    }
+
+    /// [`Geometry::baked`], borrowed.
+    pub fn baked_ref(self: &Rc<Self>) -> &Rc<Geometry> {
+        if self.deformers.is_empty() {
+            return self;
+        }
+        self.baked.get_or_init(|| Rc::new(crate::deform::bake(self)))
+    }
+
+    /// True once the deformed points have been computed (see [`Geometry::baked`]).
+    #[cfg(test)]
+    pub(crate) fn is_baked(&self) -> bool {
+        self.baked.get().is_some()
     }
 
     pub fn splat_count(&self) -> usize {
@@ -314,6 +393,7 @@ impl Geometry {
         g.material = Some(Rc::new(material));
         g.light = self.light;
         g.splats = self.splats.clone();
+        g.deformers = self.deformers.clone();
         g
     }
 
@@ -441,13 +521,14 @@ impl PartialEq for Geometry {
             (None, None) => true,
             _ => false,
         };
-        Rc::ptr_eq(&self.mesh, &other.mesh) && self.instances == other.instances && same_splats
+        let same_deformers = Rc::ptr_eq(&self.deformers, &other.deformers) || self.deformers == other.deformers;
+        Rc::ptr_eq(&self.mesh, &other.mesh) && self.instances == other.instances && same_splats && same_deformers
     }
 }
 
 impl std::fmt::Debug for Geometry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Geometry({:?}, {} instances, {} splats)", self.mesh, self.instances.len(), self.splat_count())
+        write!(f, "Geometry({:?}, {} instances, {} splats, {} deformers)", self.mesh, self.instances.len(), self.splat_count(), self.deformers.len())
     }
 }
 

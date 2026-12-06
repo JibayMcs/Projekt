@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(index.line_count(), 2);
         assert_eq!(index.line_span(0), (0, 5));
         assert_eq!(index.line_span(1), (6, 7));
-        // `=` is the third character, at byte 3 after the two-byte `é`.
+        // `=` is the third character, at byte 3 after the two-byte accented e.
         assert_eq!(index.byte_of_column(1, 3), 3);
         assert_eq!(index.char_of_byte(3), 2);
         assert_eq!(index.byte_of_char(2), 3);

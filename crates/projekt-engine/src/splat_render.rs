@@ -1,9 +1,14 @@
 //! GPU rendering of Gaussian splats (standard 3D Gaussian Splatting rasterization), used by
 //! `texture.render3d` inside its scene pass.
 //!
-//! Per splat geometry, when the camera, the instances, the viewport, the fog or the cloud
-//! changed (otherwise the previous order is drawn again):
-//! 1. a preprocessing compute pass, one thread per (instance, splat): the instance matrix
+//! Per splat geometry, when the camera, the instances, the viewport, the fog, the deformers or
+//! the cloud changed (otherwise the previous order is drawn again):
+//! 1. a preprocessing compute pass, one thread per (instance, splat). First the deformer stack
+//!    of the geometry ([`crate::deform_gpu`], packed into the buffer that also holds the
+//!    instances) runs on the splat, seen as the point number `mesh vertex count + splat index`
+//!    of its view-independent linear color and its opacity, exactly like the CPU bake: its
+//!    center moves, its scale is multiplied by the shrink factor and its opacity by the alpha
+//!    factors, all before the projection and the sort key. Then the instance matrix
 //!    moves the center and transforms the covariance (`M R S S R^T M^T`, scale included), the
 //!    3D covariance is projected with the Jacobian of the perspective (centers clamped to 1.3
 //!    times the field of view, like the reference), dilated by 0.3 pixel (low-pass), and
@@ -12,8 +17,10 @@
 //!    transparent are culled. The color comes from the spherical harmonics (up to degree 3)
 //!    evaluated along the direction from the camera to the splat, in the LOCAL space of the
 //!    splat (camera position transformed by the inverse instance matrix), then converted from
-//!    the display encoding to linear, multiplied by the instance color, and fogged like the
-//!    surfaces (exponential fog on the distance to the camera). Visible splats are compacted
+//!    the display encoding to linear, then repainted by the color deformers of the stack (see
+//!    the shader: a splat they clear keeps only that color, the others keep their view-dependent
+//!    part shifted by the change of the degree 0 color), multiplied by the instance color, and
+//!    fogged like the surfaces (exponential fog on the distance to the camera). Visible splats are compacted
 //!    (atomic counter) with a sort key (the view depth, inverted so that the far ones come
 //!    first) and their slot as payload;
 //! 2. a GPU radix sort of the u32 keys with their u32 payload: 4 passes of 8 bits, each a
@@ -32,9 +39,11 @@
 //! not blend in a correct order where they overlap.
 //!
 //! GPU buffers (splat data, work buffers) are cached per [`SplatCloud`] (pointer identity of
-//! the `Rc`, like the mesh buffers) and freed when the cloud is no longer drawn. Storage: 32
-//! bytes per splat for the geometry, 3 x 32 bytes for the spherical harmonics (half floats), 32
-//! + 16 bytes per drawn (instance, splat) pair; every binding stays under the storage binding
+//! the `Rc`, like the mesh buffers) and freed when the cloud is no longer drawn. The deformer
+//! nodes share the cloud of their input, so an animated stack never uploads the splats again:
+//! only the packed stack is rewritten. Storage: 32 bytes per splat for the geometry, 3 x 32
+//! bytes for the spherical harmonics (half floats), 32 + 16 bytes per drawn (instance, splat)
+//! pair; every binding stays under the storage binding
 //! limit of the device (128 MiB by default, about 4 million splats per geometry).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -44,6 +53,7 @@ use wgpu::util::DeviceExt;
 
 use crate::bindings::{Binding, BindingKind};
 use crate::compute::ComputePipeline;
+use crate::deform_gpu::{MAX_PACKED_WORDS, deform_wgsl};
 use crate::geometry::Geometry;
 use crate::render3d::{Camera, Mat4, Render3dPipeline, multiply};
 use crate::splats::SplatCloud;
@@ -61,6 +71,9 @@ const SH_WORDS: usize = 8;
 const PROJECTED_WORDS: u64 = 8;
 /// Bytes per slot of the largest per-slot buffer (geometry, harmonics and projected: 32).
 const BYTES_PER_SLOT: u64 = 32;
+/// Binding of the preprocessing pass that holds the deformer stack, then the instances (the
+/// pass already uses the 8 storage buffers that every device allows, so they share one).
+const STACK_BINDING: u32 = 5;
 
 /// f32 to IEEE half float (round to nearest even, clamped to the largest finite half).
 pub(crate) fn f32_to_f16(v: f32) -> u16 {
@@ -124,6 +137,9 @@ struct Params {
     fog: vec4<f32>,
     // splats, instances, degree, splats * instances
     counts: vec4<u32>,
+    // x: index of the first splat among the points of the geometry (its mesh vertex count),
+    // y: 1 if the stack holds a color deformer, z: first word of the instances in `deformers`
+    deform: vec4<u32>,
 };
 struct Instance { mv: mat4x4<f32>, color: vec4<f32>, camera: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Params;
@@ -131,7 +147,7 @@ struct Instance { mv: mat4x4<f32>, color: vec4<f32>, camera: vec4<f32> };
 @group(0) @binding(2) var<storage, read> sh0: array<u32>;
 @group(0) @binding(3) var<storage, read> sh1: array<u32>;
 @group(0) @binding(4) var<storage, read> sh2: array<u32>;
-@group(0) @binding(5) var<storage, read> instances: array<Instance>;
+// Binding 5: `deformers` (declared by the deform snippet), the packed stack then the instances.
 @group(0) @binding(6) var<storage, read_write> projected: array<u32>;
 @group(0) @binding(7) var<storage, read_write> pairs: array<u32>;
 @group(0) @binding(8) var<storage, read_write> counter: array<atomic<u32>>;
@@ -160,17 +176,37 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
     return select(pow((v + 0.055) / 1.055, vec3<f32>(2.4)), v / 12.92, v <= vec3<f32>(0.04045));
 }
 
+// Instance i, INSTANCE_WORDS words stored after the stack.
+fn load_instance(i: u32) -> Instance {
+    let at = u.deform.z + i * 24u;
+    return Instance(
+        mat4x4<f32>(deform_v4(at), deform_v4(at + 4u), deform_v4(at + 8u), deform_v4(at + 12u)),
+        deform_v4(at + 16u),
+        deform_v4(at + 20u),
+    );
+}
+
 @compute @workgroup_size(256)
 fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec3<u32>, @builtin(local_invocation_index) lid: u32) {
     let gid = (wid.y * nwg.x + wid.x) * 256u + lid;
     if gid >= u.counts.w { return; }
     let n = u.counts.x;
     let s = gid % n;
-    let inst = instances[gid / n];
+    let inst = load_instance(gid / n);
     let b = s * 8u;
-    let p = vec3<f32>(bitcast<f32>(base[b]), bitcast<f32>(base[b + 1u]), bitcast<f32>(base[b + 2u]));
-    let sxy = unpack2x16float(base[b + 3u]);
-    let szo = unpack2x16float(base[b + 4u]);
+    let raw = vec3<f32>(bitcast<f32>(base[b]), bitcast<f32>(base[b + 1u]), bitcast<f32>(base[b + 2u]));
+    let raw_szo = unpack2x16float(base[b + 4u]);
+
+    // Deformer stack, before the projection and the sort key: the splat is seen as a point of
+    // its view-independent linear color and its opacity, like on the CPU.
+    let dc = coefficient(s, 0u);
+    let index = u.deform.x + s;
+    let dc_in = srgb_to_linear(0.28209479 * dc + 0.5);
+    let deformed = deform_point(index, raw, vec4<f32>(dc_in, raw_szo.y));
+    let p = deformed.position;
+    let sxy = unpack2x16float(base[b + 3u]) * deformed.scale;
+    // Stored clamped like the opacity of a baked splat.
+    let szo = vec2<f32>(raw_szo.x * deformed.scale, clamp(raw_szo.y * deformed.opacity, 0.0, 1.0));
     let qwx = unpack2x16float(base[b + 5u]);
     let qyz = unpack2x16float(base[b + 6u]);
 
@@ -224,7 +260,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec
 
     // View-dependent color, direction from the camera to the splat in local space.
     let d = normalize(p - inst.camera.xyz);
-    var rgb = 0.28209479 * coefficient(s, 0u);
+    var rgb = 0.28209479 * dc;
     let degree = u.counts.z;
     if degree >= 1u {
         rgb = rgb - 0.48860251 * d.y * coefficient(s, 1u) + 0.48860251 * d.z * coefficient(s, 2u) - 0.48860251 * d.x * coefficient(s, 3u);
@@ -246,7 +282,19 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec
             }
         }
     }
-    var color = srgb_to_linear(rgb + 0.5) * inst.color.rgb;
+    var shaded = srgb_to_linear(rgb + 0.5);
+    // The color deformers repaint the view-independent color, as points::recolor does on the
+    // CPU: a repainted splat that they clear keeps only that color; the others keep their
+    // view-dependent part and shift it by the change of the color (the bake shifts the sRGB
+    // coded degree 0 term instead, the two differ by the sRGB curve).
+    if u.deform.y != 0u {
+        if degree == 0u || deformed.cleared != 0u {
+            shaded = deformed.color.rgb;
+        } else {
+            shaded = shaded + (deformed.color.rgb - dc_in);
+        }
+    }
+    var color = shaded * inst.color.rgb;
     let haze = 1.0 - exp(-u.fog.w * length(t));
     color = mix(color, u.fog.rgb, haze);
 
@@ -516,7 +564,7 @@ impl Kernels {
             preprocess: ComputePipeline::compile(
                 device,
                 "projekt.splats.preprocess",
-                PREPROCESS_WGSL,
+                &format!("{}\n{PREPROCESS_WGSL}", deform_wgsl(0, STACK_BINDING)),
                 "main",
                 &[u, read, read, read, read, read, write, write, write],
             )?,
@@ -658,16 +706,17 @@ impl Workspace {
     }
 }
 
-/// A drawn splat geometry: cloud data (shared by the uses of the same cloud), work buffers and
-/// the fingerprint of the last sorted view.
+/// A drawn splat geometry: cloud data (shared by the uses of the same cloud, uploaded once
+/// whatever its deformers), work buffers and the fingerprint of the last sorted view.
 struct Entry {
     cloud: Rc<SplatCloud>,
     /// Rank of this use of the cloud in the frame (the same cloud may be drawn twice).
     occurrence: usize,
     uploaded: Rc<Uploaded>,
     work: Workspace,
-    /// Per instance transforms (`INSTANCE_WORDS` words each), written at every re-sort. The buffer
-    /// grows with the instances and is reused otherwise.
+    /// Packed deformer stack (the first [`MAX_PACKED_WORDS`] words), then the per instance
+    /// transforms (`INSTANCE_WORDS` words each), written at every re-sort. The buffer grows
+    /// with the instances and is reused otherwise.
     instances: wgpu::Buffer,
     instance_capacity: usize,
     sorted: Option<u64>,
@@ -687,7 +736,7 @@ fn grown_instance_capacity(current: usize, needed: usize) -> Option<usize> {
 fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("projekt.splats.instances"),
-        size: (capacity.max(1) * INSTANCE_WORDS * 4) as u64,
+        size: ((MAX_PACKED_WORDS + capacity.max(1) * INSTANCE_WORDS) * 4) as u64,
         usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })
@@ -710,6 +759,9 @@ pub(crate) struct SplatRenderer {
     pub(crate) sorts: u64,
     /// Number of instance buffers created since creation (to check that they are reused).
     pub(crate) instance_allocations: u64,
+    /// Number of splat clouds uploaded since creation (to check that a deformed cloud is not
+    /// uploaded again every frame).
+    pub(crate) uploads: u64,
 }
 
 /// Inverse of an affine matrix (columns); `None` if singular.
@@ -748,8 +800,15 @@ impl SplatRenderer {
         self.entries.retain(|e| e.used);
     }
 
-    /// Encodes the preprocessing and the sort of the splats of `g` if its view changed. Returns
-    /// the index of the entry to draw with [`SplatRenderer::draw`], `None` if nothing to draw.
+    /// Encodes the preprocessing and the sort of the splats of `g` if its view or its deformers
+    /// changed. Returns the index of the entry to draw with [`SplatRenderer::draw`], `None` if
+    /// nothing to draw.
+    ///
+    /// `g` is the raw geometry: its deformer stack ([`Geometry::deformers`]) runs in the
+    /// preprocessing pass on every splat, before the projection and the sort key, so the cloud
+    /// itself is uploaded once and an animated stack only rewrites the packed stack. A stack
+    /// deeper than [`crate::deform_gpu::MAX_GPU_DEFORMERS`] is an error: hand its bake
+    /// ([`Geometry::baked`]) instead.
     pub(crate) fn prepare(
         &mut self,
         device: &wgpu::Device,
@@ -763,6 +822,8 @@ impl SplatRenderer {
         if g.instances.is_empty() {
             return Ok(None);
         }
+        let packed = crate::deform_gpu::pack(&g.deformers).map_err(|e| e.to_string())?;
+        let has_color = g.deformers.iter().any(|d| matches!(d, crate::deform::Deformer::Color(_)));
         let total = cloud.len() as u64 * g.instances.len() as u64;
         let max = capacity(device);
         if total > max {
@@ -778,7 +839,10 @@ impl SplatRenderer {
             None => {
                 let uploaded = match self.entries.iter().find(|e| Rc::ptr_eq(&e.cloud, cloud)) {
                     Some(e) => e.uploaded.clone(),
-                    None => Rc::new(upload(device, cloud)),
+                    None => {
+                        self.uploads += 1;
+                        Rc::new(upload(device, cloud))
+                    }
                 };
                 self.instance_allocations += 1;
                 self.entries.push(Entry {
@@ -821,7 +885,8 @@ impl SplatRenderer {
         ];
         let mut params: Vec<u32> = params_f.iter().map(|v| v.to_bits()).collect();
         params.extend([entry.uploaded.count, g.instances.len() as u32, entry.uploaded.degree, total]);
-        let mut instances: Vec<f32> = Vec::with_capacity(g.instances.len() * 24);
+        params.extend([g.vertex_count() as u32, u32::from(has_color), MAX_PACKED_WORDS as u32, 0]);
+        let mut instances: Vec<f32> = Vec::with_capacity(g.instances.len() * INSTANCE_WORDS);
         for inst in &g.instances {
             let mv = multiply(&view_matrix, &inst.matrix);
             instances.extend(mv.iter().flatten());
@@ -834,6 +899,7 @@ impl SplatRenderer {
         }
         let mut h = DefaultHasher::new();
         params.hash(&mut h);
+        packed.hash(&mut h);
         instances.iter().for_each(|v| v.to_bits().hash(&mut h));
         let fingerprint = h.finish();
         if entry.sorted == Some(fingerprint) {
@@ -847,7 +913,8 @@ impl SplatRenderer {
             entry.instance_capacity = capacity;
             self.instance_allocations += 1;
         }
-        queue.write_buffer(&entry.instances, 0, bytemuck::cast_slice(&instances));
+        queue.write_buffer(&entry.instances, 0, bytemuck::cast_slice(&packed));
+        queue.write_buffer(&entry.instances, (MAX_PACKED_WORDS * 4) as u64, bytemuck::cast_slice(&instances));
         let work = &entry.work;
         let up = &entry.uploaded;
         encoder.clear_buffer(&work.counter, 0, None);

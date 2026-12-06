@@ -75,9 +75,9 @@ pub fn toggle_comment(text: &str, start: usize, end: usize) -> (String, usize, u
     let first = line_start(text, start);
     let last = line_end(text, end);
     let lines: Vec<&str> = text[first..last].split('\n').collect();
-    let non_blank = || lines.iter().filter(|l| !l.trim().is_empty());
-    let all_commented = non_blank().all(|l| l.trim_start().starts_with("//"));
-    let column = non_blank().map(|l| leading_whitespace(l).len()).min().unwrap_or(0);
+    let filled_lines = || lines.iter().filter(|l| !l.trim().is_empty());
+    let all_commented = filled_lines().all(|l| l.trim_start().starts_with("//"));
+    let column = filled_lines().map(|l| leading_whitespace(l).len()).min().unwrap_or(0);
     let edited: Vec<String> = lines
         .iter()
         .map(|l| {

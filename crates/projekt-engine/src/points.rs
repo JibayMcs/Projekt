@@ -325,6 +325,9 @@ pub fn fade(g: &Geometry, f: impl Fn(&PointRef) -> f32 + Sync) -> Geometry {
 
 /// Deterministic 64-bit hash of a point index for a seed (SplitMix64 finalizer): the same
 /// `(seed, index)` always gives the same value, whatever the thread or the order.
+///
+/// CPU only. The deformers, which also run on the GPU, use the 32-bit
+/// [`crate::deform::point_hash`] instead.
 pub fn point_hash(seed: u64, index: u64) -> u64 {
     let mut z = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ index.wrapping_add(0xD1B5_4A32_D192_ED03);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
