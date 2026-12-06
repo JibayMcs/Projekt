@@ -332,6 +332,10 @@ impl Host for McpHost<'_> {
                 return Some(audio_analysis_details(&devices, self.engine.as_deref().and_then(Engine::ableton)));
             }
             "audio.player" => return Some(audio_player_details(&projekt_audio::outputs())),
+            "texture.subtitles" => {
+                let engine = self.engine.as_deref()?;
+                return Some(subtitles_details(&engine.channels(node), engine.info(node)));
+            }
             "texture.camera" => {}
             _ => return None,
         }
@@ -376,6 +380,18 @@ pub fn audio_analysis_details(devices: &[String], ableton: Option<&LinkSnapshot>
                  of an output never hears. 0 = device, 1 = file.",
     });
     details
+}
+
+/// `details` of a `texture.subtitles`: the number of phrases loaded, the index of the current
+/// phrase (-1 when none) and its text, from the `events` channels and the node info.
+pub fn subtitles_details(channels: &[(String, f32)], current: Option<&str>) -> Value {
+    let get = |name: &str| channels.iter().find(|(k, _)| k == name).map(|(_, v)| *v);
+    json!({
+        "count": get("count").map_or(0, |v| v as i64),
+        "line": get("line").map_or(-1, |v| v as i64),
+        "current": current,
+        "time": get("time"),
+    })
 }
 
 /// `details` of an `audio.player`: the empty value (default output), then each output by its name.
@@ -720,5 +736,20 @@ mod tests {
         assert!(h.project_replaces);
         assert_eq!(h.graph().graph.nodes().count(), 0, "the opened project replaced the current one");
         let _ = std::fs::remove_dir_all(d);
+    }
+}
+
+#[cfg(test)]
+mod subtitles_tests {
+    use super::subtitles_details;
+
+    #[test]
+    fn subtitles_details_report_count_and_current_phrase() {
+        let channels = vec![("line".to_string(), 2.0), ("count".to_string(), 12.0), ("time".to_string(), 8.5)];
+        let d = subtitles_details(&channels, Some("Bonjour"));
+        assert_eq!((d["count"].as_i64(), d["line"].as_i64(), d["current"].as_str()), (Some(12), Some(2), Some("Bonjour")));
+        let d = subtitles_details(&[], None);
+        assert_eq!((d["count"].as_i64(), d["line"].as_i64()), (Some(0), Some(-1)));
+        assert!(d["current"].is_null());
     }
 }

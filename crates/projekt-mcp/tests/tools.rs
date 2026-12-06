@@ -1211,6 +1211,21 @@ async fn arrange_nodes_arranges_without_overlap_and_undoes_in_one_step() {
     assert_eq!(node_count(&graph(&b).await), 0);
 }
 
+/// `texture.subtitles` is listed by `describe_capabilities` with its parameters and its two outputs
+/// (the Texture `output` and the Channels `events`), and can be created.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtitles_node_is_described_and_creatable() {
+    let b = bench(false).await;
+    let r = json_of(&call(&b, "describe_capabilities", json!({})).await);
+    let t = r["node_types"].as_array().unwrap().iter().find(|t| t["id"] == "texture.subtitles").expect("texture.subtitles is not listed");
+    let text = t.to_string();
+    for needle in ["file", "source", "offset", "max_duration", "pulse", "transform_case", "fade", "events", "output", "trigger"] {
+        assert!(text.contains(&format!("\"{needle}\"")) || text.contains(needle), "{needle} missing from {text}");
+    }
+    let r = call(&b, "apply_commands", json!({ "commands": [{"op": "add_node", "kind": "texture.subtitles", "ref": "s"}] })).await;
+    assert!(r.is_error != Some(true), "{r:?}");
+}
+
 /// The 17 nodes of the P1 batch (from TouchDesigner): listed by `describe_capabilities`, and
 /// each one can be created by `apply_commands` (ephemeral port, never 47810/47811).
 const P1_NODES: [&str; 17] = [
