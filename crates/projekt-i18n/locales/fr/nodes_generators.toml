@@ -99,3 +99,6 @@ engine.subtitles.changed_on_disk = "le fichier ({path}) a été modifié hors de
 engine.subtitles.lrc_shortened = "{count} phrase(s) chevauchent la suivante : en LRC, leur fin sera ramenée au début de la phrase suivante"
 engine.subtitles.lines_dropped = "{count} ligne(s) sans horaire du fichier LRC ne sont pas gardées par la réécriture"
 engine.subtitles.empty_dropped = "{count} phrase(s) sans texte ne sont pas écrites dans le fichier"
+engine.subtitles.srt_no_time = "{count} bloc(s) sans ligne d'horaire « --> » du fichier SRT ne sont pas gardés par la réécriture"
+engine.subtitles.srt_bad_span = "{count} bloc(s) du fichier SRT dont la fin n'est pas après le début ne sont pas gardés par la réécriture"
+engine.subtitles.srt_empty = "{count} bloc(s) sans texte du fichier SRT ne sont pas gardés par la réécriture"

@@ -151,8 +151,16 @@ déjà à la lecture), les horaires par mot du LRC, et les retours à la ligne d
 ligne LRC n'a qu'une ligne de texte). Dans un LRC, la fin de chaque phrase qui ne chevauche pas le
 début de la suivante est écrite comme une ligne vide horodatée (`[00:05.000]`), ce qui garde la durée
 réglée quelle que soit la valeur de `max_duration`. Une phrase qui chevauche la suivante ne peut pas
-garder sa fin en LRC : elle se termine au début de la suivante, et l'éditeur l'annonce après
-l'enregistrement. Les métadonnées `[ti:...]` et `[ar:...]` sont conservées.
+garder sa fin en LRC : elle se termine au début de la suivante. Les métadonnées `[ti:...]` et
+`[ar:...]` sont conservées. Dans un SRT, les blocs que la lecture écarte (sans ligne d'horaire
+`-->`, avec une fin qui n'est pas après le début, ou sans texte) ne sont pas réécrits. Tout ce qui
+serait perdu est affiché en avertissement dans l'éditeur avant l'enregistrement, rappelé après, et
+renvoyé par l'outil MCP dans `warnings`.
+
+Si le paramètre `file` du nœud change pendant que des modifications ne sont pas enregistrées,
+l'éditeur garde le fichier en cours et l'indique : **Enregistrer** l'écrit, puis le nouveau fichier
+est ouvert ; **Recharger** ouvre le nouveau fichier (annulable). Annuler et rétablir remettent aussi
+le mode tap où il en était : une marque annulée se retape sur la même phrase.
 
 ### Outil MCP `subtitles`
 
