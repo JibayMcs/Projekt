@@ -214,9 +214,9 @@ pub fn parse_lrc(content: &str, max_duration: f64) -> Vec<Cue> {
             let Some(close) = tag.find(']') else { break };
             match parse_timestamp(&tag[..close]) {
                 Some(t) => times.push(t),
-                // Metadata tag (`[ti:Title]`): it is not a time, stop reading tags.
-                None if times.is_empty() => break,
-                None => {}
+                // Not a time: a metadata tag (`[ti:Title]`) before any time, or text that starts
+                // with brackets (`[Refrain]`) after them. Either way, stop reading tags and keep it.
+                None => break,
             }
             rest = tag[close + 1..].trim_start();
         }
@@ -930,6 +930,16 @@ mod tests {
         // A joined phrase gets its end line too, written before the next one.
         assert!(text.contains("[00:01.000]Première\n[00:03.500]\n[00:03.500]Deuxième\n"));
         assert_eq!(parse_lrc(&text, 1.0), cues);
+    }
+
+    #[test]
+    fn lrc_text_starting_with_brackets_round_trips() {
+        let cues = vec![cue(1.0, 2.0, "[Refrain]"), cue(3.0, 5.0, "[Couplet 2] Paroles"), cue(6.0, 7.0, "fin")];
+        let text = write("", &cues, Format::Lrc);
+        assert!(text.contains("[00:01.000][Refrain]\n") && text.contains("[00:03.000][Couplet 2] Paroles\n"));
+        assert_eq!(parse_lrc(&text, 4.0), cues);
+        // A metadata tag on its own line is still skipped.
+        assert_eq!(parse_lrc("[ti:Titre]\n[00:01.000][Refrain]\n", 1.0), vec![cue(1.0, 2.0, "[Refrain]")]);
     }
 
     #[test]
