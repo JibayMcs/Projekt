@@ -9,6 +9,7 @@ description: Historique des versions de Projekt.
 
 ### Nouveautés
 - Sous-titres : nœud **Sous-titres** (`texture.subtitles`) qui lit un fichier `.srt` ou `.lrc` (paroles synchronisées), affiche la phrase en cours avec le style du nœud Texte (casse, fondu d'entrée et de sortie) et publie des canaux d'événements (`line`, `trigger`, `progress`, `age`, `active`, `count`) pour déclencher d'autres nœuds à chaque phrase. Lecture sur le temps du projet, le transport d'Ableton ou un canal (lecteur audio), avec décalage. Voir la page « Sous-titres ».
+- Sous-titres : **éditeur de phrases** ouvert depuis l'inspecteur du nœud Sous-titres (bouton « Éditer les phrases ») pour recaler les paroles à l'oreille : liste avec début, fin et texte éditables, frise où l'on déplace les blocs et tire leurs bords (aimantation sur les temps, zoom), boutons « Début ici » et « Fin ici » à la tête de lecture, décalage de la fin (±10 ms, ±100 ms) et décalage global, **mode tap** pour marquer les phrases en direct pendant la lecture (T : début, Y : fin), annuler/rétablir (Ctrl+Z) et enregistrement dans le fichier `.srt` ou `.lrc` avec sauvegarde `.bak`. Nouvel outil MCP `subtitles` pour lire et recaler les phrases.
 
 ## [0.7.0] - 2026-12-06
 

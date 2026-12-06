@@ -41,6 +41,8 @@ mod operator;
 mod fullscreen;
 // Image sharing with other applications: NDI, Spout, v4l2loopback (docs/partage-video.md).
 pub mod share;
+// Subtitle files: parsing, writing and editing of the phrases (texture.subtitles and its editor).
+pub mod subtitles;
 
 // Files of `src/operators/`: one module per file, discovered by build.rs.
 mod operators {

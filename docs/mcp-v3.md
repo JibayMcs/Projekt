@@ -139,6 +139,7 @@ l'agent lit dans la liste des outils. Les messages d'erreur renvoyés au client 
 | `snapshot` | Image PNG d'un nœud (`node`) ou de la sortie, au temps de la dernière image ; `max_size` borne le plus grand côté (512 par défaut, 2048 au plus). |
 | `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`time` en secondes, ou `position` en noires Ableton), sans changer l'état visible. |
 | `transport` | `play`, `pause` ou `seek` (position en secondes) d'un Lecteur audio (`audio.player`). |
+| `subtitles` | lit ou recale les phrases d'un nœud Sous-titres (`texture.subtitles`) : `edits` (index, début, fin, texte) et `shift` réécrivent le fichier `.srt` ou `.lrc` avec une sauvegarde `.bak` |
 | `get_channels` | Valeurs courantes des canaux des nœuds Canaux (`nodes` optionnel : tous par défaut). |
 | `set_preview_mode` | Mode d'aperçu des nœuds (`all`, `output`, `hover`, `frozen`) et pause de l'animation. |
 | `get_performance` | Coût GPU mesuré par image et par nœud. |

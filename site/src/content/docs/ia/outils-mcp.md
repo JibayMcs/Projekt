@@ -47,6 +47,7 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 | Outil | Rôle |
 | --- | --- |
 | `transport` | `play`, `pause` ou `seek` (position en secondes) d'un Lecteur audio |
+| `subtitles` | lit ou recale les phrases d'un nœud Sous-titres (`texture.subtitles`) : `edits` (index, début, fin, texte) et `shift` réécrivent le fichier `.srt` ou `.lrc` avec une sauvegarde `.bak` |
 
 ## Annuler
 

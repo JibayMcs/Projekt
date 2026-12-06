@@ -15,7 +15,7 @@ use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
     BatchResult, Bridge, CommandError, ErrorReport, GraphState, HistoryResult, Host, McpCommand, McpServer, NodeChannels, NodeError,
-    PreviewRequest, PreviewState, SnapshotRequest, TransportRequest, apply_commands, bounded_png, channels_report, redo_from_mcp,
+    PreviewRequest, PreviewState, SnapshotRequest, SubtitlesRequest, TransportRequest, apply_commands, bounded_png, channels_report, redo_from_mcp,
     start_with_wakeup, undo_from_mcp,
 };
 use serde_json::{Value, json};
@@ -311,6 +311,17 @@ impl Host for McpHost<'_> {
         let command = request.action.command();
         engine.command(request.node, command, request.position.unwrap_or(0.0))?;
         Ok(json!({ "node": request.node.0, "action": command, "position": request.position }))
+    }
+
+    /// Rewrites the file of a `texture.subtitles` (the node reloads it by itself, its file print changed).
+    fn subtitles(&mut self, request: SubtitlesRequest) -> Result<Value, String> {
+        let edits: Vec<projekt_engine::subtitles::CueEdit> = request
+            .edits
+            .into_iter()
+            .map(|e| projekt_engine::subtitles::CueEdit { index: e.index, start: e.start, end: e.end, text: e.text })
+            .collect();
+        let folder = self.project.path.as_deref().and_then(Path::parent);
+        projekt_engine::subtitles::edit_node_file(self.project.history.graph(), request.node, folder, &edits, request.shift).map(|d| d.to_json())
     }
 
     fn performance(&mut self) -> Result<Value, String> {

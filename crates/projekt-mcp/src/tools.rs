@@ -18,7 +18,7 @@ use crate::commands::{McpCommand, McpNode, McpPort, value_json};
 use crate::server::Wakeup;
 use crate::{
     DEFAULT_SNAPSHOT_SIZE, Instant, MAX_SNAPSHOT_SIZE, Message, PreviewRequest, Request, Response, SnapshotRequest,
-    TransportAction, TransportRequest,
+    SubtitleEdit, SubtitlesRequest, TransportAction, TransportRequest,
 };
 
 /// Time given to the application to answer (it processes the channel on every frame).
@@ -242,6 +242,29 @@ pub struct TransportParams {
     pub position: Option<f32>,
     /// Id of the `audio.player` node; absent: the first audio player of the project.
     pub node: Option<u64>,
+}
+
+/// Change of one phrase of a subtitle file.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SubtitleEditParams {
+    /// Index of the phrase, from 0, as listed by this tool.
+    pub index: usize,
+    /// New start, in seconds of the file.
+    pub start: Option<f64>,
+    /// New end, in seconds of the file (after the start).
+    pub end: Option<f64>,
+    /// New text.
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SubtitlesParams {
+    /// Id of the `texture.subtitles` node.
+    pub node: u64,
+    /// Phrases to change (indexes refer to the list before the edit).
+    pub edits: Option<Vec<SubtitleEditParams>>,
+    /// Shift of every phrase, in seconds (negative: earlier), applied after `edits`.
+    pub shift: Option<f64>,
 }
 
 /// An object of the scene: a shape placed in space, dressed with a material.
@@ -825,6 +848,36 @@ impl Tools {
         match self.ask(Request::Transport(TransportRequest { node, action, position })).await {
             Ok(Response::Transport(Ok(v))) => json_ok(v),
             Ok(Response::Transport(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "subtitles",
+        description = "Reads or retimes the phrases of a texture.subtitles node (times in seconds of the .srt/.lrc file, i.e. before the node's `offset`). Without `edits` and `shift` it only lists the phrases: {\"node\": 5}. With them, the file is rewritten (format and UTF-8 kept, a .bak copy made before the first rewrite) and the node reloads it: {\"node\": 5, \"edits\": [{\"index\": 2, \"start\": 12.4, \"end\": 14.1}], \"shift\": 0.08}. The request is refused as a whole on an unknown index, a negative time, an end not after the start or an empty text. The change is made on the file, not in the project history: undo does not revert it (restore the .bak)."
+    )]
+    async fn subtitles(&self, Parameters(p): Parameters<SubtitlesParams>) -> CallToolResult {
+        let node = NodeId(p.node);
+        let graph = match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => e.graph,
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        match graph.node(node) {
+            Some(n) if n.kind == "texture.subtitles" => {}
+            Some(n) => return text_error(format!("node {} is a {} and not a subtitles node (texture.subtitles)", p.node, n.kind)),
+            None => return text_error(format!("node {} not found (see get_graph)", p.node)),
+        }
+        let edits = p
+            .edits
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| SubtitleEdit { index: e.index, start: e.start, end: e.end, text: e.text })
+            .collect();
+        match self.ask(Request::Subtitles(SubtitlesRequest { node, edits, shift: p.shift })).await {
+            Ok(Response::Subtitles(Ok(v))) => json_ok(v),
+            Ok(Response::Subtitles(Err(m))) => text_error(m),
             Ok(_) => unexpected(),
             Err(m) => text_error(m),
         }
