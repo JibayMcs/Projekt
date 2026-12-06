@@ -41,6 +41,8 @@ mod operator;
 mod fullscreen;
 // Image sharing with other applications: NDI, Spout, v4l2loopback (docs/partage-video.md).
 pub mod share;
+// Subtitle files: parsing, writing and editing of the phrases (texture.subtitles and its editor).
+pub mod subtitles;
 
 // Files of `src/operators/`: one module per file, discovered by build.rs.
 mod operators {
@@ -760,12 +762,16 @@ impl Engine {
             }
             spec.hash(&mut h);
             self.project_folder.hash(&mut h);
-            let signature = h.finish();
 
             let mut state = match self.states.remove(&id) {
                 Some(e) => e,
                 None => NodeState::new(&node.kind, &self.device),
             };
+            // External data the operator reads (fingerprint of a file), outside the graph.
+            if let Some(op) = state.operator.as_ref() {
+                op.external_signature(&params, self.project_folder.as_deref()).hash(&mut h);
+            }
+            let signature = h.finish();
             state.warning = warning;
             state.resolved = resolved.clone();
             let time_dependent = state.operator.as_ref().is_some_and(|op| op.time_dependent(&params));

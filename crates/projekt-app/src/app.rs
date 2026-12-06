@@ -211,6 +211,8 @@ pub struct App {
     help: bool,
     /// Code windows of the code nodes (docked in the editor, or detached).
     code_windows: CodeWindows,
+    /// Editors of the phrases of the `texture.subtitles` nodes.
+    subtitles: crate::subtitles_editor::Editors,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -441,6 +443,7 @@ impl App {
             comments: CommentsState::default(),
             help: false,
             code_windows: CodeWindows::default(),
+            subtitles: Default::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -2522,6 +2525,14 @@ impl App {
                             errors.push(e);
                         }
                     }
+                    if node.kind == "texture.subtitles" && p.id == "file" {
+                        let label = format!("{} {}", egui_phosphor::regular::SUBTITLES, projekt_i18n::t!("subtitles.editor.open"));
+                        if ui.button(label).on_hover_text(projekt_i18n::t!("subtitles.editor.open_tooltip")).clicked() {
+                            let env = self.subtitles_env(n);
+                            self.subtitles.open(n, &env);
+                        }
+                        ui.add_space(4.0);
+                    }
                     if binding::is_bindable(p)
                         && let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture)
                     {
@@ -2790,6 +2801,66 @@ impl App {
                 self.selection_manual = vec![c];
             }
             self.run(&ctx, a);
+        }
+    }
+
+    /// What the subtitles editor of node `n` needs: its file, its clock and its tempo.
+    fn subtitles_env(&self, n: NodeId) -> crate::subtitles_editor::Env {
+        use projekt_graph::ParamValue;
+        let g = self.project.history.graph();
+        let Some(node) = g.node(n) else { return Default::default() };
+        let float = |id: &str, default: f64| match node.params.get(id) {
+            Some(ParamValue::Float(v)) => f64::from(*v),
+            _ => default,
+        };
+        let int = |id: &str| match node.params.get(id) {
+            Some(ParamValue::Int(v)) => *v,
+            _ => 0,
+        };
+        let file = match node.params.get("file") {
+            Some(ParamValue::Text(t)) => t.clone(),
+            _ => String::new(),
+        };
+        let source = int("source");
+        let transport = source == 1;
+        let param_tempo = float("tempo", 120.0);
+        let (tempo, per_bar) = match (source, self.engine.ableton()) {
+            (1, Some(a)) => {
+                let t = a.transport();
+                (Some(if t.bpm >= 1.0 { f64::from(t.bpm) } else { param_tempo }), t.num.max(1) as u32)
+            }
+            (1, None) => (Some(param_tempo), 4),
+            (2, _) if int("unit") == 1 => (Some(param_tempo), 4),
+            _ => (None, 4),
+        };
+        // `time` channel of the node: the position it read in the file on the last frame.
+        let playhead = self.engine.channels(n).iter().find(|(k, _)| k == "time").map(|(_, v)| f64::from(*v));
+        crate::subtitles_editor::Env {
+            name: node.name.clone(),
+            file,
+            folder: self.engine.project_folder().map(std::path::Path::to_path_buf),
+            max_duration: float("max_duration", 5.0),
+            playhead,
+            tempo,
+            beats_per_bar: per_bar,
+            offset: float("offset", 0.0),
+            transport,
+        }
+    }
+
+    /// Shows the subtitles editors; closes those whose node is gone.
+    fn show_subtitles(&mut self, ctx: &egui::Context) {
+        for n in self.subtitles.ids() {
+            if self.project.history.graph().node(n).is_none() {
+                if let Some(note) = self.subtitles.close_lost(n) {
+                    self.report(note);
+                }
+                continue;
+            }
+            let env = self.subtitles_env(n);
+            for note in self.subtitles.show(ctx, n, &env) {
+                self.report(note);
+            }
         }
     }
 
@@ -3101,6 +3172,7 @@ impl eframe::App for App {
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
         // Keyboard shortcuts.
+        self.subtitles.handle_undo_keys(&ctx);
         let mut actions = self.shortcuts(&ctx, typing);
         if !typing {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
@@ -3365,6 +3437,7 @@ impl eframe::App for App {
         for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
             self.report(e);
         }
+        self.show_subtitles(&ctx);
         self.toasts.show(&ctx);
 
         // Automatic save.

@@ -78,11 +78,18 @@ struct Cached {
     height: u32,
 }
 
+/// Text rendering shared by `texture.text` and `texture.subtitles`: font, bitmap cache and the
+/// GPU pass.
 #[derive(Default)]
-struct Text {
+pub(crate) struct TextPainter {
     font_key: Option<(PathBuf, Option<(SystemTime, u64)>)>,
     font: Option<FontArc>,
     cached: Option<Cached>,
+}
+
+#[derive(Default)]
+struct Text {
+    painter: TextPainter,
 }
 
 fn default_font() -> Result<FontArc, String> {
@@ -234,14 +241,17 @@ fn dilate(src: &[u8], width: u32, height: u32, radius: f32, antialiasing: bool) 
     out
 }
 
-impl Operator for Text {
-    fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
+impl TextPainter {
+    /// Draws `text` into the output texture with the style parameters of `texture.text` (`font`,
+    /// `size`, `line_spacing`, `align`, `position`, `color`, `outline_*`, `shadow_*`,
+    /// `antialiasing`), every color alpha multiplied by `opacity`. Empty text clears the output.
+    /// The bitmap is kept from one call to the next while nothing it depends on changes.
+    pub(crate) fn paint(&mut self, ctx: &mut Context<'_>, text: &str, opacity: f32) -> Result<(), String> {
         let output = ctx.output_texture()?;
-        let text = ctx.params.text("text");
         if text.trim().is_empty() {
             self.cached = None;
             ctx.clear(&output.view, [0.0; 4]);
-            return Ok(OpResult::Image);
+            return Ok(());
         }
 
         // Font: the file (hot-reloaded when it changes) or the built-in one.
@@ -269,7 +279,7 @@ impl Operator for Text {
         let outline = (p.float("outline_width") * output.height as f32).max(0.0);
         let antialiasing = p.bool("antialiasing");
         let key = BlockKey {
-            text: text.clone(),
+            text: text.to_string(),
             font: font_key,
             size: px.to_bits(),
             spacing: spacing.to_bits(),
@@ -281,10 +291,10 @@ impl Operator for Text {
         if self.cached.as_ref().is_none_or(|c| c.key != key) {
             let max = ctx.device.limits().max_texture_dimension_2d;
             let font = self.font.as_ref().expect("font loaded above");
-            let Some(block) = rasterize(font, &text, px, spacing, align, antialiasing, outline, max)? else {
+            let Some(block) = rasterize(font, text, px, spacing, align, antialiasing, outline, max)? else {
                 self.cached = None;
                 ctx.clear(&output.view, [0.0; 4]);
-                return Ok(OpResult::Image);
+                return Ok(());
             };
             let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("projekt.text"),
@@ -307,7 +317,7 @@ impl Operator for Text {
         }
         let Some(cached) = &self.cached else {
             ctx.clear(&output.view, [0.0; 4]);
-            return Ok(OpResult::Image);
+            return Ok(());
         };
 
         let pipeline = ctx.pipeline("texture.text", &["glyphs"], || format!("{}{}", header(&["glyphs"]), FRAGMENT))?;
@@ -315,6 +325,10 @@ impl Operator for Text {
         let origin_x = (pos[0] * output.width as f32 - cached.width as f32 * 0.5).round();
         let origin_y = (pos[1] * output.height as f32 - cached.height as f32 * 0.5).round();
         let shadow = ctx.params.vec2("shadow_offset");
+        let faded = |mut c: [f32; 4]| {
+            c[3] *= opacity;
+            c
+        };
         let u = Uniforms {
             p: [origin_x, origin_y, 0.0, 0.0],
             q: [
@@ -323,13 +337,21 @@ impl Operator for Text {
                 if outline > 0.0 { 1.0 } else { 0.0 },
                 0.0,
             ],
-            r: ctx.params.color("color"),
-            s: ctx.params.color("outline_color"),
-            t: ctx.params.color("shadow_color"),
+            r: faded(ctx.params.color("color")),
+            s: faded(ctx.params.color("outline_color")),
+            t: faded(ctx.params.color("shadow_color")),
             globals: [ctx.time as f32, output.width as f32, output.height as f32, 0.0],
             ..Default::default()
         };
         ctx.draw(&pipeline, &output.view, &u, &[&cached.view]);
+        Ok(())
+    }
+}
+
+impl Operator for Text {
+    fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
+        let text = ctx.params.text("text");
+        self.painter.paint(ctx, &text, 1.0)?;
         Ok(OpResult::Image)
     }
 }

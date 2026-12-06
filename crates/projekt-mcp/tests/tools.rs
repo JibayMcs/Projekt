@@ -9,7 +9,7 @@ use std::time::Duration;
 use projekt_engine::Engine;
 use projekt_graph::{Command, Graph, History, NodeId, registry};
 use projekt_mcp::{
-    McpCommand, PreviewRequest, SnapshotRequest, TransportRequest, PreviewState, GraphState, CommandError, NodeError, Host, Instant, NodeChannels,
+    McpCommand, PreviewRequest, SnapshotRequest, SubtitlesRequest, TransportRequest, PreviewState, GraphState, CommandError, NodeError, Host, Instant, NodeChannels,
     ErrorReport, HistoryResult, BatchResult, McpServer, undo_from_mcp, apply_commands, start,
     bounded_png, redo_from_mcp, channels_report,
 };
@@ -185,6 +185,17 @@ impl Host for MemoryHost {
     /// The transport is an echo here: the real engine (`audio.player`) is tested separately.
     fn transport(&mut self, d: TransportRequest) -> Result<Value, String> {
         Ok(json!({ "node": d.node.0, "action": d.action.command(), "position": d.position }))
+    }
+
+    /// Same logic as the real host: the shared functions of the engine, on the file of the node.
+    fn subtitles(&mut self, d: SubtitlesRequest) -> Result<Value, String> {
+        let edits: Vec<projekt_engine::subtitles::CueEdit> = d
+            .edits
+            .into_iter()
+            .map(|e| projekt_engine::subtitles::CueEdit { index: e.index, start: e.start, end: e.end, text: e.text })
+            .collect();
+        let folder = self.path.as_deref().and_then(|p| p.parent());
+        projekt_engine::subtitles::edit_node_json(self.history.graph(), d.node, folder, &edits, d.shift)
     }
 
     fn examples_folder(&self) -> Option<PathBuf> {
@@ -1209,6 +1220,71 @@ async fn arrange_nodes_arranges_without_overlap_and_undoes_in_one_step() {
     // The second undo reverts the creation batch: the arrangement counted for a single step.
     call(&b, "undo", json!({})).await;
     assert_eq!(node_count(&graph(&b).await), 0);
+}
+
+/// `texture.subtitles` is listed by `describe_capabilities` with its parameters and its two outputs
+/// (the Texture `output` and the Channels `events`), and can be created.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtitles_node_is_described_and_creatable() {
+    let b = bench(false).await;
+    let r = json_of(&call(&b, "describe_capabilities", json!({})).await);
+    let t = r["node_types"].as_array().unwrap().iter().find(|t| t["id"] == "texture.subtitles").expect("texture.subtitles is not listed");
+    let text = t.to_string();
+    for needle in ["file", "source", "offset", "max_duration", "pulse", "transform_case", "fade", "events", "output", "trigger"] {
+        assert!(text.contains(&format!("\"{needle}\"")), "{needle} missing from {text}");
+    }
+    let r = call(&b, "apply_commands", json!({ "commands": [{"op": "add_node", "kind": "texture.subtitles", "ref": "s"}] })).await;
+    assert!(r.is_error != Some(true), "{r:?}");
+}
+
+/// The `subtitles` tool lists the phrases of a `texture.subtitles`, retimes them (file rewritten
+/// in the same format, `.bak` made once) and refuses a bad request without touching the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn subtitles_tool_reads_and_retimes_the_phrases() {
+    let dir = std::env::temp_dir().join(format!("projekt-mcp-subtitles-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("paroles.srt");
+    let original = "1\n00:00:01,000 --> 00:00:02,000\nUn\n\n2\n00:00:03,000 --> 00:00:04,000\nDeux\n\n";
+    std::fs::write(&file, original).unwrap();
+    let b = bench(false).await;
+    let r = call(&b, "apply_commands", json!({ "commands": [{"op": "add_node", "kind": "texture.subtitles", "ref": "s", "params": {"file": file.display().to_string()}}] })).await;
+    assert!(r.is_error != Some(true), "{r:?}");
+    let id = json_of(&r)["created_ids"][0]["id"].as_u64().unwrap();
+
+    // Reading writes nothing.
+    let r = json_of(&call(&b, "subtitles", json!({ "node": id })).await);
+    assert_eq!(r["count"], 2);
+    assert_eq!(r["cues"][1]["text"], "Deux");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    assert!(!dir.join("paroles.srt.bak").exists());
+
+    // Retiming: an edit and a global shift.
+    let r = json_of(&call(&b, "subtitles", json!({ "node": id, "edits": [{"index": 0, "end": 2.5}], "shift": 0.5 })).await);
+    assert_eq!(r["shift_applied"], 0.5);
+    assert_eq!(r["warnings"], json!([]));
+    assert_eq!(r["cues"][0]["start"], 1.5);
+    assert_eq!(r["cues"][0]["end"], 3.0);
+    assert_eq!(r["cues"][1]["start"], 3.5);
+    assert_eq!(std::fs::read_to_string(dir.join("paroles.srt.bak")).unwrap(), original);
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("00:00:01,500 --> 00:00:03,000") && written.contains("Deux"), "{written}");
+
+    // A bad request is refused as a whole.
+    for bad in [
+        json!({ "node": id, "edits": [{"index": 9, "start": 1.0}] }),
+        json!({ "node": id, "edits": [{"index": 0, "end": 0.1}] }),
+        json!({ "node": id, "edits": [{"index": 1, "end": 9.0}, {"index": 0, "text": " "}] }),
+    ] {
+        let r = call(&b, "subtitles", bad).await;
+        assert_eq!(r.is_error, Some(true), "{r:?}");
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+    // Not a subtitles node.
+    let r = call(&b, "apply_commands", json!({ "commands": [{"op": "add_node", "kind": "texture.text", "ref": "t"}] })).await;
+    assert!(r.is_error != Some(true));
+    let other = json_of(&r)["created_ids"][0]["id"].as_u64().unwrap();
+    assert_eq!(call(&b, "subtitles", json!({ "node": other })).await.is_error, Some(true));
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// The 17 nodes of the P1 batch (from TouchDesigner): listed by `describe_capabilities`, and

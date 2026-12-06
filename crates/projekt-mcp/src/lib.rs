@@ -140,6 +140,26 @@ pub struct TransportRequest {
     pub position: Option<f32>,
 }
 
+/// Change of one phrase of a `texture.subtitles` (tool `subtitles`); absent fields stay as they are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SubtitleEdit {
+    /// Index of the phrase, from 0, as listed by the tool.
+    pub index: usize,
+    pub start: Option<f64>,
+    pub end: Option<f64>,
+    pub text: Option<String>,
+}
+
+/// Request to read or retime the phrases of a `texture.subtitles` node (tool `subtitles`). Without
+/// `edits` and `shift`, nothing is written.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitlesRequest {
+    pub node: NodeId,
+    pub edits: Vec<SubtitleEdit>,
+    /// Shift of every phrase, in seconds, applied after the edits.
+    pub shift: Option<f64>,
+}
+
 /// The application, seen from the server. All methods are called on the thread that calls
 /// [`Bridge::process`].
 pub trait Host {
@@ -183,6 +203,11 @@ pub trait Host {
     fn transport(&mut self, _request: TransportRequest) -> Result<Value, String> {
         Err("the transport is not available in this instance".into())
     }
+    /// Reads or retimes the phrases of a `texture.subtitles` node by rewriting its file (see
+    /// [`SubtitlesRequest`]). Returns the phrases as JSON. Unavailable by default.
+    fn subtitles(&mut self, _request: SubtitlesRequest) -> Result<Value, String> {
+        Err("subtitle editing is not available in this instance".into())
+    }
     /// GPU time measured per frame and per node (tool `get_performance`). Unavailable by default.
     fn performance(&mut self) -> Result<Value, String> {
         Err("performance measurement is not available in this instance".into())
@@ -224,6 +249,7 @@ pub enum Request {
     PreviewMode(PreviewRequest),
     SnapshotAt(SnapshotRequest),
     Transport(TransportRequest),
+    Subtitles(SubtitlesRequest),
     Examples,
     Performance,
     NodeDetails(NodeId),
@@ -243,6 +269,7 @@ pub enum Response {
     PreviewMode(Result<PreviewState, String>),
     SnapshotAt(Result<Vec<u8>, String>),
     Transport(Result<Value, String>),
+    Subtitles(Result<Value, String>),
     Examples(Option<PathBuf>),
     Performance(Result<Value, String>),
     NodeDetails(Option<Value>),
@@ -297,6 +324,7 @@ fn respond(host: &mut dyn Host, m: Message) {
         Request::PreviewMode(d) => Response::PreviewMode(host.preview(d)),
         Request::SnapshotAt(d) => Response::SnapshotAt(host.snapshot_at(d)),
         Request::Transport(d) => Response::Transport(host.transport(d)),
+        Request::Subtitles(d) => Response::Subtitles(host.subtitles(d)),
         Request::Examples => Response::Examples(host.examples_folder()),
         Request::Performance => Response::Performance(host.performance()),
         Request::NodeDetails(node) => Response::NodeDetails(host.node_details(node)),
