@@ -399,6 +399,7 @@ subtitles.editor.reload_tooltip = "Relit le fichier et remplace les modification
 subtitles.editor.undo = "Annuler (Ctrl+Z)"
 subtitles.editor.redo = "Rétablir (Ctrl+Maj+Z)"
 subtitles.editor.unsaved = "Modifications non enregistrées"
+subtitles.editor.file_switch = "Le paramètre file désigne maintenant {file} : enregistre (dans le fichier en cours) ou recharge pour l'ouvrir"
 subtitles.editor.no_playhead = "Position de lecture inconnue (nœud pas encore évalué)"
 subtitles.editor.start_here = "Début ici"
 subtitles.editor.start_here_tooltip = "Pose le début de la phrase choisie à la position de lecture"

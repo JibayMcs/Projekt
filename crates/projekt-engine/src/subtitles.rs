@@ -117,8 +117,47 @@ fn strip_markup(text: &str) -> String {
 /// `hh:mm:ss,mmm --> hh:mm:ss,mmm` line (the position after the times is ignored) and the text
 /// on one or more lines. Blocks without `-->` are skipped; a malformed time is an error.
 pub fn parse_srt(content: &str) -> Result<Vec<Cue>, String> {
+    parse_srt_counted(content).map(|(cues, _)| cues)
+}
+
+/// SubRip blocks the parser skips, by cause: a rewrite does not keep them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SrtSkipped {
+    /// Blocks without a `-->` time line.
+    pub no_time: usize,
+    /// Blocks whose end is not after their start.
+    pub bad_span: usize,
+    /// Blocks without text.
+    pub empty: usize,
+}
+
+impl SrtSkipped {
+    /// The skipped blocks of `content` (none when it cannot be parsed).
+    pub fn of(content: &str) -> SrtSkipped {
+        parse_srt_counted(content).map(|(_, skipped)| skipped).unwrap_or_default()
+    }
+
+    /// Warnings for the user, one per cause.
+    pub fn warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.no_time > 0 {
+            out.push(projekt_i18n::t!("engine.subtitles.srt_no_time", count = self.no_time));
+        }
+        if self.bad_span > 0 {
+            out.push(projekt_i18n::t!("engine.subtitles.srt_bad_span", count = self.bad_span));
+        }
+        if self.empty > 0 {
+            out.push(projekt_i18n::t!("engine.subtitles.srt_empty", count = self.empty));
+        }
+        out
+    }
+}
+
+/// [`parse_srt`] with the count of the blocks it skips.
+fn parse_srt_counted(content: &str) -> Result<(Vec<Cue>, SrtSkipped), String> {
     let text = normalize(content);
     let mut cues = Vec::new();
+    let mut skipped = SrtSkipped::default();
     let mut block: Vec<&str> = Vec::new();
     let mut number = 0usize;
     let mut flush = |block: &mut Vec<&str>, cues: &mut Vec<Cue>| -> Result<(), String> {
@@ -127,6 +166,7 @@ pub fn parse_srt(content: &str) -> Result<Vec<Cue>, String> {
         }
         number += 1;
         let Some(at) = block.iter().position(|l| l.contains("-->")) else {
+            skipped.no_time += 1;
             block.clear();
             return Ok(());
         };
@@ -137,7 +177,11 @@ pub fn parse_srt(content: &str) -> Result<Vec<Cue>, String> {
         };
         let body = block[at + 1..].iter().map(|l| strip_markup(l.trim_end())).collect::<Vec<_>>().join("\n");
         let body = body.trim_matches('\n').to_string();
-        if end > start && !body.trim().is_empty() {
+        if body.trim().is_empty() {
+            skipped.empty += 1;
+        } else if end <= start {
+            skipped.bad_span += 1;
+        } else {
             cues.push(Cue { start, end, text: body });
         }
         block.clear();
@@ -152,7 +196,7 @@ pub fn parse_srt(content: &str) -> Result<Vec<Cue>, String> {
     }
     flush(&mut block, &mut cues)?;
     cues.sort_by(|a, b| a.start.total_cmp(&b.start));
-    Ok(cues)
+    Ok((cues, skipped))
 }
 
 /// LRC: `[mm:ss.xx]text` lines (several time tags per line allowed, `[ar:...]` style metadata and
@@ -536,6 +580,8 @@ pub struct Document {
     stamp: Option<FileStamp>,
     /// Lines of `original` the last read or rewrite dropped (LRC lines without time tag).
     lost_lines: usize,
+    /// SubRip blocks of `original` the last read or rewrite dropped (see [`SrtSkipped`]).
+    srt_skipped: SrtSkipped,
 }
 
 impl Document {
@@ -555,7 +601,8 @@ impl Document {
         let cues = parse(&original, format, max_duration)
             .map_err(|e| projekt_i18n::t!("engine.subtitles.invalid", path = path.display(), e = e))?;
         let lost_lines = if format == Format::Lrc { lrc_free_lines(&original) } else { 0 };
-        Ok(Document { path, format, original, cues, utf8, stamp, lost_lines })
+        let srt_skipped = if format == Format::Srt { SrtSkipped::of(&original) } else { SrtSkipped::default() };
+        Ok(Document { path, format, original, cues, utf8, stamp, lost_lines, srt_skipped })
     }
 
     /// The file text for the current phrases.
@@ -604,9 +651,14 @@ impl Document {
 
     /// What the rewrite does not keep exactly, for the user (empty when nothing is lost).
     pub fn warnings(&self) -> Vec<String> {
+        self.warnings_for(&self.cues)
+    }
+
+    /// [`Document::warnings`] if the phrases were `cues` (an editor shows them before saving).
+    pub fn warnings_for(&self, cues: &[Cue]) -> Vec<String> {
         let mut out = Vec::new();
         if self.format == Format::Lrc {
-            let n = lrc_overlaps(&self.cues);
+            let n = lrc_overlaps(cues);
             if n > 0 {
                 out.push(projekt_i18n::t!("engine.subtitles.lrc_shortened", count = n));
             }
@@ -614,7 +666,8 @@ impl Document {
         if self.lost_lines > 0 {
             out.push(projekt_i18n::t!("engine.subtitles.lines_dropped", count = self.lost_lines));
         }
-        let empty = self.cues.iter().filter(|c| c.text.lines().all(|l| l.trim().is_empty())).count();
+        out.extend(self.srt_skipped.warnings());
+        let empty = cues.iter().filter(|c| c.text.lines().all(|l| l.trim().is_empty())).count();
         if empty > 0 {
             out.push(projekt_i18n::t!("engine.subtitles.empty_dropped", count = empty));
         }
@@ -654,6 +707,7 @@ impl Document {
         write_atomic(&self.path, &text)
             .map_err(|e| projekt_i18n::t!("engine.subtitles.cannot_write", path = self.path.display(), e = e))?;
         self.lost_lines = if self.format == Format::Lrc { lrc_free_lines(&self.original) } else { 0 };
+        self.srt_skipped = if self.format == Format::Srt { SrtSkipped::of(&self.original) } else { SrtSkipped::default() };
         self.original = text;
         self.stamp = FileStamp::of(&self.path);
         Ok(())
@@ -1126,13 +1180,86 @@ mod tests {
     }
 
     #[test]
+    fn skipped_srt_blocks_are_reported_until_rewritten() {
+        let dir = temp_dir("srt_skipped");
+        let file = dir.join("paroles.srt");
+        let text = "1\n00:00:01,000 --> 00:00:02,000\nUn\n\nune note sans horaire\n\n\
+                    3\n00:00:05,000 --> 00:00:04,000\nInversé\n\n4\n00:00:06,000 --> 00:00:06,000\nNul\n\n\
+                    5\n00:00:07,000 --> 00:00:08,000\n\n";
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(SrtSkipped::of(text), SrtSkipped { no_time: 1, bad_span: 2, empty: 1 });
+        assert_eq!(SrtSkipped::of("1\n00:00:01,000 --> 00:00:02,000\n<i></i>\n").empty, 1);
+        let mut doc = Document::load("paroles.srt", Some(&dir), 5.0).unwrap();
+        assert_eq!(doc.cues.len(), 1);
+        let warnings = doc.warnings();
+        assert_eq!(warnings.len(), 3, "{warnings:?}");
+        assert!(warnings[0].starts_with('1') && warnings[1].starts_with('2') && warnings[2].starts_with('1'), "{warnings:?}");
+        assert_eq!(doc.to_json()["warnings"].as_array().unwrap().len(), 3);
+        // The rewrite drops them: still reported once, then nothing is left to lose.
+        doc.save().unwrap();
+        assert_eq!(doc.warnings().len(), 3);
+        doc.save().unwrap();
+        assert!(doc.warnings().is_empty(), "{:?}", doc.warnings());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The `subtitles` MCP tool: the file named by the node (relative to the project folder),
+    /// retimed with a shift, a `.bak` made once, a bad index refused without touching the file.
+    #[test]
+    fn node_file_is_read_shifted_and_refused_as_a_whole() {
+        use crate::tests::{add_node, param};
+        use projekt_graph::{Graph, History, NodeId, ParamValue};
+        let dir = temp_dir("node");
+        let file = dir.join("paroles.srt");
+        let original = "1\n00:00:01,000 --> 00:00:02,000\nUn\n\n2\n00:00:03,000 --> 00:00:04,000\nDeux\n\nnote\n\n";
+        std::fs::write(&file, original).unwrap();
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "texture.subtitles");
+        param(&mut g, n, "file", ParamValue::Text("paroles.srt".into()));
+
+        // Reading only: the phrases and the skipped block, nothing written.
+        let r = edit_node_json(g.graph(), n, Some(&dir), &[], None).unwrap();
+        assert_eq!(r["count"], 2);
+        assert_eq!(r["format"], "srt");
+        assert_eq!(r["cues"][1]["text"], "Deux");
+        assert_eq!(r["warnings"].as_array().unwrap().len(), 1, "{r}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+        assert!(!dir.join("paroles.srt.bak").exists());
+
+        // An edit and a shift: rewritten, the original kept in the .bak.
+        let edit = CueEdit { index: 0, end: Some(2.5), ..CueEdit::default() };
+        let r = edit_node_json(g.graph(), n, Some(&dir), &[edit], Some(0.5)).unwrap();
+        assert_eq!(r["shift_applied"], 0.5);
+        assert_eq!((r["cues"][0]["start"].as_f64(), r["cues"][0]["end"].as_f64()), (Some(1.5), Some(3.0)));
+        assert_eq!(std::fs::read_to_string(dir.join("paroles.srt.bak")).unwrap(), original);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("00:00:01,500 --> 00:00:03,000") && !written.contains("note"), "{written}");
+
+        // A second rewrite keeps the first backup; a shift before 0 stops at 0.
+        let r = edit_node_json(g.graph(), n, Some(&dir), &[], Some(-10.0)).unwrap();
+        assert_eq!(r["shift_applied"], -1.5);
+        assert_eq!(std::fs::read_to_string(dir.join("paroles.srt.bak")).unwrap(), original);
+        let written = std::fs::read_to_string(&file).unwrap();
+
+        // A bad index is refused as a whole, the file untouched.
+        let edits = [CueEdit { index: 0, start: Some(0.2), ..CueEdit::default() }, CueEdit { index: 9, start: Some(1.0), ..CueEdit::default() }];
+        assert!(edit_node_json(g.graph(), n, Some(&dir), &edits, None).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+        // No such node, or a node without file.
+        assert!(edit_node_json(g.graph(), NodeId(9999), Some(&dir), &[], None).is_err());
+        let empty = add_node(&mut g, "texture.subtitles");
+        assert!(edit_node_json(g.graph(), empty, Some(&dir), &[], None).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn lrc_phrases_overlapping_the_next_are_reported() {
         let cues = vec![cue(1.0, 4.0, "un"), cue(3.0, 5.0, "deux"), cue(5.0, 6.0, "trois")];
         assert_eq!(lrc_overlaps(&cues), 1);
         // The rewrite ends the overlapping phrase where the next one starts.
         let back = parse_lrc(&write("", &cues, Format::Lrc), 5.0);
         assert_eq!((back[0].start, back[0].end), (1.0, 3.0));
-        let lrc = Document { path: PathBuf::from("a.lrc"), format: Format::Lrc, original: String::new(), cues: cues.clone(), utf8: true, stamp: None, lost_lines: 0 };
+        let lrc = Document { path: PathBuf::from("a.lrc"), format: Format::Lrc, original: String::new(), cues: cues.clone(), utf8: true, stamp: None, lost_lines: 0, srt_skipped: SrtSkipped::default() };
         assert_eq!(lrc.warnings().len(), 1);
         let srt = Document { format: Format::Srt, ..lrc.clone() };
         assert!(srt.warnings().is_empty());

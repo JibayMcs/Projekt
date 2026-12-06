@@ -112,12 +112,15 @@ fn hit(blocks: &[(usize, f32, f32)], x: f32) -> Option<(usize, Grab)> {
 }
 
 /// Undo and redo steps of one editor. `base` is the list of phrases as of the end of the last
-/// frame: whatever changed since then (a mark, a button, a drag...) is one step.
+/// frame: whatever changed since then (a mark, a button, a drag...) is one step. Each step keeps
+/// the tap mode as it was too (next phrase, open phrase), so undoing a mark taps that phrase again.
 #[derive(Default)]
 struct History {
-    past: Vec<Vec<Cue>>,
-    future: Vec<Vec<Cue>>,
+    past: Vec<(Vec<Cue>, Tap)>,
+    future: Vec<(Vec<Cue>, Tap)>,
     base: Vec<Cue>,
+    /// The tap mode as of the end of the last frame, saved with `base`.
+    base_tap: Tap,
     /// The change of the last frame already made its step: a gesture still going on adds none.
     gesture_open: bool,
 }
@@ -137,19 +140,20 @@ impl History {
         !self.future.is_empty()
     }
 
-    fn push_past(&mut self, cues: Vec<Cue>) {
-        self.past.push(cues);
+    fn push_past(&mut self, step: (Vec<Cue>, Tap)) {
+        self.past.push(step);
         if self.past.len() > UNDO_DEPTH {
             self.past.remove(0);
         }
     }
 
     /// Records what changed since the last frame. `active`: a pointer button or a key is held, so
-    /// the change may still belong to the gesture that already made its step.
-    fn record(&mut self, cues: &[Cue], active: bool) {
+    /// the change may still belong to the gesture that already made its step. A change of the tap
+    /// mode alone (« Depuis la sélection ») is no step, but the next step keeps it.
+    fn record(&mut self, cues: &[Cue], tap: &Tap, active: bool) {
         if cues != self.base.as_slice() {
             if !(active && self.gesture_open) {
-                self.push_past(self.base.clone());
+                self.push_past((self.base.clone(), self.base_tap.clone()));
             }
             self.future.clear();
             self.gesture_open = active;
@@ -157,33 +161,40 @@ impl History {
         } else if !active {
             self.gesture_open = false;
         }
+        self.base_tap = tap.clone();
     }
 
-    /// Replaces the phrases (a reload) as one step, when `undoable` and they change.
-    fn replace(&mut self, cues: &mut Vec<Cue>, next: Vec<Cue>, undoable: bool) {
+    /// Replaces the phrases (a reload) as one step, when `undoable` and they change. The tap mode
+    /// starts again from the first phrase.
+    fn replace(&mut self, cues: &mut Vec<Cue>, tap: &mut Tap, next: Vec<Cue>, undoable: bool) {
         if undoable && *cues != next {
-            self.push_past(cues.clone());
+            self.push_past((cues.clone(), tap.clone()));
             self.future.clear();
         }
         *cues = next.clone();
+        *tap = Tap::default();
         self.base = next;
+        self.base_tap = Tap::default();
         self.gesture_open = false;
     }
 
-    /// Steps back: `cues` takes the previous phrases. The step is not a change to record.
-    fn undo(&mut self, cues: &mut Vec<Cue>) -> bool {
-        let Some(previous) = self.past.pop() else { return false };
-        self.future.push(std::mem::replace(cues, previous));
+    /// Steps back: `cues` and `tap` take their previous state. The step is not a change to record.
+    fn undo(&mut self, cues: &mut Vec<Cue>, tap: &mut Tap) -> bool {
+        let Some((previous, previous_tap)) = self.past.pop() else { return false };
+        self.future.push((std::mem::replace(cues, previous), std::mem::replace(tap, previous_tap)));
         self.base = cues.clone();
+        self.base_tap = tap.clone();
         self.gesture_open = false;
         true
     }
 
     /// Steps forward: the inverse of [`History::undo`].
-    fn redo(&mut self, cues: &mut Vec<Cue>) -> bool {
-        let Some(next) = self.future.pop() else { return false };
-        self.push_past(std::mem::replace(cues, next));
+    fn redo(&mut self, cues: &mut Vec<Cue>, tap: &mut Tap) -> bool {
+        let Some((next, next_tap)) = self.future.pop() else { return false };
+        let current = (std::mem::replace(cues, next), std::mem::replace(tap, next_tap));
+        self.push_past(current);
         self.base = cues.clone();
+        self.base_tap = tap.clone();
         self.gesture_open = false;
         true
     }
@@ -267,6 +278,9 @@ pub struct SubtitlesEditor {
     history: History,
     /// The file changed on disk since it was read: saving needs an explicit overwrite.
     conflict: bool,
+    /// The `file` parameter names another file while edits are unsaved: the new file is read
+    /// once they are saved (in the file being edited) or dropped by « Recharger ».
+    file_switch_pending: bool,
     selected: Option<usize>,
     drag: Option<Drag>,
     /// Left edge of the timeline (seconds) and zoom (points per second).
@@ -295,6 +309,7 @@ impl SubtitlesEditor {
             saved: vec![],
             history: History::default(),
             conflict: false,
+            file_switch_pending: false,
             selected: None,
             drag: None,
             view_start: 0.0,
@@ -318,15 +333,15 @@ impl SubtitlesEditor {
     fn load(&mut self, env: &Env) {
         self.loaded_file = env.file.clone();
         self.conflict = false;
+        self.file_switch_pending = false;
         match Document::load(&env.file, env.folder.as_deref(), env.max_duration) {
             Ok(doc) => {
                 // A reload is one undo step (none for the first load, when there is nothing to undo).
                 let undoable = !self.cues.is_empty();
-                self.history.replace(&mut self.cues, doc.cues.clone(), undoable);
+                self.history.replace(&mut self.cues, &mut self.tap, doc.cues.clone(), undoable);
                 self.saved = doc.cues.clone();
                 self.doc = Ok(doc);
                 self.selected = self.selected.filter(|i| *i < self.cues.len());
-                self.tap = Tap::default();
                 self.tap_pressed_at = None;
                 self.fitted = false;
             }
@@ -353,6 +368,19 @@ impl SubtitlesEditor {
         }
     }
 
+    /// Follows the `file` parameter: another file is read at once, unless edits are unsaved here,
+    /// in which case, as in [`SubtitlesEditor::sync_with_disk`], the case is shown and nothing is
+    /// replaced (saving writes the file being edited, then the new one is read).
+    fn follow_file_param(&mut self, env: &Env) {
+        if env.file == self.loaded_file {
+            self.file_switch_pending = false;
+        } else if self.doc.is_ok() && self.dirty() {
+            self.file_switch_pending = true;
+        } else {
+            self.load(env);
+        }
+    }
+
     /// The tap keys are for the active editor, and only while the document is readable (otherwise
     /// the marks could not be saved nor seen).
     fn taps_enabled(&self, active: bool) -> bool {
@@ -361,15 +389,18 @@ impl SubtitlesEditor {
 
     /// Steps back (button or Ctrl+Z).
     pub fn undo(&mut self) {
-        if self.history.undo(&mut self.cues) {
+        if self.history.undo(&mut self.cues, &mut self.tap) {
             self.selected = self.selected.filter(|i| *i < self.cues.len());
+            // A T held across the step must not end the phrase the step reopened.
+            self.tap_pressed_at = None;
         }
     }
 
     /// Steps forward (button or Ctrl+Shift+Z).
     pub fn redo(&mut self) {
-        if self.history.redo(&mut self.cues) {
+        if self.history.redo(&mut self.cues, &mut self.tap) {
             self.selected = self.selected.filter(|i| *i < self.cues.len());
+            self.tap_pressed_at = None;
         }
     }
 
@@ -463,9 +494,7 @@ impl SubtitlesEditor {
     /// Shows the window. Called once per frame while the editor is open.
     pub fn show(&mut self, ctx: &egui::Context, node: NodeId, env: &Env, active: bool) -> Outcome {
         let mut out = Outcome::default();
-        if env.file != self.loaded_file {
-            self.load(env);
-        }
+        self.follow_file_param(env);
         self.sync_with_disk(env);
         out.notes.extend(self.tap_keys(ctx, env, active));
         let mut open = true;
@@ -481,7 +510,7 @@ impl SubtitlesEditor {
 
         // Undo steps: every change of the frame (marks, buttons, drags, typing), one per gesture.
         let active = ctx.input(|i| i.pointer.any_down()) || ctx.egui_wants_keyboard_input();
-        self.history.record(&self.cues, active);
+        self.history.record(&self.cues, &self.tap, active);
         // The playhead moves: keep drawing.
         ctx.request_repaint();
         out
@@ -540,11 +569,20 @@ impl SubtitlesEditor {
             if self.dirty() {
                 ui.colored_label(theme::WARNING, projekt_i18n::t!("subtitles.editor.unsaved"));
             }
+            if self.file_switch_pending {
+                ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("subtitles.editor.file_switch", file = env.file));
+            }
             if let Ok(doc) = &self.doc {
                 let format = if doc.format == Format::Srt { "SRT" } else { "LRC" };
                 ui.weak(format!("{format} - {}", doc.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
             }
         });
+        // What saving would not keep (blocks skipped at reading, empty phrases...), shown before.
+        if let Ok(doc) = &self.doc {
+            for warning in doc.warnings_for(&self.cues) {
+                ui.colored_label(theme::WARNING, format!("{} {warning}", egui_phosphor::regular::WARNING));
+            }
+        }
     }
 
     /// Playhead, edge buttons, global shift, zoom and grid.
@@ -1034,7 +1072,7 @@ mod tests {
 
     /// As in a frame: the change made by the code above, then the end of the frame.
     fn frame(e: &mut SubtitlesEditor) {
-        e.history.record(&e.cues, false);
+        e.history.record(&e.cues, &e.tap, false);
     }
 
     #[test]
@@ -1110,12 +1148,69 @@ mod tests {
     }
 
     #[test]
+    fn undo_gives_back_the_tap_mode_of_the_step() {
+        let mut e = editor_with(lyrics());
+        e.tap = Tap::from(0);
+        frame(&mut e);
+        let mut pressed = None;
+        tap_frame(true, &mut e.tap, &mut e.cues, &mut pressed, &[(Key::T, true, false)], Some(10.0), 1.0);
+        frame(&mut e);
+        tap_frame(true, &mut e.tap, &mut e.cues, &mut pressed, &[(Key::T, true, false)], Some(12.0), 1.5);
+        frame(&mut e);
+        assert_eq!(e.tap, Tap { next: 2, open: Some(1) });
+        // Undoing the second mark: phrase 2 is the next one again, phrase 1 open again.
+        e.undo();
+        frame(&mut e);
+        assert_eq!(e.tap, Tap { next: 1, open: Some(0) });
+        assert_eq!(e.cues[1], lyrics()[1]);
+        // Tapped again from there, phrase 2 gets the new mark.
+        tap_frame(true, &mut e.tap, &mut e.cues, &mut pressed, &[(Key::T, true, false)], Some(13.0), 2.0);
+        frame(&mut e);
+        assert_eq!((e.cues[0].end, e.cues[1].start), (13.0, 13.0));
+        e.undo();
+        frame(&mut e);
+        e.undo();
+        frame(&mut e);
+        assert_eq!(e.tap, Tap::from(0));
+        assert_eq!(e.cues, lyrics());
+        e.redo();
+        assert_eq!(e.tap, Tap { next: 1, open: Some(0) });
+    }
+
+    #[test]
+    fn another_file_with_unsaved_edits_replaces_nothing() {
+        let dir = std::env::temp_dir().join(format!("projekt-subtitles-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.srt"), "1\n00:00:01,000 --> 00:00:02,000\nA\n").unwrap();
+        std::fs::write(dir.join("b.srt"), "1\n00:00:05,000 --> 00:00:06,000\nB\n").unwrap();
+        let env_a = Env { file: "a.srt".into(), folder: Some(dir.clone()), max_duration: 5.0, ..Env::default() };
+        let env_b = Env { file: "b.srt".into(), ..env_a.clone() };
+        let mut e = SubtitlesEditor::new(&env_a);
+        subtitles::move_cue(&mut e.cues, 0, 3.0);
+        frame(&mut e);
+        e.follow_file_param(&env_b);
+        assert!(e.file_switch_pending);
+        assert_eq!((e.cues[0].start, e.cues[0].text.as_str()), (3.0, "A"));
+        assert_eq!(e.loaded_file, "a.srt");
+        // Saved in the file being edited, then the new file is read.
+        e.save(false);
+        assert!(std::fs::read_to_string(dir.join("a.srt")).unwrap().contains("00:00:03,000"));
+        e.follow_file_param(&env_b);
+        assert!(!e.file_switch_pending);
+        assert_eq!(e.cues[0].text, "B");
+        // Nothing unsaved: another file is read at once.
+        e.follow_file_param(&env_a);
+        assert_eq!(e.cues[0].text, "A");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn a_reload_is_a_single_undo_step() {
         let mut e = editor_with(lyrics());
         let mut reloaded = lyrics();
         reloaded[0].end = 9.0;
         let past = e.history.past.len();
-        e.history.replace(&mut e.cues, reloaded.clone(), true);
+        e.history.replace(&mut e.cues, &mut e.tap, reloaded.clone(), true);
         frame(&mut e);
         assert_eq!(e.history.past.len(), past + 1);
         assert_eq!(e.cues, reloaded);
