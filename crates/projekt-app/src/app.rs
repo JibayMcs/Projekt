@@ -2852,7 +2852,9 @@ impl App {
     fn show_subtitles(&mut self, ctx: &egui::Context) {
         for n in self.subtitles.ids() {
             if self.project.history.graph().node(n).is_none() {
-                self.subtitles.close(n);
+                if let Some(note) = self.subtitles.close_lost(n) {
+                    self.report(note);
+                }
                 continue;
             }
             let env = self.subtitles_env(n);

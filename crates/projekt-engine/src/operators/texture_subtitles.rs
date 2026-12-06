@@ -89,6 +89,12 @@ fn channels(cues: &[Cue], m: &Moment, t: f64) -> Vec<(String, f32)> {
     ]
 }
 
+/// Modification time and size of the file, if it can be read.
+fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
 impl Subtitles {
     /// The phrases of the file, read again when it changed. A missing or invalid file is an error.
     fn cues(&mut self, ctx: &Context<'_>) -> Result<&[Cue], String> {
@@ -98,8 +104,7 @@ impl Subtitles {
             return Ok(&[]);
         }
         let path = resolve_path(&file, ctx.project_folder);
-        let meta = std::fs::metadata(&path);
-        let print = meta.ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        let print = fingerprint(&path);
         let max_duration = ctx.params.float("max_duration");
         let source = Source { path: path.clone(), print, max_duration: max_duration.to_bits() };
         if self.loaded.as_ref().is_none_or(|(s, _)| *s != source) {
@@ -148,11 +153,31 @@ impl Operator for Subtitles {
         params.int("source") != 2
     }
 
+    /// Fingerprint (size, modification time) of the file: a save from the editor or the MCP tool
+    /// redraws the node even when nothing else changed (paused time, `channel` source).
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&std::path::Path>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let file = params.text("file");
+        if file.trim().is_empty() {
+            return 0;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        fingerprint(&resolve_path(&file, project_folder)).hash(&mut h);
+        h.finish()
+    }
+
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
         let t = position(ctx)? + f64::from(ctx.params.float("offset"));
         let (pulse, fade, upper) =
             (f64::from(ctx.params.float("pulse")), f64::from(ctx.params.float("fade")), ctx.params.int("transform_case") == 1);
-        self.cues(ctx)?;
+        if let Err(e) = self.cues(ctx) {
+            // No stale phrase stays on screen while the file is missing or invalid.
+            self.current = None;
+            if let Some(out) = ctx.output {
+                ctx.clear(&out.view, [0.0; 4]);
+            }
+            return Err(e);
+        }
         // Disjoint fields: the cues stay borrowed while the painter draws.
         let cues = self.loaded.as_ref().map_or(&[][..], |(_, c)| c.as_slice());
         let m = moment(cues, t, pulse);
@@ -291,13 +316,48 @@ mod tests {
     }
 
     #[test]
+    fn a_rewritten_file_is_shown_without_any_other_change() {
+        let Some(mut e) = engine() else { return };
+        let path = temp_file("rewrite.srt", "1\n00:00:01,000 --> 00:00:05,000\nAvant\n");
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "texture.subtitles");
+        param(&mut g, n, "file", ParamValue::Text(path.display().to_string()));
+        // Channel source without input change, and the same time: only the file changes.
+        for source in [0, 2] {
+            param(&mut g, n, "source", ParamValue::Int(source));
+            if source == 2 {
+                let lfo = add_node(&mut g, "value.lfo");
+                param(&mut g, lfo, "amplitude", ParamValue::Float(0.0));
+                link(&mut g, lfo, n, "input");
+                param(&mut g, n, "channel", ParamValue::Text("value".into()));
+                std::fs::write(&path, "1\n00:00:00,000 --> 00:00:05,000\nAvant\n").unwrap();
+            }
+            e.evaluate(g.graph(), 2.0, &[n]).unwrap();
+            assert_eq!(e.error(n), None);
+            assert_eq!(e.info(n), Some("Avant"));
+            let text = if source == 0 { "Après coup" } else { "Ensuite, encore" };
+            std::fs::write(&path, format!("1\n00:00:00,000 --> 00:00:05,000\n{text}\n")).unwrap();
+            e.evaluate(g.graph(), 2.0, &[n]).unwrap();
+            assert_eq!(e.info(n), Some(text));
+        }
+    }
+
+    #[test]
     fn missing_or_invalid_file_is_a_node_error() {
         let Some(mut e) = engine() else { return };
         let mut g = History::new(Graph::new());
         let n = add_node(&mut g, "texture.subtitles");
+        let good = temp_file("good.srt", "1\n00:00:00,000 --> 00:00:05,000\nVisible\n");
+        param(&mut g, n, "file", ParamValue::Text(good.display().to_string()));
+        param(&mut g, n, "size", ParamValue::Float(0.3));
+        e.evaluate(g.graph(), 1.0, &[n]).unwrap();
+        assert!(e.read_rgba8(n).unwrap().pixels().any(|p| p.0[3] > 200));
+        // The error clears the output: the last phrase does not stay on screen.
         param(&mut g, n, "file", ParamValue::Text("/nonexistent/paroles.srt".into()));
-        e.evaluate(g.graph(), 0.0, &[n]).unwrap();
+        e.evaluate(g.graph(), 1.0, &[n]).unwrap();
         assert!(e.error(n).is_some());
+        assert!(e.read_rgba8(n).unwrap().pixels().all(|p| p.0[3] == 0));
+        assert_eq!(e.info(n), None);
         let path = temp_file("bad.srt", "1\n00:00:xx --> 00:00:03,000\ntexte\n");
         param(&mut g, n, "file", ParamValue::Text(path.display().to_string()));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();

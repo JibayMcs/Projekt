@@ -28,6 +28,14 @@ pub trait Operator {
         false
     }
 
+    /// Fingerprint of external data the result depends on (size and modification time of a
+    /// file the node reads, for example), added to the signature of the node: a change
+    /// recomputes it even if neither its parameters, its inputs nor the time changed. 0 by
+    /// default.
+    fn external_signature(&self, _params: &Params<'_>, _project_folder: Option<&std::path::Path>) -> u64 {
+        0
+    }
+
     /// Computes the result of the node. For a Texture node, the output texture (at the right
     /// resolution and format) is in [`Context::output`].
     ///
