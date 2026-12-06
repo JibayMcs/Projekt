@@ -410,15 +410,16 @@ impl SubtitlesEditor {
     /// Writes the file (sorted by start), keeping its format; the node reloads it. `force`: write
     /// even if the file changed on disk, which keeps its version in a copy. Returns the message.
     fn save(&mut self, force: bool) -> String {
-        subtitles::order_by_start(&mut self.cues, None);
+        // The selection follows its phrase through the sort, so a failed write keeps it.
+        self.selected = subtitles::order_by_start(&mut self.cues, self.selected);
         // The sort is no edit: the next frame records no undo step for it.
         self.history.base = self.cues.clone();
-        self.selected = None;
         let Ok(doc) = &mut self.doc else { return String::new() };
         doc.cues = self.cues.clone();
         let result = if force { doc.save_over_disk() } else { doc.save().map(|()| None) };
         match result {
             Ok(copy) => {
+                self.selected = None;
                 self.saved = self.cues.clone();
                 self.conflict = false;
                 let mut note = projekt_i18n::t!("subtitles.editor.saved", path = doc.path.display(), backup = doc.backup_path().display());
