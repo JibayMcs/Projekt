@@ -26,16 +26,28 @@ build_one() {
   )
 }
 
-# Données de la CI (téléchargements, latest.json) : non versionnées, donc absentes des tags.
-# On les copie dans le site construit pour que ses pages (ex. /telechargements/) les lisent ;
-# seule la racine les sert ensuite (voir allege).
+# Données de la CI : non versionnées, donc absentes des tags. Les pages ne lisent que
+# mises-a-jour/latest.json : seul ce dossier est copié dans le site d'un tag. Les binaires
+# (telechargements/, plusieurs centaines de Mo par release) ne sont servis qu'à la racine et y
+# sont ajoutés après sa construction (voir binaires_racine) : les copier dans chaque version
+# remplissait le disque de la CI.
 donnees_ci() {
-  for donnee in telechargements mises-a-jour; do
-    if [ -d "$SITE/public/$donnee" ]; then
-      mkdir -p "$1/public"
-      rm -rf "$1/public/$donnee"
-      cp -a "$SITE/public/$donnee" "$1/public/$donnee"
-    fi
+  if [ -d "$SITE/public/mises-a-jour" ]; then
+    mkdir -p "$1/public"
+    rm -rf "$1/public/mises-a-jour"
+    cp -a "$SITE/public/mises-a-jour" "$1/public/mises-a-jour"
+  fi
+}
+
+# Binaires de la CI dans le site de la racine (liens durs si possible).
+binaires_racine() {
+  # The /telechargements/ page shares the folder: release folders are merged next to it. A root
+  # built from the current tree (no tag) already has them, copied from public/.
+  [ -d "$SITE/public/telechargements" ] || return 0
+  mkdir -p "$1/telechargements"
+  for r in "$SITE/public/telechargements"/*; do
+    [ -e "$1/telechargements/$(basename "$r")" ] && continue
+    cp -al "$r" "$1/telechargements/" 2>/dev/null || cp -a "$r" "$1/telechargements/"
   done
 }
 
@@ -121,6 +133,8 @@ for t in $TAGS; do
   else
     add_json "$v" "/$t/" "$date" false
   fi
+  # Place libérée au fil des versions (dépendances copiées, sortie déjà dans dist).
+  rm -rf "$TMP/out-$t" "$dossier"
 done
 
 # Version dev (arbre courant).
@@ -136,6 +150,7 @@ JSON_ALL="{\"version\":\"dev\",\"chemin\":\"/dev/\",\"date\":\"$DEV_DATE\",\"der
 if [ -z "$LATEST" ]; then
   build_one "$SITE" "/" "${PROJEKT_DOC_VERSION:-}" "$TMP/root"
 fi
+binaires_racine "$TMP/root"
 cp -a "$TMP/root/." "$DIST/"
 
 printf '[%s]\n' "$JSON_ALL" > "$DIST/versions.json"
