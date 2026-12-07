@@ -855,7 +855,10 @@ impl Engine {
                     // The sources are done, so their channels are those of this frame.
                     let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
                     let mut warnings: Vec<String> = Vec::new();
-                    for (param, l) in &node.bindings {
+                    // Keys are the parameters, or `param.r`... for one component of a colour. Components
+                    // come after the whole colour in key order, so they override it.
+                    for (key, l) in &node.bindings {
+                        let (param, component) = projekt_graph::split_binding_key(key);
                         let Some(base) = node.params.get(param).cloned().or_else(|| {
                             def.and_then(|k| k.param(param)).map(|p| p.default.clone())
                         }) else {
@@ -869,7 +872,20 @@ impl Engine {
                         match channel {
                             Some(v) => {
                                 let pd = def.and_then(|k| k.param(param));
-                                resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
+                                match (component, &base) {
+                                    (Some(i), ParamValue::Color(c)) => {
+                                        let mut color = match resolved.get(param) {
+                                            Some(ParamValue::Color(done)) => *done,
+                                            _ => *c,
+                                        };
+                                        color[i] = finite(l.apply(v));
+                                        resolved.insert(param.to_string(), ParamValue::Color(color));
+                                    }
+                                    (None, _) => {
+                                        resolved.insert(param.to_string(), bound_value(&base, l.apply(v), pd));
+                                    }
+                                    (Some(_), _) => {}
+                                }
                             }
                             None => warnings.push(projekt_i18n::t!(
                                 "engine.error.channel_not_found",
@@ -1231,8 +1247,13 @@ impl Engine {
 
 /// Parameter value produced by a binding: `x` on all components (except the alpha of a
 /// color), in the base's type, clamped to the parameter's range.
+/// Value of a channel, zero when it is not finite.
+fn finite(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 fn bound_value(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) -> ParamValue {
-    let x = if x.is_finite() { x } else { 0.0 };
+    let x = finite(x);
     let x = match pd {
         Some(p) => x.clamp(p.min.unwrap_or(f32::MIN), p.max.unwrap_or(f32::MAX)),
         None => x,

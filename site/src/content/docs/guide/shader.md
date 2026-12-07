@@ -29,12 +29,20 @@ Ce code est celui du nœud neuf : il dessine un dégradé rouge et vert.
 
 | Nom | Ce que c'est |
 |---|---|
-| `p1` à `p8` | huit réglages numériques, ceux du panneau de droite (**Paramètre 1** à **Paramètre 8**) |
+| `p1` à `p16` | seize réglages numériques, ceux du panneau de droite (**Paramètre 1** à **Paramètre 16**) |
 | `c1`, `c2` | deux couleurs, réglables dans le panneau (**Couleur 1**, **Couleur 2**) |
-| `a`, `b` | les deux images entrantes (entrées `a` et `b`, facultatives) |
-| `sample_texture(a, uv)` | lit la couleur de l'image `a` à la position `uv` |
+| `a`, `b`, `c`, `d` | les quatre images entrantes (entrées facultatives) |
+| `sample_texture(a, uv)` | lit la couleur de l'image `a` à la position `uv` (`b`, `c` ou `d` marchent de la même façon) |
 
-Comme `p1` à `p8` sont des paramètres normaux, vous pouvez les **moduler** (voir [Les nœuds et les liens](../noeuds-liens/)) : c'est ainsi qu'un shader réagit à la musique.
+Comme `p1` à `p16` sont des paramètres normaux, vous pouvez les **moduler** (voir [Les nœuds et les liens](../noeuds-liens/)) : c'est ainsi qu'un shader réagit à la musique.
+
+Les paramètres `p9` à `p16` et les entrées `c` et `d` s'ajoutent aux autres sans rien changer : un shader écrit avec `p1` à `p8` et `a`, `b` marche toujours de la même façon.
+
+### Lier une couleur à un canal
+
+Chaque couleur (`c1`, `c2`) se lie à un canal comme un réglage numérique, mais **composante par composante** : une ligne **Lier à un canal** apparaît pour **R**, **G**, **B** et **A**. Une composante liée prend la valeur du canal (multipliée et décalée, voir [Les nœuds et les liens](../noeuds-liens/)), et les autres gardent la couleur choisie. Pour animer seulement le vert de **Couleur 1** avec un LFO, liez **G** à ce canal ; la couleur choisie reste le point de départ pour R, B et A.
+
+Une couleur déjà liée d'un seul bloc (projets anciens) garde son lien entier, qui se délie avec **Délier** sur sa ligne.
 
 ## Exemple 1 : des anneaux animés
 
@@ -117,7 +125,7 @@ vec4 image(vec2 uv, float t) {
 }
 ```
 
-Les noms sont les mêmes : `p1` à `p8`, `c1`, `c2`. Pour lire une image entrante, écrivez `texture(iChannel0, uv)` pour l'entrée `a` et `texture(iChannel1, uv)` pour l'entrée `b`. D'autres noms venus de Shadertoy existent : `iTime` (le temps), `iResolution` (la taille de l'image), `iDt` (le temps depuis l'image précédente).
+Les noms sont les mêmes : `p1` à `p16`, `c1`, `c2`. Pour lire une image entrante, écrivez `texture(iChannel0, uv)` pour l'entrée `a`, `texture(iChannel1, uv)` pour `b`, `texture(iChannel2, uv)` pour `c` et `texture(iChannel3, uv)` pour `d`. D'autres noms venus de Shadertoy existent : `iTime` (le temps), `iResolution` (la taille de l'image), `iDt` (le temps depuis l'image précédente).
 
 Si vous avez un code Shadertoy, la fonction `void mainImage(out vec4 fragColor, in vec2 fragCoord)` est aussi acceptée : collez-la telle quelle.
 

@@ -56,6 +56,7 @@ impl Operator for ColorMap {
             s: c[2],
             t: c[3],
             globals: c[4],
+            ..Default::default()
         };
         let input = ctx.view_or_empty("input");
         ctx.draw(&pipeline, &output.view, &u, &[&input]);

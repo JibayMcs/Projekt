@@ -2329,14 +2329,18 @@ impl App {
                 .default_open(true)
                 .show(ui, |ui| {
                     for (param, l) in &node.bindings {
-                        let label = def.param(param).map_or(param.as_str(), |p| p.label.as_str());
+                        let (base, component) = projekt_graph::split_binding_key(param);
+                        let mut label = def.param(base).map_or(base, |p| p.label.as_str()).to_string();
+                        if let Some(i) = component {
+                            label = format!("{label} ({})", ["R", "G", "B", "A"][i]);
+                        }
                         ui.horizontal(|ui| {
                             theme::icon_modulation(ui, theme::MODULATION);
                             ui.label(egui::RichText::new(label).strong());
                             ui.label(egui::RichText::new(format!("<- {}", binding::source_channel(g, l))).color(theme::MODULATION));
-                            if let Some(v) = self.engine.bound_value(n, param) {
+                            if let Some(t) = binding::bound_text(&self.engine, n, param) {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.monospace(binding::text_value(v));
+                                    ui.monospace(t);
                                 });
                             }
                         });
@@ -2440,7 +2444,7 @@ impl App {
                         }
                         continue;
                     }
-                    let bound = node.bindings.contains_key(&p.id);
+                    let bound = binding::is_bound(&node.bindings, &p.id);
                 let module = node.bindings.get(&p.id).map(|l| binding::source_channel(self.project.history.graph(), l));
                     let new = if node.kind == "audio.analysis" && p.id == "device" {
                         let current = match &current {
@@ -2535,10 +2539,22 @@ impl App {
                         }
                         ui.add_space(4.0);
                     }
-                    if binding::is_bindable(p)
-                        && let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture)
-                    {
-                        errors.push(e);
+                    if binding::is_bindable(p) {
+                        if matches!(p.type_, projekt_graph::ParamKind::Color) && !node.bindings.contains_key(&p.id) {
+                            // Colour: one binding per component (R, G, B, A). A binding on the whole colour
+                            // (older projects) keeps its single row, below, to be unlinked.
+                            for (i, letter) in ["R", "G", "B", "A"].into_iter().enumerate() {
+                                let mut component = p.clone();
+                                component.id = projekt_graph::color_component_key(&p.id, i);
+                                let e = ui.horizontal(|ui| {
+                                    ui.label(letter);
+                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture)
+                                });
+                                errors.extend(e.inner);
+                            }
+                        } else if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture) {
+                            errors.push(e);
+                        }
                     }
                     if let Some(c) = parent {
                         match exposes.get(&p.id) {
@@ -2694,7 +2710,7 @@ impl App {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
-                    let bound = nodes.iter().any(|n| n.bindings.contains_key(&p.id));
+                    let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
                     let mut ignore = false;
                     if let Some(v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut ignore)).inner {
                         changes.push((p.id.clone(), v));
@@ -2767,7 +2783,7 @@ impl App {
             for (name, node, pd) in &exposes {
                 let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
                 let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
-                let bound = inner_node.bindings.contains_key(&pd.id);
+                let bound = binding::is_bound(&inner_node.bindings, &pd.id);
                 let mut displayed = pd.clone();
                 displayed.label = name.clone();
                 ui.push_id((node.0, &pd.id), |ui| {

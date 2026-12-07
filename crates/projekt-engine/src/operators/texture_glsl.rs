@@ -7,8 +7,8 @@
 //! - `vec4 image(vec2 uv, float t)` (`uv` has its origin at the top left, `t` is the time in
 //!   seconds), or Shadertoy style `void mainImage(out vec4 fragColor, in vec2 fragCoord)`
 //!   (`fragCoord` in pixels, origin at the bottom left);
-//! - aliases: `p1`..`p8` (node parameters), `c1` and `c2` (its two colors, vec4), `iTime`, `iResolution` (vec3), `iDt` (seconds since the previous frame), `iChannel0`
-//!   and `iChannel1` (the inputs `a` and `b`, to be used with `texture(iChannel0, uv)`);
+//! - aliases: `p1`..`p16` (node parameters), `c1` and `c2` (its two colors, vec4), `iTime`, `iResolution` (vec3), `iDt` (seconds since the previous frame), `iChannel0`
+//!   to `iChannel3` (the inputs `a`, `b`, `c` and `d`, to be used with `texture(iChannel0, uv)`);
 //! - `texture(sampler2D(a, smp), uv)` remains possible to write the access explicitly.
 
 use naga::ShaderStage;
@@ -19,16 +19,18 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use crate::fullscreen::header;
 use crate::{Context, Operator, Params, FullscreenPipeline, OpResult, Uniforms, operator};
 
-const INPUTS: &[&str] = &["a", "b"];
+const INPUTS: &[&str] = &["a", "b", "c", "d"];
 
 /// GLSL header, added BEFORE the user code. Its lines are subtracted from the reported
 /// numbers: line 1 of the entered code is the one following this header.
 const PREAMBLE: &str = "\
 #version 450
-layout(set = 0, binding = 0) uniform Uniforms { vec4 p; vec4 q; vec4 r; vec4 globals; vec4 s; vec4 t; } u;
+layout(set = 0, binding = 0) uniform Uniforms { vec4 p; vec4 q; vec4 r; vec4 globals; vec4 s; vec4 t; vec4 v; vec4 w; } u;
 layout(set = 0, binding = 1) uniform sampler smp;
 layout(set = 0, binding = 2) uniform texture2D a;
 layout(set = 0, binding = 3) uniform texture2D b;
+layout(set = 0, binding = 4) uniform texture2D c;
+layout(set = 0, binding = 5) uniform texture2D d;
 layout(location = 0) in vec2 screen_uv;
 layout(location = 0) out vec4 screen_color;
 #define p1 (u.p.x)
@@ -39,6 +41,14 @@ layout(location = 0) out vec4 screen_color;
 #define p6 (u.r.y)
 #define p7 (u.r.z)
 #define p8 (u.r.w)
+#define p9 (u.v.x)
+#define p10 (u.v.y)
+#define p11 (u.v.z)
+#define p12 (u.v.w)
+#define p13 (u.w.x)
+#define p14 (u.w.y)
+#define p15 (u.w.z)
+#define p16 (u.w.w)
 #define c1 (u.s)
 #define c2 (u.t)
 #define iTime (u.globals.x)
@@ -46,6 +56,8 @@ layout(location = 0) out vec4 screen_color;
 #define iDt (u.globals.w)
 #define iChannel0 sampler2D(a, smp)
 #define iChannel1 sampler2D(b, smp)
+#define iChannel2 sampler2D(c, smp)
+#define iChannel3 sampler2D(d, smp)
 ";
 
 /// Entry point added AFTER the user code, depending on the function it defines.
@@ -177,11 +189,14 @@ impl Operator for Glsl {
             r: [p("p5"), p("p6"), p("p7"), p("p8")],
             s: ctx.params.color("c1"),
             t: ctx.params.color("c2"),
+            v: [p("p9"), p("p10"), p("p11"), p("p12")],
+            w: [p("p13"), p("p14"), p("p15"), p("p16")],
             globals: [ctx.time, output.width as f32, output.height as f32, ctx.dt],
             ..Default::default()
         };
-        let (va, vb) = (ctx.view_or_empty("a"), ctx.view_or_empty("b"));
-        ctx.draw(pipeline, &output.view, &u, &[&va, &vb]);
+        let views: Vec<wgpu::TextureView> = INPUTS.iter().map(|name| ctx.view_or_empty(name)).collect();
+        let refs: Vec<&wgpu::TextureView> = views.iter().collect();
+        ctx.draw(pipeline, &output.view, &u, &refs);
         Ok(OpResult::Image)
     }
 }

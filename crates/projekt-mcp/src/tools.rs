@@ -11,7 +11,7 @@ use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::channels::produces_channels;
 use crate::commands::{McpCommand, McpNode, McpPort, value_json};
@@ -98,7 +98,8 @@ pub enum Language {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateShaderParams {
-    /// Shader language: `wgsl` (function `image(uv, t)`), `glsl` (GLSL 450 fragment) or `material` (WGSL material of a 3D object,
+    /// Shader language: `wgsl` (function `image(uv, t)`; `p1` to `p16`, `c1`, `c2` and the inputs `a`, `b`, `c`, `d` are
+    /// available), `glsl` (GLSL 450 fragment, same names: `iChannel0` to `iChannel3` for the inputs) or `material` (WGSL material of a 3D object,
     /// function `material(s: Surface) -> vec4<f32>` returning the base color; `p1` to `p8`, `c1`, `c2` and `emissive` are
     /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D).
     pub language: Language,
@@ -591,13 +592,19 @@ impl Tools {
                             o["choices"] = json!(pd.choices);
                         }
                         if let Some(l) = n.bindings.get(&pd.id) {
-                            o["modulation"] = json!({
-                                "source": l.source.0,
-                                "channel": l.channel,
-                                "scale": l.scale,
-                                "offset": l.offset,
-                                "range": l.range,
-                            });
+                            o["modulation"] = modulation_json(l);
+                        }
+                        // Colour components bound one by one: `c1.r`, `c1.g`, `c1.b`, `c1.a`.
+                        if matches!(pd.type_, projekt_graph::ParamKind::Color) {
+                            let components: Map<String, Value> = (0..4)
+                                .filter_map(|i| {
+                                    let key = projekt_graph::color_component_key(&pd.id, i);
+                                    n.bindings.get(&key).map(|l| (key, modulation_json(l)))
+                                })
+                                .collect();
+                            if !components.is_empty() {
+                                o["component_modulations"] = Value::Object(components);
+                            }
                         }
                         o
                     })
@@ -1115,4 +1122,15 @@ impl ServerHandler for Tools {
              editor history, so the user sees it and can undo it with Ctrl+Z.",
         )
     }
+}
+
+/// JSON of a modulation (binding to a channel) of a parameter.
+fn modulation_json(l: &projekt_graph::Binding) -> Value {
+    json!({
+        "source": l.source.0,
+        "channel": l.channel,
+        "scale": l.scale,
+        "offset": l.offset,
+        "range": l.range,
+    })
 }

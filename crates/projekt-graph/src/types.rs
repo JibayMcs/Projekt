@@ -159,3 +159,22 @@ impl ParamDef {
         Ok(())
     }
 }
+
+/// Key of the binding of one component of a colour parameter: `c1.r`, `c1.g`, `c1.b` or `c1.a`
+/// (index 0 to 3). A binding on the whole colour keeps the plain parameter key (`c1`).
+pub fn color_component_key(param: &str, index: usize) -> String {
+    const NAMES: [char; 4] = ['r', 'g', 'b', 'a'];
+    format!("{param}.{}", NAMES[index.min(3)])
+}
+
+/// Splits the key of a binding into the parameter and, for a colour component, its index
+/// (`"c1.g"` gives `("c1", Some(1))`, `"c1"` gives `("c1", None)`).
+pub fn split_binding_key(key: &str) -> (&str, Option<usize>) {
+    match key.rsplit_once('.') {
+        Some((param, "r")) => (param, Some(0)),
+        Some((param, "g")) => (param, Some(1)),
+        Some((param, "b")) => (param, Some(2)),
+        Some((param, "a")) => (param, Some(3)),
+        _ => (key, None),
+    }
+}

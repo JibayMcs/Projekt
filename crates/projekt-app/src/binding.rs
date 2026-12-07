@@ -13,6 +13,11 @@ pub fn is_bindable(p: &ParamDef) -> bool {
     p.choices.is_empty() && matches!(p.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Color)
 }
 
+/// True if a binding (on the whole parameter or on one of its colour components) drives `param`.
+pub fn is_bound(bindings: &std::collections::BTreeMap<String, Binding>, param: &str) -> bool {
+    bindings.keys().any(|k| projekt_graph::split_binding_key(k).0 == param)
+}
+
 /// Graph nodes that produce channels (possible binding sources), at the level
 /// of the `target` node (a binding does not cross a component boundary).
 pub fn sources(g: &Graph, target: NodeId) -> Vec<(NodeId, String)> {
@@ -33,6 +38,20 @@ pub fn text_value(v: &ParamValue) -> String {
         ParamValue::Color(x) => crate::theme::format_value(x[0]),
         _ => String::new(),
     }
+}
+
+/// Text of the value `v` for the binding key `key`: one component of a colour (`c1.g`) shows
+/// only that component.
+pub fn value_text(v: &ParamValue, key: &str) -> String {
+    match (v, projekt_graph::split_binding_key(key).1) {
+        (ParamValue::Color(c), Some(i)) => crate::theme::format_value(c[i]),
+        _ => text_value(v),
+    }
+}
+
+/// Current modulated value of the binding key `key` of `n`, when it is bound.
+pub fn bound_text(engine: &Engine, n: NodeId, key: &str) -> Option<String> {
+    engine.bound_value(n, projekt_graph::split_binding_key(key).0).map(|v| value_text(v, key))
 }
 
 /// Summary of a binding for the graph badge: "param <- Source.channel".
@@ -89,8 +108,8 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
         ui.horizontal(|ui| {
             crate::theme::icon_modulation(ui, crate::theme::MODULATION);
             ui.label(RichText::new(projekt_i18n::t!("binding.modulated")).strong().color(crate::theme::MODULATION));
-            match engine.bound_value(n, &p.id) {
-                Some(v) => ui.monospace(text_value(v)),
+            match bound_text(engine, n, &p.id) {
+                Some(t) => ui.monospace(t),
                 None => ui.weak(projekt_i18n::t!("binding.base_value")),
             };
             if ui.small_button(projekt_i18n::t!("binding.unlink")).clicked() {

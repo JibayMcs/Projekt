@@ -135,6 +135,7 @@ impl Operator for CornerPin {
             globals: [ctx.time, output.width as f32, output.height as f32, ctx.dt],
             s: [taps, if p.bool("mask") { 1.0 } else { 0.0 }, 0.0, 0.0],
             t: [0.0; 4],
+            ..Default::default()
         };
         let pipeline = ctx.pipeline("texture.corner_pin", &["input"], || format!("{}{}", header(&["input"]), FRAGMENT))?;
         let input = ctx.view_or_empty("input");
