@@ -277,8 +277,10 @@ commande) :
   (stem audio ou fichier `.json`, relatif au dossier du projet), soit `values` (objet
   `{canal: nombre ou [[secondes, valeur], ...]}`). Les stems sont décodés et analysés à chaque appel.
 - `warmup` : secondes simulées avant l'instant (0 à 600), à 30 images par seconde. Par défaut 4 si la
-  scène a des nœuds à état (particules, rétroaction, lissage, ressort...), sinon 0. L'interface est
-  bloquée pendant ce temps : `30 × warmup` évaluations de la scène.
+  scène a des nœuds à état (particules, rétroaction, lissage, ressort...), sinon 0. Depuis 0.9.0, ce
+  préchauffage par défaut change le rendu et le coût d'un appel existant sur une scène à état ;
+  `warmup: 0` redonne l'ancien rendu. L'interface est bloquée pendant ce temps : `30 × warmup`
+  évaluations de la scène.
 
 ```json
 {"position": 244.5, "warmup": 8, "link_slots": [
