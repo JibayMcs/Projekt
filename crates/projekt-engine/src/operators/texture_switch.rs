@@ -194,8 +194,6 @@ mod tests {
         assert!(walked(&r, inputs[0]), "the outgoing input is evaluated until the fade ends");
         // The frame that ends the fade still walks the outgoing input (its end is only known from
         // `dt`, during `evaluate`); the following frame does not.
-        // The frame that ends the fade still walks the outgoing input (its end is only known from
-        // `dt`, during `evaluate`); the following frame does not.
         let r = e.evaluate(g.graph(), 2.0, &[s]).unwrap();
         assert!(walked(&r, inputs[0]), "the frame ending the fade");
         assert!(approx_eq(red(&e, s), 255));

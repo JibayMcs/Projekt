@@ -4,6 +4,15 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.8.1] - 2026-12-07
+
+### Nouveautés
+- Performance : l'outil MCP `get_performance` et le panneau Performance indiquent une **estimation de la mémoire graphique** utilisée (sorties des nœuds, plans vidéo, tampons 3D, réserve), avec les nœuds qui en prennent le plus.
+
+### Corrections
+- Mémoire graphique pleine : Projekt ne se ferme plus. Le nœud concerné passe en erreur (« Mémoire graphique insuffisante ») et les autres continuent d'être rendus.
+- Sélecteur : les nœuds branchés uniquement sur ses entrées inactives ne sont plus calculés (une vidéo non sélectionnée n'est plus décodée ni chargée en mémoire graphique). L'entrée choisie s'affiche dès l'image du changement, et l'entrée sortante reste calculée pendant le fondu.
+
 ## [0.8.0] - 2026-12-06
 
 ### Nouveautés
