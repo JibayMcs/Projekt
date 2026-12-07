@@ -301,7 +301,14 @@ impl Host for McpHost<'_> {
             return Err(format!("node {} not found", n.0));
         }
         let folder = self.project.path.as_deref().and_then(Path::parent);
-        let image = crate::cli::render_framing(graph, request.node, request.instant, folder)?;
+        // Tempo received from Live, if any: used when neither the request nor the scene has one.
+        let live_bpm = self
+            .engine
+            .as_deref()
+            .and_then(Engine::ableton)
+            .and_then(|s| s.transport().received_at.map(|_| f64::from(s.transport().bpm)))
+            .filter(|b| *b > 0.0);
+        let image = crate::cli::render_framing(graph, request.node, request.instant, folder, &request.options, live_bpm)?;
         bounded_png(&image, request.max_size)
     }
 

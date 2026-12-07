@@ -137,7 +137,7 @@ l'agent lit dans la liste des outils. Les messages d'erreur renvoyés au client 
 | `arrange_nodes` | Range les nœuds d'un niveau selon le flux (un seul lot). |
 | `get_errors` | Erreurs par nœud (évalue le graphe d'abord). |
 | `snapshot` | Image PNG d'un nœud (`node`) ou de la sortie, au temps de la dernière image ; `max_size` borne le plus grand côté (512 par défaut, 2048 au plus). |
-| `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`time` en secondes, ou `position` en noires Ableton), sans changer l'état visible. |
+| `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`time` en secondes, ou `position` en noires Ableton), sans changer l'état visible ; `bpm`, `link_slots` et `warmup` simulent le tempo, les slots Projekt Link et l'état des nœuds. |
 | `transport` | `play`, `pause` ou `seek` (position en secondes) d'un Lecteur audio (`audio.player`). |
 | `subtitles` | lit ou recale les phrases d'un nœud Sous-titres (`texture.subtitles`) : `edits` (index, début, fin, texte) et `shift` réécrivent le fichier `.srt` ou `.lrc` avec une sauvegarde `.bak` |
 | `get_channels` | Valeurs courantes des canaux des nœuds Canaux (`nodes` optionnel : tous par défaut). |
@@ -233,9 +233,27 @@ racine du dépôt (lancement depuis un dépôt de développement). Sans dossier,
 
 `snapshot_at` rend comme `projekt --snapshot` (et `--snapshot-position`), dans un moteur à part : ni
 l'affichage, ni la lecture, ni l'état des nœuds temporels (rétroaction) ne bougent. `time` (secondes du
-projet, 0 par défaut) et `position` (noires du transport Ableton, à 120 BPM simulés) s'excluent. Le rendu
+projet, 0 par défaut) et `position` (noires du transport Ableton) s'excluent. Le rendu
 prend le temps d'un nouveau moteur GPU (quelques dizaines de millisecondes à quelques secondes selon le
 projet) ; il est fait sur le thread de l'interface, comme les autres outils.
+
+Options de simulation (détails dans [export-video.md](export-video.md), mêmes règles que la ligne de
+commande) :
+
+- `bpm` : tempo simulé (1 à 999). Par défaut celui de la scène, sinon celui reçu de Live, sinon 120.
+- `link_slots` : liste de slots Projekt Link FX simulés, chacun avec `slot` (1 à 16) et soit `file`
+  (stem audio ou fichier `.json`, relatif au dossier du projet), soit `values` (objet
+  `{canal: nombre ou [[secondes, valeur], ...]}`). Les stems sont décodés et analysés à chaque appel.
+- `warmup` : secondes simulées avant l'instant (0 à 600), à 30 images par seconde. Par défaut 4 si la
+  scène a des nœuds à état (particules, rétroaction, lissage, ressort...), sinon 0. L'interface est
+  bloquée pendant ce temps : `30 × warmup` évaluations de la scène.
+
+```json
+{"position": 244.5, "warmup": 8, "link_slots": [
+  {"slot": 5, "file": "stems/LOWs.wav"},
+  {"slot": 1, "values": {"bass_attack": [[79.9, 0], [80, 1], [80.3, 0]]}}
+]}
+```
 
 ### Rendu (`snapshot`)
 

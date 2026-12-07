@@ -94,6 +94,7 @@ impl ExportWindow {
             position: self.use_position.then_some(self.position),
             codec: self.codec,
             bitrate: self.bitrate,
+            simulation: Default::default(),
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let progress = Arc::new(Mutex::new(Progress { frame: 0, total: job.frames() }));
