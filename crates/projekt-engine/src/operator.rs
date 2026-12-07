@@ -28,6 +28,17 @@ pub trait Operator {
         false
     }
 
+    /// Input ports the node reads in the current frame, given its resolved parameters (the
+    /// bound ones included). `None`, the default, means every linked input.
+    ///
+    /// The engine evaluates only the upstream nodes of the returned ports: a node reached only
+    /// through an input left out is not evaluated (its state, and its decoder, are kept). The
+    /// list must contain each port read this frame, and may contain more. It is asked before
+    /// `evaluate`, so it cannot see the state that `evaluate` will update: it should predict it.
+    fn needed_inputs(&self, _params: &Params<'_>) -> Option<Vec<String>> {
+        None
+    }
+
     /// Fingerprint of external data the result depends on (size and modification time of a
     /// file the node reads, for example), added to the signature of the node: a change
     /// recomputes it even if neither its parameters, its inputs nor the time changed. 0 by
@@ -73,6 +84,13 @@ pub trait Operator {
     /// not manage them). The `format` of a secondary [`NodeTexture`] is indicative.
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
         Vec::new()
+    }
+
+    /// Estimate, in bytes, of the GPU memory the operator owns beyond its output and its
+    /// [`Operator::secondary_textures`]: depth buffers, uploaded planes, intermediate targets...
+    /// Read by [`crate::Engine::gpu_memory`]. 0 by default.
+    fn gpu_bytes(&self) -> u64 {
+        0
     }
 }
 

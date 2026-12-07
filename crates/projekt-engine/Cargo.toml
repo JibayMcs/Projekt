@@ -19,6 +19,7 @@ wgpu.workspace = true
 naga = { workspace = true, features = ["glsl-in", "wgsl-out"] }
 bytemuck = { workspace = true, features = ["derive"] }
 pollster.workspace = true
+log.workspace = true
 image.workspace = true
 thiserror.workspace = true
 # Text rasterization (texture.text) and its built-in default font (Ubuntu Light, accented Latin).

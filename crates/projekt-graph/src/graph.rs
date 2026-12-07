@@ -907,9 +907,16 @@ impl Graph {
         false
     }
 
+    /// True if `id` is a structural node (component or port): it is not computed, see
+    /// [`Graph::evaluation_order`].
+    pub fn is_structural(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some_and(|n| registry().get(&n.kind).is_some_and(|d| d.structural))
+    }
+
     /// Topological order (upstream first) of the computed nodes needed by the given output
     /// nodes. Structural nodes (components and their ports) never appear: links are
-    /// followed through them.
+    /// followed through them. This is the order of every link, whatever the operators need
+    /// (see `Operator::needed_inputs` in the engine, which prunes it per frame).
     pub fn evaluation_order(&self, outputs: &[NodeId]) -> Result<Vec<NodeId>, GraphError> {
         // 0 = in progress, 1 = done
         fn visit(g: &Graph, n: NodeId, state: &mut BTreeMap<NodeId, u8>, order: &mut Vec<NodeId>) -> Result<(), GraphError> {
@@ -932,7 +939,7 @@ impl Graph {
         }
         let (mut state, mut order) = (BTreeMap::new(), vec![]);
         for &s in outputs {
-            if self.nodes.get(&s).is_some_and(|n| registry().get(&n.kind).is_some_and(|d| d.structural)) {
+            if self.is_structural(s) {
                 continue;
             }
             visit(self, s, &mut state, &mut order)?;

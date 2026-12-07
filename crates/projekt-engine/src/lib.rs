@@ -18,6 +18,7 @@ mod compute;
 mod gpu_state;
 pub mod geometry;
 mod headless;
+pub mod gpu_errors;
 mod gpu_timing;
 mod bindings;
 pub mod material;
@@ -120,6 +121,16 @@ impl From<GraphError> for EngineError {
     }
 }
 
+/// Steps of the walk of a frame in [`Engine::evaluate`]: a node is started (its bound parameter
+/// sources first), then resolved (its bound parameters are known, its needed inputs are started),
+/// then evaluated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Start,
+    Resolve,
+    Evaluate,
+}
+
 /// What an evaluation did.
 #[derive(Debug, Clone, Default)]
 pub struct EvalReport {
@@ -166,15 +177,59 @@ struct NodeState {
     /// Last GPU time measured for the node, at its last measured recomputation (timestamp
     /// queries), see [`Engine::gpu_cost`]. Cleared when the node is no longer evaluated.
     gpu: Option<Duration>,
+    /// Set when the last evaluation ran out of GPU memory: the node is not evaluated again until
+    /// its signature or the memory epoch changes (see [`OutOfMemory`]).
+    out_of_memory: Option<OutOfMemory>,
+}
+
+/// A node whose evaluation ran out of GPU memory. It stays in error (and is not evaluated
+/// again, so no allocation is retried every frame) until its inputs or parameters change
+/// (`signature`), or until a node is removed from the graph (`epoch`): the textures of removed
+/// nodes are pooled, not freed, so this is one new attempt, not a guarantee of free memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OutOfMemory {
+    signature: u64,
+    epoch: u64,
+}
+
+/// Operator instance of a kind, prepared on `device` (`None` if there is no operator for it).
+fn new_operator(kind: &str, device: &wgpu::Device) -> Option<Box<dyn Operator>> {
+    factory(kind).map(|f| {
+        let mut op = (f.create)();
+        op.prepare(device);
+        op
+    })
+}
+
+/// True while the node is in error for GPU memory and nothing has changed since (see
+/// [`OutOfMemory`]): it must not be evaluated again.
+fn blocked_by_memory(state: &NodeState, signature: u64, epoch: u64) -> bool {
+    state.out_of_memory == Some(OutOfMemory { signature, epoch })
+}
+
+/// Node state after an evaluation of `id` that ran out of GPU memory (`error`, captured by the
+/// node's OOM scope): the texture is released, and the operator is replaced by a fresh instance,
+/// because its half-created resources (a video's planes, for example) would fail on every frame.
+/// The node is in error until it changes, see [`OutOfMemory`].
+fn fail_out_of_memory(state: &mut NodeState, device: &wgpu::Device, id: NodeId, error: &wgpu::Error, mark: OutOfMemory) {
+    log::warn!("node {} ({}) ran out of GPU memory: {error}", id.0, state.kind);
+    // Dropped rather than pooled: the texture may be invalid, and a released one is what frees memory.
+    state.texture = None;
+    state.extras.clear();
+    state.image_valid = false;
+    state.channels.clear();
+    state.geometry = None;
+    state.source = None;
+    state.info = None;
+    state.captured_level = None;
+    state.operator = new_operator(&state.kind, device);
+    state.error = Some(projekt_i18n::t!("engine.error.out_of_memory"));
+    state.out_of_memory = Some(mark);
 }
 
 impl NodeState {
     fn new(kind: &str, device: &wgpu::Device) -> Self {
-        let operator = factory(kind).map(|f| {
-            let mut op = (f.create)();
-            op.prepare(device);
-            op
-        });
+        let operator = new_operator(kind, device);
         Self {
             kind: kind.to_string(),
             operator,
@@ -197,8 +252,52 @@ impl NodeState {
             duration: None,
             dt: 0.0,
             gpu: None,
+            out_of_memory: None,
         }
     }
+}
+
+/// GPU memory held by one node (see [`Engine::gpu_memory`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeMemory {
+    pub node: NodeId,
+    /// Estimated bytes.
+    pub bytes: u64,
+}
+
+/// Estimate of the GPU memory held by the engine (see [`Engine::gpu_memory`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// Nodes holding memory, from the most to the least (ties by id).
+    pub nodes: Vec<NodeMemory>,
+    /// Bytes of the free textures kept in the pool for reuse (owned by no node).
+    pub pool: u64,
+}
+
+impl GpuMemory {
+    /// Total estimate: the nodes and the pool.
+    pub fn total(&self) -> u64 {
+        self.pool + self.nodes.iter().map(|n| n.bytes).sum::<u64>()
+    }
+}
+
+/// Bytes per pixel of a node texture format.
+pub fn bytes_per_pixel(format: TextureFormat) -> u64 {
+    match format {
+        TextureFormat::Rgba16Float => 8,
+        TextureFormat::Rgba8 => 4,
+    }
+}
+
+/// Bytes of a texture of this size, without mip levels, with `samples` samples per pixel.
+/// `bytes_per_pixel` is the size of one pixel (all the components of the format).
+pub fn texture_bytes(width: u32, height: u32, samples: u32, bytes_per_pixel: u64) -> u64 {
+    u64::from(width) * u64::from(height) * u64::from(samples) * bytes_per_pixel
+}
+
+/// Bytes of a node texture (its format and its size).
+fn texture_bytes_of(t: &NodeTexture) -> u64 {
+    texture_bytes(t.width, t.height, 1, bytes_per_pixel(t.format))
 }
 
 /// Texture pool key: resolution and format.
@@ -295,6 +394,9 @@ pub struct Engine {
     pool: HashMap<PoolKey, Vec<NodeTexture>>,
     created_textures: usize,
     states: BTreeMap<NodeId, NodeState>,
+    /// Counts the removals of textured nodes from the graph (see [`OutOfMemory`]): a node that ran
+    /// out of memory is evaluated again after one, once.
+    memory_epoch: u64,
     resources: Resources,
     /// Folder of the project file: base for relative paths (images, videos).
     project_folder: Option<PathBuf>,
@@ -349,6 +451,7 @@ impl GpuTimes {
 impl Engine {
     /// Engine on a device and queue provided by the caller (shared with the UI).
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        gpu_errors::install_error_handler(&device);
         let resources = Resources::new(&device);
         let timer = GpuTimer::new(&device, &queue);
         Self {
@@ -359,6 +462,7 @@ impl Engine {
             pool: HashMap::new(),
             created_textures: 0,
             states: BTreeMap::new(),
+            memory_epoch: 0,
             resources,
             project_folder: None,
             ableton: None,
@@ -585,6 +689,25 @@ impl Engine {
         v
     }
 
+    /// Estimate of the GPU memory held by the engine for its textures: the output and secondary
+    /// textures of each node, the memory its operator reports ([`Operator::gpu_bytes`]), and the
+    /// free textures of the pool. Buffers (geometry, splat sorting) are not counted.
+    pub fn gpu_memory(&self) -> GpuMemory {
+        let mut nodes: Vec<NodeMemory> = self
+            .states
+            .iter()
+            .filter_map(|(id, state)| {
+                let textures = state.texture.iter().chain(state.extras.values()).map(texture_bytes_of).sum::<u64>();
+                let operator = state.operator.as_ref().map_or(0, |o| o.gpu_bytes());
+                let bytes = textures + operator;
+                (bytes > 0).then_some(NodeMemory { node: *id, bytes })
+            })
+            .collect();
+        nodes.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.node.cmp(&b.node)));
+        let pool = self.pool.values().flatten().map(texture_bytes_of).sum();
+        GpuMemory { nodes, pool }
+    }
+
     /// Reads back finished GPU measurements without waiting and stores them in the node states.
     pub fn collect_gpu(&mut self) {
         let Some(timer) = self.timer.as_mut() else { return };
@@ -671,19 +794,14 @@ impl Engine {
 
     /// Evaluates the nodes needed by `outputs` at instant `time` (seconds).
     pub fn evaluate(&mut self, graph: &Graph, time: f32, outputs: &[NodeId]) -> Result<EvalReport, EngineError> {
+        // Validation (cycles, unknown nodes) and the nodes that may run: the frame walks a subset.
         let order = graph.evaluation_order(outputs)?;
-        // A node that is no longer evaluated has no current GPU cost: its last cost is cleared.
-        let evaluated_ids: HashSet<NodeId> = order.iter().copied().collect();
-        for (id, e) in self.states.iter_mut() {
-            if !evaluated_ids.contains(id) {
-                e.gpu = None;
-            }
-        }
         let project = self.forced_resolution.unwrap_or(graph.resolution());
         self.resolution = project;
         let ableton_changed = std::mem::take(&mut self.ableton_changed);
 
-        // Nodes gone from the graph (or changed kind): their texture goes back to the pool.
+        // Nodes gone from the graph (or changed kind): their texture goes back to the pool, and a
+        // removal gives the nodes that ran out of GPU memory one new attempt (see `OutOfMemory`).
         let to_remove: Vec<NodeId> = self
             .states
             .iter()
@@ -695,6 +813,7 @@ impl Engine {
                 && let Some(t) = e.texture
             {
                 self.return_texture(t);
+                self.memory_epoch += 1;
             }
         }
 
@@ -709,38 +828,80 @@ impl Engine {
         let mut frame_timing = None;
         let mut timing_started = false;
 
-        for id in order {
+        // The frame is walked from the outputs (see `Stage`): a node is evaluated once the nodes it
+        // reads are done, and only the inputs its operator needs are walked (`Operator::needed_inputs`).
+        // A node reached only through an input left out is not evaluated, and keeps its state.
+        let mut stack: Vec<(NodeId, Stage)> =
+            outputs.iter().rev().filter(|s| !graph.is_structural(**s)).map(|s| (*s, Stage::Start)).collect();
+        let mut started: HashSet<NodeId> = HashSet::new();
+        let mut walked: HashSet<NodeId> = HashSet::new();
+        let mut resolutions: HashMap<NodeId, (BTreeMap<String, ParamValue>, Option<String>)> = HashMap::new();
+        while let Some((id, stage)) = stack.pop() {
+            match stage {
+                Stage::Start => {
+                    // Bound parameters are read from their sources: those come first.
+                    if started.insert(id)
+                        && let Some(node) = graph.node(id)
+                    {
+                        stack.push((id, Stage::Resolve));
+                        stack.extend(node.bindings.values().map(|l| (l.source, Stage::Start)));
+                    }
+                    continue;
+                }
+                Stage::Resolve => {
+                    let Some(node) = graph.node(id) else { continue };
+                    let def = registry().get(&node.kind);
+                    // Bound parameters: value of the source channel (scale, offset, range), otherwise base.
+                    // The sources are done, so their channels are those of this frame.
+                    let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
+                    let mut warnings: Vec<String> = Vec::new();
+                    for (param, l) in &node.bindings {
+                        let Some(base) = node.params.get(param).cloned().or_else(|| {
+                            def.and_then(|k| k.param(param)).map(|p| p.default.clone())
+                        }) else {
+                            continue;
+                        };
+                        let channel = self
+                            .states
+                            .get(&l.source)
+                            .and_then(|e| e.channels.iter().find(|(n, _)| *n == l.channel))
+                            .map(|(_, v)| *v);
+                        match channel {
+                            Some(v) => {
+                                let pd = def.and_then(|k| k.param(param));
+                                resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
+                            }
+                            None => warnings.push(projekt_i18n::t!(
+                                "engine.error.channel_not_found",
+                                param = param,
+                                channel = l.channel,
+                                node = l.source.0
+                            )),
+                        }
+                    }
+                    let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
+                    let state = self.states.entry(id).or_insert_with(|| NodeState::new(&node.kind, &self.device));
+                    let params = Params::new(node, def).with_resolved(&resolved);
+                    let needed = state.operator.as_ref().and_then(|op| op.needed_inputs(&params));
+                    let ports = graph.effective_input_ports(id);
+                    resolutions.insert(id, (resolved, warning));
+                    stack.push((id, Stage::Evaluate));
+                    // Keys are the ports of this node (`input_0`...), values the sources.
+                    stack.extend(
+                        ports
+                            .iter()
+                            .filter(|(port, _)| needed.as_ref().is_none_or(|n| n.contains(port)))
+                            .map(|(_, src)| (src.node, Stage::Start)),
+                    );
+                    continue;
+                }
+                Stage::Evaluate => {}
+            }
             pending.remove(&id);
+            walked.insert(id);
             let node = graph.node(id).expect("node from the topological order");
             let def = registry().get(&node.kind);
-            // Bound parameters: value of the source channel (scale, offset, range), otherwise base.
-            let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
-            let mut warnings: Vec<String> = Vec::new();
-            for (param, l) in &node.bindings {
-                let Some(base) = node.params.get(param).cloned().or_else(|| {
-                    def.and_then(|k| k.param(param)).map(|p| p.default.clone())
-                }) else {
-                    continue;
-                };
-                let channel = self
-                    .states
-                    .get(&l.source)
-                    .and_then(|e| e.channels.iter().find(|(n, _)| *n == l.channel))
-                    .map(|(_, v)| *v);
-                match channel {
-                    Some(v) => {
-                        let pd = def.and_then(|k| k.param(param));
-                        resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
-                    }
-                    None => warnings.push(projekt_i18n::t!(
-                        "engine.error.channel_not_found",
-                        param = param,
-                        channel = l.channel,
-                        node = l.source.0
-                    )),
-                }
-            }
-            let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
+            let (resolved, warning) = resolutions.remove(&id).expect("resolved before its evaluation");
             let params = Params::new(node, def).with_resolved(&resolved);
             // Inputs of the flattened graph: component ports are traversed, without copying.
             let ports: BTreeMap<String, projekt_graph::PortRef> = graph.effective_input_ports(id);
@@ -774,6 +935,12 @@ impl Engine {
             let signature = h.finish();
             state.warning = warning;
             state.resolved = resolved.clone();
+            // Out of GPU memory and nothing changed since: the node stays in error, no retry.
+            if blocked_by_memory(&state, signature, self.memory_epoch) {
+                self.states.insert(id, state);
+                report.reused.push(id);
+                continue;
+            }
             let time_dependent = state.operator.as_ref().is_some_and(|op| op.time_dependent(&params));
             // A node waiting for external data (first video frame) is recomputed on every pass,
             // even at the same instant: this is how its decoding advances.
@@ -799,6 +966,10 @@ impl Engine {
             let dt = if state.evaluated { (time - state.time).clamp(0.0, 1.0) } else { 0.0 };
             state.dt = dt;
             let start = Instant::now();
+            // GPU allocations of this node (output texture, operator resources) are captured here:
+            // an out-of-memory error makes this node fail, the others keep rendering.
+            state.out_of_memory = None;
+            let memory_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             // Output texture at the resolved resolution and format (recycled if it changes).
             if let Some(s) = spec
                 && state.texture.as_ref().is_none_or(|t| (t.width, t.height, t.format) != (s.width, s.height, s.format))
@@ -891,6 +1062,12 @@ impl Engine {
             } else {
                 state.error = Some(projekt_i18n::t!("engine.error.no_operator", kind = node.kind));
             }
+            if let Some(error) = pollster::block_on(memory_scope.pop()) {
+                let mark = OutOfMemory { signature, epoch: self.memory_epoch };
+                fail_out_of_memory(&mut state, &self.device, id, &error, mark);
+                // Changed: downstream nodes see the lost texture and their version moves.
+                changed = true;
+            }
             // No valid image yet (first computation failed, or new texture): transparent.
             if !state.image_valid
                 && let Some(t) = &state.texture
@@ -911,6 +1088,12 @@ impl Engine {
             }
             self.states.insert(id, state);
             report.recomputed.push(id);
+        }
+        // A node the frame did not walk (no output needs it) has no current GPU cost: its last one is cleared.
+        for (id, e) in self.states.iter_mut() {
+            if !walked.contains(id) {
+                e.gpu = None;
+            }
         }
         if report.recomputed.iter().any(|id| self.states.get(id).is_some_and(|e| e.kind == "output.screen")) {
             let now = Instant::now();
@@ -1150,5 +1333,58 @@ mod tests_gpu_times {
         assert_eq!(e.gpu_frame(), Some(Duration::from_millis(7)));
         assert!(!e.gpu_frame_current());
         assert_eq!(e.gpu_cost(a), Some(Duration::from_millis(2)), "coût par nœud conservé");
+    }
+}
+
+#[cfg(test)]
+mod tests_out_of_memory {
+    use super::*;
+
+    fn out_of_memory() -> wgpu::Error {
+        wgpu::Error::OutOfMemory { source: "allocation of a texture failed".into() }
+    }
+
+    /// An out-of-memory error captured during a node's evaluation becomes an error of that node,
+    /// in French, and releases its texture. Nothing panics: the engine keeps evaluating.
+    #[test]
+    fn out_of_memory_becomes_a_node_error() {
+        let Some(engine) = crate::tests::engine() else { return };
+        let device = engine.device();
+        let mut state = NodeState::new("channels.constant", device);
+        state.texture = Some(create_texture(device, 8, 8, TextureFormat::Rgba8, "test"));
+        state.image_valid = true;
+        let mark = OutOfMemory { signature: 7, epoch: 0 };
+
+        fail_out_of_memory(&mut state, device, NodeId(3), &out_of_memory(), mark);
+
+        let error = state.error.as_deref().expect("the node is in error");
+        assert!(error.starts_with("Mémoire graphique insuffisante"), "message: {error}");
+        assert!(error.contains("résolution"), "the message suggests what to do: {error}");
+        assert!(state.texture.is_none(), "the texture is released");
+        assert!(!state.image_valid);
+        assert!(state.operator.is_some(), "a fresh operator replaces the one that failed");
+        assert_eq!(state.out_of_memory, Some(mark));
+    }
+
+    /// The node is not evaluated again while its signature and the memory epoch are unchanged
+    /// (no allocation retried every frame), and is evaluated again as soon as one of them changes.
+    #[test]
+    fn a_failed_node_waits_for_a_change() {
+        let Some(engine) = crate::tests::engine() else { return };
+        let device = engine.device();
+        let mut state = NodeState::new("channels.constant", device);
+        fail_out_of_memory(&mut state, device, NodeId(3), &out_of_memory(), OutOfMemory { signature: 7, epoch: 2 });
+
+        assert!(blocked_by_memory(&state, 7, 2), "same inputs and memory: no retry");
+        assert!(!blocked_by_memory(&state, 8, 2), "parameters or inputs changed: retry");
+        assert!(!blocked_by_memory(&state, 7, 3), "memory released (node removed): retry");
+    }
+
+    /// A node that did not run out of memory is never blocked.
+    #[test]
+    fn a_healthy_node_is_never_blocked() {
+        let Some(engine) = crate::tests::engine() else { return };
+        let state = NodeState::new("channels.constant", engine.device());
+        assert!(!blocked_by_memory(&state, 7, 0));
     }
 }

@@ -437,6 +437,26 @@ struct Targets {
     linear_depth: NodeTexture,
 }
 
+/// Bytes of the targets of a key (`Targets::key`): the depth buffer (Depth32Float), the MSAA
+/// colors, and for the halo the scene, the emission and the two half-size blur textures. The
+/// linear depth is a secondary output: the engine counts it.
+fn targets_bytes(key: (u32, u32, TextureFormat, u32, bool)) -> u64 {
+    let (w, h, format, samples, halo) = key;
+    let (half_w, half_h) = ((w / 2).max(1), (h / 2).max(1));
+    let bpp = crate::bytes_per_pixel(format);
+    let mut bytes = crate::texture_bytes(w, h, samples, 4);
+    if samples > 1 {
+        bytes += crate::texture_bytes(w, h, samples, bpp);
+        if halo {
+            bytes += crate::texture_bytes(w, h, samples, bpp);
+        }
+    }
+    if halo {
+        bytes += 2 * crate::texture_bytes(w, h, 1, bpp) + 2 * crate::texture_bytes(half_w, half_h, 1, bpp);
+    }
+    bytes
+}
+
 /// Linear depth of the depth buffer, normalized between near (0) and far (1). `u.x`: near,
 /// `u.y`: far. The buffer is read at sample 0 (MSAA included).
 const DEPTH_WGSL: &str = r#"
@@ -1185,6 +1205,10 @@ impl Operator for Render3d {
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
         self.targets.iter().map(|t| ("depth".to_string(), t.linear_depth.clone())).collect()
     }
+
+    fn gpu_bytes(&self) -> u64 {
+        self.targets.as_ref().map_or(0, |t| targets_bytes(t.key))
+    }
 }
 
 operator!("texture.render3d", Render3d);
@@ -1196,6 +1220,18 @@ mod tests {
     use crate::deform::{BlendMode, ColorBlend, ColorDeform, ColorSource, Deformer, Measure, PointsNoise};
     use crate::tests::*;
     use projekt_graph::{Graph, History, NodeId, ParamValue};
+
+    #[test]
+    fn targets_bytes_count_depth_msaa_and_halo_buffers() {
+        // Depth only, 1 sample: 64x36 Depth32Float.
+        assert_eq!(targets_bytes((64, 36, TextureFormat::Rgba16Float, 1, false)), 64 * 36 * 4);
+        // MSAA x4 without halo: depth and one multisampled color, 8 bytes per pixel.
+        assert_eq!(targets_bytes((64, 36, TextureFormat::Rgba16Float, 4, false)), 64 * 36 * 4 * 4 + 64 * 36 * 4 * 8);
+        // Halo, 1 sample, Rgba8: depth, scene and emission at full size (4 bytes), blur at half size.
+        let full = 64 * 36 * 4;
+        let half = 32 * 18 * 4;
+        assert_eq!(targets_bytes((64, 36, TextureFormat::Rgba8, 1, true)), full + 2 * full + 2 * half);
+    }
 
     #[test]
     fn a_cloud_too_big_for_the_device_keeps_every_nth_point() {
