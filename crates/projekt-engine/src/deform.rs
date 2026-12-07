@@ -1,9 +1,9 @@
 //! Deformer stack: point edits that are recorded on a [`Geometry`] instead of being applied.
 //!
-//! `geometry.points_noise`, `geometry.points_scatter` and `geometry.points_color` (except its
-//! texture mode), and the wave mode of `geometry.deform`, do not rewrite the points: their output shares the mesh and the splats of their
-//! input and appends a [`Deformer`] to [`Geometry::deformers`], which costs O(1) per frame
-//! whatever the number of points. The deformers hold fully resolved values (time captured at
+//! `geometry.points_noise`, `geometry.points_scatter`, `geometry.points_color` (except its texture
+//! mode) and the wave mode of `geometry.deform` do not rewrite the points: their output shares the
+//! mesh and the splats of their input and appends a [`Deformer`] to [`Geometry::deformers`], which
+//! costs O(1) per frame whatever the number of points. The deformers hold fully resolved values (time captured at
 //! evaluation, automatic gradient ranges already measured) so that applying them needs nothing
 //! but the points.
 //!

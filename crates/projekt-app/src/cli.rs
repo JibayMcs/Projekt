@@ -252,6 +252,8 @@ pub fn render_at_position(graph: &Graph, position: f64, folder: Option<&Path>) -
 ///   from that many seconds before the instant, at 30 per second, with the transport advancing and
 ///   the `audio.player` nodes placed accordingly: particles, feedback, smoothing and springs have
 ///   the state they would have. The cost is one evaluation of the scene per simulated frame.
+/// - A warmup of 0 asked explicitly is the render of 0.8.1: [`SNAPSHOT_FRAMES`] frames, no replay,
+///   and the tempo of `options` or [`DEFAULT_BPM`] (see [`plan`]).
 pub fn render_framing(
     graph: &Graph,
     node: Option<NodeId>,
@@ -260,7 +262,37 @@ pub fn render_framing(
     options: &SimulationOptions,
     live_bpm: Option<f64>,
 ) -> Result<image::RgbaImage, String> {
-    let bpm = options.bpm.or_else(|| simulation::scene_tempo(graph)).or(live_bpm).unwrap_or(DEFAULT_BPM);
+    let Plan { bpm, time, position, before, replay, wait_each } = plan(graph, moment, options, live_bpm);
+    let transport = match position {
+        Some(position) => {
+            let link = LinkSimulation::load(&options.link_slots, folder)?;
+            Some(Transport { link, position, bpm, origin: Instant::now() })
+        }
+        None => None,
+    };
+    render_with(graph, node, folder, &Frames { time, before, replay, wait_each, transport })
+}
+
+/// What [`render_framing`] decides from its options, before touching the GPU.
+#[derive(Debug, PartialEq)]
+struct Plan {
+    bpm: f64,
+    /// Project time of the rendered frame.
+    time: f32,
+    /// Position of the simulated transport, if there is one.
+    position: Option<f64>,
+    /// See [`Frames`] for the last three.
+    before: u32,
+    replay: bool,
+    wait_each: bool,
+}
+
+fn plan(graph: &Graph, moment: SnapshotInstant, options: &SimulationOptions, live_bpm: Option<f64>) -> Plan {
+    // `warmup` 0 asks for the render of 0.8.1, which knew neither the replay nor the tempo of the
+    // scene or of Live.
+    let historical = options.warmup == Some(0.0);
+    let scene_bpm = || simulation::scene_tempo(graph).or(live_bpm).filter(|_| !historical);
+    let bpm = options.bpm.or_else(scene_bpm).unwrap_or(DEFAULT_BPM);
     let (time, position) = match moment {
         SnapshotInstant::Time(t) => {
             let simulated = options.bpm.is_some() || !options.link_slots.is_empty();
@@ -271,17 +303,10 @@ pub fn render_framing(
     let stateful = simulation::has_state(graph);
     // Without any option on a stateless scene, the render is the plain one: a few frames to let
     // the media load, the transport and the players untouched.
-    let replay = stateful || *options != SimulationOptions::default();
-    let warmup = options.warmup.or(stateful.then_some(DEFAULT_WARMUP));
+    let replay = !historical && (stateful || *options != SimulationOptions::default());
+    let warmup = options.warmup.or(stateful.then_some(DEFAULT_WARMUP)).filter(|_| !historical);
     let before = warmup.map_or(SNAPSHOT_FRAMES - 1, |w| (w.clamp(0.0, MAX_WARMUP) * f64::from(SNAPSHOT_FPS)).round() as u32);
-    let transport = match position {
-        Some(position) => {
-            let link = LinkSimulation::load(&options.link_slots, folder)?;
-            Some(Transport { link, position, bpm, origin: Instant::now() })
-        }
-        None => None,
-    };
-    render_with(graph, node, folder, &Frames { time, before, replay, wait_each: replay && stateful, transport })
+    Plan { bpm, time, position, before, replay, wait_each: replay && stateful }
 }
 
 /// Frame rate of the frames evaluated before a snapshot.
@@ -586,24 +611,51 @@ mod tests {
         assert!(reads(&trails) > 2 * reads(&single).max(1), "{} vs {}", reads(&trails), reads(&single));
     }
 
-    /// A scene with feedback is warmed up by default; `warmup` 0 renders the instant alone.
+    /// `warmup` 0 evaluates the frames of 0.8.1, without replay, whatever the scene and the other
+    /// options.
+    #[test]
+    fn warmup_zero_plans_the_historical_render() {
+        let feedback = Graph::from_json(include_str!("../../../tests/fixtures/retroaction.projekt")).unwrap();
+        let moment = SnapshotInstant::Position(8.0);
+        let mut options = SimulationOptions::default();
+        let default = plan(&feedback, moment, &options, Some(90.0));
+        assert_eq!((default.before, default.replay, default.wait_each), (120, true, true));
+        options.warmup = Some(0.0);
+        let historical = Plan {
+            bpm: DEFAULT_BPM,
+            time: 4.0,
+            position: Some(8.0),
+            before: SNAPSHOT_FRAMES - 1,
+            replay: false,
+            wait_each: false,
+        };
+        assert_eq!(plan(&feedback, moment, &options, Some(90.0)), historical);
+        link_slot_parsed(Some(r#"3={"level":1}"#), &mut options.link_slots).unwrap();
+        assert_eq!(plan(&feedback, moment, &options, None), historical);
+        options.bpm = Some(60.0);
+        assert_eq!(plan(&feedback, moment, &options, None), Plan { bpm: 60.0, time: 8.0, ..historical });
+    }
+
+    /// A scene with feedback is warmed up by default; `warmup` 0 gives the image of [`render`].
     #[test]
     fn warmup_replays_the_state_of_the_nodes() {
         let g = Graph::from_json(include_str!("../../../tests/fixtures/retroaction.projekt")).unwrap();
-        let bright_pixels = |warmup| {
+        let framing = |warmup| {
             let options = SimulationOptions { warmup, ..Default::default() };
             render_framing(&g, None, SnapshotInstant::Time(5.0), None, &options, None)
-                .map(|img| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count())
         };
-        let (alone, replayed) = match (bright_pixels(Some(0.0)), bright_pixels(None)) {
-            (Ok(a), Ok(b)) => (a, b),
-            (Err(e), _) | (_, Err(e)) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+        let renders = [render_images(&g, 5.0, 1), render(&g, 5.0), framing(Some(0.0)), framing(None)];
+        let [alone, historical, zero, replayed] = match renders.into_iter().collect::<Result<Vec<_>, _>>() {
+            Ok(images) => <[image::RgbaImage; 4]>::try_from(images).unwrap(),
+            Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
                 eprintln!("test skipped (PROJEKT_NO_GPU=1): {e}");
                 return;
             }
-            (Err(e), _) | (_, Err(e)) => panic!("render impossible ({e})"),
+            Err(e) => panic!("render impossible ({e})"),
         };
-        assert!(replayed > 2 * alone.max(1), "{replayed} vs {alone}");
+        assert!(zero == historical, "warmup 0 differs from the historical render");
+        let reads = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count();
+        assert!(reads(&replayed) > 2 * reads(&alone).max(1), "{} vs {}", reads(&replayed), reads(&alone));
     }
 
     /// A video project renders without a window: `--snapshot` waits for the decoder's first frame
