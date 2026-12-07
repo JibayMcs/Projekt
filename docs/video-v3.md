@@ -209,7 +209,8 @@ Le nœud Vidéo applique les conclusions ci-dessus :
   en boucle) et le moteur attend l'image voulue (10 s au plus). Même temps, même image, quel
   que soit l'historique (lecture séquentielle ou saut en arrière / en avant) : c'est ce qui
   rend l'export hors ligne déterministe. L'image voulue est celle dont l'horodatage est le
-  plus grand parmi ceux inférieurs ou égaux à la position.
+  plus grand parmi ceux inférieurs ou égaux à la position. Troisième mode, *Transport
+  d'Ableton*, voir ci-dessous.
 - **Cargo** : la feature `video` de `projekt-app` (activée par défaut) lie ffmpeg. Sous Linux,
   ce sont les en-têtes et bibliothèques du système (testé avec FFmpeg 6.1 : `ffmpeg-next` 9.1
   compile contre 6.1 comme contre 8.1). `cargo build --no-default-features -p projekt-app`
@@ -221,6 +222,60 @@ Le nœud Vidéo applique les conclusions ci-dessus :
   utilisé n'est pas le LGPL ou si une DLL importée manque. L'empreinte du build livré est
   épinglée dans `scripts/ffmpeg-versions.env`. Reste à faire : tester sur un vrai PC Windows
   (voir plus haut).
+
+### Lecture à rebours et cache d'images
+
+`speed` va de -8 à 8. Le lecteur détecte aussi les positions qui descendent avec une vitesse
+positive (rembobinage par des clés sur `offset`).
+
+**Cache** (`projekt_video::FrameCache`) : les images reçues du décodeur restent en **mémoire
+vive**, en YUV, dans un cache LRU borné par `cache_mb` (256 Mo par défaut, 0 pour le couper,
+jamais plus de la moitié de la mémoire disponible au moment du réglage, lue sous Linux). Aucune
+n'est en mémoire GPU : `Operator::gpu_bytes` ne change pas. Chaque entrée retient l'horodatage
+de l'image suivante du fichier : le cache ne répond à une position que s'il est sûr qu'aucune
+image ne manque entre les deux. Un aller-retour court ne redécode rien et ne demande aucun
+saut ; une boucle courte tient entière dans le cache.
+
+**Rebours** : quand la position descend et que le cache n'a pas l'image, le fil de décodage
+travaille par blocs. Il saute à l'image clé précédente, décode vers l'avant jusqu'à la limite
+du bloc en ne gardant que les dernières images, puis les livre de la dernière à la première. Le
+bloc suivant se prépare pendant que le courant est affiché. En boucle, le début du fichier
+enchaîne sur la fin.
+
+- Taille d'un bloc : la moitié de `max(cache_mb, 128 Mo)`, de 4 à 120 images. Les deux blocs
+  (affiché et préparé) s'ajoutent au cache : en rebours, le nœud peut donc occuper jusqu'à
+  environ deux fois `cache_mb`.
+- Coût : un saut décodeur par bloc, jamais un par image. Quand l'écart entre images clés
+  dépasse la taille d'un bloc, le début du groupe d'images est redécodé à chaque bloc (sans
+  transfert ni conversion). Pour une vidéo faite pour être rembobinée, une image clé par
+  seconde (`-g 30`) est le plus confortable.
+- Un recul de plus d'une seconde d'un coup, hors lecture à rebours, reste un simple saut.
+- Les vecteurs de mouvement restent ceux du sens du fichier : ils ne sont pas inversés.
+
+Mesure (RTX 4070 Laptop, `--release`, `testsrc2` H.264 2560x1080 30 i/s, image clé toutes les
+250 images, mode non bloquant, 12 s à vitesse -1 en temps réel) : aucune image en retard sur
+360, avec NVDEC comme en logiciel, 15 sauts décodeur en tout. `testsrc2` se décode facilement :
+une vraie vidéo coûtera plus.
+
+Tests : `crates/projekt-video/tests/reverse.rs` (images à l'envers identiques à la lecture
+normale, nombre de sauts, boucle à rebours, aller-retour sans redécodage, positions en
+désordre) et `texture_video.rs` (vitesse -1 sur le nœud).
+
+### Mode de temps « Transport d'Ableton »
+
+Position = `temps du transport * vitesse + décalage` (modulo la durée en boucle). Le temps du
+transport est la position de Live en noires, convertie en secondes au **tempo courant** (les
+changements de tempo passés ne sont pas intégrés). `offset_unit` choisit l'unité du décalage :
+secondes, ou mesures (`numérateur * 4 / dénominateur` noires au tempo courant).
+
+- Transport arrêté : le temps du transport est gelé à sa dernière valeur en lecture, l'image
+  ne bouge plus (`vitesse` et `décalage` restent modifiables). Si le nœud n'a jamais vu le
+  transport jouer, il suit la position annoncée par Live.
+- Sans Ableton : temps du transport nul (ou le dernier connu si la liaison se coupe).
+- En direct, le rendu n'attend pas l'image (comme en mode libre). Hors ligne (export, avec le
+  transport simulé de `--position`), il l'attend : deux exports donnent les mêmes images.
+
+Test sur une horloge simulée : `transport_mode_follows_a_simulated_ableton_clock`.
 
 ### Cadences mesurées du nœud (RTX 4070 Laptop, Linux, NVDEC)
 

@@ -21,15 +21,36 @@ Les réglages utiles :
 | `file` | le chemin de la vidéo, relatif au projet |
 | `playing` | lit ou met en pause |
 | `loop` | recommence à la fin |
-| `speed` | de 0 à 8 fois la vitesse normale |
-| `offset` | décale le départ, en secondes |
-| `time_mode` | « Libre », ou « Calé sur l'horloge du projet » (la vidéo suit le temps du projet : pratique pour rendre une image identique à chaque fois) |
+| `speed` | de -8 à 8 fois la vitesse normale ; une valeur négative lit à l'envers |
+| `offset` | décale le départ, en secondes (ou en mesures avec le transport d'Ableton) |
+| `time_mode` | « Libre », « Calé sur l'horloge du projet » (la vidéo suit le temps du projet : pratique pour rendre une image identique à chaque fois) ou « Transport d'Ableton » |
+| `offset_unit` | avec « Transport d'Ableton » : `offset` compté en « Secondes » ou en « Mesures » |
 | `fit` | « Remplir », « Tout montrer » ou « Étirer » |
 | `acceleration` | « Auto », « NVDEC (CUDA) », « D3D11VA », « VAAPI » ou « Logiciel » |
+| `cache_mb` | mémoire vive gardée pour les images déjà décodées (256 Mo par défaut, 0 pour s'en passer) |
 
 Laissez `acceleration` sur « Auto » : Projekt essaie la carte graphique, puis retombe sur le processeur si besoin. Si une vidéo pose problème, essayez « Logiciel ». En cas d'erreur, le nœud affiche le message et la sortie reste transparente. Voir [dépannage](../depannage/).
 
 **Exemple.** Une vidéo de nuages en fond, un shader d'effet par-dessus : Vidéo, vers l'entrée `a` d'un nœud **Shader**, vers la Sortie.
+
+### Lire à l'envers et rembobiner
+
+Mettez `speed` à -1 pour lire la vidéo à l'envers. Avec `loop` coché, elle repart de la fin quand elle arrive au début. Sans `loop`, mettez dans `offset` la seconde d'où partir : sinon la vidéo reste sur sa première image.
+
+Vous pouvez aussi garder `speed` positif et faire reculer `offset` avec des [clés d'animation](../canaux-avances/) pour un effet de rembobinage.
+
+Les images déjà vues restent en mémoire : un aller-retour court ne coûte presque rien. Augmentez `cache_mb` pour des retours plus longs. Pour se repérer : une seconde de vidéo 1920x1080 à 30 images par seconde pèse environ 93 Mo. Chaque nœud Vidéo a son propre cache, et la lecture à l'envers prend un peu de mémoire en plus (au moins 128 Mo). C'est de la mémoire vive, pas celle de la carte graphique.
+
+Une vidéo dont les images clés sont très espacées reste plus lourde à lire à l'envers. Si elle saccade, réencodez-la avec une image clé par seconde, par exemple `ffmpeg -i source.mp4 -g 30 sortie.mp4` pour une vidéo à 30 images par seconde.
+
+### Suivre le transport d'Ableton
+
+Avec `time_mode` sur « Transport d'Ableton », la vidéo suit la tête de lecture de Live : sa position vaut le temps du morceau multiplié par `speed`, plus `offset`. Il faut [Projekt Link](../../musique/ableton-link/) dans le Set.
+
+- Quand Live s'arrête, l'image se fige. Elle ne bouge plus, même si vous déplacez la tête de lecture, jusqu'à la reprise.
+- Le temps du morceau est calculé avec le tempo actuel : si le tempo change en cours de route, la position de la vidéo change avec lui.
+- Avec `offset_unit` sur « Mesures », `offset` se compte en mesures du morceau : avec `loop` décoché, -8 fait démarrer la vidéo à la neuvième mesure.
+- Sans Ableton, la vidéo reste sur l'image donnée par `offset`.
 
 ## Scène 3D
 

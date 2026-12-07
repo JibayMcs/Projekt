@@ -11,9 +11,15 @@
 //!   that was the bottleneck measured at step 0 (docs/video-v3.md).
 //! - The container's rotation and pixel aspect ratio are applied in the shader.
 //! - "Motion vectors" option: second Texture output "motion" (RG16Float).
-//! - Two time modes. **Free**: a clock owned by the node advances while playback is
+//! - Three time modes. **Free**: a clock owned by the node advances while playback is
 //!   active. **Synced**: the position is a function of the project time (`time * speed +
 //!   offset`) and the engine waits for the wanted frame: offline export is deterministic.
+//!   **Ableton transport**: the position is a function of the transport of Live (`transport
+//!   time * speed + offset`, the offset in seconds or in bars); a stopped transport freezes
+//!   the image. It waits for the frame offline only.
+//! - A negative speed plays backwards: the player decodes by blocks, without a seek per frame,
+//!   and keeps the decoded frames in a bounded cache in system memory (`cache_mb`), so that a
+//!   short round trip decodes nothing again. Nothing of that cache is in GPU memory.
 
 #[cfg(feature = "video")]
 mod playing {
@@ -24,6 +30,10 @@ mod playing {
     use crate::files::{Fit, WGSL_FIT, resolve_path};
     use crate::{Context, Operator, Params, OpResult, NodeTexture, Uniforms, header, operator};
     use projekt_graph::TextureFormat;
+
+    /// Values of the `time_mode` parameter.
+    const SYNCED: i32 = 1;
+    const TRANSPORT: i32 = 2;
 
     /// Maximum wait for the wanted frame in synced mode.
     const SYNCED_WAIT: Duration = Duration::from_secs(10);
@@ -197,6 +207,8 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         last_instant: Option<Instant>,
         /// Last displayed position (kept while paused).
         last_position: Option<f64>,
+        /// Transport time (seconds) when Ableton was last playing: kept while it is stopped.
+        transport_time: Option<f64>,
         frame_rate: FrameRateMeter,
         drawn: Option<Draw>,
         /// Range of the current frame (for the shader).
@@ -222,6 +234,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 clock: 0.0,
                 last_instant: None,
                 last_position: None,
+                transport_time: None,
                 frame_rate: FrameRateMeter::new_frame(),
                 drawn: None,
                 full_range: false,
@@ -383,15 +396,16 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
             let playing = ctx.params.bool("playing");
             let speed = ctx.params.float("speed") as f64;
             let offset = ctx.params.float("offset") as f64;
-            let synced = ctx.params.int("time_mode") == 1;
+            let time_mode = ctx.params.int("time_mode");
             let now = Instant::now();
             let dt = self.last_instant.map_or(0.0, |t| now.duration_since(t).as_secs_f64());
             self.last_instant = Some(now);
-            let mut pos = if synced {
+            let mut pos = if time_mode == SYNCED || time_mode == TRANSPORT {
                 match (playing, self.last_position) {
                     // While paused, the position stays where it was.
                     (false, Some(p)) => p,
-                    _ => ctx.time as f64 * speed + offset,
+                    _ if time_mode == SYNCED => ctx.time as f64 * speed + offset,
+                    _ => self.transport_position(ctx, speed, offset),
                 }
             } else {
                 if playing {
@@ -403,6 +417,30 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 pos = if ctx.params.bool("loop") { pos.rem_euclid(duration) } else { pos.clamp(0.0, duration) };
             }
             pos.max(0.0)
+        }
+
+        /// Position of the "Ableton transport" mode: the transport time (position in quarter
+        /// notes at the current tempo) times the speed, plus the offset in seconds or bars.
+        /// Without Ableton, or before it ever sends its transport, the transport time is 0.
+        fn transport_position(&mut self, ctx: &Context<'_>, speed: f64, offset: f64) -> f64 {
+            let link = ctx.ableton.filter(|s| s.transport().received_at.is_some());
+            let (time, bar) = match link {
+                Some(s) => {
+                    let t = s.transport();
+                    let quarter = 60.0 / f64::from(t.bpm).max(1.0);
+                    let now = s.position() * quarter;
+                    let time = match (t.playing, self.transport_time) {
+                        (false, Some(held)) => held,
+                        _ => now,
+                    };
+                    self.transport_time = Some(time);
+                    (time, t.bar_len() * quarter)
+                }
+                // Link lost: the image stays. 4/4 at 120 BPM if it never was there.
+                None => (self.transport_time.unwrap_or(0.0), 2.0),
+            };
+            let offset = if ctx.params.int("offset_unit") == 1 { offset * bar } else { offset };
+            time * speed + offset
         }
 
         fn info_text(&self) -> Option<String> {
@@ -442,7 +480,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         fn time_dependent(&self, params: &Params<'_>) -> bool {
             // Opening and the arrival of the first frames happen in the decoding thread.
             params.bool("playing")
-                || params.int("time_mode") == 1
+                || params.int("time_mode") != 0
                 || self.player.as_ref().is_some_and(|l| l.is_opening() || l.current().is_none())
         }
 
@@ -475,19 +513,24 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 self.last_position = if same_file { resume } else { None };
                 self.frame_rate = FrameRateMeter::new_frame();
                 self.motion = None;
+                self.transport_time = None;
             }
             if !want_motion {
                 self.motion = None;
             }
-            let synced = ctx.params.int("time_mode") == 1;
+            let time_mode = ctx.params.int("time_mode");
+            // Offline, the transport mode waits too, so that two exports give the same frames.
+            let locked = time_mode == SYNCED || (time_mode == TRANSPORT && ctx.offline());
             let duration = self.player.as_ref().map_or(0.0, |l| l.duration());
             let position = self.position(ctx, duration);
             self.last_position = Some(position);
 
             let player = self.player.as_mut().unwrap();
             player.set_looping(ctx.params.bool("loop"));
+            player.set_cache_budget((ctx.params.int("cache_mb").max(0) as u64) << 20);
+            player.set_reverse(ctx.params.float("speed") < 0.0);
             // In synced mode, the engine waits for the wanted frame (opening included).
-            let new_frame = player.advance_to(position, synced.then_some(SYNCED_WAIT));
+            let new_frame = player.advance_to(position, locked.then_some(SYNCED_WAIT));
             if let Some(e) = player.error() {
                 let e = e.to_string();
                 self.info = None;
@@ -603,6 +646,7 @@ mod playing {
 mod tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
+    use std::time::{Duration, Instant};
 
     use crate::tests::*;
     use projekt_graph::{Graph, History, NodeId, ParamValue};
@@ -728,6 +772,80 @@ mod tests {
             assert!(sequence[0] != sequence[10], "the video does not advance");
             assert!(sequence[3] != sequence[4]);
         }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn negative_speed_plays_backwards() {
+        let Some(mut e) = engine() else { return };
+        let d = folder("reverse");
+        let Some(video) = test_pattern(&d, "reverse.mp4", "160x90", 25, 2) else {
+            eprintln!("test skipped: ffmpeg not found");
+            return;
+        };
+        let mut g = History::new(Graph::new());
+        let n = video_node(&mut g, &video, 4, true, 160, 90);
+        // Middle of each of the first 40 frames.
+        let instants: Vec<f32> = (0..40).map(|i| (i as f32 + 0.5) / 25.0).collect();
+        let forward: Vec<_> = instants.iter().map(|t| image_at(&mut e, &g, n, *t)).collect();
+        // Speed -1 from the end of the same stretch: the same images, last first.
+        let mut e = engine().unwrap();
+        param(&mut g, n, "speed", ParamValue::Float(-1.0));
+        param(&mut g, n, "offset", ParamValue::Float(40.0 / 25.0));
+        for (i, t) in instants.iter().enumerate() {
+            let img = image_at(&mut e, &g, n, *t);
+            assert!(img == forward[39 - i], "t = {t}: not frame {}", 39 - i);
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn transport_mode_follows_a_simulated_ableton_clock() {
+        let Some(mut e) = engine() else { return };
+        let d = folder("transport");
+        let Some(video) = test_pattern(&d, "transport.mp4", "160x90", 25, 4) else {
+            eprintln!("test skipped: ffmpeg not found");
+            return;
+        };
+        // Wait for the frames: this test is about the position.
+        e.set_offline(true);
+        let mut g = History::new(Graph::new());
+        let n = video_node(&mut g, &video, 4, true, 160, 90);
+        // Reference images, at positions in seconds (synced mode, project time).
+        let positions = [0.02, 1.02, 1.52, 2.02, 3.02];
+        let reference: Vec<_> = positions.iter().map(|t| image_at(&mut e, &g, n, *t)).collect();
+        assert!(reference.windows(2).all(|w| w[0] != w[1]));
+        param(&mut g, n, "time_mode", ParamValue::Int(2));
+        param(&mut g, n, "offset", ParamValue::Float(0.02));
+
+        let t0 = Instant::now();
+        let mut time = 0.0;
+        let mut at = |e: &mut crate::Engine, g: &History, playing: bool, beats: f32, later_ms: u64| {
+            let message = msg_transport(playing, 120.0, beats, 4, 4);
+            e.set_ableton(Some(simulated_ableton(t0, &[(Duration::ZERO, message)], Duration::from_millis(later_ms))));
+            // The project time plays no part in this mode.
+            time += 0.37;
+            image_at(e, g, n, time)
+        };
+        // 120 BPM: a quarter note lasts 0.5 s.
+        assert!(at(&mut e, &g, true, 2.0, 0) == reference[1]);
+        // Extrapolated 500 ms later.
+        assert!(at(&mut e, &g, true, 2.0, 500) == reference[2]);
+        // Stopped: the image is frozen, even if Live moves its play head.
+        assert!(at(&mut e, &g, false, 6.0, 0) == reference[2]);
+        assert!(at(&mut e, &g, false, 0.0, 0) == reference[2]);
+        // Playing again, further.
+        assert!(at(&mut e, &g, true, 6.0, 0) == reference[4]);
+
+        // Speed 2: 1 s of transport is 2 s of video.
+        param(&mut g, n, "speed", ParamValue::Float(2.0));
+        assert!(at(&mut e, &g, true, 2.0, 0) == reference[3]);
+        // Offset in bars: one bar of 4/4 at 120 BPM is 2 s.
+        param(&mut g, n, "speed", ParamValue::Float(1.0));
+        param(&mut g, n, "offset_unit", ParamValue::Int(1));
+        param(&mut g, n, "offset", ParamValue::Float(0.51));
+        assert!(at(&mut e, &g, true, 0.0, 0) == reference[1]);
+        assert!(at(&mut e, &g, true, 2.0, 0) == reference[3]);
         let _ = std::fs::remove_dir_all(d);
     }
 
