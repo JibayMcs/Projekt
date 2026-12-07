@@ -642,6 +642,7 @@ fn is_prefix(a: &Rc<[Deformer]>, b: &Rc<[Deformer]>) -> bool {
 /// `g` without deformers, with other points.
 fn restyled(g: &Geometry, mesh: Rc<Mesh>, splats: Option<Rc<crate::splats::SplatCloud>>) -> Geometry {
     let mut out = Geometry::with_instances(mesh, g.instances.clone());
+    out.share_instance_buffer(g);
     out.material = g.material.clone();
     out.light = g.light;
     out.shape = g.shape.clone();

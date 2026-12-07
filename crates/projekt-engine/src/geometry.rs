@@ -6,6 +6,9 @@
 //! indices, edges, instances, texture) are created on demand, once, then reused by every node
 //! that draws the geometry.
 //!
+//! The material is apart from the points: a geometry that only differs by its material (see
+//! [`Geometry::same_points`]) shares the vertices, the instances, their GPU buffers and the
+//! computed bake, and the Geometry nodes downstream do not compute their points again.
 //!
 //! Coordinate system: right-handed, Y up. Triangles are front-facing counter-clockwise when
 //! seen from outside, and normals point out of the surface. The `uv` origin is at the top left
@@ -273,7 +276,8 @@ pub struct Shape {
 /// Value of a `Geometry` port: a shared mesh and its instances.
 pub struct Geometry {
     pub mesh: Rc<Mesh>,
-    pub instances: Vec<Instance>,
+    /// Shared, like the mesh: a change of material copies nothing.
+    pub instances: Rc<[Instance]>,
     /// Material set by the `geometry.material` node (3D rendering has a default one).
     pub material: Option<Rc<Material>>,
     /// Light carried by a `geometry.light` node (empty mesh, no instance).
@@ -293,7 +297,8 @@ pub struct Geometry {
     /// [`Geometry::baking_from`]).
     bake_source: Option<Rc<Geometry>>,
     baked: OnceCell<Rc<Geometry>>,
-    gpu_instances: OnceCell<wgpu::Buffer>,
+    /// Shared by the geometries that have the same `instances`.
+    gpu_instances: Rc<OnceCell<wgpu::Buffer>>,
 }
 
 impl Geometry {
@@ -302,10 +307,10 @@ impl Geometry {
         Self::with_instances(Rc::new(mesh), vec![Instance::identity()])
     }
 
-    pub fn with_instances(mesh: Rc<Mesh>, instances: Vec<Instance>) -> Self {
+    pub fn with_instances(mesh: Rc<Mesh>, instances: impl Into<Rc<[Instance]>>) -> Self {
         Self {
             mesh,
-            instances,
+            instances: instances.into(),
             material: None,
             light: None,
             shape: None,
@@ -313,7 +318,7 @@ impl Geometry {
             deformers: Rc::new([]),
             bake_source: None,
             baked: OnceCell::new(),
-            gpu_instances: OnceCell::new(),
+            gpu_instances: Rc::default(),
         }
     }
 
@@ -408,9 +413,10 @@ impl Geometry {
         g
     }
 
-    /// Same geometry, other material.
+    /// Same geometry, other material (the outline is dropped).
     pub fn with_material(&self, material: Material) -> Self {
         let mut g = Self::with_instances(self.mesh.clone(), self.instances.clone());
+        g.share_instance_buffer(self);
         g.material = Some(Rc::new(material));
         g.light = self.light;
         g.splats = self.splats.clone();
@@ -418,8 +424,43 @@ impl Geometry {
         g
     }
 
+    /// Reuses the GPU instance buffer of `other`, which has the same instances.
+    pub(crate) fn share_instance_buffer(&mut self, other: &Geometry) {
+        debug_assert!(Rc::ptr_eq(&self.instances, &other.instances));
+        self.gpu_instances = other.gpu_instances.clone();
+    }
+
+    /// This geometry with `material` in place of its own, sharing all the rest, the computed
+    /// bake included: nothing is copied, computed or uploaded again.
+    pub(crate) fn restyled_material(&self, material: Option<Rc<Material>>) -> Self {
+        let mut g = Self::with_instances(self.mesh.clone(), self.instances.clone());
+        g.share_instance_buffer(self);
+        g.material = material.clone();
+        g.light = self.light;
+        g.shape = self.shape.clone();
+        g.splats = self.splats.clone();
+        g.deformers = self.deformers.clone();
+        g.bake_source = self.bake_source.clone();
+        if let Some(baked) = self.baked.get() {
+            // A bake has no deformer: this does not recurse further.
+            let _ = g.baked.set(Rc::new(baked.restyled_material(material)));
+        }
+        g
+    }
+
+    /// True if only the materials of the two geometries may differ: same mesh, instances,
+    /// splats, deformers, light and outline.
+    pub(crate) fn same_points(&self, other: &Geometry) -> bool {
+        let same_shape = match (&self.shape, &other.shape) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self == other && self.light == other.light && same_shape
+    }
+
     /// Same mesh (shared vertices and buffers), other instances.
-    pub fn with_other_instances(&self, instances: Vec<Instance>) -> Self {
+    pub fn with_other_instances(&self, instances: impl Into<Rc<[Instance]>>) -> Self {
         Self::with_instances(self.mesh.clone(), instances).inheriting_from(self)
     }
 
@@ -489,7 +530,7 @@ impl Geometry {
         }
         let mut vertices = Vec::with_capacity(m.vertices.len() * self.instances.len());
         let mut indices = Vec::with_capacity(m.indices.len() * self.instances.len());
-        for i in &self.instances {
+        for i in self.instances.iter() {
             let base = vertices.len() as u32;
             let cof = cofactors(&i.matrix);
             vertices.extend(m.vertices.iter().map(|s| Vertex {
@@ -506,7 +547,7 @@ impl Geometry {
         }
         let colors = m.vertex_colors().map(|c| {
             let mut all = Vec::with_capacity(c.len() * self.instances.len());
-            for _ in &self.instances {
+            for _ in self.instances.iter() {
                 all.extend_from_slice(c);
             }
             all
@@ -524,7 +565,7 @@ impl Geometry {
             return Err(projekt_i18n::t!("engine.splats.too_many", count = count, max = MAX_SPLATS));
         }
         let mut out = SplatCloud::with_capacity(count, s.sh_degree);
-        for i in &self.instances {
+        for i in self.instances.iter() {
             if i.matrix == identity() {
                 out.append(s);
             } else {
@@ -543,7 +584,9 @@ impl PartialEq for Geometry {
             _ => false,
         };
         let same_deformers = Rc::ptr_eq(&self.deformers, &other.deformers) || self.deformers == other.deformers;
-        Rc::ptr_eq(&self.mesh, &other.mesh) && self.instances == other.instances && same_splats && same_deformers
+        Rc::ptr_eq(&self.mesh, &other.mesh)
+            && (Rc::ptr_eq(&self.instances, &other.instances) || self.instances == other.instances)
+            && same_splats && same_deformers
     }
 }
 

@@ -2537,7 +2537,7 @@ mod tests {
         ] {
             let geometries: Vec<Rc<Geometry>> = (0..objects)
                 .map(|o| {
-                    let instances = (0..per_object)
+                    let instances: Vec<_> = (0..per_object)
                         .map(|k| {
                             let i = o * per_object + k;
                             let a = i as f32 * 2.399_963;

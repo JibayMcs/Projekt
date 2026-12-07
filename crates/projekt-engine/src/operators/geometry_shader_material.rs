@@ -10,7 +10,11 @@ use crate::material::{Material, ShaderKind};
 use crate::{Context, Operator, OpResult, operator};
 
 #[derive(Default)]
-struct ShaderMaterial;
+struct ShaderMaterial {
+    /// Code last checked and its result: the check compiles the whole object module, far too
+    /// slow to run on each change of a texture or of a value.
+    checked: Option<(String, Result<(), String>)>,
+}
 
 impl Operator for ShaderMaterial {
     /// A material shader can read `s.temps` (the time): this node does not know, and the render
@@ -19,7 +23,12 @@ impl Operator for ShaderMaterial {
         let input = ctx.geometry_deferred("geometry").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let p = ctx.params;
         let code = p.text("code");
-        validate_material_shader(ctx.device, &code, ShaderKind::Color)?;
+        if self.checked.as_ref().is_none_or(|(c, _)| *c != code) {
+            self.checked = Some((code.clone(), validate_material_shader(ctx.device, &code, ShaderKind::Color)));
+        }
+        if let Some((_, result)) = &self.checked {
+            result.clone()?;
+        }
         let e = p.color("emission_color");
         let k = p.float("emission_intensity").max(0.0);
         let mut shader_params = [0.0; 8];
