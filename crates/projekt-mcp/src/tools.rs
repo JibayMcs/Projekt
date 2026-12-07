@@ -17,7 +17,8 @@ use crate::channels::produces_channels;
 use crate::commands::{McpCommand, McpNode, McpPort, value_json};
 use crate::server::Wakeup;
 use crate::{
-    DEFAULT_SNAPSHOT_SIZE, Instant, MAX_SNAPSHOT_SIZE, Message, PreviewRequest, Request, Response, SnapshotRequest,
+    BPM_RANGE, DEFAULT_SNAPSHOT_SIZE, Instant, LINK_SLOTS, LinkSlot, LinkSource, MAX_SNAPSHOT_SIZE, MAX_WARMUP, SimulationOptions,
+    parse_values, Message, PreviewRequest, Request, Response, SnapshotRequest,
     SubtitleEdit, SubtitlesRequest, TransportAction, TransportRequest,
 };
 
@@ -228,11 +229,57 @@ pub struct SnapshotAtParams {
     pub node: Option<u64>,
     /// Project time in seconds (0 by default). Exclusive with `position`.
     pub time: Option<f32>,
-    /// Position of the Ableton transport in quarter notes, like `--snapshot-position` (simulated
-    /// 120 BPM). Exclusive with `time`.
+    /// Position of the Ableton transport in quarter notes, like `--snapshot-position`. Exclusive
+    /// with `time`.
     pub position: Option<f64>,
     /// Longest side of the image in pixels (512 by default, 2048 at most).
     pub max_size: Option<u32>,
+    /// Tempo of the simulated transport (default: the tempo of the scene, else 120).
+    pub bpm: Option<f64>,
+    /// Simulated Projekt Link FX slots (stems or values).
+    pub link_slots: Option<Vec<LinkSlotParams>>,
+    /// Seconds simulated before the instant to replay the state of time-dependent nodes
+    /// (default: 4 if the scene has such nodes, else 0; 600 at most).
+    pub warmup: Option<f64>,
+}
+
+/// One simulated Projekt Link slot: `file` or `values`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LinkSlotParams {
+    /// Slot, 1 to 16.
+    pub slot: u8,
+    /// Audio file (stem starting at the beginning of the song) analyzed like the FX plugin, or
+    /// `.json` file of values. Relative to the project folder.
+    pub file: Option<String>,
+    /// Values by channel (bass, mids, treble, level, bass_attack, mids_attack, treble_attack,
+    /// rms, peak, macro1 to macro8): a number, or a list of [seconds, value] keys.
+    pub values: Option<Map<String, Value>>,
+}
+
+/// Checks the simulation parameters of `snapshot_at`.
+fn simulation_options(bpm: Option<f64>, slots: Option<Vec<LinkSlotParams>>, warmup: Option<f64>) -> Result<SimulationOptions, String> {
+    if bpm.is_some_and(|b| !BPM_RANGE.contains(&b)) {
+        return Err("bpm: a tempo between 1 and 999".into());
+    }
+    if warmup.is_some_and(|w| !(0.0..=MAX_WARMUP).contains(&w)) {
+        return Err(format!("warmup: a number of seconds between 0 and {MAX_WARMUP}"));
+    }
+    let mut link_slots: Vec<LinkSlot> = Vec::new();
+    for s in slots.unwrap_or_default() {
+        if !(1..=LINK_SLOTS).contains(&s.slot) {
+            return Err(format!("link_slots: slot {} is outside 1 to {LINK_SLOTS}", s.slot));
+        }
+        if link_slots.iter().any(|l| l.slot == s.slot) {
+            return Err(format!("link_slots: slot {} is given twice", s.slot));
+        }
+        let source = match (s.file, s.values) {
+            (Some(f), None) if !f.trim().is_empty() => LinkSource::File(f.into()),
+            (None, Some(v)) => parse_values(&Value::Object(v)).map_err(|e| e.to_string())?,
+            _ => return Err(format!("link_slots: slot {} needs `file` or `values` (not both)", s.slot)),
+        };
+        link_slots.push(LinkSlot { slot: s.slot, source });
+    }
+    Ok(SimulationOptions { bpm, link_slots, warmup })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -799,7 +846,7 @@ impl Tools {
 
     #[tool(
         name = "snapshot_at",
-        description = "PNG image of the output (or of a node) at a given instant: `time` in project seconds, or `position` in quarter notes of the Ableton transport (simulated 120 BPM, like --snapshot-position). The render is done apart: it changes neither the display, nor playback, nor the state of time-dependent nodes. Examples: {\"time\": 12.5}, {\"position\": 32, \"node\": 7, \"max_size\": 1024}."
+        description = "PNG image of the output (or of a node) at a given instant: `time` in project seconds, or `position` in quarter notes of the Ableton transport (like --snapshot-position). `bpm` sets the simulated tempo (default: the tempo of the scene, else 120). `link_slots` simulates Projekt Link FX slots, from a stem (`file`) or from `values`. `warmup` (seconds) replays the state of particles, feedback, smoothing and springs before the instant (default: 4 if the scene has such nodes; the cost is 30 evaluations per second of warmup). The render is done apart: it changes neither the display, nor playback, nor the state of the visible nodes. Examples: {\"time\": 12.5}, {\"position\": 32, \"node\": 7, \"max_size\": 1024}, {\"position\": 236, \"bpm\": 183, \"warmup\": 8, \"link_slots\": [{\"slot\": 5, \"file\": \"stems/LOWs.wav\"}, {\"slot\": 1, \"values\": {\"bass_attack\": 1}}]}."
     )]
     async fn snapshot_at(&self, Parameters(p): Parameters<SnapshotAtParams>) -> CallToolResult {
         let instant = match (p.time, p.position) {
@@ -810,7 +857,11 @@ impl Tools {
             _ => return text_error("time (seconds) or position (quarter notes): a number greater than or equal to 0"),
         };
         let max_size = p.max_size.unwrap_or(DEFAULT_SNAPSHOT_SIZE).clamp(1, MAX_SNAPSHOT_SIZE);
-        let request = SnapshotRequest { node: p.node.map(NodeId), instant, max_size };
+        let options = match simulation_options(p.bpm, p.link_slots, p.warmup) {
+            Ok(o) => o,
+            Err(m) => return text_error(m),
+        };
+        let request = SnapshotRequest { node: p.node.map(NodeId), instant, max_size, options };
         match self.ask(Request::SnapshotAt(request)).await {
             Ok(Response::SnapshotAt(Ok(png))) => {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(png);

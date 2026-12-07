@@ -1,4 +1,5 @@
-//! Command line: `--info`, `--snapshot <project> <png> [--snapshot-position <quarter notes>]`,
+//! Command line: `--info`, `--snapshot <project> <png> [--snapshot-position <quarter notes>]
+//! [--bpm <tempo>] [--link-slot <slot>=<stem or JSON>]... [--warmup <s>]`,
 //! `--catalog-json [file]` (node catalog, no window or GPU), `--export <project> <output> ...`
 //! (offline video export, see `crate::export`), `--codecs`, otherwise the interface.
 //! `--no-mcp` (or PROJEKT_MCP=0) prevents the built-in MCP server from starting.
@@ -6,21 +7,22 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use projekt_engine::{Engine, new_headless};
+use projekt_engine::{Engine, LinkSnapshot, new_headless};
 use projekt_graph::{Graph, NodeId};
-use projekt_mcp::Instant as SnapshotInstant;
-use projekt_link::{LinkSnapshot, LinkState, TransportSnapshot};
+use projekt_mcp::{BPM_RANGE, Instant as SnapshotInstant, LINK_SLOTS, LinkSlot, LinkSource, MAX_WARMUP, SimulationOptions, parse_values};
+use projekt_link::TransportSnapshot;
 
 use projekt_i18n::t;
 
 use crate::gpu;
+use crate::simulation::{self, DEFAULT_BPM, DEFAULT_WARMUP, LinkSimulation};
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Interface { project: Option<PathBuf>, without_mcp: bool, without_update: bool },
     Info,
     /// `position`: simulated Ableton transport position, in quarter notes (absent: no Ableton state).
-    Snapshot { project: PathBuf, png: PathBuf, position: Option<f64> },
+    Snapshot { project: PathBuf, png: PathBuf, position: Option<f64>, options: SimulationOptions },
     /// Node type catalog as JSON: on standard output if `file` is absent.
     Catalog { file: Option<PathBuf> },
     /// Deterministic offline video export (`--export`, see `crate::export`).
@@ -68,12 +70,18 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             let (Some(p), Some(o)) = (it.next(), it.next()) else {
                 return Err(usage_snapshot());
             };
-            let position = match it.next() {
-                None => None,
-                Some("--snapshot-position") => Some(position_parsed(it.next())?),
-                Some(other) => return Err(t!("cli.error.unknown_option", option = other)),
-            };
-            Ok(Command::Snapshot { project: p.into(), png: o.into(), position })
+            let mut position = None;
+            let mut options = SimulationOptions::default();
+            while let Some(option) = it.next() {
+                match option {
+                    "--snapshot-position" => position = Some(position_parsed(it.next())?),
+                    "--bpm" => options.bpm = Some(bpm_parsed(it.next())?),
+                    "--link-slot" => link_slot_parsed(it.next(), &mut options.link_slots)?,
+                    "--warmup" => options.warmup = Some(warmup_parsed(it.next())?),
+                    other => return Err(t!("cli.error.unknown_option", option = other)),
+                }
+            }
+            Ok(Command::Snapshot { project: p.into(), png: o.into(), position, options })
         }
         Some(o) if o.starts_with('-') => Err(t!("cli.error.unknown_option", option = o)),
         Some(path) => Ok(Command::Interface { project: Some(path.into()), without_mcp, without_update }),
@@ -93,6 +101,37 @@ fn position_parsed(value: Option<&str>) -> Result<f64, String> {
     let error = || t!("cli.error.snapshot_position");
     let v: f64 = value.ok_or_else(error)?.parse().map_err(|_| error())?;
     if v.is_finite() && v >= 0.0 { Ok(v) } else { Err(error()) }
+}
+
+/// Value of `--bpm`.
+pub(crate) fn bpm_parsed(value: Option<&str>) -> Result<f64, String> {
+    value.and_then(|v| v.parse::<f64>().ok()).filter(|v| BPM_RANGE.contains(v)).ok_or_else(|| t!("cli.error.bpm"))
+}
+
+/// Value of `--warmup`, in seconds.
+pub(crate) fn warmup_parsed(value: Option<&str>) -> Result<f64, String> {
+    value
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|v| (0.0..=MAX_WARMUP).contains(v))
+        .ok_or_else(|| t!("cli.error.warmup"))
+}
+
+/// Value of `--link-slot`: `<slot>=<audio or .json file>` or `<slot>={JSON values}`.
+pub(crate) fn link_slot_parsed(value: Option<&str>, slots: &mut Vec<LinkSlot>) -> Result<(), String> {
+    let error = || t!("cli.error.link_slot", value = value.unwrap_or_default());
+    let (slot, source) = value.and_then(|v| v.split_once('=')).ok_or_else(error)?;
+    let slot = slot.trim().parse::<u8>().ok().filter(|s| (1..=LINK_SLOTS).contains(s)).ok_or_else(error)?;
+    if source.trim().is_empty() || slots.iter().any(|s| s.slot == slot) {
+        return Err(error());
+    }
+    let source = if source.trim_start().starts_with('{') {
+        let json = serde_json::from_str(source).map_err(|_| error())?;
+        parse_values(&json).map_err(|_| error())?
+    } else {
+        LinkSource::File(source.into())
+    };
+    slots.push(LinkSlot { slot, source });
+    Ok(())
 }
 
 fn help_text() -> String {
@@ -118,7 +157,7 @@ pub fn launch(args: Vec<String>) -> i32 {
             Ok(())
         }
         Command::Info => info(),
-        Command::Snapshot { project, png, position } => snapshot(&project, &png, position),
+        Command::Snapshot { project, png, position, options } => snapshot(&project, &png, position, &options),
         Command::Catalog { file } => catalog(file.as_deref()),
         Command::Export { project, job } => {
             crate::journal::init();
@@ -189,66 +228,104 @@ pub fn render_images(graph: &Graph, time: f32, images: u32) -> Result<image::Rgb
 
 /// Like [`render_images`], with the project file's folder.
 pub fn render_images_from(graph: &Graph, time: f32, images: u32, folder: Option<&Path>) -> Result<image::RgbaImage, String> {
-    render_images_with(graph, None, time, images, folder, None)
+    let frames = Frames { time, before: images.max(1) - 1, replay: false, wait_each: false, transport: None };
+    render_with(graph, None, folder, &frames)
 }
 
 /// Like [`render`], with the Ableton transport stopped at `position` (in quarter notes):
 /// the `ableton.*` nodes read this simulated state, as during a Live session.
 ///
-/// The project time is the position converted to seconds at the simulated tempo ([`BPM_SNAPSHOT`]):
-/// video nodes in locked mode thus seek the same position as the transport.
+/// The project time is the position converted to seconds at the tempo of the scene (see
+/// [`simulation::scene_tempo`], 120 by default): video nodes in locked mode thus seek the same
+/// position as the transport.
 pub fn render_at_position(graph: &Graph, position: f64, folder: Option<&Path>) -> Result<image::RgbaImage, String> {
-    render_framing(graph, None, SnapshotInstant::Position(position), folder)
+    render_framing(graph, None, SnapshotInstant::Position(position), folder, &SimulationOptions::default(), None)
 }
 
-/// Renders `node` (or the project output if `None`) at instant `moment`, like `--snapshot` and
-/// `--snapshot-position`, in a separate engine: the visible state (temporal nodes, feedback,
-/// transport) is untouched. A position gives a stopped Ableton transport, and the project
-/// time is derived from it at the simulated tempo.
+/// Renders `node` (or the project output if `None`) at instant `moment`, like `--snapshot`, in a
+/// separate engine: the visible state (temporal nodes, feedback, transport) is untouched.
+///
+/// - A position, a tempo or simulated slots give an Ableton state whose transport is stopped at
+///   the instant; a position gives the project time at that tempo.
+/// - `live_bpm` (tempo received from Live) is used when neither `options` nor the scene has one.
+/// - A warmup (asked, or [`DEFAULT_WARMUP`] for a scene with stateful nodes) evaluates every frame
+///   from that many seconds before the instant, at 30 per second, with the transport advancing and
+///   the `audio.player` nodes placed accordingly: particles, feedback, smoothing and springs have
+///   the state they would have. The cost is one evaluation of the scene per simulated frame.
 pub fn render_framing(
     graph: &Graph,
     node: Option<NodeId>,
     moment: SnapshotInstant,
     folder: Option<&Path>,
+    options: &SimulationOptions,
+    live_bpm: Option<f64>,
 ) -> Result<image::RgbaImage, String> {
-    match moment {
-        SnapshotInstant::Time(t) => render_images_with(graph, node, t, SNAPSHOT_FRAMES, folder, None),
-        SnapshotInstant::Position(p) => {
-            let time = (p * 60.0 / BPM_SNAPSHOT) as f32;
-            render_images_with(graph, node, time, SNAPSHOT_FRAMES, folder, Some(transport_stopped(p)))
+    let bpm = options.bpm.or_else(|| simulation::scene_tempo(graph)).or(live_bpm).unwrap_or(DEFAULT_BPM);
+    let (time, position) = match moment {
+        SnapshotInstant::Time(t) => {
+            let simulated = options.bpm.is_some() || !options.link_slots.is_empty();
+            (t, simulated.then(|| f64::from(t) * bpm / 60.0))
         }
-    }
+        SnapshotInstant::Position(p) => ((p * 60.0 / bpm) as f32, Some(p)),
+    };
+    let stateful = simulation::has_state(graph);
+    // Without any option on a stateless scene, the render is the plain one: a few frames to let
+    // the media load, the transport and the players untouched.
+    let replay = stateful || *options != SimulationOptions::default();
+    let warmup = options.warmup.or(stateful.then_some(DEFAULT_WARMUP));
+    let before = warmup.map_or(SNAPSHOT_FRAMES - 1, |w| (w.clamp(0.0, MAX_WARMUP) * f64::from(SNAPSHOT_FPS)).round() as u32);
+    let transport = match position {
+        Some(position) => {
+            let link = LinkSimulation::load(&options.link_slots, folder)?;
+            Some(Transport { link, position, bpm, origin: Instant::now() })
+        }
+        None => None,
+    };
+    render_with(graph, node, folder, &Frames { time, before, replay, wait_each: replay && stateful, transport })
 }
 
-/// Tempo of the transport simulated by `--snapshot-position`.
-const BPM_SNAPSHOT: f64 = 120.0;
+/// Frame rate of the frames evaluated before a snapshot.
+pub const SNAPSHOT_FPS: u32 = 30;
 
 /// Maximum wait for a video's first frame before a `--snapshot`.
 pub const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Simulated Ableton state: transport stopped at `position` (quarter notes), hence no extrapolation,
-/// and no notes or macros. A render at a given position is thus deterministic.
-fn transport_stopped(position: f64) -> LinkSnapshot {
-    let mut state = LinkState::default();
-    state.transport = TransportSnapshot {
-        playing: false,
-        bpm: BPM_SNAPSHOT as f32,
-        beats: position,
-        num: 4,
-        den: 4,
-        received_at: None,
-    };
-    LinkSnapshot { state, at: Instant::now() }
+/// Maximum wait for the audio files of the players to be decoded.
+const AUDIO_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Simulated Ableton state of a snapshot: no notes, and a stopped transport, hence no
+/// extrapolation. A render at a given position is thus deterministic.
+struct Transport {
+    link: LinkSimulation,
+    /// Position (quarter notes) at the rendered instant.
+    position: f64,
+    bpm: f64,
+    origin: Instant,
 }
 
-fn render_images_with(
-    graph: &Graph,
-    node: Option<NodeId>,
+impl Transport {
+    /// State `ago` seconds before the rendered instant.
+    fn state(&self, ago: f64) -> LinkSnapshot {
+        let beats = self.position - ago * self.bpm / 60.0;
+        let transport = TransportSnapshot { playing: false, bpm: self.bpm as f32, beats, num: 4, den: 4, received_at: None };
+        self.link.snapshot(transport, beats * 60.0 / self.bpm, self.origin)
+    }
+}
+
+/// Which frames a snapshot evaluates.
+struct Frames {
+    /// Project time of the rendered frame.
     time: f32,
-    images: u32,
-    folder: Option<&Path>,
-    ableton: Option<LinkSnapshot>,
-) -> Result<image::RgbaImage, String> {
+    /// Number of frames evaluated before it.
+    before: u32,
+    /// The frames are a replay: offline engine, players placed, transport advancing.
+    replay: bool,
+    /// Wait for the media (video seek) at every frame, not only at the last one.
+    wait_each: bool,
+    transport: Option<Transport>,
+}
+
+fn render_with(graph: &Graph, node: Option<NodeId>, folder: Option<&Path>, frames: &Frames) -> Result<image::RgbaImage, String> {
     let output = match node {
         Some(n) if graph.node(n).is_some() => n,
         Some(n) => return Err(t!("cli.error.node_not_found", id = n.0)),
@@ -263,11 +340,47 @@ fn render_images_with(
     let h = new_headless().map_err(|e| e.to_string())?;
     let mut engine = Engine::new(h.device, h.queue);
     engine.set_project_folder(folder);
-    engine.set_ableton(ableton);
-    let images = images.max(1);
-    for k in (0..images).rev() {
-        let t = time - k as f32 / 30.0;
-        engine.evaluate(graph, t, &[output]).map_err(|e| e.to_string())?;
+    engine.set_offline(frames.replay);
+    let time = frames.time;
+    let at = |k: u32| time - k as f32 / SNAPSHOT_FPS as f32;
+    let ableton = |k: u32| {
+        let ago = if frames.replay { f64::from(k) / f64::from(SNAPSHOT_FPS) } else { 0.0 };
+        frames.transport.as_ref().map(|t| t.state(ago))
+    };
+    let mut targets = vec![output];
+    if frames.replay {
+        // Every player runs from the first frame, even one only reached later (switch).
+        let players = simulation::players(graph);
+        let start = at(frames.before);
+        let started = Instant::now();
+        while !players.is_empty() {
+            engine.set_ableton(ableton(frames.before));
+            engine.evaluate(graph, start, &players).map_err(|e| e.to_string())?;
+            let loading =
+                players.iter().any(|&p| engine.error(p).is_none() && simulation::player_duration(&engine, p).is_none());
+            if !loading || started.elapsed() >= AUDIO_TIMEOUT {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let beats = frames.transport.as_ref().map(|t| t.position);
+        simulation::seek_players(&mut engine, graph, &players, beats, f64::from(time), f64::from(start.max(0.0)));
+        targets.extend(players);
+    }
+    let mut wait_each = frames.wait_each;
+    for k in (0..=frames.before).rev() {
+        let t = at(k);
+        engine.set_ableton(ableton(k));
+        engine.evaluate(graph, t, &targets).map_err(|e| e.to_string())?;
+        let waited = Instant::now();
+        while wait_each && !engine.awaiting_data().is_empty() {
+            if waited.elapsed() >= FIRST_FRAME_TIMEOUT {
+                // A media that never comes must not cost the timeout at every frame.
+                wait_each = false;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+            engine.evaluate(graph, t, &targets).map_err(|e| e.to_string())?;
+        }
     }
     // A video decodes on its own thread: until its first frame has arrived, the render would
     // be black. Re-evaluate at the same instant until it is ready, with a maximum timeout.
@@ -304,13 +417,11 @@ fn render_images_with(
     engine.read_rgba8(output).map_err(|e| e.to_string())
 }
 
-fn snapshot(project: &Path, png: &Path, position: Option<f64>) -> Result<(), String> {
+fn snapshot(project: &Path, png: &Path, position: Option<f64>, options: &SimulationOptions) -> Result<(), String> {
     let text = std::fs::read_to_string(project).map_err(|e| t!("cli.error.read", path = project.display(), error = e))?;
     let graph = Graph::from_json(&text).map_err(|e| t!("cli.error.read_project", path = project.display(), error = e))?;
-    let img = match position {
-        Some(p) => render_at_position(&graph, p, project.parent())?,
-        None => render_from(&graph, 1.0, project.parent())?,
-    };
+    let moment = position.map_or(SnapshotInstant::Time(1.0), SnapshotInstant::Position);
+    let img = render_framing(&graph, None, moment, project.parent(), options, None)?;
     img.save(png).map_err(|e| t!("cli.error.write", path = png.display(), error = e))?;
     println!("{}", t!("cli.written_size", path = png.display(), width = img.width(), height = img.height()));
     Ok(())
@@ -340,7 +451,7 @@ mod tests {
         assert_eq!(parse_args(&a(&["--info"])), Ok(Command::Info));
         assert_eq!(
             parse_args(&a(&["--snapshot", "p.projekt", "o.png"])),
-            Ok(Command::Snapshot { project: "p.projekt".into(), png: "o.png".into(), position: None })
+            Ok(Command::Snapshot { project: "p.projekt".into(), png: "o.png".into(), position: None, options: Default::default() })
         );
         assert!(parse_args(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(parse_args(&a(&["--bogus"])).is_err());
@@ -384,12 +495,66 @@ mod tests {
     fn ableton_position_is_read_and_validated() {
         assert_eq!(
             parse_args(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position", "12.5"])),
-            Ok(Command::Snapshot { project: "p.projekt".into(), png: "o.png".into(), position: Some(12.5) })
+            Ok(Command::Snapshot { project: "p.projekt".into(), png: "o.png".into(), position: Some(12.5), options: Default::default() })
         );
         assert!(parse_args(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position"])).is_err());
         assert!(parse_args(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position", "-1"])).is_err());
         assert!(parse_args(&a(&["--snapshot", "p.projekt", "o.png", "--snapshot-position", "x"])).is_err());
         assert!(parse_args(&a(&["--snapshot", "p.projekt", "o.png", "--bogus"])).is_err());
+    }
+
+    #[test]
+    fn simulation_options_are_read_and_validated() {
+        let line = ["--snapshot", "p", "o.png", "--bpm", "183", "--link-slot", "5=stems/LOWs.wav", "--link-slot",
+            r#"1={"level":0.5}"#, "--warmup", "8", "--snapshot-position", "16"];
+        let Ok(Command::Snapshot { position, options, .. }) = parse_args(&a(&line)) else { panic!("snapshot expected") };
+        assert_eq!((position, options.bpm, options.warmup), (Some(16.0), Some(183.0), Some(8.0)));
+        assert_eq!(options.link_slots[0], LinkSlot { slot: 5, source: LinkSource::File("stems/LOWs.wav".into()) });
+        assert!(matches!(&options.link_slots[1], LinkSlot { slot: 1, source: LinkSource::Values(v) } if v["level"] == [(0.0, 0.5)]));
+        for bad in [
+            &["--bpm", "0"][..],
+            &["--bpm"],
+            &["--warmup", "-1"],
+            &["--warmup", "10000"],
+            &["--link-slot", "17=a.wav"],
+            &["--link-slot", "a.wav"],
+            &["--link-slot", "1="],
+            &["--link-slot", "1={\"volume\":1}"],
+            &["--link-slot", "1=a.wav", "--link-slot", "1=b.wav"],
+        ] {
+            let mut line = vec!["--snapshot", "p", "o.png"];
+            line.extend_from_slice(bad);
+            assert!(parse_args(&a(&line)).is_err(), "{bad:?}");
+        }
+    }
+
+    /// End to end: the level of a simulated slot and the tempo drive the colour of the output.
+    #[test]
+    fn simulated_slot_tempo_and_warmup_reach_the_render() {
+        let json = r#"{"version":2,"next_id":4,"nodes":{
+            "1":{"id":1,"kind":"audio.analysis","name":"Slot","position":[0.0,0.0],"params":{"source":{"Int":2},"slot":{"Int":3}}},
+            "2":{"id":2,"kind":"texture.color","name":"Couleur","position":[0.0,0.0],"params":{"color":{"Color":[0.0,0.0,0.0,1.0]}},
+                 "bindings":{"color.r":{"source":1,"channel":"level","scale":1.0,"offset":0.0}}},
+            "3":{"id":3,"kind":"output.screen","name":"Sortie","position":[0.0,0.0],"params":{}}},
+            "links":[{"from":{"node":2,"port":"output"},"to":{"node":3,"port":"input"}}],"resolution":[32,18]}"#;
+        let g = Graph::from_json(json).unwrap();
+        // Level rising from 0 at 0 s to 1 at 10 s: at 8 quarter notes, 4 s at 120 BPM, 8 s at 60.
+        let mut options = SimulationOptions::default();
+        link_slot_parsed(Some(r#"3={"level":[[0,0],[10,1]]}"#), &mut options.link_slots).unwrap();
+        options.warmup = Some(1.0);
+        for (bpm, expected) in [(None, 102), (Some(60.0), 204)] {
+            options.bpm = bpm;
+            let img = match render_framing(&g, None, SnapshotInstant::Position(8.0), None, &options, None) {
+                Ok(img) => img,
+                Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+                    eprintln!("test skipped (PROJEKT_NO_GPU=1): {e}");
+                    return;
+                }
+                Err(e) => panic!("render impossible ({e}); set PROJEKT_NO_GPU=1 to skip this test"),
+            };
+            let red = i32::from(img.get_pixel(0, 0).0[0]);
+            assert!((red - expected).abs() <= 2, "bpm {bpm:?}: {red} instead of {expected}");
+        }
     }
 
     #[test]
@@ -419,6 +584,26 @@ mod tests {
         };
         let reads = |img: &image::RgbaImage| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count();
         assert!(reads(&trails) > 2 * reads(&single).max(1), "{} vs {}", reads(&trails), reads(&single));
+    }
+
+    /// A scene with feedback is warmed up by default; `warmup` 0 renders the instant alone.
+    #[test]
+    fn warmup_replays_the_state_of_the_nodes() {
+        let g = Graph::from_json(include_str!("../../../tests/fixtures/retroaction.projekt")).unwrap();
+        let lit = |warmup| {
+            let options = SimulationOptions { warmup, ..Default::default() };
+            render_framing(&g, None, SnapshotInstant::Time(5.0), None, &options, None)
+                .map(|img| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count())
+        };
+        let (alone, replayed) = match (lit(Some(0.0)), lit(None)) {
+            (Ok(a), Ok(b)) => (a, b),
+            (Err(e), _) | (_, Err(e)) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+                eprintln!("test skipped (PROJEKT_NO_GPU=1): {e}");
+                return;
+            }
+            (Err(e), _) | (_, Err(e)) => panic!("render impossible ({e})"),
+        };
+        assert!(replayed > 2 * alone.max(1), "{replayed} vs {alone}");
     }
 
     /// A video project renders without a window: `--snapshot` waits for the decoder's first frame

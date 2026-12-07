@@ -41,8 +41,8 @@ export.error.no_audio_encoder = "aucun encodeur audio ne s'ouvre ({tried})"
 export.error.odd_size = "taille {width}x{height} refusée : largeur et hauteur doivent être paires"
 
 # Export hors ligne
-export.cli.usage = "usage : projekt --export <projet> <sortie> --duration <s> --fps <n> --size <LxH> [--start <s>] [--position <temps>] [--codec auto|h264|hevc|av1|vp9|prores|png] [--bitrate <Mbit/s>]"
-export.cli.help = "  --export <projet> <sortie> --duration <s> --fps <n> --size <LxH> [--start <s>] [--position <temps>] [--codec <codec>] [--bitrate <Mbit/s>]\n      rend le projet image par image sur son horloge (pas en temps réel) dans un fichier vidéo,\n      avec le son du premier audio.player ; --position cale le début sur un transport Ableton simulé (temps).\n  --codecs\n      liste les encodeurs vidéo qui s'ouvrent sur cette machine"
+export.cli.usage = "usage : projekt --export <projet> <sortie> --duration <s> --fps <n> --size <LxH> [--start <s>] [--position <temps>] [--bpm <tempo>] [--link-slot <slot>=<stem|JSON>]... [--warmup <s>] [--codec auto|h264|hevc|av1|vp9|prores|png] [--bitrate <Mbit/s>]"
+export.cli.help = "  --export <projet> <sortie> --duration <s> --fps <n> --size <LxH> [--start <s>] [--position <temps>] [--bpm <tempo>] [--link-slot <slot>=<stem|JSON>]... [--warmup <s>] [--codec <codec>] [--bitrate <Mbit/s>]\n      rend le projet image par image sur son horloge (pas en temps réel) dans un fichier vidéo,\n      avec le son du premier audio.player ; --position cale le début sur un transport Ableton simulé (temps).\n  --codecs\n      liste les encodeurs vidéo qui s'ouvrent sur cette machine"
 export.cli.error.value = "valeur invalide pour {option} : {value}"
 export.cli.error.missing = "option obligatoire manquante : {option}"
 export.cli.progress = "Export : image {frame}/{total} ({percent} %)"

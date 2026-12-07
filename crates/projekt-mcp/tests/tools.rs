@@ -1049,6 +1049,19 @@ async fn snapshot_at_renders_at_an_instant_without_changing_the_graph() {
     // `time` and `position` together, or a negative time: refused.
     assert!(is_error(&call(&b, "snapshot_at", json!({"time": 1.0, "position": 4.0})).await));
     assert!(is_error(&call(&b, "snapshot_at", json!({"time": -1.0})).await));
+    // Simulation options out of range or incomplete: refused.
+    for bad in [
+        json!({"bpm": 0}),
+        json!({"warmup": -1}),
+        json!({"warmup": 601}),
+        json!({"link_slots": [{"slot": 0, "file": "a.wav"}]}),
+        json!({"link_slots": [{"slot": 1}]}),
+        json!({"link_slots": [{"slot": 1, "file": "a.wav", "values": {"level": 1}}]}),
+        json!({"link_slots": [{"slot": 1, "values": {"volume": 1}}]}),
+        json!({"link_slots": [{"slot": 1, "file": "a.wav"}, {"slot": 1, "file": "b.wav"}]}),
+    ] {
+        assert!(is_error(&call(&b, "snapshot_at", bad.clone()).await), "{bad}");
+    }
     let before = graph(&b).await;
     if !b.gpu {
         assert!(is_error(&call(&b, "snapshot_at", json!({})).await));
@@ -1058,6 +1071,8 @@ async fn snapshot_at_renders_at_an_instant_without_changing_the_graph() {
         (json!({}), 64),
         (json!({"time": 2.5, "max_size": 16}), 16),
         (json!({"position": 8.0, "node": c, "max_size": 16}), 16),
+        (json!({"position": 8.0, "bpm": 183, "warmup": 1, "max_size": 16,
+                "link_slots": [{"slot": 5, "values": {"level": [[0, 0], [1, 1]]}}, {"slot": 1, "file": "kick.wav"}]}), 16),
     ] {
         let r = call(&b, "snapshot_at", args.clone()).await;
         assert!(!is_error(&r), "{args} : {r:?}");

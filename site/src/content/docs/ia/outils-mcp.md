@@ -39,7 +39,7 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 | Outil | Rôle |
 | --- | --- |
 | `snapshot` | image PNG d'un nœud ou de la sortie, à l'instant présent (`max_size` : 512 par défaut) |
-| `snapshot_at` | image PNG à un instant donné (`time` en secondes ou `position` en noires Ableton), sans changer ce que vous voyez |
+| `snapshot_at` | image PNG à un instant donné (`time` en secondes ou `position` en noires Ableton), sans changer ce que vous voyez ; `bpm`, `link_slots` (stems ou valeurs par slot) et `warmup` [simulent Ableton et rejouent l'état](../../guide/enregistrer-exporter-video/#simuler-ableton-et-rejouer-létat) |
 | `set_preview_mode` | règle le mode d'aperçu des nœuds (`all`, `output`, `hover`, `frozen`) et la pause de l'animation |
 
 ## Musique

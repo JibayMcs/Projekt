@@ -27,6 +27,7 @@ pub mod share_input;
 pub mod export;
 pub mod export_window;
 pub mod screens;
+pub mod simulation;
 pub mod gui_test;
 pub mod gpu;
 pub mod binding;

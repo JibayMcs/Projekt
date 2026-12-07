@@ -6,10 +6,14 @@
 //!   ([`Engine::set_offline`]): the `audio.player` nodes advance with the project time and play
 //!   no sound, so their analysis channels (bands, attacks, beats) are computed for the very
 //!   instant of the frame. Two exports of the same project give the same frames.
-//! - The sound of the first `audio.player` is rendered from its file over the same interval
-//!   (position, speed, volume, loop) and muxed into the file.
-//! - `--position` starts on a simulated Ableton transport, playing at [`SIMULATED_BPM`] from
-//!   that position (quarter notes): the `ableton.*` nodes follow it frame by frame.
+//! - Every `audio.player` runs from the first frame, at the position the export starts from.
+//!   The sound of the first one is rendered from its file over the same interval (position,
+//!   speed, volume, loop) and muxed into the file.
+//! - `--position` starts on a simulated Ableton transport, playing from that position (quarter
+//!   notes) at `--bpm`, else at the tempo of the scene, else 120: the `ableton.*` nodes follow it
+//!   frame by frame. `--link-slot` simulates Projekt Link FX slots (see [`crate::simulation`]).
+//! - `--warmup` evaluates the frames before the start, without writing them, to replay the
+//!   state of particles, feedback or smoothing.
 //! - The output texture is read back with one frame of overlap (the copy of frame `k` is in
 //!   flight while frame `k - 1` is converted) and encoded on the recorder thread.
 
@@ -17,14 +21,14 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use projekt_engine::{Engine, LinkSnapshot, LinkState, files::resolve_path, new_headless};
+use projekt_engine::{Engine, files::resolve_path, new_headless};
 use projekt_graph::{Graph, NodeId, ParamValue, TextureFormat};
 use projekt_i18n::t;
 use projekt_link::TransportSnapshot;
+use projekt_mcp::{MAX_WARMUP, SimulationOptions};
 use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder, png_folder, remove_png_output};
 
-/// Tempo of the simulated Ableton transport (the same as `--snapshot-position`).
-pub const SIMULATED_BPM: f64 = 120.0;
+use crate::simulation::{self, DEFAULT_BPM, LinkSimulation};
 
 /// Maximum wait for the media of the project (video first frame, audio file) to be loaded.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -45,12 +49,14 @@ pub struct ExportJob {
     pub codec: Codec,
     /// Video bit rate in Mbit/s (0: automatic).
     pub bitrate: f32,
+    /// Tempo, simulated Projekt Link slots and warmup (absent: no warmup).
+    pub simulation: SimulationOptions,
 }
 
 impl ExportJob {
-    /// Project time of the first frame.
-    pub fn first_time(&self) -> f64 {
-        self.start.unwrap_or_else(|| self.position.map_or(0.0, |p| p * 60.0 / SIMULATED_BPM))
+    /// Project time of the first frame, with a simulated transport at `bpm`.
+    pub fn first_time(&self, bpm: f64) -> f64 {
+        self.start.unwrap_or_else(|| self.position.map_or(0.0, |p| p * 60.0 / bpm))
     }
 
     /// Number of frames: `duration * fps`, rounded.
@@ -143,21 +149,6 @@ fn text(graph: &Graph, node: NodeId, name: &str) -> String {
         Some(ParamValue::Text(v)) => v.clone(),
         _ => String::new(),
     }
-}
-
-/// Simulated Ableton transport of frame time `t`: playing at [`SIMULATED_BPM`] from
-/// `position` at time `t0`, dated on the engine's offline clock.
-fn transport(origin: Instant, position: f64, t0: f64, t: f64) -> LinkSnapshot {
-    let mut state = LinkState::default();
-    state.transport = TransportSnapshot {
-        playing: true,
-        bpm: SIMULATED_BPM as f32,
-        beats: position,
-        num: 4,
-        den: 4,
-        received_at: Some(origin + Duration::from_secs_f64(t0.max(0.0))),
-    };
-    LinkSnapshot { state, at: origin + Duration::from_secs_f64(t.max(0.0)) }
 }
 
 /// RGBA8 value of each 16-bit float (clamped to [0, 1], like `Engine::read_rgba8`).
@@ -278,35 +269,44 @@ pub fn run(
         return Err(t!("export.error.duration"));
     }
     let output = graph.nodes().find(|n| n.kind == "output.screen").ok_or_else(|| t!("export.error.no_output"))?.id;
-    let player = graph
-        .nodes()
-        .find(|n| n.kind == "audio.player" && !text(graph, n.id, "file").trim().is_empty())
-        .map(|n| (n.id, n.name.clone()));
+    let players = simulation::players(graph);
+    let player = players.first().and_then(|id| graph.node(*id)).map(|n| (n.id, n.name.clone()));
+    let bpm = job.simulation.bpm.or_else(|| simulation::scene_tempo(graph)).unwrap_or(DEFAULT_BPM);
+    let link = LinkSimulation::load(&job.simulation.link_slots, folder)?;
+    let simulated = job.position.is_some() || job.simulation.bpm.is_some() || !job.simulation.link_slots.is_empty();
     let h = new_headless().map_err(|e| e.to_string())?;
     let mut engine = Engine::new(h.device, h.queue);
     engine.set_resolution(job.width.max(2), job.height.max(2));
     engine.set_project_folder(folder);
     engine.set_offline(true);
     let origin = engine.offline_origin();
-    let t0 = job.first_time();
-    let ableton = |t: f64| job.position.map(|p| transport(origin, p, t0, t));
+    let fps = f64::from(job.fps.max(1));
+    let t0 = job.first_time(bpm);
+    let warmup = (job.simulation.warmup.unwrap_or(0.0).clamp(0.0, MAX_WARMUP) * fps).round() as u64;
+    let first = t0 - warmup as f64 / fps;
+    // Playing transport of frame time `t`, dated on the engine's offline clock.
+    let ableton = |t: f64| {
+        simulated.then(|| {
+            let beats = job.position.unwrap_or(t0 * bpm / 60.0) + (t - t0) * bpm / 60.0;
+            let at = origin + Duration::from_secs_f64(t.max(0.0));
+            let transport = TransportSnapshot { playing: true, bpm: bpm as f32, beats, num: 4, den: 4, received_at: Some(at) };
+            link.snapshot(transport, beats * 60.0 / bpm, at)
+        })
+    };
     let mut targets = vec![output];
-    targets.extend(player.as_ref().map(|p| p.0));
+    targets.extend(&players);
     let mut warnings = Vec::new();
 
-    // Loading: video first frames and the audio file, at the first instant (time does not move,
+    // Loading: video first frames and the audio files, at the first instant (time does not move,
     // so the players do not advance).
     let started = Instant::now();
     loop {
-        engine.set_ableton(ableton(t0));
-        engine.evaluate(graph, t0 as f32, &targets).map_err(|e| e.to_string())?;
+        engine.set_ableton(ableton(first));
+        engine.evaluate(graph, first as f32, &targets).map_err(|e| e.to_string())?;
         let mut waiting: Vec<NodeId> = engine.awaiting_data();
-        if let Some((p, _)) = &player
-            && engine.error(*p).is_none()
-            && !engine.channels(*p).iter().any(|(k, v)| k == "duration" && *v > 0.0)
-        {
-            waiting.push(*p);
-        }
+        waiting.extend(
+            players.iter().filter(|&&p| engine.error(p).is_none() && simulation::player_duration(&engine, p).is_none()),
+        );
         if waiting.is_empty() {
             break;
         }
@@ -321,22 +321,19 @@ pub fn run(
         std::thread::sleep(Duration::from_millis(10));
     }
 
-    // The sound: the player starts where the export starts.
+    // The players start where the export starts; the sound is the one of the first.
+    simulation::seek_players(&mut engine, graph, &players, job.position, t0, first.max(0.0));
     let mut sound = None;
     if let Some((p, name)) = &player
         && engine.error(*p).is_none()
         && boolean(graph, *p, "playing", true)
     {
-        let seconds = match job.position {
-            Some(beats) => f64::from(float(graph, *p, "offset", 0.0)) + beats * 60.0 / f64::from(float(graph, *p, "tempo", 120.0).max(1.0)),
-            None => f64::from(float(graph, *p, "start", 0.0)) + t0,
-        };
-        let _ = engine.command(*p, "seek", seconds as f32);
         let path = resolve_path(&text(graph, *p, "file"), folder);
         match projekt_audio::decode_file(&path) {
             Ok(track) => {
                 let muted = boolean(graph, *p, "muted", false);
-                let position = seconds.max(0.0) * f64::from(track.sample_rate);
+                let seconds = simulation::player_position(graph, *p, job.position, t0, t0, track.duration());
+                let position = seconds * f64::from(track.sample_rate);
                 sound = Some((
                     name.clone(),
                     PlayerSound {
@@ -355,6 +352,16 @@ pub fn run(
     let (tw, th) = engine.size(output).unwrap_or((job.width, job.height));
     let format = engine.format(output).unwrap_or(TextureFormat::Rgba16Float);
     let (w, h) = (tw & !1, th & !1);
+    // Warmup: the frames before the start are evaluated and not written.
+    for k in 0..warmup {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(t!("export.error.cancelled"));
+        }
+        let t = first + k as f64 / fps;
+        engine.set_ableton(ableton(t));
+        evaluate_frame(&mut engine, graph, t, &targets)?;
+    }
+
     // A PNG sequence only removes its own folder when the export created it.
     let png_created = job.codec == Codec::Png && !png_folder(&job.output).exists();
     let recorder = Recorder::start(EncodeSettings {
@@ -369,7 +376,6 @@ pub fn run(
     });
     let mut reader = Reader::new(engine.device(), tw, th, format);
     let total = job.frames();
-    let fps = f64::from(job.fps.max(1));
     let mut hashes = Vec::with_capacity(total as usize);
     let mut audio_done: u64 = 0;
     let fail = |recorder: Recorder, e: String| -> String {
@@ -383,14 +389,8 @@ pub fn run(
         }
         let t = t0 + k as f64 / fps;
         engine.set_ableton(ableton(t));
-        if let Err(e) = engine.evaluate(graph, t as f32, &targets) {
-            return Err(fail(recorder, e.to_string()));
-        }
-        // A video in locked mode seeks for each frame: wait for it (bounded).
-        let wait = Instant::now();
-        while !engine.awaiting_data().is_empty() && wait.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(2));
-            let _ = engine.evaluate(graph, t as f32, &targets);
+        if let Err(e) = evaluate_frame(&mut engine, graph, t, &targets) {
+            return Err(fail(recorder, e));
         }
         let Some(texture) = engine.texture(output) else {
             return Err(fail(recorder, t!("export.error.no_output")));
@@ -447,6 +447,18 @@ pub fn run(
     })
 }
 
+/// Evaluates the frame of project time `t`. A video in locked mode seeks for each frame: it is
+/// waited for (bounded).
+fn evaluate_frame(engine: &mut Engine, graph: &Graph, t: f64, targets: &[NodeId]) -> Result<(), String> {
+    engine.evaluate(graph, t as f32, targets).map_err(|e| e.to_string())?;
+    let wait = Instant::now();
+    while !engine.awaiting_data().is_empty() && wait.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(2));
+        let _ = engine.evaluate(graph, t as f32, targets);
+    }
+    Ok(())
+}
+
 /// Removes the output of a failed or cancelled export. A PNG sequence only loses what it wrote
 /// (see [`remove_png_output`]), so a folder that predates the export survives.
 fn remove_output(path: &Path, codec: Codec, png_created: bool) -> std::io::Result<()> {
@@ -462,6 +474,7 @@ pub fn parse(args: &[&str]) -> Result<(PathBuf, ExportJob), String> {
         return Err(t!("export.cli.usage"));
     }
     let (mut duration, mut fps, mut size, mut start, mut position, mut codec, mut bitrate) = (None, None, None, None, None, None, 0.0f32);
+    let mut simulation = SimulationOptions::default();
     let mut it = args[2..].iter();
     while let Some(option) = it.next() {
         let value = it.next().ok_or_else(|| t!("export.cli.error.missing", option = option))?;
@@ -488,6 +501,9 @@ pub fn parse(args: &[&str]) -> Result<(PathBuf, ExportJob), String> {
             "--position" => position = Some(number()?),
             "--codec" => codec = Some(Codec::parse(value).ok_or_else(bad)?),
             "--bitrate" => bitrate = number()? as f32,
+            "--bpm" => simulation.bpm = Some(crate::cli::bpm_parsed(Some(value))?),
+            "--warmup" => simulation.warmup = Some(crate::cli::warmup_parsed(Some(value))?),
+            "--link-slot" => crate::cli::link_slot_parsed(Some(value), &mut simulation.link_slots)?,
             other => return Err(t!("cli.error.unknown_option", option = other)),
         }
     }
@@ -496,7 +512,7 @@ pub fn parse(args: &[&str]) -> Result<(PathBuf, ExportJob), String> {
     let (width, height) = size.ok_or_else(|| t!("export.cli.error.missing", option = "--size"))?;
     let output = PathBuf::from(output);
     let codec = codec.unwrap_or_else(|| Codec::for_path(&output));
-    Ok((PathBuf::from(project), ExportJob { output, duration, fps, width, height, start, position, codec, bitrate }))
+    Ok((PathBuf::from(project), ExportJob { output, duration, fps, width, height, start, position, codec, bitrate, simulation }))
 }
 
 /// `projekt --export`: reads the project, exports it, prints the progress on standard error.
@@ -555,7 +571,9 @@ mod tests {
         assert_eq!((j.duration, j.fps, j.width, j.height, j.codec, j.start, j.position), (2.0, 30, 640, 360, Codec::Auto, None, None));
         assert_eq!(j.frames(), 60);
         let (_, j) = parse(&["p", "o.webm", "--duration", "1", "--fps", "60", "--size", "3840x2160", "--position", "16", "--codec", "av1"]).unwrap();
-        assert_eq!((j.codec, j.position, j.first_time()), (Codec::Av1, Some(16.0), 8.0));
+        assert_eq!((j.codec, j.position, j.first_time(DEFAULT_BPM)), (Codec::Av1, Some(16.0), 8.0));
+        let (_, j) = parse(&["p", "o.mp4", "--duration", "1", "--fps", "30", "--size", "64x36", "--bpm", "183", "--warmup", "2", "--link-slot", "5=a.wav"]).unwrap();
+        assert_eq!((j.simulation.bpm, j.simulation.warmup, j.simulation.link_slots.len()), (Some(183.0), Some(2.0), 1));
         assert_eq!(parse(&["p", "frames", "--duration", "1", "--fps", "1", "--size", "2x2"]).unwrap().1.codec, Codec::Png);
         for bad in [
             &["p", "o.mp4", "--fps", "30", "--size", "640x360"][..],
@@ -616,6 +634,7 @@ mod tests {
                 position: None,
                 codec: Codec::Auto,
                 bitrate: 0.0,
+                simulation: Default::default(),
             };
             let mut seen = 0;
             let report = match run(&graph, Some(&root), &job, &AtomicBool::new(false), &mut |p| seen = p.frame) {
@@ -643,6 +662,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// With `--position`, every player is at the position of the transport, including the ones
+    /// after the first (here two ramps of level, on two players with their own tempo and offset).
+    #[test]
+    fn offline_export_places_both_players() {
+        let folder = std::env::temp_dir().join(format!("projekt-export-players-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        // Silent until 1 s, a sine from 1 s to 2 s, silent after.
+        crate::simulation::tests::write_stem(&folder.join("a.wav"));
+        let json = r#"{"version":2,"next_id":6,"nodes":{
+            "1":{"id":1,"kind":"audio.player","name":"A","position":[0.0,0.0],"params":{"file":{"Text":"a.wav"},"tempo":{"Float":120.0},"loop":{"Bool":false}}},
+            "2":{"id":2,"kind":"audio.player","name":"B","position":[0.0,0.0],"params":{"file":{"Text":"a.wav"},"tempo":{"Float":120.0},"loop":{"Bool":false},"offset":{"Float":1.0}}},
+            "3":{"id":3,"kind":"texture.color","name":"Couleur","position":[0.0,0.0],"params":{"color":{"Color":[0.0,0.0,0.0,1.0]}},
+                 "bindings":{"color.r":{"source":1,"channel":"position","scale":0.25,"offset":0.0},
+                             "color.g":{"source":2,"channel":"position","scale":0.25,"offset":0.0}}},
+            "4":{"id":4,"kind":"output.screen","name":"Sortie","position":[0.0,0.0],"params":{}}},
+            "links":[{"from":{"node":3,"port":"output"},"to":{"node":4,"port":"input"}}],"resolution":[64,36]}"#;
+        let graph = Graph::from_json(json).unwrap();
+        // 2 quarter notes at 120 BPM: A is at 1 s, B at 2 s (its offset).
+        for warmup in [None, Some(0.5)] {
+            let job = ExportJob {
+                output: folder.join("frames"),
+                duration: 0.2,
+                fps: 10,
+                width: 64,
+                height: 36,
+                start: None,
+                position: Some(2.0),
+                codec: Codec::Png,
+                bitrate: 0.0,
+                simulation: SimulationOptions { warmup, ..Default::default() },
+            };
+            match run(&graph, Some(&folder), &job, &AtomicBool::new(false), &mut |_| {}) {
+                Ok(_) => {}
+                Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+                    eprintln!("test skipped (PROJEKT_NO_GPU=1): {e}");
+                    return;
+                }
+                Err(e) => panic!("export impossible ({e}); set PROJEKT_NO_GPU=1 to skip this test"),
+            }
+            for (frame, seconds) in [("frame_000000.png", 0.0), ("frame_000001.png", 0.1)] {
+                let img = image::open(folder.join("frames").join(frame)).unwrap().to_rgba8();
+                let [r, g, ..] = img.get_pixel(0, 0).0;
+                let expected = |s: f64| (s * 0.25 * 255.0).round() as i32;
+                assert!((i32::from(r) - expected(1.0 + seconds)).abs() <= 2, "warmup {warmup:?}, {frame}: player A {r}");
+                assert!((i32::from(g) - expected(2.0 + seconds)).abs() <= 2, "warmup {warmup:?}, {frame}: player B {g}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn cancelled_export_stops_and_removes_the_file() {
         let graph = Graph::from_json(crate::project::DEMO).unwrap();
@@ -657,6 +726,7 @@ mod tests {
             position: Some(4.0),
             codec: Codec::Auto,
             bitrate: 0.0,
+            simulation: Default::default(),
         };
         let cancel = AtomicBool::new(false);
         let r = run(&graph, None, &job, &cancel, &mut |p| {
