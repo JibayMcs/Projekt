@@ -18,6 +18,7 @@ mod compute;
 mod gpu_state;
 pub mod geometry;
 mod headless;
+pub mod gpu_errors;
 mod gpu_timing;
 mod bindings;
 pub mod material;
@@ -166,15 +167,59 @@ struct NodeState {
     /// Last GPU time measured for the node, at its last measured recomputation (timestamp
     /// queries), see [`Engine::gpu_cost`]. Cleared when the node is no longer evaluated.
     gpu: Option<Duration>,
+    /// Set when the last evaluation ran out of GPU memory: the node is not evaluated again until
+    /// its signature or the memory epoch changes (see [`OutOfMemory`]).
+    out_of_memory: Option<OutOfMemory>,
+}
+
+/// A node whose evaluation ran out of GPU memory. It stays in error (and is not evaluated
+/// again, so no allocation is retried every frame) until its inputs or parameters change
+/// (`signature`), or until a node is removed from the graph (`epoch`): the textures of removed
+/// nodes are pooled, not freed, so this is one new attempt, not a guarantee of free memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OutOfMemory {
+    signature: u64,
+    epoch: u64,
+}
+
+/// Operator instance of a kind, prepared on `device` (`None` if there is no operator for it).
+fn new_operator(kind: &str, device: &wgpu::Device) -> Option<Box<dyn Operator>> {
+    factory(kind).map(|f| {
+        let mut op = (f.create)();
+        op.prepare(device);
+        op
+    })
+}
+
+/// True while the node is in error for GPU memory and nothing has changed since (see
+/// [`OutOfMemory`]): it must not be evaluated again.
+fn blocked_by_memory(state: &NodeState, signature: u64, epoch: u64) -> bool {
+    state.out_of_memory == Some(OutOfMemory { signature, epoch })
+}
+
+/// Node state after an evaluation of `id` that ran out of GPU memory (`error`, captured by the
+/// node's OOM scope): the texture is released, and the operator is replaced by a fresh instance,
+/// because its half-created resources (a video's planes, for example) would fail on every frame.
+/// The node is in error until it changes, see [`OutOfMemory`].
+fn fail_out_of_memory(state: &mut NodeState, device: &wgpu::Device, id: NodeId, error: &wgpu::Error, mark: OutOfMemory) {
+    log::warn!("node {} ({}) ran out of GPU memory: {error}", id.0, state.kind);
+    // Dropped rather than pooled: the texture may be invalid, and a released one is what frees memory.
+    state.texture = None;
+    state.extras.clear();
+    state.image_valid = false;
+    state.channels.clear();
+    state.geometry = None;
+    state.source = None;
+    state.info = None;
+    state.captured_level = None;
+    state.operator = new_operator(&state.kind, device);
+    state.error = Some(projekt_i18n::t!("engine.error.out_of_memory"));
+    state.out_of_memory = Some(mark);
 }
 
 impl NodeState {
     fn new(kind: &str, device: &wgpu::Device) -> Self {
-        let operator = factory(kind).map(|f| {
-            let mut op = (f.create)();
-            op.prepare(device);
-            op
-        });
+        let operator = new_operator(kind, device);
         Self {
             kind: kind.to_string(),
             operator,
@@ -197,6 +242,7 @@ impl NodeState {
             duration: None,
             dt: 0.0,
             gpu: None,
+            out_of_memory: None,
         }
     }
 }
@@ -295,6 +341,9 @@ pub struct Engine {
     pool: HashMap<PoolKey, Vec<NodeTexture>>,
     created_textures: usize,
     states: BTreeMap<NodeId, NodeState>,
+    /// Counts the removals of textured nodes from the graph (see [`OutOfMemory`]): a node that ran
+    /// out of memory is evaluated again after one, once.
+    memory_epoch: u64,
     resources: Resources,
     /// Folder of the project file: base for relative paths (images, videos).
     project_folder: Option<PathBuf>,
@@ -349,6 +398,7 @@ impl GpuTimes {
 impl Engine {
     /// Engine on a device and queue provided by the caller (shared with the UI).
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
+        gpu_errors::install_error_handler(&device);
         let resources = Resources::new(&device);
         let timer = GpuTimer::new(&device, &queue);
         Self {
@@ -359,6 +409,7 @@ impl Engine {
             pool: HashMap::new(),
             created_textures: 0,
             states: BTreeMap::new(),
+            memory_epoch: 0,
             resources,
             project_folder: None,
             ableton: None,
@@ -683,7 +734,8 @@ impl Engine {
         self.resolution = project;
         let ableton_changed = std::mem::take(&mut self.ableton_changed);
 
-        // Nodes gone from the graph (or changed kind): their texture goes back to the pool.
+        // Nodes gone from the graph (or changed kind): their texture goes back to the pool, and a
+        // removal gives the nodes that ran out of GPU memory one new attempt (see `OutOfMemory`).
         let to_remove: Vec<NodeId> = self
             .states
             .iter()
@@ -695,6 +747,7 @@ impl Engine {
                 && let Some(t) = e.texture
             {
                 self.return_texture(t);
+                self.memory_epoch += 1;
             }
         }
 
@@ -774,6 +827,12 @@ impl Engine {
             let signature = h.finish();
             state.warning = warning;
             state.resolved = resolved.clone();
+            // Out of GPU memory and nothing changed since: the node stays in error, no retry.
+            if blocked_by_memory(&state, signature, self.memory_epoch) {
+                self.states.insert(id, state);
+                report.reused.push(id);
+                continue;
+            }
             let time_dependent = state.operator.as_ref().is_some_and(|op| op.time_dependent(&params));
             // A node waiting for external data (first video frame) is recomputed on every pass,
             // even at the same instant: this is how its decoding advances.
@@ -799,6 +858,10 @@ impl Engine {
             let dt = if state.evaluated { (time - state.time).clamp(0.0, 1.0) } else { 0.0 };
             state.dt = dt;
             let start = Instant::now();
+            // GPU allocations of this node (output texture, operator resources) are captured here:
+            // an out-of-memory error makes this node fail, the others keep rendering.
+            state.out_of_memory = None;
+            let memory_scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
             // Output texture at the resolved resolution and format (recycled if it changes).
             if let Some(s) = spec
                 && state.texture.as_ref().is_none_or(|t| (t.width, t.height, t.format) != (s.width, s.height, s.format))
@@ -890,6 +953,12 @@ impl Engine {
                 state.extras = op.secondary_textures().into_iter().collect();
             } else {
                 state.error = Some(projekt_i18n::t!("engine.error.no_operator", kind = node.kind));
+            }
+            if let Some(error) = pollster::block_on(memory_scope.pop()) {
+                let mark = OutOfMemory { signature, epoch: self.memory_epoch };
+                fail_out_of_memory(&mut state, &self.device, id, &error, mark);
+                // Changed: downstream nodes see the lost texture and their version moves.
+                changed = true;
             }
             // No valid image yet (first computation failed, or new texture): transparent.
             if !state.image_valid
@@ -1150,5 +1219,58 @@ mod tests_gpu_times {
         assert_eq!(e.gpu_frame(), Some(Duration::from_millis(7)));
         assert!(!e.gpu_frame_current());
         assert_eq!(e.gpu_cost(a), Some(Duration::from_millis(2)), "coût par nœud conservé");
+    }
+}
+
+#[cfg(test)]
+mod tests_out_of_memory {
+    use super::*;
+
+    fn out_of_memory() -> wgpu::Error {
+        wgpu::Error::OutOfMemory { source: "allocation of a texture failed".into() }
+    }
+
+    /// An out-of-memory error captured during a node's evaluation becomes an error of that node,
+    /// in French, and releases its texture. Nothing panics: the engine keeps evaluating.
+    #[test]
+    fn out_of_memory_becomes_a_node_error() {
+        let Some(engine) = crate::tests::engine() else { return };
+        let device = engine.device();
+        let mut state = NodeState::new("channels.constant", device);
+        state.texture = Some(create_texture(device, 8, 8, TextureFormat::Rgba8, "test"));
+        state.image_valid = true;
+        let mark = OutOfMemory { signature: 7, epoch: 0 };
+
+        fail_out_of_memory(&mut state, device, NodeId(3), &out_of_memory(), mark);
+
+        let error = state.error.as_deref().expect("the node is in error");
+        assert!(error.starts_with("Mémoire graphique insuffisante"), "message: {error}");
+        assert!(error.contains("résolution"), "the message suggests what to do: {error}");
+        assert!(state.texture.is_none(), "the texture is released");
+        assert!(!state.image_valid);
+        assert!(state.operator.is_some(), "a fresh operator replaces the one that failed");
+        assert_eq!(state.out_of_memory, Some(mark));
+    }
+
+    /// The node is not evaluated again while its signature and the memory epoch are unchanged
+    /// (no allocation retried every frame), and is evaluated again as soon as one of them changes.
+    #[test]
+    fn a_failed_node_waits_for_a_change() {
+        let Some(engine) = crate::tests::engine() else { return };
+        let device = engine.device();
+        let mut state = NodeState::new("channels.constant", device);
+        fail_out_of_memory(&mut state, device, NodeId(3), &out_of_memory(), OutOfMemory { signature: 7, epoch: 2 });
+
+        assert!(blocked_by_memory(&state, 7, 2), "same inputs and memory: no retry");
+        assert!(!blocked_by_memory(&state, 8, 2), "parameters or inputs changed: retry");
+        assert!(!blocked_by_memory(&state, 7, 3), "memory released (node removed): retry");
+    }
+
+    /// A node that did not run out of memory is never blocked.
+    #[test]
+    fn a_healthy_node_is_never_blocked() {
+        let Some(engine) = crate::tests::engine() else { return };
+        let state = NodeState::new("channels.constant", engine.device());
+        assert!(!blocked_by_memory(&state, 7, 0));
     }
 }

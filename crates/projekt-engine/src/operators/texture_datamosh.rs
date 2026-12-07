@@ -1128,6 +1128,7 @@ mod tests {
                 ..Default::default()
             }))
             .expect("benchmark device");
+        crate::gpu_errors::install_error_handler(&device);
 
         let (w, h, block) = (1920u32, 1080u32, 8u32);
         let pipelines = test_pipelines(&device);

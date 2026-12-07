@@ -45,6 +45,7 @@ pub fn new_headless() -> Result<Headless, EngineError> {
         ..Default::default()
     }))
     .map_err(|e| EngineError::Device(e.to_string()))?;
+    crate::gpu_errors::install_error_handler(&device);
     Ok(Headless { device, queue, info })
 }
 
