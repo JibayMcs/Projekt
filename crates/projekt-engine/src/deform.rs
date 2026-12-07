@@ -1,7 +1,7 @@
 //! Deformer stack: point edits that are recorded on a [`Geometry`] instead of being applied.
 //!
 //! `geometry.points_noise`, `geometry.points_scatter` and `geometry.points_color` (except its
-//! texture mode) do not rewrite the points: their output shares the mesh and the splats of their
+//! texture mode), and the wave mode of `geometry.deform`, do not rewrite the points: their output shares the mesh and the splats of their
 //! input and appends a [`Deformer`] to [`Geometry::deformers`], which costs O(1) per frame
 //! whatever the number of points. The deformers hold fully resolved values (time captured at
 //! evaluation, automatic gradient ranges already measured) so that applying them needs nothing
@@ -473,6 +473,113 @@ pub fn gradient(stops: &[(f32, [f32; 4])], t: f32) -> [f32; 4] {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Wave
+
+/// Smallest wavelength and ring width of a wave: avoids a division by zero, on the CPU and on the
+/// GPU.
+pub const WAVE_MIN_LENGTH: f32 = 1e-6;
+
+/// Shape of a wave: rings around a center, or a sine along an axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WaveShape {
+    Radial,
+    Plane,
+}
+
+/// Wave of `geometry.deform` (its mode "Onde"): each point moves along a direction by the
+/// amplitude times the profile of the wave at its place, at the time of the evaluation. The
+/// profile is a train of sine waves, or a single ring when `impulse` is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wave {
+    pub shape: WaveShape,
+    /// Center of the rings (radial shape). For the plane shape, the wave is measured from the
+    /// plane through this point, orthogonal to `axis`.
+    pub center: [f32; 3],
+    /// Unit propagation axis of the plane shape (not used by the radial shape).
+    pub axis: [f32; 3],
+    /// Unit displacement direction. The zero vector means: radial from the center (radial
+    /// shape), or along `axis` (plane shape).
+    pub direction: [f32; 3],
+    /// Distance between two crests of a train, or the period of the sine.
+    pub wavelength: f32,
+    /// Phase in radians (a phase of `2 pi` is one wavelength).
+    pub phase: f32,
+    /// Propagation speed, in units per second.
+    pub speed: f32,
+    /// Displacement at the crests, before attenuation.
+    pub amplitude: f32,
+    /// Loss of amplitude per unit of distance from the center (0: no attenuation).
+    pub attenuation: f32,
+    /// True: a single ring of total width `ring_width` (a raised cosine) instead of a train.
+    pub impulse: bool,
+    pub ring_width: f32,
+    /// Time in seconds, used by the speed.
+    pub time: f32,
+}
+
+impl Wave {
+    /// True if no point moves.
+    pub fn is_identity(&self) -> bool {
+        self.amplitude == 0.0
+    }
+
+    /// True if the result changes with time.
+    pub fn is_animated(&self) -> bool {
+        !self.is_identity() && self.speed != 0.0
+    }
+
+    /// Displacement of the point at `p` (local space of the mesh). The reference of the GPU
+    /// port (see [`crate::deform_gpu`]).
+    pub fn displacement(&self, p: [f32; 3]) -> [f32; 3] {
+        let rel: [f32; 3] = std::array::from_fn(|k| p[k] - self.center[k]);
+        let distance = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
+        // Coordinate of the point along the propagation: its distance, or its position on the axis.
+        let along = match self.shape {
+            WaveShape::Radial => distance,
+            WaveShape::Plane => rel[0] * self.axis[0] + rel[1] * self.axis[1] + rel[2] * self.axis[2],
+        };
+        let front = along - self.speed * self.time;
+        let wavelength = self.wavelength.max(WAVE_MIN_LENGTH);
+        let profile = if self.impulse {
+            let u = (front + self.phase * wavelength / TAU) / self.ring_width.max(WAVE_MIN_LENGTH);
+            if u.abs() < 0.5 { 0.5 + 0.5 * (TAU * u).cos() } else { 0.0 }
+        } else {
+            (TAU * front / wavelength + self.phase).sin()
+        };
+        let attenuation = (-self.attenuation * distance).exp();
+        let direction = if self.direction == [0.0; 3] {
+            match self.shape {
+                WaveShape::Radial if distance > 1e-9 => rel.map(|x| x / distance),
+                WaveShape::Radial => [0.0; 3],
+                WaveShape::Plane => self.axis,
+            }
+        } else {
+            self.direction
+        };
+        let amount = self.amplitude * profile * attenuation;
+        direction.map(|d| d * amount)
+    }
+
+    /// New positions of a block of points (see [`Wave::displacement`]).
+    #[inline]
+    pub(crate) fn moved(&self, block: &Block) -> Block {
+        block.map(|p| {
+            let d = self.displacement(p);
+            std::array::from_fn(|k| p[k] + d[k])
+        })
+    }
+}
+
+/// Applies a wave to all the points of `g` (a mesh comes out as a point cloud; the input itself
+/// without displacement).
+pub(crate) fn wave(mover: &mut Mover, g: &Geometry, w: &Wave) -> Geometry {
+    if w.is_identity() {
+        return pass_through(g);
+    }
+    mover.move_points(g, 0.0, 0.0, |_, block| w.moved(block), |_| 0.0)
+}
+
+// ---------------------------------------------------------------------------------------------
 // Deformers
 
 /// One recorded point edit, with fully resolved values.
@@ -482,6 +589,8 @@ pub enum Deformer {
     Noise { noise: PointsNoise, time: f32 },
     Scatter(Scatter),
     Color(ColorDeform),
+    /// Wave of `geometry.deform` (its time is in the wave itself).
+    Wave(Wave),
 }
 
 /// A point as a deformer sees it (see [`Deformer::apply_point`]).
@@ -509,6 +618,7 @@ impl Deformer {
             Deformer::Noise { noise, time } => displace(&mut Mover::default(), g, noise, *time),
             Deformer::Scatter(s) => scatter(&mut Mover::default(), g, s),
             Deformer::Color(c) => c.apply(g),
+            Deformer::Wave(w) => wave(&mut Mover::default(), g, w),
         }
     }
 
@@ -553,6 +663,14 @@ impl Deformer {
                         p.cleared |= c.clear_view_dependent;
                     }
                     p.color[3] = alpha;
+                }
+            }
+            Deformer::Wave(w) => {
+                if !w.is_identity() {
+                    let moved = w.moved(&positions(points));
+                    for (p, q) in points.iter_mut().zip(moved) {
+                        p.position = q;
+                    }
                 }
             }
         }

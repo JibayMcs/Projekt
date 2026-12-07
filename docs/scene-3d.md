@@ -132,6 +132,21 @@ Même point d'accroche que le shader de matériau, avec un contrat plus simple :
 Éclairage : diffus de Lambert plus reflet de Blinn-Phong dont l'exposant et la force dépendent
 de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
 
+## Onde sur les points (`geometry.deform`, mode Onde)
+
+Le mode **Onde** de `geometry.deform` déplace les points le long d'une direction, par une onde
+radiale (anneaux depuis un centre) ou plane (sinus le long d'un axe). Le déplacement est calculé
+sur la carte graphique, par le même mécanisme que `geometry.points_noise` : la pile de
+déformations de la géométrie (`Deformer::Wave` dans `crates/projekt-engine/src/deform.rs`, son
+port WGSL dans `deform_gpu.rs`). Le nœud ne réécrit pas les sommets : il ajoute une déformation à
+la pile, et un maillage en mode Onde ressort en nuage de points de ses sommets.
+
+Paramètres : `wave_shape` (radiale ou plane), `center`, `axis` (propagation, forme plane),
+`direction` (nul : radiale, ou l'axe en forme plane), `wavelength`, `phase` (degrés), `speed`
+(unités par seconde), `amplitude`, `attenuation` (perte par unité de distance au centre),
+`impulse` (un seul anneau de largeur `ring_width` au lieu d'un train). Le mode par défaut
+(bruit, torsion, flexion, gonflement) reste un calcul sur le processeur qui garde les triangles.
+
 ## Rendu 3D (`texture.render3d`)
 
 Entrées : `objet1` à `objet16` (géométries, chacune avec ses instances), `lumiere1` à

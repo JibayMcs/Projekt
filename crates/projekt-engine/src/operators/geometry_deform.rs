@@ -1,17 +1,60 @@
-//! `geometry.deform`: moves the vertices of a geometry: 3D noise (along the normal or free),
-//! twist and bend around an axis, inflation along the normals. The normals are recomputed.
+//! `geometry.deform`: moves the vertices of a geometry. Two modes:
+//!
+//! - "Bruit, torsion, flexion, gonflement" (mode 0): 3D noise (along the normal or free), twist
+//!   and bend around an axis, inflation along the normals. The normals are recomputed.
+//! - "Onde" (mode 1): a wave, radial (rings from a center) or plane (a sine along an axis),
+//!   recorded as a [`Deformer::Wave`] and applied on the GPU like `geometry.points_noise`. The
+//!   mesh comes out as a point cloud of its vertices, and the CPU parameters are not used.
 //!
 //! The deformation works in the local space of the mesh (the origin of the geometry is the
 //! center of the twist, the bend and the noise): the instances keep their matrices, so a
-//! Transform placed before or after this node moves the result as a whole. The computation is
-//! on the CPU: a deformed mesh gets new vertices, and its GPU buffers are created on demand.
+//! Transform placed before or after this node moves the result as a whole. In mode 0 the
+//! computation is on the CPU: a deformed mesh gets new vertices, and its GPU buffers are created
+//! on demand.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::geometry_common::{GeometryNode, Producer};
+use crate::deform::{Deformer, PointCloudCache, WAVE_MIN_LENGTH, Wave, WaveShape, unit};
 use crate::geometry::{Geometry, Mesh, Vertex};
 use crate::{Context, Params, operator};
+
+/// Value of the `mode` parameter for the wave (0 is the CPU deformation of the mesh).
+const MODE_WAVE: i32 = 1;
+
+/// Value of the `wave_shape` parameter for the plane wave (0 is the radial wave).
+const SHAPE_PLANE: i32 = 1;
+
+impl Wave {
+    /// The wave of the parameters of the node at `time`.
+    fn from_params(p: &Params<'_>, time: f32) -> Self {
+        Self {
+            shape: if p.int("wave_shape") == SHAPE_PLANE { WaveShape::Plane } else { WaveShape::Radial },
+            center: p.vec3("center"),
+            axis: unit(p.vec3("axis")).unwrap_or([0.0, 1.0, 0.0]),
+            direction: unit(p.vec3("direction")).unwrap_or([0.0; 3]),
+            wavelength: p.float("wavelength").max(WAVE_MIN_LENGTH),
+            phase: p.float("phase").to_radians(),
+            speed: p.float("speed"),
+            amplitude: p.float("amplitude"),
+            attenuation: p.float("attenuation").max(0.0),
+            impulse: p.bool("impulse"),
+            ring_width: p.float("ring_width").max(WAVE_MIN_LENGTH),
+            time,
+        }
+    }
+}
+
+/// Output of the wave mode for `input`: the input itself without wave, else the input with one
+/// more deformer. The mesh comes out as a point cloud, converted once while the input stays the
+/// same (as with `geometry.points_noise`).
+fn wave_output(cache: &mut PointCloudCache, input: &Rc<Geometry>, w: &Wave) -> Geometry {
+    if w.is_identity() {
+        return input.passed_through();
+    }
+    input.with_deformer(cache.of(&input.mesh), Deformer::Wave(*w))
+}
 
 /// The deformation applied to a mesh, read from the parameters of the node.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -287,20 +330,30 @@ fn lerp(t: f32, a: f32, b: f32) -> f32 {
 // Node
 
 #[derive(Default)]
-struct Deform;
+struct Deform {
+    points: PointCloudCache,
+}
 
 impl Producer for Deform {
     const INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
+        if ctx.params.int("mode") == MODE_WAVE {
+            // Deferred: the wave is recorded on the input's stack, not applied to its points.
+            let input = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+            return Ok(wave_output(&mut self.points, input, &Wave::from_params(&ctx.params, ctx.time)));
+        }
         let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let d = Deformation::from_params(&ctx.params, ctx.time);
         let mesh = deform(&input.mesh, &d);
         Ok(Geometry::with_instances(Rc::new(mesh), input.instances.clone()).inheriting_from(&input))
     }
 
-    /// An animated noise changes with time (the time, not the frame count, drives it).
+    /// An animated noise or wave changes with time (the time, not the frame count, drives it).
     fn key(&self, ctx: &Context<'_>) -> u64 {
+        if ctx.params.int("mode") == MODE_WAVE {
+            return if Wave::from_params(&ctx.params, ctx.time).is_animated() { ctx.time.to_bits() as u64 } else { 0 };
+        }
         if ctx.params.float("noise_amplitude") != 0.0 && ctx.params.float("noise_speed") != 0.0 {
             ctx.time.to_bits() as u64
         } else {
@@ -432,6 +485,84 @@ mod tests {
             let v = perlin([t, t * 0.7, -t * 1.3], 1);
             assert!(v.abs() <= 1.5, "{v}");
         }
+    }
+
+    fn wave(shape: WaveShape) -> Wave {
+        Wave {
+            shape,
+            center: [0.0; 3],
+            axis: [0.0, 1.0, 0.0],
+            direction: [0.0; 3],
+            wavelength: 1.0,
+            phase: 0.0,
+            speed: 0.0,
+            amplitude: 0.2,
+            attenuation: 0.0,
+            impulse: false,
+            ring_width: 1.0,
+            time: 0.0,
+        }
+    }
+
+    /// Positions of `points` (as vertices of a point cloud) once the wave is applied and baked.
+    fn moved_points(points: &[[f32; 3]], w: Wave) -> Vec<[f32; 3]> {
+        let vertices = points.iter().map(|&position| Vertex { position, ..Vertex::default() }).collect();
+        let input = Rc::new(Geometry::from_mesh(Mesh::points(vertices, None)));
+        let out = Rc::new(wave_output(&mut PointCloudCache::default(), &input, &w));
+        out.baked().mesh.vertices.iter().map(|v| v.position).collect()
+    }
+
+    #[test]
+    fn a_plane_wave_moves_each_vertex_of_a_subdivided_plane_by_the_sine_at_its_place() {
+        // A plane of 4 x 4 quads, displaced along Y by a sine of X: each vertex moves by
+        // amplitude * sin(2 pi x / wavelength + phase), whatever the orientation of the plane.
+        let w = Wave { axis: [1.0, 0.0, 0.0], direction: [0.0, 1.0, 0.0], wavelength: 1.0, phase: 0.5, ..wave(WaveShape::Plane) };
+        let input = Rc::new(Geometry::from_mesh(geometry::plane(2.0, 2.0, 4, 4)));
+        let baked = Rc::new(wave_output(&mut PointCloudCache::default(), &input, &w)).baked();
+        assert_eq!(baked.mesh.vertices.len(), input.mesh.vertices.len());
+        let mut moved = 0;
+        for (out, v) in baked.mesh.vertices.iter().zip(&input.mesh.vertices) {
+            let [x, y, z] = v.position;
+            let dy = 0.2 * (std::f32::consts::TAU * x + 0.5).sin();
+            assert_close(out.position, [x, y + dy, z]);
+            moved += usize::from(dy.abs() > 1e-6);
+        }
+        assert!(moved > input.mesh.vertices.len() / 2, "the wave must move the plane");
+    }
+
+    #[test]
+    fn a_radial_wave_pushes_each_point_along_its_radius_by_the_profile_at_its_distance() {
+        // Wavelength 1: a crest at distance 0.25, a zero at distance 0.5.
+        let out = moved_points(&[[0.25, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.0]], wave(WaveShape::Radial));
+        assert_close(out[0], [0.45, 0.0, 0.0]);
+        assert_close(out[1], [0.0, 0.5, 0.0]);
+        assert_close(out[2], [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn an_impulse_is_a_single_raised_cosine_ring_that_leaves_the_center() {
+        // Speed 1 and time 0.5: the ring is centered on radius 0.5, of total width 0.5.
+        let w = Wave { impulse: true, ring_width: 0.5, speed: 1.0, time: 0.5, amplitude: 1.0, ..wave(WaveShape::Radial) };
+        let out = moved_points(&[[0.5, 0.0, 0.0], [0.2, 0.0, 0.0], [0.7, 0.0, 0.0]], w);
+        assert_close(out[0], [1.5, 0.0, 0.0]);
+        assert_close(out[1], [0.2, 0.0, 0.0]);
+        let profile = 0.5 + 0.5 * (std::f32::consts::TAU * 0.4).cos();
+        assert_close(out[2], [0.7 + profile, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn the_attenuation_scales_the_amplitude_with_the_distance_from_the_center() {
+        let w = Wave { amplitude: 1.0, attenuation: 1.0, ..wave(WaveShape::Radial) };
+        let out = moved_points(&[[0.25, 0.0, 0.0]], w);
+        assert_close(out[0], [0.25 + (-0.25f32).exp(), 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_zero_amplitude_is_the_input_itself() {
+        let input = Rc::new(Geometry::from_mesh(geometry::cube([1.0; 3], 1)));
+        let out = wave_output(&mut PointCloudCache::default(), &input, &Wave { amplitude: 0.0, ..wave(WaveShape::Plane) });
+        assert!(Rc::ptr_eq(&out.mesh, &input.mesh), "the triangles are kept");
+        assert!(out.deformers.is_empty());
     }
 
     /// Cost of the deformation of a sphere of about 100 000 vertices (the measure is printed).

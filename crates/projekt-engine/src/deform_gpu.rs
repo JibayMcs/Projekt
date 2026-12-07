@@ -38,7 +38,7 @@
 //! `[count, record 0, record 1, ...]`: one header word with the number of records, then
 //! `count` records of [`RECORD_WORDS`] words each. Floats are stored with `f32::to_bits`, signed
 //! integers with `i32 as u32`. The first word of a record is its kind ([`KIND_NOISE`],
-//! [`KIND_SCATTER`], [`KIND_COLOR`]); the offsets of the fields are the `*_` constants below,
+//! [`KIND_SCATTER`], [`KIND_COLOR`], [`KIND_WAVE`]); the offsets of the fields are the `*_` constants below,
 //! mirrored in the WGSL. Deformers that change nothing (zero amplitude, zero amount) are left
 //! out. At most [`MAX_GPU_DEFORMERS`] records: a deeper stack gives [`StackTooDeep`] and the
 //! renderer falls back on the CPU bake ([`crate::geometry::Geometry::baked`]).
@@ -58,7 +58,7 @@
 //! on the view-dependent part: a known gap, a few percent of the pixels at most in the tests of
 //! `texture_render3d`. Points that the deformers do not repaint keep their terms on both sides.
 
-use crate::deform::{BlendMode, ColorSource, Deformer, MAX_GRADIENT_STOPS, Measure, NOISE_MAX_OCTAVES};
+use crate::deform::{BlendMode, ColorSource, Deformer, MAX_GRADIENT_STOPS, Measure, NOISE_MAX_OCTAVES, WAVE_MIN_LENGTH, WaveShape};
 
 /// Most records of a packed stack (deeper stacks are baked on the CPU).
 pub const MAX_GPU_DEFORMERS: usize = 16;
@@ -80,6 +80,7 @@ pub const BINDING_PLACEHOLDER: &str = "DEFORM_BINDING";
 pub const KIND_NOISE: u32 = 0;
 pub const KIND_SCATTER: u32 = 1;
 pub const KIND_COLOR: u32 = 2;
+pub const KIND_WAVE: u32 = 3;
 
 // Noise record.
 const NOISE_CURL: usize = 1;
@@ -105,6 +106,26 @@ const SCATTER_SEED: usize = 14;
 const SCATTER_GRAVITY: usize = 15;
 const SCATTER_SHRINK: usize = 16;
 const SCATTER_FADE: usize = 17;
+
+// Wave record.
+/// 0 radial, 1 plane.
+const WAVE_SHAPE: usize = 1;
+/// 1 for a single ring.
+const WAVE_IMPULSE: usize = 2;
+const WAVE_CENTER: usize = 3;
+const WAVE_AXIS: usize = 6;
+/// Zero vector: automatic direction.
+const WAVE_DIRECTION: usize = 9;
+const WAVE_WAVELENGTH: usize = 12;
+/// Phase in radians.
+const WAVE_PHASE: usize = 13;
+/// Speed times time.
+const WAVE_TRAVEL: usize = 14;
+const WAVE_AMPLITUDE: usize = 15;
+const WAVE_ATTENUATION: usize = 16;
+const WAVE_RING_WIDTH: usize = 17;
+
+const _: () = assert!(WAVE_RING_WIDTH < RECORD_WORDS);
 
 // Color record.
 /// 0 solid, 1 gradient.
@@ -165,6 +186,7 @@ fn is_identity(d: &Deformer) -> bool {
         Deformer::Noise { noise, .. } => noise.is_identity(),
         Deformer::Scatter(s) => !(s.amount > 0.0),
         Deformer::Color(_) => false,
+        Deformer::Wave(w) => w.is_identity(),
     }
 }
 
@@ -200,6 +222,25 @@ fn pack_record(d: &Deformer, r: &mut [u32]) {
             r[0] = KIND_SCATTER;
             r[SCATTER_MODE] = s.mode as u32;
             r[SCATTER_SEED] = s.seed;
+        }
+        Deformer::Wave(w) => {
+            for a in 0..3 {
+                float(WAVE_CENTER + a, w.center[a]);
+                float(WAVE_AXIS + a, w.axis[a]);
+                float(WAVE_DIRECTION + a, w.direction[a]);
+            }
+            float(WAVE_WAVELENGTH, w.wavelength.max(WAVE_MIN_LENGTH));
+            float(WAVE_PHASE, w.phase);
+            float(WAVE_TRAVEL, w.speed * w.time);
+            float(WAVE_AMPLITUDE, w.amplitude);
+            float(WAVE_ATTENUATION, w.attenuation);
+            float(WAVE_RING_WIDTH, w.ring_width.max(WAVE_MIN_LENGTH));
+            r[0] = KIND_WAVE;
+            r[WAVE_SHAPE] = match w.shape {
+                WaveShape::Radial => 0,
+                WaveShape::Plane => 1,
+            };
+            r[WAVE_IMPULSE] = u32::from(w.impulse);
         }
         Deformer::Color(c) => {
             float(COLOR_MIX, c.blend.mix);
@@ -557,6 +598,46 @@ fn deform_color(r: u32, p_in: DeformedPoint) -> DeformedPoint {
     return p;
 }
 
+// ----- Wave deformer
+
+// Displacement of a wave: the same operations as Wave::displacement, in the same order.
+fn deform_wave(r: u32, p_in: DeformedPoint) -> DeformedPoint {
+    var p = p_in;
+    let rel = p.position - deform_v3(r + 3u);
+    let distance = sqrt(dot(rel, rel));
+    let axis = deform_v3(r + 6u);
+    var along = distance;
+    if deform_u(r + 1u) == 1u {
+        along = dot(rel, axis);
+    }
+    let front = along - deform_f(r + 14u);
+    let wavelength = deform_f(r + 12u);
+    let phase = deform_f(r + 13u);
+    var profile = 0.0;
+    if deform_u(r + 2u) == 1u {
+        let u = (front + phase * wavelength / DEFORM_TAU) / deform_f(r + 17u);
+        if abs(u) < 0.5 {
+            profile = 0.5 + 0.5 * cos(DEFORM_TAU * u);
+        }
+    } else {
+        profile = sin(DEFORM_TAU * front / wavelength + phase);
+    }
+    let attenuation = exp(-deform_f(r + 16u) * distance);
+    var direction = deform_v3(r + 9u);
+    if dot(direction, direction) == 0.0 {
+        if deform_u(r + 1u) == 1u {
+            direction = axis;
+        } else if distance > 1e-9 {
+            direction = rel / distance;
+        } else {
+            direction = vec3<f32>(0.0);
+        }
+    }
+    let amount = deform_f(r + 15u) * profile * attenuation;
+    p.position = p.position + direction * amount;
+    return p;
+}
+
 // ----- Stack
 
 fn deform_point(index: u32, position: vec3<f32>, color: vec4<f32>) -> DeformedPoint {
@@ -568,6 +649,7 @@ fn deform_point(index: u32, position: vec3<f32>, color: vec4<f32>) -> DeformedPo
             case 0u: { p.position = deform_noise(r, p.position); }
             case 1u: { p = deform_scatter(r, index, p); }
             case 2u: { p = deform_color(r, p); }
+            case 3u: { p = deform_wave(r, p); }
             default: {}
         }
     }
@@ -585,7 +667,7 @@ mod tests {
     use crate::ComputePipeline;
     use crate::bindings::{Binding, BindingKind};
     use crate::deform::motion::fixtures::{cloud, splats};
-    use crate::deform::{ColorBlend, ColorDeform, PointsNoise, SCATTER_AXIS, SCATTER_RANDOM, Scatter, raw_point};
+    use crate::deform::{ColorBlend, ColorDeform, PointsNoise, SCATTER_AXIS, SCATTER_RANDOM, Scatter, Wave, raw_point};
     use crate::geometry::Geometry;
     use crate::points;
     use crate::tests::engine;
@@ -754,6 +836,23 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
 
+    fn wave(shape: WaveShape, impulse: bool, direction: [f32; 3]) -> Deformer {
+        Deformer::Wave(Wave {
+            shape,
+            center: [0.1, -0.2, 0.05],
+            axis: [0.6, 0.0, 0.8],
+            direction,
+            wavelength: 0.7,
+            phase: 0.9,
+            speed: 0.8,
+            amplitude: 0.3,
+            attenuation: 0.4,
+            impulse,
+            ring_width: 0.5,
+            time: 2.3,
+        })
+    }
+
     fn color(source: ColorSource, mode: BlendMode, mix: f32, alpha: f32) -> Deformer {
         Deformer::Color(ColorDeform { source, blend: ColorBlend { mode, mix, alpha }, clear_view_dependent: true })
     }
@@ -855,6 +954,45 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             check(&h, &format!("gradient {mode:?}"), &g, &[color(ColorSource::gradient(Measure::Height, &stops(), range), mode, 0.7, 0.9)]);
         }
         check(&h, "transparent source", &g, &[color(ColorSource::Solid([1.0, 0.0, 0.0, 0.0]), BlendMode::Replace, 1.0, 0.5)]);
+    }
+
+    #[test]
+    fn deform_gpu_wave_matches_the_bake() {
+        let Some(h) = harness() else { return };
+        let g = mixed();
+        let cases = [
+            ("radial train", wave(WaveShape::Radial, false, [0.0; 3])),
+            ("radial impulse", wave(WaveShape::Radial, true, [0.0; 3])),
+            ("plane train", wave(WaveShape::Plane, false, [0.0; 3])),
+            ("plane impulse, fixed direction", wave(WaveShape::Plane, true, [0.0, 1.0, 0.0])),
+            ("radial train, fixed direction", wave(WaveShape::Radial, false, [1.0, 0.5, 0.0])),
+        ];
+        for (name, d) in cases {
+            check(&h, name, &g, &[d]);
+        }
+        let stack = [wave(WaveShape::Radial, false, [0.0; 3]), noise(true, 2), Deformer::Scatter(scatter())];
+        check(&h, "wave, noise, scatter", &g, &stack);
+    }
+
+    #[test]
+    fn pack_lays_out_a_wave_record() {
+        let packed = pack(&[wave(WaveShape::Plane, true, [0.0, 1.0, 0.0])]).unwrap();
+        let r = &packed[HEADER_WORDS..HEADER_WORDS + RECORD_WORDS];
+        assert_eq!(r[0], KIND_WAVE);
+        assert_eq!(r[WAVE_SHAPE], 1);
+        assert_eq!(r[WAVE_IMPULSE], 1);
+        assert_eq!(f32::from_bits(r[WAVE_DIRECTION + 1]), 1.0);
+        assert_eq!(f32::from_bits(r[WAVE_WAVELENGTH]), 0.7);
+        assert_eq!(f32::from_bits(r[WAVE_TRAVEL]), 0.8 * 2.3);
+        assert_eq!(f32::from_bits(r[WAVE_RING_WIDTH]), 0.5);
+        let null = pack(&[wave(WaveShape::Radial, false, [0.0; 3])]).unwrap();
+        assert_eq!(f32::from_bits(null[HEADER_WORDS + WAVE_DIRECTION]), 0.0);
+        assert_eq!(pack(&[Deformer::Wave(Wave { amplitude: 0.0, ..wave_of(WaveShape::Radial) })]).unwrap(), vec![0]);
+    }
+
+    fn wave_of(shape: WaveShape) -> Wave {
+        let Deformer::Wave(w) = wave(shape, false, [0.0; 3]) else { unreachable!() };
+        w
     }
 
     #[test]
