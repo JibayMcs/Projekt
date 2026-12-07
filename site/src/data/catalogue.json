@@ -22403,9 +22403,9 @@
             "Float": 1.0
           },
           "id": "speed",
-          "label": "Vitesse (0 à 8)",
+          "label": "Vitesse (-8 à 8, négative : à rebours)",
           "max": 8.0,
-          "min": 0.0,
+          "min": -8.0,
           "type": "Float",
           "unit": null
         },
@@ -22414,7 +22414,7 @@
             "Float": 0.0
           },
           "id": "offset",
-          "label": "Décalage (secondes)",
+          "label": "Décalage (secondes, ou mesures)",
           "max": 3600.0,
           "min": -3600.0,
           "type": "Float",
@@ -22423,13 +22423,29 @@
         {
           "choices": [
             "Libre",
-            "Calé sur l'horloge du projet"
+            "Calé sur l'horloge du projet",
+            "Transport d'Ableton"
           ],
           "default": {
             "Int": 0
           },
           "id": "time_mode",
           "label": "Mode de temps",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Secondes",
+            "Mesures"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "offset_unit",
+          "label": "Unité du décalage (transport d'Ableton)",
           "max": 1.0,
           "min": 0.0,
           "type": "Int",
@@ -22479,6 +22495,17 @@
           "min": null,
           "type": "Bool",
           "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "cache_mb",
+          "label": "Cache d'images décodées (mémoire vive)",
+          "max": 4096.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": "Mo"
         },
         {
           "choices": [
@@ -22591,5 +22618,5 @@
       ]
     }
   ],
-  "projekt": "0.8.1"
+  "projekt": "0.9.0"
 }
