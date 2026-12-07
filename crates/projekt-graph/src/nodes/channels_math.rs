@@ -16,6 +16,8 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("input_max", ParamValue::Float(1.0)))
         .with_param(ParamDef::new("output_min", ParamValue::Float(0.0)))
         .with_param(ParamDef::new("output_max", ParamValue::Float(1.0)))
+        .with_param(ParamDef::new("association", ParamValue::Int(0)).choices(3))
+        .with_param(ParamDef::new("b_channel", ParamValue::Text(String::new())))
 }
 
 define_node!(definition);

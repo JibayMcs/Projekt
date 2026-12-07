@@ -4599,7 +4599,7 @@
     },
     {
       "category": "Canaux",
-      "description": "Opérations sur des canaux (somme, produit, min, max...).",
+      "description": "Opérations sur des canaux (somme, produit, min, max...). Les canaux de b s'associent par nom, par position ou à un seul canal.",
       "id": "channels.math",
       "inputs": [
         {
@@ -4697,6 +4697,33 @@
           "max": null,
           "min": null,
           "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Par nom (canal de même nom, sinon le premier)",
+            "Par position (i-ème avec i-ème)",
+            "Un canal de b pour tous"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "association",
+          "label": "Association avec b",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "b_channel",
+          "label": "Canal de b (mode Un canal de b ; vide = premier canal)",
+          "max": null,
+          "min": null,
+          "type": "Text",
           "unit": null
         }
       ]
