@@ -17,7 +17,19 @@ Les noms des outils sont en anglais, leurs descriptions en français. Un nœud s
 | `get_errors` | liste les erreurs par nœud (shader invalide, fichier introuvable...) |
 | `get_channels` | valeurs courantes des canaux des nœuds Canaux (analyse audio, LFO...) |
 | `get_ableton` | état d'Ableton Live reçu par Projekt Link : tempo, lecture, position, slots, macros, niveaux |
-| `get_performance` | coût GPU de l'image et de chaque nœud, cadence réelle de la sortie |
+| `get_performance` | coût CPU et GPU de l'image et de chaque nœud, cadence réelle de la sortie, mémoire graphique estimée ([détail](#mesurer-les-performances)) |
+
+### Mesurer les performances
+
+`get_performance` renvoie, sans aucune variable d'environnement :
+
+- `cpu.evaluation_ms` : temps CPU du calcul du graphe par image, en moyenne (`avg`) et au pire (`max`) ;
+- `cpu.frame_ms` : temps CPU de l'image complète, interface comprise ;
+- `cpu.nodes` : le coût CPU de chaque nœud, avec `avg_ms` (par image), `max_ms` et `recomputed` (nombre d'images qui l'ont recalculé) ;
+- `nodes` et `gpu_frame_ms` : le coût GPU, si la carte graphique sait le mesurer ;
+- `gpu_memory` : la mémoire graphique estimée.
+
+Les temps CPU portent sur les 120 dernières images (2 secondes à 60 i/s). Le budget d'une image à 60 i/s est de 16,7 ms. Quand la fenêtre de Projekt est réduite et qu'aucune sortie n'est visible, seuls les calculs demandés par les outils sont comptés. Les mêmes chiffres sont dans le panneau **Vue > Panneau Performance**.
 
 ## Modifier
 

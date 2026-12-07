@@ -237,6 +237,8 @@ pub struct App {
     gesture: u64,
     fps: f32,
     time_rendered_ms: f32,
+    /// CPU time of the last whole frames (see `performance`).
+    frame_times: projekt_engine::RollingTimes,
     /// Chosen frame rate limit (toolbar, remembered).
     limit_frame_rate: crate::frame_rate::FrameLimit,
     /// Limit applied to the wgpu surface (to reconfigure it only on change).
@@ -461,6 +463,7 @@ impl App {
             settings: PreviewSettings { mode, clock: preview_modes::Clock::new(Instant::now()) },
             fps: 60.0,
             time_rendered_ms: 0.0,
+            frame_times: Default::default(),
             limit_frame_rate,
             limit_surface: limit_frame_rate,
             last_evaluation: Instant::now(),
@@ -780,7 +783,12 @@ impl App {
 
     /// New engine (clean states) and editor rebuilt for the current document.
     fn reset_document(&mut self) {
-        self.engine = Engine::new(self.rs.device.clone(), self.rs.queue.clone());
+        self.engine = self.engine.fresh_for_project(self.project.path.as_deref().and_then(Path::parent));
+        self.reset_editor();
+    }
+
+    /// Editor rebuilt for the current document, whose engine is already new.
+    fn reset_editor(&mut self) {
         self.previews.clear(&self.rs);
         self.mirror.reset();
         // The windows were closed (and committed) before the replacement, see `close_code_windows`.
@@ -893,6 +901,7 @@ impl App {
                 project_replaces: false,
                 settings: Some(&mut self.settings),
                 code_windows: Some(&mut self.code_windows),
+                frame_times: Some(&self.frame_times),
             };
             let n = mcp.bridge.process(&mut host);
             (host.project_replaces, n)
@@ -900,9 +909,10 @@ impl App {
         if self.settings.mode != mode_before {
             self.save_mode();
         }
-        // A project opened by an agent replaces the document: same reset as "Open".
+        // A project opened by an agent replaces the document: same reset as "Open", except the
+        // engine, which `McpHost::open` has already replaced.
         if replaces.0 {
-            self.reset_document();
+            self.reset_editor();
             let _ = self.back_up_auto();
         }
         replaces.1
@@ -969,7 +979,7 @@ impl App {
         let mut open = true;
         let mut target = None;
         egui::Window::new(projekt_i18n::t!("window.performance.title")).open(&mut open).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
-            target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps);
+            target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps, &self.frame_times);
         });
         self.window_performance = open;
         if let Some(n) = target {
@@ -3164,6 +3174,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        // CPU time of the previous frame: interface, tessellation and painting, vsync wait excluded.
+        if let Some(seconds) = frame.info().cpu_usage {
+            self.frame_times.push(std::time::Duration::from_secs_f32(seconds.max(0.0)));
+        }
         // Keyboard of the editor counts only while its window has the focus and no text is typed.
         // Typing in a text field or in a code window: the keys belong to the text, not to the graph.
         let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing();
