@@ -45,7 +45,16 @@ Le **Matériau** (`geometry.material`) gagne un `render_mode` :
 | Fil de fer | les arêtes seulement : `wire_width`, `wire_color`, `wire_edges_only` (les arêtes vives sans les diagonales des triangles) |
 | Points | un point par sommet : `point_size`, `point_round`, `point_attenuation` (les points lointains rapetissent) |
 
-Le **Matériau par shader** (`geometry.shader_material`) écrit la surface en WGSL. Le paramètre `code` contient la fonction `material(s: Surface) -> vec4<f32>` ; `p1` à `p8` et `c1`, `c2` sont réglables et modulables comme dans le nœud Shader. `emissive` donne la lumière propre de la surface. Les entrées `color`, `emission` et `displacement` acceptent des textures.
+Le **Matériau par shader** (`geometry.shader_material`) écrit la surface en WGSL. Le paramètre `code` contient la fonction `material(s: Surface) -> vec4<f32>` ; `p1` à `p8` et `c1`, `c2` sont réglables et modulables comme dans le nœud Shader. `emissive` donne la lumière propre de la surface. Les entrées `color`, `emission` et `displacement` acceptent des textures, et `tex1` à `tex4` sont quatre entrées de texture de plus, lues par le shader.
+
+Le shader voit toujours les mêmes noms : `color_tex`, `emission_tex`, `displacement_tex` (vides si leur entrée n'est pas reliée), `tex1` à `tex4`, et la fonction `sample_tex(t, uv)` qui renvoie la couleur de la texture `t` à la coordonnée `uv` de la surface. Une entrée non reliée est vide : elle renvoie du noir transparent.
+
+```wgsl
+fn material(s: Surface) -> vec4<f32> {
+    // La texture reliée à tex1, à la position de la surface sur l'objet.
+    return sample_tex(tex1, s.uv);
+}
+```
 
 ## Instances : une copie pas comme les autres
 

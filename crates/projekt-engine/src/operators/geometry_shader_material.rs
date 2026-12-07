@@ -2,12 +2,35 @@
 //! defines `fn material(s: Surface) -> vec4<f32>` (the hook of `texture.render3d`, which returns the
 //! base color here), reads `p1` to `p8`, `c1` and `c2`, and may write `emissive`. A compilation
 //! error is carried by this node; the render keeps the last valid geometry.
+//!
+//! # Stable contract of the material shaders
+//!
+//! Shared by this node and by the `material` function of `geometry.material`. These names and
+//! types are stable: a patch that uses them keeps working across versions.
+//!
+//! - `Surface`: `couleur: vec4<f32>`, `emission: vec3<f32>`, `rugosite: f32`, `position: vec3<f32>`,
+//!   `normale: vec3<f32>`, `uv: vec2<f32>`, `temps: f32`, `instance_index: u32`,
+//!   `instance_time: f32`, `instance_value: f32`.
+//! - Textures (`texture_2d<f32>`, bound empty when nothing is connected): `color_tex`,
+//!   `emission_tex`, `displacement_tex`, and the extra inputs `tex1` to `tex4`.
+//! - Sampler: `smp: sampler` (linear).
+//! - Helper: `sample_tex(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32>` samples `t` at `uv`
+//!   (mip 0, sampler `smp`), e.g. `sample_tex(tex1, s.uv)`.
+//! - Values `p1` to `p8` (`f32`), colors `c1` and `c2` (`vec4<f32>`), and `emissive: vec3<f32>`
+//!   (a variable added to the emission, unlit) for [`ShaderKind::Color`](crate::material::ShaderKind::Color).
+//!
+//! The contract is written in French in `docs/scene-3d.md` and in the user guide.
 
 use std::rc::Rc;
 
 use super::texture_render3d::validate_material_shader;
 use crate::material::{Material, ShaderKind};
 use crate::{Context, Operator, OpResult, operator};
+
+/// The extra textures `tex1` to `tex4` of the shader (`None` when the input is not connected).
+pub(crate) fn texture_inputs(ctx: &Context<'_>) -> [Option<wgpu::TextureView>; 4] {
+    std::array::from_fn(|i| ctx.texture(&format!("tex{}", i + 1)).map(|t| t.view.clone()))
+}
 
 #[derive(Default)]
 struct ShaderMaterial {
@@ -43,6 +66,7 @@ impl Operator for ShaderMaterial {
             roughness: p.float("roughness").clamp(0.0, 1.0),
             displacement: p.float("displacement"),
             displacement_texture: ctx.texture("displacement").map(|t| t.view.clone()),
+            shader_textures: texture_inputs(ctx),
             shader: (!code.trim().is_empty()).then_some(code),
             shader_kind: ShaderKind::Color,
             shader_params,
@@ -134,6 +158,21 @@ mod tests {
         param(&mut g, m, "code", ParamValue::Text(GLOW.into()));
         e.evaluate(g.graph(), 0.2, &[r]).unwrap();
         assert_eq!(e.error(m), None);
+    }
+
+    /// The extra input `tex1` is bound to the shader: the texel at the uv of the surface is the
+    /// color of the object.
+    #[test]
+    fn the_extra_texture_tex1_is_read_by_the_shader() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let (m, r) = scene(&mut g, "fn material(s: Surface) -> vec4<f32> {\n    emissive = sample_tex(tex1, s.uv).rgb;\n    return vec4<f32>(0.0, 0.0, 0.0, 1.0);\n}");
+        let t = add_node(&mut g, "texture.color");
+        param(&mut g, t, "color", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
+        link(&mut g, t, m, "tex1");
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        assert_eq!(e.error(m), None);
+        assert_eq!(e.read_rgba8(r).unwrap().get_pixel(32, 18).0, [0, 255, 0, 255]);
     }
 
     #[test]

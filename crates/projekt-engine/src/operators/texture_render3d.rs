@@ -25,6 +25,13 @@
 //! material is ignored; the fog applies; they leave the `depth` output to the meshes. Their
 //! deformers run in the preprocessing pass of the splat renderer (the cloud is uploaded once),
 //! except for stacks too deep for the GPU, whose bake is drawn.
+//!
+//! The material shaders (`fn material` of `geometry.shader_material` and `geometry.material`) see a
+//! stable contract, documented in `docs/scene-3d.md`: `Surface`, `color_tex`, `emission_tex`,
+//! `displacement_tex`, `tex1` to `tex4`, the sampler `smp` and `sample_tex`. The object pipelines
+//! bind them in this order (group 0): 0 scene uniforms, 1 object uniforms, 2 `color_tex`,
+//! 3 `emission_tex`, 4 `displacement_tex`, 5 `smp`, 6 deformers, 7 to 10 `tex1` to `tex4`. An
+//! unconnected texture is bound as the empty texture of the engine.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -125,6 +132,16 @@ struct ObjectUniforms {
 @group(0) @binding(3) var emission_tex: texture_2d<f32>;
 @group(0) @binding(4) var displacement_tex: texture_2d<f32>;
 @group(0) @binding(5) var smp: sampler;
+// Extra textures of the material shaders (`tex1` to `tex4`, empty when not connected).
+@group(0) @binding(7) var tex1: texture_2d<f32>;
+@group(0) @binding(8) var tex2: texture_2d<f32>;
+@group(0) @binding(9) var tex3: texture_2d<f32>;
+@group(0) @binding(10) var tex4: texture_2d<f32>;
+
+// Samples a texture of the material at `uv` (linear filtering, mip 0), e.g. `sample_tex(tex1, s.uv)`.
+fn sample_tex(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(t, smp, uv, 0.0);
+}
 
 struct Surface {
     couleur: vec4<f32>,
@@ -760,13 +777,18 @@ impl Render3d {
             BindingKind::FilterableTexture,
             BindingKind::Sampler,
             BindingKind::Storage { read_only: true },
+            BindingKind::FilterableTexture,
+            BindingKind::FilterableTexture,
+            BindingKind::FilterableTexture,
+            BindingKind::FilterableTexture,
         ];
 
         struct Draw3d {
             geometry: Rc<Geometry>,
             pipeline: Rc<Render3dPipeline>,
             uniforms: [f32; 36],
-            views: [wgpu::TextureView; 3],
+            /// Color, emission, displacement, then `tex1` to `tex4` (bound at bindings 2 to 4 and 7 to 10).
+            views: [wgpu::TextureView; 7],
             /// Index into `self.unshared` for the wireframe and points modes.
             unshared: Option<usize>,
             /// Index into `self.deform_slots`.
@@ -932,6 +954,10 @@ impl Render3d {
                     color_tex.unwrap_or_else(empty),
                     emission_tex.unwrap_or_else(empty),
                     displacement_tex.unwrap_or_else(empty),
+                    m.shader_textures[0].clone().unwrap_or_else(empty),
+                    m.shader_textures[1].clone().unwrap_or_else(empty),
+                    m.shader_textures[2].clone().unwrap_or_else(empty),
+                    m.shader_textures[3].clone().unwrap_or_else(empty),
                 ],
             });
         }
@@ -1061,6 +1087,10 @@ impl Render3d {
                             Binding::Texture(&d.views[2]),
                             Binding::Sampler(&sampler),
                             Binding::Storage(&self.deform_slots[d.deform].buffer),
+                            Binding::Texture(&d.views[3]),
+                            Binding::Texture(&d.views[4]),
+                            Binding::Texture(&d.views[5]),
+                            Binding::Texture(&d.views[6]),
                         ],
                         &Draw {
                             vertices: &[&shared.buffer, inst, &shared.colors],
@@ -1083,6 +1113,10 @@ impl Render3d {
                         Binding::Texture(&d.views[2]),
                         Binding::Sampler(&sampler),
                         Binding::Storage(&self.deform_slots[d.deform].buffer),
+                        Binding::Texture(&d.views[3]),
+                        Binding::Texture(&d.views[4]),
+                        Binding::Texture(&d.views[5]),
+                        Binding::Texture(&d.views[6]),
                     ],
                     &Draw {
                         vertices: &[&buffers.vertices, inst, &buffers.colors],
