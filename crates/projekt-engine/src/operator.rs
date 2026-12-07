@@ -85,6 +85,13 @@ pub trait Operator {
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
         Vec::new()
     }
+
+    /// Estimate, in bytes, of the GPU memory the operator owns beyond its output and its
+    /// [`Operator::secondary_textures`]: depth buffers, uploaded planes, intermediate targets...
+    /// Read by [`crate::Engine::gpu_memory`]. 0 by default.
+    fn gpu_bytes(&self) -> u64 {
+        0
+    }
 }
 
 /// What an evaluation produced.

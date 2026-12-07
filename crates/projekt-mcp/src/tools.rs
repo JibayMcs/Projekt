@@ -540,7 +540,7 @@ impl Tools {
 
     #[tool(
         name = "get_performance",
-        description = "Real GPU cost measured with wgpu timestamp queries: GPU time of the frame (ms), real frame rate of the output (frames per second, distinct from the interface one) and, per node, GPU time (ms) and share of the frame, sorted from the most to the least expensive. The reading is deferred by one or two frames. `available: false` if the GPU has no timestamp queries."
+        description = "Real GPU cost measured with wgpu timestamp queries: GPU time of the frame (ms), real frame rate of the output (frames per second, distinct from the interface one) and, per node, GPU time (ms) and share of the frame, sorted from the most to the least expensive. The reading is deferred by one or two frames. `available: false` if the GPU has no timestamp queries. `gpu_memory` estimates the GPU memory held by the engine's textures, in MB (mebibytes, 1 MB = 1048576 bytes): `total_mb` is the sum of the node outputs, their secondary outputs, the memory their operators own (video planes, 3D depth and MSAA buffers) and the free textures kept in the pool; `pool_mb` is the pool part alone; `top_nodes` lists up to 10 nodes, largest first, each with `node` (id), `type`, `name` and `mb`. It is an estimate from texture sizes and formats: geometry and sorting buffers are not counted, and no adapter memory budget is reported."
     )]
     async fn get_performance(&self) -> CallToolResult {
         match self.ask(Request::Performance).await {

@@ -257,6 +257,49 @@ impl NodeState {
     }
 }
 
+/// GPU memory held by one node (see [`Engine::gpu_memory`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeMemory {
+    pub node: NodeId,
+    /// Estimated bytes.
+    pub bytes: u64,
+}
+
+/// Estimate of the GPU memory held by the engine (see [`Engine::gpu_memory`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuMemory {
+    /// Nodes holding memory, from the most to the least (ties by id).
+    pub nodes: Vec<NodeMemory>,
+    /// Bytes of the free textures kept in the pool for reuse (owned by no node).
+    pub pool: u64,
+}
+
+impl GpuMemory {
+    /// Total estimate: the nodes and the pool.
+    pub fn total(&self) -> u64 {
+        self.pool + self.nodes.iter().map(|n| n.bytes).sum::<u64>()
+    }
+}
+
+/// Bytes per pixel of a node texture format.
+pub fn bytes_per_pixel(format: TextureFormat) -> u64 {
+    match format {
+        TextureFormat::Rgba16Float => 8,
+        TextureFormat::Rgba8 => 4,
+    }
+}
+
+/// Bytes of a texture of this size, without mip levels, with `samples` samples per pixel.
+/// `bytes_per_pixel` is the size of one pixel (all the components of the format).
+pub fn texture_bytes(width: u32, height: u32, samples: u32, bytes_per_pixel: u64) -> u64 {
+    u64::from(width) * u64::from(height) * u64::from(samples) * bytes_per_pixel
+}
+
+/// Bytes of a node texture (its format and its size).
+fn texture_bytes_of(t: &NodeTexture) -> u64 {
+    texture_bytes(t.width, t.height, 1, bytes_per_pixel(t.format))
+}
+
 /// Texture pool key: resolution and format.
 type PoolKey = (u32, u32, TextureFormat);
 
@@ -644,6 +687,25 @@ impl Engine {
         let mut v: Vec<(NodeId, Duration)> = self.states.iter().filter_map(|(id, e)| Some((*id, e.gpu?))).collect();
         v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         v
+    }
+
+    /// Estimate of the GPU memory held by the engine for its textures: the output and secondary
+    /// textures of each node, the memory its operator reports ([`Operator::gpu_bytes`]), and the
+    /// free textures of the pool. Buffers (geometry, splat sorting) are not counted.
+    pub fn gpu_memory(&self) -> GpuMemory {
+        let mut nodes: Vec<NodeMemory> = self
+            .states
+            .iter()
+            .filter_map(|(id, state)| {
+                let textures = state.texture.iter().chain(state.extras.values()).map(texture_bytes_of).sum::<u64>();
+                let operator = state.operator.as_ref().map_or(0, |o| o.gpu_bytes());
+                let bytes = textures + operator;
+                (bytes > 0).then_some(NodeMemory { node: *id, bytes })
+            })
+            .collect();
+        nodes.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.node.cmp(&b.node)));
+        let pool = self.pool.values().flatten().map(texture_bytes_of).sum();
+        GpuMemory { nodes, pool }
     }
 
     /// Reads back finished GPU measurements without waiting and stores them in the node states.

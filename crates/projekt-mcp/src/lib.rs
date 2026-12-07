@@ -8,6 +8,7 @@
 mod catalog;
 mod channels;
 mod commands;
+mod gpu_memory;
 mod history;
 mod server;
 mod tools;
@@ -23,6 +24,7 @@ use serde_json::{Value, json};
 pub use catalog::{CATALOG_FORMAT, catalog_json, node_types};
 pub use channels::{ChannelValue, NodeChannels, channels_report, produces_channels};
 pub use commands::{BatchResult, CommandError, CreatedId, McpCommand, McpNode, McpPort, apply_commands, value_json};
+pub use gpu_memory::{MemoryEntry, gpu_memory_json, mb as memory_mb};
 pub use history::{REDO_REFUSED, UNDO_REFUSED, redo_from_mcp, undo_from_mcp};
 pub use server::{DEFAULT_PORT, McpServer, PORT_VAR, Wakeup, default_port, port_from, start, start_with_wakeup};
 

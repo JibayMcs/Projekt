@@ -907,3 +907,27 @@ fn heavy_node_comes_first_in_gpu_cost() {
     assert!(costs[0].1 > e.gpu_cost(light).unwrap(), "{costs:?}");
     assert!(e.output_frame_rate() > 0.0);
 }
+
+#[test]
+fn gpu_memory_counts_the_node_textures_and_the_pool() {
+    let Some(mut e) = engine() else { return };
+    let mut g = History::new(Graph::new());
+    let c = add_node(&mut g, "texture.color");
+    let c2 = add_node(&mut g, "texture.color");
+    e.evaluate(g.graph(), 0.0, &[c, c2]).unwrap();
+    let format = e.format(c).unwrap();
+    let (w, h) = e.size(c).unwrap();
+    let one = crate::texture_bytes(w, h, 1, crate::bytes_per_pixel(format));
+    let memory = e.gpu_memory();
+    assert_eq!(memory.nodes.len(), 2);
+    assert!(memory.nodes.iter().all(|n| n.bytes == one), "{memory:?}");
+    assert_eq!(memory.pool, 0);
+    assert_eq!(memory.total(), 2 * one);
+    // Removed node: its texture goes back to the pool, which the estimate counts apart.
+    g.apply(Command::RemoveNode { node: c2 }).unwrap();
+    e.evaluate(g.graph(), 0.0, &[c]).unwrap();
+    let memory = e.gpu_memory();
+    assert_eq!(memory.pool, one);
+    assert_eq!(memory.nodes, vec![crate::NodeMemory { node: c, bytes: one }]);
+    assert_eq!(memory.total(), 2 * one);
+}
