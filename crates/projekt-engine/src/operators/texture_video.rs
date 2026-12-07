@@ -420,7 +420,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         }
 
         /// Position of the "Ableton transport" mode: the transport time (position in quarter
-        /// notes at the current tempo) times the speed, plus the offset in seconds or bars.
+        /// notes at the current tempo) times the speed, with the offset in seconds or bars added.
         /// Without Ableton, or before it ever sends its transport, the transport time is 0.
         fn transport_position(&mut self, ctx: &Context<'_>, speed: f64, offset: f64) -> f64 {
             let link = ctx.ableton.filter(|s| s.transport().received_at.is_some());

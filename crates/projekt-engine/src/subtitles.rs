@@ -1102,7 +1102,7 @@ mod tests {
     }
 
     #[test]
-    fn non_utf8_file_is_refused_and_left_intact() {
+    fn invalid_utf8_file_is_rejected_and_left_intact() {
         let dir = temp_dir("latin1");
         let file = dir.join("paroles.srt");
         // "Été" in Windows-1252: not valid UTF-8.

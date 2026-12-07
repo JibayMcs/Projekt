@@ -3,10 +3,10 @@
 //! matrices, colors, time offsets and free values of the instances are computed (and put in a
 //! GPU instance buffer).
 //!
-//! Each copy `i` has a time offset (`i * time_step`, plus channel `i` of the `times` input,
-//! plus the chosen datum of its point) and a free value (`value`, plus channel `i` of `values`,
-//! plus the datum of its point). Channels are taken in their order and cycle when there are
-//! fewer of them than copies. The offset shifts the instant of an orbit; material shaders read
+//! Each copy `i` has a time offset (`i * time_step`, with channel `i` of the `times` input
+//! added, and the chosen datum of its point) and a free value (`value`, with channel `i` of
+//! `values` added, and the datum of its point). Channels are taken in their order and cycle when
+//! there are fewer of them than copies. The offset shifts the instant of an orbit; material shaders read
 //! both (`s.instance_time`, `s.instance_value`). Composing adds them.
 //!
 //! The copies compose with the input's instances (one copy of each input instance
