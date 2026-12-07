@@ -69,6 +69,8 @@ pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<
         options,
         Box::new(move |cc| {
             let rs = cc.wgpu_render_state.clone().ok_or(projekt_i18n::t!("error.render.wgpu_unavailable"))?;
+            // The interface device: uncaptured GPU errors are logged, never fatal (see projekt_engine::gpu_errors).
+            projekt_engine::gpu_errors::install_error_handler(&rs.device);
             crate::theme::apply(&cc.egui_ctx);
             Ok(Box::new(App::new(rs, path, mcp, without_update, cc.egui_ctx.clone())))
         }),
