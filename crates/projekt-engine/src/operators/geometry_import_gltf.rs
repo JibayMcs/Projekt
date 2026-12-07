@@ -6,17 +6,28 @@
 //! (first textured primitive) the mesh's. The other properties (metal, roughness,
 //! animations, skins) are ignored.
 //!
-//! The file is watched (date and size): a modification reloads it live.
+//! `mesh_filter` and `material_filter` keep only some primitives (see [`Pattern`]). With a
+//! filter, each kept primitive is read with the UV set of its base color texture, and the
+//! emission of its material (factor, strength, texture) is carried by the mesh. Without a
+//! filter the emission is ignored.
+//!
+//! The file is watched (date and size): a modification reloads it live. It is read and decoded
+//! once for all the nodes that import it.
 
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::SystemTime;
 
 use super::geometry_common::{GeometryNode, Producer};
 use crate::files::resolve_path;
-use crate::geometry::{Geometry, Rgba8Image, Instance, Mesh, Vertex, compute_normals, scale};
+use crate::geometry::{Geometry, Rgba8Image, Instance, Mesh, MeshEmission, Vertex, compute_normals, scale};
 use crate::{Context, operator};
+
+/// Names listed at most per category in the node info and the errors.
+const MAX_LISTED_NAMES: usize = 40;
 
 /// Mesh read and base color of the material.
 struct Loaded {
@@ -24,13 +35,270 @@ struct Loaded {
     color: [f32; 4],
 }
 
-#[derive(Default)]
-struct ImportGltf {
-        /// Last file read successfully: path, fingerprint (date, size) and content.
-    loaded: Option<(PathBuf, Option<(SystemTime, u64)>, Loaded)>,
+/// Comma-separated name patterns, `*` standing for any run of characters. Empty: no filter.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Pattern(Vec<String>);
+
+impl Pattern {
+    fn parse(text: &str) -> Self {
+        Self(text.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// True without a filter, or if one of the names matches one of the patterns.
+    fn accepts(&self, names: &[Option<&str>]) -> bool {
+        self.is_empty() || names.iter().flatten().any(|n| self.0.iter().any(|p| wildcard(p, n)))
+    }
 }
 
-fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
+/// Case-sensitive match of `name` against `pattern`, where `*` matches any run of characters.
+fn wildcard(pattern: &str, name: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let Some(mut rest) = name.strip_prefix(parts.next().unwrap_or_default()) else { return false };
+    let mut parts: Vec<&str> = parts.collect();
+    let Some(last) = parts.pop() else { return rest.is_empty() };
+    for part in parts {
+        let Some(at) = rest.find(part) else { return false };
+        rest = &rest[at + part.len()..];
+    }
+    rest.ends_with(last)
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Filter {
+    mesh: Pattern,
+    material: Pattern,
+}
+
+impl Filter {
+    fn is_empty(&self) -> bool {
+        self.mesh.is_empty() && self.material.is_empty()
+    }
+}
+
+type Fingerprint = Option<(SystemTime, u64)>;
+
+/// A file read and decoded, shared by the nodes that import it.
+struct Source {
+    document: gltf::Document,
+    buffers: Vec<gltf::buffer::Data>,
+    /// By image index; only the base color and emissive images are decoded.
+    images: Vec<Option<Rc<Rgba8Image>>>,
+    /// Names that the filters can target, as listed in the node info.
+    names: String,
+}
+
+thread_local! {
+    /// Files in use, by path. Weak: a file is freed with the last node that imports it.
+    static SOURCES: RefCell<HashMap<PathBuf, (Fingerprint, Weak<Source>)>> = RefCell::default();
+}
+
+/// The decoded file, reused if another node already holds it with the same date and size.
+fn open_shared(path: &Path, seen: Fingerprint) -> Result<Rc<Source>, String> {
+    let found = SOURCES.with_borrow(|c| c.get(path).filter(|(v, _)| *v == seen && seen.is_some()).and_then(|(_, s)| s.upgrade()));
+    if let Some(source) = found {
+        return Ok(source);
+    }
+    let source = Rc::new(Source::open(path)?);
+    SOURCES.with_borrow_mut(|c| {
+        c.retain(|_, (_, s)| s.strong_count() > 0);
+        c.insert(path.to_path_buf(), (seen, Rc::downgrade(&source)));
+    });
+    Ok(source)
+}
+
+fn read_error(path: &Path, e: &dyn std::fmt::Display) -> String {
+    projekt_i18n::t!("engine.gltf.read_failed", path = path.display(), e = e)
+}
+
+impl Source {
+    fn open(path: &Path) -> Result<Self, String> {
+        let gltf_file = gltf::Gltf::open(path).map_err(|e| read_error(path, &e))?;
+        let gltf::Gltf { document, blob } = gltf_file;
+        let base = path.parent();
+        let buffers = gltf::import_buffers(&document, base, blob).map_err(|e| read_error(path, &e))?;
+        // An unreadable image (unsupported format) must not prevent importing the meshes.
+        let data = gltf::import_images(&document, base, &buffers).unwrap_or_default();
+        let used: HashSet<usize> = document
+            .materials()
+            .flat_map(|m| [m.pbr_metallic_roughness().base_color_texture(), m.emissive_texture()])
+            .flatten()
+            .map(|info| info.texture().source().index())
+            .collect();
+        let images = data.iter().enumerate().map(|(i, d)| used.contains(&i).then(|| to_rgba(d)).flatten().map(Rc::new)).collect();
+        let names = names(&document);
+        Ok(Self { document, buffers, images, names })
+    }
+
+    fn image(&self, info: &gltf::texture::Info<'_>) -> Option<Rc<Rgba8Image>> {
+        self.images.get(info.texture().source().index())?.clone()
+    }
+
+    /// Merges the triangle primitives accepted by the filter.
+    fn build(&self, path: &Path, filter: &Filter) -> Result<Loaded, String> {
+        let filtered = !filter.is_empty();
+        let mut vertices: Vec<Vertex> = Vec::new();
+        let mut indices: Vec<u32> = Vec::new();
+        let mut color: Option<[f32; 4]> = None;
+        let mut texture: Option<Rc<Rgba8Image>> = None;
+        let mut emission: Option<MeshEmission> = None;
+        let mut missing_normals = false;
+        let mut matched = false;
+
+        for (node, world) in mesh_nodes(&self.document) {
+            let Some(mesh) = node.mesh() else { continue };
+            if !filter.mesh.accepts(&[mesh.name(), node.name()]) {
+                continue;
+            }
+            let cof = cofactors(&world);
+            let mirrored = determinant(&world) < 0.0;
+            for primitive in mesh.primitives() {
+                let material = primitive.material();
+                if primitive.mode() != gltf::mesh::Mode::Triangles || !filter.material.accepts(&[material.name()]) {
+                    continue;
+                }
+                matched = true;
+                let reader = primitive.reader(|b| self.buffers.get(b.index()).map(|d| &d.0[..]));
+                let Some(positions) = reader.read_positions() else { continue };
+                let pbr = material.pbr_metallic_roughness();
+                let uv_set = filtered
+                    .then(|| pbr.base_color_texture().or_else(|| material.emissive_texture()))
+                    .flatten()
+                    .map_or(0, |info| info.tex_coord());
+                let base_vertex = vertices.len() as u32;
+                let positions: Vec<[f32; 3]> = positions.collect();
+                let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
+                let uvs: Option<Vec<[f32; 2]>> =
+                    reader.read_tex_coords(uv_set).or_else(|| reader.read_tex_coords(0)).map(|t| t.into_f32().collect());
+                missing_normals |= normals.is_none();
+                for (k, p) in positions.iter().enumerate() {
+                    let n = normals.as_ref().and_then(|n| n.get(k)).copied().unwrap_or([0.0, 1.0, 0.0]);
+                    vertices.push(Vertex {
+                        position: crate::geometry::transform_point(&world, *p),
+                        normal: normalize(apply(&cof, n)),
+                        uv: uvs.as_ref().and_then(|u| u.get(k)).copied().unwrap_or([0.0, 0.0]),
+                    });
+                }
+                let index_values: Vec<u32> = match reader.read_indices() {
+                    Some(i) => i.into_u32().collect(),
+                    None => (0..positions.len() as u32).collect(),
+                };
+                for t in index_values.chunks_exact(3) {
+                    if t.iter().any(|&i| i as usize >= positions.len()) {
+                        return Err(read_error(path, &projekt_i18n::t!("engine.gltf.index_out_of_mesh")));
+                    }
+                    let (a, b, c) = (base_vertex + t[0], base_vertex + t[1], base_vertex + t[2]);
+                    indices.extend(if mirrored { [a, c, b] } else { [a, b, c] });
+                }
+                color.get_or_insert(pbr.base_color_factor());
+                if texture.is_none() {
+                    texture = pbr.base_color_texture().and_then(|info| self.image(&info));
+                }
+                if filtered && emission.is_none() {
+                    let strength = material.emissive_strength().unwrap_or(1.0);
+                    let factor = material.emissive_factor().map(|c| c * strength);
+                    if factor.iter().any(|&c| c > 0.0) {
+                        let texture = material.emissive_texture().and_then(|info| self.image(&info));
+                        emission = Some(MeshEmission { color: factor, texture });
+                    }
+                }
+            }
+        }
+        if filtered && !matched {
+            return Err(projekt_i18n::t!("engine.gltf.no_match", names = self.names));
+        }
+        if vertices.is_empty() || indices.is_empty() {
+            return Err(read_error(path, &projekt_i18n::t!("engine.gltf.no_triangles")));
+        }
+        if missing_normals {
+            compute_normals(&mut vertices, &indices);
+        }
+        let mesh = Mesh::new(vertices, indices).with_texture(texture).with_emission(emission.map(Rc::new));
+        Ok(Loaded { mesh: Rc::new(mesh), color: color.unwrap_or([1.0; 4]) })
+    }
+}
+
+/// Nodes of the default scene that carry a mesh, with their world matrix.
+fn mesh_nodes(document: &gltf::Document) -> Vec<(gltf::Node<'_>, [[f32; 4]; 4])> {
+    let scene = document.default_scene().or_else(|| document.scenes().next());
+    let roots: Vec<gltf::Node> = match &scene {
+        Some(s) => s.nodes().collect(),
+        None => document.nodes().collect(),
+    };
+    let mut stack: Vec<(gltf::Node, [[f32; 4]; 4])> = roots.into_iter().map(|n| (n, crate::identity())).collect();
+    let mut found = Vec::new();
+    while let Some((node, parent)) = stack.pop() {
+        let world = crate::multiply(&parent, &node.transform().matrix());
+        for child in node.children() {
+            stack.push((child, world));
+        }
+        if node.mesh().is_some() {
+            found.push((node, world));
+        }
+    }
+    found
+}
+
+/// One line per category (meshes, nodes whose name differs from their mesh's, materials) of the
+/// names found on the triangle primitives of the scene, in file order.
+fn names(document: &gltf::Document) -> String {
+    let mut meshes = BTreeSet::new();
+    let mut nodes = BTreeSet::new();
+    let mut materials = BTreeSet::new();
+    for (node, _) in mesh_nodes(document) {
+        let Some(mesh) = node.mesh() else { continue };
+        let mut triangles = mesh.primitives().filter(|p| p.mode() == gltf::mesh::Mode::Triangles).peekable();
+        if triangles.peek().is_none() {
+            continue;
+        }
+        if let Some(name) = mesh.name() {
+            meshes.insert((mesh.index(), name.to_string()));
+        }
+        if let Some(name) = node.name().filter(|n| Some(*n) != mesh.name()) {
+            nodes.insert((node.index(), name.to_string()));
+        }
+        for material in triangles.map(|p| p.material()) {
+            if let (Some(index), Some(name)) = (material.index(), material.name()) {
+                materials.insert((index, name.to_string()));
+            }
+        }
+    }
+    let list = |set: BTreeSet<(usize, String)>| {
+        let mut seen = HashSet::new();
+        let all: Vec<String> = set.into_iter().map(|(_, n)| n).filter(|n| seen.insert(n.clone())).collect();
+        let mut text = all.iter().take(MAX_LISTED_NAMES).cloned().collect::<Vec<_>>().join(", ");
+        if all.len() > MAX_LISTED_NAMES {
+            text = format!("{text} (+{})", all.len() - MAX_LISTED_NAMES);
+        }
+        text
+    };
+    let mut lines = Vec::new();
+    let (meshes, nodes, materials) = (list(meshes), list(nodes), list(materials));
+    if !meshes.is_empty() {
+        lines.push(projekt_i18n::t!("engine.gltf.info_meshes", names = meshes));
+    }
+    if !nodes.is_empty() {
+        lines.push(projekt_i18n::t!("engine.gltf.info_nodes", names = nodes));
+    }
+    if !materials.is_empty() {
+        lines.push(projekt_i18n::t!("engine.gltf.info_materials", names = materials));
+    }
+    lines.join("\n")
+}
+
+#[derive(Default)]
+struct ImportGltf {
+    /// Last file read successfully: path, fingerprint (date, size) and content.
+    source: Option<(PathBuf, Fingerprint, Rc<Source>)>,
+    /// Mesh built from `source` for a filter (or why it could not be): a failing node is
+    /// evaluated every frame and must not rebuild it each time.
+    built: Option<(Filter, Result<Loaded, String>)>,
+}
+
+fn fingerprint(path: &Path) -> Fingerprint {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
@@ -39,17 +307,29 @@ impl Producer for ImportGltf {
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let text = ctx.params.text("file");
         if text.trim().is_empty() {
+            self.source = None;
+            self.built = None;
             return Err(projekt_i18n::t!("engine.gltf.no_file"));
         }
         let path = resolve_path(&text, ctx.project_folder);
         let seen = fingerprint(&path);
-        let up_to_date = self.loaded.as_ref().is_some_and(|(c, v, _)| *c == path && *v == seen && seen.is_some());
+        let up_to_date = self.source.as_ref().is_some_and(|(c, v, _)| *c == path && *v == seen && seen.is_some());
         if !up_to_date {
-            self.loaded = None;
-            let loaded = load(&path)?;
-            self.loaded = Some((path, seen, loaded));
+            self.source = None;
+            self.built = None;
+            let source = open_shared(&path, seen)?;
+            self.source = Some((path.clone(), seen, source));
         }
-        let (_, _, loaded) = self.loaded.as_ref().expect("file loaded");
+        let (_, _, source) = self.source.as_ref().expect("file loaded");
+        let filter = Filter {
+            mesh: Pattern::parse(&ctx.params.text("mesh_filter")),
+            material: Pattern::parse(&ctx.params.text("material_filter")),
+        };
+        if self.built.as_ref().is_none_or(|(f, _)| *f != filter) {
+            let loaded = source.build(&path, &filter);
+            self.built = Some((filter, loaded));
+        }
+        let loaded = self.built.as_ref().expect("mesh built").1.as_ref().map_err(String::clone)?;
         let e = ctx.params.float("scale");
         Ok(Geometry::with_instances(
             Rc::clone(&loaded.mesh),
@@ -57,7 +337,12 @@ impl Producer for ImportGltf {
         ))
     }
 
-        /// A file modified on disk is read again.
+    /// The names that the filters can target.
+    fn details(&self) -> Option<String> {
+        self.source.as_ref().map(|(_, _, s)| s.names.clone()).filter(|n| !n.is_empty())
+    }
+
+    /// A file modified on disk is read again.
     fn key(&self, ctx: &Context<'_>) -> u64 {
         let path = resolve_path(&ctx.params.text("file"), ctx.project_folder);
         let mut h = DefaultHasher::new();
@@ -67,85 +352,6 @@ impl Producer for ImportGltf {
 }
 
 operator!("geometry.import_gltf", GeometryNode<ImportGltf>);
-
-fn load(path: &Path) -> Result<Loaded, String> {
-    let error = |e: &dyn std::fmt::Display| projekt_i18n::t!("engine.gltf.read_failed", path = path.display(), e = e);
-    let gltf_file = gltf::Gltf::open(path).map_err(|e| error(&e))?;
-    let gltf::Gltf { document, blob } = gltf_file;
-    let base = path.parent();
-    let buffers = gltf::import_buffers(&document, base, blob).map_err(|e| error(&e))?;
-        // An unreadable image (unsupported format) must not prevent importing the meshes.
-    let images = gltf::import_images(&document, base, &buffers).ok();
-
-    let mut vertices: Vec<Vertex> = Vec::new();
-    let mut indices: Vec<u32> = Vec::new();
-    let mut color: Option<[f32; 4]> = None;
-    let mut texture: Option<Rc<Rgba8Image>> = None;
-    let mut missing_normals = false;
-
-    let scene = document.default_scene().or_else(|| document.scenes().next());
-    let roots: Vec<gltf::Node> = match &scene {
-        Some(s) => s.nodes().collect(),
-        None => document.nodes().collect(),
-    };
-    let mut stack: Vec<(gltf::Node, [[f32; 4]; 4])> = roots.into_iter().map(|n| (n, crate::identity())).collect();
-    while let Some((node, parent)) = stack.pop() {
-        let world = crate::multiply(&parent, &node.transform().matrix());
-        for child in node.children() {
-            stack.push((child, world));
-        }
-        let Some(mesh) = node.mesh() else { continue };
-        let cof = cofactors(&world);
-        let mirrored = determinant(&world) < 0.0;
-        for primitive in mesh.primitives() {
-            if primitive.mode() != gltf::mesh::Mode::Triangles {
-                continue;
-            }
-            let reader = primitive.reader(|b| buffers.get(b.index()).map(|d| &d.0[..]));
-            let Some(positions) = reader.read_positions() else { continue };
-            let base_vertex = vertices.len() as u32;
-            let positions: Vec<[f32; 3]> = positions.collect();
-            let normals: Option<Vec<[f32; 3]>> = reader.read_normals().map(|n| n.collect());
-            let uvs: Option<Vec<[f32; 2]>> = reader.read_tex_coords(0).map(|t| t.into_f32().collect());
-            missing_normals |= normals.is_none();
-            for (k, p) in positions.iter().enumerate() {
-                let n = normals.as_ref().and_then(|n| n.get(k)).copied().unwrap_or([0.0, 1.0, 0.0]);
-                vertices.push(Vertex {
-                    position: crate::geometry::transform_point(&world, *p),
-                    normal: normalize(apply(&cof, n)),
-                    uv: uvs.as_ref().and_then(|u| u.get(k)).copied().unwrap_or([0.0, 0.0]),
-                });
-            }
-            let index_values: Vec<u32> = match reader.read_indices() {
-                Some(i) => i.into_u32().collect(),
-                None => (0..positions.len() as u32).collect(),
-            };
-            for t in index_values.chunks_exact(3) {
-                if t.iter().any(|&i| i as usize >= positions.len()) {
-                    return Err(error(&projekt_i18n::t!("engine.gltf.index_out_of_mesh")));
-                }
-                let (a, b, c) = (base_vertex + t[0], base_vertex + t[1], base_vertex + t[2]);
-                indices.extend(if mirrored { [a, c, b] } else { [a, b, c] });
-            }
-            let material = primitive.material();
-            let pbr = material.pbr_metallic_roughness();
-            color.get_or_insert(pbr.base_color_factor());
-            if texture.is_none()
-                && let (Some(info), Some(images)) = (pbr.base_color_texture(), images.as_ref())
-                && let Some(data) = images.get(info.texture().source().index())
-            {
-                texture = to_rgba(data).map(Rc::new);
-            }
-        }
-    }
-    if vertices.is_empty() || indices.is_empty() {
-        return Err(error(&projekt_i18n::t!("engine.gltf.no_triangles")));
-    }
-    if missing_normals {
-        compute_normals(&mut vertices, &indices);
-    }
-    Ok(Loaded { mesh: Rc::new(Mesh::new(vertices, indices).with_texture(texture)), color: color.unwrap_or([1.0; 4]) })
-}
 
 /// glTF image decoded to 8-bit RGBA (8-bit formats only).
 fn to_rgba(d: &gltf::image::Data) -> Option<Rgba8Image> {
@@ -240,6 +446,11 @@ mod tests {
             bin.len(),
             v_pos.0, v_pos.1, v_nor.0, v_nor.1, v_uv.0, v_uv.1, v_idx.0, v_idx.1, v_png.0, v_png.1
         );
+        pack_glb(json, bin)
+    }
+
+    /// GLB container of a JSON document and its binary chunk.
+    fn pack_glb(json: String, mut bin: Vec<u8>) -> Vec<u8> {
         let mut json = json.into_bytes();
         while json.len() % 4 != 0 {
             json.push(b' ');
@@ -261,7 +472,69 @@ mod tests {
         glb
     }
 
-        /// Temporary directory specific to a test.
+        /// Two meshes and two materials, one triangle each. Mesh "Screen" (node "TvNode", material
+    /// "ScreenMat": green, emissive texture of strength 2, base color on the second UV set) and
+    /// mesh "Body" (node "Body", material "BodyMat": red, textured, 10 units further on X).
+    fn two_part_glb() -> Vec<u8> {
+        let positions: [f32; 9] = [-1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0, 0.0];
+        let uv0: [f32; 6] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+        let uv1: [f32; 6] = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+        let png = |color: [u8; 4], size: u32| {
+            let mut out = Vec::new();
+            let img = image::RgbaImage::from_pixel(size, size, image::Rgba(color));
+            image::DynamicImage::ImageRgba8(img).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
+            out
+        };
+        let chunks = [
+            bytemuck::cast_slice(&positions).to_vec(),
+            bytemuck::cast_slice(&uv0).to_vec(),
+            bytemuck::cast_slice(&uv1).to_vec(),
+            png([255, 255, 255, 255], 2),
+            png([0, 0, 255, 255], 4),
+        ];
+        let mut bin = Vec::new();
+        let mut views = Vec::new();
+        for c in &chunks {
+            while bin.len() % 4 != 0 {
+                bin.push(0);
+            }
+            views.push(format!(r#"{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#, bin.len(), c.len()));
+            bin.extend_from_slice(c);
+        }
+        while bin.len() % 4 != 0 {
+            bin.push(0);
+        }
+        let json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"extensionsUsed":["KHR_materials_emissive_strength"],
+"scene":0,"scenes":[{{"nodes":[0,1]}}],
+"nodes":[{{"name":"TvNode","mesh":0}},{{"name":"Body","mesh":1,"translation":[10,0,0]}}],
+"meshes":[{{"name":"Screen","primitives":[{{"attributes":{{"POSITION":0,"TEXCOORD_0":1,"TEXCOORD_1":2}},"material":0}}]}},
+{{"name":"Body","primitives":[{{"attributes":{{"POSITION":0,"TEXCOORD_0":1}},"material":1}}]}}],
+"materials":[{{"name":"ScreenMat","pbrMetallicRoughness":{{"baseColorFactor":[0,1,0,1],"baseColorTexture":{{"index":0,"texCoord":1}}}},
+"emissiveFactor":[1,1,1],"emissiveTexture":{{"index":1}},"extensions":{{"KHR_materials_emissive_strength":{{"emissiveStrength":2}}}}}},
+{{"name":"BodyMat","pbrMetallicRoughness":{{"baseColorFactor":[1,0,0,1],"baseColorTexture":{{"index":0}}}}}}],
+"textures":[{{"source":0}},{{"source":1}}],
+"images":[{{"bufferView":3,"mimeType":"image/png"}},{{"bufferView":4,"mimeType":"image/png"}}],
+"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],
+"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,-1,0],"max":[1,1,0]}},
+{{"bufferView":1,"componentType":5126,"count":3,"type":"VEC2"}},
+{{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"}}]}}"#,
+            bin.len(),
+            views.join(",")
+        );
+        pack_glb(json, bin)
+    }
+
+    fn load(path: &Path) -> Result<Loaded, String> {
+        filtered(path, "", "")
+    }
+
+    fn filtered(path: &Path, mesh: &str, material: &str) -> Result<Loaded, String> {
+        let filter = Filter { mesh: Pattern::parse(mesh), material: Pattern::parse(material) };
+        Source::open(path)?.build(path, &filter)
+    }
+
+    /// Temporary directory specific to a test.
     fn test_dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("projekt-gltf-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -329,6 +602,111 @@ mod tests {
         assert_eq!(geo.instances[0].matrix[0][0], 2.0);
         assert!(geo.mesh.texture.is_some());
         assert!(preview_drawn(&e, n), "preview of the textured triangle");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn patterns_accept_exact_names_wildcards_and_lists() {
+        for (pattern, name, expected) in [
+            ("Screen", "Screen", true),
+            ("Screen", "screen", false),
+            ("Screen", "Screen.001", false),
+            ("Screen*", "Screen.001", true),
+            ("*Mat", "ScreenMat", true),
+            ("*een*", "Screen", true),
+            ("S*n", "Screen", true),
+            ("S*x*n", "Screen", false),
+            ("ab*ba", "aba", false),
+            ("*", "", true),
+            ("Body, Screen", "Screen", true),
+        ] {
+            assert_eq!(Pattern::parse(pattern).accepts(&[Some(name)]), expected, "{pattern} / {name}");
+        }
+        assert!(Pattern::parse(" , ").is_empty());
+        assert!(!Pattern::parse("*").accepts(&[None]), "an unnamed element matches no filter");
+    }
+
+    #[test]
+    fn filters_keep_the_primitives_with_their_own_uv_textures_and_colors() {
+        let d = test_dir("filters");
+        let f = d.join("tv.glb");
+        std::fs::write(&f, two_part_glb()).unwrap();
+
+        for (mesh, material) in [("Screen", ""), ("TvNode", ""), ("", "ScreenMat"), ("", "Screen*"), ("*", "ScreenMat")] {
+            let c = filtered(&f, mesh, material).expect("import");
+            assert_eq!(c.mesh.indices, vec![0, 1, 2], "{mesh} / {material}");
+            assert_eq!(c.color, [0.0, 1.0, 0.0, 1.0]);
+            assert_eq!(c.mesh.vertices[1].position, [1.0, -1.0, 0.0]);
+            assert_eq!(c.mesh.vertices[1].uv, [0.5, 0.5], "UV set of the base color texture");
+            assert_eq!(c.mesh.texture.as_ref().expect("base texture").dimensions(), (2, 2));
+            let emission = c.mesh.emission.as_ref().expect("emission");
+            assert_eq!(emission.color, [2.0, 2.0, 2.0]);
+            assert_eq!(emission.texture.as_ref().expect("emissive texture").dimensions(), (4, 4));
+        }
+
+        let body = filtered(&f, "", "BodyMat").expect("import");
+        assert_eq!(body.color, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(body.mesh.vertices[1].position, [11.0, -1.0, 0.0]);
+        assert_eq!(body.mesh.vertices[1].uv, [1.0, 0.0]);
+        assert!(body.mesh.emission.is_none());
+
+        assert_eq!(filtered(&f, "Screen, Body", "").expect("both").mesh.triangle_count(), 2);
+        let error = filtered(&f, "Screen", "BodyMat").err().expect("both filters must match");
+        assert!(error.contains("Screen") && error.contains("ScreenMat") && error.contains("TvNode"), "{error}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn without_a_filter_everything_is_merged_as_before() {
+        let d = test_dir("unfiltered");
+        let f = d.join("tv.glb");
+        std::fs::write(&f, two_part_glb()).unwrap();
+        let c = load(&f).expect("import");
+        // The scene stack is popped from the end: "Body" comes first.
+        assert_eq!(c.mesh.indices, vec![0, 1, 2, 3, 4, 5]);
+        assert_eq!(c.mesh.vertices[1].position, [11.0, -1.0, 0.0]);
+        assert_eq!(c.color, [1.0, 0.0, 0.0, 1.0]);
+        // First UV set for every primitive, and no emission.
+        assert_eq!(c.mesh.vertices[4].uv, [1.0, 0.0]);
+        assert!(c.mesh.texture.is_some() && c.mesh.emission.is_none());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn nodes_share_the_file_list_its_names_and_show_its_emission() {
+        let Some(mut e) = engine() else { return };
+        let d = test_dir("shared");
+        let f = d.join("tv.glb");
+        std::fs::write(&f, two_part_glb()).unwrap();
+        let mut g = new_history();
+        let screen = add_node(&mut g, "geometry.import_gltf");
+        let body = add_node(&mut g, "geometry.import_gltf");
+        for n in [screen, body] {
+            param(&mut g, n, "file", ParamValue::Text(f.display().to_string()));
+        }
+        param(&mut g, screen, "material_filter", ParamValue::Text("ScreenMat".into()));
+        param(&mut g, body, "mesh_filter", ParamValue::Text("Body".into()));
+        let render = add_node(&mut g, "texture.render3d");
+        link(&mut g, screen, render, "object1");
+        param(&mut g, render, "default_lighting", ParamValue::Bool(false));
+        for (p, v) in [("halo", 0.0), ("azimuth", 0.0), ("elevation", 0.0), ("distance", 6.0)] {
+            param(&mut g, render, p, ParamValue::Float(v));
+        }
+        param(&mut g, render, "msaa", ParamValue::Int(0));
+        e.evaluate(g.graph(), 0.0, &[screen, body, render]).unwrap();
+        assert_eq!((e.error(screen), e.error(body), e.error(render)), (None, None, None));
+
+        let info = e.info(screen).expect("info").to_string();
+        for name in ["Screen", "Body", "TvNode", "ScreenMat", "BodyMat"] {
+            assert!(info.contains(name), "{name} in {info}");
+        }
+        let key = std::path::absolute(&f).unwrap();
+        let holders = SOURCES.with_borrow(|c| c.get(&key).map(|(_, s)| s.strong_count()));
+        assert_eq!(holders, Some(2), "one decoded file for the two nodes");
+
+        // No light: only the emission of the mesh (blue emissive texture) is visible.
+        let image = e.read_rgba8(render).expect("render");
+        assert_eq!(image.get_pixel(image.width() / 2, image.height() / 2).0, [0, 0, 255, 255]);
         let _ = std::fs::remove_dir_all(d);
     }
 }

@@ -26,6 +26,11 @@ pub(crate) trait Producer: Default + 'static {
     /// read the points use `ctx.geometry_deferred(port)` (no bake).
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String>;
 
+    /// Extra lines of the node info, after the vertex and triangle counts.
+    fn details(&self) -> Option<String> {
+        None
+    }
+
     /// Called on every evaluation, before [`Producer::key`], with write access to the frame: for
     /// a producer that records GPU work (the readback of a texture input...).
     fn update(&mut self, _ctx: &mut Context<'_>) -> Result<(), String> {
@@ -112,6 +117,9 @@ impl<P: Producer> Operator for GeometryNode<P> {
         let mut text = projekt_i18n::t!("engine.geometry.info", vertices = g.vertex_count(), triangles = g.mesh.triangle_count(), copies = copies);
         if splats > 0 {
             text = format!("{text}, {}", projekt_i18n::t!("engine.geometry.info_splats", splats = splats));
+        }
+        if let Some(details) = self.producer.details() {
+            text = format!("{text}\n{details}");
         }
         Some(text)
     }

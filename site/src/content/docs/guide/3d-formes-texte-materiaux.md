@@ -17,6 +17,24 @@ Tous ont une sortie `output` (la géométrie) et une sortie `preview` (une vigne
 - **Extrusion** (`geometry.extrude`) : donne de l'épaisseur (`depth`) à une forme plate reliée à `shape`, avec un `bevel` (chanfrein) et `smooth_angle` pour l'ombrage.
 - **Texte 3D** (`geometry.text`) : un texte en volume : `text`, `font`, `size`, `depth`, `bevel`, `line_spacing`, `align`. `curve_detail` règle la finesse des courbes des lettres.
 
+## Modèles glTF : viser un maillage ou un matériau
+
+**Import glTF** (`geometry.import_gltf`) charge un fichier `.gltf` ou `.glb` (`file`, `scale`) et fusionne toute la scène en une seule géométrie, avec la couleur et la texture de la première partie.
+
+Pour n'en prendre qu'une partie, par exemple l'écran d'un moniteur, remplissez :
+
+- `mesh_filter` : noms de maillages (ou de nœuds glTF) à garder ;
+- `material_filter` : noms de matériaux à garder.
+
+Séparez plusieurs noms par des virgules ; `*` remplace n'importe quels caractères (`Screen*`). Les majuscules comptent, et les deux filtres se cumulent. L'info du nœud liste les noms disponibles dans le fichier.
+
+La partie gardée a ses propres UV, sa texture, sa couleur et sa lumière émise. Pour un moniteur, posez deux nœuds sur le même fichier (il n'est lu qu'une fois) :
+
+1. `material_filter` = `ScreenMat`, puis un **Matériau** : reliez votre vidéo à `emission`, et mettez `emission_intensity` à 1. L'image suit les UV de l'écran du modèle.
+2. `material_filter` = la liste des autres matériaux, directement vers le **Rendu 3D**.
+
+Avec un **Matériau** sur une partie filtrée, une texture reliée remplace celle du fichier ; sans texture reliée, celle du fichier reste. Son `emission_intensity` vaut 0 par défaut : mettez 1 pour garder la lueur du modèle.
+
 ## Matériaux
 
 Le **Matériau** (`geometry.material`) gagne un `render_mode` :

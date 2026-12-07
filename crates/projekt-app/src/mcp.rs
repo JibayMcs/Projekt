@@ -347,6 +347,8 @@ impl Host for McpHost<'_> {
                 let engine = self.engine.as_deref()?;
                 return Some(subtitles_details(&engine.channels(node), engine.info(node)));
             }
+            // The info lists the mesh, node and material names that the filters accept.
+            "geometry.import_gltf" => return Some(json!({ "info": self.engine.as_deref()?.info(node) })),
             "texture.camera" => {}
             _ => return None,
         }

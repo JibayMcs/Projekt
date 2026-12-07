@@ -670,7 +670,7 @@ impl PointCloudCache {
             return points.clone();
         }
         let colors = mesh.vertex_colors().map(<[_]>::to_vec);
-        let points = Rc::new(Mesh::points(mesh.vertices.clone(), colors).with_texture(mesh.texture.clone()));
+        let points = Rc::new(Mesh::points(mesh.vertices.clone(), colors).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()));
         self.last = Some((mesh.clone(), points.clone()));
         points
     }

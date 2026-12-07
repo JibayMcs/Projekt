@@ -62,6 +62,15 @@ impl Instance {
 /// 8-bit RGBA image carried by a mesh (base texture of a glTF).
 pub type Rgba8Image = image::RgbaImage;
 
+/// Light emitted by a mesh itself (emissive factor and texture of a glTF material). The 3D
+/// render uses it when the geometry has no material; a material replaces the factor with its own
+/// emission, which this texture modulates unless the material brings an emission texture.
+pub struct MeshEmission {
+    /// Linear RGB factor, already multiplied by the emissive strength.
+    pub color: [f32; 3],
+    pub texture: Option<Rc<Rgba8Image>>,
+}
+
 /// Vertices, indices and optional texture: the shared part of a geometry.
 pub struct Mesh {
     pub vertices: Vec<Vertex>,
@@ -76,6 +85,9 @@ pub struct Mesh {
     pub colors: Option<Vec<[f32; 4]>>,
     gpu: OnceCell<MeshBuffers>,
     gpu_texture: OnceCell<(wgpu::Texture, wgpu::TextureView)>,
+    /// Optional emission of the mesh (see [`MeshEmission`]).
+    pub emission: Option<Rc<MeshEmission>>,
+    gpu_emission: OnceCell<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// GPU buffers of a mesh.
@@ -97,7 +109,7 @@ pub fn color_to_unorm16(c: [f32; 4]) -> [u16; 4] {
 
 impl Mesh {
     pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Self {
-        Self { vertices, indices, texture: None, colors: None, gpu: OnceCell::new(), gpu_texture: OnceCell::new() }
+        Self { vertices, indices, texture: None, colors: None, gpu: OnceCell::new(), gpu_texture: OnceCell::new(), emission: None, gpu_emission: OnceCell::new() }
     }
 
     /// Point cloud: vertices without triangles.
@@ -136,6 +148,12 @@ impl Mesh {
 
     pub fn with_texture(mut self, texture: Option<Rc<Rgba8Image>>) -> Self {
         self.texture = texture;
+        self
+    }
+
+    /// Same mesh with its own emission (see [`Mesh::emission`]).
+    pub fn with_emission(mut self, emission: Option<Rc<MeshEmission>>) -> Self {
+        self.emission = emission;
         self
     }
 
@@ -200,32 +218,35 @@ impl Mesh {
     /// GPU view of the mesh texture, if it has one.
     pub fn texture_view(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<&wgpu::TextureView> {
         let image = self.texture.as_ref()?;
-        Some(
-            &self
-                .gpu_texture
-                .get_or_init(|| {
-                    let (l, h) = image.dimensions();
-                    let texture = device.create_texture_with_data(
-                        queue,
-                        &wgpu::TextureDescriptor {
-                            label: Some("projekt.geometry.texture"),
-                            size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: wgpu::TextureFormat::Rgba8Unorm,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                            view_formats: &[],
-                        },
-                        wgpu::util::TextureDataOrder::LayerMajor,
-                        image.as_raw(),
-                    );
-                    let view = texture.create_view(&Default::default());
-                    (texture, view)
-                })
-                .1,
-        )
+        Some(&self.gpu_texture.get_or_init(|| upload_image(device, queue, image)).1)
     }
+
+    /// GPU view of the emissive texture, if the mesh has one.
+    pub fn emission_view(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<&wgpu::TextureView> {
+        let image = self.emission.as_ref()?.texture.as_ref()?;
+        Some(&self.gpu_emission.get_or_init(|| upload_image(device, queue, image)).1)
+    }
+}
+
+fn upload_image(device: &wgpu::Device, queue: &wgpu::Queue, image: &Rgba8Image) -> (wgpu::Texture, wgpu::TextureView) {
+    let (l, h) = image.dimensions();
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("projekt.geometry.texture"),
+            size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        image.as_raw(),
+    );
+    let view = texture.create_view(&Default::default());
+    (texture, view)
 }
 
 impl std::fmt::Debug for Mesh {
@@ -490,7 +511,7 @@ impl Geometry {
             }
             all
         });
-        Ok(Mesh::new(vertices, indices).with_texture(m.texture.clone()).with_colors(colors))
+        Ok(Mesh::new(vertices, indices).with_texture(m.texture.clone()).with_emission(m.emission.clone()).with_colors(colors))
     }
 
     /// Bakes the instances into the splats: one copy of the cloud per instance, transformed by
@@ -636,14 +657,15 @@ pub fn compute_normals(vertices: &mut [Vertex], indices: &[u32]) {
     }
 }
 
-/// Merges geometries into a single baked mesh (instances applied). The texture is only kept
-/// if all the parts share the same one. Vertex colors are kept if any part has some (white for
+/// Merges geometries into a single baked mesh (instances applied). The texture (and the mesh
+/// emission) is only kept if all the parts share the same one. Vertex colors are kept if any part has some (white for
 /// the others). The splat clouds are baked the same way (each part's instances applied) and
 /// concatenated.
 pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut textures: Vec<Option<Rc<Rgba8Image>>> = Vec::new();
+    let mut emissions: Vec<Option<Rc<MeshEmission>>> = Vec::new();
     let mut colors: Option<Vec<[f32; 4]>> = None;
     let mut splats: Option<SplatCloud> = None;
     for g in parts {
@@ -664,6 +686,7 @@ pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
         vertices.extend_from_slice(&baked.vertices);
         indices.extend(baked.indices.iter().map(|i| i + base));
         textures.push(baked.texture.clone());
+        emissions.push(baked.emission.clone());
         if let Some(s) = g.bake_splats()? {
             let total = splats.as_ref().map_or(0, |a| a.len()) + s.len();
             if total > MAX_SPLATS {
@@ -679,7 +702,12 @@ pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
         Some(Some(t)) if textures.iter().all(|x| x.as_ref().is_some_and(|x| Rc::ptr_eq(x, t))) => Some(t.clone()),
         _ => None,
     };
-    Ok(Geometry::from_mesh(Mesh::new(vertices, indices).with_texture(texture).with_colors(colors)).with_splats(splats.map(Rc::new)))
+    let emission = match emissions.first() {
+        Some(Some(e)) if emissions.iter().all(|x| x.as_ref().is_some_and(|x| Rc::ptr_eq(x, e))) => Some(e.clone()),
+        _ => None,
+    };
+    let mesh = Mesh::new(vertices, indices).with_texture(texture).with_emission(emission).with_colors(colors);
+    Ok(Geometry::from_mesh(mesh).with_splats(splats.map(Rc::new)))
 }
 
 // ---------------------------------------------------------------------------------------------

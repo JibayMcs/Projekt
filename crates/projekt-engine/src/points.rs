@@ -98,7 +98,7 @@ pub fn retain(g: &Geometry, keep: impl Fn(&PointRef) -> bool + Sync) -> Geometry
         let mask = parallel_map(&s.positions, |i, _| keep(&splat_ref(s, base, i)));
         s.retain_indices(|i| mask[i])
     });
-    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()), splats)
 }
 
 /// Filters and fades in a single pass: `weight(index, position)` is the weight of a point. A
@@ -144,7 +144,7 @@ pub fn filter_fade(g: &Geometry, weight: impl Fn(usize, [f32; 3]) -> f32 + Sync)
             rest,
         }
     });
-    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()), splats)
 }
 
 /// What [`filter_style`] changes on a kept point.
@@ -230,7 +230,7 @@ pub fn filter_style(
             rest,
         }
     });
-    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()), splats)
 }
 
 /// Moves the points: `f(index, position)` returns the new position (local space).
@@ -242,7 +242,7 @@ pub fn map_positions(g: &Geometry, f: impl Fn(usize, [f32; 3]) -> [f32; 3] + Syn
         SplatCloud { positions: parallel_map(&s.positions, |i, p| f(base + i, *p)), ..s.clone() }
     });
     let colors = mesh.vertex_colors().map(<[_]>::to_vec);
-    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()), splats)
+    rebuild(g, Mesh::points(vertices, colors).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()), splats)
 }
 
 /// Recolors the points: `f(point)` returns the new linear RGBA color (for a splat, the alpha
@@ -266,7 +266,7 @@ pub fn map_colors(g: &Geometry, f: impl Fn(&PointRef) -> [f32; 4] + Sync) -> Geo
         out
     });
     let vertices = mesh.vertices.clone();
-    rebuild(g, Mesh::points(vertices, Some(colors)).with_texture(mesh.texture.clone()), splats)
+    rebuild(g, Mesh::points(vertices, Some(colors)).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()), splats)
 }
 
 /// Repaints the points without touching the structure: unlike [`map_colors`], the mesh keeps its
@@ -289,7 +289,7 @@ pub fn recolor(g: &Geometry, clear_view_dependent: bool, f: impl Fn(&PointRef) -
             [c[0], c[1], c[2], alpha]
         });
         let out = Mesh::new(mesh.vertices.clone(), mesh.indices.clone());
-        Rc::new(out.with_colors(Some(colors)).with_texture(mesh.texture.clone()))
+        Rc::new(out.with_colors(Some(colors)).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone()))
     };
     let splats = g.splats.as_deref().map(|s| {
         let base = mesh.vertices.len();

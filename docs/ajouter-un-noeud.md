@@ -459,7 +459,7 @@ anti-horaires, origine des `uv` en haut à gauche, couture dédoublée (pas de s
 | `geometry.transform` | position, rotation (degrés, X puis Y puis Z), échelle ; tous les paramètres sont des `Float` modulables |
 | `geometry.instances` | copies sur une grille, un cercle, une sphère, au hasard, ou en orbites (rayon, pas de rayon, vitesse, loi de Képler, inclinaison par copie, mouvement pendule) |
 | `geometry.merge` | réunit jusqu'à 4 géométries en un maillage (instances cuites, couleurs perdues) |
-| `geometry.import_gltf` | `.gltf` / `.glb` : scène par défaut cuite, primitives triangulaires, facteur et texture de couleur de base, rechargé à chaud |
+| `geometry.import_gltf` | `.gltf` / `.glb` : scène par défaut cuite, primitives triangulaires, facteur et texture de couleur de base, filtres par nom de maillage et de matériau (avec émission), rechargé à chaud |
 
 Ces nœuds ont une sortie `output` (Geometrie) et une sortie `preview` (Texture, 256 x 256 en
 8 bits par défaut, réglable par les paramètres `tex_*`) : l'éditeur montre l'aperçu sur le nœud

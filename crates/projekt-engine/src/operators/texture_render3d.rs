@@ -690,8 +690,8 @@ impl Render3d {
         let device = ctx.device;
         let format = ctx.output_format();
         let default_material = Material::default();
-        let material_of = |g: &'_ Rc<Geometry>| g.material.clone();
-        let emissive = objects.iter().any(|g| material_of(g).is_some_and(|m| m.emits()));
+        // Without a material, the mesh emission (glTF) applies.
+        let emissive = objects.iter().any(|g| g.material.as_ref().map_or_else(|| g.mesh.emission.is_some(), |m| m.emits()));
         let halo = r.halo > 0.0 && emissive;
         let environment = ctx.texture("environment").map(|t| t.view.clone());
 
@@ -800,9 +800,13 @@ impl Render3d {
                 })?;
             let (color_tex, emission_tex, displacement_tex) = (
                 m.color_texture.clone().or_else(|| g.mesh.texture_view(device, ctx.queue).cloned()),
-                m.emission_texture.clone(),
+                m.emission_texture.clone().or_else(|| g.mesh.emission_view(device, ctx.queue).cloned()),
                 m.displacement_texture.clone(),
             );
+            let emission = match (&g.material, &g.mesh.emission) {
+                (None, Some(own)) => own.color,
+                _ => m.emission,
+            };
             let empty = || ctx.view_or_empty("");
             let unshared = (mode != RenderMode::Surface).then(|| {
                 let found = self.unshared.iter().position(|u| u.mode == mode && Rc::ptr_eq(&u.mesh, &g.mesh));
@@ -873,9 +877,9 @@ impl Render3d {
                     m.color[1],
                     m.color[2],
                     m.color[3],
-                    m.emission[0],
-                    m.emission[1],
-                    m.emission[2],
+                    emission[0],
+                    emission[1],
+                    emission[2],
                     m.roughness,
                     options[0],
                     options[1],
