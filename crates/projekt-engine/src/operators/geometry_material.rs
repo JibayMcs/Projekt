@@ -1,5 +1,6 @@
 //! `geometry.material`: applies a material to the input geometry. The linked textures
-//! (color, emission, displacement) are read by the 3D Render node. The mesh stays shared.
+//! (color, emission, displacement, and `tex1` to `tex4` for the shader) are read by the 3D Render
+//! node. The mesh stays shared. The shader contract is the one of `geometry.shader_material`.
 
 use std::rc::Rc;
 
@@ -24,6 +25,7 @@ impl Operator for ApplyMaterial {
             roughness: p.float("roughness").clamp(0.0, 1.0),
             displacement: p.float("displacement"),
             displacement_texture: ctx.texture("displacement").map(|t| t.view.clone()),
+            shader_textures: super::geometry_shader_material::texture_inputs(ctx),
             shader: (!shader.trim().is_empty()).then_some(shader),
             mode: match p.int("render_mode") {
                 1 => RenderMode::Wireframe,

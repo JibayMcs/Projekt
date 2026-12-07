@@ -61,7 +61,7 @@ Avec un Matériau :
 
 ## Matériau (`geometry.material`)
 
-Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (textures, facultatives).
+Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement`, `tex1` à `tex4` (textures, facultatives).
 
 | Paramètre | Effet |
 |---|---|
@@ -69,6 +69,7 @@ Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (text
 | `emission_couleur`, `emission_intensite` | lumière propre de l'objet, **visible sans aucune lumière**. La texture `emission` la module (couleur x texture x intensité). Intensité 0 : pas d'émission. Peut dépasser 1 (le halo en profite) |
 | `rugosite` | 0 : brillant (reflet net), 1 : mat (aucun reflet) |
 | `deplacement` | distance dont la luminance de la texture `deplacement` pousse chaque sommet le long de sa normale. Les normales deviennent celles des facettes : utilisez une sphère assez finement découpée |
+| `tex1` à `tex4` | textures supplémentaires, lues par le shader WGSL (`sample_tex(tex1, s.uv)`). Non reliées, elles sont vides (transparentes) |
 | `shader` | corps WGSL facultatif, voir plus bas |
 
 Les paramètres numériques et les couleurs se lient à des canaux comme partout : une valeur
@@ -112,9 +113,29 @@ fn material(s: Surface) -> Surface {
 
 Votre code est placé au début du module : les numéros de ligne d'une erreur (« wgsl:2:... »)
 sont ceux de votre texte. Une erreur est portée par le nœud **Rendu 3D** (« matériau de
-l'objet N : ... ») qui garde sa dernière image. Scène (`scene.vp`, `scene.camera`...),
-objet, textures et échantillonneur sont aussi visibles par votre code, mais seuls les champs
-de `Surface` sont un contrat stable. Un shader rend le nœud dépendant du temps.
+l'objet N : ... ») qui garde sa dernière image. Un shader rend le nœud dépendant du temps.
+
+#### Contrat stable des shaders de matériau
+
+Les noms et les types ci-dessous sont stables pour le Matériau (`geometry.material`) et le
+Matériau shader (`geometry.shader_material`) : un shader qui les utilise continue de marcher.
+Le reste du module (`scene.*`, `obj.*`, les déclarations internes) peut changer.
+
+```wgsl
+color_tex: texture_2d<f32>         // texture de couleur (ou celle du fichier glTF, sinon vide)
+emission_tex: texture_2d<f32>      // texture d'émission (ou celle du fichier glTF, sinon vide)
+displacement_tex: texture_2d<f32>  // texture de déplacement (vide si non reliée)
+tex1, tex2, tex3, tex4: texture_2d<f32>  // entrées tex1 à tex4 (vides si non reliées)
+smp: sampler                       // échantillonneur linéaire
+fn sample_tex(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32>  // couleur de t à uv (mip 0)
+```
+
+Une texture vide vaut `(0, 0, 0, 0)` : `sample_tex` renvoie alors du noir transparent.
+`Surface` (les dix champs ci-dessus) est stable comme les textures. Pour le Matériau shader,
+`p1` à `p8` (`f32`), `c1` et `c2` (`vec4<f32>`) et `emissive` (`vec3<f32>`, lumière propre)
+complètent ce contrat. Le nœud Matériau shader est décrit dans
+[Matériau shader](#matériau-shader-geometryshader_material) ; le code Rust qui le fournit est
+documenté dans le module `operators::geometry_shader_material`.
 
 ### Modes de rendu : fil de fer et points
 
@@ -127,7 +148,16 @@ Ces deux modes dessinent des copies non partagées des sommets (trois par triang
 
 ### Matériau shader (`geometry.shader_material`)
 
-Même point d'accroche que le shader de matériau, avec un contrat plus simple : `fn material(s: Surface) -> vec4<f32>` renvoie la couleur de base (les lumières s'appliquent ensuite). `p1` à `p8`, `c1` et `c2` sont les paramètres modulables du nœud ; écrire `emissive = ...` ajoute de la lumière propre. L'erreur de compilation (lignes de votre code) est portée par ce nœud. Pour le créer depuis le MCP : `create_shader` avec `language: "material"`.
+Même point d'accroche que le shader de matériau, avec un contrat plus simple : `fn material(s: Surface) -> vec4<f32>` renvoie la couleur de base (les lumières s'appliquent ensuite). `p1` à `p8`, `c1` et `c2` sont les paramètres modulables du nœud ; écrire `emissive = ...` ajoute de la lumière propre. Ses entrées `color`, `emission`, `displacement` et `tex1` à `tex4` sont des textures ; le contrat stable de la section précédente s'y applique. L'erreur de compilation (lignes de votre code) est portée par ce nœud. Pour le créer depuis le MCP : `create_shader` avec `language: "material"`.
+
+Exemple, la texture `tex1` teintée par la valeur `p1` :
+
+```wgsl
+fn material(s: Surface) -> vec4<f32> {
+    emissive = sample_tex(tex1, s.uv).rgb * p1;
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+}
+```
 
 ## Instances (`geometry.instances`)
 
