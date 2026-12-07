@@ -34,6 +34,10 @@ pub struct Uniforms {
     pub s: [f32; 4],
     /// Fifth free vec4 (`u.t` in WGSL), zero by default.
     pub t: [f32; 4],
+    /// Sixth free vec4 (`u.v` in WGSL), zero by default: the parameters 9 to 12 of `texture.shader`.
+    pub v: [f32; 4],
+    /// Seventh free vec4 (`u.w` in WGSL), zero by default: the parameters 13 to 16 of `texture.shader`.
+    pub w: [f32; 4],
 }
 
 impl Uniforms {
@@ -47,7 +51,7 @@ impl Uniforms {
 pub fn header(inputs: &[&str]) -> String {
     let mut s = String::from(
         r#"
-struct Uniforms { p: vec4<f32>, q: vec4<f32>, r: vec4<f32>, globals: vec4<f32>, s: vec4<f32>, t: vec4<f32> };
+struct Uniforms { p: vec4<f32>, q: vec4<f32>, r: vec4<f32>, globals: vec4<f32>, s: vec4<f32>, t: vec4<f32>, v: vec4<f32>, w: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 @group(0) @binding(1) var smp: sampler;
 "#,
