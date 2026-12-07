@@ -181,7 +181,7 @@ impl Producer for Instances {
         }
         let mut instances = Vec::with_capacity(r.total() * input.instances.len());
         for new_instance in placements(&r, ctx.time) {
-            for old_instance in &input.instances {
+            for old_instance in input.instances.iter() {
                 instances.push(Instance {
                     matrix: multiply(&new_instance.matrix, &old_instance.matrix),
                     color: std::array::from_fn(|k| new_instance.color[k] * old_instance.color[k]),
