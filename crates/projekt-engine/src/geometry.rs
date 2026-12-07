@@ -706,9 +706,9 @@ pub fn compute_normals(vertices: &mut [Vertex], indices: &[u32]) {
 }
 
 /// Merges geometries into a single baked mesh (instances applied). The texture (and the mesh
-/// emission) is only kept if all the parts share the same one. Vertex colors are kept if any part has some (white for
-/// the others). The splat clouds are baked the same way (each part's instances applied) and
-/// concatenated.
+/// emission) is only kept if all the parts share the same one. Vertex colors are kept if any part
+/// has some (white for the others). The splat clouds are baked the same way (each part's instances
+/// applied) and concatenated.
 pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();

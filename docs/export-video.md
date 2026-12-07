@@ -142,7 +142,8 @@ Dans l'ordre : l'option (1 à 999), sinon le tempo écrit dans la scène, sinon 
 seulement) le tempo reçu de Live, sinon 120. Le « tempo de la scène » est celui du premier
 `audio.player` avec un fichier ; sinon la valeur commune aux nœuds qui en ont une (clés
 d'animation, horloge, motif, retard, battement, sous-titres). Une valeur de 120, le défaut, est
-ignorée ; si les nœuds ne sont pas d'accord, la scène n'a pas de tempo.
+ignorée ; si les nœuds ne sont pas d'accord, la scène n'a pas de tempo. Une capture avec
+`--warmup 0` ignore le tempo de la scène et celui de Live : l'option, sinon 120.
 
 ### Slots Projekt Link (`--link-slot <slot>=<source>`)
 
@@ -170,11 +171,12 @@ compteurs et fondus dépendent des images précédentes. Le warmup évalue toute
 slots et les lecteurs audio qui avancent.
 
 - **Capture** (`--snapshot`, `snapshot_at`) : pas de 1/30 s. Par défaut 4 s si la scène contient
-  un de ces nœuds, sinon 0 ; `--warmup 0` rend l'instant seul. Le transport simulé reste « arrêté »
-  (canal `playing` à 0), seule sa position avance.
+  un de ces nœuds, sinon 0. Le transport simulé reste « arrêté » (canal `playing` à 0), seule sa
+  position avance.
   **Changement de 0.9.0** : une capture d'une scène à état (retour, particules, lissage...) sans
   `--warmup` est préchauffée sur 4 s, ce qui change son rendu et son coût (environ 120 évaluations de
-  plus). `--warmup 0` (ou `warmup: 0` côté MCP) redonne l'ancien rendu.
+  plus). `--warmup 0` (ou `warmup: 0` côté MCP) redonne l'ancien rendu : 30 évaluations jusqu'à
+  l'instant, sans rejeu (transport fixe, lecteurs audio non placés).
 - **Export** : pas de `1 / fps`, images non écrites. Par défaut 0.
 - **Coût** : une évaluation de la scène par image simulée (`30 × s` pour une capture, `fps × s`
   pour un export), à la résolution du projet (ou de `--size`). Sur la scène d'un clip en 1080p
