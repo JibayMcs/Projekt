@@ -2,8 +2,8 @@
 //! rendering of `texture.text` (`output`), and published as channels (`events`).
 //!
 //! Position in the file: project time, Ableton's transport (beats converted with Ableton's tempo,
-//! else the `tempo` parameter) or a channel of the input (`position` of `audio.player`...), plus
-//! `offset`. The result is a function of that position only, never of the frame rate. The file is
+//! or the `tempo` parameter when there is none) or a channel of the input (`position` of
+//! `audio.player`...), with `offset` added. The result is a function of that position only, never of the frame rate. The file is
 //! read again when its modification time or size changes.
 
 use std::path::PathBuf;

@@ -590,12 +590,12 @@ mod tests {
     #[test]
     fn warmup_replays_the_state_of_the_nodes() {
         let g = Graph::from_json(include_str!("../../../tests/fixtures/retroaction.projekt")).unwrap();
-        let lit = |warmup| {
+        let bright_pixels = |warmup| {
             let options = SimulationOptions { warmup, ..Default::default() };
             render_framing(&g, None, SnapshotInstant::Time(5.0), None, &options, None)
                 .map(|img| img.pixels().filter(|p| p.0[0] as u32 + p.0[1] as u32 + p.0[2] as u32 > 120).count())
         };
-        let (alone, replayed) = match (lit(Some(0.0)), lit(None)) {
+        let (alone, replayed) = match (bright_pixels(Some(0.0)), bright_pixels(None)) {
             (Ok(a), Ok(b)) => (a, b),
             (Err(e), _) | (_, Err(e)) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
                 eprintln!("test skipped (PROJEKT_NO_GPU=1): {e}");

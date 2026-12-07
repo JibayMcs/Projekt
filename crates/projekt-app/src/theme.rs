@@ -323,7 +323,7 @@ mod tests {
     fn values_are_short_and_stable() {
         assert_eq!(format_value(0.0), "0");
         assert_eq!(format_value(0.256), "0.26");
-        assert_eq!(format_value(-3.14159), "-3.14");
+        assert_eq!(format_value(-3.27159), "-3.27");
         assert_eq!(format_value(12.345), "12.3");
         assert_eq!(format_value(440.4), "440");
         assert_eq!(format_value(2500.0), "2.5k");

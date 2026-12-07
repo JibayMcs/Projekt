@@ -256,8 +256,8 @@ impl Player {
         self.seeks
     }
 
-    /// Seeks done by the decoder since opening: the requested ones, plus one per block of
-    /// reverse playback.
+    /// Seeks done by the decoder since opening: the requested ones, with one more for each block
+    /// of reverse playback.
     pub fn decoder_seeks(&self) -> u32 {
         self.shared.decoder_seeks.load(Ordering::Relaxed)
     }

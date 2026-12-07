@@ -149,7 +149,7 @@ impl History {
 
     /// Records what changed since the last frame. `active`: a pointer button or a key is held, so
     /// the change may still belong to the gesture that already made its step. A change of the tap
-    /// mode alone (« Depuis la sélection ») is no step, but the next step keeps it.
+    /// mode alone (the "from selection" entry) is not a step, but the next step keeps it.
     fn record(&mut self, cues: &[Cue], tap: &Tap, active: bool) {
         if cues != self.base.as_slice() {
             if !(active && self.gesture_open) {
@@ -537,7 +537,7 @@ impl SubtitlesEditor {
         out
     }
 
-    /// « Modifications non enregistrées » asked when the window is closed with unsaved edits:
+    /// The unsaved-changes prompt, asked when the window is closed with unsaved edits:
     /// save then close, close without saving, or keep the editor open.
     fn close_dialog(&mut self, ctx: &egui::Context, node: NodeId, out: &mut Outcome) {
         let mut choice = None;
@@ -1042,7 +1042,7 @@ fn grid_label(step: f64) -> String {
     }
 }
 
-/// Answer to « Modifications non enregistrées » when an editor is closed.
+/// Answer to the unsaved-changes prompt when an editor is closed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CloseChoice {
     Save,
@@ -1215,7 +1215,7 @@ mod tests {
         frame(&mut e);
         assert_eq!(e.cues, original);
         assert!(!e.history.can_undo());
-        // Rétablir twice gives back both moves.
+        // Redo twice gives back both moves.
         assert!(e.history.can_redo());
         e.redo();
         frame(&mut e);
@@ -1461,7 +1461,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sort_of_a_save_is_no_undo_step() {
+    fn saving_is_not_an_undo_step() {
         let dir = temp_dir("save-sort");
         let file = dir.join("paroles.srt");
         std::fs::write(&file, "1\n00:00:01,000 --> 00:00:02,000\nUn\n\n2\n00:00:03,000 --> 00:00:04,000\nDeux\n").unwrap();
@@ -1545,7 +1545,7 @@ mod tests {
     }
 
     #[test]
-    fn save_refuses_a_file_that_is_not_utf8() {
+    fn save_rejects_a_file_that_is_not_utf8() {
         let dir = temp_dir("latin1");
         let file = dir.join("paroles.srt");
         let bytes = b"1\n00:00:01,000 --> 00:00:02,000\n\xC9t\xE9\n".to_vec();

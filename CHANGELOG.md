@@ -4,6 +4,24 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.9.0] - 2026-12-07
+
+### Nouveautés
+- Modèles glTF : **Import glTF** accepte `mesh_filter` (noms de maillages ou de nœuds) et `material_filter` (noms de matériaux) pour ne garder qu'une partie d'un fichier, par exemple l'écran d'un moniteur. Les filtres acceptent plusieurs noms séparés par des virgules et `*` comme joker. La partie gardée garde ses UV, sa texture, sa couleur et sa lumière émise. L'info du nœud liste les noms disponibles.
+- Matériau par shader : contrat stable pour les textures, avec `color_tex`, `emission_tex` et `displacement_tex` (vides si leur entrée n'est pas reliée), `tex1` à `tex4`, et la fonction `sample_tex(t, uv)`. Les entrées `color`, `emission` et `displacement` acceptent des textures, et `tex1` à `tex4` des images supplémentaires.
+- Rendu 3D : plus de 16 objets, avec une nouvelle entrée `object17`, `object18`... dès que les précédentes sont prises.
+- Instances : chaque copie peut avoir sa position (`layout` sur Points, avec une géométrie reliée à `points`), son instant (`time_step`, entrée `times`) et sa valeur (`value`, entrée `values`). Les données des points peuvent les piloter (`point_value`, `point_time`). Le matériau par shader lit le numéro de la copie (`s.instance_index`), son instant (`s.instance_time`) et sa valeur (`s.instance_value`).
+- Texture shader (`texture.shader`) : 16 paramètres `p1` à `p16`, 4 entrées (`a`, `b`, `c`, `d`), et les couleurs `c1` et `c2` se lient à un canal composante par composante (R, G, B, A). Les projets existants ne changent pas.
+- Déformation d'un maillage (`geometry.deform`) : mode **Onde**, en forme radiale (anneaux qui partent d'un centre) ou plane (sinus le long d'un axe). Il règle la longueur d'onde, la phase, la vitesse, l'amplitude, l'atténuation, un anneau unique (Impulsion) et la direction du déplacement.
+- Vidéo (`texture.video`) : lecture à l'envers avec `speed` négatif, mode **Transport d'Ableton** (la vidéo suit la tête de lecture de Live, avec `offset_unit` en secondes ou en mesures), et cache d'images réglable avec `cache_mb` (256 Mo par défaut) pour les allers-retours rapides.
+- Maths sur les canaux (`channels.math`) : le paramètre `association` choisit comment associer les canaux de `a` et de `b` : **Par nom** (défaut), **Par position**, ou **Un canal de b pour tous**.
+- Export et capture hors ligne (`--export`, `--snapshot`) : `--bpm` fixe le tempo, `--link-slot` simule les canaux d'un plugin Projekt Link FX (un stem ou des valeurs à la main), `--warmup` rejoue les secondes précédentes pour les particules, la rétroaction et les lissages, et `--position` fait jouer les lecteurs audio à partir du temps donné. Ces options sont aussi dans l'outil MCP `snapshot_at`. Voir la page « Enregistrer et exporter la vidéo » du guide.
+- MCP : `get_performance` indique le coût CPU de l'image (`cpu.evaluation_ms`, `cpu.frame_ms`) et de chaque nœud (`cpu.nodes`, avec la moyenne, le maximum et le nombre de recalculs).
+
+### Corrections
+- Matériaux : un changement de texture ne réévalue plus toute la géométrie.
+- MCP : les chemins relatifs ne sont plus perdus après `open_project`.
+
 ## [0.8.1] - 2026-12-07
 
 ### Nouveautés
