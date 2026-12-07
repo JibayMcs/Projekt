@@ -9,6 +9,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+/// Bounded cache of decoded frames, in system memory (always compiled, ffmpeg not needed).
+pub mod cache;
+pub use cache::{DEFAULT_CACHE_BYTES, FrameCache};
 /// Live capture from cameras and capture cards (always compiled, ffmpeg not needed).
 pub mod camera;
 #[cfg(feature = "ffmpeg")]
