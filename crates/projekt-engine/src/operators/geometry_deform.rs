@@ -71,7 +71,7 @@ fn axis_of(value: i32) -> usize {
 /// Otherwise the normals are recomputed from the deformed triangles.
 pub(crate) fn deform(mesh: &Mesh, d: &Deformation) -> Mesh {
     if d.is_identity() {
-        return Mesh::new(mesh.vertices.clone(), mesh.indices.clone()).with_texture(mesh.texture.clone());
+        return Mesh::new(mesh.vertices.clone(), mesh.indices.clone()).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone());
     }
     let source_normals: Vec<[f32; 3]> = mesh.vertices.iter().map(|v| v.normal).collect();
 
@@ -135,7 +135,7 @@ pub(crate) fn deform(mesh: &Mesh, d: &Deformation) -> Mesh {
         .zip(&mesh.vertices)
         .map(|((p, n), v)| Vertex { position: *p, normal: *n, uv: v.uv })
         .collect();
-    Mesh::new(vertices, mesh.indices.clone()).with_texture(mesh.texture.clone())
+    Mesh::new(vertices, mesh.indices.clone()).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone())
 }
 
 /// Rotates `p` around the axis `axis` (0 = X, 1 = Y, 2 = Z) by `angle` radians, right-handed.

@@ -34,4 +34,4 @@ naga = "30"
 # Enregistrement distribué des nœuds et des opérateurs (un fichier par nœud, sans liste centrale).
 inventory = "0.3"
 # Import glTF / GLB (nœud geometrie.import_gltf) : lecture des maillages et des textures, sans le reste.
-gltf = { version = "1", default-features = false, features = ["import", "utils"] }
+gltf = { version = "1", default-features = false, features = ["import", "utils", "names", "KHR_materials_emissive_strength"] }

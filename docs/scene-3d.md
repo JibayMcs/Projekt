@@ -27,6 +27,38 @@ Les `uv` de la sphère sont équirectangulaires, sans couture.
 > Fusion cuit les sommets et l'oublie. Posez le Matériau avant ou après une Transformation
 > sans souci ; après une Fusion, posez-le sur le résultat.
 
+## Import glTF (`geometry.import_gltf`)
+
+La scène par défaut du fichier (`.gltf` ou `.glb`) est lue, la hiérarchie cuite dans les
+sommets, les primitives triangulaires fusionnées en un seul maillage. Sans filtre, la couleur
+de base de la première primitive devient la couleur de l'instance et la première texture de
+couleur celle du maillage ; le reste du matériau est ignoré.
+
+| Paramètre | Effet |
+|---|---|
+| `mesh_filter` | ne garde que les maillages dont le nom, ou celui du nœud glTF qui les porte, correspond |
+| `material_filter` | ne garde que les primitives dont le matériau correspond |
+
+Un filtre est une liste de noms séparés par des virgules, `*` remplaçant n'importe quelle
+suite de caractères (`Screen`, `Screen*, Tally`), casse respectée. Les deux filtres se
+cumulent. Un élément sans nom ne correspond à aucun filtre. Le nom d'un nœud parent sans
+maillage ne vise pas ses enfants. Si rien ne correspond, le nœud est en erreur et liste les
+noms disponibles ; l'info du nœud les liste aussi (`details.info` de `describe_node` en MCP).
+
+Avec un filtre, chaque primitive gardée est lue avec le jeu d'UV de sa texture de couleur, et
+l'émission de son matériau (facteur, `KHR_materials_emissive_strength`, texture) accompagne le
+maillage. Un maillage n'a qu'une texture, une couleur et une émission (les premières
+trouvées) : pour des matériaux distincts, utilisez un nœud par matériau. Le fichier n'est lu
+et décodé qu'une fois pour tous les nœuds qui l'importent.
+
+Au rendu, sans nœud Matériau, la texture et l'émission du fichier s'appliquent telles quelles.
+Avec un Matériau :
+
+- couleur : une texture reliée à `color` remplace celle du fichier, sinon celle-ci est gardée ;
+- émission : `emission_color` x `emission_intensity` remplacent le facteur du fichier.
+  L'intensité vaut 0 par défaut : mettez-la à 1 (couleur blanche) pour garder la lueur. La
+  texture reliée à `emission` remplace la texture émissive, sinon celle-ci est gardée.
+
 ## Matériau (`geometry.material`)
 
 Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (textures, facultatives).
