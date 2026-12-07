@@ -839,7 +839,7 @@ mod tests {
     fn mixed() -> Rc<Geometry> {
         let mut g = splats(200, 1);
         g.mesh = cloud(300).mesh;
-        Rc::new(g.with_other_instances(vec![Instance::identity(), Instance { matrix: translation([3.0, 0.0, 0.0]), color: [1.0; 4] }]))
+        Rc::new(g.with_other_instances(vec![Instance::identity(), Instance { matrix: translation([3.0, 0.0, 0.0]), color: [1.0; 4], ..Instance::identity() }]))
     }
 
     #[test]

@@ -48,17 +48,22 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
-/// An instance of a mesh: model matrix (columns) and linear RGBA color. 80 bytes.
+/// An instance of a mesh: model matrix (columns), linear RGBA color, time offset and free
+/// value. 88 bytes, read as is by the vertex shaders.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
     pub matrix: Mat4,
     pub color: [f32; 4],
+    /// Offset of the instant of this copy, in seconds (0: the project time).
+    pub time: f32,
+    /// Free per-copy parameter, for the material shaders (`s.instance_value`).
+    pub value: f32,
 }
 
 impl Instance {
     pub fn identity() -> Self {
-        Self { matrix: identity(), color: [1.0; 4] }
+        Self { matrix: identity(), color: [1.0; 4], time: 0.0, value: 0.0 }
     }
 }
 
@@ -664,12 +669,12 @@ fn determinant3(m: &Mat4) -> f32 {
 
 /// Cofactor matrix of the 3x3 part (columns `b x c`, `c x a`, `a x b`): it transforms normals
 /// correctly, even with a non-uniform scale.
-fn cofactors(m: &Mat4) -> Mat3 {
+pub(crate) fn cofactors(m: &Mat4) -> Mat3 {
     let (a, b, c) = (column3(m, 0), column3(m, 1), column3(m, 2));
     [cross(b, c), cross(c, a), cross(a, b)]
 }
 
-fn apply3(m: &Mat3, v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn apply3(m: &Mat3, v: [f32; 3]) -> [f32; 3] {
     [
         m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2],
         m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2],
@@ -1039,8 +1044,8 @@ mod tests {
     fn bake_applies_instances_and_normals() {
         let g = Geometry::from_mesh(sphere(1.0, 8, 4));
         let two = g.with_other_instances(vec![
-            Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4] },
-            Instance { matrix: scale([1.0, 3.0, 1.0]), color: [1.0; 4] },
+            Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4], ..Instance::identity() },
+            Instance { matrix: scale([1.0, 3.0, 1.0]), color: [1.0; 4], ..Instance::identity() },
         ]);
         let m = two.bake().unwrap();
         assert_eq!(m.vertices.len(), 2 * g.vertex_count());
@@ -1078,7 +1083,7 @@ mod tests {
         let colored = Geometry::from_mesh(Mesh::points(vec![Vertex::default(); 2], Some(vec![[1.0, 0.0, 0.0, 1.0]; 2])));
         let plain = Geometry::from_mesh(cube([1.0; 3], 1))
             .with_splats(Some(Rc::new(one_splat_at([1.0, 0.0, 0.0]))))
-            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([0.0, 5.0, 0.0]), color: [1.0; 4] }]);
+            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([0.0, 5.0, 0.0]), color: [1.0; 4], ..Instance::identity() }]);
         let f = merge(&[&plain, &colored]).unwrap();
         let c = f.mesh.vertex_colors().unwrap();
         assert_eq!(c.len(), 48 + 2);
@@ -1099,7 +1104,7 @@ mod tests {
         let both = Geometry::from_mesh(cube([2.0; 3], 1)).with_splats(g.splats.clone());
         assert_eq!(both.local_bounds(), Some(([-1.0; 3], [1.0, 4.0, 1.0])));
         // Transform (other instances), material and bake keep the splats.
-        let moved = both.with_other_instances(vec![Instance { matrix: translation([1.0, 0.0, 0.0]), color: [1.0; 4] }]);
+        let moved = both.with_other_instances(vec![Instance { matrix: translation([1.0, 0.0, 0.0]), color: [1.0; 4], ..Instance::identity() }]);
         assert!(Rc::ptr_eq(moved.splats.as_ref().unwrap(), both.splats.as_ref().unwrap()));
         assert!(moved.with_material(Material::default()).splats.is_some());
         assert_eq!(moved.bake_splats().unwrap().unwrap().positions[0], [1.0, 4.0, 0.0]);

@@ -55,9 +55,9 @@ Autres réglages utiles :
 
 - **Matériau** : `color`, `roughness` (0 brillant, 1 mat). Une vidéo reliée à l'entrée `emission` ou `color` habille l'objet.
 - **Lumière** : `type` (Ambiante, Directionnelle, Ponctuelle), `color`, `intensity`, `direction`, `position`.
-- **Rendu 3D** : `halo` (lueur autour des objets qui brillent), `fog`, `msaa` (bords plus doux), `background`. Jusqu'à 16 objets et 4 lumières.
+- **Rendu 3D** : `halo` (lueur autour des objets qui brillent), `fog`, `msaa` (bords plus doux), `background`. Jusqu'à 4 lumières ; le nombre d'objets n'est pas limité : une nouvelle entrée `object17`, `object18`... apparaît quand les précédentes sont prises.
 
-Des Instances permettent d'afficher des centaines de copies d'un objet pour presque le prix d'une seule.
+Des Instances permettent d'afficher des centaines de copies d'un objet pour presque le prix d'une seule. Chaque copie peut avoir sa position, son décalage d'instant et sa valeur : voir [Instances](../3d-formes-texte-materiaux/#instances--une-copie-pas-comme-les-autres).
 
 ## Rétroaction
 

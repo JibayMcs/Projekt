@@ -333,7 +333,7 @@ impl Producer for ImportGltf {
         let e = ctx.params.float("scale");
         Ok(Geometry::with_instances(
             Rc::clone(&loaded.mesh),
-            vec![Instance { matrix: scale([e, e, e]), color: loaded.color }],
+            vec![Instance { matrix: scale([e, e, e]), color: loaded.color, ..Instance::identity() }],
         ))
     }
 

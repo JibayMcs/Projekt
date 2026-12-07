@@ -53,7 +53,17 @@ pub struct NodeKindDef {
     /// otherwise: the channels then depend on the node parameters, or on a runtime computation).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub channels: Vec<String>,
+    /// Prefix of the numbered input family that grows with its use (empty: none). The kind
+    /// declares `<prefix>1` to `<prefix>N`; `<prefix>N+1` and the following ones exist too
+    /// (up to [`MAX_NUMBERED_INPUTS`]) and are presented one after the last linked one
+    /// (see [`crate::Graph::inputs_of`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub growing_input: String,
 }
+
+/// Highest number of an input of a growing family: only a guard against absurd port names, a
+/// scene is bounded by memory long before it.
+pub const MAX_NUMBERED_INPUTS: u32 = 4096;
 
 impl NodeKindDef {
     /// Empty definition, to be completed with the `with_*` methods. The label is the text of
@@ -70,7 +80,30 @@ impl NodeKindDef {
             framing: None,
             structural: false,
             channels: vec![],
+            growing_input: String::new(),
         }
+    }
+
+    /// Adds a growing family of optional inputs, `<prefix>1` to `<prefix><shown>` declared (see
+    /// [`NodeKindDef::growing_input`]). A kind has at most one family.
+    pub fn with_growing_inputs(mut self, prefix: &str, type_: PortType, shown: u32) -> Self {
+        self.growing_input = prefix.into();
+        for i in 1..=shown {
+            self = self.with_optional_input(&format!("{prefix}{i}"), type_);
+        }
+        self
+    }
+
+    /// Number of the input `name` in the growing family (`object17`: 17), `None` if it is not
+    /// part of it.
+    pub fn growing_index(&self, name: &str) -> Option<u32> {
+        if self.growing_input.is_empty() {
+            return None;
+        }
+        let digits = name.strip_prefix(self.growing_input.as_str())?;
+        // Canonical writing only: neither `object017` nor `object+1`.
+        let i: u32 = digits.parse().ok().filter(|i| (1..=MAX_NUMBERED_INPUTS).contains(i))?;
+        (i.to_string() == digits).then_some(i)
     }
 
     /// Declares a channel published by the kind (Channels node with fixed names).

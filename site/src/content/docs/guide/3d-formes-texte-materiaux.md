@@ -47,6 +47,31 @@ Le **Matériau** (`geometry.material`) gagne un `render_mode` :
 
 Le **Matériau par shader** (`geometry.shader_material`) écrit la surface en WGSL. Le paramètre `code` contient la fonction `material(s: Surface) -> vec4<f32>` ; `p1` à `p8` et `c1`, `c2` sont réglables et modulables comme dans le nœud Shader. `emissive` donne la lumière propre de la surface. Les entrées `color`, `emission` et `displacement` acceptent des textures.
 
+## Instances : une copie pas comme les autres
+
+Le nœud **Instances** (`geometry.instances`) copie une géométrie des centaines de fois, pour presque le prix d'une seule. Pour un mur d'écrans ou une foule, c'est bien plus léger qu'un objet par copie.
+
+**Placer les copies librement.** Mettez `layout` sur **Points** et reliez une géométrie à l'entrée `points` (un OBJ ou un nuage de points importé, par exemple) : il y a une copie par point. `point_normal` oriente chaque copie selon la normale du point, `point_color` lui donne sa couleur.
+
+**Donner à chaque copie son instant et sa valeur.**
+
+- `time_step` décale chaque copie de la précédente, en secondes ;
+- `value` est un nombre libre, commun à toutes les copies ;
+- les entrées `times` et `values` reçoivent des canaux : le premier canal va à la première copie, le deuxième à la deuxième, et ainsi de suite (ils reprennent au début s'il en manque) ;
+- avec des points, `point_value` et `point_time` lisent en plus une donnée du point (U, V ou une couleur).
+
+**Les lire dans le matériau.** Dans le **Matériau par shader**, la surface `s` contient `s.instance_index` (le numéro de la copie, à partir de 0), `s.instance_time` (son décalage en secondes) et `s.instance_value` (sa valeur).
+
+```wgsl
+fn material(s: Surface) -> vec4<f32> {
+    // Une teinte par copie, qui clignote à son propre instant.
+    let hue = f32(s.instance_index) * 0.13;
+    let color = 0.5 + 0.5 * cos(6.283 * (vec3<f32>(hue) + vec3<f32>(0.0, 0.33, 0.67)));
+    emissive = color * (0.5 + 0.5 * sin(3.0 * (s.temps + s.instance_time)));
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+}
+```
+
 ## Profondeur et occlusion ambiante
 
 Le **Rendu 3D** a une seconde sortie `depth` : la distance de chaque pixel, de 0 (plan proche) à 1 (plan lointain). Elle sert au **Flou par luminance** (profondeur de champ) ou à l'**Occlusion ambiante** (`texture.ssao`) :

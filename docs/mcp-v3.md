@@ -205,7 +205,8 @@ sinon) ; le paramètre interne ne change pas. Les mêmes opérations existent da
  "light": true}
 ```
 
-Formes : `sphere`, `cube`, `cylinder`, `torus`, `plane` (16 objets au plus). L'outil crée le Rendu 3D
+Formes : `sphere`, `cube`, `cylinder`, `torus`, `plane` (autant d'objets que voulu ; pour des copies d'une même forme, un nœud Instances
+coûte moins). L'outil crée le Rendu 3D
 (relié à une sortie écran), la Caméra 3D, une lumière directionnelle (sauf `"light": false`), et pour
 chaque objet une forme, une Transformation (position) et un Matériau (couleur, rugosité, émission) relié
 au Rendu. Réponse : `{"render", "output", "camera", "light", "objects": [{"shape", "transform",

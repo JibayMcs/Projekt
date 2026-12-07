@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use projekt_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::{Command, Graph, GraphError, Link, Node, NodeId, ParamDef, ParamValue, PortDef, PortRef, PortType, registry};
+use crate::{Command, Graph, GraphError, Link, MAX_NUMBERED_INPUTS, Node, NodeId, NodeKindDef, ParamDef, ParamValue, PortDef, PortRef, PortType, registry};
 
 /// Kind of a component.
 pub const KIND_COMPONENT: &str = "component";
@@ -242,8 +242,28 @@ impl Graph {
                 .collect(),
             KIND_OUTPUT => vec![PortDef { name: PORT_INNER_OUTPUT.into(), type_: self.port_type(id), optional: true }],
             KIND_INPUT => vec![],
-            k => registry().get(k).map(|d| d.inputs.clone()).unwrap_or_default(),
+            k => {
+                let Some(def) = registry().get(k) else { return vec![] };
+                let mut ports = def.inputs.clone();
+                self.grow_inputs(id, def, &mut ports);
+                ports
+            }
         }
+    }
+
+    /// Appends, after the declared inputs of the growing family of `def`, those up to one past
+    /// the last linked one, once all the declared ones are in use up to the last.
+    fn grow_inputs(&self, id: NodeId, def: &NodeKindDef, ports: &mut Vec<PortDef>) {
+        let Some(last) = ports.iter().rposition(|p| def.growing_index(&p.name).is_some()) else { return };
+        let Some(declared) = def.growing_index(&ports[last].name) else { return };
+        let linked = self.links().filter(|l| l.to.node == id).filter_map(|l| def.growing_index(&l.to.port)).max().unwrap_or(0);
+        if linked < declared {
+            return;
+        }
+        let type_ = ports[last].type_;
+        let added = (declared + 1..=(linked + 1).min(MAX_NUMBERED_INPUTS))
+            .map(|i| PortDef { name: format!("{}{i}", def.growing_input), type_, optional: true });
+        ports.splice(last + 1..last + 1, added);
     }
 
     /// Outputs of the node `id` as it presents them (see [`Graph::inputs_of`]).
