@@ -121,6 +121,16 @@ impl From<GraphError> for EngineError {
     }
 }
 
+/// Steps of the walk of a frame in [`Engine::evaluate`]: a node is started (its bound parameter
+/// sources first), then resolved (its bound parameters are known, its needed inputs are started),
+/// then evaluated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Start,
+    Resolve,
+    Evaluate,
+}
+
 /// What an evaluation did.
 #[derive(Debug, Clone, Default)]
 pub struct EvalReport {
@@ -722,14 +732,8 @@ impl Engine {
 
     /// Evaluates the nodes needed by `outputs` at instant `time` (seconds).
     pub fn evaluate(&mut self, graph: &Graph, time: f32, outputs: &[NodeId]) -> Result<EvalReport, EngineError> {
+        // Validation (cycles, unknown nodes) and the nodes that may run: the frame walks a subset.
         let order = graph.evaluation_order(outputs)?;
-        // A node that is no longer evaluated has no current GPU cost: its last cost is cleared.
-        let evaluated_ids: HashSet<NodeId> = order.iter().copied().collect();
-        for (id, e) in self.states.iter_mut() {
-            if !evaluated_ids.contains(id) {
-                e.gpu = None;
-            }
-        }
         let project = self.forced_resolution.unwrap_or(graph.resolution());
         self.resolution = project;
         let ableton_changed = std::mem::take(&mut self.ableton_changed);
@@ -762,38 +766,80 @@ impl Engine {
         let mut frame_timing = None;
         let mut timing_started = false;
 
-        for id in order {
+        // The frame is walked from the outputs (see `Stage`): a node is evaluated once the nodes it
+        // reads are done, and only the inputs its operator needs are walked (`Operator::needed_inputs`).
+        // A node reached only through an input left out is not evaluated, and keeps its state.
+        let mut stack: Vec<(NodeId, Stage)> =
+            outputs.iter().rev().filter(|s| !graph.is_structural(**s)).map(|s| (*s, Stage::Start)).collect();
+        let mut started: HashSet<NodeId> = HashSet::new();
+        let mut walked: HashSet<NodeId> = HashSet::new();
+        let mut resolutions: HashMap<NodeId, (BTreeMap<String, ParamValue>, Option<String>)> = HashMap::new();
+        while let Some((id, stage)) = stack.pop() {
+            match stage {
+                Stage::Start => {
+                    // Bound parameters are read from their sources: those come first.
+                    if started.insert(id)
+                        && let Some(node) = graph.node(id)
+                    {
+                        stack.push((id, Stage::Resolve));
+                        stack.extend(node.bindings.values().map(|l| (l.source, Stage::Start)));
+                    }
+                    continue;
+                }
+                Stage::Resolve => {
+                    let Some(node) = graph.node(id) else { continue };
+                    let def = registry().get(&node.kind);
+                    // Bound parameters: value of the source channel (scale, offset, range), otherwise base.
+                    // The sources are done, so their channels are those of this frame.
+                    let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
+                    let mut warnings: Vec<String> = Vec::new();
+                    for (param, l) in &node.bindings {
+                        let Some(base) = node.params.get(param).cloned().or_else(|| {
+                            def.and_then(|k| k.param(param)).map(|p| p.default.clone())
+                        }) else {
+                            continue;
+                        };
+                        let channel = self
+                            .states
+                            .get(&l.source)
+                            .and_then(|e| e.channels.iter().find(|(n, _)| *n == l.channel))
+                            .map(|(_, v)| *v);
+                        match channel {
+                            Some(v) => {
+                                let pd = def.and_then(|k| k.param(param));
+                                resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
+                            }
+                            None => warnings.push(projekt_i18n::t!(
+                                "engine.error.channel_not_found",
+                                param = param,
+                                channel = l.channel,
+                                node = l.source.0
+                            )),
+                        }
+                    }
+                    let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
+                    let state = self.states.entry(id).or_insert_with(|| NodeState::new(&node.kind, &self.device));
+                    let params = Params::new(node, def).with_resolved(&resolved);
+                    let needed = state.operator.as_ref().and_then(|op| op.needed_inputs(&params));
+                    let ports = graph.effective_input_ports(id);
+                    resolutions.insert(id, (resolved, warning));
+                    stack.push((id, Stage::Evaluate));
+                    // Keys are the ports of this node (`input_0`...), values the sources.
+                    stack.extend(
+                        ports
+                            .iter()
+                            .filter(|(port, _)| needed.as_ref().is_none_or(|n| n.contains(port)))
+                            .map(|(_, src)| (src.node, Stage::Start)),
+                    );
+                    continue;
+                }
+                Stage::Evaluate => {}
+            }
             pending.remove(&id);
+            walked.insert(id);
             let node = graph.node(id).expect("node from the topological order");
             let def = registry().get(&node.kind);
-            // Bound parameters: value of the source channel (scale, offset, range), otherwise base.
-            let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
-            let mut warnings: Vec<String> = Vec::new();
-            for (param, l) in &node.bindings {
-                let Some(base) = node.params.get(param).cloned().or_else(|| {
-                    def.and_then(|k| k.param(param)).map(|p| p.default.clone())
-                }) else {
-                    continue;
-                };
-                let channel = self
-                    .states
-                    .get(&l.source)
-                    .and_then(|e| e.channels.iter().find(|(n, _)| *n == l.channel))
-                    .map(|(_, v)| *v);
-                match channel {
-                    Some(v) => {
-                        let pd = def.and_then(|k| k.param(param));
-                        resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
-                    }
-                    None => warnings.push(projekt_i18n::t!(
-                        "engine.error.channel_not_found",
-                        param = param,
-                        channel = l.channel,
-                        node = l.source.0
-                    )),
-                }
-            }
-            let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
+            let (resolved, warning) = resolutions.remove(&id).expect("resolved before its evaluation");
             let params = Params::new(node, def).with_resolved(&resolved);
             // Inputs of the flattened graph: component ports are traversed, without copying.
             let ports: BTreeMap<String, projekt_graph::PortRef> = graph.effective_input_ports(id);
@@ -980,6 +1026,12 @@ impl Engine {
             }
             self.states.insert(id, state);
             report.recomputed.push(id);
+        }
+        // A node the frame did not walk (no output needs it) has no current GPU cost: its last one is cleared.
+        for (id, e) in self.states.iter_mut() {
+            if !walked.contains(id) {
+                e.gpu = None;
+            }
         }
         if report.recomputed.iter().any(|id| self.states.get(id).is_some_and(|e| e.kind == "output.screen")) {
             let now = Instant::now();
