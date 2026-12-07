@@ -214,6 +214,7 @@ mod tests {
             framing: None,
             structural: false,
             channels: vec![],
+            growing_input: String::new(),
         });
         assert_eq!(def.outputs[0].name, OUTPUT);
         assert_eq!(def.outputs[0].type_, PortType::Channels);

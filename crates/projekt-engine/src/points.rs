@@ -458,7 +458,7 @@ mod tests {
     fn mixed() -> Geometry {
         cloud(3)
             .with_splats(Some(Rc::new(splats(2))))
-            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4] }])
+            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4], ..Instance::identity() }])
     }
 
     #[test]

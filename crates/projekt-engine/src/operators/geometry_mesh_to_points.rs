@@ -373,8 +373,8 @@ mod tests {
         let plain = Geometry::with_instances(
             Rc::new(two_squares()),
             vec![
-                Instance { matrix: translation([0.0, 0.0, 1.0]), color: [1.0, 0.0, 0.0, 1.0] },
-                Instance { matrix: translation([0.0, 0.0, 2.0]), color: [0.0, 1.0, 0.0, 1.0] },
+                Instance { matrix: translation([0.0, 0.0, 1.0]), color: [1.0, 0.0, 0.0, 1.0], ..Instance::identity() },
+                Instance { matrix: translation([0.0, 0.0, 2.0]), color: [0.0, 1.0, 0.0, 1.0], ..Instance::identity() },
             ],
         );
         let out = mesh_to_points(&plain, sampling(1000)).unwrap();
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn many_instances_are_still_weighted_by_their_size() {
         let mut instances = vec![Instance::identity(); 1000];
-        instances.extend(vec![Instance { matrix: crate::geometry::scale([3.0; 3]), color: [0.0, 0.0, 0.0, 1.0] }; 1000]);
+        instances.extend(vec![Instance { matrix: crate::geometry::scale([3.0; 3]), color: [0.0, 0.0, 0.0, 1.0], ..Instance::identity() }; 1000]);
         let mesh = cube([1.0; 3], 20);
         assert!(mesh.triangle_count() * instances.len() > MAX_EXACT_PAIRS);
         let out = mesh_to_points(&Geometry::with_instances(Rc::new(mesh), instances), sampling(20_000)).unwrap();

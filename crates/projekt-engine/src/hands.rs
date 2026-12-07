@@ -1533,6 +1533,7 @@ mod tests {
             framing: None,
             structural: false,
             channels: vec![],
+            growing_input: String::new(),
         });
         let mut node = projekt_graph::Node {
             id: NodeId(1),

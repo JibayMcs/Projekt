@@ -889,7 +889,14 @@ impl Graph {
 
     fn port_def(&self, p: &PortRef, output: bool) -> Result<crate::PortType, GraphError> {
         let n = self.nodes.get(&p.node).ok_or(GraphError::UnknownNode(p.node))?;
-        registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        // An input of a growing family exists even before it is presented (loading, undo, MCP).
+        if !output
+            && def.growing_index(&p.port).is_some()
+            && let Some(first) = def.inputs.iter().find(|d| def.growing_index(&d.name).is_some())
+        {
+            return Ok(first.type_);
+        }
         let ports = if output { self.outputs_of(p.node) } else { self.inputs_of(p.node) };
         ports
             .into_iter()

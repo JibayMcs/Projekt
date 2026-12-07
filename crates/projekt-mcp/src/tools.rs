@@ -300,7 +300,8 @@ pub struct SceneCamera {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SceneParams {
-    /// Objects to place in the scene (16 at most).
+    /// Objects to place in the scene. Many copies of one shape are cheaper with a
+    /// `geometry.instances` node than as separate objects.
     pub objects: Vec<SceneObject>,
     /// Camera; absent: default camera.
     pub camera: Option<SceneCamera>,
@@ -318,6 +319,7 @@ impl Tools {
         json_ok(json!({
             "node_types": crate::catalog::node_types(),
             "port_types": ["Texture", "Channels", "Geometry", "Value"],
+            "growing_inputs": "a node type with `growing_input` (e.g. \"object\" of texture.render3d) accepts <prefix>N beyond the listed inputs, with no practical limit (object17, object100...)",
             "commands": {
                 "add_node": {"kind": "id of a node type", "position": "[x, y]", "name": "optional", "ref": "local name for the following commands of the batch", "params": "{param: value}"},
                 "remove_node": {"node": "id or ref"},
@@ -1029,8 +1031,9 @@ fn color4(c: &[f32]) -> Result<[f32; 4], String> {
     }
 }
 
-/// Number of object inputs of the 3D render node.
-const MAX_SCENE_OBJECTS: usize = 16;
+/// Number of object inputs the 3D render node accepts (`object1`...): bounded by memory in
+/// practice.
+const MAX_SCENE_OBJECTS: usize = projekt_graph::MAX_NUMBERED_INPUTS as usize;
 
 fn add(kind: &str, ref_name: &str, position: [f32; 2], params: Vec<(&str, Value)>) -> McpCommand {
     McpCommand::AddNode {

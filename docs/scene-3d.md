@@ -88,8 +88,17 @@ struct Surface {
     normale: vec3<f32>,   // monde, orientée vers la caméra
     uv: vec2<f32>,
     temps: f32,           // secondes
+    instance_index: u32,  // rang de l'instance dans l'objet, à partir de 0
+    instance_time: f32,   // décalage d'instant de l'instance, en secondes
+    instance_value: f32,  // valeur libre de l'instance
 };
 ```
+
+Les trois derniers champs viennent des instances de la géométrie (voir
+[Instances](#instances-geometryinstances)). Sans instances, ils valent 0. `instance_time` est
+un décalage : l'instant propre d'une copie est `s.temps + s.instance_time`. Ils sont les mêmes
+sur toute une copie, dans les trois modes de rendu, et lisibles aussi par le Matériau shader.
+Les splats les ignorent.
 
 Exemple, une surface qui pulse :
 
@@ -120,6 +129,41 @@ Ces deux modes dessinent des copies non partagées des sommets (trois par triang
 
 Même point d'accroche que le shader de matériau, avec un contrat plus simple : `fn material(s: Surface) -> vec4<f32>` renvoie la couleur de base (les lumières s'appliquent ensuite). `p1` à `p8`, `c1` et `c2` sont les paramètres modulables du nœud ; écrire `emissive = ...` ajoute de la lumière propre. L'erreur de compilation (lignes de votre code) est portée par ce nœud. Pour le créer depuis le MCP : `create_shader` avec `language: "material"`.
 
+## Instances (`geometry.instances`)
+
+Un seul maillage, copié autant de fois qu'on veut (jusqu'à un million) et dessiné en **un
+appel**. Chaque copie porte une matrice, une couleur, un décalage d'instant (`time`) et une
+valeur libre (`value`), tous deux lus par les shaders de matériau.
+
+`layout` choisit les positions : grille, cercle, sphère, aléatoire, orbites ou **Points**.
+Cette dernière pose une copie sur chaque sommet de la géométrie reliée à `points` (ses propres
+instances comprises) : c'est le moyen de placer librement les copies (un OBJ ou un nuage de
+points importé, une sphère, une ligne...). Un maillage à triangles a des sommets doublés aux
+arêtes vives : préférez un nuage de points. Les splats de `points` sont ignorés.
+
+| Paramètre | Effet |
+|---|---|
+| `time_step` | la copie `i` est décalée de `i x time_step` secondes |
+| `value` | valeur de base de toutes les copies (modulable par un canal) |
+| `point_value`, `point_time` | Points : donnée du point ajoutée à la valeur ou au décalage : U, V, rouge, vert, bleu ou alpha (couleurs linéaires) |
+| `point_color` | Points : la copie prend la couleur de son point (multipliée par le dégradé `color` vers `end_color`) |
+| `point_normal` | Points : l'axe +Z de la copie suit la normale du point (l'emporte sur « vers le centre ») |
+
+Les entrées `times` et `values` (canaux) donnent **un canal par copie**, dans l'ordre des
+canaux : le canal `i` s'ajoute au décalage ou à la valeur de la copie `i`. S'il y a moins de
+canaux que de copies, ils reprennent au début (un seul canal sert donc à toutes). Fusion de
+canaux, Éventail ou OSC fournissent de telles listes.
+
+Le décalage d'instant déplace aussi la copie sur son orbite. Il ne décale ni les textures ni
+les déformations, calculées une fois pour tout l'objet : pour une animation propre à chaque
+copie, écrivez-la dans le shader avec `s.temps + s.instance_time`.
+
+Des nœuds Instances en série composent leurs copies : les couleurs se multiplient, les
+décalages et les valeurs s'ajoutent, et `instance_index` vaut `i x n + j` (copie `i` du dernier
+nœud, `j` parmi les `n` copies reçues). `times` et `values` d'un nœud concernent ses propres
+copies. Fusion cuit les instances dans les sommets : `instance_index`, le décalage et la valeur
+sont alors perdus.
+
 ## Lumière (`geometry.light`)
 
 | Paramètre | Effet |
@@ -134,11 +178,13 @@ de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
 
 ## Rendu 3D (`texture.render3d`)
 
-Entrées : `objet1` à `objet16` (géométries, chacune avec ses instances), `lumiere1` à
+Entrées : `object1`, `object2`... (géométries, chacune avec ses instances), `lumiere1` à
 `lumiere4`, `camera` (canaux de la Caméra 3D), `environnement` (texture équirectangulaire).
 Sortie : `sortie` (Texture, à la résolution du nœud comme tout nœud Texture).
 
-Chaque entrée objet est **un appel de dessin instancié** : un objet portant 1 000 instances
+Chaque entrée objet est **un appel de dessin (nœud Instances) coûte un appel, pas 1 000. Le nombre d'objets n'est pas limité en pratique :
+le nœud présente 16 entrées, puis une de plus à chaque fois que la dernière est reliée
+(`object17`, `object18`...). Pour des copies d'une même forme, préférez les instances.
 (nœud Instances) coûte un appel, pas 1 000. Pour plus de 16 objets distincts, multipliez les
 instances ou dessinez plusieurs rendus et mélangez-les.
 
@@ -167,7 +213,7 @@ scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatiqu
 ### Limites
 
 - Objets opaques uniquement (pas de transparence, pas d'ombres portées, pas de réflexions).
-- 16 objets, 4 lumières par rendu.
+- 4 lumières par rendu (les objets ne sont bornés que par la mémoire).
 - Le déplacement ne recalcule pas les normales lissées.
 - MSAA : 1 ou 4 échantillons (4 est garanti par WebGPU pour les formats RGBA 8 et 16 bits flottants).
 

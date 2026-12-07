@@ -38,13 +38,12 @@ use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
 use crate::deform_gpu::{MAX_PACKED_WORDS, deform_wgsl};
 use crate::material::{LightKind, Light, Material, RenderMode, ShaderKind};
-use crate::geometry::{Mesh, Vertex};
+use crate::geometry::{Instance, Mesh, Vertex};
 use crate::operator::NodeTexture;
 use crate::fullscreen::{Uniforms, header};
 use crate::render3d::{Camera, Render3dConfig, Draw, Target3d, VertexLayout, ScenePass, Render3dPipeline};
 use crate::{Context, Operator, Params, OpResult, operator};
 
-const OBJECTS_MAX: usize = 16;
 /// Diameter in pixels of the points of a point cloud whose material is not in Points mode.
 pub(crate) const CLOUD_POINT_SIZE: f32 = 2.0;
 const LIGHTS_MAX: usize = 4;
@@ -135,6 +134,11 @@ struct Surface {
     normale: vec3<f32>,
     uv: vec2<f32>,
     temps: f32,
+    // Index of the instance in the object (0 without instances), its time offset in seconds and
+    // its free value (see `geometry.instances`).
+    instance_index: u32,
+    instance_time: f32,
+    instance_value: f32,
 };
 /*PRIVATE_VARS*/
 
@@ -144,6 +148,10 @@ struct S {
     @location(1) n: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) c: vec4<f32>,
+    // Locations 4 and 5 are those of the render mode variants.
+    @location(6) @interpolate(flat) instance: u32,
+    // x: time offset, y: free value
+    @location(7) @interpolate(flat) instance_data: vec2<f32>,
     /*S_FIELDS*/
 };
 struct Output { @location(0) color: vec4<f32>, /*EMISSION_FIELD*/ };
@@ -162,8 +170,10 @@ fn vs(
     @location(5) m2: vec4<f32>,
     @location(6) m3: vec4<f32>,
     @location(7) c: vec4<f32>,
-    @location(8) vc_in: vec4<f32>,
+    @location(8) instance_data: vec2<f32>,
+    @location(9) vc_in: vec4<f32>,
     @builtin(vertex_index) vi: u32,
+    @builtin(instance_index) instance: u32,
     /*VS_PARAMS*/
 ) -> S {
     // Deformers of the geometry, in the local space of the mesh (an empty stack changes
@@ -192,6 +202,8 @@ fn vs(
     o.n = nn;
     o.uv = uv;
     o.c = c * vc;
+    o.instance = instance;
+    o.instance_data = instance_data;
     /*VS_POST*/
     return o;
 }
@@ -221,7 +233,7 @@ fn fs(i: S) -> Output {
     if obj.options.y > 0.5 {
         emission = emission * textureSampleLevel(emission_tex, smp, i.uv, 0.0).rgb;
     }
-    var s = Surface(base, emission, obj.emission.w, i.wp, n, i.uv, scene.camera.w);
+    var s = Surface(base, emission, obj.emission.w, i.wp, n, i.uv, scene.camera.w, i.instance, i.instance_data.x, i.instance_data.y);
     /*MATERIAL_CALL*/
 
     var diffuse = vec3<f32>(0.0);
@@ -726,8 +738,12 @@ impl Render3d {
             },
             VertexLayout {
                 step: wgpu::VertexStepMode::Instance,
-                stride: 80,
-                attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
+                stride: size_of::<Instance>() as u64,
+                // Matrix columns and color, then time offset and value.
+                attributes: (0..5)
+                    .map(|k| (wgpu::VertexFormat::Float32x4, k * 16))
+                    .chain([(wgpu::VertexFormat::Float32x2, std::mem::offset_of!(Instance, time) as u64)])
+                    .collect(),
             },
             VertexLayout { step: wgpu::VertexStepMode::Vertex, stride: 8, attributes: vec![(wgpu::VertexFormat::Unorm16x4, 0)] },
         ];
@@ -1168,11 +1184,15 @@ impl Operator for Render3d {
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
         let output = ctx.output_texture()?;
         let r = Settings::from_params(&ctx.params);
-        let objects: Vec<Rc<Geometry>> = (1..=OBJECTS_MAX)
-            // Deferred: the deformers run in the vertex shader (see `deform_plan`).
-            .filter_map(|i| ctx.geometry_deferred(&format!("object{i}")).cloned())
-            .filter(|g| g.light.is_none())
+        // Every linked `objectN` input, in the order of the numbers (it matters without depth
+        // test). Not baked: the deformers run in the vertex shader (see `deform_plan`).
+        let mut numbered: Vec<(u32, Rc<Geometry>)> = ctx
+            .inputs
+            .iter()
+            .filter_map(|(port, input)| Some((port.strip_prefix("object")?.parse().ok()?, input.geometry.clone()?)))
             .collect();
+        numbered.sort_by_key(|(i, _)| *i);
+        let objects: Vec<Rc<Geometry>> = numbered.into_iter().map(|(_, g)| g).filter(|g| g.light.is_none()).collect();
         let mut lights: Vec<Light> = (1..=LIGHTS_MAX)
             .filter_map(|i| ctx.geometry_deferred(&format!("light{i}")).and_then(|g| g.light))
             .collect();
@@ -1298,6 +1318,62 @@ mod tests {
             assert_eq!(pixel(&e, r, 32, 18), [255, 0, 0, 255], "the near sphere must hide the far one");
             assert_eq!(pixel(&e, r, 1, 1), [0, 0, 255, 255], "the background stays blue");
         }
+    }
+
+    #[test]
+    fn a_scene_of_a_hundred_objects_renders_in_the_order_of_the_inputs() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let r = render_node(&mut g);
+        // Without depth test the last object covers: `object100` must be drawn after `object99`,
+        // not between `object10` and `object11` as the names would sort.
+        param(&mut g, r, "depth", ParamValue::Bool(false));
+        for i in 1..=100 {
+            let (position, color) = match i {
+                57 => ([2.0, 0.0, 0.0], [0.0, 1.0, 0.0, 1.0]),
+                100 => ([0.0; 3], [1.0, 1.0, 1.0, 1.0]),
+                _ => ([0.0; 3], [1.0, 0.0, 0.0, 1.0]),
+            };
+            let o = emissive_object(&mut g, position, color);
+            link(&mut g, o, r, &format!("object{i}"));
+        }
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        assert_eq!(e.error(r), None);
+        assert_eq!(pixel(&e, r, 32, 18), [255, 255, 255, 255], "object100 is drawn last");
+        assert_eq!(pixel(&e, r, 48, 18), [0, 255, 0, 255], "object57 is drawn");
+    }
+
+    #[test]
+    fn a_material_shader_reads_the_index_value_and_time_of_each_instance() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let sphere = add_node(&mut g, "geometry.sphere");
+        let copies = add_node(&mut g, "geometry.instances");
+        link(&mut g, sphere, copies, "input");
+        for (p, v) in [("grid_x", 3), ("grid_z", 1)] {
+            param(&mut g, copies, p, ParamValue::Int(v));
+        }
+        param(&mut g, copies, "scale", ParamValue::Float(0.7));
+        param(&mut g, copies, "time_step", ParamValue::Float(0.5));
+        // Channels 0, 0, 1: one per copy.
+        let fan = add_node(&mut g, "channels.fan");
+        param(&mut g, fan, "count", ParamValue::Int(3));
+        param(&mut g, fan, "index", ParamValue::Float(2.0));
+        g.apply(projekt_graph::Command::Connect { from: (fan, "output".into()), to: (copies, "values".into()) }).unwrap();
+        let m = add_node(&mut g, "geometry.shader_material");
+        link(&mut g, copies, m, "geometry");
+        param(&mut g, m, "code", ParamValue::Text(
+            "fn material(s: Surface) -> vec4<f32> {\n    emissive = vec3<f32>(f32(s.instance_index) * 0.5, s.instance_value, s.instance_time);\n    return vec4<f32>(0.0, 0.0, 0.0, 1.0);\n}".into(),
+        ));
+        let r = render_node(&mut g);
+        link(&mut g, m, r, "object1");
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        assert_eq!(e.error(m), None);
+        assert_eq!(e.error(r), None);
+        assert_eq!(pixel(&e, r, 16, 18), [0, 0, 0, 255], "instance 0");
+        let middle = pixel(&e, r, 32, 18);
+        assert!((127..=128).contains(&middle[0]) && middle[1] == 0 && (127..=128).contains(&middle[2]), "instance 1: {middle:?}");
+        assert_eq!(pixel(&e, r, 48, 18), [255, 255, 255, 255], "instance 2");
     }
 
     #[test]
@@ -2000,7 +2076,7 @@ mod tests {
     fn instances_place_and_scale_the_splats() {
         let Some(e) = engine() else { return };
         let cloud = Rc::new(splat([0.0; 3], 0.1, 1.0, [1.0, 1.0, 1.0]));
-        let instance = |m| crate::geometry::Instance { matrix: m, color: [1.0, 0.0, 0.0, 1.0] };
+        let instance = |m| crate::geometry::Instance { matrix: m, color: [1.0, 0.0, 0.0, 1.0], ..crate::geometry::Instance::identity() };
         let g = Geometry::with_instances(Rc::new(crate::geometry::Mesh::new(Vec::new(), Vec::new())), vec![
             instance(crate::geometry::translation([1.5, 0.0, 0.0])),
             instance(crate::geometry::trs_matrix([-1.5, 0.0, 0.0], [0.0, 0.0, 45.0], [3.0; 3])),
@@ -2544,7 +2620,7 @@ mod tests {
                             let radius = 1.0 + 7.0 * ((i as f32 + 1.0) / (objects * per_object) as f32).sqrt();
                             crate::geometry::Instance {
                                 matrix: crate::geometry::translation([radius * a.cos(), (i % 7) as f32 * 0.3 - 1.0, radius * a.sin()]),
-                                color: [1.0; 4],
+                                ..crate::geometry::Instance::identity()
                             }
                         })
                         .collect();

@@ -440,7 +440,7 @@ impl Preview {
             },
             VertexLayout {
                 step: wgpu::VertexStepMode::Instance,
-                stride: 80,
+                stride: size_of::<crate::geometry::Instance>() as u64,
                 attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
             },
         ];
@@ -508,7 +508,7 @@ impl Preview {
             },
             VertexLayout {
                 step: wgpu::VertexStepMode::Instance,
-                stride: 80,
+                stride: size_of::<crate::geometry::Instance>() as u64,
                 attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
             },
         ];
