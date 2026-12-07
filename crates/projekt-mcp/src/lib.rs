@@ -11,6 +11,7 @@ mod commands;
 mod gpu_memory;
 mod history;
 mod server;
+mod simulation;
 mod tools;
 
 use std::path::PathBuf;
@@ -26,6 +27,9 @@ pub use channels::{ChannelValue, NodeChannels, channels_report, produces_channel
 pub use commands::{BatchResult, CommandError, CreatedId, McpCommand, McpNode, McpPort, apply_commands, value_json};
 pub use gpu_memory::{MemoryEntry, gpu_memory_json, mb as memory_mb};
 pub use history::{REDO_REFUSED, UNDO_REFUSED, redo_from_mcp, undo_from_mcp};
+pub use simulation::{
+    BPM_RANGE, Keys, LINK_SLOTS, LinkSlot, LinkSource, MAX_WARMUP, SLOT_CHANNELS, SimulationOptions, ValuesError, parse_values,
+};
 pub use server::{DEFAULT_PORT, McpServer, PORT_VAR, Wakeup, default_port, port_from, start, start_with_wakeup};
 
 /// Largest side (in pixels) of a snapshot when the caller gives none.
@@ -94,7 +98,8 @@ pub struct PreviewState {
 }
 
 /// Instant of a render outside the visible state (`snapshot_at`): a project time in seconds, or
-/// a position of the Ableton transport in quarter notes (same conversion as `--snapshot-position`).
+/// a position of the Ableton transport in quarter notes (same conversion as `--snapshot-position`,
+/// at the tempo of the render).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum Instant {
     /// Project time, in seconds.
@@ -111,6 +116,8 @@ pub struct SnapshotRequest {
     pub instant: Instant,
     /// Longest side of the image (already bounded by the tool).
     pub max_size: u32,
+    /// Tempo, Projekt Link slots and warmup (already checked by the tool).
+    pub options: SimulationOptions,
 }
 
 /// Transport action of an `audio.player` node (tool `transport`).

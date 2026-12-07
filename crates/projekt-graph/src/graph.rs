@@ -835,10 +835,16 @@ impl Graph {
         l.validate()?;
         let n = self.nodes.get(&node).ok_or(GraphError::UnknownNode(node))?;
         let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        // A colour component (`c1.g`) binds the colour parameter `c1`.
+        let (base, component) = crate::split_binding_key(param);
         let pd = def
-            .param(param)
-            .ok_or_else(|| GraphError::UnknownParam { kind: n.kind.clone(), param: param.to_string() })?;
-        if !matches!(pd.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Color) {
+            .param(base)
+            .ok_or_else(|| GraphError::UnknownParam { kind: n.kind.clone(), param: base.to_string() })?;
+        let bindable = match component {
+            Some(_) => pd.type_ == ParamKind::Color,
+            None => matches!(pd.type_, ParamKind::Float | ParamKind::Int | ParamKind::Vec2 | ParamKind::Vec3 | ParamKind::Color),
+        };
+        if !bindable {
             return Err(GraphError::ParamNotBindable(param.to_string()));
         }
         let src = self.nodes.get(&l.source).ok_or(GraphError::UnknownNode(l.source))?;
@@ -883,7 +889,14 @@ impl Graph {
 
     fn port_def(&self, p: &PortRef, output: bool) -> Result<crate::PortType, GraphError> {
         let n = self.nodes.get(&p.node).ok_or(GraphError::UnknownNode(p.node))?;
-        registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        // An input of a growing family exists even before it is presented (loading, undo, MCP).
+        if !output
+            && def.growing_index(&p.port).is_some()
+            && let Some(first) = def.inputs.iter().find(|d| def.growing_index(&d.name).is_some())
+        {
+            return Ok(first.type_);
+        }
         let ports = if output { self.outputs_of(p.node) } else { self.inputs_of(p.node) };
         ports
             .into_iter()

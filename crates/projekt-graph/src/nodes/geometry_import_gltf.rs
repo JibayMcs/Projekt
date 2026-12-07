@@ -1,4 +1,4 @@
-//! glTF import: meshes (and base color texture) of a `.gltf` or `.glb` file.
+//! glTF import: meshes (with their textures) of a `.gltf` or `.glb` file.
 
 use super::geometry_common::{with_preview, float_param, new_node};
 use crate::{NodeKindDef, ParamDef, ParamValue, define_node};
@@ -10,7 +10,10 @@ fn definition() -> NodeKindDef {
                 "file",
                 ParamValue::Text(String::new()),
             ))
-            .with_param(float_param("scale", 1.0, 0.0001, 10000.0)),
+            .with_param(float_param("scale", 1.0, 0.0001, 10000.0))
+            // Name filters (comma-separated, `*` wildcard); empty: the whole scene.
+            .with_param(ParamDef::new("mesh_filter", ParamValue::Text(String::new())))
+            .with_param(ParamDef::new("material_filter", ParamValue::Text(String::new()))),
     )
 }
 

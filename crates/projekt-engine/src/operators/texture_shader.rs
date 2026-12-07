@@ -13,8 +13,8 @@ use crate::{Context, Operator, Params, FullscreenPipeline, OpResult, Uniforms, o
 ///   left), like the registry's default code; the legacy `fn effect(uv)` is still accepted
 ///   through [`EFFECT_ADAPTER`];
 /// - `t` is the time in seconds, it is `u.q.x`; the preamble passes it on every frame;
-/// - `p1`..`p8` are the node parameters (`u.p.x`..`u.p.w`, then `u.r.x`..`u.r.w`), `c1` and
-///   `c2` its two RGBA colors (`u.s`, `u.t`), `a` and `b` the inputs,
+/// - `p1`..`p16` are the node parameters (`u.p`, `u.r`, then `u.v` and `u.w`, four each), `c1`
+///   and `c2` its two RGBA colors (`u.s`, `u.t`), `a`, `b`, `c` and `d` the inputs,
 ///   `smp` the sampler and `sample_texture(tex, uv)` reads a texture;
 /// - `u` (uniforms) is visible to the code: reading the time through `u.q` is recognized as
 ///   a time dependency (see [`uses_time`]).
@@ -27,6 +27,14 @@ var<private> p5: f32;
 var<private> p6: f32;
 var<private> p7: f32;
 var<private> p8: f32;
+var<private> p9: f32;
+var<private> p10: f32;
+var<private> p11: f32;
+var<private> p12: f32;
+var<private> p13: f32;
+var<private> p14: f32;
+var<private> p15: f32;
+var<private> p16: f32;
 var<private> c1: vec4<f32>;
 var<private> c2: vec4<f32>;
 
@@ -44,6 +52,14 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
     p6 = u.r.y;
     p7 = u.r.z;
     p8 = u.r.w;
+    p9 = u.v.x;
+    p10 = u.v.y;
+    p11 = u.v.z;
+    p12 = u.v.w;
+    p13 = u.w.x;
+    p14 = u.w.y;
+    p15 = u.w.z;
+    p16 = u.w.w;
     c1 = u.s;
     c2 = u.t;
     return image(in.uv, u.q.x);
@@ -56,7 +72,7 @@ const EFFECT_ADAPTER: &str = r#"
 fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return effect(uv); }
 "#;
 
-const INPUTS: &[&str] = &["a", "b"];
+const INPUTS: &[&str] = &["a", "b", "c", "d"];
 
 /// Assembles the complete module of a shader node.
 fn shader_source(user_code: &str) -> String {
@@ -131,11 +147,13 @@ impl Operator for Shader {
             r: [p("p5"), p("p6"), p("p7"), p("p8")],
             s: ctx.params.color("c1"),
             t: ctx.params.color("c2"),
+            v: [p("p9"), p("p10"), p("p11"), p("p12")],
+            w: [p("p13"), p("p14"), p("p15"), p("p16")],
             globals: [ctx.time, output.width as f32, output.height as f32, ctx.dt],
-            ..Default::default()
         };
-        let (va, vb) = (ctx.view_or_empty("a"), ctx.view_or_empty("b"));
-        ctx.draw(pipeline, &output.view, &u, &[&va, &vb]);
+        let views: Vec<wgpu::TextureView> = INPUTS.iter().map(|name| ctx.view_or_empty(name)).collect();
+        let refs: Vec<&wgpu::TextureView> = views.iter().collect();
+        ctx.draw(pipeline, &output.view, &u, &refs);
         Ok(OpResult::Image)
     }
 }

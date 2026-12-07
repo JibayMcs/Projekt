@@ -4599,7 +4599,7 @@
     },
     {
       "category": "Canaux",
-      "description": "Opérations sur des canaux (somme, produit, min, max...).",
+      "description": "Opérations sur des canaux (somme, produit, min, max...). Les canaux de b s'associent par nom, par position ou à un seul canal.",
       "id": "channels.math",
       "inputs": [
         {
@@ -4697,6 +4697,33 @@
           "max": null,
           "min": null,
           "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Par nom (canal de même nom, sinon le premier)",
+            "Par position (i-ème avec i-ème)",
+            "Un canal de b pour tous"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "association",
+          "label": "Association avec b",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "b_channel",
+          "label": "Canal de b (mode Un canal de b ; vide = premier canal)",
+          "max": null,
+          "min": null,
+          "type": "Text",
           "unit": null
         }
       ]
@@ -8261,7 +8288,7 @@
     },
     {
       "category": "Geometrie",
-      "description": "Déplace les sommets d'une géométrie : bruit 3D (le long de la normale ou libre), torsion et flexion autour d'un axe, gonflement. Les normales sont recalculées.",
+      "description": "Déplace les sommets d'une géométrie : bruit 3D (le long de la normale ou libre), torsion et flexion autour d'un axe, gonflement, ou onde radiale (anneaux depuis un centre) ou plane (sinus le long d'un axe) appliquée sur le GPU aux points. Les normales sont recalculées en mode bruit, torsion, flexion.",
       "id": "geometry.deform",
       "inputs": [
         {
@@ -8284,6 +8311,21 @@
         }
       ],
       "params": [
+        {
+          "choices": [
+            "Bruit, torsion, flexion, gonflement",
+            "Onde"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "mode",
+          "label": "Mode",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
         {
           "default": {
             "Float": 0.0
@@ -8405,6 +8447,143 @@
           "label": "Gonflement (distance le long de la normale)",
           "max": 100.0,
           "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Radiale (anneaux depuis un centre)",
+            "Plane (sinus le long d'un axe)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "wave_shape",
+          "label": "Forme de l'onde",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "center",
+          "label": "Centre (onde radiale, origine de la phase)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "axis",
+          "label": "Axe de propagation (onde plane)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          "id": "direction",
+          "label": "Direction du déplacement (nulle : radiale, ou l'axe en onde plane)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "wavelength",
+          "label": "Longueur d'onde",
+          "max": 10000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "phase",
+          "label": "Phase",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "speed",
+          "label": "Vitesse de propagation (par seconde)",
+          "max": 10000.0,
+          "min": -10000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.20000000298023224
+          },
+          "id": "amplitude",
+          "label": "Amplitude",
+          "max": 10000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "attenuation",
+          "label": "Atténuation avec la distance (0 : aucune)",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "impulse",
+          "label": "Impulsion (un seul anneau au lieu d'un train)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "ring_width",
+          "label": "Largeur de l'anneau (impulsion)",
+          "max": 10000.0,
+          "min": 0.0010000000474974513,
           "type": "Float",
           "unit": null
         },
@@ -8656,6 +8835,28 @@
           "max": 10000.0,
           "min": 0.00009999999747378752,
           "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "mesh_filter",
+          "label": "Maillages ou nœuds à garder (noms, * ; vide : tous)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "material_filter",
+          "label": "Matériaux à garder (noms, * ; vide : tous)",
+          "max": null,
+          "min": null,
+          "type": "Text",
           "unit": null
         },
         {
@@ -9243,13 +9444,28 @@
     },
     {
       "category": "Geometrie",
-      "description": "Répète une géométrie en grille, cercle ou aléatoire.",
+      "description": "Répète une géométrie en grille, cercle, aléatoire ou sur des points.",
       "id": "geometry.instances",
       "inputs": [
         {
           "name": "input",
           "optional": false,
           "type": "Geometry"
+        },
+        {
+          "name": "points",
+          "optional": true,
+          "type": "Geometry"
+        },
+        {
+          "name": "times",
+          "optional": true,
+          "type": "Channels"
+        },
+        {
+          "name": "values",
+          "optional": true,
+          "type": "Channels"
         }
       ],
       "label": "Instances",
@@ -9272,14 +9488,15 @@
             "Cercle",
             "Sphère",
             "Aléatoire",
-            "Orbites"
+            "Orbites",
+            "Points (entrée points)"
           ],
           "default": {
             "Int": 0
           },
           "id": "layout",
           "label": "Disposition",
-          "max": 4.0,
+          "max": 5.0,
           "min": 0.0,
           "type": "Int",
           "unit": null
@@ -9495,6 +9712,90 @@
           "min": 0.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "time_step",
+          "label": "Décalage d'instant entre deux copies (secondes)",
+          "max": 3600.0,
+          "min": -3600.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "value",
+          "label": "Valeur libre de chaque copie (s.instance_value)",
+          "max": 1000000.0,
+          "min": -1000000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Aucune",
+            "U",
+            "V",
+            "Rouge",
+            "Vert",
+            "Bleu",
+            "Alpha"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "point_value",
+          "label": "Points : donnée ajoutée à la valeur",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Aucune",
+            "U",
+            "V",
+            "Rouge",
+            "Vert",
+            "Bleu",
+            "Alpha"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "point_time",
+          "label": "Points : donnée ajoutée au décalage d'instant (secondes)",
+          "max": 6.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "point_color",
+          "label": "Points : colorer chaque copie comme son point",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "point_normal",
+          "label": "Points : tourner les copies selon la normale",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
         },
         {
           "choices": [
@@ -9908,6 +10209,26 @@
         },
         {
           "name": "displacement",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex1",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex2",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex3",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex4",
           "optional": true,
           "type": "Texture"
         }
@@ -11870,7 +12191,7 @@
     },
     {
       "category": "Geometrie",
-      "description": "Matériau écrit en WGSL : fn material(s: Surface) -> vec4<f32> renvoie la couleur de base de la surface (les lumières s'appliquent ensuite). p1 à p8, c1, c2 et la variable emissive (lumière propre) sont disponibles. L'erreur de compilation s'affiche sur le nœud.",
+      "description": "Matériau écrit en WGSL : fn material(s: Surface) -> vec4<f32> renvoie la couleur de base de la surface (les lumières s'appliquent ensuite). p1 à p8, c1, c2 et la variable emissive (lumière propre) sont disponibles. Les textures color_tex, emission_tex, displacement_tex et tex1 à tex4 se lisent avec sample_tex(tex1, s.uv). L'erreur de compilation s'affiche sur le nœud.",
       "id": "geometry.shader_material",
       "inputs": [
         {
@@ -11890,6 +12211,26 @@
         },
         {
           "name": "displacement",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex1",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex2",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex3",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "tex4",
           "optional": true,
           "type": "Texture"
         }
@@ -16174,6 +16515,16 @@
           "name": "b",
           "optional": true,
           "type": "Texture"
+        },
+        {
+          "name": "c",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "d",
+          "optional": true,
+          "type": "Texture"
         }
       ],
       "label": "GLSL",
@@ -16279,6 +16630,94 @@
           },
           "id": "p8",
           "label": "Paramètre 8",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p9",
+          "label": "Paramètre 9",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p10",
+          "label": "Paramètre 10",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p11",
+          "label": "Paramètre 11",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p12",
+          "label": "Paramètre 12",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p13",
+          "label": "Paramètre 13",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p14",
+          "label": "Paramètre 14",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p15",
+          "label": "Paramètre 15",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p16",
+          "label": "Paramètre 16",
           "max": null,
           "min": null,
           "type": "Float",
@@ -19275,6 +19714,7 @@
     {
       "category": "Texture",
       "description": "Dessine une scène 3D (géométries, lumières, caméra) dans une texture.",
+      "growing_input": "object",
       "id": "texture.render3d",
       "inputs": [
         {
@@ -19694,6 +20134,16 @@
           "name": "b",
           "optional": true,
           "type": "Texture"
+        },
+        {
+          "name": "c",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "d",
+          "optional": true,
+          "type": "Texture"
         }
       ],
       "label": "Shader",
@@ -19799,6 +20249,94 @@
           },
           "id": "p8",
           "label": "Paramètre 8",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p9",
+          "label": "Paramètre 9",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p10",
+          "label": "Paramètre 10",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p11",
+          "label": "Paramètre 11",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p12",
+          "label": "Paramètre 12",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p13",
+          "label": "Paramètre 13",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p14",
+          "label": "Paramètre 14",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p15",
+          "label": "Paramètre 15",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p16",
+          "label": "Paramètre 16",
           "max": null,
           "min": null,
           "type": "Float",

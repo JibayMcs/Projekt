@@ -237,6 +237,8 @@ pub struct App {
     gesture: u64,
     fps: f32,
     time_rendered_ms: f32,
+    /// CPU time of the last whole frames (see `performance`).
+    frame_times: projekt_engine::RollingTimes,
     /// Chosen frame rate limit (toolbar, remembered).
     limit_frame_rate: crate::frame_rate::FrameLimit,
     /// Limit applied to the wgpu surface (to reconfigure it only on change).
@@ -461,6 +463,7 @@ impl App {
             settings: PreviewSettings { mode, clock: preview_modes::Clock::new(Instant::now()) },
             fps: 60.0,
             time_rendered_ms: 0.0,
+            frame_times: Default::default(),
             limit_frame_rate,
             limit_surface: limit_frame_rate,
             last_evaluation: Instant::now(),
@@ -780,7 +783,12 @@ impl App {
 
     /// New engine (clean states) and editor rebuilt for the current document.
     fn reset_document(&mut self) {
-        self.engine = Engine::new(self.rs.device.clone(), self.rs.queue.clone());
+        self.engine = self.engine.fresh_for_project(self.project.path.as_deref().and_then(Path::parent));
+        self.reset_editor();
+    }
+
+    /// Editor rebuilt for the current document, whose engine is already new.
+    fn reset_editor(&mut self) {
         self.previews.clear(&self.rs);
         self.mirror.reset();
         // The windows were closed (and committed) before the replacement, see `close_code_windows`.
@@ -893,6 +901,7 @@ impl App {
                 project_replaces: false,
                 settings: Some(&mut self.settings),
                 code_windows: Some(&mut self.code_windows),
+                frame_times: Some(&self.frame_times),
             };
             let n = mcp.bridge.process(&mut host);
             (host.project_replaces, n)
@@ -900,9 +909,10 @@ impl App {
         if self.settings.mode != mode_before {
             self.save_mode();
         }
-        // A project opened by an agent replaces the document: same reset as "Open".
+        // A project opened by an agent replaces the document: same reset as "Open", except the
+        // engine, which `McpHost::open` has already replaced.
         if replaces.0 {
-            self.reset_document();
+            self.reset_editor();
             let _ = self.back_up_auto();
         }
         replaces.1
@@ -969,7 +979,7 @@ impl App {
         let mut open = true;
         let mut target = None;
         egui::Window::new(projekt_i18n::t!("window.performance.title")).open(&mut open).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
-            target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps);
+            target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps, &self.frame_times);
         });
         self.window_performance = open;
         if let Some(n) = target {
@@ -2329,14 +2339,18 @@ impl App {
                 .default_open(true)
                 .show(ui, |ui| {
                     for (param, l) in &node.bindings {
-                        let label = def.param(param).map_or(param.as_str(), |p| p.label.as_str());
+                        let (base, component) = projekt_graph::split_binding_key(param);
+                        let mut label = def.param(base).map_or(base, |p| p.label.as_str()).to_string();
+                        if let Some(i) = component {
+                            label = format!("{label} ({})", ["R", "G", "B", "A"][i]);
+                        }
                         ui.horizontal(|ui| {
                             theme::icon_modulation(ui, theme::MODULATION);
                             ui.label(egui::RichText::new(label).strong());
                             ui.label(egui::RichText::new(format!("<- {}", binding::source_channel(g, l))).color(theme::MODULATION));
-                            if let Some(v) = self.engine.bound_value(n, param) {
+                            if let Some(t) = binding::bound_text(&self.engine, n, param) {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.monospace(binding::text_value(v));
+                                    ui.monospace(t);
                                 });
                             }
                         });
@@ -2440,7 +2454,7 @@ impl App {
                         }
                         continue;
                     }
-                    let bound = node.bindings.contains_key(&p.id);
+                    let bound = binding::is_bound(&node.bindings, &p.id);
                 let module = node.bindings.get(&p.id).map(|l| binding::source_channel(self.project.history.graph(), l));
                     let new = if node.kind == "audio.analysis" && p.id == "device" {
                         let current = match &current {
@@ -2535,10 +2549,22 @@ impl App {
                         }
                         ui.add_space(4.0);
                     }
-                    if binding::is_bindable(p)
-                        && let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture)
-                    {
-                        errors.push(e);
+                    if binding::is_bindable(p) {
+                        if matches!(p.type_, projekt_graph::ParamKind::Color) && !node.bindings.contains_key(&p.id) {
+                            // Colour: one binding per component (R, G, B, A). A binding on the whole colour
+                            // (older projects) keeps its single row, below, to be unlinked.
+                            for (i, letter) in ["R", "G", "B", "A"].into_iter().enumerate() {
+                                let mut component = p.clone();
+                                component.id = projekt_graph::color_component_key(&p.id, i);
+                                let e = ui.horizontal(|ui| {
+                                    ui.label(letter);
+                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture)
+                                });
+                                errors.extend(e.inner);
+                            }
+                        } else if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture) {
+                            errors.push(e);
+                        }
                     }
                     if let Some(c) = parent {
                         match exposes.get(&p.id) {
@@ -2694,7 +2720,7 @@ impl App {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
-                    let bound = nodes.iter().any(|n| n.bindings.contains_key(&p.id));
+                    let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
                     let mut ignore = false;
                     if let Some(v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut ignore)).inner {
                         changes.push((p.id.clone(), v));
@@ -2767,7 +2793,7 @@ impl App {
             for (name, node, pd) in &exposes {
                 let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
                 let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
-                let bound = inner_node.bindings.contains_key(&pd.id);
+                let bound = binding::is_bound(&inner_node.bindings, &pd.id);
                 let mut displayed = pd.clone();
                 displayed.label = name.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
@@ -3148,6 +3174,10 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        // CPU time of the previous frame: interface, tessellation and painting, vsync wait excluded.
+        if let Some(seconds) = frame.info().cpu_usage {
+            self.frame_times.push(std::time::Duration::from_secs_f32(seconds.max(0.0)));
+        }
         // Keyboard of the editor counts only while its window has the focus and no text is typed.
         // Typing in a text field or in a code window: the keys belong to the text, not to the graph.
         let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing();

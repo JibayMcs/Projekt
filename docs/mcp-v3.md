@@ -137,18 +137,50 @@ l'agent lit dans la liste des outils. Les messages d'erreur renvoyés au client 
 | `arrange_nodes` | Range les nœuds d'un niveau selon le flux (un seul lot). |
 | `get_errors` | Erreurs par nœud (évalue le graphe d'abord). |
 | `snapshot` | Image PNG d'un nœud (`node`) ou de la sortie, au temps de la dernière image ; `max_size` borne le plus grand côté (512 par défaut, 2048 au plus). |
-| `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`time` en secondes, ou `position` en noires Ableton), sans changer l'état visible. |
+| `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`time` en secondes, ou `position` en noires Ableton), sans changer l'état visible ; `bpm`, `link_slots` et `warmup` simulent le tempo, les slots Projekt Link et l'état des nœuds. |
 | `transport` | `play`, `pause` ou `seek` (position en secondes) d'un Lecteur audio (`audio.player`). |
 | `subtitles` | lit ou recale les phrases d'un nœud Sous-titres (`texture.subtitles`) : `edits` (index, début, fin, texte) et `shift` réécrivent le fichier `.srt` ou `.lrc` avec une sauvegarde `.bak` |
 | `get_channels` | Valeurs courantes des canaux des nœuds Canaux (`nodes` optionnel : tous par défaut). |
 | `set_preview_mode` | Mode d'aperçu des nœuds (`all`, `output`, `hover`, `frozen`) et pause de l'animation. |
-| `get_performance` | Coût GPU mesuré par image et par nœud. |
+| `get_performance` | Coûts CPU et GPU mesurés par image et par nœud, cadence de la sortie, mémoire GPU estimée (voir [plus bas](#coûts-get_performance)). |
 | `undo` / `redo` | Annule / rétablit la dernière modification du MCP. `force` (faux par défaut) permet de passer outre le refus sur un geste de l'utilisateur. |
 | `save_project` | Enregistre le projet ouvert, dans `path` s'il est donné (`.projekt` uniquement, dossier existant), sinon dans son fichier. Écrase un autre fichier seulement avec `overwrite=true`. |
 | `open_project` | Ouvre un fichier `.projekt` à la place du projet courant (refusé si celui-ci a des modifications non enregistrées). |
 | `list_examples` | Liste les projets d'exemple, par chemin relatif. |
 | `open_example` | Ouvre un exemple (chemin relatif de `list_examples`), avec les mêmes garde-fous que `open_project`. |
 | `get_ableton` | Instantané de l'état Ableton (Projekt Link) s'il est disponible : `{"available": false}` sinon. |
+
+### Coûts (`get_performance`)
+
+```json
+{"available": true, "mode": "...", "frame_budget_ms": 16.67, "gpu_frame_ms": 3.1, "output_fps": 60,
+ "nodes": [{"node": 4, "name": "Shader", "type": "texture.shader", "gpu_ms": 2.4, "budget_share": 0.14}],
+ "cpu": {
+   "window_frames": 120,
+   "evaluation_ms": {"avg": 1.8, "max": 6.2},
+   "frame_ms": {"avg": 5.4, "max": 14.0},
+   "nodes": [{"node": 7, "name": "Vidéo", "type": "texture.video", "avg_ms": 0.9, "max_ms": 4.1, "recomputed": 120}]
+ },
+ "gpu_memory": {"total_mb": 210.5, "pool_mb": 31.6, "top_nodes": []}}
+```
+
+`cpu` est mesuré en permanence (un `Instant` par nœud recalculé), sans `PROJEKT_PROFILE`, sur une
+fenêtre glissante des 120 dernières évaluations du moteur en direct (2 s à 60 i/s) :
+
+- `evaluation_ms` : évaluation du graphe pour une image (encodage et soumission GPU compris) ;
+- `frame_ms` : image complète de l'application, interface et dessin compris, attente de la
+  synchronisation verticale exclue (`null` avant la première image) ;
+- `nodes` : du plus coûteux au moins coûteux. `avg_ms` est la moyenne par image de la fenêtre (une
+  image qui réutilise le nœud compte pour zéro), `max_ms` son plus long calcul, `recomputed` le
+  nombre d'images qui l'ont recalculé.
+
+Fenêtre principale masquée ou réduite, sans fenêtre de sortie visible : l'interface n'est plus
+dessinée, la fenêtre glissante ne compte alors que les évaluations demandées par les outils et
+`frame_ms` garde les dernières images dessinées.
+
+`nodes` (à la racine) et `gpu_frame_ms` viennent des requêtes de temps GPU, avec une ou deux images de
+retard ; `available: false` si le GPU ne les a pas (`cpu` reste renseigné). `gpu_memory` estime la
+mémoire des textures du moteur, hors tampons de géométrie.
 
 ### Lire un nœud (`describe_node`)
 
@@ -205,7 +237,8 @@ sinon) ; le paramètre interne ne change pas. Les mêmes opérations existent da
  "light": true}
 ```
 
-Formes : `sphere`, `cube`, `cylinder`, `torus`, `plane` (16 objets au plus). L'outil crée le Rendu 3D
+Formes : `sphere`, `cube`, `cylinder`, `torus`, `plane` (autant d'objets que voulu ; pour des copies d'une même forme, un nœud Instances
+coûte moins). L'outil crée le Rendu 3D
 (relié à une sortie écran), la Caméra 3D, une lumière directionnelle (sauf `"light": false`), et pour
 chaque objet une forme, une Transformation (position) et un Matériau (couleur, rugosité, émission) relié
 au Rendu. Réponse : `{"render", "output", "camera", "light", "objects": [{"shape", "transform",
@@ -232,9 +265,30 @@ racine du dépôt (lancement depuis un dépôt de développement). Sans dossier,
 
 `snapshot_at` rend comme `projekt --snapshot` (et `--snapshot-position`), dans un moteur à part : ni
 l'affichage, ni la lecture, ni l'état des nœuds temporels (rétroaction) ne bougent. `time` (secondes du
-projet, 0 par défaut) et `position` (noires du transport Ableton, à 120 BPM simulés) s'excluent. Le rendu
+projet, 0 par défaut) et `position` (noires du transport Ableton) s'excluent. Le rendu
 prend le temps d'un nouveau moteur GPU (quelques dizaines de millisecondes à quelques secondes selon le
 projet) ; il est fait sur le thread de l'interface, comme les autres outils.
+
+Options de simulation (détails dans [export-video.md](export-video.md), mêmes règles que la ligne de
+commande) :
+
+- `bpm` : tempo simulé (1 à 999). Par défaut celui de la scène, sinon celui reçu de Live, sinon 120
+  (toujours 120 avec `warmup: 0`).
+- `link_slots` : liste de slots Projekt Link FX simulés, chacun avec `slot` (1 à 16) et soit `file`
+  (stem audio ou fichier `.json`, relatif au dossier du projet), soit `values` (objet
+  `{canal: nombre ou [[secondes, valeur], ...]}`). Les stems sont décodés et analysés à chaque appel.
+- `warmup` : secondes simulées avant l'instant (0 à 600), à 30 images par seconde. Par défaut 4 si la
+  scène a des nœuds à état (particules, rétroaction, lissage, ressort...), sinon 0. Depuis 0.9.0, ce
+  préchauffage par défaut change le rendu et le coût d'un appel existant sur une scène à état ;
+  `warmup: 0` redonne l'ancien rendu (30 évaluations, sans rejeu). L'interface est bloquée pendant ce temps : `30 × warmup`
+  évaluations de la scène.
+
+```json
+{"position": 244.5, "warmup": 8, "link_slots": [
+  {"slot": 5, "file": "stems/LOWs.wav"},
+  {"slot": 1, "values": {"bass_attack": [[79.9, 0], [80, 1], [80.3, 0]]}}
+]}
+```
 
 ### Rendu (`snapshot`)
 

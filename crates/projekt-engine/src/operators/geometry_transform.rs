@@ -23,7 +23,7 @@ impl Producer for Transformation {
             [p.float("rotation_x"), p.float("rotation_y"), p.float("rotation_z")],
             [s * p.float("scale_x"), s * p.float("scale_y"), s * p.float("scale_z")],
         );
-        let instances = input.instances.iter().map(|i| Instance { matrix: multiply(&m, &i.matrix), color: i.color }).collect();
+        let instances: Vec<_> = input.instances.iter().map(|i| Instance { matrix: multiply(&m, &i.matrix), ..*i }).collect();
         Ok(Geometry::with_instances(Rc::clone(&input.mesh), instances).inheriting_from(input).baking_from(input))
     }
 }

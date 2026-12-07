@@ -887,7 +887,7 @@ impl SplatRenderer {
         params.extend([entry.uploaded.count, g.instances.len() as u32, entry.uploaded.degree, total]);
         params.extend([g.vertex_count() as u32, u32::from(has_color), MAX_PACKED_WORDS as u32, 0]);
         let mut instances: Vec<f32> = Vec::with_capacity(g.instances.len() * INSTANCE_WORDS);
-        for inst in &g.instances {
+        for inst in g.instances.iter() {
             let mv = multiply(&view_matrix, &inst.matrix);
             instances.extend(mv.iter().flatten());
             instances.extend(inst.color);
@@ -986,7 +986,7 @@ mod tests {
             cloud.push([i as f32 * 0.1, 0.0, 0.0], [0.05; 3], [1.0, 0.0, 0.0, 0.0], 1.0, [0.5; 3], &[]);
         }
         let mut g = crate::geometry::Geometry::from_splats(cloud);
-        g.instances = vec![crate::geometry::Instance::identity(); 3];
+        g.instances = vec![crate::geometry::Instance::identity(); 3].into();
         let mut renderer = SplatRenderer::default();
         let prepare_at = |renderer: &mut SplatRenderer, azimuth: f32| {
             let camera = crate::render3d::Camera::orbit([0.0; 3], 5.0, azimuth, 10.0, 45.0, 16.0 / 9.0);

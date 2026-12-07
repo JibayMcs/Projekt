@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use projekt_engine::Engine;
+use projekt_engine::{Engine, RollingTimes};
 use projekt_i18n::t;
 use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
@@ -131,6 +131,9 @@ pub struct McpHost<'a> {
     /// Code windows of the application: their pending typing is committed before an agent
     /// removes nodes or walks the history.
     pub code_windows: Option<&'a mut CodeWindows>,
+    /// CPU times of the whole frames of the application (interface included), absent outside
+    /// the application: `get_performance` then reports them as null.
+    pub frame_times: Option<&'a RollingTimes>,
 }
 
 impl McpHost<'_> {
@@ -268,7 +271,12 @@ impl Host for McpHost<'_> {
                 .collect();
             verify_target_saving(target, &open, overwrite)?;
         }
-        save_document(&mut *self.project, &mut *self.main, path.as_deref())
+        let saved = save_document(&mut *self.project, &mut *self.main, path.as_deref())?;
+        // "Save as" in another folder: the relative paths are read from it at once.
+        if let Some(engine) = self.engine.as_deref_mut() {
+            engine.set_project_folder(self.project.path.as_deref().and_then(Path::parent));
+        }
+        Ok(saved)
     }
 
     /// Refused if the file is not a `.projekt`, or if the current project has unsaved
@@ -284,6 +292,11 @@ impl Host for McpHost<'_> {
         let project = Project::open(&path)?;
         *self.main = None;
         *self.project = project;
+        // The engine is replaced here, not after the batch: the requests that follow, and the
+        // tools used while the window is hidden (no UI frame), read the new project's folder.
+        if let Some(engine) = self.engine.as_deref_mut() {
+            *engine = engine.fresh_for_project(self.project.path.as_deref().and_then(Path::parent));
+        }
         self.project_replaces = true;
         Ok(path)
     }
@@ -301,7 +314,14 @@ impl Host for McpHost<'_> {
             return Err(format!("node {} not found", n.0));
         }
         let folder = self.project.path.as_deref().and_then(Path::parent);
-        let image = crate::cli::render_framing(graph, request.node, request.instant, folder)?;
+        // Tempo received from Live, if any: used when neither the request nor the scene has one.
+        let live_bpm = self
+            .engine
+            .as_deref()
+            .and_then(Engine::ableton)
+            .and_then(|s| s.transport().received_at.map(|_| f64::from(s.transport().bpm)))
+            .filter(|b| *b > 0.0);
+        let image = crate::cli::render_framing(graph, request.node, request.instant, folder, &request.options, live_bpm)?;
         bounded_png(&image, request.max_size)
     }
 
@@ -326,7 +346,7 @@ impl Host for McpHost<'_> {
 
     fn performance(&mut self) -> Result<Value, String> {
         let Some(engine) = self.engine.as_deref() else { return Err(WITHOUT_GPU.into()) };
-        Ok(crate::performance::report(self.project.history.graph(), engine))
+        Ok(crate::performance::report(self.project.history.graph(), engine, self.frame_times))
     }
 
     fn examples_folder(&self) -> Option<PathBuf> {
@@ -347,6 +367,8 @@ impl Host for McpHost<'_> {
                 let engine = self.engine.as_deref()?;
                 return Some(subtitles_details(&engine.channels(node), engine.info(node)));
             }
+            // The info lists the mesh, node and material names that the filters accept.
+            "geometry.import_gltf" => return Some(json!({ "info": self.engine.as_deref()?.info(node) })),
             "texture.camera" => {}
             _ => return None,
         }
@@ -476,7 +498,7 @@ mod tests {
     }
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
-        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None }
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None }
     }
 
     #[test]
@@ -728,6 +750,51 @@ mod tests {
         let refusal = h.open(file).unwrap_err();
         assert!(refusal.contains(".projekt"), "{refusal}");
         assert!(!h.project_replaces, "the current project is intact");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A folder with `scene.projekt`, whose `texture.image` reads `media/<image>` (relative),
+    /// a flat image of `color`.
+    fn project_with_media(folder: &Path, image: &str, color: [u8; 4]) -> (PathBuf, NodeId) {
+        std::fs::create_dir_all(folder.join("media")).unwrap();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba(color)).save(folder.join("media").join(image)).unwrap();
+        let mut history = History::new(Graph::new());
+        let n = history.apply(Command::AddNode { kind: "texture.image".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        history.apply(Command::SetParam { node: n, param: "file".into(), value: ParamValue::Text(format!("media/{image}")) }).unwrap();
+        let file = folder.join("scene.projekt");
+        Project::from_graph(history.graph().clone(), None).save_under(&file).unwrap();
+        (file, n)
+    }
+
+    /// Without any UI frame between the requests (hidden window), the live engine reads the
+    /// relative paths of each opened project from its own folder.
+    #[test]
+    fn open_project_resolves_relative_paths_from_the_new_folder() {
+        let Ok(mut engine) = Engine::new_headless() else { return };
+        let d = mcp_folder("open-two-folders");
+        // Different names: a folder left over from the first project would not find the second file.
+        let (first, a) = project_with_media(&d.join("first"), "red.png", [255, 0, 0, 255]);
+        let (second, b) = project_with_media(&d.join("second"), "blue.png", [0, 0, 255, 255]);
+        let (mut p, mut main) = project_empty();
+        let mut h = host(&mut p, &mut main);
+        h.engine = Some(&mut engine);
+        for (file, node, color) in [(first, a, [255, 0, 0, 255]), (second, b, [0, 0, 255, 255])] {
+            h.open(file.clone()).unwrap();
+            assert_eq!(h.engine.as_deref().unwrap().project_folder(), file.parent());
+            let errors = h.errors();
+            assert!(errors.errors.is_empty(), "{}: {:?}", file.display(), errors.errors.iter().map(|e| &e.message).collect::<Vec<_>>());
+            let image = h.engine.as_deref().unwrap().read_rgba8(node).unwrap();
+            assert_eq!(image.get_pixel(image.width() / 2, image.height() / 2).0, color);
+        }
+        // CPU costs are there without any environment variable.
+        let cpu = h.performance().unwrap()["cpu"].clone();
+        assert!(cpu["evaluation_ms"]["max"].as_f64().is_some_and(|v| v > 0.0), "{cpu}");
+        assert_eq!(cpu["nodes"][0]["node"], b.0);
+        assert!(cpu["frame_ms"].is_null(), "no application frame here");
+        // Saved under another folder: the engine follows.
+        std::fs::create_dir_all(d.join("third")).unwrap();
+        h.save(Some(d.join("third/scene.projekt")), false).unwrap();
+        assert_eq!(engine.project_folder(), Some(d.join("third").as_path()));
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -52,7 +52,7 @@ Projekt se lance aussi depuis un terminal (une invite de commandes sous Windows)
 | `projekt --version` | affiche la version, puis quitte |
 | `projekt --info` | affiche la carte graphique choisie et le moteur, puis quitte |
 | `projekt --snapshot projet.projekt image.png` | rend la sortie dans un fichier PNG, sans ouvrir de fenêtre |
-| `projekt --snapshot projet.projekt image.png --snapshot-position 300` | idem, en simulant Ableton arrêté à la position 300 (en noires) |
+| `projekt --snapshot projet.projekt image.png --snapshot-position 300` | idem, en simulant Ableton arrêté à la position 300 (en noires) ; `--bpm`, `--link-slot` et `--warmup` [complètent la simulation](../enregistrer-exporter-video/#simuler-ableton-et-rejouer-létat) |
 | `projekt --no-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
 | `projekt --help` | affiche cette aide |
 

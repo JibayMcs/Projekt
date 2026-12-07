@@ -19,6 +19,8 @@ pub struct Material {
     /// vertices along their normal.
     pub displacement: f32,
     pub displacement_texture: Option<wgpu::TextureView>,
+    /// Extra textures `tex1` to `tex4` of the shader (`None`: an empty texture is bound).
+    pub shader_textures: [Option<wgpu::TextureView>; 4],
     /// Optional WGSL body: defines `fn material(s: Surface) -> Surface` (see `docs/scene-3d.md`),
     /// or `fn material(s: Surface) -> vec4<f32>` for [`ShaderKind::Color`].
     pub shader: Option<String>,
@@ -78,6 +80,7 @@ impl Default for Material {
             roughness: 0.5,
             displacement: 0.0,
             displacement_texture: None,
+            shader_textures: Default::default(),
             shader: None,
             shader_kind: ShaderKind::Surface,
             shader_params: [0.0; 8],

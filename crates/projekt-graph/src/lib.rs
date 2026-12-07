@@ -29,9 +29,9 @@ pub use component::{ComponentFile, ExposedParam};
 pub use error::GraphError;
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
-pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry};
+pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, MAX_NUMBERED_INPUTS};
 pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};
-pub use types::{ParamDef, ParamKind, ParamValue, PortType};
+pub use types::{ParamDef, ParamKind, ParamValue, PortType, color_component_key, split_binding_key};
 
 /// Re-exported for [`define_node!`]: crates that declare nodes do not depend on it.
 #[doc(hidden)]

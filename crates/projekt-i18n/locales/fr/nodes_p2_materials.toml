@@ -14,7 +14,7 @@ node.geometry.material.param.point_round.label = "Points : forme ronde (sinon ca
 node.geometry.material.param.point_attenuation.label = "Points : atténuation avec la distance (0 : taille constante)"
 
 node.geometry.shader_material.label = "Matériau shader"
-node.geometry.shader_material.description = "Matériau écrit en WGSL : fn material(s: Surface) -> vec4<f32> renvoie la couleur de base de la surface (les lumières s'appliquent ensuite). p1 à p8, c1, c2 et la variable emissive (lumière propre) sont disponibles. L'erreur de compilation s'affiche sur le nœud."
+node.geometry.shader_material.description = "Matériau écrit en WGSL : fn material(s: Surface) -> vec4<f32> renvoie la couleur de base de la surface (les lumières s'appliquent ensuite). p1 à p8, c1, c2 et la variable emissive (lumière propre) sont disponibles. Les textures color_tex, emission_tex, displacement_tex et tex1 à tex4 se lisent avec sample_tex(tex1, s.uv). L'erreur de compilation s'affiche sur le nœud."
 node.geometry.shader_material.param.code.label = "Code WGSL (fn material(s: Surface) -> vec4<f32>)"
 node.geometry.shader_material.param.color.label = "Couleur de base"
 node.geometry.shader_material.param.emission_color.label = "Couleur d'émission"

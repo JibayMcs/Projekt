@@ -5,7 +5,7 @@ sidebar:
   order: 16
 ---
 
-Un **canal** est une valeur qui change dans le temps (le grave de la musique, la position d'un lecteur, un fader MIDI). Un paramètre se lie à un canal par la modulation. Ces onze nœuds de la catégorie **Canaux** fabriquent et transforment ces valeurs sans passer par Ableton.
+Un **canal** est une valeur qui change dans le temps (le grave de la musique, la position d'un lecteur, un fader MIDI). Un paramètre se lie à un canal par la modulation. Ces douze nœuds de la catégorie **Canaux** fabriquent et transforment ces valeurs sans passer par Ableton.
 
 ## Produire des canaux
 
@@ -16,6 +16,7 @@ Un **canal** est une valeur qui change dans le temps (le grave de la musique, la
 
 ## Transformer des canaux
 
+- **Maths** (`channels.math`) : opère sur chaque canal de `a` avec un opérande. Sans entrée `b`, l'opérande est le paramètre `operand` ; avec `b`, il vient des canaux de `b`. Le paramètre `association` choisit lequel : **Par nom** (défaut, le canal de même nom, sinon le premier canal de `b`), **Par position** (le premier canal de `a` avec le premier de `b`, le deuxième avec le deuxième, et ainsi de suite) ou **Un canal de b pour tous** (le canal nommé dans `b_channel` multiplie, divise ou ajoute à tous les canaux de `a` ; `b_channel` vide, ou absent de `b`, donne le premier canal de `b`). Les canaux de sortie gardent les noms de `a`.
 - **Ressort** (`channels.spring`) : la valeur suit sa cible avec un rebond amorti (`stiffness`, `damping`, `mass`). Idéal pour adoucir un à-coup de kick.
 - **Retard** (`channels.delay`) : renvoie les canaux avec un décalage en secondes ou en beats.
 - **Bornes** (`channels.limit`) : Serrer (borne entre `min` et `max`), Boucler ou Miroir ; `step` arrondit par paliers.
@@ -23,6 +24,15 @@ Un **canal** est une valeur qui change dans le temps (le grave de la musique, la
 - **Fusion de canaux** (`channels.merge`) : réunit les canaux de quatre entrées en un seul jeu ; `prefix` évite les doublons de noms.
 - **Éventail** (`channels.fan`) : mode Éclater, un index entier devient `count` canaux 0 ou 1 dont un seul est actif ; mode Rassembler, l'inverse. Les canaux portent le préfixe `prefix`.
 - **Canaux vers texture** (`channels.to_texture`) : dessine les canaux en barres, en courbe ou en historique défilant (`layout`, `display`, `history`, `window`). Pratique pour voir ce qui se passe, ou pour envoyer des valeurs à un shader.
+
+## Exemple : multiplier des clés par un niveau
+
+Pour qu'une courbe d'animation soit modulée par un niveau sonore, sans passer par un shader :
+
+1. Un nœud **Clés d'animation** fournit le canal `value` (la courbe, entre 0 et 1).
+2. Un autre nœud fournit le canal `level` (par exemple le niveau d'un **Analyse audio**).
+3. Un **Maths** reçoit la courbe sur `a` et le niveau sur `b`. Opération **Multiplication**, `association` à **Un canal de b pour tous**, `b_channel` = `level`.
+4. La sortie porte le canal `value`, égal à la courbe multipliée par le niveau à chaque instant.
 
 ## Exemple : une rotation calée sur la position du lecteur audio
 

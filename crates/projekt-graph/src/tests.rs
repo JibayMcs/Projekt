@@ -68,8 +68,8 @@ fn registry_is_queryable() {
         assert!(!k.label.is_empty());
     }
     assert_eq!(r.get("texture.noise").unwrap().label, "Bruit");
-    // 11 own params (code, p1 to p8, c1, c2), then the 4 common to Texture nodes.
-    assert_eq!(r.get("texture.shader").unwrap().params.len(), 15);
+    // 19 own params (code, p1 to p16, c1, c2), then the 4 common to Texture nodes.
+    assert_eq!(r.get("texture.shader").unwrap().params.len(), 23);
     assert!(r.get("texture.shader").unwrap().input("a").unwrap().optional);
     assert_eq!(r.get("value.lfo").unwrap().outputs[0].type_, PortType::Channels);
     // At least the four original nodes (the list grows with each new node).

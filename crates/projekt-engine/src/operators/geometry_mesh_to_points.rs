@@ -61,7 +61,7 @@ pub(crate) fn mesh_to_points(g: &Geometry, s: Sampling) -> Result<Geometry, Stri
         vertices.reserve(total - vertices.len());
         colors.reserve(total - colors.len());
         if has_triangles {
-            for instance in &g.instances {
+            for instance in g.instances.iter() {
                 append_centers(splats, Some(instance), &mut vertices, &mut colors);
             }
         } else {
@@ -69,7 +69,7 @@ pub(crate) fn mesh_to_points(g: &Geometry, s: Sampling) -> Result<Geometry, Stri
         }
     }
 
-    let instances = if has_triangles { vec![Instance::identity()] } else { g.instances.clone() };
+    let instances: Rc<[Instance]> = if has_triangles { [Instance::identity()].into() } else { g.instances.clone() };
     let mut out = Geometry::with_instances(Rc::new(Mesh::points(vertices, Some(colors))), instances).inheriting_from(g);
     out.splats = None;
     Ok(out)
@@ -173,7 +173,7 @@ fn sample_surface(g: &Geometry, s: Sampling) -> (Vec<Vertex>, Vec<[f32; 4]>) {
         return (Vec::new(), Vec::new());
     }
     // Plain slices: a `Mesh` is not `Sync`.
-    let (source, indices, instances) = (mesh.vertices.as_slice(), mesh.indices.as_slice(), g.instances.as_slice());
+    let (source, indices, instances) = (mesh.vertices.as_slice(), mesh.indices.as_slice(), &g.instances[..]);
     let vertex_colors = mesh.vertex_colors();
     let texture = mesh.texture.as_deref().filter(|t| t.width() > 0 && t.height() > 0);
 
@@ -373,12 +373,12 @@ mod tests {
         let plain = Geometry::with_instances(
             Rc::new(two_squares()),
             vec![
-                Instance { matrix: translation([0.0, 0.0, 1.0]), color: [1.0, 0.0, 0.0, 1.0] },
-                Instance { matrix: translation([0.0, 0.0, 2.0]), color: [0.0, 1.0, 0.0, 1.0] },
+                Instance { matrix: translation([0.0, 0.0, 1.0]), color: [1.0, 0.0, 0.0, 1.0], ..Instance::identity() },
+                Instance { matrix: translation([0.0, 0.0, 2.0]), color: [0.0, 1.0, 0.0, 1.0], ..Instance::identity() },
             ],
         );
         let out = mesh_to_points(&plain, sampling(1000)).unwrap();
-        assert_eq!(out.instances, vec![Instance::identity()]);
+        assert_eq!(out.instances[..], [Instance::identity()]);
         for (i, v) in out.mesh.vertices.iter().enumerate() {
             let expected = if v.position[2] == 1.0 { [1.0, 0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0, 1.0] };
             assert_eq!(out.mesh.color(i), expected);
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn many_instances_are_still_weighted_by_their_size() {
         let mut instances = vec![Instance::identity(); 1000];
-        instances.extend(vec![Instance { matrix: crate::geometry::scale([3.0; 3]), color: [0.0, 0.0, 0.0, 1.0] }; 1000]);
+        instances.extend(vec![Instance { matrix: crate::geometry::scale([3.0; 3]), color: [0.0, 0.0, 0.0, 1.0], ..Instance::identity() }; 1000]);
         let mesh = cube([1.0; 3], 20);
         assert!(mesh.triangle_count() * instances.len() > MAX_EXACT_PAIRS);
         let out = mesh_to_points(&Geometry::with_instances(Rc::new(mesh), instances), sampling(20_000)).unwrap();

@@ -11,13 +11,15 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("file", ParamValue::Text(String::new())))
         .with_param(ParamDef::new("playing", ParamValue::Bool(true)))
         .with_param(ParamDef::new("loop", ParamValue::Bool(true)))
-        .with_param(ParamDef::new("speed", ParamValue::Float(1.0)).range(0.0, 8.0))
+        .with_param(ParamDef::new("speed", ParamValue::Float(1.0)).range(-8.0, 8.0))
         .with_param(
             ParamDef::new("offset", ParamValue::Float(0.0)).range(-3600.0, 3600.0).unit("s"),
         )
         .with_param(
-            ParamDef::new("time_mode", ParamValue::Int(0)).choices(2),
+            ParamDef::new("time_mode", ParamValue::Int(0)).choices(3),
         )
+        // Unit of the offset in the "Ableton transport" time mode: seconds or bars.
+        .with_param(ParamDef::new("offset_unit", ParamValue::Int(0)).choices(2))
         .with_param(
             ParamDef::new("fit", ParamValue::Int(0)).choices(3),
         )
@@ -29,6 +31,8 @@ fn definition() -> NodeKindDef {
             "motion_vectors",
             ParamValue::Bool(false),
         ))
+        // Budget of the cache of decoded frames, in system memory (0 disables it).
+        .with_param(ParamDef::new("cache_mb", ParamValue::Int(256)).range(0.0, 4096.0).unit("Mo"))
 }
 
 define_node!(definition);

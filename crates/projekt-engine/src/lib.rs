@@ -15,6 +15,7 @@ pub mod files;
 mod ableton;
 mod input;
 mod compute;
+mod cpu_timing;
 mod gpu_state;
 pub mod geometry;
 mod headless;
@@ -52,6 +53,8 @@ mod operators {
 
 #[cfg(test)]
 mod tests;
+
+pub use cpu_timing::{CPU_WINDOW, CpuCosts, NodeCpu, RollingTimes, TimeStats};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -411,6 +414,8 @@ pub struct Engine {
     gpu: GpuTimes,
     /// Instants of the last output frames that were actually new (see [`Engine::output_frame_rate`]).
     output_frames: std::collections::VecDeque<Instant>,
+    /// CPU cost of the last evaluations, see [`Engine::cpu_costs`].
+    cpu: cpu_timing::CpuHistory,
 }
 
 /// Last GPU measurements read back. Nodes and the preview reduction are measured on separate
@@ -470,6 +475,7 @@ impl Engine {
             timer,
             gpu: GpuTimes::default(),
             output_frames: std::collections::VecDeque::new(),
+            cpu: Default::default(),
         }
     }
 
@@ -478,6 +484,19 @@ impl Engine {
     pub fn new_headless() -> Result<Self, EngineError> {
         let h = new_headless()?;
         Ok(Self::new(h.device, h.queue))
+    }
+
+    /// New engine on the same device for a document that replaces the current one: clean node
+    /// states, `folder` as project folder from the start (not only at the next frame of the UI,
+    /// which does not run while its window is hidden) and the last Ableton state, which
+    /// belongs to the application and not to the document.
+    pub fn fresh_for_project(&self, folder: Option<&Path>) -> Self {
+        let mut engine = Self::new(self.device.clone(), self.queue.clone());
+        engine.set_project_folder(folder);
+        if self.ableton.is_some() {
+            engine.set_ableton(self.ableton.clone());
+        }
+        engine
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -601,6 +620,11 @@ impl Engine {
     /// (`None` if the parameter is not bound, or its channel is missing).
     pub fn bound_value(&self, node: NodeId, param: &str) -> Option<&ParamValue> {
         self.states.get(&node)?.resolved.get(param)
+    }
+
+    /// CPU cost of the last [`CPU_WINDOW`] evaluations: whole evaluation and per node.
+    pub fn cpu_costs(&self) -> CpuCosts {
+        self.cpu.costs()
     }
 
     /// CPU duration of the node's last recomputation (encoding and submission).
@@ -794,6 +818,7 @@ impl Engine {
 
     /// Evaluates the nodes needed by `outputs` at instant `time` (seconds).
     pub fn evaluate(&mut self, graph: &Graph, time: f32, outputs: &[NodeId]) -> Result<EvalReport, EngineError> {
+        let cpu_start = Instant::now();
         // Validation (cycles, unknown nodes) and the nodes that may run: the frame walks a subset.
         let order = graph.evaluation_order(outputs)?;
         let project = self.forced_resolution.unwrap_or(graph.resolution());
@@ -820,6 +845,7 @@ impl Engine {
         // Nodes of the order not yet processed during this frame (see `Context::previous_texture`).
         let mut pending: HashSet<NodeId> = order.iter().copied().collect();
         let mut report = EvalReport::default();
+        let mut cpu_nodes = self.cpu.frame_list();
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.frame") });
         self.collect_gpu();
@@ -855,7 +881,10 @@ impl Engine {
                     // The sources are done, so their channels are those of this frame.
                     let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
                     let mut warnings: Vec<String> = Vec::new();
-                    for (param, l) in &node.bindings {
+                    // Keys are the parameters, or `param.r`... for one component of a colour. Components
+                    // come after the whole colour in key order, so they override it.
+                    for (key, l) in &node.bindings {
+                        let (param, component) = projekt_graph::split_binding_key(key);
                         let Some(base) = node.params.get(param).cloned().or_else(|| {
                             def.and_then(|k| k.param(param)).map(|p| p.default.clone())
                         }) else {
@@ -869,7 +898,20 @@ impl Engine {
                         match channel {
                             Some(v) => {
                                 let pd = def.and_then(|k| k.param(param));
-                                resolved.insert(param.clone(), bound_value(&base, l.apply(v), pd));
+                                match (component, &base) {
+                                    (Some(i), ParamValue::Color(c)) => {
+                                        let mut color = match resolved.get(param) {
+                                            Some(ParamValue::Color(done)) => *done,
+                                            _ => *c,
+                                        };
+                                        color[i] = finite(l.apply(v));
+                                        resolved.insert(param.to_string(), ParamValue::Color(color));
+                                    }
+                                    (None, _) => {
+                                        resolved.insert(param.to_string(), bound_value(&base, l.apply(v), pd));
+                                    }
+                                    (Some(_), _) => {}
+                                }
                             }
                             None => warnings.push(projekt_i18n::t!(
                                 "engine.error.channel_not_found",
@@ -1082,7 +1124,9 @@ impl Engine {
             state.evaluated = true;
             state.signature = signature;
             state.time = time;
-            state.duration = Some(start.elapsed());
+            let elapsed = start.elapsed();
+            state.duration = Some(elapsed);
+            cpu_nodes.push((id, elapsed));
             if let (Some(m), Some(img)) = (self.timer.as_ref(), frame_timing.as_mut()) {
                 m.node_finished(img, &mut encoder, id);
             }
@@ -1105,6 +1149,7 @@ impl Engine {
         if report.recomputed.is_empty() {
             // Nothing recomputed: the last GPU measurement no longer describes the current frame.
             self.gpu.current = false;
+            self.cpu.record(cpu_start.elapsed(), cpu_nodes);
             return Ok(report);
         }
         if frame_timing.is_none() {
@@ -1118,6 +1163,7 @@ impl Engine {
         if let (Some(m), Some(img)) = (self.timer.as_mut(), frame_timing) {
             m.after_submission(img);
         }
+        self.cpu.record(cpu_start.elapsed(), cpu_nodes);
         Ok(report)
     }
 
@@ -1231,8 +1277,13 @@ impl Engine {
 
 /// Parameter value produced by a binding: `x` on all components (except the alpha of a
 /// color), in the base's type, clamped to the parameter's range.
+/// Value of a channel, zero when it is not finite.
+fn finite(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 fn bound_value(base: &ParamValue, x: f32, pd: Option<&projekt_graph::ParamDef>) -> ParamValue {
-    let x = if x.is_finite() { x } else { 0.0 };
+    let x = finite(x);
     let x = match pd {
         Some(p) => x.clamp(p.min.unwrap_or(f32::MIN), p.max.unwrap_or(f32::MAX)),
         None => x,

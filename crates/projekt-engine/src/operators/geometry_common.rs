@@ -1,7 +1,9 @@
 //! Building blocks shared by the Geometry nodes (this file declares no operator):
 //! - [`Producer`] and [`GeometryNode`]: a Geometry node only codes the computation of its
 //!   geometry; it is recomputed only if its parameters, its inputs or [`Producer::key`]
-//!   change (so downstream nodes are not recomputed on every frame);
+//!   change (so downstream nodes are not recomputed on every frame). An input whose material
+//!   alone changed (a linked texture, a material value) does not recompute anything either: the
+//!   output takes the new material, see [`follow_materials`];
 //! - the preview: the geometry drawn shaded or in wireframe, slowly rotating, framed
 //!   on its bounding sphere, in the node's `preview` output texture. Point clouds and splats
 //!   are drawn from a sample of their points: with deformers, only the sample is deformed
@@ -24,7 +26,15 @@ pub(crate) trait Producer: Default + 'static {
     /// Computes the geometry. A connected Geometry input that has no geometry yet (upstream node
     /// in error) is read through `ctx.geometry(port)`, which is then `None`. Nodes that do not
     /// read the points use `ctx.geometry_deferred(port)` (no bake).
+    ///
+    /// The result must not depend on the materials of the inputs, other than by handing one of
+    /// them over to the output: it is not called again when they alone change.
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String>;
+
+    /// Extra lines of the node info, after the vertex and triangle counts.
+    fn details(&self) -> Option<String> {
+        None
+    }
 
     /// Called on every evaluation, before [`Producer::key`], with write access to the frame: for
     /// a producer that records GPU work (the readback of a texture input...).
@@ -37,6 +47,35 @@ pub(crate) trait Producer: Default + 'static {
     fn key(&self, _ctx: &Context<'_>) -> u64 {
         0
     }
+}
+
+/// The output to give when the inputs went from `old` to `new` and only their materials
+/// changed: `output` itself if it carries none of those materials (a merge drops them), else
+/// `output` with the new one, without computing the points again. `None` if more than materials
+/// changed, or if an input gained or lost its material: the node then computes its geometry.
+fn follow_materials(output: &Rc<Geometry>, old: &[Option<Rc<Geometry>>], new: &[Option<Rc<Geometry>>]) -> Option<Rc<Geometry>> {
+    if old.len() != new.len() {
+        return None;
+    }
+    let mut material = None;
+    for (a, b) in old.iter().zip(new) {
+        match (a, b) {
+            (Some(a), Some(b)) if Rc::ptr_eq(a, b) => {}
+            (Some(a), Some(b)) if a.same_points(b) && a.material.is_some() == b.material.is_some() => {
+                if let (Some(was), Some(is), Some(carried)) = (&a.material, &b.material, &output.material)
+                    && Rc::ptr_eq(was, carried)
+                {
+                    material = Some(is.clone());
+                }
+            }
+            (None, None) => {}
+            _ => return None,
+        }
+    }
+    Some(match material {
+        Some(m) => Rc::new(output.restyled_material(Some(m))),
+        None => output.clone(),
+    })
 }
 
 /// Operator of a Geometry node: cached computation of a [`Producer`] and preview.
@@ -68,27 +107,30 @@ impl<P: Producer> Operator for GeometryNode<P> {
         // give the same baked points.
         let inputs: Vec<Option<Rc<Geometry>>> = P::INPUTS.iter().map(|p| ctx.geometry_deferred(p).cloned()).collect();
         let (params, key) = (ctx.params.fingerprint(), self.producer.key(ctx));
-        let up_to_date = self.last.as_ref().is_some_and(|(p, k, e, _)| {
-            *p == params
-                && *k == key
-                && e.len() == inputs.len()
-                && e.iter().zip(&inputs).all(|(a, b)| match (a, b) {
-                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-                    (None, None) => true,
-                    _ => false,
-                })
-        });
-        let recomputed = !up_to_date;
-        if recomputed {
-            self.last = None;
-            let g = Rc::new(self.producer.produce(ctx)?);
-            self.last = Some((params, key, inputs, g));
-        }
+        let reused = self
+            .last
+            .as_ref()
+            .filter(|(p, k, _, _)| *p == params && *k == key)
+            .and_then(|(_, _, old, g)| follow_materials(g, old, &inputs).map(|new| (!Rc::ptr_eq(g, &new), new)));
+        // `changed`: the output is another value, downstream nodes read it again.
+        let changed = match reused {
+            Some((changed, g)) => {
+                // The latest inputs are kept: the previous ones (and their textures) are released.
+                self.last = Some((params, key, inputs, g));
+                changed
+            }
+            None => {
+                self.last = None;
+                let g = Rc::new(self.producer.produce(ctx)?);
+                self.last = Some((params, key, inputs, g));
+                true
+            }
+        };
         let g = self.last.as_ref().map(|d| d.3.clone()).expect("computed geometry");
         let output = ctx.output_texture()?;
         self.preview.draw(ctx, &g, output)?;
         self.output = Some(output.clone());
-        Ok(if recomputed { OpResult::Geometry(g) } else { OpResult::Unchanged })
+        Ok(if changed { OpResult::Geometry(g) } else { OpResult::Unchanged })
     }
 
     fn info(&self) -> Option<String> {
@@ -112,6 +154,9 @@ impl<P: Producer> Operator for GeometryNode<P> {
         let mut text = projekt_i18n::t!("engine.geometry.info", vertices = g.vertex_count(), triangles = g.mesh.triangle_count(), copies = copies);
         if splats > 0 {
             text = format!("{text}, {}", projekt_i18n::t!("engine.geometry.info_splats", splats = splats));
+        }
+        if let Some(details) = self.producer.details() {
+            text = format!("{text}\n{details}");
         }
         Some(text)
     }
@@ -395,7 +440,7 @@ impl Preview {
             },
             VertexLayout {
                 step: wgpu::VertexStepMode::Instance,
-                stride: 80,
+                stride: size_of::<crate::geometry::Instance>() as u64,
                 attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
             },
         ];
@@ -463,7 +508,7 @@ impl Preview {
             },
             VertexLayout {
                 step: wgpu::VertexStepMode::Instance,
-                stride: 80,
+                stride: size_of::<crate::geometry::Instance>() as u64,
                 attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
             },
         ];

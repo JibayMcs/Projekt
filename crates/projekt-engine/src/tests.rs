@@ -845,6 +845,64 @@ fn glsl_shader_p5_to_p8_and_two_colors() {
     assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 191, 64, 255]);
 }
 
+#[test]
+fn wgsl_shader_p16_and_input_d() {
+    let Some(mut e) = engine() else { return };
+    let mut g = History::new(Graph::new());
+    let green = add_node(&mut g, "texture.color");
+    param(&mut g, green, "color", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
+    let s = add_node(&mut g, "texture.shader");
+    param(
+        &mut g,
+        s,
+        "code",
+        ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(p16, sample_texture(d, uv).g, 0.0, 1.0); }".into()),
+    );
+    param(&mut g, s, "p16", ParamValue::Float(0.5));
+    link(&mut g, green, s, "d");
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.error(s).is_none(), "{:?}", e.error(s));
+    // r = p16, g = the green of input d, b = 0, a = 1.
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 255, 0, 255]);
+}
+
+#[test]
+fn glsl_shader_p16_and_input_d() {
+    let Some(mut e) = engine() else { return };
+    let mut g = History::new(Graph::new());
+    let green = add_node(&mut g, "texture.color");
+    param(&mut g, green, "color", ParamValue::Color([0.0, 1.0, 0.0, 1.0]));
+    let s = add_node(&mut g, "texture.glsl");
+    param(
+        &mut g,
+        s,
+        "code",
+        ParamValue::Text("vec4 image(vec2 uv, float t) { return vec4(p16, texture(iChannel3, uv).g, 0.0, 1.0); }".into()),
+    );
+    param(&mut g, s, "p16", ParamValue::Float(0.5));
+    link(&mut g, green, s, "d");
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.error(s).is_none(), "{:?}", e.error(s));
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [128, 255, 0, 255]);
+}
+
+#[test]
+fn colour_component_bound_to_a_channel_changes_the_colour() {
+    let Some(mut e) = engine() else { return };
+    let mut g = History::new(Graph::new());
+    let k = add_node(&mut g, "channels.constant");
+    param(&mut g, k, "channels", ParamValue::Text("vert = 0.5".into()));
+    let s = add_node(&mut g, "texture.shader");
+    param(&mut g, s, "code", ParamValue::Text("fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return c1; }".into()));
+    param(&mut g, s, "c1", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+    // Only the green component is driven by the channel: the other ones keep the picked colour.
+    bind_channel(&mut g, s, "c1.g", k, "vert", 1.0, 0.0);
+    e.evaluate(g.graph(), 0.0, &[s]).unwrap();
+    assert!(e.error(s).is_none(), "{:?}", e.error(s));
+    assert_eq!(e.bound_value(s, "c1"), Some(&ParamValue::Color([0.0, 0.5, 0.0, 1.0])));
+    assert_eq!(e.read_rgba8(s).unwrap().get_pixel(3, 3).0, [0, 128, 0, 255]);
+}
+
 #[cfg(test)]
 mod usages_tests {
     use super::engine;

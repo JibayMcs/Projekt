@@ -118,7 +118,7 @@ impl Mover {
             self.spares.push(Spare { source: Rc::downgrade(source), output: output.clone(), scaled, faded });
             output
         });
-        let mesh = Mesh::points(vertices, colors).with_texture(mesh.texture.clone());
+        let mesh = Mesh::points(vertices, colors).with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone());
         let mut out = Geometry::with_instances(Rc::new(mesh), g.instances.clone()).inheriting_from(g);
         out.splats = splats;
         out

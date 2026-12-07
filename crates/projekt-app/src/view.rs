@@ -791,7 +791,7 @@ impl View<'_> {
         // Modulation badge: "param <- Source.channel" and animated current value.
         if let Some(n) = self.history.graph().node(id) {
             for (param, l) in &n.bindings {
-                let value = self.engine.bound_value(id, param).map(crate::binding::text_value).unwrap_or_default();
+                let value = crate::binding::bound_text(&self.engine, id, param).unwrap_or_default();
                 let text = crate::binding::summary(self.history.graph(), param, l);
                 badge_modulation(ui, width, &text, &value, k);
             }

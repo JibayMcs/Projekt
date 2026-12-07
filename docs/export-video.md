@@ -81,7 +81,8 @@ Ableton…). Un nouveau clic ferme le fichier.
 
 ```sh
 projekt --export <projet> <sortie> --duration <s> --fps <n> --size <LxH> \
-        [--start <s>] [--position <temps>] [--codec <codec>] [--bitrate <Mbit/s>]
+        [--start <s>] [--position <temps>] [--bpm <tempo>] [--link-slot <slot>=<stem|JSON>]... \
+        [--warmup <s>] [--codec <codec>] [--bitrate <Mbit/s>]
 
 projekt --export tests/fixtures/scene-3d-audio.projekt clip.mp4 --duration 30 --fps 60 --size 3840x2160
 ```
@@ -97,16 +98,18 @@ d'enregistrer avant), les chemins relatifs partent du dossier du projet.
 - **Image par image** : l'image `k` est calculée à l'instant `début + k / fps` du projet, quel que
   soit le temps que prend son rendu. Le moteur est en mode hors ligne (`Engine::set_offline`) :
   les `audio.player` avancent avec l'horloge du projet (`Context::now`) et ne jouent aucun son.
-- **Son** : le premier `audio.player` du projet qui a un fichier. Sa position de départ est son
-  paramètre `start` plus `--start` (ou la position donnée par `--position`, convertie avec son
-  `tempo` et son `offset`). Ses canaux d'analyse (graves, médiums, aigus, niveau, attaques, temps,
+- **Lecteurs audio** : tous les `audio.player` qui ont un fichier tournent dès la première image,
+  même ceux qu'une entrée inactive d'un sélecteur ne lit que plus tard. Chacun démarre à son
+  paramètre `start` plus `--start` fois sa vitesse (ou à la position donnée par `--position`,
+  convertie avec son `tempo` et son `offset`), modulo la durée s'il boucle.
+- **Son** : le premier `audio.player` du projet qui a un fichier. Ses canaux d'analyse (graves, médiums, aigus, niveau, attaques, temps,
   mesures) sont calculés hors ligne pour l'instant exact de chaque image, et le son du même
   intervalle (vitesse, volume, boucle, muet) est rendu depuis le fichier et muxé dans la vidéo.
-- **Calage sur des temps** : `--position <temps>` simule un transport Ableton qui joue à 120 BPM à
-  partir de cette position (en noires), daté sur l'horloge du projet : les nœuds `ableton.*`
-  (transport, phases, pulsations) suivent l'export image par image. C'est le transport simulé de
+- **Calage sur des temps** : `--position <temps>` simule un transport Ableton qui joue à partir de
+  cette position (en noires), daté sur l'horloge du projet : les nœuds `ableton.*` (transport,
+  phases, pulsations) suivent l'export image par image. C'est le transport simulé de
   `--snapshot-position`, mais en lecture. Sans `--start`, le temps du projet de la première image
-  est `position × 60 / 120`.
+  est `position × 60 / tempo` (voir la simulation ci-dessous).
 - **Chargement** : avant la première image, l'export attend la première image des vidéos et le
   décodage du fichier audio (30 s au plus) ; une vidéo en mode calé est attendue à chaque image
   (5 s au plus).
@@ -118,6 +121,72 @@ d'enregistrer avant), les chemins relatifs partent du dossier du projet.
 - **Déterminisme** : deux exports du même projet donnent les mêmes images (testé par une empreinte
   de chaque image rendue ; avec NVENC, même les fichiers décodés sont identiques).
 - Un export annulé ou en échec supprime le fichier partiel.
+
+## Simulation : tempo, slots Projekt Link, warmup
+
+Les mêmes options existent pour `--export`, `--snapshot` et l'outil MCP `snapshot_at`
+(`crates/projekt-app/src/simulation.rs`). Absentes, le rendu ne change pas, aux deux exceptions
+du tempo de la scène et du warmup par défaut d'une capture.
+
+```sh
+projekt --snapshot clip.projekt image.png --snapshot-position 244.5 --bpm 183 \
+        --link-slot 5=stems/LOWs.wav --link-slot '1={"bass_attack":1}' --warmup 8
+
+projekt --export clip.projekt clip.mp4 --duration 30 --fps 30 --size 1920x1080 --position 232 \
+        --link-slot 5=stems/LOWs.wav --warmup 8
+```
+
+### Tempo (`--bpm`)
+
+Dans l'ordre : l'option (1 à 999), sinon le tempo écrit dans la scène, sinon (`snapshot_at`
+seulement) le tempo reçu de Live, sinon 120. Le « tempo de la scène » est celui du premier
+`audio.player` avec un fichier ; sinon la valeur commune aux nœuds qui en ont une (clés
+d'animation, horloge, motif, retard, battement, sous-titres). Une valeur de 120, le défaut, est
+ignorée ; si les nœuds ne sont pas d'accord, la scène n'a pas de tempo. Une capture avec
+`--warmup 0` ignore le tempo de la scène et celui de Live : l'option, sinon 120.
+
+### Slots Projekt Link (`--link-slot <slot>=<source>`)
+
+Option répétable, une par slot (1 à 16). Les nœuds `audio.analysis` en source Ableton,
+`ableton.level` et `ableton.macros` lisent le slot simulé comme un plugin Projekt Link FX.
+
+- **Un stem** (wav, mp3, flac, ogg) qui commence au début du morceau (position 0) : il est analysé
+  hors ligne comme par le plugin (même code `projekt-dsp` sur la moyenne mono, RMS et crête de la
+  stéréo, 60 messages par seconde, attaques qui décroissent entre deux messages). Silence avant le
+  début et après la fin.
+- **Des valeurs**, en JSON sur la ligne de commande (la source commence par `{`) ou dans un fichier
+  `.json` : `{"level": 0.5, "bass": [[0, 0], [10, 1]]}`. Un nombre est une constante, une liste
+  donne des clés `[secondes du morceau, valeur]` interpolées. Canaux : `bass`, `mids`, `treble`,
+  `level`, `bass_attack`, `mids_attack`, `treble_attack`, `rms` (par défaut `level`), `peak` (par
+  défaut `rms`), `macro1` à `macro8`, de 0 à 1.
+
+Un chemin relatif est cherché dans le dossier du projet, puis dans le dossier courant. Les notes
+MIDI (`ableton.notes`) ne sont pas simulées.
+
+### Warmup (`--warmup <s>`)
+
+Les particules, la rétroaction, le datamosh, les lissages, ressorts, enveloppes, déclencheurs,
+compteurs et fondus dépendent des images précédentes. Le warmup évalue toutes les images des
+`<s>` secondes (600 au plus) qui précèdent l'instant demandé, à pas fixe, avec le transport, les
+slots et les lecteurs audio qui avancent.
+
+- **Capture** (`--snapshot`, `snapshot_at`) : pas de 1/30 s. Par défaut 4 s si la scène contient
+  un de ces nœuds, sinon 0. Le transport simulé reste « arrêté » (canal `playing` à 0), seule sa
+  position avance.
+  **Changement de 0.9.0** : une capture d'une scène à état (retour, particules, lissage...) sans
+  `--warmup` est préchauffée sur 4 s, ce qui change son rendu et son coût (environ 120 évaluations de
+  plus). `--warmup 0` (ou `warmup: 0` côté MCP) redonne l'ancien rendu : 30 évaluations jusqu'à
+  l'instant, sans rejeu (transport fixe, lecteurs audio non placés).
+- **Export** : pas de `1 / fps`, images non écrites. Par défaut 0.
+- **Coût** : une évaluation de la scène par image simulée (`30 × s` pour une capture, `fps × s`
+  pour un export), à la résolution du projet (ou de `--size`). Sur la scène d'un clip en 1080p
+  (RTX 4070 portable, build release) : environ 5 ms par image, soit 0,6 s de plus pour 4 s de
+  warmup. Les vidéos en mode calé sont attendues à chaque image et peuvent coûter bien plus.
+- Le warmup ne remonte que de la durée demandée : un compteur ou une longue traînée qui dépend de
+  tout le morceau demande un warmup aussi long.
+- Les sources en temps réel ne sont pas rejouées : vidéo en mode libre, caméras, et la source
+  Fichier d'`audio.analysis`, qui suit l'horloge murale (utilisez un `audio.player` ou un slot
+  simulé).
 
 ## Limites
 
@@ -146,4 +215,6 @@ d'enregistrer avant), les chemins relatifs partent du dossier du projet.
   bloquer l'évaluation ; rééchantillonnage du son capturé.
 - `projekt-app` (`export`) : export de 2 s en 640x360 à 30 i/s de `scene-3d-audio` : 60 images,
   2 s, une piste audio, et deux exports identiques image par image ; annulation ; lecture des
-  options.
+  options ; deux lecteurs audio à la bonne position avec `--position`.
+- `projekt-app` (`simulation`, `cli`) : niveau d'un slot simulé par un stem aux bons instants,
+  valeurs et clés, tempo de la scène, options de `--snapshot`, warmup.

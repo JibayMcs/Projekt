@@ -48,12 +48,47 @@ En ligne de commande :
 projekt --export mon-clip.projekt clip.mp4 --duration 10 --fps 30 --size 1920x1080
 ```
 
-Options : `--start <s>` (début en secondes) ou `--position <temps>` (début en noires d'un transport Ableton simulé), `--codec`, `--bitrate`.
+Options : `--start <s>` (début en secondes) ou `--position <temps>` (début en noires d'un transport Ableton simulé), `--bpm`, `--link-slot`, `--warmup` (voir [plus bas](#simuler-ableton-et-rejouer-létat)), `--codec`, `--bitrate`.
 
 - **Image par image** : l'image `k` est calculée à l'instant `début + k / fps`, quel que soit le temps de calcul. Les 4K à 60 images par seconde sont donc possibles même si l'aperçu n'y arrive pas.
+- **Lecteurs audio** : tous ceux qui ont un fichier tournent dès la première image, chacun à la position de départ de l'export.
 - **Son** : le premier **Lecteur audio** du projet qui a un fichier. Son analyse (graves, médiums, aigus, temps, mesures) est calculée pour l'instant exact de chaque image, et le son est mixé dans la vidéo. Les clés d'animation calées sur `position` suivent donc le lecteur, image par image.
-- **Calage sur des temps** : `--position` simule un transport d'Ableton qui joue à 120 BPM à partir de ce temps, pour que les nœuds Ableton suivent aussi.
+- **Calage sur des temps** : `--position` simule un transport d'Ableton qui joue à partir de ce temps, au tempo de la scène, pour que les nœuds Ableton suivent aussi.
 - **Déterministe** : deux exports du même projet donnent les mêmes images. Un export annulé ou en échec ne laisse pas de fichier partiel.
+
+## Simuler Ableton et rejouer l'état
+
+Sans Live, un export ou une capture (`projekt --snapshot`) peut simuler ce qu'une session fournit. Ces trois options sont les mêmes pour les deux, et Claude les a aussi dans l'outil `snapshot_at`.
+
+```sh
+projekt --snapshot clip.projekt image.png --snapshot-position 244.5 \
+        --link-slot 5=stems/LOWs.wav --warmup 8
+```
+
+### Le tempo : `--bpm`
+
+Sans cette option, Projekt prend le tempo écrit dans la scène (Lecteur audio, clés d'animation, horloge, motif...), et 120 si la scène n'en dit rien ou si les nœuds ne sont pas d'accord.
+
+### Les slots Projekt Link : `--link-slot`
+
+`--link-slot 5=stems/LOWs.wav` fait comme si un plugin **Projekt Link FX** jouait ce fichier sur le slot 5 : les nœuds d'analyse audio en source Ableton et le niveau Ableton reçoivent les mêmes canaux, aux mêmes échelles qu'en direct. Le stem doit commencer au début du morceau. Répétez l'option pour chaque slot.
+
+Vous pouvez aussi donner des valeurs à la main : une constante, ou des clés `[secondes, valeur]`.
+
+```sh
+--link-slot '1={"level":0.5,"bass_attack":[[10,0],[10.1,1],[10.4,0]]}'
+```
+
+Les notes MIDI ne sont pas simulées.
+
+### Rejouer l'état : `--warmup`
+
+Les particules, la rétroaction, les lissages et les ressorts dépendent des images précédentes. `--warmup 8` calcule d'abord les 8 secondes qui précèdent, sans les écrire, pour que l'image ait le même aspect qu'au milieu de la lecture.
+
+- Pour une capture, le warmup vaut 4 secondes par défaut quand la scène contient de tels nœuds (`--warmup 0` pour l'éviter).
+- **Changement depuis 0.9.0** : une commande `--snapshot` existante sur une scène à état ne donne plus la même image, et prend plus de temps, sans aucune option ajoutée. Pour retrouver l'ancien rendu, ajoutez `--warmup 0`.
+- Pour un export, il vaut 0 par défaut.
+- Il coûte un calcul de la scène par image rejouée (30 par seconde pour une capture) : de l'ordre d'une demi-seconde de plus pour 4 secondes sur une scène en 1080p avec une bonne carte graphique.
 
 ## Exemple : un export court pour vérifier
 

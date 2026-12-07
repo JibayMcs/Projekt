@@ -4,15 +4,14 @@
 use super::channels_camera3d::add_camera_params;
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
-/// Number of object and light inputs of the node.
-const MAX_OBJECTS: usize = 16;
+/// Object inputs declared by the node (more appear as they get used, see
+/// `NodeKindDef::growing_input`) and number of light inputs.
+const SHOWN_OBJECTS: u32 = 16;
 const MAX_LIGHTS: usize = 4;
 
 fn definition() -> NodeKindDef {
-    let mut def = NodeKindDef::new("texture.render3d", "texture");
-    for i in 1..=MAX_OBJECTS {
-        def = def.with_optional_input(&format!("object{i}"), PortType::Geometry);
-    }
+    let mut def = NodeKindDef::new("texture.render3d", "texture")
+        .with_growing_inputs("object", PortType::Geometry, SHOWN_OBJECTS);
     for i in 1..=MAX_LIGHTS {
         def = def.with_optional_input(&format!("light{i}"), PortType::Geometry);
     }
@@ -44,3 +43,38 @@ fn definition() -> NodeKindDef {
 }
 
 define_node!(definition);
+
+#[cfg(test)]
+mod tests {
+    use crate::{Command, Graph, MAX_NUMBERED_INPUTS, NodeId, registry};
+
+    fn add(g: &mut Graph, kind: &str) -> NodeId {
+        g.apply(Command::AddNode { kind: kind.into(), position: [0.0; 2], name: None }).unwrap().created.unwrap()
+    }
+
+    #[test]
+    fn the_object_inputs_grow_with_their_use() {
+        let def = registry().get("texture.render3d").unwrap();
+        assert_eq!(def.growing_index("object17"), Some(17));
+        for other in ["object017", "object0", "light1", &format!("object{}", MAX_NUMBERED_INPUTS + 1)] {
+            assert_eq!(def.growing_index(other), None, "{other}");
+        }
+
+        let mut g = Graph::new();
+        let (cube, render) = (add(&mut g, "geometry.cube"), add(&mut g, "texture.render3d"));
+        let names = |g: &Graph| g.inputs_of(render).into_iter().map(|p| p.name).collect::<Vec<_>>();
+        let declared = names(&g);
+        assert_eq!(declared.len(), def.inputs.len());
+        let connect = |port: &str| Command::Connect { from: (cube, "output".into()), to: (render, port.into()) };
+        g.apply(connect("object15")).unwrap();
+        assert_eq!(names(&g), declared, "no new input while the last declared one is free");
+        let applied = g.apply(connect("object40")).unwrap();
+        let grown = names(&g);
+        assert_eq!(grown.len(), declared.len() + 25, "up to one past the last linked one");
+        assert_eq!(&grown[15..19], ["object16", "object17", "object18", "object19"]);
+        assert_eq!(&grown[40..42], ["object41", "light1"]);
+        g.apply(applied.inverse).unwrap();
+        assert_eq!(names(&g), declared);
+        assert!(g.apply(connect("object0")).is_err());
+    }
+}

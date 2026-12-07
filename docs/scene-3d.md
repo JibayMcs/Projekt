@@ -27,9 +27,41 @@ Les `uv` de la sphère sont équirectangulaires, sans couture.
 > Fusion cuit les sommets et l'oublie. Posez le Matériau avant ou après une Transformation
 > sans souci ; après une Fusion, posez-le sur le résultat.
 
+## Import glTF (`geometry.import_gltf`)
+
+La scène par défaut du fichier (`.gltf` ou `.glb`) est lue, la hiérarchie cuite dans les
+sommets, les primitives triangulaires fusionnées en un seul maillage. Sans filtre, la couleur
+de base de la première primitive devient la couleur de l'instance et la première texture de
+couleur celle du maillage ; le reste du matériau est ignoré.
+
+| Paramètre | Effet |
+|---|---|
+| `mesh_filter` | ne garde que les maillages dont le nom, ou celui du nœud glTF qui les porte, correspond |
+| `material_filter` | ne garde que les primitives dont le matériau correspond |
+
+Un filtre est une liste de noms séparés par des virgules, `*` remplaçant n'importe quelle
+suite de caractères (`Screen`, `Screen*, Tally`), casse respectée. Les deux filtres se
+cumulent. Un élément sans nom ne correspond à aucun filtre. Le nom d'un nœud parent sans
+maillage ne vise pas ses enfants. Si rien ne correspond, le nœud est en erreur et liste les
+noms disponibles ; l'info du nœud les liste aussi (`details.info` de `describe_node` en MCP).
+
+Avec un filtre, chaque primitive gardée est lue avec le jeu d'UV de sa texture de couleur, et
+l'émission de son matériau (facteur, `KHR_materials_emissive_strength`, texture) accompagne le
+maillage. Un maillage n'a qu'une texture, une couleur et une émission (les premières
+trouvées) : pour des matériaux distincts, utilisez un nœud par matériau. Le fichier n'est lu
+et décodé qu'une fois pour tous les nœuds qui l'importent.
+
+Au rendu, sans nœud Matériau, la texture et l'émission du fichier s'appliquent telles quelles.
+Avec un Matériau :
+
+- couleur : une texture reliée à `color` remplace celle du fichier, sinon celle-ci est gardée ;
+- émission : `emission_color` x `emission_intensity` remplacent le facteur du fichier.
+  L'intensité vaut 0 par défaut : mettez-la à 1 (couleur blanche) pour garder la lueur. La
+  texture reliée à `emission` remplace la texture émissive, sinon celle-ci est gardée.
+
 ## Matériau (`geometry.material`)
 
-Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (textures, facultatives).
+Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement`, `tex1` à `tex4` (textures, facultatives).
 
 | Paramètre | Effet |
 |---|---|
@@ -37,6 +69,7 @@ Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement` (text
 | `emission_couleur`, `emission_intensite` | lumière propre de l'objet, **visible sans aucune lumière**. La texture `emission` la module (couleur x texture x intensité). Intensité 0 : pas d'émission. Peut dépasser 1 (le halo en profite) |
 | `rugosite` | 0 : brillant (reflet net), 1 : mat (aucun reflet) |
 | `deplacement` | distance dont la luminance de la texture `deplacement` pousse chaque sommet le long de sa normale. Les normales deviennent celles des facettes : utilisez une sphère assez finement découpée |
+| `tex1` à `tex4` | textures supplémentaires, lues par le shader WGSL (`sample_tex(tex1, s.uv)`). Non reliées, elles sont vides (transparentes) |
 | `shader` | corps WGSL facultatif, voir plus bas |
 
 Les paramètres numériques et les couleurs se lient à des canaux comme partout : une valeur
@@ -56,8 +89,17 @@ struct Surface {
     normale: vec3<f32>,   // monde, orientée vers la caméra
     uv: vec2<f32>,
     temps: f32,           // secondes
+    instance_index: u32,  // rang de l'instance dans l'objet, à partir de 0
+    instance_time: f32,   // décalage d'instant de l'instance, en secondes
+    instance_value: f32,  // valeur libre de l'instance
 };
 ```
+
+Les trois derniers champs viennent des instances de la géométrie (voir
+[Instances](#instances-geometryinstances)). Sans instances, ils valent 0. `instance_time` est
+un décalage : l'instant propre d'une copie est `s.temps + s.instance_time`. Ils sont les mêmes
+sur toute une copie, dans les trois modes de rendu, et lisibles aussi par le Matériau shader.
+Les splats les ignorent.
 
 Exemple, une surface qui pulse :
 
@@ -71,9 +113,29 @@ fn material(s: Surface) -> Surface {
 
 Votre code est placé au début du module : les numéros de ligne d'une erreur (« wgsl:2:... »)
 sont ceux de votre texte. Une erreur est portée par le nœud **Rendu 3D** (« matériau de
-l'objet N : ... ») qui garde sa dernière image. Scène (`scene.vp`, `scene.camera`...),
-objet, textures et échantillonneur sont aussi visibles par votre code, mais seuls les champs
-de `Surface` sont un contrat stable. Un shader rend le nœud dépendant du temps.
+l'objet N : ... ») qui garde sa dernière image. Un shader rend le nœud dépendant du temps.
+
+#### Contrat stable des shaders de matériau
+
+Les noms et les types ci-dessous sont stables pour le Matériau (`geometry.material`) et le
+Matériau shader (`geometry.shader_material`) : un shader qui les utilise continue de marcher.
+Le reste du module (`scene.*`, `obj.*`, les déclarations internes) peut changer.
+
+```wgsl
+color_tex: texture_2d<f32>         // texture de couleur (ou celle du fichier glTF, sinon vide)
+emission_tex: texture_2d<f32>      // texture d'émission (ou celle du fichier glTF, sinon vide)
+displacement_tex: texture_2d<f32>  // texture de déplacement (vide si non reliée)
+tex1, tex2, tex3, tex4: texture_2d<f32>  // entrées tex1 à tex4 (vides si non reliées)
+smp: sampler                       // échantillonneur linéaire
+fn sample_tex(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32>  // couleur de t à uv (mip 0)
+```
+
+Une texture vide vaut `(0, 0, 0, 0)` : `sample_tex` renvoie alors du noir transparent.
+`Surface` (les dix champs ci-dessus) est stable comme les textures. Pour le Matériau shader,
+`p1` à `p8` (`f32`), `c1` et `c2` (`vec4<f32>`) et `emissive` (`vec3<f32>`, lumière propre)
+complètent ce contrat. Le nœud Matériau shader est décrit dans
+[Matériau shader](#matériau-shader-geometryshader_material) ; le code Rust qui le fournit est
+documenté dans le module `operators::geometry_shader_material`.
 
 ### Modes de rendu : fil de fer et points
 
@@ -86,7 +148,51 @@ Ces deux modes dessinent des copies non partagées des sommets (trois par triang
 
 ### Matériau shader (`geometry.shader_material`)
 
-Même point d'accroche que le shader de matériau, avec un contrat plus simple : `fn material(s: Surface) -> vec4<f32>` renvoie la couleur de base (les lumières s'appliquent ensuite). `p1` à `p8`, `c1` et `c2` sont les paramètres modulables du nœud ; écrire `emissive = ...` ajoute de la lumière propre. L'erreur de compilation (lignes de votre code) est portée par ce nœud. Pour le créer depuis le MCP : `create_shader` avec `language: "material"`.
+Même point d'accroche que le shader de matériau, avec un contrat plus simple : `fn material(s: Surface) -> vec4<f32>` renvoie la couleur de base (les lumières s'appliquent ensuite). `p1` à `p8`, `c1` et `c2` sont les paramètres modulables du nœud ; écrire `emissive = ...` ajoute de la lumière propre. Ses entrées `color`, `emission`, `displacement` et `tex1` à `tex4` sont des textures ; le contrat stable de la section précédente s'y applique. L'erreur de compilation (lignes de votre code) est portée par ce nœud. Pour le créer depuis le MCP : `create_shader` avec `language: "material"`.
+
+Exemple, la texture `tex1` teintée par la valeur `p1` :
+
+```wgsl
+fn material(s: Surface) -> vec4<f32> {
+    emissive = sample_tex(tex1, s.uv).rgb * p1;
+    return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+}
+```
+
+## Instances (`geometry.instances`)
+
+Un seul maillage, copié autant de fois qu'on veut (jusqu'à un million) et dessiné en **un
+appel**. Chaque copie porte une matrice, une couleur, un décalage d'instant (`time`) et une
+valeur libre (`value`), tous deux lus par les shaders de matériau.
+
+`layout` choisit les positions : grille, cercle, sphère, aléatoire, orbites ou **Points**.
+Cette dernière pose une copie sur chaque sommet de la géométrie reliée à `points` (ses propres
+instances comprises) : c'est le moyen de placer librement les copies (un OBJ ou un nuage de
+points importé, une sphère, une ligne...). Un maillage à triangles a des sommets doublés aux
+arêtes vives : préférez un nuage de points. Les splats de `points` sont ignorés.
+
+| Paramètre | Effet |
+|---|---|
+| `time_step` | la copie `i` est décalée de `i x time_step` secondes |
+| `value` | valeur de base de toutes les copies (modulable par un canal) |
+| `point_value`, `point_time` | Points : donnée du point ajoutée à la valeur ou au décalage : U, V, rouge, vert, bleu ou alpha (couleurs linéaires) |
+| `point_color` | Points : la copie prend la couleur de son point (multipliée par le dégradé `color` vers `end_color`) |
+| `point_normal` | Points : l'axe +Z de la copie suit la normale du point (l'emporte sur « vers le centre ») |
+
+Les entrées `times` et `values` (canaux) donnent **un canal par copie**, dans l'ordre des
+canaux : le canal `i` s'ajoute au décalage ou à la valeur de la copie `i`. S'il y a moins de
+canaux que de copies, ils reprennent au début (un seul canal sert donc à toutes). Fusion de
+canaux, Éventail ou OSC fournissent de telles listes.
+
+Le décalage d'instant déplace aussi la copie sur son orbite. Il ne décale ni les textures ni
+les déformations, calculées une fois pour tout l'objet : pour une animation propre à chaque
+copie, écrivez-la dans le shader avec `s.temps + s.instance_time`.
+
+Des nœuds Instances en série composent leurs copies : les couleurs se multiplient, les
+décalages et les valeurs s'ajoutent, et `instance_index` vaut `i x n + j` (copie `i` du dernier
+nœud, `j` parmi les `n` copies reçues). `times` et `values` d'un nœud concernent ses propres
+copies. Fusion cuit les instances dans les sommets : `instance_index`, le décalage et la valeur
+sont alors perdus.
 
 ## Lumière (`geometry.light`)
 
@@ -100,13 +206,30 @@ Même point d'accroche que le shader de matériau, avec un contrat plus simple :
 Éclairage : diffus de Lambert plus reflet de Blinn-Phong dont l'exposant et la force dépendent
 de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
 
+## Onde sur les points (`geometry.deform`, mode Onde)
+
+Le mode **Onde** de `geometry.deform` déplace les points le long d'une direction, par une onde
+radiale (anneaux depuis un centre) ou plane (sinus le long d'un axe). Le déplacement est calculé
+sur la carte graphique, par le même mécanisme que `geometry.points_noise` : la pile de
+déformations de la géométrie (`Deformer::Wave` dans `crates/projekt-engine/src/deform.rs`, son
+port WGSL dans `deform_gpu.rs`). Le nœud ne réécrit pas les sommets : il ajoute une déformation à
+la pile, et un maillage en mode Onde ressort en nuage de points de ses sommets.
+
+Paramètres : `wave_shape` (radiale ou plane), `center`, `axis` (propagation, forme plane),
+`direction` (nul : radiale, ou l'axe en forme plane), `wavelength`, `phase` (degrés), `speed`
+(unités par seconde), `amplitude`, `attenuation` (perte par unité de distance au centre),
+`impulse` (un seul anneau de largeur `ring_width` au lieu d'un train). Le mode par défaut
+(bruit, torsion, flexion, gonflement) reste un calcul sur le processeur qui garde les triangles.
+
 ## Rendu 3D (`texture.render3d`)
 
-Entrées : `objet1` à `objet16` (géométries, chacune avec ses instances), `lumiere1` à
+Entrées : `object1`, `object2`... (géométries, chacune avec ses instances), `lumiere1` à
 `lumiere4`, `camera` (canaux de la Caméra 3D), `environnement` (texture équirectangulaire).
 Sortie : `sortie` (Texture, à la résolution du nœud comme tout nœud Texture).
 
-Chaque entrée objet est **un appel de dessin instancié** : un objet portant 1 000 instances
+Chaque entrée objet est **un appel de dessin (nœud Instances) coûte un appel, pas 1 000. Le nombre d'objets n'est pas limité en pratique :
+le nœud présente 16 entrées, puis une de plus à chaque fois que la dernière est reliée
+(`object17`, `object18`...). Pour des copies d'une même forme, préférez les instances.
 (nœud Instances) coûte un appel, pas 1 000. Pour plus de 16 objets distincts, multipliez les
 instances ou dessinez plusieurs rendus et mélangez-les.
 
@@ -135,7 +258,7 @@ scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatiqu
 ### Limites
 
 - Objets opaques uniquement (pas de transparence, pas d'ombres portées, pas de réflexions).
-- 16 objets, 4 lumières par rendu.
+- 4 lumières par rendu (les objets ne sont bornés que par la mémoire).
 - Le déplacement ne recalcule pas les normales lissées.
 - MSAA : 1 ou 4 échantillons (4 est garanti par WebGPU pour les formats RGBA 8 et 16 bits flottants).
 

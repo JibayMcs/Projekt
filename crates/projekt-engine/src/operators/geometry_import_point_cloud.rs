@@ -141,7 +141,7 @@ impl Transform {
             .collect();
         Mesh::new(vertices, mesh.indices.clone())
             .with_colors(mesh.vertex_colors().map(<[_]>::to_vec))
-            .with_texture(mesh.texture.clone())
+            .with_texture(mesh.texture.clone()).with_emission(mesh.emission.clone())
     }
 }
 

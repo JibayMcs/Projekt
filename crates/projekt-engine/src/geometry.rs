@@ -6,6 +6,9 @@
 //! indices, edges, instances, texture) are created on demand, once, then reused by every node
 //! that draws the geometry.
 //!
+//! The material is apart from the points: a geometry that only differs by its material (see
+//! [`Geometry::same_points`]) shares the vertices, the instances, their GPU buffers and the
+//! computed bake, and the Geometry nodes downstream do not compute their points again.
 //!
 //! Coordinate system: right-handed, Y up. Triangles are front-facing counter-clockwise when
 //! seen from outside, and normals point out of the surface. The `uv` origin is at the top left
@@ -45,22 +48,36 @@ pub struct Vertex {
     pub uv: [f32; 2],
 }
 
-/// An instance of a mesh: model matrix (columns) and linear RGBA color. 80 bytes.
+/// An instance of a mesh: model matrix (columns), linear RGBA color, time offset and free
+/// value. 88 bytes, read as is by the vertex shaders.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Instance {
     pub matrix: Mat4,
     pub color: [f32; 4],
+    /// Offset of the instant of this copy, in seconds (0: the project time).
+    pub time: f32,
+    /// Free per-copy parameter, for the material shaders (`s.instance_value`).
+    pub value: f32,
 }
 
 impl Instance {
     pub fn identity() -> Self {
-        Self { matrix: identity(), color: [1.0; 4] }
+        Self { matrix: identity(), color: [1.0; 4], time: 0.0, value: 0.0 }
     }
 }
 
 /// 8-bit RGBA image carried by a mesh (base texture of a glTF).
 pub type Rgba8Image = image::RgbaImage;
+
+/// Light emitted by a mesh itself (emissive factor and texture of a glTF material). The 3D
+/// render uses it when the geometry has no material; a material replaces the factor with its own
+/// emission, which this texture modulates unless the material brings an emission texture.
+pub struct MeshEmission {
+    /// Linear RGB factor, already multiplied by the emissive strength.
+    pub color: [f32; 3],
+    pub texture: Option<Rc<Rgba8Image>>,
+}
 
 /// Vertices, indices and optional texture: the shared part of a geometry.
 pub struct Mesh {
@@ -76,6 +93,9 @@ pub struct Mesh {
     pub colors: Option<Vec<[f32; 4]>>,
     gpu: OnceCell<MeshBuffers>,
     gpu_texture: OnceCell<(wgpu::Texture, wgpu::TextureView)>,
+    /// Optional emission of the mesh (see [`MeshEmission`]).
+    pub emission: Option<Rc<MeshEmission>>,
+    gpu_emission: OnceCell<(wgpu::Texture, wgpu::TextureView)>,
 }
 
 /// GPU buffers of a mesh.
@@ -97,7 +117,7 @@ pub fn color_to_unorm16(c: [f32; 4]) -> [u16; 4] {
 
 impl Mesh {
     pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Self {
-        Self { vertices, indices, texture: None, colors: None, gpu: OnceCell::new(), gpu_texture: OnceCell::new() }
+        Self { vertices, indices, texture: None, colors: None, gpu: OnceCell::new(), gpu_texture: OnceCell::new(), emission: None, gpu_emission: OnceCell::new() }
     }
 
     /// Point cloud: vertices without triangles.
@@ -136,6 +156,12 @@ impl Mesh {
 
     pub fn with_texture(mut self, texture: Option<Rc<Rgba8Image>>) -> Self {
         self.texture = texture;
+        self
+    }
+
+    /// Same mesh with its own emission (see [`Mesh::emission`]).
+    pub fn with_emission(mut self, emission: Option<Rc<MeshEmission>>) -> Self {
+        self.emission = emission;
         self
     }
 
@@ -200,32 +226,35 @@ impl Mesh {
     /// GPU view of the mesh texture, if it has one.
     pub fn texture_view(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<&wgpu::TextureView> {
         let image = self.texture.as_ref()?;
-        Some(
-            &self
-                .gpu_texture
-                .get_or_init(|| {
-                    let (l, h) = image.dimensions();
-                    let texture = device.create_texture_with_data(
-                        queue,
-                        &wgpu::TextureDescriptor {
-                            label: Some("projekt.geometry.texture"),
-                            size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
-                            mip_level_count: 1,
-                            sample_count: 1,
-                            dimension: wgpu::TextureDimension::D2,
-                            format: wgpu::TextureFormat::Rgba8Unorm,
-                            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-                            view_formats: &[],
-                        },
-                        wgpu::util::TextureDataOrder::LayerMajor,
-                        image.as_raw(),
-                    );
-                    let view = texture.create_view(&Default::default());
-                    (texture, view)
-                })
-                .1,
-        )
+        Some(&self.gpu_texture.get_or_init(|| upload_image(device, queue, image)).1)
     }
+
+    /// GPU view of the emissive texture, if the mesh has one.
+    pub fn emission_view(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Option<&wgpu::TextureView> {
+        let image = self.emission.as_ref()?.texture.as_ref()?;
+        Some(&self.gpu_emission.get_or_init(|| upload_image(device, queue, image)).1)
+    }
+}
+
+fn upload_image(device: &wgpu::Device, queue: &wgpu::Queue, image: &Rgba8Image) -> (wgpu::Texture, wgpu::TextureView) {
+    let (l, h) = image.dimensions();
+    let texture = device.create_texture_with_data(
+        queue,
+        &wgpu::TextureDescriptor {
+            label: Some("projekt.geometry.texture"),
+            size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        },
+        wgpu::util::TextureDataOrder::LayerMajor,
+        image.as_raw(),
+    );
+    let view = texture.create_view(&Default::default());
+    (texture, view)
 }
 
 impl std::fmt::Debug for Mesh {
@@ -252,7 +281,8 @@ pub struct Shape {
 /// Value of a `Geometry` port: a shared mesh and its instances.
 pub struct Geometry {
     pub mesh: Rc<Mesh>,
-    pub instances: Vec<Instance>,
+    /// Shared, like the mesh: a change of material copies nothing.
+    pub instances: Rc<[Instance]>,
     /// Material set by the `geometry.material` node (3D rendering has a default one).
     pub material: Option<Rc<Material>>,
     /// Light carried by a `geometry.light` node (empty mesh, no instance).
@@ -272,7 +302,8 @@ pub struct Geometry {
     /// [`Geometry::baking_from`]).
     bake_source: Option<Rc<Geometry>>,
     baked: OnceCell<Rc<Geometry>>,
-    gpu_instances: OnceCell<wgpu::Buffer>,
+    /// Shared by the geometries that have the same `instances`.
+    gpu_instances: Rc<OnceCell<wgpu::Buffer>>,
 }
 
 impl Geometry {
@@ -281,10 +312,10 @@ impl Geometry {
         Self::with_instances(Rc::new(mesh), vec![Instance::identity()])
     }
 
-    pub fn with_instances(mesh: Rc<Mesh>, instances: Vec<Instance>) -> Self {
+    pub fn with_instances(mesh: Rc<Mesh>, instances: impl Into<Rc<[Instance]>>) -> Self {
         Self {
             mesh,
-            instances,
+            instances: instances.into(),
             material: None,
             light: None,
             shape: None,
@@ -292,7 +323,7 @@ impl Geometry {
             deformers: Rc::new([]),
             bake_source: None,
             baked: OnceCell::new(),
-            gpu_instances: OnceCell::new(),
+            gpu_instances: Rc::default(),
         }
     }
 
@@ -387,9 +418,10 @@ impl Geometry {
         g
     }
 
-    /// Same geometry, other material.
+    /// Same geometry, other material (the outline is dropped).
     pub fn with_material(&self, material: Material) -> Self {
         let mut g = Self::with_instances(self.mesh.clone(), self.instances.clone());
+        g.share_instance_buffer(self);
         g.material = Some(Rc::new(material));
         g.light = self.light;
         g.splats = self.splats.clone();
@@ -397,8 +429,43 @@ impl Geometry {
         g
     }
 
+    /// Reuses the GPU instance buffer of `other`, which has the same instances.
+    pub(crate) fn share_instance_buffer(&mut self, other: &Geometry) {
+        debug_assert!(Rc::ptr_eq(&self.instances, &other.instances));
+        self.gpu_instances = other.gpu_instances.clone();
+    }
+
+    /// This geometry with `material` in place of its own, sharing all the rest, the computed
+    /// bake included: nothing is copied, computed or uploaded again.
+    pub(crate) fn restyled_material(&self, material: Option<Rc<Material>>) -> Self {
+        let mut g = Self::with_instances(self.mesh.clone(), self.instances.clone());
+        g.share_instance_buffer(self);
+        g.material = material.clone();
+        g.light = self.light;
+        g.shape = self.shape.clone();
+        g.splats = self.splats.clone();
+        g.deformers = self.deformers.clone();
+        g.bake_source = self.bake_source.clone();
+        if let Some(baked) = self.baked.get() {
+            // A bake has no deformer: this does not recurse further.
+            let _ = g.baked.set(Rc::new(baked.restyled_material(material)));
+        }
+        g
+    }
+
+    /// True if only the materials of the two geometries may differ: same mesh, instances,
+    /// splats, deformers, light and outline.
+    pub(crate) fn same_points(&self, other: &Geometry) -> bool {
+        let same_shape = match (&self.shape, &other.shape) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        self == other && self.light == other.light && same_shape
+    }
+
     /// Same mesh (shared vertices and buffers), other instances.
-    pub fn with_other_instances(&self, instances: Vec<Instance>) -> Self {
+    pub fn with_other_instances(&self, instances: impl Into<Rc<[Instance]>>) -> Self {
         Self::with_instances(self.mesh.clone(), instances).inheriting_from(self)
     }
 
@@ -468,7 +535,7 @@ impl Geometry {
         }
         let mut vertices = Vec::with_capacity(m.vertices.len() * self.instances.len());
         let mut indices = Vec::with_capacity(m.indices.len() * self.instances.len());
-        for i in &self.instances {
+        for i in self.instances.iter() {
             let base = vertices.len() as u32;
             let cof = cofactors(&i.matrix);
             vertices.extend(m.vertices.iter().map(|s| Vertex {
@@ -485,12 +552,12 @@ impl Geometry {
         }
         let colors = m.vertex_colors().map(|c| {
             let mut all = Vec::with_capacity(c.len() * self.instances.len());
-            for _ in &self.instances {
+            for _ in self.instances.iter() {
                 all.extend_from_slice(c);
             }
             all
         });
-        Ok(Mesh::new(vertices, indices).with_texture(m.texture.clone()).with_colors(colors))
+        Ok(Mesh::new(vertices, indices).with_texture(m.texture.clone()).with_emission(m.emission.clone()).with_colors(colors))
     }
 
     /// Bakes the instances into the splats: one copy of the cloud per instance, transformed by
@@ -503,7 +570,7 @@ impl Geometry {
             return Err(projekt_i18n::t!("engine.splats.too_many", count = count, max = MAX_SPLATS));
         }
         let mut out = SplatCloud::with_capacity(count, s.sh_degree);
-        for i in &self.instances {
+        for i in self.instances.iter() {
             if i.matrix == identity() {
                 out.append(s);
             } else {
@@ -522,7 +589,9 @@ impl PartialEq for Geometry {
             _ => false,
         };
         let same_deformers = Rc::ptr_eq(&self.deformers, &other.deformers) || self.deformers == other.deformers;
-        Rc::ptr_eq(&self.mesh, &other.mesh) && self.instances == other.instances && same_splats && same_deformers
+        Rc::ptr_eq(&self.mesh, &other.mesh)
+            && (Rc::ptr_eq(&self.instances, &other.instances) || self.instances == other.instances)
+            && same_splats && same_deformers
     }
 }
 
@@ -600,12 +669,12 @@ fn determinant3(m: &Mat4) -> f32 {
 
 /// Cofactor matrix of the 3x3 part (columns `b x c`, `c x a`, `a x b`): it transforms normals
 /// correctly, even with a non-uniform scale.
-fn cofactors(m: &Mat4) -> Mat3 {
+pub(crate) fn cofactors(m: &Mat4) -> Mat3 {
     let (a, b, c) = (column3(m, 0), column3(m, 1), column3(m, 2));
     [cross(b, c), cross(c, a), cross(a, b)]
 }
 
-fn apply3(m: &Mat3, v: [f32; 3]) -> [f32; 3] {
+pub(crate) fn apply3(m: &Mat3, v: [f32; 3]) -> [f32; 3] {
     [
         m[0][0] * v[0] + m[1][0] * v[1] + m[2][0] * v[2],
         m[0][1] * v[0] + m[1][1] * v[1] + m[2][1] * v[2],
@@ -636,14 +705,15 @@ pub fn compute_normals(vertices: &mut [Vertex], indices: &[u32]) {
     }
 }
 
-/// Merges geometries into a single baked mesh (instances applied). The texture is only kept
-/// if all the parts share the same one. Vertex colors are kept if any part has some (white for
-/// the others). The splat clouds are baked the same way (each part's instances applied) and
-/// concatenated.
+/// Merges geometries into a single baked mesh (instances applied). The texture (and the mesh
+/// emission) is only kept if all the parts share the same one. Vertex colors are kept if any part
+/// has some (white for the others). The splat clouds are baked the same way (each part's instances
+/// applied) and concatenated.
 pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
     let mut vertices: Vec<Vertex> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
     let mut textures: Vec<Option<Rc<Rgba8Image>>> = Vec::new();
+    let mut emissions: Vec<Option<Rc<MeshEmission>>> = Vec::new();
     let mut colors: Option<Vec<[f32; 4]>> = None;
     let mut splats: Option<SplatCloud> = None;
     for g in parts {
@@ -664,6 +734,7 @@ pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
         vertices.extend_from_slice(&baked.vertices);
         indices.extend(baked.indices.iter().map(|i| i + base));
         textures.push(baked.texture.clone());
+        emissions.push(baked.emission.clone());
         if let Some(s) = g.bake_splats()? {
             let total = splats.as_ref().map_or(0, |a| a.len()) + s.len();
             if total > MAX_SPLATS {
@@ -679,7 +750,12 @@ pub fn merge(parts: &[&Geometry]) -> Result<Geometry, String> {
         Some(Some(t)) if textures.iter().all(|x| x.as_ref().is_some_and(|x| Rc::ptr_eq(x, t))) => Some(t.clone()),
         _ => None,
     };
-    Ok(Geometry::from_mesh(Mesh::new(vertices, indices).with_texture(texture).with_colors(colors)).with_splats(splats.map(Rc::new)))
+    let emission = match emissions.first() {
+        Some(Some(e)) if emissions.iter().all(|x| x.as_ref().is_some_and(|x| Rc::ptr_eq(x, e))) => Some(e.clone()),
+        _ => None,
+    };
+    let mesh = Mesh::new(vertices, indices).with_texture(texture).with_emission(emission).with_colors(colors);
+    Ok(Geometry::from_mesh(mesh).with_splats(splats.map(Rc::new)))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -968,8 +1044,8 @@ mod tests {
     fn bake_applies_instances_and_normals() {
         let g = Geometry::from_mesh(sphere(1.0, 8, 4));
         let two = g.with_other_instances(vec![
-            Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4] },
-            Instance { matrix: scale([1.0, 3.0, 1.0]), color: [1.0; 4] },
+            Instance { matrix: translation([5.0, 0.0, 0.0]), color: [1.0; 4], ..Instance::identity() },
+            Instance { matrix: scale([1.0, 3.0, 1.0]), color: [1.0; 4], ..Instance::identity() },
         ]);
         let m = two.bake().unwrap();
         assert_eq!(m.vertices.len(), 2 * g.vertex_count());
@@ -1007,7 +1083,7 @@ mod tests {
         let colored = Geometry::from_mesh(Mesh::points(vec![Vertex::default(); 2], Some(vec![[1.0, 0.0, 0.0, 1.0]; 2])));
         let plain = Geometry::from_mesh(cube([1.0; 3], 1))
             .with_splats(Some(Rc::new(one_splat_at([1.0, 0.0, 0.0]))))
-            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([0.0, 5.0, 0.0]), color: [1.0; 4] }]);
+            .with_other_instances(vec![Instance::identity(), Instance { matrix: translation([0.0, 5.0, 0.0]), color: [1.0; 4], ..Instance::identity() }]);
         let f = merge(&[&plain, &colored]).unwrap();
         let c = f.mesh.vertex_colors().unwrap();
         assert_eq!(c.len(), 48 + 2);
@@ -1028,7 +1104,7 @@ mod tests {
         let both = Geometry::from_mesh(cube([2.0; 3], 1)).with_splats(g.splats.clone());
         assert_eq!(both.local_bounds(), Some(([-1.0; 3], [1.0, 4.0, 1.0])));
         // Transform (other instances), material and bake keep the splats.
-        let moved = both.with_other_instances(vec![Instance { matrix: translation([1.0, 0.0, 0.0]), color: [1.0; 4] }]);
+        let moved = both.with_other_instances(vec![Instance { matrix: translation([1.0, 0.0, 0.0]), color: [1.0; 4], ..Instance::identity() }]);
         assert!(Rc::ptr_eq(moved.splats.as_ref().unwrap(), both.splats.as_ref().unwrap()));
         assert!(moved.with_material(Material::default()).splats.is_some());
         assert_eq!(moved.bake_splats().unwrap().unwrap().positions[0], [1.0, 4.0, 0.0]);

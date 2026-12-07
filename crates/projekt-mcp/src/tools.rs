@@ -11,13 +11,14 @@ use rmcp::model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::channels::produces_channels;
 use crate::commands::{McpCommand, McpNode, McpPort, value_json};
 use crate::server::Wakeup;
 use crate::{
-    DEFAULT_SNAPSHOT_SIZE, Instant, MAX_SNAPSHOT_SIZE, Message, PreviewRequest, Request, Response, SnapshotRequest,
+    BPM_RANGE, DEFAULT_SNAPSHOT_SIZE, Instant, LINK_SLOTS, LinkSlot, LinkSource, MAX_SNAPSHOT_SIZE, MAX_WARMUP, SimulationOptions,
+    parse_values, Message, PreviewRequest, Request, Response, SnapshotRequest,
     SubtitleEdit, SubtitlesRequest, TransportAction, TransportRequest,
 };
 
@@ -98,7 +99,8 @@ pub enum Language {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateShaderParams {
-    /// Shader language: `wgsl` (function `image(uv, t)`), `glsl` (GLSL 450 fragment) or `material` (WGSL material of a 3D object,
+    /// Shader language: `wgsl` (function `image(uv, t)`; `p1` to `p16`, `c1`, `c2` and the inputs `a`, `b`, `c`, `d` are
+    /// available), `glsl` (GLSL 450 fragment, same names: `iChannel0` to `iChannel3` for the inputs) or `material` (WGSL material of a 3D object,
     /// function `material(s: Surface) -> vec4<f32>` returning the base color; `p1` to `p8`, `c1`, `c2` and `emissive` are
     /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D).
     pub language: Language,
@@ -227,11 +229,57 @@ pub struct SnapshotAtParams {
     pub node: Option<u64>,
     /// Project time in seconds (0 by default). Exclusive with `position`.
     pub time: Option<f32>,
-    /// Position of the Ableton transport in quarter notes, like `--snapshot-position` (simulated
-    /// 120 BPM). Exclusive with `time`.
+    /// Position of the Ableton transport in quarter notes, like `--snapshot-position`. Exclusive
+    /// with `time`.
     pub position: Option<f64>,
     /// Longest side of the image in pixels (512 by default, 2048 at most).
     pub max_size: Option<u32>,
+    /// Tempo of the simulated transport (default: the tempo of the scene, else 120).
+    pub bpm: Option<f64>,
+    /// Simulated Projekt Link FX slots (stems or values).
+    pub link_slots: Option<Vec<LinkSlotParams>>,
+    /// Seconds simulated before the instant to replay the state of time-dependent nodes
+    /// (default: 4 if the scene has such nodes, else 0; 600 at most).
+    pub warmup: Option<f64>,
+}
+
+/// One simulated Projekt Link slot: `file` or `values`.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LinkSlotParams {
+    /// Slot, 1 to 16.
+    pub slot: u8,
+    /// Audio file (stem starting at the beginning of the song) analyzed like the FX plugin, or
+    /// `.json` file of values. Relative to the project folder.
+    pub file: Option<String>,
+    /// Values by channel (bass, mids, treble, level, bass_attack, mids_attack, treble_attack,
+    /// rms, peak, macro1 to macro8): a number, or a list of [seconds, value] keys.
+    pub values: Option<Map<String, Value>>,
+}
+
+/// Checks the simulation parameters of `snapshot_at`.
+fn simulation_options(bpm: Option<f64>, slots: Option<Vec<LinkSlotParams>>, warmup: Option<f64>) -> Result<SimulationOptions, String> {
+    if bpm.is_some_and(|b| !BPM_RANGE.contains(&b)) {
+        return Err("bpm: a tempo between 1 and 999".into());
+    }
+    if warmup.is_some_and(|w| !(0.0..=MAX_WARMUP).contains(&w)) {
+        return Err(format!("warmup: a number of seconds between 0 and {MAX_WARMUP}"));
+    }
+    let mut link_slots: Vec<LinkSlot> = Vec::new();
+    for s in slots.unwrap_or_default() {
+        if !(1..=LINK_SLOTS).contains(&s.slot) {
+            return Err(format!("link_slots: slot {} is outside 1 to {LINK_SLOTS}", s.slot));
+        }
+        if link_slots.iter().any(|l| l.slot == s.slot) {
+            return Err(format!("link_slots: slot {} is given twice", s.slot));
+        }
+        let source = match (s.file, s.values) {
+            (Some(f), None) if !f.trim().is_empty() => LinkSource::File(f.into()),
+            (None, Some(v)) => parse_values(&Value::Object(v)).map_err(|e| e.to_string())?,
+            _ => return Err(format!("link_slots: slot {} needs `file` or `values` (not both)", s.slot)),
+        };
+        link_slots.push(LinkSlot { slot: s.slot, source });
+    }
+    Ok(SimulationOptions { bpm, link_slots, warmup })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -299,7 +347,8 @@ pub struct SceneCamera {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SceneParams {
-    /// Objects to place in the scene (16 at most).
+    /// Objects to place in the scene. Many copies of one shape are cheaper with a
+    /// `geometry.instances` node than as separate objects.
     pub objects: Vec<SceneObject>,
     /// Camera; absent: default camera.
     pub camera: Option<SceneCamera>,
@@ -317,6 +366,7 @@ impl Tools {
         json_ok(json!({
             "node_types": crate::catalog::node_types(),
             "port_types": ["Texture", "Channels", "Geometry", "Value"],
+            "growing_inputs": "a node type with `growing_input` (e.g. \"object\" of texture.render3d) accepts <prefix>N beyond the listed inputs, with no practical limit (object17, object100...)",
             "commands": {
                 "add_node": {"kind": "id of a node type", "position": "[x, y]", "name": "optional", "ref": "local name for the following commands of the batch", "params": "{param: value}"},
                 "remove_node": {"node": "id or ref"},
@@ -540,7 +590,7 @@ impl Tools {
 
     #[tool(
         name = "get_performance",
-        description = "Real GPU cost measured with wgpu timestamp queries: GPU time of the frame (ms), real frame rate of the output (frames per second, distinct from the interface one) and, per node, GPU time (ms) and share of the frame, sorted from the most to the least expensive. The reading is deferred by one or two frames. `available: false` if the GPU has no timestamp queries. `gpu_memory` estimates the GPU memory held by the engine's textures, in MB (mebibytes, 1 MB = 1048576 bytes): `total_mb` is the sum of the node outputs, their secondary outputs, the memory their operators own (video planes, 3D depth and MSAA buffers) and the free textures kept in the pool; `pool_mb` is the pool part alone; `top_nodes` lists up to 10 nodes, largest first, each with `node` (id), `type`, `name` and `mb`. It is an estimate from texture sizes and formats: geometry and sorting buffers are not counted, and no adapter memory budget is reported."
+        description = "Real CPU and GPU costs. `cpu` is measured permanently over a sliding window of the last 120 evaluations of the live engine (`window_frames`): `evaluation_ms` ({avg, max}, whole graph evaluation of a frame), `frame_ms` ({avg, max}, whole application frame, interface and painting included, vsync wait excluded; null before the first frame) and `nodes` sorted from the most expensive, each with `avg_ms` (per frame of the window, a frame that reuses the node counting as zero), `max_ms` (longest recomputation) and `recomputed` (frames of the window that recomputed it). While the window is hidden or minimized, only the evaluations asked by the tools are counted and `frame_ms` keeps its last frames. GPU cost measured with wgpu timestamp queries: GPU time of the frame (ms), real frame rate of the output (frames per second, distinct from the interface one) and, per node, GPU time (ms) and share of the frame, sorted from the most to the least expensive. The reading is deferred by one or two frames. `available: false` if the GPU has no timestamp queries. `gpu_memory` estimates the GPU memory held by the engine's textures, in MB (mebibytes, 1 MB = 1048576 bytes): `total_mb` is the sum of the node outputs, their secondary outputs, the memory their operators own (video planes, 3D depth and MSAA buffers) and the free textures kept in the pool; `pool_mb` is the pool part alone; `top_nodes` lists up to 10 nodes, largest first, each with `node` (id), `type`, `name` and `mb`. It is an estimate from texture sizes and formats: geometry and sorting buffers are not counted, and no adapter memory budget is reported."
     )]
     async fn get_performance(&self) -> CallToolResult {
         match self.ask(Request::Performance).await {
@@ -553,7 +603,7 @@ impl Tools {
 
     #[tool(
         name = "describe_node",
-        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO). Example: {\"node\": 4}."
+        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
     )]
     async fn describe_node(&self, Parameters(p): Parameters<DescribeNodeParams>) -> CallToolResult {
         let e = match self.ask(Request::Graph).await {
@@ -591,13 +641,19 @@ impl Tools {
                             o["choices"] = json!(pd.choices);
                         }
                         if let Some(l) = n.bindings.get(&pd.id) {
-                            o["modulation"] = json!({
-                                "source": l.source.0,
-                                "channel": l.channel,
-                                "scale": l.scale,
-                                "offset": l.offset,
-                                "range": l.range,
-                            });
+                            o["modulation"] = modulation_json(l);
+                        }
+                        // Colour components bound one by one: `c1.r`, `c1.g`, `c1.b`, `c1.a`.
+                        if matches!(pd.type_, projekt_graph::ParamKind::Color) {
+                            let components: Map<String, Value> = (0..4)
+                                .filter_map(|i| {
+                                    let key = projekt_graph::color_component_key(&pd.id, i);
+                                    n.bindings.get(&key).map(|l| (key, modulation_json(l)))
+                                })
+                                .collect();
+                            if !components.is_empty() {
+                                o["component_modulations"] = Value::Object(components);
+                            }
                         }
                         o
                     })
@@ -790,7 +846,7 @@ impl Tools {
 
     #[tool(
         name = "snapshot_at",
-        description = "PNG image of the output (or of a node) at a given instant: `time` in project seconds, or `position` in quarter notes of the Ableton transport (simulated 120 BPM, like --snapshot-position). The render is done apart: it changes neither the display, nor playback, nor the state of time-dependent nodes. Examples: {\"time\": 12.5}, {\"position\": 32, \"node\": 7, \"max_size\": 1024}."
+        description = "PNG image of the output (or of a node) at a given instant: `time` in project seconds, or `position` in quarter notes of the Ableton transport (like --snapshot-position). `bpm` sets the simulated tempo (default: the tempo of the scene, else 120). `link_slots` simulates Projekt Link FX slots, from a stem (`file`) or from `values`. `warmup` (seconds) replays the state of particles, feedback, smoothing and springs before the instant (default: 4 if the scene has such nodes; the cost is 30 evaluations per second of warmup). The render is done apart: it changes neither the display, nor playback, nor the state of the visible nodes. Examples: {\"time\": 12.5}, {\"position\": 32, \"node\": 7, \"max_size\": 1024}, {\"position\": 236, \"bpm\": 183, \"warmup\": 8, \"link_slots\": [{\"slot\": 5, \"file\": \"stems/LOWs.wav\"}, {\"slot\": 1, \"values\": {\"bass_attack\": 1}}]}."
     )]
     async fn snapshot_at(&self, Parameters(p): Parameters<SnapshotAtParams>) -> CallToolResult {
         let instant = match (p.time, p.position) {
@@ -801,7 +857,11 @@ impl Tools {
             _ => return text_error("time (seconds) or position (quarter notes): a number greater than or equal to 0"),
         };
         let max_size = p.max_size.unwrap_or(DEFAULT_SNAPSHOT_SIZE).clamp(1, MAX_SNAPSHOT_SIZE);
-        let request = SnapshotRequest { node: p.node.map(NodeId), instant, max_size };
+        let options = match simulation_options(p.bpm, p.link_slots, p.warmup) {
+            Ok(o) => o,
+            Err(m) => return text_error(m),
+        };
+        let request = SnapshotRequest { node: p.node.map(NodeId), instant, max_size, options };
         match self.ask(Request::SnapshotAt(request)).await {
             Ok(Response::SnapshotAt(Ok(png))) => {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(png);
@@ -1022,8 +1082,9 @@ fn color4(c: &[f32]) -> Result<[f32; 4], String> {
     }
 }
 
-/// Number of object inputs of the 3D render node.
-const MAX_SCENE_OBJECTS: usize = 16;
+/// Number of object inputs the 3D render node accepts (`object1`...): bounded by memory in
+/// practice.
+const MAX_SCENE_OBJECTS: usize = projekt_graph::MAX_NUMBERED_INPUTS as usize;
 
 fn add(kind: &str, ref_name: &str, position: [f32; 2], params: Vec<(&str, Value)>) -> McpCommand {
     McpCommand::AddNode {
@@ -1115,4 +1176,15 @@ impl ServerHandler for Tools {
              editor history, so the user sees it and can undo it with Ctrl+Z.",
         )
     }
+}
+
+/// JSON of a modulation (binding to a channel) of a parameter.
+fn modulation_json(l: &projekt_graph::Binding) -> Value {
+    json!({
+        "source": l.source.0,
+        "channel": l.channel,
+        "scale": l.scale,
+        "offset": l.offset,
+        "range": l.range,
+    })
 }

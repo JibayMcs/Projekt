@@ -1049,6 +1049,19 @@ async fn snapshot_at_renders_at_an_instant_without_changing_the_graph() {
     // `time` and `position` together, or a negative time: refused.
     assert!(is_error(&call(&b, "snapshot_at", json!({"time": 1.0, "position": 4.0})).await));
     assert!(is_error(&call(&b, "snapshot_at", json!({"time": -1.0})).await));
+    // Simulation options out of range or incomplete: refused.
+    for bad in [
+        json!({"bpm": 0}),
+        json!({"warmup": -1}),
+        json!({"warmup": 601}),
+        json!({"link_slots": [{"slot": 0, "file": "a.wav"}]}),
+        json!({"link_slots": [{"slot": 1}]}),
+        json!({"link_slots": [{"slot": 1, "file": "a.wav", "values": {"level": 1}}]}),
+        json!({"link_slots": [{"slot": 1, "values": {"volume": 1}}]}),
+        json!({"link_slots": [{"slot": 1, "file": "a.wav"}, {"slot": 1, "file": "b.wav"}]}),
+    ] {
+        assert!(is_error(&call(&b, "snapshot_at", bad.clone()).await), "{bad}");
+    }
     let before = graph(&b).await;
     if !b.gpu {
         assert!(is_error(&call(&b, "snapshot_at", json!({})).await));
@@ -1058,6 +1071,8 @@ async fn snapshot_at_renders_at_an_instant_without_changing_the_graph() {
         (json!({}), 64),
         (json!({"time": 2.5, "max_size": 16}), 16),
         (json!({"position": 8.0, "node": c, "max_size": 16}), 16),
+        (json!({"position": 8.0, "bpm": 183, "warmup": 1, "max_size": 16,
+                "link_slots": [{"slot": 5, "values": {"level": [[0, 0], [1, 1]]}}, {"slot": 1, "file": "kick.wav"}]}), 16),
     ] {
         let r = call(&b, "snapshot_at", args.clone()).await;
         assert!(!is_error(&r), "{args} : {r:?}");
@@ -1155,11 +1170,24 @@ async fn create_scene_3d_creates_the_scene_in_one_undoable_batch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn create_scene_3d_accepts_more_than_sixteen_objects() {
+    let b = bench(false).await;
+    let many: Vec<Value> = (0..40).map(|i| json!({"shape": "cube", "position": [i, 0, 0]})).collect();
+    let r = json_of(&call(&b, "create_scene_3d", json!({"objects": many})).await);
+    let objects = r["objects"].as_array().expect("objects");
+    assert_eq!(objects.len(), 40, "{r}");
+    let render = json_of(&call(&b, "describe_node", json!({"node": r["render"]})).await);
+    let inputs = render["inputs"].as_array().unwrap();
+    let input = |name: &str| inputs.iter().find(|e| e["name"] == name).unwrap_or_else(|| panic!("{name}: {render}"));
+    assert_eq!(input("object40")["connected"], format!("{}.output", objects[39]["material"]));
+    // One free input after the last linked one.
+    assert!(input("object41")["connected"].is_null());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn create_scene_3d_rejects_invalid_objects_without_creating_anything() {
     let b = bench(false).await;
     assert!(is_error(&call(&b, "create_scene_3d", json!({"objects": [{"shape": "pyramide"}]})).await));
-    let too_many: Vec<Value> = (0..17).map(|_| json!({"shape": "cube"})).collect();
-    assert!(is_error(&call(&b, "create_scene_3d", json!({"objects": too_many})).await));
     assert!(is_error(&call(&b, "create_scene_3d", json!({"objects": [{"shape": "sphere", "color": [1.0]}]})).await));
     assert_eq!(node_count(&graph(&b).await), 0);
     // Without light: no light node, and the 3D render receives none.

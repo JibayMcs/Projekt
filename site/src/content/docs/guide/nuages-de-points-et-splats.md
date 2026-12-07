@@ -176,6 +176,32 @@ Fait exploser ou imploser le nuage, sur la carte graphique au rendu. Le résulta
 | **Rétrécir les splats** (`shrink`) | les splats rapetissent en partant | 0 |
 | **Estomper** (`fade`) | les points s'effacent en partant | 0 |
 
+### Onde sur les points (`geometry.deform`, mode Onde)
+
+Le mode **Onde** de `geometry.deform` déplace les points dans une direction, selon une onde animée calculée sur la carte graphique au rendu. Il existe deux formes :
+
+- **Radiale** : des anneaux partent d'un centre, et chaque point bouge le long de son rayon (ou de la direction donnée).
+- **Plane** : un sinus le long d'un axe de propagation.
+
+Le résultat est un nuage de points : un maillage en mode Onde ressort par ses sommets, comme avec le bruit de points. Les paramètres de bruit, torsion, flexion et gonflement ne s'appliquent qu'au mode **Bruit, torsion, flexion, gonflement** (le mode par défaut), qui garde les triangles.
+
+| Paramètre | Rôle | Par défaut |
+|---|---|---|
+| **Mode** (`mode`) | Bruit, torsion, flexion, gonflement, ou Onde | Bruit, torsion, flexion, gonflement |
+| **Forme de l'onde** (`wave_shape`) | Radiale ou Plane | Radiale |
+| **Centre** (`center`) | origine des anneaux, et de la phase pour la forme Plane | 0, 0, 0 |
+| **Axe de propagation** (`axis`) | pour la forme Plane | 0, 1, 0 |
+| **Direction du déplacement** (`direction`) | un vecteur ; nul : radiale (forme Radiale) ou le long de l'axe (forme Plane) | nul |
+| **Longueur d'onde** (`wavelength`) | distance entre deux crêtes | 1 |
+| **Phase** (`phase`) | décalage de l'onde, en degrés | 0 |
+| **Vitesse** (`speed`) | vitesse de propagation, en unités par seconde | 1 |
+| **Amplitude** (`amplitude`) | déplacement aux crêtes ; 0 laisse le nuage intact | 0,2 |
+| **Atténuation** (`attenuation`) | perte d'amplitude par unité de distance au centre ; 0 : aucune | 0 |
+| **Impulsion** (`impulse`) | un seul anneau au lieu d'un train d'ondes | désactivée |
+| **Largeur de l'anneau** (`ring_width`) | largeur totale de l'anneau, en mode Impulsion | 1 |
+
+Pour un anneau unique qui part du centre d'un objet et s'éteint avec la distance, prenez la forme Radiale, l'**Impulsion**, une **Vitesse** positive et une **Atténuation** non nulle. Pour animer en continu, liez la **Phase** ou la **Vitesse** à un canal (un oscillateur, une courbe, le son).
+
 ### Coloration de points (`geometry.points_color`)
 
 Recolore un nuage, les sommets d'un maillage (les triangles sont conservés) ou des splats. Une entrée facultative `texture` sert à la projection. Les modes Hauteur, Distance à un point, Le long d'un axe et Couleur unie sont calculés sur la carte graphique au rendu ; le mode Projection de texture reste calculé sur le processeur (et fait aussi calculer là les déformations placées avant lui).
