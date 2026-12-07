@@ -86,6 +86,7 @@ Les notes MIDI ne sont pas simulées.
 Les particules, la rétroaction, les lissages et les ressorts dépendent des images précédentes. `--warmup 8` calcule d'abord les 8 secondes qui précèdent, sans les écrire, pour que l'image ait le même aspect qu'au milieu de la lecture.
 
 - Pour une capture, le warmup vaut 4 secondes par défaut quand la scène contient de tels nœuds (`--warmup 0` pour l'éviter).
+- **Changement depuis 0.9.0** : une commande `--snapshot` existante sur une scène à état ne donne plus la même image, et prend plus de temps, sans aucune option ajoutée. Pour retrouver l'ancien rendu, ajoutez `--warmup 0`.
 - Pour un export, il vaut 0 par défaut.
 - Il coûte un calcul de la scène par image rejouée (30 par seconde pour une capture) : de l'ordre d'une demi-seconde de plus pour 4 secondes sur une scène en 1080p avec une bonne carte graphique.
 

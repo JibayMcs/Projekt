@@ -172,6 +172,9 @@ slots et les lecteurs audio qui avancent.
 - **Capture** (`--snapshot`, `snapshot_at`) : pas de 1/30 s. Par défaut 4 s si la scène contient
   un de ces nœuds, sinon 0 ; `--warmup 0` rend l'instant seul. Le transport simulé reste « arrêté »
   (canal `playing` à 0), seule sa position avance.
+  **Changement de 0.9.0** : une capture d'une scène à état (retour, particules, lissage...) sans
+  `--warmup` est préchauffée sur 4 s, ce qui change son rendu et son coût (environ 120 évaluations de
+  plus). `--warmup 0` (ou `warmup: 0` côté MCP) redonne l'ancien rendu.
 - **Export** : pas de `1 / fps`, images non écrites. Par défaut 0.
 - **Coût** : une évaluation de la scène par image simulée (`30 × s` pour une capture, `fps × s`
   pour un export), à la résolution du projet (ou de `--size`). Sur la scène d'un clip en 1080p
