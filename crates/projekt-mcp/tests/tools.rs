@@ -11,7 +11,7 @@ use projekt_graph::{Command, Graph, History, NodeId, registry};
 use projekt_mcp::{
     McpCommand, PreviewRequest, SnapshotRequest, SubtitlesRequest, TransportRequest, PreviewState, GraphState, CommandError, NodeError, Host, Instant, NodeChannels,
     ErrorReport, HistoryResult, BatchResult, McpServer, undo_from_mcp, apply_commands, start,
-    bounded_png, redo_from_mcp, channels_report,
+    bounded_png, redo_from_mcp, channels_report, MemoryEntry, gpu_memory_json, memory_mb,
 };
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResult, ClientConfig, ContentBlock};
@@ -196,6 +196,21 @@ impl Host for MemoryHost {
             .collect();
         let folder = self.path.as_deref().and_then(|p| p.parent());
         projekt_engine::subtitles::edit_node_json(self.history.graph(), d.node, folder, &edits, d.shift)
+    }
+
+    /// Same shape as the application's report: only the `gpu_memory` part, from the engine.
+    fn performance(&mut self) -> Result<Value, String> {
+        let Some(engine) = self.engine.as_ref() else { return Err(self.info_gpu.clone()) };
+        let memory = engine.gpu_memory();
+        let entries: Vec<MemoryEntry> = memory
+            .nodes
+            .iter()
+            .filter_map(|m| {
+                let n = self.history.graph().node(m.node)?;
+                Some(MemoryEntry { node: m.node, name: n.name.clone(), kind: n.kind.clone(), bytes: m.bytes })
+            })
+            .collect();
+        Ok(json!({ "gpu_memory": gpu_memory_json(memory.total(), memory.pool, &entries) }))
     }
 
     fn examples_folder(&self) -> Option<PathBuf> {
@@ -663,6 +678,30 @@ fn default_port_and_variable() {
     assert_eq!(projekt_mcp::port_from(None), 47811);
     assert_eq!(projekt_mcp::port_from(Some("5000")), 5000);
     assert_eq!(projekt_mcp::port_from(Some("not a port")), 47811);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn get_performance_estimates_the_gpu_memory_of_the_textures() {
+    let b = bench_host(false, |h| {
+        for _ in 0..2 {
+            h.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
+        }
+        h.evaluate().unwrap();
+    })
+    .await;
+    let r = json_of(&call(&b, "get_performance", json!({})).await);
+    let memory = &r["gpu_memory"];
+    // Two outputs of 64x36 (the test resolution) in Rgba16Float, 8 bytes per pixel; nothing in the pool.
+    let one = 64 * 36 * 8;
+    assert!((memory["total_mb"].as_f64().unwrap() - memory_mb(2 * one)).abs() < 1e-9, "{memory}");
+    assert_eq!(memory["pool_mb"], 0.0);
+    let top = memory["top_nodes"].as_array().unwrap();
+    assert_eq!(top.len(), 2, "{memory}");
+    for t in top {
+        assert_eq!(t["type"], "texture.color");
+        assert!((t["mb"].as_f64().unwrap() - memory_mb(one)).abs() < 1e-9, "{t}");
+        assert!(t["node"].as_u64().is_some() && t["name"].is_string(), "{t}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

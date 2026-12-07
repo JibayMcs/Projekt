@@ -132,6 +132,16 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         Yuv16,
     }
 
+    /// Bytes of the planes of a frame, as created by `upload`: NV12 is R8 (luma) and RG8 (chroma),
+    /// the 16-bit layout is RG8 and RGBA8.
+    fn planes_bytes(layout: Layout, width: u32, height: u32, chroma_width: u32, chroma_height: u32) -> u64 {
+        let (luma, chroma) = match layout {
+            Layout::Nv12 => (1, 2),
+            Layout::Yuv16 => (2, 4),
+        };
+        crate::texture_bytes(width, height, 1, luma) + crate::texture_bytes(chroma_width, chroma_height, 1, chroma)
+    }
+
     struct Planes {
         luma: wgpu::Texture,
         luma_view: wgpu::TextureView,
@@ -546,6 +556,24 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
 
         fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
             self.motion.iter().map(|t| ("motion".to_string(), t.clone())).collect()
+        }
+
+        /// The Y and UV planes of the frame. The motion field is a secondary texture, counted there.
+        fn gpu_bytes(&self) -> u64 {
+            self.planes.as_ref().map_or(0, |p| planes_bytes(p.layout, p.width, p.height, p.chroma_width, p.chroma_height))
+        }
+    }
+
+    #[cfg(test)]
+    mod planes_bytes_tests {
+        use super::*;
+
+        #[test]
+        fn planes_bytes_follow_the_layout() {
+            // 1920x1080 NV12: full luma at 1 byte, half-size chroma at 2 bytes.
+            assert_eq!(planes_bytes(Layout::Nv12, 1920, 1080, 960, 540), 1920 * 1080 + 960 * 540 * 2);
+            // 16-bit layout: 2 bytes of luma, 4 bytes of chroma.
+            assert_eq!(planes_bytes(Layout::Yuv16, 64, 36, 32, 18), 64 * 36 * 2 + 32 * 18 * 4);
         }
     }
 

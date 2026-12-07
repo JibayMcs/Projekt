@@ -292,6 +292,8 @@ performance.measuring = "mesure en cours"
 performance.output_rate = "Cadence de la sortie :"
 performance.fallback_mode = "Mode de repli : chaque marqueur est une passe de calcul vide, son coût et les bulles de pipeline entrent dans les durées par nœud."
 performance.none = "Aucune mesure pour l'instant."
+performance.gpu_memory = "Mémoire GPU estimée : {mb} Mo"
+performance.gpu_memory_hint = "Somme des textures tenues par le moteur : sorties des nœuds, textures secondaires, mémoire propre des opérateurs (plans vidéo, profondeur 3D) et réserve du pool. Estimation d'après les tailles et formats, hors tampons de géométrie."
 screens.main = "Écran principal"
 
 toast.component.imported = "Composant importé : {name}"
