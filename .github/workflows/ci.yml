@@ -29,6 +29,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # The test binaries with full debug info no longer fit on the runner disk: line tables only.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   rust:
@@ -41,6 +43,12 @@ jobs:
           persist-credentials: false
       # Pas de GPU ni d'écran sur le runner : Mesa lavapipe (Vulkan logiciel) sert d'adaptateur
       # aux tests de rendu, et xvfb d'écran aux tests qui ouvrent une fenêtre.
+      # Le disque du runner (~14 Go libres) ne suffit plus aux builds de test : on retire les
+      # SDK préinstallés dont le projet ne se sert pas.
+      - name: Place sur le disque
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
       - name: Dépendances système
         run: |
           sudo apt-get update
