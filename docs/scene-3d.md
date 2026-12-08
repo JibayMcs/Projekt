@@ -198,13 +198,43 @@ sont alors perdus.
 
 | Paramètre | Effet |
 |---|---|
-| `genre` | Ambiante (éclaire tout, sans direction), Directionnelle (rayons parallèles, le soleil), Ponctuelle (ampoule) |
+| `genre` | Ambiante (éclaire tout, sans direction), Directionnelle (rayons parallèles, le soleil), Ponctuelle (ampoule), Projecteur (spot : une ampoule limitée à un cône autour de `direction`) |
 | `couleur`, `intensite` | la couleur est multipliée par l'intensité (peut dépasser 1) |
 | `direction` | sens de **propagation** des rayons (directionnelle) : `(0, 0, -1)` éclaire les faces tournées vers +Z |
-| `position`, `portee` | position (ponctuelle) ; à `portee` unités, l'intensité est divisée par deux (atténuation `1 / (1 + (d / portée)^2)`) |
+| `position`, `portee` | position (ponctuelle, projecteur) ; à `portee` unités, l'intensité est divisée par deux (atténuation `1 / (1 + (d / portée)^2)`) |
+| `spot_angle`, `spot_blend` | projecteur : demi-angle du cône (degrés) et part du cône, depuis son bord, où la lumière s'éteint en fondu (0 : bord net) |
+| `cast_shadows` | projette des ombres (directionnelle et projecteur). **Désactivé par défaut** : les projets existants se rendent à l'identique |
+| `shadow_resolution` | côté de la carte d'ombre : 512, 1024 (défaut), 2048 ou 4096 texels |
+| `shadow_softness` | rayon du filtre PCF en texels de la carte (0 : filtre bilinéaire 2 x 2 seul, bord net) |
+| `shadow_bias` | décalage du point ombré vers la lumière et le long de sa normale, en texels : plus fort supprime l'acné (rayures sombres), trop fort décolle l'ombre de l'objet |
 
 Éclairage : diffus de Lambert plus reflet de Blinn-Phong dont l'exposant et la force dépendent
 de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
+
+### Ombres portées
+
+Une lumière directionnelle ou un projecteur dont `cast_shadows` est actif dessine une **carte
+d'ombre** (profondeur vue depuis la lumière) avant la passe de la scène :
+
+- directionnelle : une seule carte orthographique ajustée à la sphère englobant les objets qui
+  projettent une ombre (pas de cascades). Un grand sol qui projette agrandit la carte et réduit sa
+  précision : décochez `cast_shadows` sur son matériau ;
+- projecteur : une carte en perspective qui couvre le cône, plans proche et lointain ajustés aux
+  objets qui projettent ;
+- ponctuelle : pas d'ombre (il faudrait une carte cubique, six passes par lumière).
+
+Le filtrage est un PCF : comparaison bilinéaire 2 x 2, répétée sur une grille 4 x 4 étalée sur
+le rayon `shadow_softness`. Le matériau choisit pour chaque objet s'il projette (`cast_shadows`)
+et s'il reçoit (`receive_shadows`) les ombres, actifs par défaut ; un fil de fer en arêtes seules
+ne projette jamais. Les instances, les matériaux shader (le même shader de sommets, le `fn material`
+ne change que les couleurs), le déplacement par texture et les déformations calculées sur la carte
+graphique projettent l'ombre de la géométrie déplacée. Les splats gaussiens ne projettent ni ne
+reçoivent d'ombre ; les points projettent des carrés de leur taille en texels de la carte.
+
+Les cartes sont créées une fois (recréées si leur résolution change) et ne sont redessinées que si
+une lumière ou un objet qui projette change ; un objet qui lit une texture de déplacement les fait
+redessiner à chaque image. Sans aucune lumière à ombre ni projecteur, le shader des objets est
+exactement celui d'avant les ombres (test `a_scene_without_shadows_renders_exactly_as_before`).
 
 ## Onde sur les points (`geometry.deform`, mode Onde)
 
@@ -257,7 +287,8 @@ scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatiqu
 
 ### Limites
 
-- Objets opaques uniquement (pas de transparence, pas d'ombres portées, pas de réflexions).
+- Objets opaques uniquement (pas de transparence, pas de réflexions). Ombres portées des lumières
+  directionnelles et des projecteurs seulement.
 - 4 lumières par rendu (les objets ne sont bornés que par la mémoire).
 - Le déplacement ne recalcule pas les normales lissées.
 - MSAA : 1 ou 4 échantillons (4 est garanti par WebGPU pour les formats RGBA 8 et 16 bits flottants).

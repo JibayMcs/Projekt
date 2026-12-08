@@ -1,0 +1,19 @@
+# Textes français des ombres portées et des projecteurs du rendu 3D (texture.render3d,
+# geometry.light, geometry.material).
+
+node.geometry.light.param.type.choice.3 = "Projecteur (spot)"
+node.geometry.light.param.spot_angle.label = "Projecteur : demi-angle du cône"
+node.geometry.light.param.spot_blend.label = "Projecteur : fondu du bord du cône (0 : net, 1 : depuis l'axe)"
+node.geometry.light.param.cast_shadows.label = "Projette des ombres (directionnelle et projecteur)"
+node.geometry.light.param.shadow_resolution.label = "Ombres : résolution de la carte"
+node.geometry.light.param.shadow_resolution.choice.0 = "512"
+node.geometry.light.param.shadow_resolution.choice.1 = "1024"
+node.geometry.light.param.shadow_resolution.choice.2 = "2048"
+node.geometry.light.param.shadow_resolution.choice.3 = "4096"
+node.geometry.light.param.shadow_softness.label = "Ombres : douceur du bord (rayon du filtre PCF)"
+node.geometry.light.param.shadow_bias.label = "Ombres : biais (texels, contre les rayures d'acné)"
+
+node.geometry.material.param.cast_shadows.label = "Projette une ombre"
+node.geometry.material.param.receive_shadows.label = "Reçoit les ombres"
+
+engine.render3d.info_shadows = ", {maps} cartes d'ombre"

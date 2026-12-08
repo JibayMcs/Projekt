@@ -47,6 +47,31 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
     [v[0] / n, v[1] / n, v[2] / n]
 }
 
+/// View matrix of an eye at `eye` looking at `target` (world to eye, right-handed, the eye
+/// looks towards -Z).
+pub fn look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
+    let f = normalize(subtract(target, eye));
+    let s = normalize(cross_product(f, up));
+    let u = cross_product(s, f);
+    [
+        [s[0], u[0], -f[0], 0.0],
+        [s[1], u[1], -f[1], 0.0],
+        [s[2], u[2], -f[2], 0.0],
+        [-dot_product(s, eye), -dot_product(u, eye), dot_product(f, eye), 1.0],
+    ]
+}
+
+/// Orthographic projection of a box `2 * half_width` by `2 * half_height` (eye to clip, depth 0 at
+/// `near` and 1 at `far` in front of the eye, like wgpu).
+pub fn orthographic(half_width: f32, half_height: f32, near: f32, far: f32) -> Mat4 {
+    [
+        [1.0 / half_width, 0.0, 0.0, 0.0],
+        [0.0, 1.0 / half_height, 0.0, 0.0],
+        [0.0, 0.0, 1.0 / (near - far), 0.0],
+        [0.0, 0.0, near / (near - far), 1.0],
+    ]
+}
+
 /// Perspective camera, right-handed frame (Y up), clip depth from 0 to 1 like wgpu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -75,15 +100,7 @@ impl Camera {
 
     /// View matrix (world to camera).
     pub fn view(&self) -> Mat4 {
-        let f = normalize(subtract(self.target, self.position));
-        let s = normalize(cross_product(f, self.up));
-        let u = cross_product(s, f);
-        [
-            [s[0], u[0], -f[0], 0.0],
-            [s[1], u[1], -f[1], 0.0],
-            [s[2], u[2], -f[2], 0.0],
-            [-dot_product(s, self.position), -dot_product(u, self.position), dot_product(f, self.position), 1.0],
-        ]
+        look_at(self.position, self.target, self.up)
     }
 
     /// Perspective projection matrix (camera to clip, z from 0 to 1).
@@ -138,6 +155,9 @@ pub struct Render3dConfig {
     /// Premultiplied alpha blending (`src + dst * (1 - src.a)`, color and alpha), for
     /// transparent primitives drawn back to front (the Gaussian splats). Ignored if `additive`.
     pub premultiplied: bool,
+    /// Fragment stage and color target. Without them the pipeline writes the depth alone (the
+    /// shadow maps): `fs` may exist in the module, it is not used.
+    pub color: bool,
 }
 
 impl Render3dConfig {
@@ -156,6 +176,7 @@ impl Render3dConfig {
             comparison: wgpu::CompareFunction::Less,
             second_target: false,
             premultiplied: false,
+            color: true,
         }
     }
 }
@@ -255,7 +276,7 @@ impl Render3dPipeline {
                 bias: Default::default(),
             }),
             multisample: wgpu::MultisampleState { count: config.samples, ..Default::default() },
-            fragment: Some(wgpu::FragmentState {
+            fragment: config.color.then(|| wgpu::FragmentState {
                 module: &module,
                 entry_point: Some("fs"),
                 compilation_options: Default::default(),
@@ -451,6 +472,21 @@ fn fs(in: Output) -> @location(0) vec4<f32> { return vec4<f32>(in.color, 1.0); }
         // A point closer to the camera (z = +1) has a smaller depth.
         let p = |z: f32| (m[0][2] * 0.0 + m[1][2] * 0.0 + m[2][2] * z + m[3][2]) / (m[2][3] * z + m[3][3]);
         assert!(p(1.0) < p(0.0));
+    }
+
+    #[test]
+    fn the_orthographic_projection_maps_its_box_to_clip_space() {
+        let view = look_at([0.0, 5.0, 0.0], [0.0; 3], [0.0, 0.0, 1.0]);
+        let m = multiply(&orthographic(2.0, 2.0, 1.0, 9.0), &view);
+        let project = |p: [f32; 3]| -> [f32; 3] {
+            let c: Vec<f32> = (0..4).map(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r]).collect();
+            [c[0] / c[3], c[1] / c[3], c[2] / c[3]]
+        };
+        let near = project([0.0, 4.0, 0.0]);
+        let far = project([0.0, -4.0, 0.0]);
+        assert!(near[2].abs() < 1e-5 && (far[2] - 1.0).abs() < 1e-5, "{near:?} {far:?}");
+        let corner = project([2.0, 0.0, 2.0]);
+        assert!((corner[0].abs() - 1.0).abs() < 1e-5 && (corner[1].abs() - 1.0).abs() < 1e-5, "{corner:?}");
     }
 
     /// Two instances of the same triangle: the near one (red) is drawn BEFORE the far one
