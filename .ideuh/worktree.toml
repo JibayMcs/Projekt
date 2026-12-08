@@ -13,3 +13,7 @@ timeout = 1800
 
 [worktree.env]
 RUSTC_WRAPPER = "sccache"
+# Disk: no incremental cache (sccache does not use it, and each worktree path made its own copy)
+# and line tables only instead of full debug info (several times smaller binaries).
+CARGO_INCREMENTAL = "0"
+CARGO_PROFILE_DEV_DEBUG = "line-tables-only"
