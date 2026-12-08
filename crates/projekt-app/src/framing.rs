@@ -46,6 +46,9 @@ const RAMP_START: f32 = 0.25;
 const RAMP_TIME: f32 = 1.5;
 /// Factor of the speed for going up and down (Space / Shift).
 const VERTICAL_FACTOR: f32 = 0.5;
+/// A pointer position this close to the centre of the view (points) is the landing of the warp
+/// that brings the cursor back during a flight, not a movement of the mouse.
+const WARP_TOLERANCE: f32 = 1.5;
 /// Speed factor per wheel notch during the flight.
 const SPEED_STEP: f32 = 1.25;
 /// Bounds of the flight speed (scene units per second).
@@ -118,7 +121,10 @@ pub struct Input {
 impl Input {
     /// Reads the input of the frame for the view `response`. During a `flying` frame the
     /// cursor is warped back to the centre of the view: only the raw motion of the mouse counts.
-    pub fn read(ctx: &Context, response: &egui::Response, flying: bool) -> Self {
+    ///
+    /// `pointer` carries the last pointer position from one frame to the next (flight only).
+    pub fn read(ctx: &Context, response: &egui::Response, flying: bool, pointer: &mut Option<egui::Pos2>) -> Self {
+        let centre = response.rect.center();
         // Read outside of `ctx.input`: the response queries the context itself.
         let typing = ctx.text_edit_focused() && !response.has_focus();
         let hovered = response.contains_pointer();
@@ -144,9 +150,21 @@ impl Input {
                 ..Default::default()
             };
             let mut raw = None::<Vec2>;
+            // Without raw motion, the flight adds up the pointer moves of the frame, except the
+            // jumps back to the centre caused by the warp (they land within a pixel of it).
+            let mut moves = Vec2::ZERO;
             for e in &i.events {
                 match e {
                     Event::MouseMoved(d) => *raw.get_or_insert(Vec2::ZERO) += *d,
+                    Event::PointerMoved(p) => {
+                        let warped = (*p - centre).length() < WARP_TOLERANCE;
+                        if let Some(prev) = *pointer
+                            && !warped
+                        {
+                            moves += *p - prev;
+                        }
+                        *pointer = Some(*p);
+                    }
                     Event::MouseWheel { unit, delta, .. } => {
                         input.wheel += match unit {
                             MouseWheelUnit::Point => delta.y / POINTS_PER_NOTCH,
@@ -158,7 +176,14 @@ impl Input {
                     _ => {}
                 }
             }
-            input.mouse_delta = raw.unwrap_or(if flying { Vec2::ZERO } else { i.pointer.delta() });
+            input.mouse_delta = match raw.filter(|d| *d != Vec2::ZERO) {
+                Some(d) => d,
+                None if flying => moves,
+                None => i.pointer.delta(),
+            };
+            if !flying {
+                *pointer = None;
+            }
             input
         })
     }
@@ -351,6 +376,8 @@ struct State {
     grabbed: bool,
     /// Rectangle of the view on the last frame.
     view_rect: Option<Rect>,
+    /// Last pointer position during a flight (see [`Input::read`]).
+    flight_pointer: Option<egui::Pos2>,
 }
 
 impl State {
@@ -368,6 +395,7 @@ impl State {
             captures: false,
             grabbed: false,
             view_rect: None,
+            flight_pointer: None,
         }
     }
 }
@@ -609,7 +637,7 @@ impl Frame<'_, '_> {
         // The view: image of the render node and navigation.
         let response = ui.interact(view, view_id(), Sense::click_and_drag());
         self.paint_view(ui, view);
-        let input = Input::read(&ctx, &response, self.state.nav.flying);
+        let input = Input::read(&ctx, &response, self.state.nav.flying, &mut self.state.flight_pointer);
         let (moved, step) = self.state.nav.step(&s, &input, now);
         if step.moved {
             s = moved;
@@ -767,8 +795,12 @@ impl Frame<'_, '_> {
     }
 
     /// Captures the cursor during the flight: hidden, and locked where the system can (Wayland),
-    /// otherwise confined and brought back to the centre of the view every frame (X11, Windows),
-    /// so that it never stops at an edge. The look reads the raw motion of the mouse.
+    /// otherwise brought back to the centre of the view every frame, so that it never stops at
+    /// an edge nor leaves the window. The look reads the raw motion of the mouse.
+    ///
+    /// No grab under X11: a pointer grab makes the server report that the pointer left the
+    /// window, and egui then drops the raw motion while no button is held (the flight by click
+    /// did not look around). The warp alone keeps the pointer inside.
     fn flight_cursor(&mut self, ctx: &Context) {
         let flying = self.state.nav.flying;
         let locked = locks_cursor();
@@ -777,8 +809,10 @@ impl Frame<'_, '_> {
                 CursorGrab::None
             } else if locked {
                 CursorGrab::Locked
-            } else {
+            } else if cfg!(target_os = "windows") {
                 CursorGrab::Confined
+            } else {
+                CursorGrab::None
             };
             ctx.send_viewport_cmd(ViewportCommand::CursorGrab(grab));
             ctx.send_viewport_cmd(ViewportCommand::CursorVisible(!flying));
@@ -1101,11 +1135,13 @@ mod tests {
         ctx: Context,
         time: f64,
         clock: Clock,
+        /// Viewport commands sent during the last frame.
+        commands: Vec<ViewportCommand>,
     }
 
     impl Bench {
         fn new() -> Self {
-            Self { ctx: Context::default(), time: 0.0, clock: Clock::new(Instant::now()) }
+            Self { ctx: Context::default(), time: 0.0, clock: Clock::new(Instant::now()), commands: Vec::new() }
         }
 
         fn frame(&mut self, f: &mut Framing, h: &mut History, events: Vec<Event>) -> Vec<String> {
@@ -1119,6 +1155,7 @@ mod tests {
                 errors = f.show(ui.ctx(), env);
             });
             output.textures_delta.clear();
+            self.commands = output.viewport_output.values().flat_map(|v| v.commands.clone()).collect();
             errors
         }
     }
@@ -1127,6 +1164,47 @@ mod tests {
         // A logical key of an AZERTY keyboard: only the physical one counts.
         let logical = if k == Key::W { Key::Z } else { k };
         Event::Key { key: logical, physical_key: Some(k), pressed, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    #[test]
+    fn a_right_click_in_the_view_captures_the_cursor() {
+        let mut h = History::new(Graph::new());
+        let r = add(&mut h, "texture.render3d");
+        let mut f = Framing::default();
+        f.open(r);
+        let mut b = Bench::new();
+        b.frame(&mut f, &mut h, vec![]);
+        b.frame(&mut f, &mut h, vec![]);
+        let view = f.state.as_ref().unwrap().view_rect.unwrap();
+        let at = view.center();
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        b.frame(&mut f, &mut h, vec![Event::PointerMoved(at)]);
+        b.frame(&mut f, &mut h, vec![button(true)]);
+        assert!(b.commands.contains(&ViewportCommand::CursorVisible(false)), "{:?}", b.commands);
+        b.frame(&mut f, &mut h, vec![button(false)]);
+        b.frame(&mut f, &mut h, vec![]);
+        let azimuth = target::read_settings(h.graph(), r).azimuth;
+        // No button held: the raw motion of the mouse turns the view.
+        b.frame(&mut f, &mut h, vec![Event::MouseMoved(vec2(40.0, 0.0))]);
+        let turned = target::read_settings(h.graph(), r).azimuth;
+        assert!(turned != azimuth, "the raw motion looks around");
+        // Without raw motion, the pointer moves do, even when the warp back to the centre
+        // lands in the same frame.
+        b.frame(&mut f, &mut h, vec![Event::PointerMoved(at)]);
+        let before = target::read_settings(h.graph(), r).azimuth;
+        b.frame(&mut f, &mut h, vec![Event::PointerMoved(at + vec2(30.0, 0.0)), Event::PointerMoved(at)]);
+        let after = target::read_settings(h.graph(), r).azimuth;
+        assert!(after != before, "the warped pointer looks around");
+        // The warp alone moves nothing.
+        b.frame(&mut f, &mut h, vec![Event::PointerMoved(at + vec2(0.5, 0.5))]);
+        assert_eq!(target::read_settings(h.graph(), r).azimuth, after);
+        let st = f.state.as_ref().unwrap();
+        assert!(st.nav.flying && st.grabbed, "a click keeps the flight");
+        assert!(b.commands.iter().any(|c| matches!(c, ViewportCommand::CursorPosition(p) if *p == at)), "{:?}", b.commands);
+        // Escape ends it and shows the cursor again.
+        b.frame(&mut f, &mut h, vec![physical(Key::Escape, true)]);
+        assert!(!f.state.as_ref().unwrap().nav.flying);
+        assert!(b.commands.contains(&ViewportCommand::CursorVisible(true)), "{:?}", b.commands);
     }
 
     #[test]
