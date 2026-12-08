@@ -14,5 +14,8 @@ tests/fixtures/media/
 site/public/telechargements/
 site/public/mises-a-jour/
 
+# scène synthétique du banc, générée par `projekt --bench-scene`
+examples/bench/*.projekt
+
 # graphify : index local de navigation, jamais versionné
 graphify-out/
