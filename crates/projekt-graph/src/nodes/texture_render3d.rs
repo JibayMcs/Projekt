@@ -21,6 +21,10 @@ fn definition() -> NodeKindDef {
         .with_output("output", PortType::Texture)
         // Linear depth normalized between `near` (0) and `far` (1), in the R, G and B channels.
         .with_output("depth", PortType::Texture)
+        // 0 perspective, 1 equirectangular 360, 2 fisheye (dome), 3 cubemap cross: the last
+        // three render six faces from the camera position (see `texture.projection`).
+        .with_param(ParamDef::new("projection", ParamValue::Int(0)).choices(4))
+        .with_param(ParamDef::new("fisheye_angle", ParamValue::Float(180.0)).range(180.0, 360.0).unit("°"))
         .with_param(ParamDef::new("depth", ParamValue::Bool(true)))
         .with_param(ParamDef::new("near", ParamValue::Float(0.05)).range(0.0001, 100.0))
         .with_param(ParamDef::new("far", ParamValue::Float(200.0)).range(1.0, 100000.0))
