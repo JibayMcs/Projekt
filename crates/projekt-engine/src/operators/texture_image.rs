@@ -339,6 +339,39 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    /// DWAB-compressed OpenEXR (the HDRIs shipped with Blender) is decoded, lossy but close.
+    #[test]
+    fn dwab_exr_images_are_read() {
+        use exr::prelude::*;
+        let Some(mut e) = engine() else { return };
+        let d = folder("dwab");
+        let left = [4.0, 0.25, 0.0];
+        let right = [0.0, 0.5, 2.5];
+        // 64x32 so that the 32-pixel-high DWA blocks are full.
+        let pixel = |p: Vec2<usize>| {
+            let [r, g, b] = if p.x() < 32 { left } else { right };
+            (f16::from_f32(r), f16::from_f32(g), f16::from_f32(b))
+        };
+        let encoding = Encoding { compression: Compression::DWAB(None), ..Encoding::default() };
+        let layer = Layer::new((64, 32), LayerAttributes::default(), encoding, SpecificChannels::rgb(pixel));
+        Image::from_layer(layer).write().to_file(d.join("sky.exr")).unwrap();
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "texture.image");
+        param(&mut g, n, "fit", ParamValue::Int(2));
+        param(&mut g, n, "file", ParamValue::Text(d.join("sky.exr").to_string_lossy().into_owned()));
+        e.evaluate(g.graph(), 0.0, &[n]).unwrap();
+        assert_eq!(e.error(n), None);
+        assert_eq!(e.info(n), Some("64x32 HDR"));
+        let (w, h, values) = read_rgba16f(&e, n);
+        for (x, expected) in [(w / 8, left), (w - w / 8, right)] {
+            let got = values[((h / 2) * w + x) as usize];
+            for c in 0..3 {
+                assert!((got[c] - expected[c]).abs() < 0.05 * expected[c].max(1.0), "x = {x}: {got:?}, expected {expected:?}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn image_fits() {
         let Some(mut e) = engine() else { return };

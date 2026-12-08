@@ -81,5 +81,7 @@ windows = { version = "=0.62.2", features = [
 ] }
 
 [dev-dependencies]
+# Writes DWAB-compressed OpenEXR files (Blender HDRIs) for the `texture.image` tests.
+exr = "1.74.3"
 # Messages OSC simulés pour les tests des nœuds Ableton (`tests::ableton_simule`).
 projekt-link-core = { path = "../../plugins/projekt-link" }
