@@ -54,7 +54,8 @@ pub fn list(folder: &Path) -> Vec<Input> {
     v
 }
 
-fn name_of_file(name: &str) -> String {
+/// Component name made usable as a file name.
+pub(crate) fn name_of_file(name: &str) -> String {
     let own: String = name.trim().chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
     if own.trim_matches('.').is_empty() { "composant".into() } else { own }
 }
