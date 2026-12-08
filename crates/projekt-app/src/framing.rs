@@ -17,6 +17,7 @@
 //! The pure camera math is in [`camera`], the choice of the nodes in [`target`].
 
 pub mod camera;
+pub mod gizmo;
 pub mod target;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,12 +93,13 @@ pub struct Input {
     pub dt: f32,
     /// Pointer over the view.
     pub hovered: bool,
-    /// Right button held / pressed / released this frame.
-    pub right_down: bool,
-    pub right_pressed: bool,
-    pub right_released: bool,
-    /// Left button pressed this frame (ends a flight).
+    /// Left button (without Alt, which orbits) held / pressed / released this frame: the
+    /// flight button.
+    pub left_down: bool,
     pub left_pressed: bool,
+    pub left_released: bool,
+    /// Right button pressed this frame (ends a flight).
+    pub right_pressed: bool,
     /// Drag of the middle button this frame (points), if any.
     pub middle_drag: Option<Vec2>,
     /// Middle button held, or Alt + left button (a drag may not have started yet).
@@ -136,10 +138,10 @@ impl Input {
             let mut input = Input {
                 dt: i.unstable_dt.clamp(0.0, 0.1),
                 hovered,
-                right_down: i.pointer.secondary_down(),
-                right_pressed: i.pointer.secondary_pressed(),
-                right_released: i.pointer.secondary_released(),
+                left_down: i.pointer.primary_down() && !alt,
                 left_pressed: i.pointer.primary_pressed() && !alt,
+                left_released: i.pointer.primary_released(),
+                right_pressed: i.pointer.secondary_pressed(),
                 middle_drag,
                 middle_down: i.pointer.middle_down() || (alt && i.pointer.primary_down()),
                 typing,
@@ -243,18 +245,18 @@ impl Navigator {
     pub fn step(&mut self, s: &CameraSettings, input: &Input, now: f64) -> (CameraSettings, Step) {
         let mut out = *s;
         let mut step = Step::default();
-        // Flight: a right press in the view starts it. Held, it lasts while the button is; a
-        // click keeps it on until the next right click, a left click or Escape.
+        // Flight: a left press in the view starts it. Held, it lasts while the button is; a
+        // click keeps it on (the view takes the mouse) until Escape or a right click.
         let escape = input.keys.iter().any(|&(k, pressed, _)| k == Key::Escape && pressed);
-        if self.flying && (input.focus_lost || escape || input.left_pressed || (self.sticky && input.right_pressed)) {
+        if self.flying && (input.focus_lost || escape || input.right_pressed) {
             self.stop_flight();
-        } else if !self.flying && input.hovered && input.right_pressed {
+        } else if !self.flying && input.hovered && input.left_pressed {
             self.flying = true;
             self.sticky = false;
             self.pressed_at = now;
         }
-        if self.flying && !self.sticky && (input.right_released || !input.right_down) {
-            if input.right_released && now - self.pressed_at < CLICK_TIME {
+        if self.flying && !self.sticky && (input.left_released || !input.left_down) {
+            if input.left_released && now - self.pressed_at < CLICK_TIME {
                 self.sticky = true;
             } else {
                 self.stop_flight();
@@ -637,12 +639,27 @@ impl Frame<'_, '_> {
         // The view: image of the render node and navigation.
         let response = ui.interact(view, view_id(), Sense::click_and_drag());
         self.paint_view(ui, view);
-        let input = Input::read(&ctx, &response, self.state.nav.flying, &mut self.state.flight_pointer);
+        let gizmo_area = gizmo::rect(view);
+        let mut input = Input::read(&ctx, &response, self.state.nav.flying, &mut self.state.flight_pointer);
+        // Over the gizmo, the view does not start a flight: the gizmo takes the mouse.
+        if !self.state.nav.flying && ctx.pointer_hover_pos().is_some_and(|p| gizmo_area.contains(p)) {
+            input.left_pressed = false;
+        }
         let (moved, step) = self.state.nav.step(&s, &input, now);
         if step.moved {
             s = moved;
             self.state.fade = None;
             fading = false;
+        }
+        let mut gizmo_active = false;
+        if !self.state.nav.flying {
+            let g = gizmo::show(ui, gizmo_area, &s, view.height());
+            if let Some(n) = g.settings {
+                s = n;
+                self.state.fade = None;
+                fading = false;
+            }
+            gizmo_active = g.active;
         }
         self.state.view_rect = Some(view);
         self.keyboard(&ctx, &response, &input);
@@ -673,7 +690,7 @@ impl Frame<'_, '_> {
         }
         // Gesture over (no button, key, wheel burst nor fade): the next writes are a new step.
         let pointer = ctx.input(|i| i.pointer.any_down());
-        if !(step.active || fading || pointer) {
+        if !(step.active || gizmo_active || fading || pointer) {
             *self.gesture += 1;
         }
     }
@@ -1027,7 +1044,7 @@ mod tests {
         assert!((out.distance - s.distance / 1.2).abs() < 1e-4);
         assert!(step.active, "a wheel burst is a gesture");
         assert!(!nav.step(&out, &Input { hovered: true, ..Default::default() }, 1.0).1.active);
-        let fly = Input { hovered: true, right_down: true, right_pressed: true, wheel: 2.0, ..Default::default() };
+        let fly = Input { hovered: true, left_down: true, left_pressed: true, wheel: 2.0, ..Default::default() };
         let (out, _) = nav.step(&s, &fly, 2.0);
         assert!(nav.flying);
         assert_eq!(out.distance, s.distance);
@@ -1035,10 +1052,10 @@ mod tests {
     }
 
     #[test]
-    fn right_button_looks_and_middle_button_orbits_or_pans() {
+    fn left_button_looks_and_middle_button_orbits_or_pans() {
         let s = CameraSettings::default();
         let mut nav = Navigator::default();
-        let look = Input { hovered: true, right_down: true, right_pressed: true, mouse_delta: vec2(20.0, 0.0), ..Default::default() };
+        let look = Input { hovered: true, left_down: true, left_pressed: true, mouse_delta: vec2(20.0, 0.0), ..Default::default() };
         let (out, _) = nav.step(&s, &look, 0.0);
         assert!((camera::position(&out)[0] - camera::position(&s)[0]).abs() < 1e-4, "the camera stays in place");
         assert!(out.azimuth < s.azimuth);
@@ -1055,29 +1072,27 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_keeps_the_flight_until_a_click_or_escape() {
+    fn a_left_click_keeps_the_flight_until_escape_or_a_right_click() {
         let s = CameraSettings::default();
         let mut nav = Navigator::default();
         // Press and release within the click time: the flight stays on, the mouse looks.
-        nav.step(&s, &Input { hovered: true, right_down: true, right_pressed: true, ..Default::default() }, 0.0);
-        nav.step(&s, &Input { hovered: true, right_released: true, ..Default::default() }, 0.1);
+        nav.step(&s, &Input { hovered: true, left_down: true, left_pressed: true, ..Default::default() }, 0.0);
+        nav.step(&s, &Input { hovered: true, left_released: true, ..Default::default() }, 0.1);
         assert!(nav.flying);
         let (out, step) = nav.step(&s, &Input { hovered: true, mouse_delta: vec2(30.0, 0.0), ..Default::default() }, 0.2);
         assert!(out.azimuth != s.azimuth && step.active);
         // Escape ends it, and so do a left click and a new right click.
         nav.step(&s, &Input { hovered: true, keys: vec![key(Key::Escape, true)], ..Default::default() }, 0.3);
         assert!(!nav.flying);
-        for end in [Input { hovered: true, left_pressed: true, ..Default::default() }, Input { hovered: true, right_down: true, right_pressed: true, ..Default::default() }] {
-            nav.step(&s, &Input { hovered: true, right_down: true, right_pressed: true, right_released: true, ..Default::default() }, 1.0);
-            assert!(nav.flying, "a click in a single frame also keeps the flight");
-            nav.step(&s, &end, 1.5);
-            assert!(!nav.flying);
-        }
+        nav.step(&s, &Input { hovered: true, left_down: true, left_pressed: true, left_released: true, ..Default::default() }, 1.0);
+        assert!(nav.flying, "a click in a single frame also keeps the flight");
+        nav.step(&s, &Input { hovered: true, right_pressed: true, ..Default::default() }, 1.5);
+        assert!(!nav.flying, "a right click ends it");
         // A long press flies while held only.
-        nav.step(&s, &Input { hovered: true, right_down: true, right_pressed: true, ..Default::default() }, 2.0);
-        nav.step(&s, &Input { hovered: true, right_down: true, ..Default::default() }, 2.5);
+        nav.step(&s, &Input { hovered: true, left_down: true, left_pressed: true, ..Default::default() }, 2.0);
+        nav.step(&s, &Input { hovered: true, left_down: true, ..Default::default() }, 2.5);
         assert!(nav.flying);
-        nav.step(&s, &Input { hovered: true, right_released: true, ..Default::default() }, 3.0);
+        nav.step(&s, &Input { hovered: true, left_released: true, ..Default::default() }, 3.0);
         assert!(!nav.flying);
     }
 
@@ -1167,7 +1182,7 @@ mod tests {
     }
 
     #[test]
-    fn a_right_click_in_the_view_captures_the_cursor() {
+    fn a_left_click_in_the_view_captures_the_cursor() {
         let mut h = History::new(Graph::new());
         let r = add(&mut h, "texture.render3d");
         let mut f = Framing::default();
@@ -1177,7 +1192,7 @@ mod tests {
         b.frame(&mut f, &mut h, vec![]);
         let view = f.state.as_ref().unwrap().view_rect.unwrap();
         let at = view.center();
-        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE };
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
         b.frame(&mut f, &mut h, vec![Event::PointerMoved(at)]);
         b.frame(&mut f, &mut h, vec![button(true)]);
         assert!(b.commands.contains(&ViewportCommand::CursorVisible(false)), "{:?}", b.commands);

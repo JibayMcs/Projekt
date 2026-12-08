@@ -3508,7 +3508,14 @@ impl eframe::App for App {
 
         // Keyboard shortcuts.
         self.subtitles.handle_undo_keys(&ctx);
-        let mut actions = self.shortcuts(&ctx, typing);
+        // The framing view has the keyboard: Ctrl slows the flight down, so Ctrl + a flight key
+        // (Ctrl+Z, Ctrl+S, Ctrl+Q on AZERTY...) must not undo, save or quit.
+        let framing_keys = self.framing.captures_keyboard();
+        let quit_shortcuts = if framing_keys { Vec::new() } else { vec![egui::KeyboardShortcut::new(Modifiers::COMMAND, Key::Q)] };
+        if ctx.options(|o| o.quit_shortcuts != quit_shortcuts) {
+            ctx.options_mut(|o| o.quit_shortcuts = quit_shortcuts);
+        }
+        let mut actions = if framing_keys { Vec::new() } else { self.shortcuts(&ctx, typing) };
         if !typing {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
                 let s = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);

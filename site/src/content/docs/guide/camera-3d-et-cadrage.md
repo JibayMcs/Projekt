@@ -19,7 +19,22 @@ Ce que la fenêtre écrit dépend du nœud ouvert :
 - **Un Rendu 3D sans Caméra 3D** : ses propres réglages de caméra sont écrits.
 - **Un paramètre relié à un canal** : il n'est pas modifié par la navigation. Un avertissement liste ces paramètres.
 
-Un geste complet, du clic jusqu'au relâchement (ou une rafale de crans de molette), s'annule d'un seul **Ctrl+Z**.
+Un geste complet, du clic jusqu'au relâchement (ou une rafale de crans de molette), s'annule d'un seul **Ctrl+Z**, souris hors de la vue : souris sur la vue, les raccourcis Ctrl de Projekt sont coupés, car Ctrl ralentit le vol.
+
+## Guizmo
+
+En haut à droite de la vue, le guizmo se manipule entièrement à la souris, sans raccourci :
+
+| Élément | Effet |
+|---|---|
+| Boule des axes, glissée | Tourner autour de la cible |
+| Clic sur un axe (X, Y, Z ou leur opposé) | Regarder le long de cet axe : vue de face, de côté ou de dessus |
+| Œil, glissé | Regarder autour de la caméra sans la déplacer : pan à gauche et à droite, tilt en haut et en bas |
+| Main, glissée | Déplacer la caméra et sa cible dans le plan de l'écran |
+| Loupe, glissée vers le haut ou le bas | Se rapprocher ou s'éloigner de la cible |
+| Flèche circulaire, glissée à gauche ou à droite | Incliner l'horizon (roulis) |
+
+Chaque glisser s'annule d'un seul **Ctrl+Z**. Le guizmo se cache pendant le vol.
 
 ## Mode vol
 
@@ -27,9 +42,9 @@ Le vol fonctionne comme dans Blender ou Unreal.
 
 | Action | Effet |
 |---|---|
-| Clic droit dans la vue | Entrer en vol : le curseur est capturé et caché, la souris dirige le regard |
-| Clic droit, clic gauche ou **Échap** pendant le vol | Sortir du vol |
-| Clic droit maintenu | Voler seulement tant que le bouton est tenu |
+| Clic gauche dans la vue | Entrer en vol : le curseur est capturé et caché, la souris dirige le regard |
+| **Échap** ou clic droit pendant le vol | Sortir du vol |
+| Clic gauche maintenu | Voler seulement tant que le bouton est tenu |
 | **Z Q S D** (AZERTY) ou **W A S D** (QWERTY) | Avancer, aller à gauche, reculer, aller à droite |
 | Espace | Monter |
 | Maj | Descendre |
