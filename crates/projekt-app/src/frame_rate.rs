@@ -13,8 +13,7 @@ use std::time::{Duration, Instant};
 use eframe::egui_wgpu::SurfaceConfig;
 use eframe::wgpu::PresentMode;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FrameLimit {
     Unlimited,
     I30,
