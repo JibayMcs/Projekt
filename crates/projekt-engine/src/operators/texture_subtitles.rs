@@ -89,10 +89,10 @@ fn channels(cues: &[Cue], m: &Moment, t: f64) -> Vec<(String, f32)> {
     ]
 }
 
-/// Modification time and size of the file, if it can be read.
+/// Modification time and size of the file, if it can be read; checked on disk at most once per
+/// [`crate::files::STAMP_INTERVAL`] (the node is evaluated on every frame).
 fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 impl Subtitles {
@@ -331,12 +331,14 @@ mod tests {
                 link(&mut g, lfo, n, "input");
                 param(&mut g, n, "channel", ParamValue::Text("value".into()));
                 std::fs::write(&path, "1\n00:00:00,000 --> 00:00:05,000\nAvant\n").unwrap();
+                crate::files::expire_stamp(&path);
             }
             e.evaluate(g.graph(), 2.0, &[n]).unwrap();
             assert_eq!(e.error(n), None);
             assert_eq!(e.info(n), Some("Avant"));
             let text = if source == 0 { "Après coup" } else { "Ensuite, encore" };
             std::fs::write(&path, format!("1\n00:00:00,000 --> 00:00:05,000\n{text}\n")).unwrap();
+            crate::files::expire_stamp(&path);
             e.evaluate(g.graph(), 2.0, &[n]).unwrap();
             assert_eq!(e.info(n), Some(text));
         }

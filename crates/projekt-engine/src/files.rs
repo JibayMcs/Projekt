@@ -1,7 +1,10 @@
-//! Helpers shared by nodes that read a file (image, video): project-relative paths
-//! and fitting a source into the output texture.
+//! Helpers shared by nodes that read a file (image, video, models): project-relative paths,
+//! spaced-out checks of the files on disk and fitting a source into the output texture.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Real path of a file designated by a parameter: a relative path is read from the
 /// project file's folder (otherwise from the current folder).
@@ -24,6 +27,50 @@ pub fn relativize(path: &str, project_folder: &Path) -> String {
         return r.to_string_lossy().into_owned();
     }
     path.to_string()
+}
+
+/// Modification time and size of a file, `None` when it cannot be read: what tells that a file
+/// changed on disk.
+pub type FileStamp = Option<(SystemTime, u64)>;
+
+/// Minimal interval between two system checks of the same file by [`stamp`].
+pub const STAMP_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Last system check of each file: when, and what it gave. Shared by every node (and thread),
+/// so that two nodes reading the same file check it once.
+static STAMPS: Mutex<Option<HashMap<PathBuf, (Instant, FileStamp)>>> = Mutex::new(None);
+
+/// Stamp of `path`, asked to the system at most once every [`STAMP_INTERVAL`]: between two
+/// checks, the last known one. This is what a node watching its file calls on every frame (a
+/// modification is noticed within half a second, without a system call per frame).
+pub fn stamp(path: &Path) -> FileStamp {
+    let now = Instant::now();
+    {
+        let stamps = STAMPS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((checked, stamp)) = stamps.as_ref().and_then(|m| m.get(path))
+            && now.duration_since(*checked) < STAMP_INTERVAL
+        {
+            return *stamp;
+        }
+    }
+    stamp_now(path)
+}
+
+/// Stamp of `path` asked to the system now (before reading the file, for example), which also
+/// becomes the last known one for [`stamp`].
+pub fn stamp_now(path: &Path) -> FileStamp {
+    let stamp = std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let mut stamps = STAMPS.lock().unwrap_or_else(PoisonError::into_inner);
+    stamps.get_or_insert_with(HashMap::new).insert(path.to_path_buf(), (Instant::now(), stamp));
+    stamp
+}
+
+/// Forgets the last check of `path`: its next [`stamp`] asks the system. For a writer that wants
+/// its change seen at once (tests, a file rewritten by the application).
+pub fn expire_stamp(path: &Path) {
+    if let Some(stamps) = STAMPS.lock().unwrap_or_else(PoisonError::into_inner).as_mut() {
+        stamps.remove(path);
+    }
 }
 
 /// How to place a source of a different aspect ratio into the output.
@@ -89,6 +136,24 @@ mod tests {
         assert_eq!(relativize("/projets/live/media/a.png", d), "media/a.png");
         assert_eq!(relativize("/autre/a.png", d), "/autre/a.png");
         assert_eq!(relativize("media/a.png", d), "media/a.png");
+    }
+
+    #[test]
+    fn stamps_are_checked_at_most_once_per_interval() {
+        let d = std::env::temp_dir().join(format!("projekt-stamps-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("a.txt");
+        std::fs::write(&f, b"a").unwrap();
+        let first = stamp(&f);
+        assert_eq!(first.map(|s| s.1), Some(1));
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(stamp(&f), first, "within the interval, the last check is reused");
+        assert_eq!(stamp_now(&f).map(|s| s.1), Some(3));
+        assert_eq!(stamp(&f).map(|s| s.1), Some(3), "a fresh check becomes the known one");
+        std::fs::remove_file(&f).unwrap();
+        expire_stamp(&f);
+        assert_eq!(stamp(&f), None, "after expiry, the system is asked again");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

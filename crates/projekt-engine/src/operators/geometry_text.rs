@@ -13,7 +13,7 @@ use super::geometry_common::{GeometryNode, Producer, nonneg_int};
 use super::geometry_extrude::{ExtrudeParams, P2, extrude};
 use crate::files::resolve_path;
 use crate::geometry::{Contour, Geometry, Mesh, Shape};
-use crate::{Context, operator};
+use crate::{Context, Params, operator};
 
 type FontKey = Option<(PathBuf, Option<(SystemTime, u64)>)>;
 
@@ -28,9 +28,9 @@ fn load_font(path: &std::path::Path) -> Result<FontArc, String> {
         .map_err(|e| projekt_i18n::t!("engine.text.font_unreadable", path = path.display(), e = e))
 }
 
+/// Checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 fn point(p: Point, k: f32, origin: P2) -> P2 {
@@ -154,12 +154,12 @@ struct Text {
 }
 
 impl Text {
-    fn font_key(ctx: &Context<'_>) -> FontKey {
-        let file = ctx.params.text("font");
+    fn font_key(params: &Params<'_>, project_folder: Option<&std::path::Path>) -> FontKey {
+        let file = params.text("font");
         if file.trim().is_empty() {
             return None;
         }
-        let path = resolve_path(&file, ctx.project_folder);
+        let path = resolve_path(&file, project_folder);
         let print = fingerprint(&path);
         Some((path, print))
     }
@@ -167,14 +167,14 @@ impl Text {
 
 impl Producer for Text {
     /// The font file is hot-reloaded: its date and size are part of the cache key.
-    fn key(&self, ctx: &Context<'_>) -> u64 {
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&std::path::Path>) -> u64 {
         let mut h = DefaultHasher::new();
-        Self::font_key(ctx).hash(&mut h);
+        Self::font_key(params, project_folder).hash(&mut h);
         h.finish()
     }
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
-        let key = Self::font_key(ctx);
+        let key = Self::font_key(&ctx.params, ctx.project_folder);
         if self.font.is_none() || self.font_key != key {
             self.font = Some(match &key {
                 None => default_font()?,

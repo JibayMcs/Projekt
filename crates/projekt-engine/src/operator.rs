@@ -24,7 +24,21 @@ pub trait Operator {
 
     /// True if the result depends on time: the node is then recomputed as soon as the time
     /// changes, even if neither its parameters nor its inputs have changed.
+    ///
+    /// Only for a result (image, channels, geometry) that changes with time. A node whose
+    /// result is still but whose displayed image moves (a rotating preview) answers false here
+    /// and true to [`Operator::animated_preview`].
     fn time_dependent(&self, _params: &Params<'_>) -> bool {
+        false
+    }
+
+    /// True if the image the node draws moves with time even when its result does not (the
+    /// slowly rotating preview of a Geometry node). The engine redraws it at each new instant
+    /// only when someone looks at it: the node is one of the targets given to
+    /// [`crate::Engine::evaluate`] (a preview on screen, an MCP read), or another node reads one
+    /// of its Texture outputs. Otherwise, a node that is only a dependency (of a 3D render, an
+    /// export) is recomputed only when its parameters, inputs or external data change.
+    fn animated_preview(&self, _params: &Params<'_>) -> bool {
         false
     }
 
@@ -43,6 +57,9 @@ pub trait Operator {
     /// file the node reads, for example), added to the signature of the node: a change
     /// recomputes it even if neither its parameters, its inputs nor the time changed. 0 by
     /// default.
+    ///
+    /// Asked on every frame for every walked node: a file is read through
+    /// [`crate::files::stamp`], which asks the system at most twice per second.
     fn external_signature(&self, _params: &Params<'_>, _project_folder: Option<&std::path::Path>) -> u64 {
         0
     }
@@ -375,9 +392,18 @@ pub struct Context<'a> {
     pub(crate) states: &'a BTreeMap<NodeId, crate::NodeState>,
     pub(crate) pending: &'a HashSet<NodeId>,
     pub(crate) resources: &'a mut Resources,
+    /// See [`Context::preview_watched`].
+    pub(crate) preview_watched: bool,
 }
 
 impl<'a> Context<'a> {
+    /// False when the node has an [`Operator::animated_preview`] that nobody looks at in this
+    /// frame (it is only a dependency): the operator may skip drawing it, the engine has the node
+    /// evaluated again once it is looked at. Always true for the other nodes.
+    pub fn preview_watched(&self) -> bool {
+        self.preview_watched
+    }
+
     /// True during an offline rendering (video export): operators must not depend on the
     /// wall clock nor play sound, every frame is computed at the project time it shows.
     pub fn offline(&self) -> bool {

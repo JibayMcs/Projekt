@@ -25,7 +25,7 @@ use crate::files::resolve_path;
 use crate::geometry::{Geometry, Instance, MAX_VERTICES, Mesh, Vertex};
 use crate::ply::{Column, Element, Ply, mesh_from_ply, ply_is_gaussian_splat};
 use crate::splats::srgb_to_linear;
-use crate::{Context, operator};
+use crate::{Context, Params, operator};
 
 /// Values of the `up_axis` parameter (0 is automatic: Z up for LAS and LAZ, Y up otherwise).
 const UP_Y: i32 = 1;
@@ -60,9 +60,9 @@ struct ImportPointCloud {
     cache: Option<(Source, Result<Loaded, String>)>,
 }
 
+/// Stamp of the file, checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn fingerprint(path: &Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 impl Producer for ImportPointCloud {
@@ -93,11 +93,11 @@ impl Producer for ImportPointCloud {
         Ok(Geometry::with_instances(Rc::new(transform.apply(loaded)), vec![Instance::identity()]))
     }
 
-    /// A file modified on disk is read again.
-    fn key(&self, ctx: &Context<'_>) -> u64 {
-        let path = resolve_path(&ctx.params.text("file"), ctx.project_folder);
+    /// A file modified on disk is read again (noticed within [`crate::files::STAMP_INTERVAL`]).
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&Path>) -> u64 {
+        let path = resolve_path(&params.text("file"), project_folder);
         let mut h = DefaultHasher::new();
-        fingerprint(&path).hash(&mut h);
+        crate::files::stamp(&path).hash(&mut h);
         h.finish()
     }
 }
@@ -778,6 +778,8 @@ property double z\nproperty uchar red\nproperty uchar green\nproperty uchar blue
         assert_eq!((geo.vertex_count(), geo.mesh.triangle_count()), (2, 0));
         assert_eq!(geo.mesh.vertices[1].position, [0.5, 0.0, 0.0], "centered and normalized by default");
         std::fs::write(&f, b"0 0 0\n4 0 0\n8 0 0\n").unwrap();
+        // Files are checked at most twice per second: the change is made visible at once.
+        crate::files::expire_stamp(&f);
         e.evaluate(g.graph(), 0.1, &[n]).unwrap();
         assert_eq!(e.geometry(n).expect("geometry").vertex_count(), 3, "reloaded");
         param(&mut g, n, "max_points", ParamValue::Int(1));
