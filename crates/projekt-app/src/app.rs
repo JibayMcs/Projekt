@@ -2939,7 +2939,7 @@ impl App {
         }
         match self.engine.error(n) {
             Some(_) => {
-                ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("panel.code.error"));
+                ui.colored_label(theme::ERROR_TEXT, code_window::error_status(language));
             }
             None => {
                 ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
@@ -3689,7 +3689,7 @@ fn group_title(group: &str) -> String {
 fn group_of(kind: &str, p: &ParamDef) -> &'static str {
     if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT {
         "resolution"
-    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl") {
+    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl" | "channels.script") {
         "code"
     } else {
         "params"

@@ -115,3 +115,10 @@ freely, subject to the following restrictions:
 - **Version** : 0.13.2.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/psychon/x11rb).
 - **Dépendances ajoutées avec elles** : aucune nouvelle (`gethostname`, `rustix`, `libc` déjà présentes).
+
+## Rhai (scripts du nœud Script)
+
+- **Composant** : crates `rhai` et `rhai_codegen`, pour le nœud « Script » (`channels.script`) : langage de script embarqué, en Rust pur.
+- **Version** : `rhai` 1.27.0, `rhai_codegen` 3.3.0.
+- **Licence** : MIT OR Apache-2.0 (https://github.com/rhaiscript/rhai).
+- **Dépendances ajoutées avec elles** : `thin-vec`, `const-random` et `const-random-macro` (MIT OR Apache-2.0), `tiny-keccak` (CC0-1.0), et `smartstring` (MPL-2.0+, https://github.com/bodil/smartstring), utilisée sans modification : ses sources restent disponibles sur crates.io.
