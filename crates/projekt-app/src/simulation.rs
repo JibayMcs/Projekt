@@ -87,6 +87,7 @@ pub fn has_state(graph: &Graph) -> bool {
             "audio.analysis" | "texture.to_channels" => positive("smoothing"),
             // Scrolling history.
             "channels.to_texture" => positive("layout"),
+            "channels.trail" => true,
             _ => false,
         }
     })

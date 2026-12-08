@@ -68,7 +68,7 @@ struct ToTexture {
 }
 
 /// Half-float bits of `x` (round to nearest, overflow to infinity, subnormals flushed).
-fn half_bits(x: f32) -> u16 {
+pub(crate) fn half_bits(x: f32) -> u16 {
     let bits = x.to_bits();
     let sign = ((bits >> 16) & 0x8000) as u16;
     let exponent = ((bits >> 23) & 0xff) as i32;

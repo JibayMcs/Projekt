@@ -56,8 +56,10 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_p2_materials", include_str!("../locales/fr/nodes_p2_materials.toml")),
         ("nodes_p2_channels_signal", include_str!("../locales/fr/nodes_p2_channels_signal.toml")),
         ("nodes_p2_channels_routing", include_str!("../locales/fr/nodes_p2_channels_routing.toml")),
+        ("nodes_channels_td_routing", include_str!("../locales/fr/nodes_channels_td_routing.toml")),
         ("nodes_optical_flow", include_str!("../locales/fr/nodes_optical_flow.toml")),
         ("nodes_camera", include_str!("../locales/fr/nodes_camera.toml")),
+        ("nodes_screen_capture", include_str!("../locales/fr/nodes_screen_capture.toml")),
         ("nodes_share", include_str!("../locales/fr/nodes_share.toml")),
         ("nodes_export", include_str!("../locales/fr/nodes_export.toml")),
         ("nodes_points_core", include_str!("../locales/fr/nodes_points_core.toml")),
@@ -77,6 +79,7 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_network", include_str!("../locales/fr/nodes_network.toml")),
         ("nodes_channels_td_time", include_str!("../locales/fr/nodes_channels_td_time.toml")),
         ("nodes_cues", include_str!("../locales/fr/nodes_cues.toml")),
+        ("nodes_image_td", include_str!("../locales/fr/nodes_image_td.toml")),
         ("nodes_3d_shadows", include_str!("../locales/fr/nodes_3d_shadows.toml")),
     ],
 }];
