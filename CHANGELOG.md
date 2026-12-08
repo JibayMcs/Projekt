@@ -4,6 +4,24 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [Unreleased]
+
+Cette version rend Projekt plus léger pour le processeur, sans changer les images produites. Les chiffres viennent d'un clip réel d'environ 130 nœuds, sur un PC portable avec une RTX 4070 ; ils varient selon le projet et la machine.
+
+### Performances
+- Rendu en direct : le temps de calcul processeur de chaque image baisse d'environ 30 % sur ce clip avec tous les aperçus animés, et de plus de 80 % sur une scène de test riche en courbes d'animation. Le temps de calcul de la carte graphique ne change pas.
+- Projecteur et aperçus figés : les nœuds de géométrie qui ne bougent pas ne sont plus recalculés à chaque image, et l'aperçu tournant d'une géométrie n'est dessiné que si quelqu'un le regarde. Quand seules les sorties sont calculées, le processeur travaille environ 2,5 fois moins sur ce clip.
+- Vidéo : les à-coups dus à l'attente de la vidéo disparaissent en direct, à l'ouverture, aux coupes et aux retours en arrière quand la vidéo est calée sur l'horloge du projet ou sur le transport d'Ableton. Si la nouvelle image n'est pas encore prête, la précédente reste affichée un instant. L'export, lui, attend toujours l'image exacte.
+- Éditeur de nœuds : l'interface coûte d'un tiers à deux tiers de moins selon le zoom, surtout sur les grands projets.
+- Aperçu d'un nœud demandé par un assistant (MCP) : il ne fige plus l'affichage le temps de récupérer l'image.
+
+### Aperçus
+- Mode **Figés** : seules les sorties (projecteur, partages) et les aperçus épinglés sont calculés. Les miniatures des sorties ne bougent plus si elles ne sont pas épinglées, déplacer ou redimensionner un nœud ne rafraîchit plus toutes les miniatures, et `get_errors` (MCP) ne recalcule plus tout le projet.
+- Un fichier modifié sur le disque (image, modèle 3D, police, sous-titres) est rechargé en moins d'une demi-seconde.
+
+### Nouveautés
+- Mesure des performances : `projekt --bench <projet>` mesure sans fenêtre le temps de calcul d'un projet, pour comparer deux versions ou deux réglages. Le projet n'est que lu.
+
 ## [0.9.0] - 2026-12-08
 
 ### Nouveautés

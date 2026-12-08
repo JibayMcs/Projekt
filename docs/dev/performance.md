@@ -199,3 +199,67 @@ avec les tableaux précédents. L'interface et les miniatures ne sont pas mesur�
 Le clip n'a aucune branche morte : ses 129 nœuds alimentent une sortie. Les 93 nœuds recalculés en
 « Figés » sont ceux dont l'image change ; l'écart avec « tous » vient surtout des aperçus tournants
 des géométries, que personne ne regarde.
+
+## Bilan avant / après
+
+État intégré de toutes les optimisations (`53342dd`) contre le commit de départ. Le binaire
+« avant » est `ea0f97e` : le commit de départ (`8dcce73`) avec le seul banc, moteur inchangé.
+
+Mesuré le 8 décembre 2026 sur la machine de la référence, build `--release`, options par défaut
+(300 images, 1920x1080), médiane de 5 mesures par binaire, binaires alternés (charge moyenne sur
+une minute de 2 à 7). Les deux binaires lisent les mêmes fichiers.
+
+```sh
+projekt --bench examples/bench/charge-clip.projekt --json rapport.json
+projekt --bench printemps_francais.projekt --json rapport.json
+projekt --bench <projet> --preview-mode output|frozen --json rapport.json
+```
+
+### Tous les aperçus animés (`--preview-mode all`)
+
+| Mesure (ms) | Synthétique avant | Synthétique après | Écart | Clip avant | Clip après | Écart |
+|---|---|---|---|---|---|---|
+| Évaluation CPU, moyenne | 7,13 | **1,31** | -82 % | 8,04 | **5,80** | -28 % |
+| Évaluation CPU, p95 | 8,29 | **1,46** | -82 % | 9,53 | **7,25** | -24 % |
+| Évaluation CPU, max | 9,40 | 2,94 | -69 % | 11,96 | 9,61 | -20 % |
+| dont dans les nœuds, moyenne | 0,79 | 0,53 | -33 % | 4,77 | 4,36 | -9 % |
+| GPU par image, moyenne | 0,90 | 0,89 | = | 2,75 | 2,71 | = |
+| GPU par image, p95 | 0,96 | 0,95 | = | 4,66 | 4,69 | = |
+| Image complète, moyenne | 8,48 | 2,62 | -69 % | 11,28 | 9,34 | -17 % |
+| Image complète, p95 | 9,68 | 3,19 | -67 % | 15,08 | 12,46 | -17 % |
+| Nœuds recalculés par image | 99 | 99 | = | 123 | 123 | = |
+
+Le gain est côté processeur. Le temps GPU ne change pas : le travail de dessin est le même, et
+les images aussi.
+
+### Sorties seules et « Figés », après optimisation
+
+Le binaire de départ n'a pas l'option `--preview-mode` : ces colonnes se comparent à la colonne
+« après » du tableau précédent. La comparaison avant / après dans ce mode est dans
+[`perf/t3.md`](perf/t3.md) (évaluation du clip de 5,81 à 2,24 ms, nœuds recalculés de 107 à 93).
+
+| Mesure (ms) | Synthétique « sortie seule » | Synthétique « figés » | Clip « sortie seule » | Clip « figés » |
+|---|---|---|---|---|
+| Évaluation CPU, moyenne | 1,07 | 1,11 | 2,17 | 2,02 |
+| Évaluation CPU, p95 | 2,06 | 1,95 | 3,14 | 3,24 |
+| Évaluation CPU, max | 2,82 | 2,95 | 4,52 | 4,39 |
+| GPU par image, moyenne | 0,83 | 0,83 | 1,96 | 1,90 |
+| Nœuds recalculés par image | 76 | 76 | 93 | 93 |
+
+### Ce que le banc ne voit pas
+
+- Vidéo en lecture temps réel : les pics à environ 50 ms des vidéos du clip tombent sous 9 ms
+  ([`perf/t4.md`](perf/t4.md)).
+- Interface de l'éditeur de nœuds : de 32 à 62 % moins coûteuse selon le zoom
+  ([`perf/t5.md`](perf/t5.md)).
+- Détail des ressources GPU réutilisées d'une image à l'autre et des attentes supprimées :
+  [`perf/t6.md`](perf/t6.md).
+
+### Rendu inchangé
+
+Binaire « avant » contre binaire « après », comparés octet par octet, tous identiques :
+
+- `--snapshot` de la scène synthétique, de `examples/v3/demo.projekt` et du clip, sans position
+  puis aux noires 0, 17,5, 64 et 256 ;
+- `--export --codec png` de ces trois projets (2 s à 30 images/s, 640x360, `--position 40`,
+  slots 1 à 3 à un niveau de 0,5) : 60 images distinctes par projet, aucune différence.
