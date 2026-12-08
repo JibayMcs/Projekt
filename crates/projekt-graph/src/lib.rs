@@ -8,6 +8,7 @@
 //! `docs/ajouter-un-noeud.md`) and collected by [`Registry::builtin`].
 
 pub mod component;
+pub mod replicator;
 mod error;
 mod graph;
 mod history;

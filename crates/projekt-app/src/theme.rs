@@ -68,7 +68,7 @@ pub fn categories() -> [&'static str; 7] {
 /// Display category of a node type (`kind`: registry identifier, `category`: the registry's
 /// category, translated). 3D and audio nodes are separated from their original category.
 pub fn category(kind: &str, category: &str) -> &'static str {
-    if kind == projekt_graph::component::KIND_COMPONENT {
+    if kind == projekt_graph::component::KIND_COMPONENT || kind.starts_with(projekt_graph::replicator::KIND_REPLICATOR) {
         label_of("category.component")
     } else if kind == "output.screen" || category == label_of("category.output") {
         label_of("category.output")

@@ -43,8 +43,10 @@ fn rest_change(previous: Option<f32>, asked: bool, rest: f32) -> (Option<f32>, b
     (Some(rest), !asked)
 }
 
-/// Computed node shown by a component: the source of its first Texture output.
+/// Computed node shown by a component: the source of its first Texture output. A replicator
+/// shows its merged output, a node of the flattened view (see `Graph::expanded`).
 pub fn component_preview(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> {
+    let g = if g.is_replicator(c) { g.expanded() } else { g };
     let p = g.outputs_of(c).into_iter().find(|p| p.type_ == PortType::Texture)?;
     let s = g.component_port(c, &p.name, false)?;
     g.effective_source(&PortRef { node: s, port: component::PORT_INNER_OUTPUT.into() })
@@ -784,8 +786,12 @@ impl View<'_> {
         let body = egui::vec2(body[0], body[1]) * k;
         // Fixed-width content: the node no longer depends on the length of a text.
         ui.set_width(body.x);
-        let component = self.history.graph().is_component(id);
-        if component {
+        let component = self.history.graph().is_component(id) || self.history.graph().is_replicator(id);
+        if self.history.graph().is_replicator(id) {
+            let g = self.history.graph();
+            let template = g.replicator_template(id).and_then(|t| g.node(t)).map_or_else(|| projekt_i18n::t!("node.component.replicator.template.none"), |t| t.name.clone());
+            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.replicator_summary", copies = g.replicator_copies(id), template = template)).small().color(theme::TEXT_SOFT));
+        } else if component {
             let g = self.history.graph();
             let inner_count = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
             let exposes = g.exposed_params(id).len();
@@ -1232,6 +1238,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         self.kind_of(*node).is_some_and(|k| {
             k.outputs.iter().any(|p| p.type_ == PortType::Texture) || k.id == "output.screen" || k.outputs.iter().any(|p| p.type_ == PortType::Channels)
         }) || self.history.graph().is_component(*node)
+            || self.history.graph().is_replicator(*node)
             || self.engine.error(*node).is_some()
             || self.history.graph().node(*node).is_some_and(|n| !n.bindings.is_empty())
     }
