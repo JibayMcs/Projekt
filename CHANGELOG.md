@@ -4,6 +4,11 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.11.2] - 2026-12-08
+
+### Corrections
+- Nœud **Image** : les fichiers `.exr` compressés en DWAA ou DWAB se lisent, dont les HDRI d'environnement livrés avec Blender.
+
 ## [0.11.1] - 2026-12-08
 
 ### Corrections
