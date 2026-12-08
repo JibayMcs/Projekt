@@ -250,6 +250,8 @@ pub struct App {
     code_windows: CodeWindows,
     /// Editors of the phrases of the `texture.subtitles` nodes.
     subtitles: crate::subtitles_editor::Editors,
+    /// Framing window of the 3D cameras (flight, orbit, viewpoints, keys).
+    framing: crate::framing::Framing,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -501,6 +503,7 @@ impl App {
             help: false,
             code_windows: CodeWindows::default(),
             subtitles: Default::default(),
+            framing: Default::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -850,6 +853,7 @@ impl App {
         self.node_cache = view::NodeCache::default();
         // The windows were closed (and committed) before the replacement, see `close_code_windows`.
         self.code_windows.forget();
+        self.framing = Default::default();
         self.selection.clear();
         self.selection_manual.clear();
         self.selection_editor.clear();
@@ -2523,6 +2527,7 @@ impl App {
             }
             ui.add_space(4.0);
         }
+        crate::framing::open_button(ui, &mut self.framing, &node.kind, n);
         if node.kind == projekt_graph::component::KIND_COMPONENT {
             self.panel_component(ui, n);
             return;
@@ -3478,7 +3483,7 @@ impl eframe::App for App {
         }
         // Keyboard of the editor counts only while its window has the focus and no text is typed.
         // Typing in a text field or in a code window: the keys belong to the text, not to the graph.
-        let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing();
+        let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing() || self.framing.captures_keyboard();
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         ctx.input(|i| self.channel_input.observe_editor(i, focused && !typing));
         // Frame rate limit changed in the toolbar: surface presentation and memory.
@@ -3653,6 +3658,7 @@ impl eframe::App for App {
             || needs.animated != self.previews_animated;
         // A single evaluation per frame: the animated previews are added to it at a limited rate.
         let mut to_evaluate: Vec<NodeId> = needs.continuous.iter().copied().collect();
+        to_evaluate.extend(self.framing.nodes_to_evaluate(self.project.history.graph()).into_iter().filter(|n| !needs.continuous.contains(n)));
         if previews_due {
             to_evaluate.extend(needs.animated.iter().copied());
         }
@@ -3660,6 +3666,9 @@ impl eframe::App for App {
         // Cues asked by the `channels.cue` nodes, then the values of the fade for this frame.
         for e in self.cues.frame(&mut self.project.history, &mut self.engine) {
             self.report(e);
+        }
+        if let Some(o) = self.framing.param_overrides(self.project.history.graph()) {
+            self.engine.set_param_overrides(&o);
         }
         match self.engine.evaluate(self.project.history.graph(), time, &to_evaluate) {
             Ok(r) => evaluated += r.recomputed.len(),
@@ -3791,6 +3800,11 @@ impl eframe::App for App {
         self.show_outputs(&ctx);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
         for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
+            self.report(e);
+        }
+        let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
+        let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
+        for e in self.framing.show(&ctx, env) {
             self.report(e);
         }
         self.show_subtitles(&ctx);
