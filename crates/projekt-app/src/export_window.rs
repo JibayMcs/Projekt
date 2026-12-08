@@ -13,6 +13,7 @@ use projekt_i18n::t;
 use projekt_video::export::Codec;
 
 use crate::export::{ExportJob, ExportReport, Progress};
+use crate::file_dialogs::{self, Outcome, Pending, Request};
 
 struct Running {
     cancel: Arc<AtomicBool>,
@@ -34,7 +35,7 @@ pub struct ExportWindow {
     codec: Codec,
     bitrate: f32,
     running: Option<Running>,
-    browse: Option<Receiver<Option<PathBuf>>>,
+    browse: Option<Pending>,
     outcome: Option<Result<ExportReport, String>>,
 }
 
@@ -113,7 +114,8 @@ impl ExportWindow {
         }
     }
 
-    fn poll(&mut self) {
+    /// Returns the notification to show, if any.
+    fn poll(&mut self) -> Option<String> {
         if let Some(r) = &self.running {
             match r.result.try_recv() {
                 Ok(outcome) => {
@@ -124,14 +126,16 @@ impl ExportWindow {
                 Err(TryRecvError::Disconnected) => self.running = None,
             }
         }
-        if let Some(rx) = &self.browse
-            && let Ok(choice) = rx.try_recv()
-        {
-            if let Some(p) = choice {
+        let outcome = self.browse.as_ref()?.poll()?;
+        self.browse = None;
+        match outcome {
+            Outcome::Chosen(p) => {
                 self.output = p.display().to_string();
                 self.codec = Codec::for_path(&p);
+                None
             }
-            self.browse = None;
+            Outcome::Cancelled => None,
+            Outcome::Unavailable => Some(file_dialogs::unavailable_message()),
         }
     }
 
@@ -139,26 +143,20 @@ impl ExportWindow {
         if self.browse.is_some() {
             return;
         }
-        let (tx, rx) = std::sync::mpsc::channel();
         let current = PathBuf::from(&self.output);
-        std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title(t!("export.window.output"));
-            if let Some(parent) = current.parent().filter(|p| p.is_dir()) {
-                d = d.set_directory(parent);
-            }
-            if let Some(name) = current.file_name() {
-                d = d.set_file_name(name.to_string_lossy());
-            }
-            let _ = tx.send(d.save_file());
-        });
-        self.browse = Some(rx);
+        let mut request = Request::new(t!("export.window.output")).directory(current.parent().filter(|p| p.is_dir()).map(Path::to_path_buf));
+        if let Some(name) = current.file_name() {
+            request = request.file_name(name.to_string_lossy());
+        }
+        self.browse = Some(file_dialogs::save_file(request));
     }
 
     /// Draws the window (when open). `graph` and `folder`: the project as it is in memory.
-    pub fn ui(&mut self, ctx: &egui::Context, graph: &Graph, folder: Option<&Path>) {
-        self.poll();
+    /// Returns the notification to show, if any.
+    pub fn ui(&mut self, ctx: &egui::Context, graph: &Graph, folder: Option<&Path>) -> Option<String> {
+        let notice = self.poll();
         if !self.open {
-            return;
+            return notice;
         }
         if self.running.is_some() || self.browse.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -253,6 +251,7 @@ impl ExportWindow {
         });
         // Closing the window does not stop a running export: it keeps going in the background.
         self.open = open;
+        notice
     }
 }
 

@@ -46,6 +46,7 @@ use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
 use projekt_audio::DeviceKind;
+use crate::file_dialogs::{self, Outcome, Pending, Request};
 use crate::toasts::{Level, Toasts};
 use crate::view::{self, Search, View};
 
@@ -151,6 +152,21 @@ enum Act {
     TreeDisplayed,
 }
 
+const PROJECT_EXTENSION: &str = "projekt";
+const DEFAULT_PROJECT_NAME: &str = "projet.projekt";
+
+fn project_request(title: String) -> Request {
+    Request::new(title)
+        .filter(projekt_i18n::t!("file.dialog.projects"), &[PROJECT_EXTENSION])
+        .filter(projekt_i18n::t!("file.dialog.all"), &["*"])
+}
+
+fn component_request(title: String) -> Request {
+    Request::new(title)
+        .filter(projekt_i18n::t!("file.dialog.components"), &[projekt_graph::component::EXTENSION])
+        .filter(projekt_i18n::t!("file.dialog.all"), &["*"])
+}
+
 /// Project resolutions offered in the Output menu.
 const RESOLUTIONS: [[u32; 2]; 4] = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
 
@@ -172,6 +188,18 @@ enum Replacement {
 struct WindowOutput {
     open: bool,
     fullscreen: bool,
+}
+
+/// What the path chosen in the system file explorer is for.
+enum FileChoice {
+    OpenProject,
+    /// `then`: action resumed after a successful save (started from the confirmation).
+    SaveProject { then: Option<Replacement> },
+    ExportComponent(NodeId),
+    ImportComponent,
+    /// "Browse..." button of the typed path windows: only fills their field.
+    ProjectField,
+    ComponentField,
 }
 
 /// Path requested to export a component (`Some`) or import a file (`None`).
@@ -334,7 +362,9 @@ pub struct App {
     /// Largest node id seen: a larger node is a new node (it takes the focus).
     max_id_known: u64,
     /// "Browse..." dialog in progress: expected result (node, parameter, chosen file).
-    browse: Option<Receiver<(NodeId, String, Option<PathBuf>)>>,
+    browse: Option<(NodeId, String, Pending)>,
+    /// System file explorer in progress for a project or a component file.
+    file_choice: Option<(FileChoice, Pending)>,
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
@@ -406,6 +436,7 @@ impl App {
         } else {
             None
         };
+        file_dialogs::probe();
         let mut toasts = Toasts::default();
         for a in &warnings {
             toasts.push(Level::guess(a), a.clone(), Instant::now());
@@ -450,6 +481,7 @@ impl App {
             transition: None,
             max_id_known: u64::MAX,
             browse: None,
+            file_choice: None,
             lines_tree: Vec::new(),
             rect_up: None,
             rect_source_audio: None,
@@ -1112,10 +1144,7 @@ impl App {
                     // No file yet: "Save as", then the pending action
                     // (New or Open) resumes if the save succeeds.
                     let r = self.confirmation.take();
-                    self.run(ctx, Act::SaveUnder);
-                    if let Some(d) = &mut self.dialog {
-                        d.then = r;
-                    }
+                    self.ask_save_project(r);
                 }
             }
         } else if discard {
@@ -1307,15 +1336,7 @@ impl App {
                 self.recent.clear();
                 self.save_recent();
             }
-            Act::Open => {
-                let base = self
-                    .project
-                    .path
-                    .clone()
-                    .or_else(|| dirs::document_dir().map(|d| d.join("projet.projekt")))
-                    .unwrap_or_else(|| "projet.projekt".into());
-                self.dialog = Some(Dialog { open: true, path: base.to_string_lossy().into_owned(), then: None });
-            }
+            Act::Open => self.ask_open_project(),
             Act::Save => match self.project.path.clone() {
                 Some(c) => self.save(&c),
                 None => self.run(ctx, Act::SaveUnder),
@@ -1324,15 +1345,7 @@ impl App {
                 let r = self.project.history.graph().resolution();
                 self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
             }
-            Act::SaveUnder => {
-                let base = self
-                    .project
-                    .path
-                    .clone()
-                    .or_else(|| dirs::document_dir().map(|d| d.join("projet.projekt")))
-                    .unwrap_or_else(|| "projet.projekt".into());
-                self.dialog = Some(Dialog { open: false, path: base.to_string_lossy().into_owned(), then: None });
-            }
+            Act::SaveUnder => self.ask_save_project(None),
             Act::Undo => {
                 self.send_code(true);
                 if let Err(e) = self.project.history.undo() {
@@ -1380,20 +1393,13 @@ impl App {
             Act::Ungroup => self.ungroup(),
             Act::Arrange => self.arrange(),
             Act::Level(n) => self.go_at_level(n),
-            Act::ExportComponent(c) => {
-                let name = self.project.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
-                let base = dirs::document_dir().unwrap_or_default().join(format!("{name}.{}", projekt_graph::component::EXTENSION));
-                self.component_dialog = Some(ComponentDialog { exported: Some(c), path: base.to_string_lossy().into_owned() });
-            }
+            Act::ExportComponent(c) => self.ask_export_component(c),
             Act::SaveComponent(c) => match library::save_in(self.project.history.graph(), c, &self.config.components()) {
                 Ok(p) => self.report(projekt_i18n::t!("toast.component.saved_to_library", path = p.display())),
                 Err(e) => self.report(e),
             },
             Act::Import(p) => self.import_path(&p),
-            Act::ImportFile => {
-                let base = self.config.components().join(format!("composant.{}", projekt_graph::component::EXTENSION));
-                self.component_dialog = Some(ComponentDialog { exported: None, path: base.to_string_lossy().into_owned() });
-            }
+            Act::ImportFile => self.ask_import_component(),
             Act::Copy => self.copy(ctx, false),
             Act::Cut => self.copy(ctx, true),
             Act::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
@@ -1453,20 +1459,182 @@ impl App {
         let Some(d) = self.dialog.take() else { return };
         let mut path = PathBuf::from(d.path.trim());
         if path.extension().is_none() {
-            path.set_extension("projekt");
+            path.set_extension(PROJECT_EXTENSION);
         }
         if d.open {
             self.request_replacement(Replacement::Open(path));
         } else {
-            self.save(&path);
-            if let Some(r) = d.then {
-                if self.modified_open() {
-                    // Save failed (message already shown): the question is asked again.
-                    self.confirmation = Some(r);
-                } else {
-                    self.replace(r);
+            self.save_then(&path, d.then);
+        }
+    }
+
+    /// Saves to `path`, then resumes the action that was waiting for the save.
+    fn save_then(&mut self, path: &std::path::Path, then: Option<Replacement>) {
+        self.save(path);
+        if let Some(r) = then {
+            if self.modified_open() {
+                // Save failed (message already shown): the question is asked again.
+                self.confirmation = Some(r);
+            } else {
+                self.replace(r);
+            }
+        }
+    }
+
+    // ------------------------------------------------------ file explorer
+
+    /// True (with a notification) if an explorer is already open: only one at a time.
+    fn file_choice_pending(&mut self) -> bool {
+        let pending = self.file_choice.is_some();
+        if pending {
+            self.notify(Level::Info, projekt_i18n::t!("toast.file_dialog.already_open"));
+        }
+        pending
+    }
+
+    /// Folder of the current project, otherwise Documents.
+    fn dialog_directory(&self) -> Option<PathBuf> {
+        file_dialogs::default_directory(self.project.path.as_deref(), dirs::document_dir())
+    }
+
+    fn ask_open_project(&mut self) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let request = project_request(projekt_i18n::t!("dialog.project.open_title")).directory(self.dialog_directory());
+        self.file_choice = Some((FileChoice::OpenProject, file_dialogs::open_file(request)));
+    }
+
+    fn ask_save_project(&mut self, then: Option<Replacement>) {
+        if self.file_choice_pending() {
+            // The confirmation stays on screen rather than losing the pending action.
+            self.confirmation = then;
+            return;
+        }
+        let name = self
+            .project
+            .path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(|| DEFAULT_PROJECT_NAME.into(), |n| n.to_string_lossy().into_owned());
+        let request = project_request(projekt_i18n::t!("dialog.project.save_title"))
+            .directory(self.dialog_directory())
+            .file_name(name)
+            .extension(PROJECT_EXTENSION);
+        self.file_choice = Some((FileChoice::SaveProject { then }, file_dialogs::save_file(request)));
+    }
+
+    fn ask_export_component(&mut self, c: NodeId) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let name = self.project.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
+        let request = component_request(projekt_i18n::t!("dialog.component.export_title"))
+            .directory(self.dialog_directory())
+            .file_name(format!("{}.{}", library::name_of_file(&name), projekt_graph::component::EXTENSION))
+            .extension(projekt_graph::component::EXTENSION);
+        self.file_choice = Some((FileChoice::ExportComponent(c), file_dialogs::save_file(request)));
+    }
+
+    /// Imports start in the library folder, if it exists.
+    fn ask_import_component(&mut self) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let directory = Some(self.config.components()).filter(|d| d.is_dir()).or_else(|| self.dialog_directory());
+        let request = component_request(projekt_i18n::t!("dialog.component.import_title")).directory(directory);
+        self.file_choice = Some((FileChoice::ImportComponent, file_dialogs::open_file(request)));
+    }
+
+    /// "Browse..." of a typed path window: explorer starting from the typed path.
+    fn browse_field(&mut self, choice: FileChoice, typed: &str, save: bool) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let typed = Path::new(typed.trim());
+        let title = projekt_i18n::t!("file.dialog.choose");
+        let (request, extension) = match choice {
+            FileChoice::ProjectField => (project_request(title), PROJECT_EXTENSION),
+            _ => (component_request(title), projekt_graph::component::EXTENSION),
+        };
+        let mut request = request.directory(file_dialogs::default_directory(Some(typed), dirs::document_dir()));
+        let pending = if save {
+            if let Some(name) = typed.file_name() {
+                request = request.file_name(name.to_string_lossy());
+            }
+            file_dialogs::save_file(request.extension(extension))
+        } else {
+            file_dialogs::open_file(request)
+        };
+        self.file_choice = Some((choice, pending));
+    }
+
+    /// Applies the answer of the file explorer (every frame). Without an explorer, falls back to
+    /// the window where the path is typed.
+    fn receive_file_choice(&mut self) {
+        let Some(outcome) = self.file_choice.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
+        let Some((choice, _)) = self.file_choice.take() else { return };
+        match outcome {
+            Outcome::Chosen(path) => match choice {
+                FileChoice::OpenProject => self.request_replacement(Replacement::Open(path)),
+                FileChoice::SaveProject { then } => self.save_then(&path, then),
+                FileChoice::ExportComponent(c) => self.export_component(c, &path),
+                FileChoice::ImportComponent => self.import_path(&path),
+                FileChoice::ProjectField => {
+                    if let Some(d) = &mut self.dialog {
+                        d.path = path.to_string_lossy().into_owned();
+                    }
+                }
+                FileChoice::ComponentField => {
+                    if let Some(d) = &mut self.component_dialog {
+                        d.path = path.to_string_lossy().into_owned();
+                    }
+                }
+            },
+            Outcome::Cancelled => {
+                if matches!(choice, FileChoice::SaveProject { then: Some(_) }) {
+                    self.report(projekt_i18n::t!("toast.project.save_cancelled"));
                 }
             }
+            Outcome::Unavailable => {
+                self.notify(Level::Warning, file_dialogs::unavailable_message());
+                self.type_path(choice);
+            }
+        }
+    }
+
+    /// Fallback without a file explorer: opens the window where the path is typed.
+    fn type_path(&mut self, choice: FileChoice) {
+        let project = || {
+            self.project
+                .path
+                .clone()
+                .or_else(|| dirs::document_dir().map(|d| d.join(DEFAULT_PROJECT_NAME)))
+                .unwrap_or_else(|| DEFAULT_PROJECT_NAME.into())
+                .to_string_lossy()
+                .into_owned()
+        };
+        match choice {
+            FileChoice::OpenProject => self.dialog = Some(Dialog { open: true, path: project(), then: None }),
+            FileChoice::SaveProject { then } => self.dialog = Some(Dialog { open: false, path: project(), then }),
+            FileChoice::ExportComponent(c) => {
+                let name = self.project.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
+                let base = dirs::document_dir().unwrap_or_default().join(format!("{name}.{}", projekt_graph::component::EXTENSION));
+                self.component_dialog = Some(ComponentDialog { exported: Some(c), path: base.to_string_lossy().into_owned() });
+            }
+            FileChoice::ImportComponent => {
+                let base = self.config.components().join(format!("composant.{}", projekt_graph::component::EXTENSION));
+                self.component_dialog = Some(ComponentDialog { exported: None, path: base.to_string_lossy().into_owned() });
+            }
+            // The window is already open.
+            FileChoice::ProjectField | FileChoice::ComponentField => {}
+        }
+    }
+
+    fn export_component(&mut self, c: NodeId, path: &std::path::Path) {
+        match library::export_component(self.project.history.graph(), c, path) {
+            Ok(p) => self.report(projekt_i18n::t!("toast.component.exported", path = p.display())),
+            Err(e) => self.report(e),
         }
     }
 
@@ -2689,34 +2857,24 @@ impl App {
         if self.browse.is_some() {
             return;
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let folder = self.engine.project_folder().map(Path::to_path_buf);
         let extensions = extensions_file(kind);
-        let param = param.to_string();
-        std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title(projekt_i18n::t!("file.dialog.choose"));
-            if let Some(folder) = folder {
-                d = d.set_directory(folder);
-            }
-            if !extensions.is_empty() {
-                d = d.add_filter(projekt_i18n::t!("file.dialog.supported"), extensions);
-            }
-            d = d.add_filter(projekt_i18n::t!("file.dialog.all"), &["*"]);
-            let _ = tx.send((n, param, d.pick_file()));
-        });
-        self.browse = Some(rx);
+        let mut request = Request::new(projekt_i18n::t!("file.dialog.choose")).directory(self.engine.project_folder().map(Path::to_path_buf));
+        if !extensions.is_empty() {
+            request = request.filter(projekt_i18n::t!("file.dialog.supported"), extensions);
+        }
+        request = request.filter(projekt_i18n::t!("file.dialog.all"), &["*"]);
+        self.browse = Some((n, param.to_string(), file_dialogs::open_file(request)));
     }
 
     /// Applies the file chosen in the "Browse..." dialog (relative to the project if possible).
     fn receive_file_chosen(&mut self) {
-        let Some(rx) = &self.browse else { return };
-        let (n, param, path) = match rx.try_recv() {
-            Ok(r) => r,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (NodeId(0), String::new(), None),
+        let Some(outcome) = self.browse.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
+        let Some((n, param, _)) = self.browse.take() else { return };
+        let path = match outcome {
+            Outcome::Chosen(path) => path,
+            Outcome::Cancelled => return,
+            Outcome::Unavailable => return self.notify(Level::Warning, file_dialogs::unavailable_message()),
         };
-        self.browse = None;
-        let Some(path) = path else { return };
         let mut text = path.to_string_lossy().into_owned();
         if let Some(d) = self.engine.project_folder() {
             text = projekt_engine::files::relativize(&text, d);
@@ -2951,6 +3109,7 @@ impl App {
     fn window_dialog(&mut self, ctx: &egui::Context) {
         let mut validate = false;
         let mut undo = false;
+        let mut browse = false;
         if let Some(d) = &mut self.dialog {
             egui::Window::new(if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") })
                 .collapsible(false)
@@ -2967,13 +3126,20 @@ impl App {
                         if ui.button(if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked() {
                             validate = true;
                         }
+                        if file_dialogs::known_available() {
+                            browse |= ui.button(projekt_i18n::t!("param.path.browse")).clicked();
+                        }
                         if ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             undo = true;
                         }
                     });
                 });
         }
-        if validate {
+        if browse {
+            if let Some((path, open)) = self.dialog.as_ref().map(|d| (d.path.clone(), d.open)) {
+                self.browse_field(FileChoice::ProjectField, &path, !open);
+            }
+        } else if validate {
             self.validate_dialog();
         } else if undo && self.dialog.take().is_some_and(|d| d.then.is_some()) {
             self.report(projekt_i18n::t!("toast.project.save_cancelled"));
@@ -3046,7 +3212,7 @@ impl App {
     /// Window to export or import a component (path of a *.projekt-comp file).
     fn window_component(&mut self, ctx: &egui::Context) {
         let Some(d) = &mut self.component_dialog else { return };
-        let (mut validate, mut undo) = (false, false);
+        let (mut validate, mut undo, mut browse) = (false, false, false);
         let title = if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_title") } else { projekt_i18n::t!("dialog.component.import_title") };
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.label(projekt_i18n::t!("dialog.component.path_hint"));
@@ -3055,19 +3221,22 @@ impl App {
             validate = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.horizontal(|ui| {
                 validate |= ui.button(if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
+                if file_dialogs::known_available() {
+                    browse = ui.button(projekt_i18n::t!("param.path.browse")).clicked();
+                }
                 undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
             });
         });
-        if undo {
+        if browse {
+            let (path, save) = (d.path.clone(), d.exported.is_some());
+            self.browse_field(FileChoice::ComponentField, &path, save);
+        } else if undo {
             self.component_dialog = None;
         } else if validate {
             let d = self.component_dialog.take().expect("dialog open");
             let path = PathBuf::from(d.path.trim());
             match d.exported {
-                Some(c) => match library::export_component(self.project.history.graph(), c, &path) {
-                    Ok(p) => self.report(projekt_i18n::t!("toast.component.exported", path = p.display())),
-                    Err(e) => self.report(e),
-                },
+                Some(c) => self.export_component(c, &path),
                 None => self.import_path(&path),
             }
         }
@@ -3514,7 +3683,9 @@ impl eframe::App for App {
         }
         {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-            self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref());
+            if let Some(notice) = self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref()) {
+                self.notify(Level::Warning, notice);
+            }
         }
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
@@ -3526,6 +3697,7 @@ impl eframe::App for App {
         }
         self.button_up(&ctx);
         self.receive_file_chosen();
+        self.receive_file_choice();
         self.window_component(&ctx);
         self.show_outputs(&ctx);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
