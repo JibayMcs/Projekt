@@ -95,6 +95,49 @@ pub fn bounds(series: &[(String, Series)]) -> (f32, f32) {
     (min - margin, max + margin)
 }
 
+/// Appends a point to a polyline, a flat run being kept as its two ends.
+fn extend(points: &mut Vec<(f32, f32)>, p: (f32, f32)) {
+    match points.as_mut_slice() {
+        [.., a, b] if a.1 == p.1 && b.1 == p.1 => *b = p,
+        [.., b] if *b == p => {}
+        _ => points.push(p),
+    }
+}
+
+/// Points of a series worth drawing on a plot `columns` screen pixels wide: the flat runs are
+/// reduced to their two ends, and when several values fall on the same pixel only the lowest and
+/// the highest are kept. Pixel columns are cut on time, so they do not shimmer while scrolling.
+fn visible_points(series: &Series, columns: f32) -> Vec<(f32, f32)> {
+    let mut points: Vec<(f32, f32)> = Vec::with_capacity(series.len().min(2 * columns as usize + 4));
+    if series.len() as f32 <= 2.0 * columns {
+        series.iter().for_each(|&p| extend(&mut points, p));
+        return points;
+    }
+    let width = WINDOW / columns.max(1.0);
+    let mut values = series.iter().copied().peekable();
+    while let Some(first) = values.next() {
+        let column = (first.0 / width).floor();
+        let (mut low, mut high) = (first, first);
+        while let Some(&p) = values.peek().filter(|p| (p.0 / width).floor() == column) {
+            values.next();
+            if p.1 < low.1 {
+                low = p;
+            }
+            if p.1 > high.1 {
+                high = p;
+            }
+        }
+        let (a, b) = if low.0 <= high.0 { (low, high) } else { (high, low) };
+        extend(&mut points, a);
+        extend(&mut points, b);
+    }
+    // The curve still ends on the current value.
+    if let Some(&last) = series.back() {
+        extend(&mut points, last);
+    }
+    points
+}
+
 /// Draws the node's curves in an area of `size`, the most recent on the right, then the
 /// legend (name and current value of each channel) in one or two columns of the same width.
 /// `scale` is the drawing scale (thicknesses and margins), that of the editor.
@@ -117,8 +160,11 @@ pub fn draw(ui: &mut egui::Ui, size: Vec2, series: &[(String, Series)], now: f32
         let y = to_screen(now, 0.0).y;
         p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(scale, Color32::from_gray(70)));
     }
+    // Width of the plot in physical pixels, zoom of the node layer included.
+    let zoom = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
+    let columns = (area.width() * zoom * ui.ctx().pixels_per_point()).ceil().max(1.0);
     for (i, (_, s)) in series.iter().enumerate() {
-        let points: Vec<Pos2> = s.iter().map(|(t, v)| to_screen(*t, *v)).collect();
+        let points: Vec<Pos2> = visible_points(s, columns).into_iter().map(|(t, v)| to_screen(t, v)).collect();
         if points.len() >= 2 {
             p.add(egui::Shape::line(points, Stroke::new(1.6 * scale, COLORS[i % COLORS.len()])));
         }
@@ -162,6 +208,22 @@ mod tests {
 
     fn c(v: f32) -> Vec<(String, f32)> {
         vec![("a".into(), v), ("b".into(), -v)]
+    }
+
+    #[test]
+    fn only_the_points_that_show_are_drawn() {
+        let series = |f: fn(usize) -> f32| -> Series { (0..300).map(|i| (i as f32 / 60.0, f(i))).collect() };
+        // Flat: the two ends. Wide enough: every point of a slope.
+        assert_eq!(visible_points(&series(|_| 1.0), 500.0).len(), 2);
+        assert_eq!(visible_points(&series(|_| 1.0), 30.0).len(), 2);
+        assert_eq!(visible_points(&series(|i| i as f32), 500.0).len(), 300);
+        // Narrow plot: at most two points per pixel column, the extremes and the last value kept.
+        let wave = series(|i| if i == 100 { 9.0 } else { (i % 3) as f32 });
+        let points = visible_points(&wave, 30.0);
+        assert!(points.len() <= 2 * 31 + 1, "{}", points.len());
+        assert!(points.iter().any(|p| p.1 == 9.0));
+        assert_eq!(points.last(), wave.back());
+        assert!(points.windows(2).all(|w| w[0].0 <= w[1].0));
     }
 
     #[test]

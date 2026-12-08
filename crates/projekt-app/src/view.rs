@@ -2,9 +2,12 @@
 //! `History`: the viewer never touches the graph directly (nor the `Snarl`, which is resynchronized
 //! from the graph on the next frame).
 
+use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::time::Instant;
 
-use egui::{Color32, Rect, Stroke, emath::TSTransform, vec2};
+use egui::{Color32, Rect, Stroke, Vec2, emath::TSTransform, vec2};
 use egui_snarl::ui::{AnyPins, PinInfo, SnarlViewer};
 use egui_snarl::{InPin, NodeId as SNode, OutPin, Snarl};
 use projekt_engine::Engine;
@@ -45,6 +48,109 @@ pub fn component_preview(g: &projekt_graph::Graph, c: NodeId) -> Option<NodeId> 
     let p = g.outputs_of(c).into_iter().find(|p| p.type_ == PortType::Texture)?;
     let s = g.component_port(c, &p.name, false)?;
     g.effective_source(&PortRef { node: s, port: component::PORT_INNER_OUTPUT.into() })
+}
+
+/// Margin around the editor area (graph units) within which a node is still built: pins, shadow
+/// and selection outline stick out of the node rectangle.
+const CULL_MARGIN: f32 = 40.0;
+
+/// Port of a node as the editor shows it.
+struct Port {
+    label: String,
+    type_: PortType,
+}
+
+#[derive(Default)]
+struct Ports {
+    inputs: Vec<Port>,
+    outputs: Vec<Port>,
+}
+
+/// Sizes a node had the last time it was built: off screen, it takes exactly that room without
+/// building its content, so its frame, its pins and its wires do not move.
+#[derive(Default)]
+struct Measured {
+    /// Hash of what decides the sizes (see [`View::content_key`]), taken when the node was last
+    /// built off screen (`None`: built on screen).
+    key: Option<u64>,
+    /// Node frame, relative to the node position. Set once the whole node has been measured.
+    frame: Option<Rect>,
+    header: Vec2,
+    /// Title label: offset in the header and size (test helper).
+    title: (Vec2, Vec2),
+    inputs: Vec<Vec2>,
+    outputs: Vec<Vec2>,
+    body: Vec2,
+}
+
+/// What the editor keeps from one frame to the next, to not redo it for each node.
+#[derive(Default)]
+pub struct NodeCache {
+    /// Graph revision and language the ports and binding texts were built with.
+    built_for: Option<(u64, &'static str)>,
+    ports: HashMap<NodeId, Rc<Ports>>,
+    /// Badge text of each binding of a node: (parameter, "param <- Source.channel").
+    bindings: HashMap<NodeId, Rc<[(String, String)]>>,
+    measured: HashMap<NodeId, Measured>,
+    /// Editor area in the frame of the node layer, this frame.
+    area: Option<Rect>,
+    /// The node being built is off screen: only its room is taken.
+    culled: bool,
+    /// A pointer gesture may have removed wires from the editor.
+    wires_dirty: bool,
+}
+
+impl NodeCache {
+    /// Forgets what was built from another state of the graph. The measures stay: each one is
+    /// checked against its own content.
+    fn begin_frame(&mut self, graph: &projekt_graph::Graph) {
+        let current = (graph.revision(), projekt_i18n::language());
+        if self.built_for != Some(current) {
+            self.built_for = Some(current);
+            self.ports.clear();
+            self.bindings.clear();
+            self.measured.retain(|n, _| graph.node(*n).is_some());
+            self.wires_dirty = true;
+        }
+    }
+
+    fn ports(&mut self, graph: &projekt_graph::Graph, id: NodeId) -> Rc<Ports> {
+        let ports = self.ports.entry(id).or_insert_with(|| {
+            let inputs = graph.inputs_of(id).into_iter().map(|p| Port {
+                label: if p.optional { projekt_i18n::t!("editor.port.optional", name = p.name) } else { p.name },
+                type_: p.type_,
+            });
+            let outputs = graph.outputs_of(id).into_iter().map(|p| Port { label: p.name, type_: p.type_ });
+            Rc::new(Ports { inputs: inputs.collect(), outputs: outputs.collect() })
+        });
+        ports.clone()
+    }
+
+    fn bindings(&mut self, graph: &projekt_graph::Graph, id: NodeId) -> Rc<[(String, String)]> {
+        let texts = self.bindings.entry(id).or_insert_with(|| {
+            graph.node(id).map_or_else(Vec::new, |n| n.bindings.iter().map(|(p, l)| (p.clone(), crate::binding::summary(graph, p, l))).collect()).into()
+        });
+        texts.clone()
+    }
+
+    /// Measures being taken for a node built this frame (`None` for a culled one).
+    fn measuring(&mut self, id: NodeId) -> Option<&mut Measured> {
+        if self.culled { None } else { self.measured.get_mut(&id) }
+    }
+}
+
+/// Takes the room `size` in a node part, from the side its layout starts on.
+fn take_room(ui: &mut egui::Ui, size: Vec2) {
+    let used = ui.min_rect();
+    let left = if ui.layout().prefer_right_to_left() { used.right() - size.x } else { used.left() };
+    ui.expand_to_include_rect(Rect::from_min_size(egui::pos2(left, used.top()), size));
+}
+
+fn record(sizes: &mut Vec<Vec2>, index: usize, size: Vec2) {
+    if sizes.len() <= index {
+        sizes.resize(index + 1, Vec2::ZERO);
+    }
+    sizes[index] = size;
 }
 
 /// Editor zoom range (screen pixels per graph unit).
@@ -353,6 +459,10 @@ pub struct View<'a> {
     pub show_costs: bool,
     /// Since when each `audio.analysis` node has been capturing an open device without sound.
     pub silences: &'a crate::audio_diagnostics::Silences,
+    /// Editor area on screen: nodes outside it are not built.
+    pub area: Rect,
+    /// Kept between frames.
+    pub cache: &'a mut NodeCache,
 }
 
 /// How a lasso changes the selection, read from the keys held on release.
@@ -410,6 +520,12 @@ impl Lasso {
     /// Starts a frame: the nodes displayed are recorded again.
     pub fn begin_frame(&mut self) {
         self.nodes.clear();
+    }
+
+    /// Nodes recorded on the last frame.
+    #[cfg(test)]
+    pub(crate) fn nodes(&self) -> &[(NodeId, Rect)] {
+        &self.nodes
     }
 
     /// Records a node displayed this frame, at its screen rectangle `rect`.
@@ -491,10 +607,18 @@ pub fn touched(nodes: &[(NodeId, Rect)], selection: Rect) -> Vec<NodeId> {
 }
 
 /// Port label: colored by type, with the type in a tooltip.
-fn port_label(ui: &mut egui::Ui, name: &str, type_: PortType, input: bool) {
+fn port_label(ui: &mut egui::Ui, name: &str, type_: PortType) {
     let text = egui::RichText::new(name).color(theme::TEXT);
-    let _ = input;
-    ui.add(egui::Label::new(text).sense(egui::Sense::hover())).on_hover_text(format!("{} ({})", name, theme::name_type(type_)));
+    let r = ui.add(egui::Label::new(text).sense(egui::Sense::hover()));
+    hover_text(r, || format!("{} ({})", name, theme::name_type(type_)));
+}
+
+/// Like `Response::on_hover_text`, the text being built only while the tooltip is shown.
+fn hover_text(response: egui::Response, text: impl FnOnce() -> String) -> egui::Response {
+    response.on_hover_ui(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(text());
+    })
 }
 
 /// Port look: filled disc of the type color, wire of the same color.
@@ -625,8 +749,8 @@ impl View<'_> {
         let handle = Rect::from_min_size(rect.max - vec2(side, side), vec2(side, side));
         let response = ui
             .interact(handle, egui::Id::NULL.with(("node_resize", id.0)), egui::Sense::click_and_drag())
-            .on_hover_cursor(egui::CursorIcon::ResizeNwSe)
-            .on_hover_text(projekt_i18n::t!("node.resize.tooltip"));
+            .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
+        let response = hover_text(response, || projekt_i18n::t!("node.resize.tooltip"));
         // Grip: two short diagonal lines in the corner.
         let grip = handle.shrink(side * 0.25);
         let stroke = Stroke::new(SCALE_EDITOR, theme::TEXT_SOFT);
@@ -789,12 +913,9 @@ impl View<'_> {
             }
         }
         // Modulation badge: "param <- Source.channel" and animated current value.
-        if let Some(n) = self.history.graph().node(id) {
-            for (param, l) in &n.bindings {
-                let value = crate::binding::bound_text(&self.engine, id, param).unwrap_or_default();
-                let text = crate::binding::summary(self.history.graph(), param, l);
-                badge_modulation(ui, width, &text, &value, k);
-            }
+        for (param, text) in self.cache.bindings(self.history.graph(), id).iter() {
+            let value = crate::binding::bound_text(self.engine, id, param).unwrap_or_default();
+            badge_modulation(ui, width, text, &value, k);
         }
         if let Some(e) = self.engine.warning(id) {
             text_fixed(ui, width, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
@@ -807,13 +928,65 @@ impl View<'_> {
         {
             let ms = d.as_secs_f32() * 1000.0;
             let part = crate::performance::part_budget(ms);
-            ui.label(
+            let r = ui.label(
                 egui::RichText::new(projekt_i18n::t!("node.badge.gpu.label", time = crate::performance::text_ms(ms)))
                     .small()
                     .monospace()
                     .color(crate::performance::color_part(part)),
-            )
-            .on_hover_text(projekt_i18n::t!("node.badge.gpu.tooltip", percent = format!("{:.0}", part * 100.0)));
+            );
+            hover_text(r, || projekt_i18n::t!("node.badge.gpu.tooltip", percent = format!("{:.0}", part * 100.0)));
+        }
+    }
+
+    /// Hash of everything the sizes of a node depend on. Values that change at every frame
+    /// without moving anything (parameters, curves, bound values) are left out.
+    fn content_key(&mut self, id: NodeId) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let ports = self.cache.ports(self.history.graph(), id);
+        for p in &ports.inputs {
+            p.label.hash(&mut h);
+        }
+        ports.inputs.len().hash(&mut h);
+        for p in &ports.outputs {
+            p.label.hash(&mut h);
+        }
+        for (_, text) in self.cache.bindings(self.history.graph(), id).iter() {
+            text.hash(&mut h);
+        }
+        if let Some(n) = self.history.graph().node(id) {
+            n.name.hash(&mut h);
+            n.size.map(|s| s.map(f32::to_bits)).hash(&mut h);
+        }
+        for text in [self.engine.error(id), self.engine.warning(id)] {
+            text.map(str::len).hash(&mut h);
+        }
+        self.engine.info(id).map(|t| t.len()).hash(&mut h);
+        self.engine.value(id).is_some().hash(&mut h);
+        self.engine.size(id).hash(&mut h);
+        self.engine.channels(id).is_empty().hash(&mut h);
+        self.curves.series(id).len().hash(&mut h);
+        (self.show_costs && self.engine.gpu_cost(id).is_some()).hash(&mut h);
+        self.silences.alert(id, Instant::now()).hash(&mut h);
+        self.ctx.pixels_per_point().to_bits().hash(&mut h);
+        h.finish()
+    }
+
+    /// Decides, before a node is built, whether it is culled. A node leaving the screen is built
+    /// once more to take its measures with the hash of its content, then culled as long as that
+    /// content stays the same. Nodes on screen are not hashed.
+    fn cull(&mut self, id: NodeId, position: egui::Pos2) {
+        let frame = self.cache.measured.get(&id).and_then(|m| m.frame);
+        let off_screen = self
+            .cache
+            .area
+            .zip(frame)
+            .is_some_and(|(a, f)| !a.expand(CULL_MARGIN * SCALE_EDITOR).intersects(f.translate(position.to_vec2())));
+        let key = off_screen.then(|| self.content_key(id));
+        let measured = self.cache.measured.entry(id).or_default();
+        self.cache.culled = key.is_some() && measured.key == key;
+        if !self.cache.culled {
+            measured.key = key;
+            measured.frame = None;
         }
     }
 
@@ -830,6 +1003,20 @@ impl SnarlViewer<NodeId> for View<'_> {
 
     fn show_header(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         let id = snarl[node];
+        if self.cache.culled {
+            let origin = ui.min_rect().min;
+            let (size, (offset, title)) = self.cache.measured.get(&id).map_or_else(Default::default, |m| (m.header, m.title));
+            take_room(ui, size);
+            if self.titles.is_some() {
+                let name = self.title(&id);
+                let rect = Rect::from_min_size(origin + offset, title);
+                let screen = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(rect, |t| t * rect);
+                if let Some(titles) = self.titles.as_mut() {
+                    titles.push((id, name, screen));
+                }
+            }
+            return;
+        }
         let is_component = self.history.graph().is_component(id);
         let title = self.title(&id);
         let name_test = self.titles.is_some().then(|| title.clone());
@@ -890,6 +1077,11 @@ impl SnarlViewer<NodeId> for View<'_> {
             let screen = ui.ctx().layer_transform_to_global(r.layer_id).map_or(r.rect, |t| t * r.rect);
             titles.push((id, name, screen));
         }
+        let (used, label) = (ui.min_rect(), r.rect);
+        if let Some(m) = self.cache.measuring(id) {
+            m.header = used.size();
+            m.title = (label.min - used.min, label.size());
+        }
         let r = match self.engine.error(id) {
             Some(e) => r.on_hover_text(egui::RichText::new(projekt_i18n::t!("node.badge.error_detail", e = e)).color(theme::ERROR_TEXT)),
             None => r,
@@ -914,8 +1106,11 @@ impl SnarlViewer<NodeId> for View<'_> {
     ) -> egui::Frame {
         let id = snarl[node];
         let k = SCALE_EDITOR;
+        // First call of egui-snarl for a node it draws.
+        let position = snarl.get_node_info(node).map_or(egui::Pos2::ZERO, |n| n.pos);
+        self.cull(id, position);
         let hovered = self.ctx.data(|d| d.get_temp::<Option<u64>>(key_hover(true))).flatten() == Some(id.0);
-        if self.engine.error(id).is_some() {
+        let frame = if self.engine.error(id).is_some() {
             default.stroke(Stroke::new(2.0 * k, theme::ERROR)).fill(theme::ERROR_BACKGROUND)
         } else if self.highlighted.contains(&id) {
             default.stroke(Stroke::new(2.0 * k, theme::ACCENT))
@@ -923,7 +1118,13 @@ impl SnarlViewer<NodeId> for View<'_> {
             default.stroke(Stroke::new(1.5 * k, theme::ACCENT.gamma_multiply(0.75)))
         } else {
             default
+        };
+        if self.cache.culled {
+            // Same margins (the stroke width counts), nothing painted.
+            let width = frame.stroke.width;
+            return frame.fill(Color32::TRANSPARENT).stroke(Stroke::new(width, Color32::TRANSPARENT)).shadow(egui::Shadow::NONE);
         }
+        frame
     }
 
     fn header_frame(
@@ -935,6 +1136,9 @@ impl SnarlViewer<NodeId> for View<'_> {
         snarl: &Snarl<NodeId>,
     ) -> egui::Frame {
         let id = snarl[node];
+        if self.cache.culled {
+            return default.fill(Color32::TRANSPARENT);
+        }
         if self.engine.error(id).is_some() {
             return default.fill(theme::ERROR);
         }
@@ -968,7 +1172,11 @@ impl SnarlViewer<NodeId> for View<'_> {
             }
         }
         self.lasso.add_node(id, global);
-        if self.has_body(&id) {
+        let position = snarl.get_node_info(node).map_or(egui::Pos2::ZERO, |n| n.pos);
+        if let Some(m) = self.cache.measuring(id) {
+            m.frame = Some(rect.translate(-position.to_vec2()));
+        }
+        if !self.cache.culled && self.has_body(&id) {
             self.resize_handle(id, rect, ui);
         }
         if let Some(frames) = self.frames.as_mut() {
@@ -978,34 +1186,46 @@ impl SnarlViewer<NodeId> for View<'_> {
     }
 
     fn inputs(&mut self, node: &NodeId) -> usize {
-        self.history.graph().inputs_of(*node).len()
+        self.cache.ports(self.history.graph(), *node).inputs.len()
     }
 
     fn outputs(&mut self, node: &NodeId) -> usize {
-        self.history.graph().outputs_of(*node).len()
+        self.cache.ports(self.history.graph(), *node).outputs.len()
     }
 
     fn show_input(&mut self, pin: &InPin, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) -> impl egui_snarl::ui::SnarlPin + 'static {
-        let def = self.history.graph().inputs_of(snarl[pin.id.node]).into_iter().nth(pin.id.input);
-        match def {
-            Some(p) => {
-                let name = if p.optional { projekt_i18n::t!("editor.port.optional", name = p.name) } else { p.name.clone() };
-                port_label(ui, &name, p.type_, true);
-                info_port(p.type_)
+        let (id, index) = (snarl[pin.id.node], pin.id.input);
+        let ports = self.cache.ports(self.history.graph(), id);
+        let Some(p) = ports.inputs.get(index) else { return PinInfo::circle() };
+        if self.cache.culled {
+            take_room(ui, self.cache.measured.get(&id).and_then(|m| m.inputs.get(index)).copied().unwrap_or_default());
+            // The id the label takes: the pin keeps the same one, even during a drag.
+            ui.skip_ahead_auto_ids(1);
+        } else {
+            port_label(ui, &p.label, p.type_);
+            let size = ui.min_rect().size();
+            if let Some(m) = self.cache.measuring(id) {
+                record(&mut m.inputs, index, size);
             }
-            None => PinInfo::circle(),
         }
+        info_port(p.type_)
     }
 
     fn show_output(&mut self, pin: &OutPin, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) -> impl egui_snarl::ui::SnarlPin + 'static {
-        let def = self.history.graph().outputs_of(snarl[pin.id.node]).into_iter().nth(pin.id.output);
-        match def {
-            Some(p) => {
-                port_label(ui, &p.name, p.type_, false);
-                info_port(p.type_)
+        let (id, index) = (snarl[pin.id.node], pin.id.output);
+        let ports = self.cache.ports(self.history.graph(), id);
+        let Some(p) = ports.outputs.get(index) else { return PinInfo::circle() };
+        if self.cache.culled {
+            take_room(ui, self.cache.measured.get(&id).and_then(|m| m.outputs.get(index)).copied().unwrap_or_default());
+            ui.skip_ahead_auto_ids(1);
+        } else {
+            port_label(ui, &p.label, p.type_);
+            let size = ui.min_rect().size();
+            if let Some(m) = self.cache.measuring(id) {
+                record(&mut m.outputs, index, size);
             }
-            None => PinInfo::circle(),
         }
+        info_port(p.type_)
     }
 
     fn has_body(&mut self, node: &NodeId) -> bool {
@@ -1019,7 +1239,15 @@ impl SnarlViewer<NodeId> for View<'_> {
     fn show_body(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         // The body is laid out left to right by egui-snarl: stack its content.
         let id = snarl[node];
+        if self.cache.culled {
+            take_room(ui, self.cache.measured.get(&id).map_or(Vec2::ZERO, |m| m.body));
+            return;
+        }
         ui.vertical(|ui| self.body(id, ui));
+        let size = ui.min_rect().size();
+        if let Some(m) = self.cache.measuring(id) {
+            m.body = size;
+        }
     }
 
     fn has_node_menu(&mut self, _node: &NodeId) -> bool {
@@ -1239,11 +1467,14 @@ impl SnarlViewer<NodeId> for View<'_> {
     }
 
     fn current_transform(&mut self, to_global: &mut TSTransform, snarl: &mut Snarl<NodeId>) {
-        // Editor wires back in line with the graph, once per frame. While a pointer gesture is in
-        // flight (or released this frame, before the drop is read), the wires it picked up stay out:
+        self.cache.begin_frame(self.history.graph());
+        // Editor wires back in line with the graph, after a gesture or a graph change. While a
+        // pointer gesture is in flight (or released this frame, before the drop is read), the wires it picked up stay out:
         // the drop deletes them from the graph, a cancelled gesture brings them back.
         let gesture = self.ctx.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
-        if !gesture {
+        if gesture {
+            self.cache.wires_dirty = true;
+        } else if std::mem::take(&mut self.cache.wires_dirty) {
             let ids = sync::snarl_ids(snarl);
             sync::sync_wires(self.history.graph(), snarl, &ids);
         }
@@ -1266,6 +1497,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         let view = self.animation.advance(wanted, self.target.take(), input_zoom, dt);
         *self.transform = view;
         *to_global = TSTransform::new(view.translation, view.scaling / k);
+        self.cache.area = (self.area.is_positive() && self.area.is_finite()).then(|| to_global.inverse() * self.area);
     }
 }
 
