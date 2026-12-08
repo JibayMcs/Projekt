@@ -5,6 +5,37 @@ description: Historique des versions de Projekt.
 
 {/* Page générée depuis CHANGELOG.md par scripts/generer-nouveautes.sh */}
 
+## [0.11.0] - 2026-12-08
+
+Cette version ouvre Projekt au pilotage de spectacle (cues, lumières, manettes, réseau), enrichit la 3D et ajoute des nœuds pour les canaux, les images et la structure des projets. Chaque sujet a sa page dans le guide.
+
+### Spectacle et pilotage
+- **Presets et cues** : mémorisez les réglages d'un ensemble de nœuds, rappelez-les avec un fondu et enchaînez-les avec **GO** (menu **Vue**, **Presets et cues**). Le nœud **Cues** permet de les déclencher depuis un contrôleur MIDI ou un canal. Une seule annulation revient à l'état d'avant.
+- **Lumières** : le nœud **Sortie DMX** pilote des projecteurs et des LED en Art-Net ou sACN, et **Mapping de pixels** recopie les couleurs de l'image sur des barres ou des matrices.
+- **Manette de jeu** : sticks, gâchettes et boutons utilisables comme canaux.
+- **Réseau** : **Entrée WebSocket** et **Sortie WebSocket** échangent des valeurs avec un serveur, et **Entrée HTTP** permet de piloter Projekt depuis un téléphone ou un script.
+- Assistant (MCP) : il peut créer des presets et jouer la liste de cues.
+
+### 3D
+- Nouvelle lumière **Projecteur** (spot) et **ombres portées** pour les lumières directionnelles et les projecteurs, à activer sur la lumière.
+- **Éclairage d'environnement** : une image panoramique (y compris `.hdr` et `.exr`) éclaire la scène, s'y reflète et peut servir de ciel. Les matériaux ont un réglage **Métallique**.
+- **Dômes et VR** : le Rendu 3D sait produire une image 360, fisheye ou cubemap, et le nœud **Projection 360** convertit une vidéo d'une de ces formes à une autre.
+
+### Images
+- **Capture d'écran** : un écran ou une fenêtre en direct comme image (sous Linux, avec une session X11 ; sous Wayland, seulement les applications XWayland).
+- **Grille d'images** : jusqu'à 16 images côte à côte.
+- **Distorsion de lentille** : redresser une caméra ou préparer l'image d'un vidéoprojecteur.
+- **Suivi de blobs** : suivre les zones claires d'une image et en faire des canaux.
+- Le nœud **Image** lit les fichiers `.hdr` et `.exr`.
+
+### Canaux
+- Nouveaux nœuds **Minuteur**, **Vitesse**, **Inertie**, **Maintien** et **Onde** pour compter, accumuler, retarder, retenir et osciller dans le temps.
+- Nouveaux nœuds **Sélection de canaux**, **Renommage de canaux** et **Traîne de canaux** (historique en image, minimum, maximum et moyenne).
+- Nœud **Script** : calculer des canaux avec quelques lignes de code Rhai.
+
+### Structure des projets
+- **Replicator** : jusqu'à 64 copies d'un composant, chacune avec son numéro, sans les dupliquer dans le fichier.
+
 ## [0.10.0] - 2026-12-08
 
 Cette version rend Projekt plus léger pour le processeur, sans changer les images produites. Les chiffres viennent d'un clip réel d'environ 130 nœuds, sur un PC portable avec une RTX 4070 ; ils varient selon le projet et la machine.
