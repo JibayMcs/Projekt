@@ -112,6 +112,12 @@ fn scene_engine() -> Option<TestEngine> {
 #[test]
 fn a_scene_without_shadows_renders_exactly_as_before() {
     let Some(mut e) = scene_engine() else { return };
+    // The references come from a hardware adapter: a software rasterizer (lavapipe in CI)
+    // rounds some edge pixels differently, so the exact comparison only holds on hardware.
+    if crate::headless::adapter_is_software() {
+        eprintln!("exact reference not checked: software adapter");
+        return;
+    }
     for (msaa, name) in [(0, "render3d_no_shadows.png"), (1, "render3d_no_shadows_msaa.png")] {
         let mut g = History::new(Graph::new());
         let scene = cube_on_plane(&mut g);
