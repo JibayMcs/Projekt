@@ -35,7 +35,7 @@ Pour un live, il faut une image régulière. Projekt vous montre où il en est.
 1. Ouvrez le panneau Performance et repérez le nœud en tête de liste.
 2. Réduisez ce qu'il coûte : un `radius` de flou plus petit, une `quality` plus basse, moins d'objets en 3D, `msaa` à Aucun.
 3. Baissez la résolution du projet (menu **Sortie**).
-4. Passez le mode d'aperçu des nœuds sur « Sortie seule » : les miniatures des autres nœuds ne sont plus mises à jour en temps réel.
+4. Passez le mode d'aperçu des nœuds sur « Sortie seule » ou « Figés » : seuls les nœuds qui alimentent la sortie (et les aperçus épinglés) sont calculés, les miniatures des autres nœuds ne bougent plus. En « Figés », même les miniatures des sorties restent immobiles, sauf si vous les épinglez. C'est le mode le plus léger pour un spectacle.
 5. Pour une vidéo lourde (4K), vérifiez que le décodage matériel est actif (voir [dépannage](../depannage/)).
 
 ### La cadence de rendu
@@ -53,6 +53,7 @@ Projekt se lance aussi depuis un terminal (une invite de commandes sous Windows)
 | `projekt --info` | affiche la carte graphique choisie et le moteur, puis quitte |
 | `projekt --snapshot projet.projekt image.png` | rend la sortie dans un fichier PNG, sans ouvrir de fenêtre |
 | `projekt --snapshot projet.projekt image.png --snapshot-position 300` | idem, en simulant Ableton arrêté à la position 300 (en noires) ; `--bpm`, `--link-slot` et `--warmup` [complètent la simulation](../enregistrer-exporter-video/#simuler-ableton-et-rejouer-létat) |
+| `projekt --bench projet.projekt` | mesure sans fenêtre ce que coûte le projet image par image (300 images simulées à 60 i/s), puis quitte ; voir ci-dessous |
 | `projekt --no-mcp` | ne démarre pas le serveur MCP (utile seulement si vous n'utilisez pas Claude) |
 | `projekt --help` | affiche cette aide |
 
@@ -67,6 +68,16 @@ projekt --snapshot examples/v3/demo.projekt demo.png
 ```
 
 Un nœud en erreur (une vidéo introuvable, par exemple) est signalé dans le terminal, et l'image est rendue quand même.
+
+**`--bench`** sert à comparer deux réglages, ou deux versions de Projekt, sur le même projet. Il affiche le temps de calcul processeur par image (moyenne, 95e centile, maximum), le temps GPU, les nœuds les plus coûteux et le nombre de nœuds recalculés par image. Le projet n'est que lu. Options utiles :
+
+- `--preview-mode all|output|hover|frozen` : mesure la charge d'un mode d'aperçu (`all`, tous les aperçus animés, par défaut ; `output` ou `frozen` pour la charge d'un spectacle) ;
+- `--frames 600` : nombre d'images mesurées ;
+- `--json rapport.json` : écrit aussi le rapport dans un fichier, pour comparer plus tard.
+
+```
+projekt --bench mon-projet.projekt --preview-mode frozen --json rapport.json
+```
 
 Sous Windows, tapez `projekt.exe` au lieu de `projekt`, depuis le dossier de Projekt.
 

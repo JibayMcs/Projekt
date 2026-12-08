@@ -4,7 +4,7 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-08
 
 Cette version rend Projekt plus léger pour le processeur, sans changer les images produites. Les chiffres viennent d'un clip réel d'environ 130 nœuds, sur un PC portable avec une RTX 4070 ; ils varient selon le projet et la machine.
 
