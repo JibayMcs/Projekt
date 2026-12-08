@@ -163,18 +163,17 @@ impl PixelMap {
                 continue;
             }
             if state == 1 {
-                if let Ok(view) = buffer.slice(..).get_mapped_range() {
-                    if self.latest.as_ref().is_none_or(|(old, _)| *n > *old) {
-                        let channels = view
-                            .chunks_exact(16)
-                            .enumerate()
-                            .flat_map(|(i, pixel)| {
-                                let color: [f32; 4] = bytemuck::pod_read_unaligned(pixel);
-                                ["r", "g", "b"].into_iter().zip(color).map(move |(c, v)| (format!("{c}{}", i + 1), v))
-                            })
-                            .collect();
-                        self.latest = Some((*n, channels));
-                    }
+                if let Ok(view) = buffer.slice(..).get_mapped_range()
+                    && self.latest.as_ref().is_none_or(|(old, _)| *n > *old) {
+                    let channels = view
+                        .as_chunks::<16>().0.iter()
+                        .enumerate()
+                        .flat_map(|(i, pixel)| {
+                            let color: [f32; 4] = bytemuck::pod_read_unaligned(pixel);
+                            ["r", "g", "b"].into_iter().zip(color).map(move |(c, v)| (format!("{c}{}", i + 1), v))
+                        })
+                        .collect();
+                    self.latest = Some((*n, channels));
                 }
                 buffer.unmap();
             }

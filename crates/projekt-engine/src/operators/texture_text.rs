@@ -110,6 +110,7 @@ fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
 
 /// Lays out `text` with `font` at `px` pixels and rasterizes it, `pad` pixels of margin
 /// around it (room for the outline). `None` when there is nothing to draw.
+#[allow(clippy::too_many_arguments)]
 fn rasterize(
     font: &FontArc,
     text: &str,
@@ -340,7 +341,7 @@ impl TextPainter {
             r: faded(ctx.params.color("color")),
             s: faded(ctx.params.color("outline_color")),
             t: faded(ctx.params.color("shadow_color")),
-            globals: [ctx.time as f32, output.width as f32, output.height as f32, 0.0],
+            globals: [ctx.time, output.width as f32, output.height as f32, 0.0],
             ..Default::default()
         };
         ctx.draw(&pipeline, &output.view, &u, &[&cached.view]);

@@ -55,7 +55,7 @@ impl DepthBuffer {
         let (width, height) = (width.max(1), height.max(1));
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("projekt.depth"),
-            size: wgpu::Extent3d { width: width, height: height, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
@@ -85,7 +85,7 @@ impl GpuState {
         if fresh {
             let buffer = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("projekt.storage_buffer"),
-                size: size,
+                size,
                 usage: wgpu::BufferUsages::STORAGE
                     | wgpu::BufferUsages::COPY_SRC
                     | wgpu::BufferUsages::COPY_DST

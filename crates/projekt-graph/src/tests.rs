@@ -361,7 +361,7 @@ fn empty_name_rejected_on_load_and_restore() {
     g.apply(Command::RemoveNode { node: n }).unwrap();
     let before = g.clone();
     node.name = String::new();
-    assert_eq!(g.apply(Command::RestoreNode { node: node, links: vec![] }), Err(GraphError::EmptyName));
+    assert_eq!(g.apply(Command::RestoreNode { node, links: vec![] }), Err(GraphError::EmptyName));
     assert_eq!(g, before);
 }
 

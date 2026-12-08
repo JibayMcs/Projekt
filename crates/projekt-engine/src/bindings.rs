@@ -47,7 +47,7 @@ pub(crate) fn bind_group_layout(
         .enumerate()
         .map(|(i, t)| wgpu::BindGroupLayoutEntry {
             binding: i as u32,
-            visibility: visibility,
+            visibility,
             ty: match *t {
                 BindingKind::Uniform => wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
@@ -66,7 +66,7 @@ pub(crate) fn bind_group_layout(
                 },
                 BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 BindingKind::Storage { read_only } => wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Storage { read_only: read_only },
+                    ty: wgpu::BufferBindingType::Storage { read_only },
                     has_dynamic_offset: false,
                     min_binding_size: None,
                 },

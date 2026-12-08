@@ -152,7 +152,7 @@ impl McpHost<'_> {
 
     fn state_history(&self, done: bool) -> HistoryResult {
         HistoryResult {
-            done: done,
+            done,
             can_undo: self.project.history.can_undo(),
             can_redo: self.project.history.can_redo(),
             revision: self.project.history.graph().revision(),
@@ -419,7 +419,7 @@ impl Host for McpHost<'_> {
             "audio.player" => return Some(audio_player_details(&projekt_audio::outputs())),
             "texture.subtitles" => {
                 let engine = self.engine.as_deref()?;
-                return Some(subtitles_details(&engine.channels(node), engine.info(node)));
+                return Some(subtitles_details(engine.channels(node), engine.info(node)));
             }
             // The info lists the mesh, node and material names that the filters accept.
             "geometry.import_gltf" => return Some(json!({ "info": self.engine.as_deref()?.info(node) })),

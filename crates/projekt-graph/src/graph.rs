@@ -648,7 +648,7 @@ impl Graph {
                         touched.push(other.id);
                     }
                 }
-                let restore = Command::RestoreNode { node: n, links: links };
+                let restore = Command::RestoreNode { node: n, links };
                 let inverse = if orphaned.is_empty() && content.is_empty() {
                     restore
                 } else {

@@ -270,7 +270,7 @@ mod tests {
         let b = add(&mut h, "texture.noise", 200.0);
         let binding = Binding::new(c, "a");
         // The channel name is only checked at evaluation.
-        apply(&mut h, Command::BindParam { node: b, param: "scale".into(), binding: binding }, None).unwrap();
+        apply(&mut h, Command::BindParam { node: b, param: "scale".into(), binding }, None).unwrap();
 
         // Both copied: the noise copy reads the constant copy.
         let (cmd, created) = command_duplicate(h.graph(), &[c, b], [40.0, 40.0]).unwrap();

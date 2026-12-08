@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(h.graph().show().cues().len(), 1);
         h.undo().unwrap();
         assert_eq!(*h.graph(), full);
-        while h.can_undo() && h.graph().show().presets().len() > 0 {
+        while h.can_undo() && !h.graph().show().presets().is_empty() {
             h.undo().unwrap();
         }
         assert!(h.graph().show().is_empty());

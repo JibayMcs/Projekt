@@ -62,7 +62,7 @@ fn luma(rgba: &[u8]) -> f32 {
 /// Blobs of an RGBA8 image (8-connected areas of bright pixels) whose size is within
 /// `min_size..=max_size`, the largest first.
 fn detect(width: usize, height: usize, rgba: &[u8], threshold: f32, min_size: f32, max_size: f32) -> Vec<Blob> {
-    let mut todo: Vec<bool> = rgba.chunks_exact(4).take(width * height).map(|p| is_bright(p, threshold)).collect();
+    let mut todo: Vec<bool> = rgba.as_chunks::<4>().0.iter().take(width * height).map(|p| is_bright(p, threshold)).collect();
     let mut stack = Vec::new();
     let mut blobs = Vec::new();
     for start in 0..todo.len() {
@@ -193,7 +193,7 @@ fn color_of(id: u32) -> [u8; 3] {
 /// Debug image of an analyzed frame: dimmed picture, bright pixels in green, tracked blobs circled.
 fn debug_picture(width: usize, height: usize, rgba: &[u8], threshold: f32, tracker: &Tracker) -> Vec<u8> {
     let mut out: Vec<u8> = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>().0.iter()
         .take(width * height)
         .flat_map(|p| {
             let l = (luma(p) * 255.0) as u8;

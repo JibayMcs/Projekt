@@ -298,7 +298,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 let create = |width, height, format, label| {
                     ctx.device.create_texture(&wgpu::TextureDescriptor {
                         label: Some(label),
-                        size: wgpu::Extent3d { width: width, height: height, depth_or_array_layers: 1 },
+                        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
                         mip_level_count: 1,
                         sample_count: 1,
                         dimension: wgpu::TextureDimension::D2,
@@ -1056,7 +1056,7 @@ mod tests {
         assert_eq!((tex.width, tex.height), (40, 23));
         let (l, h, values) = e.read_rg16f(n, "motion").unwrap();
         assert_eq!((l, h), (40, 23));
-        let moving: Vec<f32> = values.chunks_exact(2).filter(|v| v[0] != 0.0 || v[1] != 0.0).map(|v| v[0]).collect();
+        let moving: Vec<f32> = values.as_chunks::<2>().0.iter().filter(|v| v[0] != 0.0 || v[1] != 0.0).map(|v| v[0]).collect();
         assert!(moving.len() > 20, "{} moving cells", moving.len());
         let average = moving.iter().sum::<f32>() / moving.len() as f32;
         assert!(average > 3.0, "mean horizontal displacement {average:.2} (expected towards +10)");

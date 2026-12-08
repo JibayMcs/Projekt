@@ -393,7 +393,7 @@ where
     };
     let on_error = move |e: cpal::Error| state_error.on_error(&e);
     device
-        .build_output_stream(config.clone(), data, on_error, None)
+        .build_output_stream(*config, data, on_error, None)
         .map_err(|e| projekt_i18n::t!("audio.output.open_failed", e = e))
 }
 

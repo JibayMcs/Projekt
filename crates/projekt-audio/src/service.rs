@@ -745,7 +745,7 @@ where
     };
     let error = move |e: cpal::Error| shared.stream_error(&e, || projekt_i18n::t!("audio.stream.interrupted", e = e));
     audio_device
-        .build_input_stream(config.clone(), data, error, None)
+        .build_input_stream(*config, data, error, None)
         .map_err(|e| projekt_i18n::t!("audio.stream.open_failed", e = e))
 }
 

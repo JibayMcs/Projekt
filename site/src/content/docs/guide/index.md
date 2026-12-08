@@ -29,6 +29,13 @@ Si vous découvrez Projekt, suivez les trois premières pages dans l'ordre. Elle
 - [Partager l'image : NDI, Spout, v4l2loopback](./partage-image/) : Resolume, OBS, visio.
 - [Enregistrer et exporter une vidéo](./enregistrer-exporter-video/) : en direct ou hors ligne.
 - [Sortie et performance](./sortie-performance/) : l'écran, le projecteur, la fluidité.
+- [Presets et cues](./presets-et-cues/) : mémoriser des états et les enchaîner en fondu.
+- [Lumières DMX](./lumieres-dmx/) : projecteurs et LED en Art-Net ou sACN.
+- [Manettes et réseau](./manettes-et-reseau/) : manette de jeu, WebSocket, téléphone.
+- [Ombres, environnement et projections 3D](./ombres-environnement-projections-3d/) : ombres, ciel HDR, dômes et VR.
+- [Capture d'écran](./capture-ecran/) : un écran ou une fenêtre comme image.
+- [Script](./script/) : calculer des canaux en quelques lignes.
+- [Replicator](./replicator/) : des dizaines de copies d'un composant.
 - [Exemple fourni](./exemples/) : ce que montre le projet livré avec Projekt.
 - [Questions fréquentes et dépannage](./depannage/) : écran noir, vidéo muette, pas de son analysé.
 

@@ -35,6 +35,12 @@ Ces nœuds mesurent le temps écoulé, jamais le nombre d'images : ils donnent l
 - **Maintien** (`channels.hold`) : copie les canaux à chaque front montant du canal `channel` (pris sur l'entrée `trigger`, sinon sur l'entrée principale) et les garde jusqu'au suivant.
 - **Onde** (`channels.wave`) : oscillateur Sinus, Triangle, Carré, Dent de scie ou Impulsion, avec `frequency`, `phase`, `amplitude`, `offset`, en hertz, au tempo du projet ou calé sur Ableton. Ce qu'il ajoute au LFO et au **Motif** : changer la fréquence ou le tempo, même par modulation, ne fait pas sauter la phase.
 
+## Trier, renommer et garder l'historique
+
+- **Sélection de canaux** (`channels.select`) : ne garde que les canaux dont le nom correspond à `pattern`, une liste séparée par des virgules. `*` remplace n'importe quel texte (`kick_*`), `ch[1-8]` désigne une plage et `^ch3` exclut un canal.
+- **Renommage de canaux** (`channels.rename`) : `from` désigne les canaux à renommer. `mode` : **Motif vers nouveau nom** (`from` `ch*`, `to` `led*`), **Préfixe et suffixe**, ou **Numérotation** à partir de `start`, sur au moins `digits` chiffres.
+- **Traîne de canaux** (`channels.trail`) : garde les `window` dernières secondes de chaque canal, en `samples` instants. La sortie `output` est une image (une ligne par canal, le plus récent à droite) à lire dans un shader pour dessiner des courbes ; la sortie `stats` donne le minimum, le maximum et la moyenne de chaque canal (`nom_min`, `nom_max`, `nom_mean`).
+
 ## Exemple : multiplier des clés par un niveau
 
 Pour qu'une courbe d'animation soit modulée par un niveau sonore, sans passer par un shader :

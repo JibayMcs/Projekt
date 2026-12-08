@@ -37,6 +37,7 @@
 //!   `rg = 8 * d * (flow size) / (input size)`; with intensity and amplification at 1 the moshed
 //!   frame follows the motion exactly.
 //! - `encoding` 2, uv units: `rg = d / (W, H)`.
+//!
 //! B = 0, A = 1. `rate` 0 gives the displacement between the last two distinct source frames,
 //! `rate` 1 the displacement per frame at 60 fps (independent of the frame rate of the source).
 //!
@@ -972,7 +973,7 @@ mod tests {
         let data = buffer.slice(..).get_mapped_range().unwrap();
         let mut out = Vec::with_capacity((w * h * 4) as usize);
         for y in 0..h {
-            for c in data[(y * aligned) as usize..][..row as usize].chunks_exact(2) {
+            for c in data[(y * aligned) as usize..][..row as usize].as_chunks::<2>().0 {
                 out.push(crate::f16_to_f32(u16::from_le_bytes([c[0], c[1]])));
             }
         }
@@ -1071,7 +1072,7 @@ mod tests {
         let data = buffer.slice(..).get_mapped_range().unwrap();
         let mut sum = 0.0;
         for y in 0..h {
-            for p in data[(y * aligned) as usize..][..(w * 4) as usize].chunks_exact(4) {
+            for p in data[(y * aligned) as usize..][..(w * 4) as usize].as_chunks::<4>().0 {
                 sum += f32::from(p[0].max(p[1]).max(p[2])) / 255.0;
             }
         }

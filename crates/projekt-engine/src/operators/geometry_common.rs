@@ -102,6 +102,7 @@ pub(crate) struct GeometryNode<P: Producer> {
     producer: P,
     /// Last successful computation: key, inputs (kept alive so that `Rc::ptr_eq` is reliable)
     /// and result.
+    #[allow(clippy::type_complexity)]
     last: Option<(u64, u64, Vec<Option<Rc<Geometry>>>, Rc<Geometry>)>,
     preview: Preview,
     output: Option<NodeTexture>,

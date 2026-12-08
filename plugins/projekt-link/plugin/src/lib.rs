@@ -8,6 +8,10 @@
 //! In `process()`: no allocation, no lock, no network. Everything goes through
 //! `projekt_link_core::Emitter` (fixed-capacity SPSC queue) to a UDP sending thread.
 
+// `nih_export_vst3!` expands `vst3_com::vtable`, whose trailing semicolon the compiler now flags.
+// The macro is third-party code: nothing to fix here.
+#![allow(semicolon_in_expressions_from_non_local_macros)]
+
 use nih_plug::prelude::*;
 use projekt_link_core::{
     ControlMessage, ControlPlayer, ControlThread, Emitter, Frame, Kind, MasterApi, MasterState, SenderHandle, TransportSnapshot,

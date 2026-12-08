@@ -184,8 +184,7 @@ impl LinkSimulation {
 
     /// Ableton state at `seconds` of the song, dated `at`, with the given transport.
     pub fn snapshot(&self, transport: TransportSnapshot, seconds: f64, at: Instant) -> LinkSnapshot {
-        let mut state = LinkState::default();
-        state.transport = transport;
+        let mut state = LinkState { transport, ..Default::default() };
         for (number, data) in &self.slots {
             let slot = &mut state.slots[usize::from(number - 1)];
             slot.kind = "fx".into();

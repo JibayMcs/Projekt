@@ -186,7 +186,7 @@ impl Mesh {
     pub fn edges(&self) -> Vec<u32> {
         let mut views = HashSet::new();
         let mut edges = Vec::new();
-        for t in self.indices.chunks_exact(3) {
+        for t in self.indices.as_chunks::<3>().0 {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
                 // Duplicated vertices on a seam share the same position: they are merged.
                 let key = (a.min(b), a.max(b));
@@ -544,7 +544,7 @@ impl Geometry {
                 uv: s.uv,
             }));
             let flipped = determinant3(&i.matrix) < 0.0;
-            for t in m.indices.chunks_exact(3) {
+            for t in m.indices.as_chunks::<3>().0 {
                 // A mirror (negative determinant) reverses the face orientation.
                 let (a, b, c) = (base + t[0], base + t[1], base + t[2]);
                 indices.extend(if flipped { [a, c, b] } else { [a, b, c] });
@@ -605,6 +605,7 @@ impl std::fmt::Debug for Geometry {
 // Matrices (columns: m[column][row], like `mat4x4<f32>`)
 
 /// Model matrix: scale, then rotation (X, then Y, then Z; degrees), then translation.
+#[allow(clippy::needless_range_loop)]
 pub fn trs_matrix(position: [f32; 3], rotation_deg: [f32; 3], scale: [f32; 3]) -> Mat4 {
     let rotation = multiply(&rotation_z(rotation_deg[2]), &multiply(&rotation_y(rotation_deg[1]), &rotation_x(rotation_deg[0])));
     let mut m = rotation;
@@ -690,7 +691,7 @@ fn normalize(v: [f32; 3]) -> [f32; 3] {
 /// Recomputes smoothed normals (sum of the face normals weighted by area).
 pub fn compute_normals(vertices: &mut [Vertex], indices: &[u32]) {
     let mut sum = vec![[0.0f32; 3]; vertices.len()];
-    for t in indices.chunks_exact(3) {
+    for t in indices.as_chunks::<3>().0 {
         let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
         let (pa, pb, pc) = (vertices[a].position, vertices[b].position, vertices[c].position);
         let n = cross([pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]], [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]]);
@@ -909,7 +910,7 @@ mod tests {
 
     fn well_oriented(m: &Mesh) {
         let mut checked = 0;
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
             let n = cross(
                 [b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]],
@@ -940,6 +941,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_range_loop)]
     fn sphere_has_right_vertex_count_and_outward_normals() {
         let m = sphere(2.0, 16, 8);
         assert_eq!(m.vertices.len(), 17 * 9);
@@ -971,7 +973,7 @@ mod tests {
                 assert!((r[0].position[k] - r[12].position[k]).abs() < 1e-5);
             }
         }
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let us: Vec<f32> = t.iter().map(|&i| m.vertices[i as usize].uv[0]).collect();
             let gap = us.iter().cloned().fold(f32::MIN, f32::max) - us.iter().cloned().fold(f32::MAX, f32::min);
             assert!(gap < 0.5, "uv jump in {t:?}: {us:?}");
@@ -1041,6 +1043,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::needless_range_loop)]
     fn bake_applies_instances_and_normals() {
         let g = Geometry::from_mesh(sphere(1.0, 8, 4));
         let two = g.with_other_instances(vec![
