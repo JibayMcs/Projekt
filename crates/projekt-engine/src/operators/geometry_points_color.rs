@@ -250,6 +250,12 @@ impl Producer for PointsColor {
     fn key(&self, _ctx: &Context<'_>) -> u64 {
         self.revision
     }
+
+    /// Projecting a texture: its readback arrives frames after it is asked, and the texture can
+    /// change at any time, so the node follows it on every frame.
+    fn time_dependent(&self, params: &Params<'_>) -> bool {
+        params.int("mode") == TEXTURE
+    }
 }
 
 operator!("geometry.points_color", GeometryNode<PointsColor>);

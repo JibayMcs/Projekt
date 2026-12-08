@@ -575,6 +575,8 @@ pub(crate) struct Render3d {
     /// Deformer stacks, one per draw of the frame (several draws share one submission, so
     /// they cannot share one buffer), rewritten only when the stack changes.
     deform_slots: Vec<DeformSlot>,
+    /// Camera, lights and fog, shared by all the draws of the scene pass.
+    scene_uniforms: Option<wgpu::Buffer>,
 }
 
 struct DeformSlot {
@@ -1042,7 +1044,18 @@ impl Render3d {
         u.extend(light_a.iter().flatten());
         u.extend(light_b.iter().flatten());
         u.extend([w as f32, h as f32, camera.near, camera.far]);
-        let scene_uniforms: &[u8] = bytemuck::cast_slice(&u);
+        // One buffer for the whole scene, written once: every draw binds it.
+        let bytes: &[u8] = bytemuck::cast_slice(&u);
+        if self.scene_uniforms.as_ref().is_none_or(|b| b.size() != bytes.len() as u64) {
+            self.scene_uniforms = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("projekt.render3d.scene"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        let scene_uniforms = self.scene_uniforms.as_ref().expect("scene uniforms");
+        ctx.queue.write_buffer(scene_uniforms, 0, bytes);
 
         // The pass: background, then one call per object.
         let sampler = ctx.sampler().clone();
@@ -1063,50 +1076,25 @@ impl Render3d {
             background: if environment.is_some() { [0.0, 0.0, 0.0, 1.0] } else { r.background },
         };
         {
+            let slots = ctx.resources.passes.node(ctx.node);
             let mut pass = scene_pass.open(ctx.encoder);
             if let (Some(p), Some(env)) = (&background_pipeline, &environment) {
-                p.draw_into(
+                let binding = p.bind(
+                    slots,
                     device,
-                    &mut pass,
-                    &[Binding::Uniform(scene_uniforms), Binding::Texture(env), Binding::Sampler(&sampler)],
-                    &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 },
+                    ctx.queue,
+                    &[Binding::UniformBuffer(scene_uniforms), Binding::Texture(env), Binding::Sampler(&sampler)],
                 );
+                p.draw_bound(&mut pass, &binding, &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 });
             }
             for d in &draws {
                 let inst = d.geometry.instance_buffer(device);
-                if let Some(index) = d.unshared {
-                    let shared = &self.unshared[index];
-                    d.pipeline.draw_into(
-                        device,
-                        &mut pass,
-                        &[
-                            Binding::Uniform(scene_uniforms),
-                            Binding::Uniform(bytemuck::cast_slice(&d.uniforms)),
-                            Binding::Texture(&d.views[0]),
-                            Binding::Texture(&d.views[1]),
-                            Binding::Texture(&d.views[2]),
-                            Binding::Sampler(&sampler),
-                            Binding::Storage(&self.deform_slots[d.deform].buffer),
-                            Binding::Texture(&d.views[3]),
-                            Binding::Texture(&d.views[4]),
-                            Binding::Texture(&d.views[5]),
-                            Binding::Texture(&d.views[6]),
-                        ],
-                        &Draw {
-                            vertices: &[&shared.buffer, inst, &shared.colors],
-                            indices: None,
-                            vertex_count: shared.count,
-                            instance_count: d.geometry.instances.len() as u32,
-                        },
-                    );
-                    continue;
-                }
-                let buffers = d.geometry.mesh.buffers(device);
-                d.pipeline.draw_into(
+                let binding = d.pipeline.bind(
+                    slots,
                     device,
-                    &mut pass,
+                    ctx.queue,
                     &[
-                        Binding::Uniform(scene_uniforms),
+                        Binding::UniformBuffer(scene_uniforms),
                         Binding::Uniform(bytemuck::cast_slice(&d.uniforms)),
                         Binding::Texture(&d.views[0]),
                         Binding::Texture(&d.views[1]),
@@ -1118,6 +1106,25 @@ impl Render3d {
                         Binding::Texture(&d.views[5]),
                         Binding::Texture(&d.views[6]),
                     ],
+                );
+                if let Some(index) = d.unshared {
+                    let shared = &self.unshared[index];
+                    d.pipeline.draw_bound(
+                        &mut pass,
+                        &binding,
+                        &Draw {
+                            vertices: &[&shared.buffer, inst, &shared.colors],
+                            indices: None,
+                            vertex_count: shared.count,
+                            instance_count: d.geometry.instances.len() as u32,
+                        },
+                    );
+                    continue;
+                }
+                let buffers = d.geometry.mesh.buffers(device);
+                d.pipeline.draw_bound(
+                    &mut pass,
+                    &binding,
                     &Draw {
                         vertices: &[&buffers.vertices, inst, &buffers.colors],
                         indices: Some((&buffers.indices, buffers.index_count)),
@@ -1128,7 +1135,7 @@ impl Render3d {
             }
             if let Some(p) = &splat_pipeline {
                 for &index in &splat_draws {
-                    self.splats.draw(index, device, &mut pass, p, [w, h]);
+                    self.splats.draw(index, device, ctx.queue, &mut pass, p, [w, h]);
                 }
             }
         }
@@ -1960,6 +1967,7 @@ mod tests {
                 states: &states,
                 pending: &waiting,
                 resources: &mut resources,
+                preview_watched: true,
             };
             renderer.render(&mut ctx, objects, lights, camera, &settings).expect("render");
         }
@@ -2227,6 +2235,7 @@ mod tests {
                     states: &states,
                     pending: &waiting,
                     resources: &mut resources,
+                    preview_watched: true,
                 };
                 renderer.render(&mut ctx, &objects, &[], &camera, &settings).expect("render");
             }
@@ -2521,6 +2530,7 @@ mod tests {
                     states: &states,
                     pending: &waiting,
                     resources: &mut resources,
+                    preview_watched: true,
                 };
                 renderer.render(&mut ctx, &objects, &[], &camera, &settings).expect("render");
             }
@@ -2700,6 +2710,7 @@ mod tests {
                         states: &states,
                         pending: &waiting,
                         resources: &mut resources,
+                        preview_watched: true,
                     };
                     renderer.render(&mut ctx, &geometries, &lights, &camera, &settings).expect("render");
                 }

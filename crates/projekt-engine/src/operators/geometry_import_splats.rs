@@ -37,7 +37,7 @@ use crate::files::resolve_path;
 use crate::geometry::Geometry;
 use crate::render3d::Mat4;
 use crate::splats::{MAX_SPLATS, SplatCloud, normalize_quaternion, rest_coefficients};
-use crate::{Context, operator};
+use crate::{Context, Params, operator};
 
 /// Up axis of the file (`up_axis` parameter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -194,9 +194,9 @@ struct ImportSplats {
     oriented: Option<((PathBuf, Fingerprint, UpAxis, usize, u8), SplatCloud)>,
 }
 
+/// Stamp of the file, checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn fingerprint(path: &Path) -> Fingerprint {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 fn settings(ctx: &Context<'_>) -> ImportSettings {
@@ -231,11 +231,11 @@ impl Producer for ImportSplats {
         Ok(Geometry::from_splats(finish(cloud.clone(), &s)))
     }
 
-    /// A file modified on disk is read again.
-    fn key(&self, ctx: &Context<'_>) -> u64 {
-        let path = resolve_path(&ctx.params.text("file"), ctx.project_folder);
+    /// A file modified on disk is read again (noticed within [`crate::files::STAMP_INTERVAL`]).
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&Path>) -> u64 {
+        let path = resolve_path(&params.text("file"), project_folder);
         let mut h = DefaultHasher::new();
-        fingerprint(&path).hash(&mut h);
+        crate::files::stamp(&path).hash(&mut h);
         h.finish()
     }
 }
@@ -694,6 +694,8 @@ mod tests {
         let mut three = tiny_splat();
         three.extend_from_slice(&tiny_splat()[..32]);
         std::fs::write(&f, &three).unwrap();
+        // Files are checked at most twice per second: the change is made visible at once.
+        crate::files::expire_stamp(&f);
         e.evaluate(g.graph(), 0.2, &[n]).unwrap();
         assert_eq!(e.error(n), None);
         assert_eq!(e.geometry(n).unwrap().splat_count(), 3, "the modified file is read again");

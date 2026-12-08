@@ -15,7 +15,7 @@ mod simulation;
 mod tools;
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use projekt_graph::{Graph, NodeId};
@@ -181,6 +181,11 @@ pub trait Host {
     /// PNG image of the texture of a node, or of the output if `node` is absent, whose longest
     /// side does not exceed `max_size`.
     fn snapshot(&mut self, node: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String>;
+    /// Like [`Host::snapshot`], for a host that cannot wait for the image on its thread: it may
+    /// return it later. By default, the image of [`Host::snapshot`] at once.
+    fn snapshot_deferred(&mut self, node: Option<NodeId>, max_size: u32) -> Reply {
+        Reply::Ready(self.snapshot(node, max_size))
+    }
     /// Undoes the last change. Without `force`, refused if it comes from the user
     /// (see [`undo_from_mcp`]).
     fn undo(&mut self, force: bool) -> Result<HistoryResult, String>;
@@ -284,6 +289,19 @@ pub enum Response {
     NodeDetails(Option<Value>),
 }
 
+/// Answer to a snapshot that is not ready yet: tried once per [`Bridge::process`], `None` as
+/// long as it must be tried again. Never waits.
+pub type Deferred = Box<dyn FnMut() -> Option<Result<Vec<u8>, String>> + Send>;
+
+/// Result of [`Host::snapshot_deferred`].
+pub enum Reply {
+    Ready(Result<Vec<u8>, String>),
+    Later(Deferred),
+}
+
+/// A request whose answer is awaited by the host.
+type Waiting = (tokio::sync::oneshot::Sender<Response>, Deferred);
+
 pub(crate) struct Message {
     pub request: Request,
     pub response: tokio::sync::oneshot::Sender<Response>,
@@ -292,25 +310,64 @@ pub(crate) struct Message {
 /// Application side of the channel: to be polled regularly (once per frame, for example).
 pub struct Bridge {
     rx: mpsc::Receiver<Message>,
+    waiting: Mutex<Vec<Waiting>>,
 }
 
 impl Bridge {
-    /// Handles the pending requests without blocking; returns their count.
+    /// Handles the pending requests without blocking; returns their count. Deferred answers
+    /// that are ready are sent first.
     pub fn process(&self, host: &mut dyn Host) -> usize {
+        self.send_ready();
         let mut n = 0;
         while let Ok(m) = self.rx.try_recv() {
-            respond(host, m);
+            self.respond(host, m);
             n += 1;
         }
         n
     }
 
+    /// True while a deferred answer is awaited: [`Bridge::process`] must be called again soon.
+    pub fn waiting(&self) -> bool {
+        !self.waiting.lock().unwrap_or_else(PoisonError::into_inner).is_empty()
+    }
+
+    fn send_ready(&self) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        for (response, mut answer) in std::mem::take(&mut *waiting) {
+            // The tool gave up (timeout): the answer is dropped.
+            if response.is_closed() {
+                continue;
+            }
+            match answer() {
+                Some(image) => {
+                    let _ = response.send(Response::Snapshot(image));
+                }
+                None => waiting.push((response, answer)),
+            }
+        }
+    }
+
+    fn respond(&self, host: &mut dyn Host, m: Message) {
+        match m.request {
+            Request::Snapshot { node, max_size } => match host.snapshot_deferred(node, max_size) {
+                Reply::Ready(image) => {
+                    let _ = m.response.send(Response::Snapshot(image));
+                }
+                Reply::Later(answer) => {
+                    self.waiting.lock().unwrap_or_else(PoisonError::into_inner).push((m.response, answer));
+                }
+            },
+            request => respond(host, Message { request, response: m.response }),
+        }
+    }
+
     /// Waits for a request (at most `timeout`) and handles it: for a dedicated thread (tests).
     /// Returns false if the channel is closed or if the timeout elapsed.
     pub fn process_one(&self, host: &mut dyn Host, timeout: Duration) -> bool {
+        self.send_ready();
         match self.rx.recv_timeout(timeout) {
             Ok(m) => {
-                respond(host, m);
+                self.respond(host, m);
                 true
             }
             Err(_) => false,
@@ -343,7 +400,7 @@ fn respond(host: &mut dyn Host, m: Message) {
 
 pub(crate) fn channel() -> (mpsc::Sender<Message>, Bridge) {
     let (tx, rx) = mpsc::channel();
-    (tx, Bridge { rx })
+    (tx, Bridge { rx, waiting: Mutex::default() })
 }
 
 /// Encodes an image as PNG, shrunk if its longest side exceeds `max_size`.

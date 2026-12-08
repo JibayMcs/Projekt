@@ -24,7 +24,7 @@ use std::time::SystemTime;
 use super::geometry_common::{GeometryNode, Producer};
 use crate::files::resolve_path;
 use crate::geometry::{Geometry, Rgba8Image, Instance, Mesh, MeshEmission, Vertex, compute_normals, scale};
-use crate::{Context, operator};
+use crate::{Context, Params, operator};
 
 /// Names listed at most per category in the node info and the errors.
 const MAX_LISTED_NAMES: usize = 40;
@@ -298,9 +298,9 @@ struct ImportGltf {
     built: Option<(Filter, Result<Loaded, String>)>,
 }
 
+/// Stamp of the file, checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn fingerprint(path: &Path) -> Fingerprint {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 impl Producer for ImportGltf {
@@ -342,11 +342,11 @@ impl Producer for ImportGltf {
         self.source.as_ref().map(|(_, _, s)| s.names.clone()).filter(|n| !n.is_empty())
     }
 
-    /// A file modified on disk is read again.
-    fn key(&self, ctx: &Context<'_>) -> u64 {
-        let path = resolve_path(&ctx.params.text("file"), ctx.project_folder);
+    /// A file modified on disk is read again (noticed within [`crate::files::STAMP_INTERVAL`]).
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&Path>) -> u64 {
+        let path = resolve_path(&params.text("file"), project_folder);
         let mut h = DefaultHasher::new();
-        fingerprint(&path).hash(&mut h);
+        crate::files::stamp(&path).hash(&mut h);
         h.finish()
     }
 }

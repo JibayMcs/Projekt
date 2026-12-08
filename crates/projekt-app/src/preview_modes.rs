@@ -2,14 +2,25 @@
 //!
 //! The engine only evaluates what someone needs. [`needs`] says, for a frame, which nodes to
 //! evaluate: the outputs (the engine adds their dependencies), the viewer, the previews
-//! animated by the mode, the pinned previews and the previews still empty. A preview that is
-//! not animated keeps its last frame. Pausing freezes the project time ([`Clock`]): time-based
+//! animated by the mode, the pinned previews and the previews still empty (see [`FirstImages`],
+//! which bounds how long a preview may stay empty). A preview that is not animated keeps its
+//! last frame. When frozen, only the outputs, the pinned previews and the first images are
+//! evaluated, and no thumbnail moves but the pinned ones. Pausing freezes the project time ([`Clock`]): time-based
 //! nodes no longer change, the output stays displayed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 
-use projekt_graph::NodeId;
+use projekt_engine::Engine;
+use projekt_graph::{Graph, NodeId, PortType, registry};
+
+/// Refresh period of the animated previews (30 fps). Projector outputs, and depending on the mode
+/// the viewer, are computed every frame; the other previews only at this rate.
+pub const PERIOD_PREVIEWS: Duration = Duration::from_millis(33);
+/// Longest time a preview is computed continuously while waiting for its first image: a node
+/// that never gets one (source that never answers) is then left alone until the graph changes.
+const FIRST_IMAGE_PATIENCE: Duration = Duration::from_secs(10);
 
 /// Preview mode of the editor nodes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -133,7 +144,7 @@ pub struct Situation<'a> {
     pub outputs: &'a [NodeId],
     /// Previews visible in the editor (selection included).
     pub visible: &'a [NodeId],
-    /// Visible nodes that produce a texture but do not have one yet (first computation).
+    /// Visible nodes still waiting for their first image (see [`FirstImages`]).
     pub without_image: &'a [NodeId],
     /// Selected nodes; the last one feeds the viewer.
     pub selection: &'a [NodeId],
@@ -177,17 +188,92 @@ pub fn needs(s: &Situation) -> Needs {
             (continuous, animated)
         }
         PreviewMode::Frozen => {
-            let continuous = outputs.clone().chain(without_image.clone()).collect();
-            let animated = outputs.chain(without_image).chain(pinned).collect();
+            // The outputs are rendered, their thumbnails do not move.
+            let continuous = outputs.chain(without_image.clone()).collect();
+            let animated = without_image.chain(pinned).collect();
             (continuous, animated)
         }
     };
     Needs { continuous, animated }
 }
 
+/// Fingerprint of what the images of `graph` depend on: nodes, parameters, bindings, links and
+/// resolution. Moving, resizing or renaming a node, or editing a comment, leaves it unchanged.
+pub fn content_key(graph: &Graph) -> u64 {
+    let mut h = DefaultHasher::new();
+    graph.resolution().hash(&mut h);
+    for n in graph.nodes() {
+        (n.id, &n.kind, graph.params_hash(n.id)).hash(&mut h);
+        if !n.bindings.is_empty() {
+            format!("{:?}", n.bindings).hash(&mut h);
+        }
+    }
+    for l in graph.links() {
+        (&l.from, &l.to).hash(&mut h);
+    }
+    h.finish()
+}
+
+/// The visible previews still waiting for their first image, computed until they have it.
+///
+/// A preview has its first image once its node has been computed and no node it reads still
+/// waits for external data (see `Operator::ready`: first frame of a video). From then on it is
+/// not computed for its preview again before the graph changes, whatever it produced: a node
+/// that never gives an image (nothing to relay) is computed once. The wait is bounded by
+/// [`FIRST_IMAGE_PATIENCE`].
+#[derive(Debug, Default)]
+pub struct FirstImages {
+    /// [`content_key`] the two lists below belong to.
+    content: u64,
+    /// Nodes that have their first image.
+    done: HashSet<NodeId>,
+    /// Since when each other node has been waiting.
+    since: HashMap<NodeId, Instant>,
+}
+
+impl FirstImages {
+    /// The nodes of `visible` to compute now. `content` is the [`content_key`] of `graph`.
+    pub fn pending(&mut self, graph: &Graph, engine: &Engine, visible: &[NodeId], content: u64, now: Instant) -> Vec<NodeId> {
+        if content != self.content {
+            *self = Self { content, ..Self::default() };
+        }
+        // A preview that left the view starts its wait over when it comes back.
+        self.since.retain(|n, _| visible.contains(n));
+        let mut waiting_for_data: Option<HashSet<NodeId>> = None;
+        let mut pending = Vec::new();
+        for &n in visible {
+            let textured = graph
+                .node(n)
+                .and_then(|x| registry().get(&x.kind))
+                .is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture));
+            if !textured {
+                continue;
+            }
+            let computed = engine.evaluated(n);
+            if computed && self.done.contains(&n) {
+                continue;
+            }
+            // A node in error shows its error, not an image.
+            let waits = engine.error(n).is_none()
+                && (!computed || {
+                    let data = waiting_for_data.get_or_insert_with(|| engine.awaiting_data().into_iter().collect());
+                    !data.is_empty() && graph.evaluation_order(&[n]).is_ok_and(|up| up.iter().any(|u| data.contains(u)))
+                });
+            if !waits {
+                self.since.remove(&n);
+                self.done.insert(n);
+            } else if now.saturating_duration_since(*self.since.entry(n).or_insert(now)) < FIRST_IMAGE_PATIENCE {
+                pending.push(n);
+            }
+        }
+        pending
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use projekt_graph::{Binding, Command, History, ParamValue};
 
     fn id(n: u64) -> NodeId {
         NodeId(n)
@@ -273,7 +359,7 @@ mod tests {
         let d = Data::standard(&[]);
         let b = needs(&d.situation(PreviewMode::Frozen));
         assert_eq!(b.continuous, set(&[1, 2]));
-        assert_eq!(b.animated, set(&[1, 2]));
+        assert!(b.animated.is_empty(), "no thumbnail moves, not even those of the outputs");
     }
 
     #[test]
@@ -308,5 +394,105 @@ mod tests {
         assert!((h.time(t0 + s(11)) - 3.0).abs() < 1e-3, "resumes where it stopped");
         assert!(h.toggle(t0 + s(11)));
         assert!(!h.toggle(t0 + s(12)));
+    }
+
+    /// Applies a command that creates a node and returns its id.
+    fn add(h: &mut History, kind: &str) -> NodeId {
+        h.apply(Command::AddNode { kind: kind.into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap()
+    }
+
+    fn connect(h: &mut History, from: NodeId, to: NodeId, port: &str) {
+        h.apply(Command::Connect { from: (from, "output".into()), to: (to, port.into()) }).unwrap();
+    }
+
+    fn gpu() -> Option<Engine> {
+        match Engine::new_headless() {
+            Ok(mut engine) => {
+                engine.set_resolution(64, 36);
+                Some(engine)
+            }
+            Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => {
+                eprintln!("test skipped (PROJEKT_NO_GPU=1): {e}");
+                None
+            }
+            Err(e) => panic!("no GPU ({e}); set PROJEKT_NO_GPU=1 to skip this test"),
+        }
+    }
+
+    /// One frame of the editor in `mode`, every node on screen: what it computes.
+    fn frame(engine: &mut Engine, first: &mut FirstImages, graph: &Graph, mode: PreviewMode, pinned: &BTreeSet<NodeId>, time: f32) -> BTreeSet<NodeId> {
+        let all: Vec<NodeId> = graph.nodes().map(|n| n.id).collect();
+        let outputs: Vec<NodeId> = graph.nodes().filter(|n| n.kind == "output.screen").map(|n| n.id).collect();
+        let without_image = first.pending(graph, engine, &all, content_key(graph), Instant::now());
+        let needs = needs(&Situation {
+            mode,
+            all: &all,
+            outputs: &outputs,
+            visible: &all,
+            without_image: &without_image,
+            selection: &[],
+            hover: None,
+            pinned,
+        });
+        let targets: Vec<NodeId> = needs.continuous.union(&needs.animated).copied().collect();
+        engine.evaluate(graph, time, &targets).unwrap().recomputed.into_iter().collect()
+    }
+
+    #[test]
+    fn frozen_recomputes_only_the_output_chain_and_the_pinned() {
+        let Some(mut engine) = gpu() else { return };
+        let mut h = History::new(Graph::new());
+        // Output chain: an animated shader, composited over a static geometry render.
+        let live = add(&mut h, "texture.shader");
+        let code = "fn image(uv: vec2<f32>, t: f32) -> vec4<f32> { return vec4<f32>(uv, fract(t), 1.0); }";
+        h.apply(Command::SetParam { node: live, param: "code".into(), value: ParamValue::Text(code.into()) }).unwrap();
+        let solid = add(&mut h, "geometry.cube");
+        let render = add(&mut h, "texture.render3d");
+        connect(&mut h, solid, render, "object1");
+        let composite = add(&mut h, "texture.composite");
+        connect(&mut h, render, composite, "bottom");
+        connect(&mut h, live, composite, "top");
+        let screen = add(&mut h, "output.screen");
+        connect(&mut h, composite, screen, "input");
+        // Dead branches: an animated shader, curves driving a colour, a geometry with its
+        // turning preview, a relay that never has anything to show.
+        let dead_shader = add(&mut h, "texture.shader");
+        h.apply(Command::SetParam { node: dead_shader, param: "code".into(), value: ParamValue::Text(code.into()) }).unwrap();
+        let curve = add(&mut h, "channels.keyframes");
+        let keys = r#"[{"t":0.0,"v":0.0,"i":"linear"},{"t":60.0,"v":1.0,"i":"linear"}]"#;
+        h.apply(Command::SetParam { node: curve, param: "keys".into(), value: ParamValue::Text(keys.into()) }).unwrap();
+        let tinted = add(&mut h, "texture.color");
+        h.apply(Command::BindParam { node: tinted, param: "color.r".into(), binding: Binding::new(curve, "value") }).unwrap();
+        let dead_geometry = add(&mut h, "geometry.sphere");
+        let empty = add(&mut h, "texture.switch");
+        let graph = h.graph();
+
+        let chain: BTreeSet<NodeId> = [live, solid, render, composite, screen].into_iter().collect();
+        let mut first = FirstImages::default();
+        let none = BTreeSet::new();
+        let opening = frame(&mut engine, &mut first, graph, PreviewMode::Frozen, &none, 0.0);
+        assert!(opening.contains(&dead_shader) && opening.contains(&tinted), "first images: {opening:?}");
+        assert!(opening.contains(&dead_geometry), "its preview gets a first image too: {opening:?}");
+        for k in 1..10 {
+            let recomputed = frame(&mut engine, &mut first, graph, PreviewMode::Frozen, &none, k as f32 / 60.0);
+            assert!(recomputed.is_subset(&chain), "frame {k}: {recomputed:?} outside {chain:?}");
+            assert!(recomputed.contains(&live) && recomputed.contains(&composite), "frame {k}: {recomputed:?}");
+            assert!(!recomputed.contains(&solid), "frame {k}: the preview of an upstream geometry is not redrawn");
+        }
+        assert!(first.pending(graph, &engine, &[empty], content_key(graph), Instant::now()).is_empty(), "computed once, image or not");
+
+        let pinned: BTreeSet<NodeId> = [dead_shader].into_iter().collect();
+        let recomputed = frame(&mut engine, &mut first, graph, PreviewMode::Frozen, &pinned, 1.0);
+        assert!(recomputed.contains(&dead_shader), "a pinned preview is computed");
+        assert!(!recomputed.contains(&tinted) && !recomputed.contains(&dead_geometry), "{recomputed:?}");
+
+        // Moving a node is not a change of what is rendered; a parameter is.
+        assert!(engine.up_to_date(h.graph(), tinted), "walked since the last change");
+        let key = content_key(h.graph());
+        h.apply(Command::MoveNode { node: live, position: [10.0, 20.0] }).unwrap();
+        assert_eq!(content_key(h.graph()), key);
+        h.apply(Command::SetParam { node: live, param: "code".into(), value: ParamValue::Text(String::new()) }).unwrap();
+        assert_ne!(content_key(h.graph()), key);
+        assert!(!engine.up_to_date(h.graph(), tinted), "the graph changed");
     }
 }

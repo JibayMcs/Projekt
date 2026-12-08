@@ -281,6 +281,11 @@ impl Producer for PointsSweep {
     fn key(&self, ctx: &Context<'_>) -> u64 {
         ctx.time.to_bits() as u64
     }
+
+    /// The sweep moves (and its trail follows it) on every frame.
+    fn time_dependent(&self, _params: &Params<'_>) -> bool {
+        true
+    }
 }
 
 operator!("geometry.points_sweep", GeometryNode<PointsSweep>);

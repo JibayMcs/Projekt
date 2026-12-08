@@ -59,6 +59,10 @@ impl Producer for NoiseNode {
     fn key(&self, ctx: &Context<'_>) -> u64 {
         if PointsNoise::from_params(&ctx.params).is_animated() { u64::from(ctx.time.to_bits()) } else { 0 }
     }
+
+    fn time_dependent(&self, params: &Params<'_>) -> bool {
+        PointsNoise::from_params(params).is_animated()
+    }
 }
 
 operator!("geometry.points_noise", GeometryNode<NoiseNode>);

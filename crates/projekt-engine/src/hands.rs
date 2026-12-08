@@ -1577,6 +1577,7 @@ mod tests {
                 states: &states,
                 pending: &pending,
                 resources: &mut resources,
+                preview_watched: true,
             };
             op.evaluate(&mut ctx).expect("evaluate")
         };

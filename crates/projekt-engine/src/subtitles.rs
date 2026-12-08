@@ -708,6 +708,8 @@ impl Document {
         self.srt_skipped = if self.format == Format::Srt { SrtSkipped::of(&self.original) } else { SrtSkipped::default() };
         self.original = text;
         self.stamp = FileStamp::of(&self.path);
+        // The nodes showing this file see the change at once, not at their next spaced check.
+        crate::files::expire_stamp(&self.path);
         Ok(())
     }
 }

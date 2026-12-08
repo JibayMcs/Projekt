@@ -6,11 +6,12 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue};
+use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue, hash_param_map, hash_params};
 
 use crate::compute::ComputePipeline;
 use crate::input::InputFrame;
 use crate::geometry::Geometry;
+use crate::pass_cache::PassCache;
 use crate::bindings::{Binding, BindingKind};
 use crate::fullscreen::{FullscreenPipeline, Uniforms};
 use crate::render3d::{Target3d, Render3dConfig, Draw, Render3dPipeline};
@@ -24,7 +25,21 @@ pub trait Operator {
 
     /// True if the result depends on time: the node is then recomputed as soon as the time
     /// changes, even if neither its parameters nor its inputs have changed.
+    ///
+    /// Only for a result (image, channels, geometry) that changes with time. A node whose
+    /// result is still but whose displayed image moves (a rotating preview) answers false here
+    /// and true to [`Operator::animated_preview`].
     fn time_dependent(&self, _params: &Params<'_>) -> bool {
+        false
+    }
+
+    /// True if the image the node draws moves with time even when its result does not (the
+    /// slowly rotating preview of a Geometry node). The engine redraws it at each new instant
+    /// only when someone looks at it: the node is one of the targets given to
+    /// [`crate::Engine::evaluate`] (a preview on screen, an MCP read), or another node reads one
+    /// of its Texture outputs. Otherwise, a node that is only a dependency (of a 3D render, an
+    /// export) is recomputed only when its parameters, inputs or external data change.
+    fn animated_preview(&self, _params: &Params<'_>) -> bool {
         false
     }
 
@@ -43,6 +58,9 @@ pub trait Operator {
     /// file the node reads, for example), added to the signature of the node: a change
     /// recomputes it even if neither its parameters, its inputs nor the time changed. 0 by
     /// default.
+    ///
+    /// Asked on every frame for every walked node: a file is read through
+    /// [`crate::files::stamp`], which asks the system at most twice per second.
     fn external_signature(&self, _params: &Params<'_>, _project_folder: Option<&std::path::Path>) -> u64 {
         0
     }
@@ -169,16 +187,24 @@ pub struct Params<'a> {
     def: Option<&'a NodeKindDef>,
     /// Values of the parameters bound to a channel, resolved for this evaluation.
     resolved: Option<&'a BTreeMap<String, ParamValue>>,
+    /// Hash of the node parameters memorized by the graph (see `Graph::params_hash`).
+    node_hash: Option<u64>,
 }
 
 impl<'a> Params<'a> {
     pub fn new(node: &'a Node, def: Option<&'a NodeKindDef>) -> Self {
-        Self { node, def, resolved: None }
+        Self { node, def, resolved: None, node_hash: None }
     }
 
     /// Same parameters, the parameters bound to a channel taking their resolved value.
     pub fn with_resolved(self, resolved: &'a BTreeMap<String, ParamValue>) -> Self {
         Self { resolved: Some(resolved), ..self }
+    }
+
+    /// Same parameters, with the hash of the node values the graph already knows, so that
+    /// [`Params::fingerprint`] does not compute it again.
+    pub(crate) fn with_node_hash(self, hash: u64) -> Self {
+        Self { node_hash: Some(hash), ..self }
     }
 
     /// Fingerprint of all the parameters (node values and resolved bound values): changes as
@@ -187,8 +213,11 @@ impl<'a> Params<'a> {
     pub fn fingerprint(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
-        format!("{:?}", self.node.params).hash(&mut h);
-        format!("{:?}", self.resolved).hash(&mut h);
+        self.node_hash.unwrap_or_else(|| hash_params(&self.node.params)).hash(&mut h);
+        self.resolved.is_some().hash(&mut h);
+        if let Some(resolved) = self.resolved {
+            hash_param_map(resolved, &mut h);
+        }
         h.finish()
     }
 
@@ -296,6 +325,8 @@ pub struct Resources {
     pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<FullscreenPipeline>, String>>,
     pipelines_compute: HashMap<String, Result<Rc<ComputePipeline>, String>>,
     pipelines_3d: HashMap<(String, wgpu::TextureFormat), Result<Rc<Render3dPipeline>, String>>,
+    /// Uniform buffers and bind groups of the passes, reused from one frame to the next.
+    pub(crate) passes: PassCache,
     /// Keyboard and mouse state of the frame, read through [`Context::input_frame`].
     pub(crate) input: InputFrame,
     /// Offline rendering (video export): the clock of [`Context::now`] is the project time.
@@ -324,7 +355,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now() }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now() }
     }
 }
 
@@ -364,9 +395,18 @@ pub struct Context<'a> {
     pub(crate) states: &'a BTreeMap<NodeId, crate::NodeState>,
     pub(crate) pending: &'a HashSet<NodeId>,
     pub(crate) resources: &'a mut Resources,
+    /// See [`Context::preview_watched`].
+    pub(crate) preview_watched: bool,
 }
 
 impl<'a> Context<'a> {
+    /// False when the node has an [`Operator::animated_preview`] that nobody looks at in this
+    /// frame (it is only a dependency): the operator may skip drawing it, the engine has the node
+    /// evaluated again once it is looked at. Always true for the other nodes.
+    pub fn preview_watched(&self) -> bool {
+        self.preview_watched
+    }
+
     /// True during an offline rendering (video export): operators must not depend on the
     /// wall clock nor play sound, every frame is computed at the project time it shows.
     pub fn offline(&self) -> bool {
@@ -526,7 +566,9 @@ impl<'a> Context<'a> {
         uniforms: &Uniforms,
         textures: &[&wgpu::TextureView],
     ) {
-        pipeline.draw(self.device, self.encoder, &self.resources.sampler, target, uniforms, textures);
+        let resources = &mut *self.resources;
+        let slots = resources.passes.node(self.node);
+        pipeline.draw(self.device, self.queue, self.encoder, slots, &resources.sampler, target, uniforms, textures);
     }
 
     /// Compute pipeline cached under `key`: compiled on the first request (`source` is only
@@ -550,7 +592,8 @@ impl<'a> Context<'a> {
 
     /// Encodes a compute pass of `groups` workgroups.
     pub fn compute(&mut self, pipeline: &ComputePipeline, bindings: &[Binding<'_>], groups: [u32; 3]) {
-        pipeline.execute(self.device, self.encoder, bindings, groups);
+        let binding = pipeline.bind(self.resources.passes.node(self.node), self.device, self.queue, bindings);
+        pipeline.record(self.encoder, &binding, groups);
     }
 
     /// 3D rendering pipeline cached under `key` (and the format of `config`).
@@ -576,7 +619,8 @@ impl<'a> Context<'a> {
         bindings: &[Binding<'_>],
         draw: &Draw<'_>,
     ) {
-        pipeline.draw(self.device, self.encoder, target, bindings, draw);
+        let binding = pipeline.bind(self.resources.passes.node(self.node), self.device, self.queue, bindings);
+        pipeline.record(self.encoder, target, &binding, draw);
     }
 
     /// Creates a work texture (intermediate passes, previous image...), usable as a target and

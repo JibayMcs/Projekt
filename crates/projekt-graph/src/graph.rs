@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::component::{KIND_COMPONENT, KIND_INPUT, KIND_OUTPUT, PARAM_TYPE, ExposedParam, is_port_kind};
 use crate::resolution::{LEGACY_RESOLUTION, DEFAULT_PROJECT_RESOLUTION, is_valid_resolution};
-use crate::types::{ParamKind, ParamValue};
+use crate::types::{ParamKind, ParamValue, hash_params};
 use crate::{GraphError, MODEL_VERSION, registry};
 
 /// Stable id of a node (increasing, never reused).
@@ -300,6 +300,11 @@ pub struct Graph {
     ableton: Ableton,
     #[serde(skip)]
     revision: u64,
+    /// [`hash_params`] of the parameters of each node, so that the engine does not hash them
+    /// again on every frame. Nodes are only modified inside this crate: loading fills it and
+    /// [`Graph::apply`] refreshes the touched nodes.
+    #[serde(skip)]
+    params_hashes: BTreeMap<NodeId, u64>,
 }
 
 impl PartialEq for Graph {
@@ -337,6 +342,7 @@ impl Graph {
             next_comment: 1,
             ableton: Ableton::default(),
             revision: 0,
+            params_hashes: BTreeMap::new(),
         }
     }
 
@@ -371,6 +377,23 @@ impl Graph {
     }
     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
         self.nodes.values()
+    }
+    /// Hash of the parameter values of a node (see [`hash_params`]), memorized: it only costs
+    /// a lookup. 0 for an unknown node.
+    pub fn params_hash(&self, id: NodeId) -> u64 {
+        match self.params_hashes.get(&id) {
+            Some(h) => *h,
+            // Graph deserialized without `from_json`: nothing is memorized yet.
+            None => self.nodes.get(&id).map_or(0, |n| hash_params(&n.params)),
+        }
+    }
+
+    /// Refreshes the memorized hash of a node after it was added, modified or removed.
+    fn rehash_params(&mut self, id: NodeId) {
+        match self.nodes.get(&id) {
+            Some(n) => self.params_hashes.insert(id, hash_params(&n.params)),
+            None => self.params_hashes.remove(&id),
+        };
     }
     pub fn links(&self) -> impl Iterator<Item = &Link> {
         self.links.iter()
@@ -451,6 +474,7 @@ impl Graph {
             g.check_binding(id, &p, &l)?;
             g.nodes.get_mut(&id).expect("node exists").bindings.insert(p, l);
         }
+        g.params_hashes = g.nodes.iter().map(|(id, n)| (*id, hash_params(&n.params))).collect();
         Ok(g)
     }
 
@@ -467,6 +491,9 @@ impl Graph {
             Ok(mut a) => {
                 a.touched.sort();
                 a.touched.dedup();
+                for id in &a.touched {
+                    self.rehash_params(*id);
+                }
                 self.revision += 1;
                 a.revision = self.revision;
                 Ok(a)
@@ -627,6 +654,8 @@ impl Graph {
                         let (from, to) = (self.port_def(&l.from, true)?, self.port_def(&l.to, false)?);
                         if from != to {
                             self.nodes.get_mut(&node).expect("node exists").params.insert(param.clone(), previous);
+                            // A rejected command has no touched node to refresh.
+                            self.rehash_params(node);
                             return Err(GraphError::IncompatibleTypes { from, to });
                         }
                     }
@@ -1051,5 +1080,61 @@ pub(crate) fn reject_legacy(json: &str) -> Result<(), GraphError> {
         Some(v) if v >= 1 && v < u64::from(MODEL_VERSION) => Err(GraphError::LegacyFormat(v as u32)),
         _ if legacy_format => Err(GraphError::LegacyFormat(1)),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests_params_hash {
+    use super::*;
+    use crate::History;
+
+    fn assert_up_to_date(g: &Graph) {
+        assert_eq!(g.params_hashes.len(), g.nodes.len());
+        for n in g.nodes() {
+            assert_eq!(g.params_hash(n.id), hash_params(&n.params), "node {}", n.id.0);
+        }
+    }
+
+    #[test]
+    fn memorized_hashes_follow_every_modification() {
+        let mut h = History::new(Graph::new());
+        let add = |h: &mut History| {
+            let cmd = Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None };
+            h.apply(cmd).unwrap().created.unwrap()
+        };
+        let (a, b) = (add(&mut h), add(&mut h));
+        assert_up_to_date(h.graph());
+        assert_eq!(h.graph().params_hash(a), h.graph().params_hash(b));
+
+        let before = h.graph().params_hash(a);
+        let color = ParamValue::Color([0.25, 0.5, 0.75, 1.0]);
+        h.apply(Command::SetParam { node: a, param: "color".into(), value: color }).unwrap();
+        assert_ne!(h.graph().params_hash(a), before);
+        assert_up_to_date(h.graph());
+        h.undo().unwrap();
+        assert_eq!(h.graph().params_hash(a), before);
+        h.redo().unwrap();
+        assert_up_to_date(h.graph());
+
+        for cmd in [Command::Group { nodes: vec![a, b], name: None }, Command::RemoveNode { node: a }] {
+            h.apply(cmd).unwrap();
+            assert_up_to_date(h.graph());
+            h.undo().unwrap();
+            assert_up_to_date(h.graph());
+        }
+
+        let loaded = Graph::from_json(&h.graph().to_json()).unwrap();
+        assert_up_to_date(&loaded);
+        assert_eq!(loaded.params_hash(a), h.graph().params_hash(a));
+    }
+
+    #[test]
+    fn floats_are_hashed_by_their_bits() {
+        let hash = |v: ParamValue| hash_params(&BTreeMap::from([("p".to_string(), v)]));
+        assert_ne!(hash(ParamValue::Float(0.0)), hash(ParamValue::Float(-0.0)));
+        assert_eq!(hash(ParamValue::Float(f32::NAN)), hash(ParamValue::Float(-f32::NAN)));
+        // Same bits in another type.
+        assert_ne!(hash(ParamValue::Int(0)), hash(ParamValue::Float(0.0)));
+        assert_ne!(hash(ParamValue::Text("a".into())), hash(ParamValue::Text("b".into())));
     }
 }

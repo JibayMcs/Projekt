@@ -22,6 +22,9 @@ mod headless;
 pub mod gpu_errors;
 mod gpu_timing;
 mod bindings;
+mod pass_cache;
+mod image_request;
+pub use image_request::ImageRequest;
 pub mod material;
 // Point clouds and Gaussian splats: splat data model, unified point editing, PLY reader.
 pub mod splats;
@@ -183,6 +186,11 @@ struct NodeState {
     /// Set when the last evaluation ran out of GPU memory: the node is not evaluated again until
     /// its signature or the memory epoch changes (see [`OutOfMemory`]).
     out_of_memory: Option<OutOfMemory>,
+    /// The last evaluation left the moving preview undrawn (nobody looked at it, see
+    /// [`Operator::animated_preview`]): it is drawn as soon as someone does, even at the same instant.
+    preview_stale: bool,
+    /// Graph revision of the last evaluation that walked the node, see [`Engine::up_to_date`].
+    revision: u64,
 }
 
 /// A node whose evaluation ran out of GPU memory. It stays in error (and is not evaluated
@@ -202,6 +210,24 @@ fn new_operator(kind: &str, device: &wgpu::Device) -> Option<Box<dyn Operator>> 
         op.prepare(device);
         op
     })
+}
+
+/// Nodes that have one of their Texture outputs linked to a node of `order` (the nodes this
+/// frame may evaluate): their image is read. A link to a component boundary counts too.
+fn texture_sources(graph: &Graph, order: &[NodeId]) -> HashSet<NodeId> {
+    let running: HashSet<NodeId> = order.iter().copied().collect();
+    graph
+        .links()
+        .filter(|l| running.contains(&l.to.node) || graph.is_structural(l.to.node))
+        .filter(|l| {
+            graph
+                .node(l.from.node)
+                .and_then(|n| registry().get(&n.kind))
+                .and_then(|k| k.output(&l.from.port))
+                .is_some_and(|p| p.type_ == projekt_graph::PortType::Texture)
+        })
+        .map(|l| l.from.node)
+        .collect()
 }
 
 /// True while the node is in error for GPU memory and nothing has changed since (see
@@ -256,6 +282,8 @@ impl NodeState {
             dt: 0.0,
             gpu: None,
             out_of_memory: None,
+            preview_stale: false,
+            revision: 0,
         }
     }
 }
@@ -604,6 +632,17 @@ impl Engine {
             .collect()
     }
 
+    /// True once the node has been computed.
+    pub fn evaluated(&self, node: NodeId) -> bool {
+        self.states.get(&node).is_some_and(|e| e.evaluated)
+    }
+
+    /// True if an evaluation has walked the node (computed or reused it) since the last change
+    /// of `graph`: its error and warning describe the current graph.
+    pub fn up_to_date(&self, graph: &Graph, node: NodeId) -> bool {
+        self.states.get(&node).is_some_and(|e| e.evaluated && e.revision == graph.revision())
+    }
+
     /// Non-blocking warning of the node (channel of a binding not found: the parameter then
     /// keeps its base value), or `None`.
     pub fn warning(&self, node: NodeId) -> Option<&str> {
@@ -848,6 +887,8 @@ impl Engine {
         let mut cpu_nodes = self.cpu.frame_list();
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.frame") });
+        // The previous frame is submitted: the cached pass resources can be written again.
+        self.resources.passes.begin_frame(|id| self.states.contains_key(&id));
         self.collect_gpu();
         // GPU measurement started at the first recomputed node only: a frame that is entirely
         // reused places no marker and submits nothing.
@@ -862,6 +903,8 @@ impl Engine {
         let mut started: HashSet<NodeId> = HashSet::new();
         let mut walked: HashSet<NodeId> = HashSet::new();
         let mut resolutions: HashMap<NodeId, (BTreeMap<String, ParamValue>, Option<String>)> = HashMap::new();
+        // Nodes whose Texture outputs are linked, computed at the first moving preview met.
+        let mut texture_read: Option<HashSet<NodeId>> = None;
         while let Some((id, stage)) = stack.pop() {
             match stage {
                 Stage::Start => {
@@ -923,7 +966,7 @@ impl Engine {
                     }
                     let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
                     let state = self.states.entry(id).or_insert_with(|| NodeState::new(&node.kind, &self.device));
-                    let params = Params::new(node, def).with_resolved(&resolved);
+                    let params = Params::new(node, def).with_resolved(&resolved).with_node_hash(graph.params_hash(id));
                     let needed = state.operator.as_ref().and_then(|op| op.needed_inputs(&params));
                     let ports = graph.effective_input_ports(id);
                     resolutions.insert(id, (resolved, warning));
@@ -944,7 +987,9 @@ impl Engine {
             let node = graph.node(id).expect("node from the topological order");
             let def = registry().get(&node.kind);
             let (resolved, warning) = resolutions.remove(&id).expect("resolved before its evaluation");
-            let params = Params::new(node, def).with_resolved(&resolved);
+            // Memorized by the graph: the parameters are not hashed again on every frame.
+            let params_hash = graph.params_hash(id);
+            let params = Params::new(node, def).with_resolved(&resolved).with_node_hash(params_hash);
             // Inputs of the flattened graph: component ports are traversed, without copying.
             let ports: BTreeMap<String, projekt_graph::PortRef> = graph.effective_input_ports(id);
             let links: BTreeMap<String, NodeId> = ports.iter().map(|(k, p)| (k.clone(), p.node)).collect();
@@ -953,8 +998,8 @@ impl Engine {
             // Signature: kind, parameters, incoming links, version of each upstream node, output.
             let mut h = DefaultHasher::new();
             node.kind.hash(&mut h);
-            format!("{:?}", node.params).hash(&mut h);
-            format!("{resolved:?}").hash(&mut h);
+            params_hash.hash(&mut h);
+            projekt_graph::hash_param_map(&resolved, &mut h);
             for l in node.bindings.values() {
                 self.states.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
             }
@@ -976,6 +1021,7 @@ impl Engine {
             }
             let signature = h.finish();
             state.warning = warning;
+            state.revision = graph.revision();
             state.resolved = resolved.clone();
             // Out of GPU memory and nothing changed since: the node stays in error, no retry.
             if blocked_by_memory(&state, signature, self.memory_epoch) {
@@ -984,12 +1030,21 @@ impl Engine {
                 continue;
             }
             let time_dependent = state.operator.as_ref().is_some_and(|op| op.time_dependent(&params));
+            // A moving preview is drawn only when someone looks at it: a target of this
+            // evaluation, or a node reading one of its Texture outputs. It is then redrawn at
+            // each new instant, or at once if it was left undrawn.
+            let animated_preview = state.operator.as_ref().is_some_and(|op| op.animated_preview(&params));
+            let preview_watched = !animated_preview
+                || outputs.contains(&id)
+                || texture_read.get_or_insert_with(|| texture_sources(graph, &order)).contains(&id);
+            let preview_moves = animated_preview && preview_watched && (state.time != time || state.preview_stale);
             // A node waiting for external data (first video frame) is recomputed on every pass,
             // even at the same instant: this is how its decoding advances.
             let waiting_for_data = state.operator.as_ref().is_some_and(|op| !op.ready());
             let dirty = !state.evaluated
                 || state.signature != signature
                 || waiting_for_data
+                || preview_moves
                 || (time_dependent && (state.time != time || ableton_changed));
             if !dirty {
                 self.states.insert(id, state);
@@ -1064,7 +1119,7 @@ impl Engine {
                     queue: &self.queue,
                     encoder: &mut encoder,
                     node: id,
-                    params: Params::new(node, def).with_resolved(&state.resolved),
+                    params: Params::new(node, def).with_resolved(&state.resolved).with_node_hash(params_hash),
                     time,
                     dt,
                     output: state.texture.as_ref(),
@@ -1075,7 +1130,9 @@ impl Engine {
                     states: &self.states,
                     pending: &pending,
                     resources: &mut self.resources,
+                    preview_watched,
                 };
+                state.preview_stale = !preview_watched;
                 match op.evaluate(&mut ctx) {
                     Ok(r) => {
                         state.error = None;
@@ -1107,6 +1164,8 @@ impl Engine {
             if let Some(error) = pollster::block_on(memory_scope.pop()) {
                 let mark = OutOfMemory { signature, epoch: self.memory_epoch };
                 fail_out_of_memory(&mut state, &self.device, id, &error, mark);
+                // The cached bind groups must not keep alive textures that are being freed.
+                self.resources.passes.clear();
                 // Changed: downstream nodes see the lost texture and their version moves.
                 changed = true;
             }
@@ -1209,69 +1268,19 @@ impl Engine {
         Ok((l, h, output))
     }
 
-    /// Reads a node's texture on the CPU as RGBA8. Linear values are clamped to [0, 1] then
-    /// quantized to 8 bits (no sRGB conversion).
+    /// Reads a node's texture on the CPU as RGBA8, waiting for the GPU: for offline rendering
+    /// and tests only. A running interface uses [`Engine::request_rgba8`].
     pub fn read_rgba8(&self, node: NodeId) -> Result<image::RgbaImage, EngineError> {
+        let mut request = self.request_rgba8(node)?;
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| EngineError::Read(e.to_string()))?;
+        request.try_take().unwrap_or_else(|| Err(EngineError::Read("the GPU did not map the buffer".into())))
+    }
+
+    /// Submits the copy of a node's current texture and returns at once: the image is collected
+    /// a frame or more later with [`ImageRequest::try_take`].
+    pub fn request_rgba8(&self, node: NodeId) -> Result<ImageRequest, EngineError> {
         let t = self.node_texture(node).ok_or(EngineError::NoTexture(node))?;
-        let (l, h) = (t.width, t.height);
-        let pixel_bytes = match t.format {
-            TextureFormat::Rgba16Float => 8,
-            TextureFormat::Rgba8 => 4,
-        };
-        let row_bytes = l * pixel_bytes;
-        let aligned_row = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("projekt.readback"),
-            size: (aligned_row * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            t.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(aligned_row),
-                    rows_per_image: Some(h),
-                },
-            },
-            wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
-        );
-        self.queue.submit(Some(enc.finish()));
-        let (tx, rx) = std::sync::mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| EngineError::Read(e.to_string()))?;
-        rx.recv()
-            .map_err(|e| EngineError::Read(e.to_string()))?
-            .map_err(|e| EngineError::Read(e.to_string()))?;
-        let data = buffer.slice(..).get_mapped_range().map_err(|e| EngineError::Read(e.to_string()))?;
-        let mut img = image::RgbaImage::new(l, h);
-        for y in 0..h {
-            let row = &data[(y * aligned_row) as usize..][..row_bytes as usize];
-            for x in 0..l {
-                let px = &row[(x * pixel_bytes) as usize..][..pixel_bytes as usize];
-                let rgba = match t.format {
-                    TextureFormat::Rgba8 => [px[0], px[1], px[2], px[3]],
-                    TextureFormat::Rgba16Float => {
-                        let c = |i: usize| {
-                            let f = f16_to_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]));
-                            (f.clamp(0.0, 1.0) * 255.0).round() as u8
-                        };
-                        [c(0), c(1), c(2), c(3)]
-                    }
-                };
-                img.put_pixel(x, y, image::Rgba(rgba));
-            }
-        }
-        drop(data);
-        buffer.unmap();
-        Ok(img)
+        Ok(ImageRequest::submit(&self.device, &self.queue, t))
     }
 }
 
@@ -1437,5 +1446,153 @@ mod tests_out_of_memory {
         let Some(engine) = crate::tests::engine() else { return };
         let state = NodeState::new("channels.constant", engine.device());
         assert!(!blocked_by_memory(&state, 7, 0));
+    }
+}
+
+/// What recomputes a node: the content of its signature.
+#[cfg(test)]
+mod tests_signature {
+    use projekt_graph::{Binding, Command, Graph, History, NodeId, ParamValue};
+
+    use super::{Engine, Params, registry};
+    use crate::tests::*;
+
+    /// Evaluates at a fixed instant (time-dependent nodes are not recomputed for that), and
+    /// returns the recomputed nodes.
+    fn recomputed(e: &mut Engine, g: &History, outputs: &[NodeId]) -> Vec<NodeId> {
+        e.evaluate(g.graph(), 0.0, outputs).unwrap().recomputed
+    }
+
+    fn keys(last: f32) -> ParamValue {
+        ParamValue::Text(format!(r#"[{{"t": 0, "v": 0}}, {{"t": 2, "v": {last}}}]"#))
+    }
+
+    #[test]
+    fn a_parameter_or_a_key_recomputes_and_nothing_else_does() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let k = add_node(&mut g, "channels.keyframes");
+        param(&mut g, k, "keys", keys(1.0));
+        let c = add_node(&mut g, "texture.color");
+        let all = [k, c];
+        assert_eq!(recomputed(&mut e, &g, &all), all);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+
+        // One value of one key.
+        param(&mut g, k, "keys", keys(2.0));
+        assert_eq!(recomputed(&mut e, &g, &all), vec![k]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        g.undo().unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![k]);
+        g.redo().unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![k]);
+
+        param(&mut g, c, "color", ParamValue::Color([0.5, 0.0, 0.0, 1.0]));
+        assert_eq!(recomputed(&mut e, &g, &all), vec![c]);
+
+        // The same values again, a move, a rename and a reloaded graph change nothing.
+        param(&mut g, c, "color", ParamValue::Color([0.5, 0.0, 0.0, 1.0]));
+        g.apply(Command::MoveNode { node: c, position: [10.0, 20.0] }).unwrap();
+        g.apply(Command::RenameNode { node: k, name: "Curve".into() }).unwrap();
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        let reloaded = History::new(Graph::from_json(&g.graph().to_json()).unwrap());
+        assert!(recomputed(&mut e, &reloaded, &all).is_empty());
+    }
+
+    #[test]
+    fn a_link_recomputes_the_node_that_reads_it() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let a = add_node(&mut g, "texture.color");
+        let b = add_node(&mut g, "texture.color");
+        let m = add_node(&mut g, "texture.mix");
+        link(&mut g, a, m, "a");
+        link(&mut g, a, m, "b");
+        let all = [a, b, m];
+        recomputed(&mut e, &g, &all);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        unlink(&mut g, a, m, "b");
+        link(&mut g, b, m, "b");
+        assert_eq!(recomputed(&mut e, &g, &all), vec![m]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+    }
+
+    #[test]
+    fn a_modulation_binding_recomputes_the_bound_node() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let k = add_node(&mut g, "channels.keyframes");
+        param(&mut g, k, "keys", keys(1.0));
+        let n = add_node(&mut g, "texture.noise");
+        param(&mut g, n, "speed", ParamValue::Float(0.0));
+        let all = [k, n];
+        recomputed(&mut e, &g, &all);
+        let channel = e.channels(k)[0].0.clone();
+        let mut binding = Binding::new(k, &channel);
+        binding.offset = 3.0;
+        g.apply(Command::BindParam { node: n, param: "scale".into(), binding: binding.clone() }).unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![n]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        binding.offset = 5.0;
+        g.apply(Command::BindParam { node: n, param: "scale".into(), binding }).unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![n]);
+        // A new result of the source reaches the bound node.
+        param(&mut g, k, "keys", ParamValue::Text(r#"[{"t": 0, "v": 1}]"#.into()));
+        assert_eq!(recomputed(&mut e, &g, &all), all);
+        g.apply(Command::UnbindParam { node: n, param: "scale".into() }).unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![n]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+    }
+
+    #[test]
+    fn resolution_project_folder_and_external_file_recompute() {
+        let Some(mut e) = engine() else { return };
+        let folder = std::env::temp_dir().join(format!("projekt-signature-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("cues.srt");
+        std::fs::write(&file, "1\n00:00:00,000 --> 00:00:01,000\nOne\n").unwrap();
+        let mut g = History::new(Graph::new());
+        let s = add_node(&mut g, "texture.subtitles");
+        param(&mut g, s, "file", ParamValue::Text("cues.srt".into()));
+        e.set_project_folder(Some(&folder));
+        recomputed(&mut e, &g, &[s]);
+        assert!(recomputed(&mut e, &g, &[s]).is_empty());
+
+        std::fs::write(&file, "1\n00:00:00,000 --> 00:00:01,000\nAnother one\n").unwrap();
+        // Files are checked at most twice per second: the change is made visible at once.
+        crate::files::expire_stamp(&file);
+        assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
+        assert!(recomputed(&mut e, &g, &[s]).is_empty());
+
+        e.set_resolution(32, 18);
+        assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
+        e.set_project_folder(None);
+        assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
+        assert!(recomputed(&mut e, &g, &[s]).is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn fingerprint_follows_node_and_bound_values() {
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "texture.noise");
+        let def = registry().get("texture.noise");
+        let fingerprint = |g: &History, bound: Option<f32>| {
+            let resolved = bound.map(|v| [("scale".to_string(), ParamValue::Float(v))].into_iter().collect());
+            let node = g.graph().node(n).unwrap();
+            let mut params = Params::new(node, def);
+            if let Some(r) = &resolved {
+                params = params.with_resolved(r);
+            }
+            let print = params.fingerprint();
+            assert_eq!(print, params.with_node_hash(g.graph().params_hash(n)).fingerprint());
+            print
+        };
+        let base = fingerprint(&g, None);
+        assert_eq!(base, fingerprint(&g, None));
+        assert_ne!(base, fingerprint(&g, Some(1.0)));
+        assert_ne!(fingerprint(&g, Some(1.0)), fingerprint(&g, Some(2.0)));
+        param(&mut g, n, "speed", ParamValue::Float(2.5));
+        assert_ne!(base, fingerprint(&g, None));
     }
 }
