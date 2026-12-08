@@ -37,6 +37,15 @@ use target::Target;
 const ROLL_SPEED: f32 = 60.0;
 /// Speed factor while Ctrl is held.
 const SLOW_FACTOR: f32 = 0.2;
+/// A right press released sooner than this (seconds) is a click: the flight stays on until the
+/// next click, Escape or a left click.
+const CLICK_TIME: f64 = 0.3;
+/// The movement starts at this fraction of the speed and reaches it after [`RAMP_TIME`].
+const RAMP_START: f32 = 0.25;
+/// Seconds of continuous movement to reach the full speed.
+const RAMP_TIME: f32 = 1.5;
+/// Factor of the speed for going up and down (Space / Shift).
+const VERTICAL_FACTOR: f32 = 0.5;
 /// Speed factor per wheel notch during the flight.
 const SPEED_STEP: f32 = 1.25;
 /// Bounds of the flight speed (scene units per second).
@@ -80,12 +89,15 @@ pub struct Input {
     pub dt: f32,
     /// Pointer over the view.
     pub hovered: bool,
-    /// Right button held / pressed this frame.
+    /// Right button held / pressed / released this frame.
     pub right_down: bool,
     pub right_pressed: bool,
+    pub right_released: bool,
+    /// Left button pressed this frame (ends a flight).
+    pub left_pressed: bool,
     /// Drag of the middle button this frame (points), if any.
     pub middle_drag: Option<Vec2>,
-    /// Middle button held (a drag may not have started yet).
+    /// Middle button held, or Alt + left button (a drag may not have started yet).
     pub middle_down: bool,
     /// A text field of the window has the keyboard: the keys are not flight keys.
     pub typing: bool,
@@ -104,12 +116,15 @@ pub struct Input {
 }
 
 impl Input {
-    /// Reads the input of the frame for the view `response`.
-    pub fn read(ctx: &Context, response: &egui::Response) -> Self {
+    /// Reads the input of the frame for the view `response`. During a `flying` frame the
+    /// cursor is warped back to the centre of the view: only the raw motion of the mouse counts.
+    pub fn read(ctx: &Context, response: &egui::Response, flying: bool) -> Self {
         // Read outside of `ctx.input`: the response queries the context itself.
         let typing = ctx.text_edit_focused() && !response.has_focus();
         let hovered = response.contains_pointer();
-        let middle_drag = response.dragged_by(PointerButton::Middle).then(|| response.drag_delta());
+        let alt = ctx.input(|i| i.modifiers.alt);
+        // Alt + left button stands for the middle button (mice and touchpads without one).
+        let middle_drag = (response.dragged_by(PointerButton::Middle) || (alt && response.dragged_by(PointerButton::Primary))).then(|| response.drag_delta());
         let view_height = response.rect.height();
         ctx.input(|i| {
             let mut input = Input {
@@ -117,8 +132,10 @@ impl Input {
                 hovered,
                 right_down: i.pointer.secondary_down(),
                 right_pressed: i.pointer.secondary_pressed(),
+                right_released: i.pointer.secondary_released(),
+                left_pressed: i.pointer.primary_pressed() && !alt,
                 middle_drag,
-                middle_down: i.pointer.middle_down(),
+                middle_down: i.pointer.middle_down() || (alt && i.pointer.primary_down()),
                 typing,
                 shift: i.modifiers.shift,
                 ctrl: i.modifiers.ctrl || i.modifiers.command,
@@ -141,7 +158,7 @@ impl Input {
                     _ => {}
                 }
             }
-            input.mouse_delta = raw.unwrap_or(i.pointer.delta());
+            input.mouse_delta = raw.unwrap_or(if flying { Vec2::ZERO } else { i.pointer.delta() });
             input
         })
     }
@@ -163,8 +180,15 @@ pub struct Navigator {
     pub speed: f32,
     /// Degrees per point of mouse movement (look and orbit).
     pub sensitivity: f32,
-    /// Right button held since a press in the view.
+    /// Flight on: since a right press in the view, while the button is held, or until the next
+    /// click when the press was a click (`sticky`).
     pub flying: bool,
+    /// The flight was started by a click: it lasts without holding the button.
+    sticky: bool,
+    /// Time of the right press that started the flight.
+    pressed_at: f64,
+    /// Seconds of continuous movement (speed ramp).
+    moving_for: f32,
     /// Physical keys held (pressed while the view had the keyboard).
     held: BTreeSet<Key>,
     /// Time of the last wheel notch (seconds, from `now`).
@@ -173,7 +197,7 @@ pub struct Navigator {
 
 impl Default for Navigator {
     fn default() -> Self {
-        Self { speed: 2.0, sensitivity: 0.25, flying: false, held: BTreeSet::new(), last_wheel: None }
+        Self { speed: 0.5, sensitivity: 0.1, flying: false, sticky: false, pressed_at: 0.0, moving_for: 0.0, held: BTreeSet::new(), last_wheel: None }
     }
 }
 
@@ -194,8 +218,23 @@ impl Navigator {
     pub fn step(&mut self, s: &CameraSettings, input: &Input, now: f64) -> (CameraSettings, Step) {
         let mut out = *s;
         let mut step = Step::default();
-        // Flight: starts with a right press in the view, lasts while the button is held.
-        self.flying = input.right_down && (self.flying || (input.hovered && input.right_pressed));
+        // Flight: a right press in the view starts it. Held, it lasts while the button is; a
+        // click keeps it on until the next right click, a left click or Escape.
+        let escape = input.keys.iter().any(|&(k, pressed, _)| k == Key::Escape && pressed);
+        if self.flying && (input.focus_lost || escape || input.left_pressed || (self.sticky && input.right_pressed)) {
+            self.stop_flight();
+        } else if !self.flying && input.hovered && input.right_pressed {
+            self.flying = true;
+            self.sticky = false;
+            self.pressed_at = now;
+        }
+        if self.flying && !self.sticky && (input.right_released || !input.right_down) {
+            if input.right_released && now - self.pressed_at < CLICK_TIME {
+                self.sticky = true;
+            } else {
+                self.stop_flight();
+            }
+        }
         let keyboard = (input.hovered && !input.typing) || self.flying;
         let mut recenter = false;
         for &(k, pressed, repeat) in &input.keys {
@@ -239,11 +278,16 @@ impl Navigator {
         let motion = Motion {
             forward: self.held(Key::W) - self.held(Key::S),
             right: self.held(Key::D) - self.held(Key::A),
-            up: self.held(Key::Space) - if descend { 1.0 } else { 0.0 },
+            up: (self.held(Key::Space) - if descend { 1.0 } else { 0.0 }) * VERTICAL_FACTOR,
         };
         let slow = if input.ctrl { SLOW_FACTOR } else { 1.0 };
-        if !motion.is_zero() {
-            out = camera::fly(&out, motion, self.speed * slow * input.dt);
+        if motion.is_zero() {
+            self.moving_for = 0.0;
+        } else {
+            // Starts slowly for small adjustments, then reaches the speed.
+            let ramp = RAMP_START + (1.0 - RAMP_START) * (self.moving_for / RAMP_TIME).min(1.0);
+            self.moving_for += input.dt;
+            out = camera::fly(&out, motion, self.speed * ramp * slow * input.dt);
         }
         let roll = self.held(Key::E) - self.held(Key::Q);
         if roll != 0.0 {
@@ -258,10 +302,15 @@ impl Navigator {
         (out, step)
     }
 
+    fn stop_flight(&mut self) {
+        self.flying = false;
+        self.sticky = false;
+    }
+
     /// Forgets the held keys and the flight (window closed).
     fn reset(&mut self) {
         self.held.clear();
-        self.flying = false;
+        self.stop_flight();
     }
 }
 
@@ -430,6 +479,11 @@ impl Framing {
     }
 }
 
+/// True where the cursor can be locked in place (Wayland); elsewhere it is confined and warped.
+fn locks_cursor() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+}
+
 fn view_id() -> Id {
     Id::unique("framing_view")
 }
@@ -555,7 +609,7 @@ impl Frame<'_, '_> {
         // The view: image of the render node and navigation.
         let response = ui.interact(view, view_id(), Sense::click_and_drag());
         self.paint_view(ui, view);
-        let input = Input::read(&ctx, &response);
+        let input = Input::read(&ctx, &response, self.state.nav.flying);
         let (moved, step) = self.state.nav.step(&s, &input, now);
         if step.moved {
             s = moved;
@@ -712,14 +766,29 @@ impl Frame<'_, '_> {
         self.state.captures = wants;
     }
 
-    /// Hides and confines the cursor during the flight.
+    /// Captures the cursor during the flight: hidden, and locked where the system can (Wayland),
+    /// otherwise confined and brought back to the centre of the view every frame (X11, Windows),
+    /// so that it never stops at an edge. The look reads the raw motion of the mouse.
     fn flight_cursor(&mut self, ctx: &Context) {
         let flying = self.state.nav.flying;
+        let locked = locks_cursor();
         if flying != self.state.grabbed {
-            let grab = if flying { CursorGrab::Confined } else { CursorGrab::None };
+            let grab = if !flying {
+                CursorGrab::None
+            } else if locked {
+                CursorGrab::Locked
+            } else {
+                CursorGrab::Confined
+            };
             ctx.send_viewport_cmd(ViewportCommand::CursorGrab(grab));
             ctx.send_viewport_cmd(ViewportCommand::CursorVisible(!flying));
             self.state.grabbed = flying;
+        }
+        if flying
+            && !locked
+            && let Some(view) = self.state.view_rect
+        {
+            ctx.send_viewport_cmd(ViewportCommand::CursorPosition(view.center()));
         }
     }
 
@@ -886,16 +955,16 @@ mod tests {
             }
             s
         };
-        let a = run(10, 0.1);
-        let b = run(100, 0.01);
+        let a = run(100, 0.01);
+        let b = run(1000, 0.001);
         let moved = |x: &CameraSettings| camera::position(x)[2] - camera::position(&s)[2];
-        assert!((moved(&a) - moved(&b)).abs() < 1e-3, "{} / {}", moved(&a), moved(&b));
-        // Speed 2 for one second, along the view.
+        assert!((moved(&a) - moved(&b)).abs() < 2e-3, "{} / {}", moved(&a), moved(&b));
+        // One second at speed 0.5 with the ramp: 0.5 * (0.25 + 0.75 * (0.5 / 1.5)) = 0.25.
         let p = camera::position(&s);
-        let q = camera::position(&a);
+        let q = camera::position(&b);
         let d = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt();
-        assert!((d - 2.0).abs() < 1e-3, "{d}");
-        assert!((a.distance - s.distance).abs() < 1e-6);
+        assert!((d - 0.25).abs() < 2e-3, "{d}");
+        assert!((b.distance - s.distance).abs() < 1e-6);
     }
 
     #[test]
@@ -928,7 +997,7 @@ mod tests {
         let (out, _) = nav.step(&s, &fly, 2.0);
         assert!(nav.flying);
         assert_eq!(out.distance, s.distance);
-        assert!((nav.speed - 2.0 * SPEED_STEP * SPEED_STEP).abs() < 1e-4);
+        assert!((nav.speed - 0.5 * SPEED_STEP * SPEED_STEP).abs() < 1e-4);
     }
 
     #[test]
@@ -949,6 +1018,48 @@ mod tests {
         assert_eq!(out.azimuth, s.azimuth);
         // Shift with the middle button pans, it does not go down.
         assert!((out.target_y - s.target_y).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_right_click_keeps_the_flight_until_a_click_or_escape() {
+        let s = CameraSettings::default();
+        let mut nav = Navigator::default();
+        // Press and release within the click time: the flight stays on, the mouse looks.
+        nav.step(&s, &Input { hovered: true, right_down: true, right_pressed: true, ..Default::default() }, 0.0);
+        nav.step(&s, &Input { hovered: true, right_released: true, ..Default::default() }, 0.1);
+        assert!(nav.flying);
+        let (out, step) = nav.step(&s, &Input { hovered: true, mouse_delta: vec2(30.0, 0.0), ..Default::default() }, 0.2);
+        assert!(out.azimuth != s.azimuth && step.active);
+        // Escape ends it, and so do a left click and a new right click.
+        nav.step(&s, &Input { hovered: true, keys: vec![key(Key::Escape, true)], ..Default::default() }, 0.3);
+        assert!(!nav.flying);
+        for end in [Input { hovered: true, left_pressed: true, ..Default::default() }, Input { hovered: true, right_down: true, right_pressed: true, ..Default::default() }] {
+            nav.step(&s, &Input { hovered: true, right_down: true, right_pressed: true, right_released: true, ..Default::default() }, 1.0);
+            assert!(nav.flying, "a click in a single frame also keeps the flight");
+            nav.step(&s, &end, 1.5);
+            assert!(!nav.flying);
+        }
+        // A long press flies while held only.
+        nav.step(&s, &Input { hovered: true, right_down: true, right_pressed: true, ..Default::default() }, 2.0);
+        nav.step(&s, &Input { hovered: true, right_down: true, ..Default::default() }, 2.5);
+        assert!(nav.flying);
+        nav.step(&s, &Input { hovered: true, right_released: true, ..Default::default() }, 3.0);
+        assert!(!nav.flying);
+    }
+
+    #[test]
+    fn the_flight_starts_slowly_and_goes_up_at_half_speed() {
+        let s = CameraSettings::default();
+        let mut nav = Navigator::default();
+        let first = nav.step(&s, &Input { dt: 0.1, hovered: true, keys: vec![key(Key::Space, true)], ..Default::default() }, 0.0).0;
+        let climb = first.target_y - s.target_y;
+        assert!((climb - 0.5 * RAMP_START * VERTICAL_FACTOR * 0.1).abs() < 1e-5, "{climb}");
+        let mut last = first;
+        for i in 1..30 {
+            last = nav.step(&last, &Input { dt: 0.1, hovered: true, ..Default::default() }, f64::from(i) * 0.1).0;
+        }
+        let next = nav.step(&last, &Input { dt: 0.1, hovered: true, ..Default::default() }, 3.0).0;
+        assert!((next.target_y - last.target_y - 0.5 * VERTICAL_FACTOR * 0.1).abs() < 1e-5, "full speed after the ramp");
     }
 
     #[test]

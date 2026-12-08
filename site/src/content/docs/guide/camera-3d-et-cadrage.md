@@ -27,7 +27,9 @@ Le vol fonctionne comme dans Blender ou Unreal.
 
 | Action | Effet |
 |---|---|
-| Clic droit maintenu dans la vue | Regarder en déplaçant la souris |
+| Clic droit dans la vue | Entrer en vol : le curseur est capturé et caché, la souris dirige le regard |
+| Clic droit, clic gauche ou **Échap** pendant le vol | Sortir du vol |
+| Clic droit maintenu | Voler seulement tant que le bouton est tenu |
 | **Z Q S D** (AZERTY) ou **W A S D** (QWERTY) | Avancer, aller à gauche, reculer, aller à droite |
 | Espace | Monter |
 | Maj | Descendre |
@@ -35,7 +37,7 @@ Le vol fonctionne comme dans Blender ou Unreal.
 | Molette, pendant le vol | Changer la vitesse |
 | Ctrl maintenu | Aller cinq fois plus lentement |
 
-Les touches sont lues là où elles sont sur le clavier : ce sont les touches physiques qui comptent, pas la lettre imprimée. La distance au point visé est conservée pendant le vol. Le déplacement suit le temps écoulé, donc il reste le même même si l'image ralentit.
+Les touches sont lues là où elles sont sur le clavier : ce sont les touches physiques qui comptent, pas la lettre imprimée. La distance au point visé est conservée pendant le vol. Le déplacement part au quart de la vitesse, pour les petits ajustements, et l'atteint après une seconde et demie de touche tenue ; monter et descendre se font à mi-vitesse. Il suit le temps écoulé, donc il reste le même même si l'image ralentit.
 
 La **Vitesse** se règle aussi dans la colonne de droite, en unités de scène par seconde. La **Sensibilité** règle le nombre de degrés de rotation par point de déplacement de la souris, pour le regard et l'orbite.
 
@@ -45,8 +47,8 @@ L'orbite tourne autour du point visé, comme dans Blender.
 
 | Action | Effet |
 |---|---|
-| Clic molette glissé | Tourner autour de la cible |
-| Maj + clic molette glissé | Panoramique : déplacer la cible |
+| Clic molette glissé, ou **Alt** + clic gauche glissé | Tourner autour de la cible |
+| Maj + clic molette glissé, ou **Alt + Maj** + clic gauche glissé | Panoramique : déplacer la cible |
 | Molette | Zoomer ou dézoomer |
 | **F** | Recentrer : ramener la cible à l'origine (0, 0, 0), sans changer la direction ni la distance |
 

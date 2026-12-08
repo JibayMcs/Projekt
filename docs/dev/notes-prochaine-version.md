@@ -4,7 +4,7 @@ Texte prévu pour la prochaine section du CHANGELOG. Il n'a pas de numéro de ve
 collé sous `## [X.Y.Z] - AAAA-MM-JJ` au moment de la release.
 
 ### Nouveautés
-- **Fenêtre Cadrage** : placez la caméra d'un Rendu 3D, d'un Relief 3D, d'un Lidar ou d'une Caméra 3D en vous déplaçant dans la scène. En vol (clic droit maintenu, Z Q S D, Espace et Maj pour monter et descendre, A / E pour le roulis), la molette règle la vitesse et Ctrl ralentit. En orbite (clic molette, Maj pour le panoramique, molette pour le zoom), F recentre sur l'origine. Un geste complet s'annule d'un seul Ctrl+Z.
+- **Fenêtre Cadrage** : placez la caméra d'un Rendu 3D, d'un Relief 3D, d'un Lidar ou d'une Caméra 3D en vous déplaçant dans la scène. En vol (un clic droit capture le curseur, Échap pour sortir ; Z Q S D, Espace et Maj pour monter et descendre, A / E pour le roulis), le déplacement part lentement puis accélère, la molette règle la vitesse et Ctrl ralentit. En orbite (clic molette ou Alt + clic gauche, Maj pour le panoramique, molette pour le zoom), F recentre sur l'origine. Un geste complet s'annule d'un seul Ctrl+Z.
 - **Points de vue** : enregistrez la position de la caméra sous un nom, puis revenez-y avec un fondu réglable (0 : instantané).
 - **Images clés de la Caméra 3D** : posez la caméra à plusieurs moments du projet pour l'animer. Tant qu'aucune clé n'est posée, la navigation n'est qu'un aperçu.
 - **Roulis de la Caméra 3D** : nouveau canal `roll` pour incliner l'horizon, modulable ou animable comme les autres réglages.
