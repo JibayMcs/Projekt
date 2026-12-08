@@ -5,7 +5,7 @@ sidebar:
   order: 16
 ---
 
-Un **canal** est une valeur qui change dans le temps (le grave de la musique, la position d'un lecteur, un fader MIDI). Un paramètre se lie à un canal par la modulation. Ces douze nœuds de la catégorie **Canaux** fabriquent et transforment ces valeurs sans passer par Ableton.
+Un **canal** est une valeur qui change dans le temps (le grave de la musique, la position d'un lecteur, un fader MIDI). Un paramètre se lie à un canal par la modulation. Les nœuds de la catégorie **Canaux** fabriquent et transforment ces valeurs sans passer par Ableton.
 
 ## Produire des canaux
 
@@ -24,6 +24,16 @@ Un **canal** est une valeur qui change dans le temps (le grave de la musique, la
 - **Fusion de canaux** (`channels.merge`) : réunit les canaux de quatre entrées en un seul jeu ; `prefix` évite les doublons de noms.
 - **Éventail** (`channels.fan`) : mode Éclater, un index entier devient `count` canaux 0 ou 1 dont un seul est actif ; mode Rassembler, l'inverse. Les canaux portent le préfixe `prefix`.
 - **Canaux vers texture** (`channels.to_texture`) : dessine les canaux en barres, en courbe ou en historique défilant (`layout`, `display`, `history`, `window`). Pratique pour voir ce qui se passe, ou pour envoyer des valeurs à un shader.
+
+## Compter, intégrer et retenir dans le temps
+
+Ces nœuds mesurent le temps écoulé, jamais le nombre d'images : ils donnent le même résultat à 30, 60 ou 144 images par seconde et en export vidéo. Un retour en arrière du temps les remet à zéro.
+
+- **Minuteur** (`channels.timer`) : compte une durée `duration`, ou une suite de segments écrits dans `segments` (`2 4 1`, en secondes). `start` lance, `stop` met en pause, `reset` arrête et revient à zéro, par les boutons ou par les canaux `start_channel`, `stop_channel`, `reset_channel` de l'entrée. `autostart` le lance dès le début, `loop` le fait recommencer. Sorties : `progress` (0 à 1), `time`, `done`, `loops`, `segment`, `segment_progress`.
+- **Vitesse** (`channels.speed`) : additionne chaque canal dans le temps (1 donne une montée d'une unité par seconde). `limit` laisse libre, serre, boucle ou renvoie en miroir entre `min` et `max` ; le bouton ou l'entrée `reset` revient à `initial`. Pratique pour une rotation dont un fader règle la vitesse.
+- **Inertie** (`channels.lag`) : retard exponentiel avec un temps de montée `rise` et de descente `fall`, plus une vitesse maximale dans chaque sens (`max_rise`, `max_fall`, en unités par seconde, 0 pour aucune). Sans limite de vitesse, un **Lissage** (`channels.smoothing`) fait la même chose.
+- **Maintien** (`channels.hold`) : copie les canaux à chaque front montant du canal `channel` (pris sur l'entrée `trigger`, sinon sur l'entrée principale) et les garde jusqu'au suivant.
+- **Onde** (`channels.wave`) : oscillateur Sinus, Triangle, Carré, Dent de scie ou Impulsion, avec `frequency`, `phase`, `amplitude`, `offset`, en hertz, au tempo du projet ou calé sur Ableton. Ce qu'il ajoute au LFO et au **Motif** : changer la fréquence ou le tempo, même par modulation, ne fait pas sauter la phase.
 
 ## Exemple : multiplier des clés par un niveau
 
