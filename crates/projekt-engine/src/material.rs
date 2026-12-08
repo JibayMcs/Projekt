@@ -45,6 +45,11 @@ pub struct Material {
     pub point_round: bool,
     /// Points: the size is divided by `1 + attenuation * distance to the camera`.
     pub point_attenuation: f32,
+    /// The object hides the shadow casting lights from what lies behind it (see
+    /// [`ShadowSettings`]). A wireframe drawn as edges only never casts.
+    pub cast_shadows: bool,
+    /// The shadows of the other objects (and its own) darken the object.
+    pub receive_shadows: bool,
 }
 
 /// How a mesh is drawn.
@@ -92,6 +97,8 @@ impl Default for Material {
             point_size: 4.0,
             point_round: true,
             point_attenuation: 0.0,
+            cast_shadows: true,
+            receive_shadows: true,
         }
     }
 }
@@ -118,6 +125,29 @@ pub enum LightKind {
     Directional,
     /// Radiates from a point, weakens with distance.
     Point,
+    /// Radiates from a point inside a cone around its direction, weakens with distance.
+    Spot,
+}
+
+/// Shadow map of a light. Only directional and spot lights cast shadows: a point light would
+/// need a cube map (six passes per light), which the renderer does not draw.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowSettings {
+    /// Off by default: the scenes made before the shadows render as they did.
+    pub cast: bool,
+    /// Side of the square shadow map, in texels.
+    pub resolution: u32,
+    /// Radius of the PCF filter, in texels of the shadow map (0: the 2 x 2 bilinear filter alone).
+    pub softness: f32,
+    /// Offset of the shaded point towards the light and along its normal, in texels of the shadow
+    /// map: more removes the acne (dark stripes), too much detaches the shadow from its caster.
+    pub bias: f32,
+}
+
+impl Default for ShadowSettings {
+    fn default() -> Self {
+        Self { cast: false, resolution: 1024, softness: 1.0, bias: 1.5 }
+    }
 }
 
 /// A light of the scene.
@@ -126,9 +156,36 @@ pub struct Light {
     pub kind: LightKind,
     /// Linear RGB color already multiplied by the intensity.
     pub color: [f32; 3],
-    /// Direction the rays travel (directional).
+    /// Direction the rays travel (directional and spot).
     pub direction: [f32; 3],
     pub position: [f32; 3],
-    /// Distance at which a point light is half as intense.
+    /// Distance at which a point or spot light is half as intense.
     pub range: f32,
+    /// Spot: half angle of the cone, in degrees.
+    pub spot_angle: f32,
+    /// Spot: part of the cone (0 to 1, from its edge) where the light fades out.
+    pub spot_blend: f32,
+    pub shadow: ShadowSettings,
+}
+
+impl Default for Light {
+    fn default() -> Self {
+        Self {
+            kind: LightKind::Directional,
+            color: [1.0; 3],
+            direction: [0.0, -1.0, 0.0],
+            position: [0.0; 3],
+            range: 1.0,
+            spot_angle: 30.0,
+            spot_blend: 0.2,
+            shadow: ShadowSettings::default(),
+        }
+    }
+}
+
+impl Light {
+    /// True if the light draws a shadow map (directional and spot lights asking for one).
+    pub fn casts_shadows(&self) -> bool {
+        self.shadow.cast && matches!(self.kind, LightKind::Directional | LightKind::Spot)
+    }
 }

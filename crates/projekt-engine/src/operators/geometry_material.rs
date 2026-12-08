@@ -41,6 +41,8 @@ impl Operator for ApplyMaterial {
             point_size: p.float("point_size").clamp(1.0, 256.0),
             point_round: p.bool("point_round"),
             point_attenuation: p.float("point_attenuation").max(0.0),
+            cast_shadows: p.bool("cast_shadows"),
+            receive_shadows: p.bool("receive_shadows"),
             ..Default::default()
         };
         // Always a new value: a linked texture may have changed without the parameters
