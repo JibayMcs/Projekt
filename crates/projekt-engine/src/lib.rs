@@ -37,6 +37,10 @@ pub mod deform_gpu;
 // Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
 pub mod dmx;
 pub mod ply;
+// Channels received from the network: message parsing and the store of the network nodes.
+pub mod net_channels;
+// WebSocket client thread (`channels.websocket_in`, `output.websocket`).
+pub mod websocket;
 // Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
 pub mod hands;
 // Ultraleap LeapC, loaded at run time by the Leap Motion node.

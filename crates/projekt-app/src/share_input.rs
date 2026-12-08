@@ -7,9 +7,9 @@ use projekt_engine::share::{ndi, spout, v4l2};
 use projekt_graph::{NodeId, ParamDef, ParamValue};
 
 /// Kinds whose evaluation never shows on screen but must run every frame (they send images out,
-/// or record them: `output.file`), or messages (`channels.midi_out`, `ableton.control`, `output.dmx`), or
-/// watch their triggers (`channels.cue`).
-pub const SENDING_KINDS: [&str; 8] = [
+/// or record them: `output.file`), or messages (`channels.midi_out`, `ableton.control`, `output.dmx`,
+/// `output.websocket`), or watch their triggers (`channels.cue`).
+pub const SENDING_KINDS: [&str; 9] = [
     "output.ndi",
     "output.spout",
     "output.v4l2loopback",
@@ -17,6 +17,7 @@ pub const SENDING_KINDS: [&str; 8] = [
     "channels.midi_out",
     "ableton.control",
     "output.dmx",
+    "output.websocket",
     "channels.cue",
 ];
 

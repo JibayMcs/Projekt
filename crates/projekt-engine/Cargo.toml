@@ -49,6 +49,14 @@ flate2 = "1.1"
 # MediaPipe Hands models, no system library. Pinned to 0.22: 0.23 needs Rust 1.91.
 tract-onnx = "=0.22.5"
 
+# Game controllers (`channels.gamepad`): evdev and libudev on Linux. On Windows, XInput rather
+# than the default Windows.Gaming.Input, which gives nothing to an unfocused window.
+gilrs = { version = "0.11.2", default-features = false, features = ["xinput"] }
+# WebSocket client (`channels.websocket_in`, `output.websocket`), without TLS.
+tungstenite = "0.30"
+# HTTP server of `channels.http_in`.
+tiny_http = "0.12"
+
 # NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
 # starts without it and says clearly what to install.
 libloading = "0.8.9"
