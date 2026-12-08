@@ -1,4 +1,4 @@
-//! Code windows: the code editor of the code nodes (WGSL and GLSL), one window per node.
+//! Code windows: the code editor of the code nodes (WGSL, GLSL and Rhai), one window per node.
 //!
 //! A window is docked in the graph editor area by default, at about 60% of its size. Its title
 //! bar holds the buttons to detach it (an operating system window, a viewport, which can go on
@@ -37,7 +37,11 @@ const COMPILED_TEXT: Color32 = Color32::from_rgb(120, 200, 140);
 /// window: `None` for the other nodes.
 pub fn language_of(kind: &str) -> Option<Language> {
     let def = registry().get(kind)?;
-    def.params.iter().any(|p| p.id == "code").then_some(if kind == "texture.glsl" { Language::Glsl } else { Language::Wgsl })
+    def.params.iter().any(|p| p.id == "code").then_some(match kind {
+        "texture.glsl" => Language::Glsl,
+        "channels.script" => Language::Rhai,
+        _ => Language::Wgsl,
+    })
 }
 
 /// Name of a language, as shown in the title (a proper name, not translated).
@@ -45,6 +49,7 @@ fn language_name(language: Language) -> &'static str {
     match language {
         Language::Wgsl => "WGSL",
         Language::Glsl => "GLSL",
+        Language::Rhai => "Rhai",
     }
 }
 
@@ -53,6 +58,15 @@ pub fn language_hint(language: Language) -> String {
     match language {
         Language::Wgsl => projekt_i18n::t!("panel.code.wgsl.hint"),
         Language::Glsl => projekt_i18n::t!("panel.code.glsl.hint"),
+        Language::Rhai => projekt_i18n::t!("panel.code.rhai.hint"),
+    }
+}
+
+/// Status shown for a node in error: a script also fails while it runs, not only to compile.
+pub fn error_status(language: Language) -> String {
+    match language {
+        Language::Wgsl | Language::Glsl => projekt_i18n::t!("panel.code.error"),
+        Language::Rhai => projekt_i18n::t!("panel.code.script_error"),
     }
 }
 
@@ -383,7 +397,7 @@ fn contents(w: &mut CodeWindow, ui: &mut Ui, history: &mut History, engine: &Eng
             ui.weak(projekt_i18n::t!("panel.code.pending"));
         }
         match error {
-            Some(_) => ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("panel.code.error")),
+            Some(_) => ui.colored_label(theme::ERROR_TEXT, error_status(language)),
             None => ui.colored_label(COMPILED_TEXT, projekt_i18n::t!("panel.code.compiled")),
         };
     });
@@ -408,6 +422,7 @@ mod tests {
         assert_eq!(language_of("texture.shader"), Some(Language::Wgsl));
         assert_eq!(language_of("texture.glsl"), Some(Language::Glsl));
         assert_eq!(language_of("geometry.shader_material"), Some(Language::Wgsl));
+        assert_eq!(language_of("channels.script"), Some(Language::Rhai));
         assert_eq!(language_of("texture.blur"), None);
         assert_eq!(language_of("no.such.node"), None);
     }

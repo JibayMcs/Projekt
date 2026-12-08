@@ -1,4 +1,4 @@
-//! Hand-written tokenizer of the WGSL and GLSL code editor, and the layout job that colors
+//! Hand-written tokenizer of the WGSL, GLSL and Rhai code editor, and the layout job that colors
 //! the tokens. Only the lexical level is handled: keywords, types, builtins, numbers,
 //! comments, attributes (`@group`, `#version`); there is no parser.
 
@@ -10,6 +10,7 @@ use egui::{Color32, FontId};
 pub enum Language {
     Wgsl,
     Glsl,
+    Rhai,
 }
 
 /// Lexical class of a token, which selects its color.
@@ -20,6 +21,8 @@ pub enum Kind {
     Builtin,
     Number,
     Comment,
+    /// String and character literals (Rhai only, shaders have none).
+    Text,
     Attribute,
     Ident,
     Punct,
@@ -70,6 +73,17 @@ const GLSL_BUILTINS: &[&str] = &[
     "textureLod",
 ];
 
+const RHAI_KEYWORDS: &[&str] = &[
+    "break", "catch", "const", "continue", "do", "else", "false", "fn", "for", "if", "in", "let", "loop", "private",
+    "return", "switch", "this", "throw", "true", "try", "until", "while",
+];
+
+const RHAI_BUILTINS: &[&str] = &[
+    "abs", "ceiling", "clamp", "contains", "cos", "exp", "filter", "floor", "keys", "len", "lerp", "ln", "log", "map",
+    "max", "min", "print", "push", "reduce", "round", "sign", "sin", "sqrt", "tan", "to_float", "to_int", "values",
+    "PI", "E",
+];
+
 /// True for a WGSL type name: the table, the `vecN`/`matNxM` families (with their `f`, `i`,
 /// `u`, `h` suffixes) and the `texture_*` family.
 fn is_wgsl_type(word: &str) -> bool {
@@ -97,6 +111,15 @@ fn classify_word(word: &str, lang: Language) -> Kind {
             } else if GLSL_TYPES.contains(&word) {
                 Kind::Type
             } else if GLSL_BUILTINS.contains(&word) {
+                Kind::Builtin
+            } else {
+                Kind::Ident
+            }
+        }
+        Language::Rhai => {
+            if RHAI_KEYWORDS.contains(&word) {
+                Kind::Keyword
+            } else if RHAI_BUILTINS.contains(&word) {
                 Kind::Builtin
             } else {
                 Kind::Ident
@@ -142,6 +165,15 @@ pub fn tokenize(src: &str, lang: Language) -> Vec<Token> {
                 prev = d;
             }
             Kind::Comment
+        } else if lang == Language::Rhai && matches!(c, '"' | '\'' | '`') {
+            let mut escaped = false;
+            for (_, d) in chars.by_ref() {
+                if d == c && !escaped {
+                    break;
+                }
+                escaped = d == '\\' && !escaped;
+            }
+            Kind::Text
         } else if c.is_ascii_digit() || (c == '.' && rest[1..].starts_with(|d: char| d.is_ascii_digit())) {
             let mut prev = c;
             while let Some(&(_, d)) = chars.peek() {
@@ -181,6 +213,7 @@ pub struct Palette {
     pub builtin: Color32,
     pub number: Color32,
     pub comment: Color32,
+    pub string: Color32,
     pub attribute: Color32,
     pub punct: Color32,
 }
@@ -193,6 +226,7 @@ impl Palette {
         builtin: Color32::from_rgb(220, 220, 170),
         number: Color32::from_rgb(181, 206, 168),
         comment: Color32::from_rgb(106, 153, 85),
+        string: Color32::from_rgb(206, 145, 120),
         attribute: Color32::from_rgb(156, 220, 254),
         punct: Color32::from_rgb(180, 180, 180),
     };
@@ -204,6 +238,7 @@ impl Palette {
             Kind::Builtin => self.builtin,
             Kind::Number => self.number,
             Kind::Comment => self.comment,
+            Kind::Text => self.string,
             Kind::Attribute => self.attribute,
             Kind::Punct => self.punct,
             Kind::Ident | Kind::Space => self.text,
@@ -277,6 +312,22 @@ mod tests {
         assert!(k.contains(&(Kind::Type, "vec4")));
         assert!(k.contains(&(Kind::Builtin, "texture")));
         assert!(!kinds("fn", Language::Glsl).contains(&(Kind::Keyword, "fn")));
+    }
+
+    #[test]
+    fn rhai_classes_and_strings() {
+        assert_eq!(
+            kinds("let s = \"a // b\\\" c\"; // end", Language::Rhai),
+            vec![
+                (Kind::Keyword, "let"),
+                (Kind::Ident, "s"),
+                (Kind::Punct, "="),
+                (Kind::Text, "\"a // b\\\" c\""),
+                (Kind::Punct, ";"),
+                (Kind::Comment, "// end"),
+            ]
+        );
+        assert!(kinds("sin(x)", Language::Rhai).contains(&(Kind::Builtin, "sin")));
     }
 
     #[test]

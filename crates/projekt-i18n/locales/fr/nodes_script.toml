@@ -1,0 +1,16 @@
+# Textes français du nœud de script (channels.script) et de son éditeur de code.
+
+node.channels.script.label = "Script"
+node.channels.script.description = "Calcule des canaux avec un script Rhai : entrées a et b, temps, tempo et position d'Ableton, et un état conservé d'une image à l'autre."
+node.channels.script.param.code.label = "Code Rhai"
+node.channels.script.param.reset_button.label = "Vider l'état (bouton)"
+
+panel.code.rhai.hint = "Script Rhai : maps a et b, time, dt, tempo, beats, beat, bar, playing, state ; la dernière valeur est la map des canaux, ex. #{{ value: a.x ?? 0.0 }}"
+panel.code.script_error = "Erreur du script"
+
+engine.channels.script.too_many_operations = "limite de {max} opérations par image dépassée (boucle sans fin ?)"
+engine.channels.script.too_long = "script interrompu après {max} ms"
+engine.channels.script.not_a_map = "le script doit rendre une map de canaux (#{{ nom: valeur }}), pas « {found} »"
+engine.channels.script.not_a_number = "le canal « {channel} » doit être un nombre, pas « {found} »"
+engine.channels.script.state_not_a_map = "la variable state doit rester une map ; son contenu a été vidé"
+engine.channels.script.no_sleep = "sleep est désactivé : il figerait le rendu"
