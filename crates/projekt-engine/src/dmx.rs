@@ -332,7 +332,7 @@ fn open(protocol: Protocol, host: &str) -> Result<(UdpSocket, Option<SocketAddr>
 /// Random version 4 UUID (the standard library seeds `RandomState` randomly).
 fn random_cid() -> [u8; 16] {
     let mut cid = [0u8; 16];
-    for half in cid.chunks_exact_mut(8) {
+    for half in cid.as_chunks_mut::<8>().0 {
         let random = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
         half.copy_from_slice(&random.to_be_bytes());
     }

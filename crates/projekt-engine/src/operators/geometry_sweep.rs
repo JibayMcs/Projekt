@@ -248,7 +248,7 @@ pub(crate) fn sweep(spec: &SweepSpec<'_>) -> Result<Mesh, String> {
             for q in &profile {
                 vertices.push(Vertex { position: place(i, f, *q), normal, uv: [0.5 + q[0] / reference, 0.5 - q[1] / reference] });
             }
-            for c in triangles.chunks_exact(3) {
+            for c in triangles.as_chunks::<3>().0 {
                 if end {
                     indices.extend([base + c[0], base + c[1], base + c[2]]);
                 } else {

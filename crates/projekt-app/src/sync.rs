@@ -204,7 +204,7 @@ pub fn command_dropped(g: &Graph, snarl: &Snarl<NodeId>, outs: &[OutPinId], ins:
         .filter(|l| wire_of(g, &ids, l).is_some_and(|w| !shown.contains(&w)))
         .map(command_unlink)
         .collect();
-    (!cmds.is_empty()).then(|| Command::Batch(cmds))
+    (!cmds.is_empty()).then_some(Command::Batch(cmds))
 }
 
 // ---------------------------------------------------------------------------
@@ -297,7 +297,7 @@ pub fn apply(h: &mut History, cmd: Command, gesture: Option<&str>) -> Result<Opt
 /// Sets a parameter (a single history entry per gesture).
 pub fn set(h: &mut History, node: NodeId, param: &str, value: ParamValue, gesture: u64) -> Result<(), String> {
     let key = format!("param:{}:{param}:{gesture}", node.0);
-    apply(h, Command::SetParam { node, param: param.into(), value: value }, Some(&key)).map(|_| ())
+    apply(h, Command::SetParam { node, param: param.into(), value }, Some(&key)).map(|_| ())
 }
 
 /// Carries the moves made in the editor over to the graph: ONE batch per gesture (all nodes

@@ -368,7 +368,7 @@ impl<'a> ScenePass<'a> {
         })];
         if let Some((view, resolution)) = self.second {
             targets.push(Some(wgpu::RenderPassColorAttachment {
-                view: view,
+                view,
                 depth_slice: None,
                 resolve_target: resolution,
                 ops: ops(wgpu::Color::TRANSPARENT, resolution.is_some()),

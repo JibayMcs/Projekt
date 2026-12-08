@@ -3,7 +3,7 @@
 //! egui does not list monitors. The index of a screen is used by `ViewportBuilder::monitor` and
 //! `ViewportCommand::SetMonitor`, which take the n-th of winit's `available_monitors()`:
 //! - on Windows, the real screens are enumerated with `EnumDisplayMonitors` (the API winit
-//! queries, in the same order);
+//!   queries, in the same order);
 //! - on Linux, `xrandr --listmonitors` is read (same source as winit under X11);
 //! - elsewhere, or if nothing is found, a generic primary screen.
 
@@ -46,7 +46,7 @@ pub fn detect() -> Vec<Screen> {
             return list;
         }
     }
-    vec![Screen { name: projekt_i18n::t!("screens.main").into(), width: 0, height: 0, x: 0, y: 0, main: true }]
+    vec![Screen { name: projekt_i18n::t!("screens.main"), width: 0, height: 0, x: 0, y: 0, main: true }]
 }
 
 /// Lines such as ` 0: +*HDMI-1 1920/527x1080/296+0+0  HDMI-1` (`*`: primary screen).

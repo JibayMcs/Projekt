@@ -890,6 +890,7 @@ struct ShadowMaps {
     /// A caster changes without its key showing it (displacement texture): draw again every frame.
     volatile: bool,
     /// Bounding spheres of the casters of the last frame, by geometry.
+    #[allow(clippy::type_complexity)]
     bounds: Vec<(Rc<Geometry>, Option<([f32; 3], f32)>)>,
     /// Number of maps drawn by the last frame (for the tests).
     passes_drawn: usize,
@@ -2668,7 +2669,7 @@ mod tests {
     /// units looking at the origin, black background, no halo or MSAA.
     fn render_geometries(e: &Engine, objects: &[Rc<Geometry>], lights: &[Light]) -> image::RgbaImage {
         let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
-        render_geometries_with(&e, &mut Render3d::default(), objects, lights, &camera, 1)
+        render_geometries_with(e, &mut Render3d::default(), objects, lights, &camera, 1)
     }
 
     /// Same as [`render_geometries`] with a camera, a renderer (kept between frames) and samples.
@@ -2794,7 +2795,7 @@ mod tests {
         let cloud = Rc::new(Geometry::from_mesh(point_grid(8, [1.0, 0.0, 0.0, 1.0])));
         assert!(cloud.material.is_none());
         // A sun that lights nothing the camera sees: unlit points keep their color anyway.
-        let img = render_geometries(&e, &[cloud.clone()], &[sun()]);
+        let img = render_geometries(&e, std::slice::from_ref(&cloud), &[sun()]);
         let red = count_pixels(&img, |p| p == [255, 0, 0, 255]);
         assert!(red >= 64, "every point is visible in its color ({red} red pixels)");
         assert_eq!(count_pixels(&img, |p| p[1] > 0 || p[2] > 0), 0, "nothing else is drawn");
@@ -2844,7 +2845,7 @@ mod tests {
     fn a_single_opaque_red_splat_colors_the_center_red() {
         let Some(e) = engine() else { return };
         let g = Rc::new(Geometry::from_splats(splat([0.0; 3], 0.3, 1.0, [1.0, 0.0, 0.0])));
-        let img = render_geometries(&e, &[g.clone()], &[]);
+        let img = render_geometries(&e, std::slice::from_ref(&g), &[]);
         let p = center(&img);
         assert!(p[0] >= 245 && p[1] <= 3 && p[2] <= 3, "{p:?}");
         assert_eq!(img.get_pixel(1, 1).0, [0, 0, 0, 255], "the background stays black around the splat");
@@ -2918,7 +2919,7 @@ mod tests {
         let mut renderer = Render3d::default();
         let mut seen = |azimuth: f32| {
             let camera = Camera::orbit([0.0; 3], 6.0, azimuth, 0.0, 45.0, 128.0 / 72.0);
-            center(&render_geometries_with(&e, &mut renderer, &[g.clone()], &[], &camera, 1))
+            center(&render_geometries_with(&e, &mut renderer, std::slice::from_ref(&g), &[], &camera, 1))
         };
         let front = seen(0.0);
         let side = seen(90.0);
@@ -2935,7 +2936,7 @@ mod tests {
         let mut renderer = Render3d::default();
         let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
         for _ in 0..3 {
-            render_geometries_with(&e, &mut renderer, &[g.clone()], &[], &camera, 1);
+            render_geometries_with(&e, &mut renderer, std::slice::from_ref(&g), &[], &camera, 1);
         }
         assert_eq!(renderer.splats.sorts, 1);
         let moved = Camera::orbit([0.0; 3], 6.0, 10.0, 0.0, 45.0, 128.0 / 72.0);
@@ -3065,7 +3066,7 @@ mod tests {
         let raw = Rc::new(grid.with_material(points));
         let cloud = with_stack(raw.clone(), &[noise_at(1.7), gradient_along_x()]);
         assert_eq!(deform_plan(&cloud, &Material::default()).1.len(), 1 + 2 * crate::deform_gpu::RECORD_WORDS, "drawn on the GPU");
-        let gpu = render_geometries(e, &[cloud.clone()], &[]);
+        let gpu = render_geometries(e, std::slice::from_ref(&cloud), &[]);
         let cpu = render_geometries(e, &[cloud.baked()], &[]);
         let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
         assert!(visible > 24 * 24, "the points are visible ({visible} pixels)");
@@ -3084,7 +3085,7 @@ mod tests {
         let painted = with_stack(quad, &[gradient_along_x()]);
         assert!(!painted.mesh.is_point_cloud());
         let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0, ..Default::default() };
-        let gpu = render_geometries(e, &[painted.clone()], &[ambient]);
+        let gpu = render_geometries(e, std::slice::from_ref(&painted), &[ambient]);
         let cpu = render_geometries(e, &[painted.baked()], &[ambient]);
         assert_eq!(differing(&gpu, &cpu, 2), 0);
         let (left, right) = (gpu.get_pixel(52, 36).0, gpu.get_pixel(76, 36).0);
@@ -3119,7 +3120,7 @@ mod tests {
         assert!(Rc::ptr_eq(&drawn, &painted.baked()) && drawn.deformers.is_empty());
         assert_eq!(packed, NO_DEFORMERS);
         let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0, ..Default::default() };
-        let gpu = render_geometries(e, &[painted.clone()], &[ambient]);
+        let gpu = render_geometries(e, std::slice::from_ref(&painted), &[ambient]);
         assert_eq!(differing(&gpu, &render_geometries(e, &[painted.baked()], &[ambient]), 0), 0);
         assert!(count_pixels(&gpu, |p| p[0] > 0) > 50, "the edges are drawn");
 
@@ -3204,9 +3205,9 @@ mod tests {
         ];
         for (name, degree, stack) in stacks {
             let raw = splats_after_vertices(degree);
-            let unmoved = render_geometries(e, &[raw.clone()], &[]);
+            let unmoved = render_geometries(e, std::slice::from_ref(&raw), &[]);
             let g = with_stack(raw.clone(), &stack);
-            let gpu = render_geometries(e, &[g.clone()], &[]);
+            let gpu = render_geometries(e, std::slice::from_ref(&g), &[]);
             let cpu = render_geometries(e, &[g.baked()], &[]);
             let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
             assert!(visible > 400, "{name}: the splats are visible ({visible} pixels)");
@@ -3224,7 +3225,7 @@ mod tests {
         for frame in 0..4 {
             // A new geometry every frame, as the point nodes output it: same splats, new stack.
             let g = with_stack(raw.clone(), &[noise_at(frame as f32 * 0.5), gradient_along_x()]);
-            images.push(render_geometries_with(e, &mut renderer, &[g.clone()], &[], &camera, 1));
+            images.push(render_geometries_with(e, &mut renderer, std::slice::from_ref(&g), &[], &camera, 1));
             assert!(!g.is_baked(), "frame {frame}: the splats are not baked");
         }
         assert_eq!(renderer.splats.uploads, 1, "the cloud is uploaded once");
@@ -3233,7 +3234,7 @@ mod tests {
 
         // Deeper than the GPU takes: the bake is drawn.
         let deep = with_stack(raw, &vec![noise_at(0.3); crate::deform_gpu::MAX_GPU_DEFORMERS + 1]);
-        let img = render_geometries_with(e, &mut renderer, &[deep.clone()], &[], &camera, 1);
+        let img = render_geometries_with(e, &mut renderer, std::slice::from_ref(&deep), &[], &camera, 1);
         assert!(deep.is_baked() && count_pixels(&img, |p| p[0] > 0) > 100);
     }
 

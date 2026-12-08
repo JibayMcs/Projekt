@@ -47,6 +47,19 @@ export default defineConfig({
       },
       sidebar: [
         { label: 'Bien démarrer', items: [{ autogenerate: { directory: 'guide' } }] },
+        // These pages are `sidebar.hidden` so that the group above does not list them twice.
+        {
+          label: 'Spectacle, pilotage et 3D',
+          items: [
+            'guide/presets-et-cues',
+            'guide/lumieres-dmx',
+            'guide/manettes-et-reseau',
+            'guide/ombres-environnement-projections-3d',
+            'guide/capture-ecran',
+            'guide/script',
+            'guide/replicator',
+          ],
+        },
         { label: 'Musique', items: [{ autogenerate: { directory: 'musique' } }] },
         { label: 'Claude et MCP', items: [{ autogenerate: { directory: 'ia' } }] },
         { label: 'Référence des nœuds', items: [{ autogenerate: { directory: 'reference' } }] },

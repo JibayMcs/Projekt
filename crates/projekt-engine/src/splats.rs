@@ -463,6 +463,7 @@ pub fn quaternion_multiply(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 }
 
 /// Eigenvalues and eigenvectors (columns) of a symmetric 3x3 matrix, by Jacobi rotations.
+#[allow(clippy::needless_range_loop)]
 fn symmetric_eigen(m: Mat3) -> ([f32; 3], Mat3) {
     let mut a = m.map(|c| c.map(f64::from));
     let mut v = [[1.0f64, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];

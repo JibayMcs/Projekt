@@ -77,7 +77,7 @@ pub fn compact_rows(src: &[u8], row_bytes: usize, stride: usize, height: usize) 
 
 /// Swaps R and B of 4-byte pixels in place (RGBA <-> BGRA).
 pub fn swap_red_blue(data: &mut [u8]) {
-    for px in data.chunks_exact_mut(4) {
+    for px in data.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
 }

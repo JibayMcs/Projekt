@@ -160,7 +160,7 @@ fn open_video(
     for &name in names {
         let Some(c) = encoder::find_by_name(name) else { continue };
         // Kvazaar only encodes sizes that are multiples of 8 (it fails with a bare ENOSYS).
-        if name == "libkvazaar" && (settings.width % 8 != 0 || settings.height % 8 != 0) {
+        if name == "libkvazaar" && (!settings.width.is_multiple_of(8) || !settings.height.is_multiple_of(8)) {
             let reason = projekt_i18n::t!("export.error.multiple_of_8", width = settings.width, height = settings.height);
             reasons.push(format!("{name}: {reason}"));
             continue;
@@ -240,7 +240,7 @@ fn open_audio(webm: bool, global_header: bool) -> Result<(encoder::Audio, codec:
 impl VideoEncoder {
     pub fn create(settings: &EncodeSettings) -> Result<Self, VideoError> {
         init();
-        if settings.width < 2 || settings.height < 2 || settings.width % 2 != 0 || settings.height % 2 != 0 {
+        if settings.width < 2 || settings.height < 2 || !settings.width.is_multiple_of(2) || !settings.height.is_multiple_of(2) {
             return Err(VideoError::Ffmpeg(projekt_i18n::t!(
                 "export.error.odd_size",
                 width = settings.width,
@@ -300,7 +300,7 @@ impl VideoEncoder {
         let mut scaler = scaling::Context::get(Pixel::RGBA, w, h, target, w, h, scaling::Flags::BILINEAR).map_err(err)?;
         unsafe {
             // RGBA (full range) to BT.709 limited range.
-            let bt709 = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709 as i32);
+            let bt709 = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709);
             ffi::sws_setColorspaceDetails(scaler.as_mut_ptr(), bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16);
         }
         let mut converted = AvFrame::new(target, w, h);

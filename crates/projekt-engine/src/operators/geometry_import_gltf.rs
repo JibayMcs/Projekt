@@ -186,7 +186,7 @@ impl Source {
                     Some(i) => i.into_u32().collect(),
                     None => (0..positions.len() as u32).collect(),
                 };
-                for t in index_values.chunks_exact(3) {
+                for t in index_values.as_chunks::<3>().0 {
                     if t.iter().any(|&i| i as usize >= positions.len()) {
                         return Err(read_error(path, &projekt_i18n::t!("engine.gltf.index_out_of_mesh")));
                     }
@@ -360,8 +360,8 @@ fn to_rgba(d: &gltf::image::Data) -> Option<Rgba8Image> {
     let mut rgba = Vec::with_capacity(n * 4);
     match d.format {
         Format::R8G8B8A8 => rgba.extend_from_slice(d.pixels.get(..n * 4)?),
-        Format::R8G8B8 => d.pixels.get(..n * 3)?.chunks_exact(3).for_each(|p| rgba.extend([p[0], p[1], p[2], 255])),
-        Format::R8G8 => d.pixels.get(..n * 2)?.chunks_exact(2).for_each(|p| rgba.extend([p[0], p[0], p[0], p[1]])),
+        Format::R8G8B8 => d.pixels.get(..n * 3)?.as_chunks::<3>().0.iter().for_each(|p| rgba.extend([p[0], p[1], p[2], 255])),
+        Format::R8G8 => d.pixels.get(..n * 2)?.as_chunks::<2>().0.iter().for_each(|p| rgba.extend([p[0], p[0], p[0], p[1]])),
         Format::R8 => d.pixels.get(..n)?.iter().for_each(|&p| rgba.extend([p, p, p, 255])),
         _ => return None,
     }
@@ -418,7 +418,7 @@ mod tests {
 
         let mut bin: Vec<u8> = Vec::new();
         let view = |bytes: &[u8], bin: &mut Vec<u8>| {
-            while bin.len() % 4 != 0 {
+            while !bin.len().is_multiple_of(4) {
                 bin.push(0);
             }
             let start = bin.len();
@@ -452,10 +452,10 @@ mod tests {
     /// GLB container of a JSON document and its binary chunk.
     fn pack_glb(json: String, mut bin: Vec<u8>) -> Vec<u8> {
         let mut json = json.into_bytes();
-        while json.len() % 4 != 0 {
+        while !json.len().is_multiple_of(4) {
             json.push(b' ');
         }
-        while bin.len() % 4 != 0 {
+        while !bin.len().is_multiple_of(4) {
             bin.push(0);
         }
         let total = 12 + 8 + json.len() + 8 + bin.len();

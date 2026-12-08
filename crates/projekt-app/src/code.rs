@@ -91,7 +91,7 @@ mod tests {
         assert_eq!(b.text, before);
         b.text.push_str("// a");
         b.modified(t0);
-        b.text.push_str("b");
+        b.text.push('b');
         b.modified(t0 + Duration::from_millis(100));
         // Too early: nothing is sent.
         assert!(b.send(&mut h, t0 + Duration::from_millis(200), false).is_none());

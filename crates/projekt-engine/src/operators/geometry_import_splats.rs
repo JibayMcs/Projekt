@@ -96,6 +96,7 @@ const DETECT_SAMPLES: usize = 200_000;
 /// Its sign comes from the far splats: the sky (or a ceiling light) is brighter than the
 /// ground. Without a clear answer (an object turned around, a dark scene), the convention of
 /// the scenes trained from photos, Y down, is kept.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub(crate) fn detect_up(cloud: &SplatCloud) -> (usize, bool) {
     const FALLBACK: (usize, bool) = (1, false);
     let n = cloud.len();
@@ -191,6 +192,7 @@ type Fingerprint = Option<(SystemTime, u64)>;
 struct ImportSplats {
     /// Last cloud read, oriented, decimated and truncated: (path, fingerprint, up axis, max,
     /// degree) and the cloud. The cheap steps (center, size, multipliers) are redone from it.
+    #[allow(clippy::type_complexity)]
     oriented: Option<((PathBuf, Fingerprint, UpAxis, usize, u8), SplatCloud)>,
 }
 
@@ -349,7 +351,7 @@ pub(crate) fn read_splats(path: &Path) -> Result<SplatCloud, String> {
 
 /// antimatter15 `.splat`: 32 bytes per splat, no spherical harmonics beyond degree 0.
 pub(crate) fn parse_splat(bytes: &[u8]) -> Result<SplatCloud, String> {
-    if bytes.len() % 32 != 0 {
+    if !bytes.len().is_multiple_of(32) {
         return Err(projekt_i18n::t!("engine.splats.bad_splat_size", size = bytes.len()));
     }
     let n = bytes.len() / 32;
@@ -358,7 +360,7 @@ pub(crate) fn parse_splat(bytes: &[u8]) -> Result<SplatCloud, String> {
     }
     let mut cloud = SplatCloud::with_capacity(n, 0);
     let f = |b: &[u8], k: usize| f32::from_le_bytes([b[4 * k], b[4 * k + 1], b[4 * k + 2], b[4 * k + 3]]);
-    for b in bytes.chunks_exact(32) {
+    for b in bytes.as_chunks::<32>().0 {
         let color = &b[24..28];
         let r = &b[28..32];
         let q = [r[0], r[1], r[2], r[3]].map(|v| (f32::from(v) - 128.0) / 128.0);

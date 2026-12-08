@@ -58,7 +58,7 @@ fn first_frame(video: &Path, hw: HwBackend) -> (VideoFrame, projekt_video::Strea
 }
 
 fn samples(bytes: &[u8]) -> Vec<u16> {
-    bytes.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
+    bytes.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
 }
 
 /// Compares a `Yuv16` frame (Y and interleaved UV planes) with ffmpeg's planar reference
@@ -217,7 +217,7 @@ fn motion_vectors_of_a_square_moving_right() {
         assert_eq!(field.vectors.len(), 40 * 23 * 2);
         seen += 1;
         if seen > 1 {
-            for c in field.vectors.chunks_exact(2) {
+            for c in field.vectors.as_chunks::<2>().0 {
                 if c[0] != 0.0 || c[1] != 0.0 {
                     sum += c[0];
                     count += 1;

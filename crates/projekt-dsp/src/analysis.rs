@@ -419,8 +419,8 @@ mod tests {
         signal.extend(vec![0.0; SR as usize / 10]);
         for block in signal.chunks(STEP) {
             let m = a.push(block).unwrap();
-            for b in 0..3 {
-                max[b] = max[b].max(m.attacks[b]);
+            for (b, level) in max.iter_mut().enumerate() {
+                *level = level.max(m.attacks[b]);
             }
         }
         assert!(max.iter().all(|&x| x > 0.5), "max attacks {max:?}");
@@ -447,8 +447,8 @@ mod tests {
             .collect();
         for block in signal.chunks(STEP) {
             let m = a.push(block).unwrap();
-            for b in 0..3 {
-                max[b] = max[b].max(m.attacks[b]);
+            for (b, level) in max.iter_mut().enumerate() {
+                *level = level.max(m.attacks[b]);
             }
         }
         assert!(max[0] > 0.5, "bass attack expected: {max:?}");

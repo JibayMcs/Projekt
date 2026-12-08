@@ -188,6 +188,8 @@ fn located(position: Position, message: String) -> String {
 
 /// Text of an execution error, located at the innermost position: the line that failed, rather
 /// than the call of the function that contains it.
+// Boxed because `map_err` hands over the box of Rhai.
+#[allow(clippy::boxed_local)]
 fn runtime_error(error: Box<EvalAltResult>) -> String {
     let mut inner = *error;
     let mut position = inner.position();

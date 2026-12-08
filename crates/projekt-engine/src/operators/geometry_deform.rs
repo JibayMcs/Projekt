@@ -225,7 +225,7 @@ fn recompute_normals(positions: &[[f32; 3]], reference: &[[f32; 3]], indices: &[
         })
         .collect();
     let mut sums = vec![[0.0f32; 3]; groups.len()];
-    for t in indices.chunks_exact(3) {
+    for t in indices.as_chunks::<3>().0 {
         let (a, b, c) = (t[0] as usize, t[1] as usize, t[2] as usize);
         let n = cross(sub(positions[b], positions[a]), sub(positions[c], positions[a]));
         for i in [a, b, c] {
@@ -303,7 +303,7 @@ pub(crate) fn perlin(p: [f32; 3], seed: u32) -> f32 {
     // Dot products of the gradients of the eight corners of the cell, indexed by bits (x, y, z).
     let corners: Vec<f32> = (0..8)
         .map(|k| {
-            let (dx, dy, dz) = ((k & 1) as i32, ((k >> 1) & 1) as i32, ((k >> 2) & 1) as i32);
+            let (dx, dy, dz) = (k & 1, (k >> 1) & 1, (k >> 2) & 1);
             corner([base[0] + dx, base[1] + dy, base[2] + dz], [f[0] - dx as f32, f[1] - dy as f32, f[2] - dz as f32], seed)
         })
         .collect();
@@ -346,7 +346,7 @@ impl Producer for Deform {
         let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
         let d = Deformation::from_params(&ctx.params, ctx.time);
         let mesh = deform(&input.mesh, &d);
-        Ok(Geometry::with_instances(Rc::new(mesh), input.instances.clone()).inheriting_from(&input))
+        Ok(Geometry::with_instances(Rc::new(mesh), input.instances.clone()).inheriting_from(input))
     }
 
     /// An animated noise or wave changes with time (the time, not the frame count, drives it).

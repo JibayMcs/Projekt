@@ -1295,7 +1295,7 @@ impl Engine {
         let mut output = Vec::with_capacity((l * h * 2) as usize);
         for y in 0..h {
             let row = &data[(y * aligned_row) as usize..][..row_bytes as usize];
-            for c in row.chunks_exact(2) {
+            for c in row.as_chunks::<2>().0 {
                 output.push(f16_to_f32(u16::from_le_bytes([c[0], c[1]])));
             }
         }

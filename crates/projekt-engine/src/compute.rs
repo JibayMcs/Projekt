@@ -134,13 +134,13 @@ mod tests {
         let size = 8 * 4 * 16;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("test.buffer"),
-            size: size,
+            size,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("test.readback"),
-            size: size,
+            size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });

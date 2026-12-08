@@ -107,7 +107,7 @@ pub fn read_stream(stream: Simple, tx: SyncSender<Vec<f32>>) -> Result<(), Strin
             .chunks_exact(channels * 4)
             .map(|frame| {
                 let sum: f32 = frame
-                    .chunks_exact(4)
+                    .as_chunks::<4>().0.iter()
                     .map(|s| f32::from_ne_bytes([s[0], s[1], s[2], s[3]]))
                     .sum();
                 sum / channels as f32

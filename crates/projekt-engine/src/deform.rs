@@ -345,6 +345,7 @@ pub struct ColorBlend {
 impl ColorBlend {
     /// New `(rgb, alpha)` of a point of color `original` whose source color is `source`; `rgb`
     /// is `None` when the color is left alone.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn apply(&self, original: [f32; 4], source: Option<[f32; 4]>) -> (Option<[f32; 3]>, f32) {
         let alpha = original[3] * self.alpha;
         let Some(s) = source else { return (None, alpha) };

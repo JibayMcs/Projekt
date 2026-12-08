@@ -94,7 +94,7 @@ impl GpuTimer {
         });
         let resolution = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("projekt.timing.resolve"),
-            size: size,
+            size,
             usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
@@ -102,7 +102,7 @@ impl GpuTimer {
             .map(|_| Slot {
                 readback: device.create_buffer(&wgpu::BufferDescriptor {
                     label: Some("projekt.timing.readback"),
-                    size: size,
+                    size,
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
@@ -245,7 +245,7 @@ impl GpuTimer {
             let n = markers(nodes.len(), t.previews);
             let time: Vec<u64> = {
                 match t.readback.slice(0..(n * wgpu::QUERY_SIZE as usize) as u64).get_mapped_range() {
-                    Ok(view) => view.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().expect("8 bytes"))).collect(),
+                    Ok(view) => view.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect(),
                     Err(_) => Vec::new(),
                 }
             };

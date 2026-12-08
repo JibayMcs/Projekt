@@ -155,6 +155,7 @@ struct Find {
     current: usize,
     focus_query: bool,
     /// Matches of `query` in the text of a revision, computed once per revision.
+    #[allow(clippy::type_complexity)]
     matches: Option<(u64, String, Arc<[(usize, usize)]>)>,
 }
 

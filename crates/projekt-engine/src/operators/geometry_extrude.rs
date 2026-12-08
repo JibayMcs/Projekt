@@ -327,7 +327,7 @@ fn groups(contours: &[Vec<P2>]) -> Vec<Group> {
         })
         .collect();
     let mut result = Vec::new();
-    for (i, outer) in oriented.iter().enumerate().filter(|(i, _)| depth[*i] % 2 == 0) {
+    for (i, outer) in oriented.iter().enumerate().filter(|(i, _)| depth[*i].is_multiple_of(2)) {
         let mut rings = vec![outer.clone()];
         for (j, hole) in oriented.iter().enumerate() {
             if depth[j] == depth[i] + 1 && inside(outer, hole[0]) {
@@ -410,7 +410,7 @@ fn build(groups: &[Group], p: &ExtrudeParams, bevel: f32) -> Option<Mesh> {
                 let u = if front { (q[0] - lo[0]) / reference } else { (hi[0] - q[0]) / reference };
                 vertices.push(Vertex { position: [q[0], q[1], z], normal: [0.0, 0.0, nz], uv: [u, (hi[1] - q[1]) / reference] });
             }
-            for t in triangles.chunks_exact(3) {
+            for t in triangles.as_chunks::<3>().0 {
                 if front {
                     indices.extend([base + t[0], base + t[1], base + t[2]]);
                 } else {
@@ -510,7 +510,7 @@ pub(crate) mod tests {
     /// Number of triangles whose geometric normal opposes the average of their vertex normals.
     pub(crate) fn inward_triangles(m: &Mesh) -> usize {
         let mut bad = 0;
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize]);
             let u = [b.position[0] - a.position[0], b.position[1] - a.position[1], b.position[2] - a.position[2]];
             let v = [c.position[0] - a.position[0], c.position[1] - a.position[1], c.position[2] - a.position[2]];
@@ -568,7 +568,7 @@ pub(crate) mod tests {
         assert_eq!(inward_triangles(&m), 0);
         // Area of the front cap: 16 - 1.
         let mut area = 0.0;
-        for t in m.indices.chunks_exact(3) {
+        for t in m.indices.as_chunks::<3>().0 {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| m.vertices[i as usize].position);
             if a[2] > 0.49 && b[2] > 0.49 && c[2] > 0.49 {
                 area += ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * 0.5;
@@ -581,9 +581,9 @@ pub(crate) mod tests {
     fn concave_polygon_is_triangulated_completely() {
         // An L shape: area 3.
         let l = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [1.0, 1.0], [1.0, 2.0], [0.0, 2.0]];
-        let t = triangulate(&[l.clone()]);
+        let t = triangulate(std::slice::from_ref(&l));
         assert_eq!(t.len(), 4 * 3);
-        let area: f32 = t.chunks_exact(3).map(|c| {
+        let area: f32 = t.as_chunks::<3>().0.iter().map(|c| {
             let [a, b, d] = [c[0], c[1], c[2]].map(|i| l[i as usize]);
             cross2(sub(b, a), sub(d, a)) * 0.5
         }).sum();

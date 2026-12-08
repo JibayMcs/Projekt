@@ -174,13 +174,14 @@ pub fn pack(stack: &[Deformer]) -> Result<Vec<u32>, StackTooDeep> {
     }
     let mut out = vec![0u32; HEADER_WORDS + effective.len() * RECORD_WORDS];
     out[0] = effective.len() as u32;
-    for (d, record) in effective.into_iter().zip(out[HEADER_WORDS..].chunks_exact_mut(RECORD_WORDS)) {
+    for (d, record) in effective.into_iter().zip(out[HEADER_WORDS..].as_chunks_mut::<RECORD_WORDS>().0) {
         pack_record(d, record);
     }
     Ok(out)
 }
 
 /// True for a deformer that changes no point (the same tests as [`Deformer::apply_point`]).
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn is_identity(d: &Deformer) -> bool {
     match d {
         Deformer::Noise { noise, .. } => noise.is_identity(),
@@ -761,7 +762,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         rx.recv().unwrap().unwrap();
         let data = readback.slice(..).get_mapped_range().unwrap();
         let v: &[f32] = bytemuck::cast_slice(&data);
-        v.chunks_exact(12)
+        v.as_chunks::<12>().0.iter()
             .map(|c| GpuPoint { position: [c[0], c[1], c[2]], color: [c[4], c[5], c[6], c[7]], scale: c[8], opacity: c[9] })
             .collect()
     }
