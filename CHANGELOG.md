@@ -4,7 +4,7 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
-## [Unreleased]
+## [0.11.0] - 2026-12-08
 
 Cette version ouvre Projekt au pilotage de spectacle (cues, lumières, manettes, réseau), enrichit la 3D et ajoute des nœuds pour les canaux, les images et la structure des projets. Chaque sujet a sa page dans le guide.
 
