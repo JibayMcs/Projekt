@@ -1,9 +1,10 @@
 //! `--bench`: reproducible, windowless measurement of the evaluation cost of a project (see
 //! `docs/dev/performance.md`).
 //!
-//! The load is that of the editor with every preview animated ([`PreviewMode::All`]): each frame
-//! evaluates all the nodes of the project, outputs included, while a simulated Ableton transport
-//! plays. The project time advances by 1/60 s per frame, whatever the frames actually cost, so
+//! The load is that of the editor in a preview mode (`--preview-mode`, [`PreviewMode::All`] by
+//! default: each frame evaluates all the nodes of the project), while a simulated Ableton
+//! transport plays, with every node on screen and nothing selected, hovered or pinned (see
+//! [`Editor`]). The project time advances by 1/60 s per frame, whatever the frames actually cost, so
 //! two runs evaluate the same instants. The GPU work of a frame is finished before the next one
 //! starts: frames never pile up and each GPU measurement belongs to its frame.
 //!
@@ -26,7 +27,7 @@ use projekt_mcp::{LINK_SLOTS, LinkSlot, LinkSource, SimulationOptions};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::preview_modes::{self, PreviewMode, Situation};
+use crate::preview_modes::{self, FirstImages, PERIOD_PREVIEWS, PreviewMode, Situation};
 use crate::simulation::{self, DEFAULT_BPM, LinkSimulation};
 
 /// Frame rate of the simulated clock.
@@ -62,10 +63,8 @@ pub struct BenchOptions {
     pub position: f64,
     /// Tempo, simulated Projekt Link slots and warmup.
     pub simulation: SimulationOptions,
-    /// Load measured (`--previews`): every preview animated ([`PreviewMode::All`], the default),
-    /// or the outputs alone ([`PreviewMode::Output`] with no thumbnail on screen, the load of a
-    /// projector or an export).
-    pub previews: PreviewMode,
+    /// Preview mode of the editor whose load is measured (`--preview-mode`).
+    pub preview_mode: PreviewMode,
 }
 
 /// Average, 95th percentile and maximum, in milliseconds.
@@ -153,9 +152,10 @@ pub struct Report {
     pub bpm: f64,
     /// Transport position of the first measured frame, in quarter notes.
     pub position: f64,
-    /// Load measured: `all` (every preview animated) or `output` (see [`BenchOptions::previews`]).
+    /// Preview mode measured (see [`BenchOptions::preview_mode`]).
     pub previews: &'static str,
-    /// Nodes of the project, and those evaluated at each frame.
+    /// Nodes of the project, and those asked to the engine at the last frame (it adds their
+    /// dependencies).
     pub nodes_total: usize,
     pub nodes_targeted: usize,
     pub cpu: Cpu,
@@ -184,7 +184,7 @@ pub fn parse(args: &[&str]) -> Result<BenchOptions, String> {
         json: None,
         position: 0.0,
         simulation: SimulationOptions::default(),
-        previews: PreviewMode::All,
+        preview_mode: PreviewMode::All,
     };
     let mut it = args[1..].iter().copied();
     while let Some(option) = it.next() {
@@ -204,12 +204,9 @@ pub fn parse(args: &[&str]) -> Result<BenchOptions, String> {
             "--bpm" => options.simulation.bpm = Some(crate::cli::bpm_parsed(it.next())?),
             "--link-slot" => crate::cli::link_slot_parsed(it.next(), &mut options.simulation.link_slots)?,
             "--warmup" => options.simulation.warmup = Some(crate::cli::warmup_parsed(it.next())?),
-            "--previews" => {
-                options.previews = match it.next() {
-                    Some("all") => PreviewMode::All,
-                    Some("output") => PreviewMode::Output,
-                    _ => return Err(t!("cli.bench.error.previews")),
-                }
+            // `--previews` is the former name of the option.
+            "--preview-mode" | "--previews" => {
+                options.preview_mode = it.next().and_then(PreviewMode::from_name).ok_or_else(|| t!("cli.bench.error.preview_mode"))?;
             }
             other => return Err(t!("cli.error.unknown_option", option = other)),
         }
@@ -224,30 +221,69 @@ fn size_parsed(value: &str) -> Option<(u32, u32)> {
     Some((side(w)?, side(h)?))
 }
 
-/// The nodes evaluated at each frame: what the editor computes in `mode` (every preview animated,
-/// or the outputs alone with no thumbnail on screen), minus the nodes that would send the frames
-/// outside (sharing outputs, recording, MIDI, OSC).
-fn targets(graph: &Graph, mode: PreviewMode) -> Vec<NodeId> {
-    let all: Vec<NodeId> = graph.nodes().map(|n| n.id).collect();
-    let outputs: Vec<NodeId> = graph.nodes().filter(|n| n.kind == "output.screen").map(|n| n.id).collect();
-    let visible = if mode == PreviewMode::All { all.as_slice() } else { &[] };
-    let needs = preview_modes::needs(&Situation {
-        mode,
-        all: &all,
-        outputs: &outputs,
-        visible,
-        without_image: &[],
-        selection: &[],
-        hover: None,
-        pinned: &BTreeSet::new(),
-    });
-    let silent = |id: &NodeId| {
-        graph.node(*id).is_some_and(|n| {
-            let kind = n.kind.as_str();
-            !crate::share_input::SENDING_KINDS.contains(&kind) && !NETWORK_KINDS.contains(&kind)
+/// The node selection of the editor, frame after frame: the same [`preview_modes::needs`] as the
+/// application, with every node on screen and nothing selected, hovered or pinned, minus the
+/// nodes that would send the frames outside (sharing outputs, recording, MIDI, OSC).
+struct Editor {
+    mode: PreviewMode,
+    all: Vec<NodeId>,
+    outputs: Vec<NodeId>,
+    content: u64,
+    first_images: FirstImages,
+    /// Project time of the last update of the animated previews.
+    previews_at: Option<f64>,
+}
+
+impl Editor {
+    fn new(graph: &Graph, mode: PreviewMode) -> Self {
+        let outputs = graph
+            .nodes()
+            .filter(|n| n.kind == "output.screen" || crate::share_input::SENDING_KINDS.contains(&n.kind.as_str()))
+            .map(|n| n.id)
+            .collect();
+        Self {
+            mode,
+            all: graph.nodes().map(|n| n.id).collect(),
+            outputs,
+            content: preview_modes::content_key(graph),
+            first_images: FirstImages::default(),
+            previews_at: None,
+        }
+    }
+
+    /// The nodes to evaluate at project time `time`.
+    fn targets(&mut self, graph: &Graph, engine: &Engine, time: f64) -> Vec<NodeId> {
+        let without_image = self.first_images.pending(graph, engine, &self.all, self.content, Instant::now());
+        let needs = preview_modes::needs(&Situation {
+            mode: self.mode,
+            all: &self.all,
+            outputs: &self.outputs,
+            visible: &self.all,
+            without_image: &without_image,
+            selection: &[],
+            hover: None,
+            pinned: &BTreeSet::new(),
+        });
+        let mut targets = needs.continuous;
+        // The tolerance keeps one frame in two at 60 fps, as the editor does.
+        if self.previews_at.is_none_or(|at| time - at >= PERIOD_PREVIEWS.as_secs_f64() - 1e-3) {
+            self.previews_at = Some(time);
+            targets.extend(needs.animated);
+        }
+        // A node that sends outside is not run, what it reads is: the editor computes it.
+        let kind = |id: NodeId| graph.node(id).map_or("", |n| n.kind.as_str());
+        let silent = |id: NodeId| !crate::share_input::SENDING_KINDS.contains(&kind(id)) && !NETWORK_KINDS.contains(&kind(id));
+        let upstream: Vec<NodeId> = targets
+            .iter()
+            .filter(|id| !silent(**id))
+            .flat_map(|id| {
+            let linked = graph.effective_input_ports(*id).into_values().map(|p| p.node);
+            linked.chain(graph.node(*id).into_iter().flat_map(|n| n.bindings.values().map(|b| b.source)))
         })
-    };
-    needs.continuous.into_iter().filter(silent).collect()
+        .collect();
+        targets.extend(upstream);
+        targets.into_iter().filter(|id| silent(*id)).collect()
+    }
 }
 
 /// The simulated session: a playing transport dated on the engine's offline clock.
@@ -282,15 +318,19 @@ fn wait_gpu(engine: &Engine) -> Result<(), String> {
 }
 
 /// Loads the media (first video frames, audio files) at `time`, without advancing it.
-fn load_media(engine: &mut Engine, graph: &Graph, session: &Session, time: f64, targets: &[NodeId]) -> Result<(), String> {
+fn load_media(engine: &mut Engine, graph: &Graph, session: &Session, time: f64, editor: &mut Editor) -> Result<(), String> {
     let players = simulation::players(graph);
     let started = Instant::now();
     loop {
         session.set(engine, time);
-        engine.evaluate(graph, time as f32, targets).map_err(|e| e.to_string())?;
+        let targets = editor.targets(graph, engine, time);
+        engine.evaluate(graph, time as f32, &targets).map_err(|e| e.to_string())?;
         wait_gpu(engine)?;
         let mut waiting = engine.awaiting_data();
-        waiting.extend(players.iter().filter(|&&p| engine.error(p).is_none() && simulation::player_duration(engine, p).is_none()));
+        // A player the mode never computes loads nothing: it is not waited for.
+        waiting.extend(
+            players.iter().filter(|&&p| engine.evaluated(p) && engine.error(p).is_none() && simulation::player_duration(engine, p).is_none()),
+        );
         if waiting.is_empty() {
             return Ok(());
         }
@@ -322,17 +362,18 @@ pub fn run(graph: &Graph, folder: Option<&Path>, options: &BenchOptions) -> Resu
     // Offline: the players follow the project time, nothing is recorded or sent to Live.
     engine.set_offline(true);
     let session = Session { link, bpm, origin: engine.offline_origin() };
-    let targets = targets(graph, options.previews);
+    let mut editor = Editor::new(graph, options.preview_mode);
 
     let fps = f64::from(BENCH_FPS);
     let start = options.position * 60.0 / bpm;
     let warmup = (options.simulation.warmup.unwrap_or(DEFAULT_WARMUP) * fps).round() as u32;
     // The warmup ends where the measurement starts (before the song, if it starts at position 0).
     let first = start - f64::from(warmup) / fps;
-    load_media(&mut engine, graph, &session, first, &targets)?;
+    load_media(&mut engine, graph, &session, first, &mut editor)?;
     for k in 0..warmup {
         let time = first + f64::from(k) / fps;
         session.set(&mut engine, time);
+        let targets = editor.targets(graph, &engine, time);
         engine.evaluate(graph, time as f32, &targets).map_err(|e| e.to_string())?;
         wait_gpu(&engine)?;
     }
@@ -347,9 +388,12 @@ pub fn run(graph: &Graph, folder: Option<&Path>, options: &BenchOptions) -> Resu
     // Sum, maximum and count of the recomputations of each node.
     let mut costs: BTreeMap<NodeId, TimeStats> = BTreeMap::new();
     let mut recomputations: BTreeMap<NodeId, usize> = BTreeMap::new();
+    let mut targeted = 0;
     for k in 0..frames {
         let time = start + f64::from(k) / fps;
         session.set(&mut engine, time);
+        let targets = editor.targets(graph, &engine, time);
+        targeted = targets.len();
         let begun = Instant::now();
         let report = engine.evaluate(graph, time as f32, &targets).map_err(|e| e.to_string())?;
         evaluation.push(begun.elapsed());
@@ -413,9 +457,9 @@ pub fn run(graph: &Graph, folder: Option<&Path>, options: &BenchOptions) -> Resu
         warmup_frames: warmup,
         bpm,
         position: options.position,
-        previews: if options.previews == PreviewMode::All { "all" } else { "output" },
+        previews: options.preview_mode.name(),
         nodes_total: graph.nodes().count(),
-        nodes_targeted: targets.len(),
+        nodes_targeted: targeted,
         cpu: Cpu {
             evaluation_ms: Distribution::of(&evaluation).unwrap_or_default(),
             nodes_ms: Distribution::of(&in_nodes).unwrap_or_default(),
@@ -799,11 +843,14 @@ mod tests {
         let options = parse(&["p.projekt", "--frames", "120", "--size", "640x360", "--json", "o.json", "--position", "64"]).unwrap();
         assert_eq!((options.frames, options.size, options.position), (120, Some((640, 360)), 64.0));
         assert_eq!(options.json, Some("o.json".into()));
-        assert_eq!(options.previews, PreviewMode::All);
-        assert_eq!(parse(&["p", "--previews", "output"]).unwrap().previews, PreviewMode::Output);
+        assert_eq!(options.preview_mode, PreviewMode::All);
+        for mode in PreviewMode::ALL {
+            assert_eq!(parse(&["p", "--preview-mode", mode.name()]).unwrap().preview_mode, mode);
+        }
+        assert_eq!(parse(&["p", "--previews", "output"]).unwrap().preview_mode, PreviewMode::Output);
         for bad in [
-            &["p", "--previews", "hover"][..],
-            &["p", "--previews"],
+            &["p", "--preview-mode", "fast"][..],
+            &["p", "--preview-mode"],
             &[][..],
             &["--frames", "3"],
             &["p", "--frames", "0"],

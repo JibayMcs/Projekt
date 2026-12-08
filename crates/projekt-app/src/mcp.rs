@@ -199,13 +199,18 @@ impl Host for McpHost<'_> {
     }
 
     fn errors(&mut self) -> ErrorReport {
+        let frozen = self.settings.as_deref().is_some_and(|s| s.mode == PreviewMode::Frozen);
         let Some(engine) = self.engine.as_deref_mut() else {
             return ErrorReport { errors: vec![], note: Some(WITHOUT_GPU.into()) };
         };
-        // Evaluate the nodes as on every frame, so the errors are up to date.
+        // Evaluate the nodes so the errors are up to date. When previews are frozen, only those
+        // not walked since the graph changed: the others keep their state.
         let graph = self.project.history.graph();
-        let ids: Vec<NodeId> = graph.nodes().map(|n| n.id).collect();
-        if let Err(e) = engine.evaluate(graph, self.time, &ids) {
+        let ids: Vec<NodeId> =
+            graph.nodes().map(|n| n.id).filter(|n| !frozen || !(graph.is_structural(*n) || engine.up_to_date(graph, *n))).collect();
+        if !ids.is_empty()
+            && let Err(e) = engine.evaluate(graph, self.time, &ids)
+        {
             return ErrorReport { errors: vec![], note: Some(e.to_string()) };
         }
         let errors = graph

@@ -189,6 +189,8 @@ struct NodeState {
     /// The last evaluation left the moving preview undrawn (nobody looked at it, see
     /// [`Operator::animated_preview`]): it is drawn as soon as someone does, even at the same instant.
     preview_stale: bool,
+    /// Graph revision of the last evaluation that walked the node, see [`Engine::up_to_date`].
+    revision: u64,
 }
 
 /// A node whose evaluation ran out of GPU memory. It stays in error (and is not evaluated
@@ -281,6 +283,7 @@ impl NodeState {
             gpu: None,
             out_of_memory: None,
             preview_stale: false,
+            revision: 0,
         }
     }
 }
@@ -627,6 +630,17 @@ impl Engine {
             .filter(|(_, e)| e.error.is_none() && e.operator.as_ref().is_some_and(|o| !o.ready()))
             .map(|(id, _)| *id)
             .collect()
+    }
+
+    /// True once the node has been computed.
+    pub fn evaluated(&self, node: NodeId) -> bool {
+        self.states.get(&node).is_some_and(|e| e.evaluated)
+    }
+
+    /// True if an evaluation has walked the node (computed or reused it) since the last change
+    /// of `graph`: its error and warning describe the current graph.
+    pub fn up_to_date(&self, graph: &Graph, node: NodeId) -> bool {
+        self.states.get(&node).is_some_and(|e| e.evaluated && e.revision == graph.revision())
     }
 
     /// Non-blocking warning of the node (channel of a binding not found: the parameter then
@@ -1007,6 +1021,7 @@ impl Engine {
             }
             let signature = h.finish();
             state.warning = warning;
+            state.revision = graph.revision();
             state.resolved = resolved.clone();
             // Out of GPU memory and nothing changed since: the node stays in error, no retry.
             if blocked_by_memory(&state, signature, self.memory_epoch) {
