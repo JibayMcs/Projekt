@@ -4040,6 +4040,7 @@ dependencies = [
  "ureq",
  "wgpu",
  "winresource",
+ "zbus",
  "zip",
 ]
 
