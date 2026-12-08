@@ -55,6 +55,7 @@ use crate::bindings::{Binding, BindingKind};
 use crate::compute::ComputePipeline;
 use crate::deform_gpu::{MAX_PACKED_WORDS, deform_wgsl};
 use crate::geometry::Geometry;
+use crate::pass_cache::SlotList;
 use crate::render3d::{Camera, Mat4, Render3dPipeline, multiply};
 use crate::splats::SplatCloud;
 
@@ -673,25 +674,27 @@ impl Workspace {
 
     /// Sorts the first `counter[0]` pairs of `pairs[0]` by key (result in `pairs[0]`) and writes
     /// the draw arguments.
-    fn order_by_key(&self, device: &wgpu::Device, encoder: &mut wgpu::CommandEncoder, k: &Kernels) {
+    fn order_by_key(&self, slots: &mut SlotList, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, k: &Kernels) {
+        let mut run = |pipeline: &ComputePipeline, bindings: &[Binding<'_>], groups: [u32; 3]| {
+            let binding = pipeline.bind(slots, device, queue, bindings);
+            pipeline.record(encoder, &binding, groups);
+        };
         let entries = 256 * self.tiles;
         let blocks = entries.div_ceil(SCAN_BLOCK);
         for pass in 0..4u32 {
             let (input, output) = (&self.pairs[(pass % 2) as usize], &self.pairs[((pass + 1) % 2) as usize]);
             let uniforms = [self.tiles, pass * 8, blocks, entries];
             let u = bytemuck::cast_slice(&uniforms);
-            k.histogram.execute(
-                device,
-                encoder,
+            run(
+                &k.histogram,
                 &[Binding::Uniform(u), Binding::Storage(input), Binding::Storage(&self.counter), Binding::Storage(&self.hist)],
                 groups(self.tiles),
             );
-            k.reduce.execute(device, encoder, &[Binding::Uniform(u), Binding::Storage(&self.hist)], groups(blocks));
-            k.blocks.execute(device, encoder, &[Binding::Uniform(u), Binding::Storage(&self.hist)], [1, 1, 1]);
-            k.add.execute(device, encoder, &[Binding::Uniform(u), Binding::Storage(&self.hist)], groups(blocks));
-            k.scatter.execute(
-                device,
-                encoder,
+            run(&k.reduce, &[Binding::Uniform(u), Binding::Storage(&self.hist)], groups(blocks));
+            run(&k.blocks, &[Binding::Uniform(u), Binding::Storage(&self.hist)], [1, 1, 1]);
+            run(&k.add, &[Binding::Uniform(u), Binding::Storage(&self.hist)], groups(blocks));
+            run(
+                &k.scatter,
                 &[
                     Binding::Uniform(u),
                     Binding::Storage(input),
@@ -702,7 +705,7 @@ impl Workspace {
                 groups(self.tiles),
             );
         }
-        k.args.execute(device, encoder, &[Binding::Storage(&self.counter)], [1, 1, 1]);
+        run(&k.args, &[Binding::Storage(&self.counter)], [1, 1, 1]);
     }
 }
 
@@ -721,6 +724,10 @@ struct Entry {
     instance_capacity: usize,
     sorted: Option<u64>,
     used: bool,
+    /// Reused bind groups of the preprocessing and sort passes, and of the draw. Two lists:
+    /// a still view draws without sorting.
+    ordering_passes: SlotList,
+    draw_passes: SlotList,
 }
 
 /// Words per instance in the instance buffer: the view matrix (16), the color (4) and the
@@ -854,6 +861,8 @@ impl SplatRenderer {
                     instance_capacity: 1,
                     sorted: None,
                     used: false,
+                    ordering_passes: SlotList::default(),
+                    draw_passes: SlotList::default(),
                 });
                 self.entries.len() - 1
             }
@@ -918,9 +927,11 @@ impl SplatRenderer {
         let work = &entry.work;
         let up = &entry.uploaded;
         encoder.clear_buffer(&work.counter, 0, None);
-        kernels.preprocess.execute(
+        entry.ordering_passes.restart();
+        let binding = kernels.preprocess.bind(
+            &mut entry.ordering_passes,
             device,
-            encoder,
+            queue,
             &[
                 Binding::Uniform(bytemuck::cast_slice(&params)),
                 Binding::Storage(&up.base),
@@ -932,24 +943,33 @@ impl SplatRenderer {
                 Binding::Storage(&work.pairs[0]),
                 Binding::Storage(&work.counter),
             ],
-            groups(total.div_ceil(256)),
         );
-        work.order_by_key(device, encoder, &kernels);
+        kernels.preprocess.record(encoder, &binding, groups(total.div_ceil(256)));
+        work.order_by_key(&mut entry.ordering_passes, device, queue, encoder, &kernels);
         Ok(Some(index))
     }
 
     /// Draws a prepared entry into the open scene pass with the splat pipeline (see
     /// [`draw_source`] and [`DRAW_BINDINGS`]).
-    pub(crate) fn draw(&self, index: usize, device: &wgpu::Device, pass: &mut wgpu::RenderPass<'_>, pipeline: &Render3dPipeline, viewport: [u32; 2]) {
-        let e = &self.entries[index];
+    pub(crate) fn draw(
+        &mut self,
+        index: usize,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &Render3dPipeline,
+        viewport: [u32; 2],
+    ) {
+        let e = &mut self.entries[index];
         let uniforms = [viewport[0] as f32, viewport[1] as f32, 0.0, 0.0];
-        pipeline.draw_indirect_into(
+        e.draw_passes.restart();
+        let binding = pipeline.bind(
+            &mut e.draw_passes,
             device,
-            pass,
+            queue,
             &[Binding::Uniform(bytemuck::cast_slice(&uniforms)), Binding::Storage(&e.work.projected), Binding::Storage(&e.work.pairs[0])],
-            &e.work.counter,
-            16,
         );
+        pipeline.draw_indirect_bound(pass, &binding, &e.work.counter, 16);
     }
 }
 
@@ -1038,7 +1058,7 @@ mod tests {
             queue.write_buffer(&work.pairs[0], 0, bytemuck::cast_slice(&pairs));
             queue.write_buffer(&work.counter, 0, bytemuck::cast_slice(&[count, 0, 0, 0, 0, 0, 0, 0]));
             let mut enc = device.create_command_encoder(&Default::default());
-            work.order_by_key(device, &mut enc, &kernels);
+            work.order_by_key(&mut SlotList::default(), device, queue, &mut enc, &kernels);
             let size = u64::from(count) * 8;
             let readback = device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,

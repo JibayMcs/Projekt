@@ -6,6 +6,7 @@
 
 use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
 use crate::fullscreen::clean_error;
+use crate::pass_cache::SlotList;
 
 /// Compute pipeline and its binding layout.
 pub struct ComputePipeline {
@@ -58,12 +59,23 @@ impl ComputePipeline {
         groups: [u32; 3],
     ) {
         let binding = bind_group(device, &self.layout, &self.types, bindings);
+        self.record(encoder, &binding, groups);
+    }
+
+    /// Like the bind group of [`execute`](Self::execute), reused from the next slot of `slots`.
+    pub(crate) fn bind(&self, slots: &mut SlotList, device: &wgpu::Device, queue: &wgpu::Queue, bindings: &[Binding<'_>]) -> wgpu::BindGroup {
+        assert_eq!(self.types.len(), bindings.len(), "number of bindings differs from the pipeline's");
+        slots.bind(device, queue, &self.layout, bindings)
+    }
+
+    /// Encodes the compute pass with a bind group of [`bind`](Self::bind).
+    pub(crate) fn record(&self, encoder: &mut wgpu::CommandEncoder, binding: &wgpu::BindGroup, groups: [u32; 3]) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("projekt.compute_pass"),
             timestamp_writes: None,
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &binding, &[]);
+        pass.set_bind_group(0, binding, &[]);
         pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
     }
 }

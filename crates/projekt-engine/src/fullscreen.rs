@@ -17,7 +17,9 @@
 
 use std::marker::PhantomData;
 
+use crate::bindings::Binding;
 use crate::operator::{Context, Operator, Params, OpResult};
+use crate::pass_cache::SlotList;
 
 /// Uniforms of a fullscreen operator (`u` in WGSL), 6 x vec4<f32>.
 #[repr(C)]
@@ -207,36 +209,24 @@ impl FullscreenPipeline {
         }
     }
 
-    /// Encodes a pass that draws the fullscreen triangle into `target`.
+    /// Encodes a pass that draws the fullscreen triangle into `target`. The uniform buffer and
+    /// the bind group come from the next slot of `slots`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
+        slots: &mut SlotList,
         sampler: &wgpu::Sampler,
         target: &wgpu::TextureView,
         uniforms: &Uniforms,
         textures: &[&wgpu::TextureView],
     ) {
-        use wgpu::util::DeviceExt;
         assert_eq!(textures.len(), self.nb_textures, "number of textures differs from the pipeline's");
-        // One buffer per pass: several passes of the same frame each keep their own values.
-        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("projekt.uniforms"),
-            contents: bytemuck::bytes_of(uniforms),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let mut inputs = vec![
-            wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() },
-            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) },
-        ];
-        for (i, t) in textures.iter().enumerate() {
-            inputs.push(wgpu::BindGroupEntry { binding: 2 + i as u32, resource: wgpu::BindingResource::TextureView(t) });
-        }
-        let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("projekt.binding"),
-            layout: &self.layout,
-            entries: &inputs,
-        });
+        let mut inputs = vec![Binding::Uniform(bytemuck::bytes_of(uniforms)), Binding::Sampler(sampler)];
+        inputs.extend(textures.iter().map(|t| Binding::Texture(t)));
+        let binding = slots.bind(device, queue, &self.layout, &inputs);
         fullscreen_pass(encoder, target, wgpu::Color::TRANSPARENT, Some((&self.pipeline, &binding)));
     }
 }

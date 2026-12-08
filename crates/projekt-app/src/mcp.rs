@@ -15,7 +15,7 @@ use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
     BatchResult, Bridge, CommandError, ErrorReport, GraphState, HistoryResult, Host, McpCommand, McpServer, NodeChannels, NodeError,
-    PreviewRequest, PreviewState, SnapshotRequest, SubtitlesRequest, TransportRequest, apply_commands, bounded_png, channels_report, redo_from_mcp,
+    PreviewRequest, PreviewState, Reply, SnapshotRequest, SubtitlesRequest, TransportRequest, apply_commands, bounded_png, channels_report, redo_from_mcp,
     start_with_wakeup, undo_from_mcp,
 };
 use serde_json::{Value, json};
@@ -161,6 +161,25 @@ fn output_by_default(graph: &projekt_graph::Graph) -> Option<NodeId> {
     graph.nodes().find(|n| n.kind == "output.screen").map(|n| n.id)
 }
 
+impl McpHost<'_> {
+    /// Brings the node a snapshot looks at up to date and returns it.
+    fn evaluate_for_snapshot(&mut self, node: Option<NodeId>) -> Result<NodeId, String> {
+        let Some(engine) = self.engine.as_deref_mut() else { return Err(WITHOUT_GPU.into()) };
+        let graph = self.project.history.graph();
+        let target = match node {
+            Some(n) if graph.node(n).is_some() => n,
+            Some(n) => return Err(format!("node {} not found", n.0)),
+            None => output_by_default(graph)
+                .ok_or("the project has no output.screen node: give the node to look at (node)")?,
+        };
+        engine.evaluate(graph, self.time, &[target]).map_err(|e| e.to_string())?;
+        if let Some(e) = engine.error(target) {
+            return Err(format!("node in error: {e}"));
+        }
+        Ok(target)
+    }
+}
+
 impl Host for McpHost<'_> {
     fn graph(&mut self) -> GraphState {
         GraphState {
@@ -226,21 +245,26 @@ impl Host for McpHost<'_> {
     }
 
     fn snapshot(&mut self, node: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String> {
-        let Some(engine) = self.engine.as_deref_mut() else { return Err(WITHOUT_GPU.into()) };
-        let graph = self.project.history.graph();
-        let target = match node {
-            Some(n) if graph.node(n).is_some() => n,
-            Some(n) => return Err(format!("node {} not found", n.0)),
-            None => output_by_default(graph)
-                .ok_or("the project has no output.screen node: give the node to look at (node)")?,
-        };
-        engine.evaluate(graph, self.time, &[target]).map_err(|e| e.to_string())?;
-        if let Some(e) = engine.error(target) {
-            return Err(format!("node in error: {e}"));
-        }
+        let target = self.evaluate_for_snapshot(node)?;
+        let Some(engine) = self.engine.as_deref() else { return Err(WITHOUT_GPU.into()) };
         let image = engine.read_rgba8(target).map_err(|e| e.to_string())?;
         bounded_png(&image, max_size)
     }
+
+    /// The interface never waits for the GPU: the image is collected a frame or more later.
+    fn snapshot_deferred(&mut self, node: Option<NodeId>, max_size: u32) -> Reply {
+        let request = self.evaluate_for_snapshot(node).and_then(|target| {
+            let engine = self.engine.as_deref().ok_or(WITHOUT_GPU)?;
+            engine.request_rgba8(target).map_err(|e| e.to_string())
+        });
+        match request {
+            Err(e) => Reply::Ready(Err(e)),
+            Ok(mut request) => Reply::Later(Box::new(move || {
+                Some(request.try_take()?.map_err(|e| e.to_string()).and_then(|image| bounded_png(&image, max_size)))
+            })),
+        }
+    }
+
 
     fn undo(&mut self, force: bool) -> Result<HistoryResult, String> {
         self.commit_typing();

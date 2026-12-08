@@ -28,6 +28,8 @@ pub enum BindingKind {
 /// Bound resource, in the same order as the pipeline's [`BindingKind`]s.
 pub enum Binding<'a> {
     Uniform(&'a [u8]),
+    /// A uniform buffer the caller owns and writes itself, to share it between passes.
+    UniformBuffer(&'a wgpu::Buffer),
     Texture(&'a wgpu::TextureView),
     Sampler(&'a wgpu::Sampler),
     Storage(&'a wgpu::Buffer),
@@ -109,7 +111,7 @@ pub(crate) fn bind_group(
                 Binding::Uniform(_) => u.as_ref().expect("uniform buffer").as_entire_binding(),
                 Binding::Texture(v) | Binding::StorageTexture(v) => wgpu::BindingResource::TextureView(v),
                 Binding::Sampler(s) => wgpu::BindingResource::Sampler(s),
-                Binding::Storage(b) => b.as_entire_binding(),
+                Binding::UniformBuffer(b) | Binding::Storage(b) => b.as_entire_binding(),
             },
         })
         .collect();

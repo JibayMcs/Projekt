@@ -341,10 +341,12 @@ fn filter_binding_kinds() -> [BindingKind; 3] {
     ]
 }
 
+/// Records one compute pass of the estimation: pipeline, bindings, workgroups.
+type Dispatch<'a> = dyn FnMut(&ComputePipeline, &[Binding<'_>], [u32; 3]) + 'a;
+
 /// Downsamples `source` into `target` (luminance, average of blocks of `factor` pixels).
 fn downsample(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
+    run: &mut Dispatch<'_>,
     pipeline: &ComputePipeline,
     source: &wgpu::TextureView,
     target: &NodeTexture,
@@ -352,9 +354,8 @@ fn downsample(
 ) {
     let u = [factor as f32, 0.0, 0.0, 0.0];
     let groups = [target.width.div_ceil(8), target.height.div_ceil(8), 1];
-    pipeline.execute(
-        device,
-        encoder,
+    run(
+        pipeline,
         &[
             Binding::Uniform(bytemuck::bytes_of(&u)),
             Binding::Texture(source),
@@ -369,8 +370,7 @@ fn downsample(
 /// `fine`: refinement at 1/4; otherwise the motion stays at the 1/8 step (fast mode).
 #[allow(clippy::too_many_arguments)]
 fn encode_estimation(
-    device: &wgpu::Device,
-    encoder: &mut wgpu::CommandEncoder,
+    run: &mut Dispatch<'_>,
     pipelines: &EstimationPipelines,
     current: &wgpu::TextureView,
     previous: &wgpu::TextureView,
@@ -381,16 +381,14 @@ fn encode_estimation(
     smoothing: f32,
 ) {
     downsample(
-        device,
-        encoder,
+        run,
         &pipelines.downsample,
         current,
         &downsampled.eighth.current,
         8,
     );
     downsample(
-        device,
-        encoder,
+        run,
         &pipelines.downsample,
         previous,
         &downsampled.eighth.previous,
@@ -404,9 +402,8 @@ fn encode_estimation(
 
     // Coarse level: at 1/8, ±2 downsampled pixels.
     let u = [block as f32, 2.0, 8.0, 0.0];
-    pipelines.coarse.execute(
-        device,
-        encoder,
+    run(
+        &pipelines.coarse,
         &[
             Binding::Uniform(bytemuck::bytes_of(&u)),
             Binding::Texture(&downsampled.eighth.current.view),
@@ -419,16 +416,14 @@ fn encode_estimation(
     // Fine level: at 1/4, around the doubled coarse result (or the coarse result alone, in fast mode).
     let (c_fin, p_fin) = if let (true, Some(quarter)) = (fine, downsampled.quarter.as_ref()) {
         downsample(
-            device,
-            encoder,
+            run,
             &pipelines.downsample,
             current,
             &quarter.current,
             4,
         );
         downsample(
-            device,
-            encoder,
+            run,
             &pipelines.downsample,
             previous,
             &quarter.previous,
@@ -442,9 +437,8 @@ fn encode_estimation(
         )
     };
     let u = [block as f32, 0.0, 4.0, if fine { 1.0 } else { 0.0 }];
-    pipelines.refine.execute(
-        device,
-        encoder,
+    run(
+        &pipelines.refine,
         &[
             Binding::Uniform(bytemuck::bytes_of(&u)),
             Binding::Texture(c_fin),
@@ -456,9 +450,8 @@ fn encode_estimation(
     );
 
     let u = [smoothing, 0.0, 0.0, 0.0];
-    pipelines.smoothing.execute(
-        device,
-        encoder,
+    run(
+        &pipelines.smoothing,
         &[
             Binding::Uniform(bytemuck::bytes_of(&u)),
             Binding::Texture(&field.raw.view),
@@ -599,8 +592,7 @@ impl Operator for Datamosh {
                 if !key {
                     let pipelines = estimation.as_ref().expect("estimation pipelines");
                     encode_estimation(
-                        ctx.device,
-                        &mut *ctx.encoder,
+                        &mut |p, bindings, groups| ctx.compute(p, bindings, groups),
                         pipelines,
                         &input_out,
                         &input_prev,
@@ -1050,8 +1042,7 @@ mod tests {
                 let current = pattern_texture(device, e.queue(), W, H, dx, dy);
                 let mut enc = device.create_command_encoder(&Default::default());
                 encode_estimation(
-                    device,
-                    &mut enc,
+                    &mut |p, bindings, groups| p.execute(device, &mut enc, bindings, groups),
                     &pipelines,
                     &current,
                     &previous,
@@ -1164,8 +1155,7 @@ mod tests {
                         enc.write_timestamp(&queries, 2 * i);
                     }
                     encode_estimation(
-                        &device,
-                        &mut enc,
+                        &mut |p, bindings, groups| p.execute(&device, &mut enc, bindings, groups),
                         &pipelines,
                         &current,
                         &previous,

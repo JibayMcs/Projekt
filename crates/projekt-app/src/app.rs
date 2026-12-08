@@ -3166,7 +3166,9 @@ impl eframe::App for App {
     /// each request (see `mcp::launch_with_wakeup`).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let time = self.settings.clock.time(Instant::now());
-        if self.process_mcp(time) > 0 {
+        let handled = self.process_mcp(time);
+        // A snapshot is read back over the next frames: the loop keeps running until it is sent.
+        if handled > 0 || self.mcp.as_ref().is_some_and(|m| m.bridge.waiting()) {
             ctx.request_repaint();
         }
     }
