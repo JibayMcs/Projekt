@@ -338,8 +338,9 @@ fn session(lib: &Library, connection: LeapConnection, shared: &Mutex<Shared>, st
                     connected = true;
                     fps = e.framerate;
                     last_frame = Some(Instant::now());
-                    if !devices.contains(&msg.device_id) && devices.is_empty() {
-                        devices.push(msg.device_id);
+                    let device_id = msg.device_id;
+                    if !devices.contains(&device_id) && devices.is_empty() {
+                        devices.push(device_id);
                     }
                     if let Ok(mut s) = shared.lock() {
                         s.frame = Some(frame);

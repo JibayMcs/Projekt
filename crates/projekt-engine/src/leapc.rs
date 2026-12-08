@@ -14,6 +14,11 @@
 //! `interaction_box_size` and `interaction_box_center`, which the current header dropped:
 //! Projekt follows the current header. Only the fields read by Projekt matter, but every
 //! structure keeps the complete layout of the header.
+//!
+//! The header wraps every structure in `#pragma pack(1)` (on every platform): the structures
+//! are `#[repr(C, packed)]`, without padding, and their fields are copied before use, never
+//! borrowed. Sizes and offsets checked against the `LeapC.h` installed by Gemini 5.17.1
+//! (2026-12-08): a plain `repr(C)` read `pHands` 4 bytes too far and crashed on the first hand.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -75,7 +80,7 @@ pub const DEVICE_STATUS_PAUSED: u32 = 0x0000_0002;
 pub type LeapConnection = *mut c_void;
 
 /// `LEAP_VECTOR`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LeapVector {
     pub x: f32,
@@ -84,7 +89,7 @@ pub struct LeapVector {
 }
 
 /// `LEAP_QUATERNION`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LeapQuaternion {
     pub x: f32,
@@ -94,7 +99,7 @@ pub struct LeapQuaternion {
 }
 
 /// `LEAP_BONE`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LeapBone {
     /// Base of the bone, closer to the heart.
@@ -107,7 +112,7 @@ pub struct LeapBone {
 
 /// `LEAP_DIGIT`: `bones` is the union `{ metacarpal, proximal, intermediate, distal }`. The
 /// thumb has a zero length metacarpal.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LeapDigit {
     pub finger_id: i32,
@@ -116,7 +121,7 @@ pub struct LeapDigit {
 }
 
 /// `LEAP_PALM`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LeapPalm {
     pub position: LeapVector,
@@ -129,7 +134,7 @@ pub struct LeapPalm {
 }
 
 /// `LEAP_HAND`: `digits` is the union `{ thumb, index, middle, ring, pinky }`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LeapHand {
     pub id: u32,
@@ -149,7 +154,7 @@ pub struct LeapHand {
 }
 
 /// `LEAP_FRAME_HEADER`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapFrameHeader {
     pub reserved: *mut c_void,
@@ -159,7 +164,7 @@ pub struct LeapFrameHeader {
 }
 
 /// `LEAP_TRACKING_EVENT`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapTrackingEvent {
     pub info: LeapFrameHeader,
@@ -171,7 +176,7 @@ pub struct LeapTrackingEvent {
 }
 
 /// `LEAP_DEVICE_REF`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapDeviceRef {
     pub handle: *mut c_void,
@@ -179,7 +184,7 @@ pub struct LeapDeviceRef {
 }
 
 /// `LEAP_CONNECTION_EVENT`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapConnectionEvent {
     /// `eLeapServiceDisposition`.
@@ -187,7 +192,7 @@ pub struct LeapConnectionEvent {
 }
 
 /// `LEAP_DEVICE_EVENT`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapDeviceEvent {
     pub flags: u32,
@@ -197,7 +202,7 @@ pub struct LeapDeviceEvent {
 }
 
 /// `LEAP_DEVICE_STATUS_CHANGE_EVENT`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapDeviceStatusChangeEvent {
     pub device: LeapDeviceRef,
@@ -206,7 +211,7 @@ pub struct LeapDeviceStatusChangeEvent {
 }
 
 /// `LEAP_DEVICE_FAILURE_EVENT`.
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapDeviceFailureEvent {
     pub status: u32,
@@ -215,7 +220,7 @@ pub struct LeapDeviceFailureEvent {
 
 /// `LEAP_CONNECTION_MESSAGE`: `event` is the union of the event pointers, to read according to
 /// `type_` ([`event`]).
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct LeapConnectionMessage {
     pub size: u32,
@@ -348,22 +353,22 @@ mod tests {
         assert_eq!(offset_of!(LeapDigit, is_extended), 180);
         assert_eq!(size_of::<LeapPalm>(), 80);
         assert_eq!(offset_of!(LeapPalm, direction), 52);
-        assert_eq!(size_of::<LeapHand>(), 1088);
+        assert_eq!(size_of::<LeapHand>(), 1084);
         assert_eq!(offset_of!(LeapHand, visible_time), 16);
         assert_eq!(offset_of!(LeapHand, palm), 40);
         assert_eq!(offset_of!(LeapHand, digits), 120);
         assert_eq!(offset_of!(LeapHand, arm), 1040);
         assert_eq!(size_of::<LeapFrameHeader>(), 24);
-        assert_eq!(size_of::<LeapTrackingEvent>(), 56);
+        assert_eq!(size_of::<LeapTrackingEvent>(), 48);
         assert_eq!(offset_of!(LeapTrackingEvent, n_hands), 32);
-        assert_eq!(offset_of!(LeapTrackingEvent, p_hands), 40);
-        assert_eq!(offset_of!(LeapTrackingEvent, framerate), 48);
-        assert_eq!(size_of::<LeapDeviceRef>(), 16);
-        assert_eq!(size_of::<LeapDeviceEvent>(), 32);
-        assert_eq!(offset_of!(LeapDeviceEvent, status), 24);
-        assert_eq!(size_of::<LeapDeviceStatusChangeEvent>(), 24);
-        assert_eq!(size_of::<LeapDeviceFailureEvent>(), 16);
-        assert_eq!(size_of::<LeapConnectionMessage>(), 24);
+        assert_eq!(offset_of!(LeapTrackingEvent, p_hands), 36);
+        assert_eq!(offset_of!(LeapTrackingEvent, framerate), 44);
+        assert_eq!(size_of::<LeapDeviceRef>(), 12);
+        assert_eq!(size_of::<LeapDeviceEvent>(), 20);
+        assert_eq!(offset_of!(LeapDeviceEvent, status), 16);
+        assert_eq!(size_of::<LeapDeviceStatusChangeEvent>(), 20);
+        assert_eq!(size_of::<LeapDeviceFailureEvent>(), 12);
+        assert_eq!(size_of::<LeapConnectionMessage>(), 20);
         assert_eq!(offset_of!(LeapConnectionMessage, event), 8);
         assert_eq!(offset_of!(LeapConnectionMessage, device_id), 16);
     }
