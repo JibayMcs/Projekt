@@ -84,7 +84,7 @@ pub fn basis(s: &CameraSettings) -> (Vec3, Vec3, Vec3) {
 /// Settings of a camera at `position` looking along `forward`, its target `distance` ahead. The
 /// field of view and the roll come from `base`. A vertical direction is clamped to the
 /// elevation limit.
-pub fn from_pose(position: Vec3, forward: Vec3, distance: f32, base: &CameraSettings) -> CameraSettings {
+pub fn from_eye(position: Vec3, forward: Vec3, distance: f32, base: &CameraSettings) -> CameraSettings {
     let back = scale(normalize(forward), -1.0);
     let elevation = back[1].clamp(-1.0, 1.0).asin().to_degrees().clamp(-ELEVATION_LIMIT, ELEVATION_LIMIT);
     let horizontal = (back[0] * back[0] + back[2] * back[2]).sqrt();
@@ -219,16 +219,16 @@ mod tests {
     }
 
     #[test]
-    fn pose_round_trip() {
+    fn eye_round_trip() {
         for s in [sample(), CameraSettings { azimuth: -170.0, elevation: -60.0, ..sample() }, CameraSettings { roll: 35.0, ..sample() }] {
-            let back = from_pose(position(&s), forward(&s), s.distance, &s);
+            let back = from_eye(position(&s), forward(&s), s.distance, &s);
             assert!(close(back.azimuth, s.azimuth) && close(back.elevation, s.elevation), "{back:?}");
             assert!(close3(target(&back), target(&s)));
             assert!(close(back.roll, s.roll) && close(back.fov, s.fov) && close(back.distance, s.distance));
         }
-        // An arbitrary pose: position kept, target `distance` ahead.
+        // An arbitrary viewpoint: position kept, target `distance` ahead.
         let base = CameraSettings::default();
-        let s = from_pose([1.0, 2.0, 3.0], [1.0, -1.0, 0.0], 5.0, &base);
+        let s = from_eye([1.0, 2.0, 3.0], [1.0, -1.0, 0.0], 5.0, &base);
         assert!(close3(position(&s), [1.0, 2.0, 3.0]));
         let f = normalize([1.0, -1.0, 0.0]);
         assert!(close3(target(&s), add([1.0, 2.0, 3.0], scale(f, 5.0))));
@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_vertical_view_is_clamped_and_keeps_the_position() {
-        let s = from_pose([0.0, 5.0, 0.0], [0.0, -1.0, 0.0], 2.0, &CameraSettings { azimuth: 40.0, ..CameraSettings::default() });
+        let s = from_eye([0.0, 5.0, 0.0], [0.0, -1.0, 0.0], 2.0, &CameraSettings { azimuth: 40.0, ..CameraSettings::default() });
         assert!(close(s.elevation, ELEVATION_LIMIT));
         assert!(close(s.azimuth, 40.0));
         assert!(close3(position(&s), [0.0, 5.0, 0.0]));
