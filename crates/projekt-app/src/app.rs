@@ -330,6 +330,8 @@ pub struct App {
     show_costs: bool,
     /// Ableton settings being edited in the window, applied by "Apply".
     ableton_edit: Option<Ableton>,
+    /// "Parcourir..." of a scene of the Ableton window: scene index and the explorer open.
+    ableton_browse: Option<(usize, Pending)>,
     /// Keyboard and mouse state read by the `channels.keyboard` and `channels.mouse` nodes.
     channel_input: crate::channels_input::ChannelInput,
     /// Audio input devices offered by the audio analysis panel, and their refresh.
@@ -547,6 +549,7 @@ impl App {
             cues: Default::default(),
             show_costs: true,
             ableton_edit: None,
+            ableton_browse: None,
             channel_input: Default::default(),
             audio_devices: Vec::new(),
             silences: crate::audio_diagnostics::Silences::default(),
@@ -1050,7 +1053,8 @@ impl App {
         let mut edit = self.ableton_edit.take().unwrap_or_else(|| self.main().history.graph().ableton().clone());
         edit.scenes.resize(Ableton::SCENES_MAX, String::new());
         let mut open = true;
-        let (mut validate, mut reset, mut load) = (false, false, None);
+        let (mut validate, mut reset, mut load, mut browse) = (false, false, None, None);
+        let browsing = self.ableton_browse.is_some();
         egui::Window::new("Ableton").open(&mut open).default_width(440.0).resizable(true).show(ctx, |ui| {
             ui.strong(projekt_i18n::t!("ableton.window.slot_names"));
             egui::Grid::new("slot_names").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
@@ -1070,12 +1074,15 @@ impl App {
             ui.separator();
             ui.strong(projekt_i18n::t!("ableton.window.scenes"));
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                egui::Grid::new("scenes").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
+                egui::Grid::new("scenes").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
                     for (i, path) in edit.scenes.iter_mut().enumerate() {
                         let n = i as i32 + 1;
                         ui.label(projekt_i18n::t!("ableton.window.scene_n", n = n));
                         let loadable = !path.trim().is_empty();
-                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(280.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(220.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        if ui.add_enabled(!browsing, egui::Button::new(projekt_i18n::t!("param.path.browse"))).clicked() {
+                            browse = Some(i);
+                        }
                         if ui.add_enabled(loadable, egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
                             load = Some(n);
                         }
@@ -1108,6 +1115,9 @@ impl App {
         if !open {
             self.window_ableton = false;
             self.ableton_edit = None;
+        }
+        if let Some(i) = browse {
+            self.ask_scene(i);
         }
         if let Some(n) = load {
             // Same path as the Master command (scene refused if the project is modified).
@@ -2898,6 +2908,48 @@ impl App {
         }
     }
 
+    /// Folder of the project the scene table is relative to (`None` if the project is not saved).
+    fn scene_folder(&self) -> Option<PathBuf> {
+        self.main().path.as_deref().and_then(Path::parent).map(Path::to_path_buf)
+    }
+
+    /// "Parcourir..." of scene `i` in the Ableton window: the explorer opens in the project folder.
+    fn ask_scene(&mut self, i: usize) {
+        if self.ableton_browse.is_some() {
+            return;
+        }
+        if self.scene_folder().is_none() {
+            return self.notify(Level::Warning, projekt_i18n::t!("toast.ableton.scene_save_first"));
+        }
+        let request = Request::new(projekt_i18n::t!("file.dialog.choose"))
+            .directory(file_dialogs::default_directory(self.main().path.as_deref(), dirs::document_dir()))
+            .filter(projekt_i18n::t!("file.dialog.projects"), &[PROJECT_EXTENSION]);
+        self.ableton_browse = Some((i, file_dialogs::open_file(request)));
+    }
+
+    /// Puts the scene chosen in the explorer in the Ableton window, as a path relative to the
+    /// project folder; outside of it, nothing changes and a notification says why. The change is
+    /// only saved by "Apply", like a typed path.
+    fn receive_scene_chosen(&mut self) {
+        let Some(outcome) = self.ableton_browse.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
+        let Some((i, _)) = self.ableton_browse.take() else { return };
+        let path = match outcome {
+            Outcome::Chosen(path) => path,
+            Outcome::Cancelled => return,
+            Outcome::Unavailable => return self.notify(Level::Warning, file_dialogs::unavailable_message()),
+        };
+        let Some(folder) = self.scene_folder() else {
+            return self.notify(Level::Warning, projekt_i18n::t!("toast.ableton.scene_save_first"));
+        };
+        let Some(relative) = master::relative_scene_path(&path, &folder) else {
+            return self.notify(Level::Warning, projekt_i18n::t!("toast.ableton.scene_outside", folder = folder.display()));
+        };
+        let base = self.main().history.graph().ableton().clone();
+        let edit = self.ableton_edit.get_or_insert(base);
+        edit.scenes.resize(Ableton::SCENES_MAX, String::new());
+        edit.scenes[i] = relative;
+    }
+
     /// Multiple selection: common parameters (same id and same type) are
     /// editable together; a change applies to all the nodes.
     fn panel_multiple(&mut self, ui: &mut egui::Ui, ids: &[NodeId]) {
@@ -3733,6 +3785,7 @@ impl eframe::App for App {
         }
         self.button_up(&ctx);
         self.receive_file_chosen();
+        self.receive_scene_chosen();
         self.receive_file_choice();
         self.window_component(&ctx);
         self.show_outputs(&ctx);
