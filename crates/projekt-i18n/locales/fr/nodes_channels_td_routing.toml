@@ -1,0 +1,25 @@
+# Textes français des nœuds de canaux de routage et d'historique (select, rename, trail).
+
+node.channels.select.label = "Sélection de canaux"
+node.channels.select.description = "Garde les canaux dont le nom correspond au motif : liste séparée par des virgules, joker *, plage ch[1-8], exclusion ^nom."
+node.channels.select.param.pattern.label = "Motif (ex. : kick_*, ch[1-8], ^ch3)"
+
+node.channels.rename.label = "Renommage de canaux"
+node.channels.rename.description = "Renomme les canaux qui correspondent à un motif : nouveau nom avec jokers, préfixe et suffixe, ou numérotation."
+node.channels.rename.param.mode.label = "Mode"
+node.channels.rename.param.mode.choice.0 = "Motif vers nouveau nom"
+node.channels.rename.param.mode.choice.1 = "Préfixe et suffixe"
+node.channels.rename.param.mode.choice.2 = "Numérotation"
+node.channels.rename.param.from.label = "Canaux à renommer (motif)"
+node.channels.rename.param.to.label = "Nouveau nom (* = partie reprise ou numéro)"
+node.channels.rename.param.prefix.label = "Préfixe"
+node.channels.rename.param.suffix.label = "Suffixe"
+node.channels.rename.param.start.label = "Premier numéro"
+node.channels.rename.param.digits.label = "Chiffres minimum"
+
+node.channels.trail.label = "Traîne de canaux"
+node.channels.trail.description = "Historique des dernières secondes de chaque canal : texture (une ligne par canal, une colonne par instant, valeurs brutes) pour des courbes et oscilloscopes, et canaux min, max et moyenne."
+node.channels.trail.param.window.label = "Durée de l'historique"
+node.channels.trail.param.samples.label = "Instants enregistrés"
+engine.channels.trail.no_channels = "aucun canal à enregistrer"
+engine.channels.trail.too_many_channels = "trop de canaux à enregistrer ({count}, maximum {max})"
