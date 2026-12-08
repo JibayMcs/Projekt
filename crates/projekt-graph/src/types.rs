@@ -1,5 +1,8 @@
 //! Port types and parameter values.
 
+use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use serde::{Deserialize, Serialize};
 
 use crate::GraphError;
@@ -50,6 +53,27 @@ impl ParamValue {
         }
     }
 
+    /// Feeds the value to `state`, without allocating: floats by their bits (`0.0` and `-0.0`
+    /// differ, every NaN is the same). Not the `Hash` trait: its contract does not hold with
+    /// the float equality of `PartialEq`.
+    pub fn hash_bits<H: Hasher>(&self, state: &mut H) {
+        fn floats<H: Hasher>(values: &[f32], state: &mut H) {
+            for v in values {
+                if v.is_nan() { f32::NAN } else { *v }.to_bits().hash(state);
+            }
+        }
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Float(v) => floats(std::slice::from_ref(v), state),
+            Self::Int(v) => v.hash(state),
+            Self::Bool(v) => v.hash(state),
+            Self::Vec2(v) => floats(v, state),
+            Self::Vec3(v) => floats(v, state),
+            Self::Color(v) => floats(v, state),
+            Self::Text(v) => v.hash(state),
+        }
+    }
+
     /// Numeric components, for the range check.
     fn components(&self) -> Vec<f32> {
         match self {
@@ -61,6 +85,23 @@ impl ParamValue {
             Self::Bool(_) | Self::Text(_) => vec![],
         }
     }
+}
+
+/// Feeds a map of parameter values to `state` (see [`ParamValue::hash_bits`]).
+pub fn hash_param_map<H: Hasher>(params: &BTreeMap<String, ParamValue>, state: &mut H) {
+    params.len().hash(state);
+    for (id, value) in params {
+        id.hash(state);
+        value.hash_bits(state);
+    }
+}
+
+/// Hash of the content of a map of parameter values: equal maps give equal hashes, within one
+/// run of the program (it is not meant to be saved).
+pub fn hash_params(params: &BTreeMap<String, ParamValue>) -> u64 {
+    let mut h = DefaultHasher::new();
+    hash_param_map(params, &mut h);
+    h.finish()
 }
 
 /// Description of a parameter of a node kind.

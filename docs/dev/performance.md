@@ -57,9 +57,8 @@ Non mesurés : l'interface egui elle-même et la réduction des miniatures de l'
 Le champ `schema` change si un champ est renommé ou retiré.
 
 L'écart entre `cpu.evaluation_ms` et `cpu.nodes_ms` est le coût du moteur hors nœuds : parcours
-du graphe, signatures, soumission au GPU. La signature de chaque nœud (qui formate tous ses
-paramètres en texte) est calculée avant le chronomètre du nœud : le coût des gros paramètres
-n'apparaît donc dans aucun nœud.
+du graphe, signatures, soumission au GPU. La signature de chaque nœud est calculée avant le
+chronomètre du nœud : son coût n'apparaît dans aucun nœud.
 
 ## La scène synthétique
 
@@ -118,3 +117,37 @@ clip, environ un tiers l'est, et le reste se répartit entre les vidéos et les 
 
 À la noire 256 (`--position 256`), le clip donne des chiffres du même ordre (évaluation moyenne
 6,34 ms) : en mode « tous les aperçus », la charge dépend peu du passage mesuré.
+
+## Signatures des nœuds sans formatage texte
+
+La signature d'un nœud, calculée à chaque image, dit s'il faut le recalculer. Elle formatait en
+texte tous ses paramètres puis hachait ce texte (environ 2 Mo par image sur le clip), et les
+nœuds Geometry recommençaient avec `Params::fingerprint()`.
+
+Désormais :
+
+- `Graph` mémorise un condensé des paramètres de chaque nœud (`Graph::params_hash`), recalculé au
+  chargement et quand une commande touche le nœud ; une image ne fait que le lire ;
+- les valeurs résolues des liaisons sont hachées directement (`hash_param_map`, flottants par
+  leurs bits), sans allocation ;
+- `Params::fingerprint()` repose sur les mêmes deux éléments.
+
+Le reste de la signature (type, versions amont, liens, sortie, dossier du projet, signature
+externe) est inchangé. Le condensé ne dépend que du contenu : annuler puis refaire, recharger ou
+cloner un graphe redonne la même valeur. Un nouveau chemin de modification des nœuds doit
+déclarer ceux qu'il modifie dans `Applied::touched`, sinon leur condensé reste périmé.
+
+Mesuré le 8 décembre 2026 sur la machine de la référence, médiane de 5 mesures par binaire,
+avant et après alternés (charge moyenne de 4 à 11) :
+
+| Mesure (ms) | Synthétique avant | Synthétique après | Clip avant | Clip après |
+|---|---|---|---|---|
+| Évaluation CPU, moyenne | 5,61 | 1,41 | 6,72 | 5,72 |
+| Évaluation CPU, p95 | 6,59 | 1,71 | 8,07 | 7,00 |
+| dont dans les nœuds, moyenne | 0,68 | 0,71 | 4,35 | 4,49 |
+| Image complète, moyenne | 6,84 | 2,60 | 9,79 | 8,54 |
+| Nœuds recalculés par image | 99 | 99 | 123 | 123 |
+
+L'évaluation baisse de 75 % sur la scène synthétique et de 15 % sur le clip, où les courbes sont
+plus petites. Le coût hors nœuds (évaluation moins nœuds) passe d'environ 4,9 à 0,7 ms et de 2,4
+à 1,2 ms. Les mêmes nœuds sont recalculés.

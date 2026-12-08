@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue};
+use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue, hash_param_map, hash_params};
 
 use crate::compute::ComputePipeline;
 use crate::input::InputFrame;
@@ -169,16 +169,24 @@ pub struct Params<'a> {
     def: Option<&'a NodeKindDef>,
     /// Values of the parameters bound to a channel, resolved for this evaluation.
     resolved: Option<&'a BTreeMap<String, ParamValue>>,
+    /// Hash of the node parameters memorized by the graph (see `Graph::params_hash`).
+    node_hash: Option<u64>,
 }
 
 impl<'a> Params<'a> {
     pub fn new(node: &'a Node, def: Option<&'a NodeKindDef>) -> Self {
-        Self { node, def, resolved: None }
+        Self { node, def, resolved: None, node_hash: None }
     }
 
     /// Same parameters, the parameters bound to a channel taking their resolved value.
     pub fn with_resolved(self, resolved: &'a BTreeMap<String, ParamValue>) -> Self {
         Self { resolved: Some(resolved), ..self }
+    }
+
+    /// Same parameters, with the hash of the node values the graph already knows, so that
+    /// [`Params::fingerprint`] does not compute it again.
+    pub(crate) fn with_node_hash(self, hash: u64) -> Self {
+        Self { node_hash: Some(hash), ..self }
     }
 
     /// Fingerprint of all the parameters (node values and resolved bound values): changes as
@@ -187,8 +195,11 @@ impl<'a> Params<'a> {
     pub fn fingerprint(&self) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut h = DefaultHasher::new();
-        format!("{:?}", self.node.params).hash(&mut h);
-        format!("{:?}", self.resolved).hash(&mut h);
+        self.node_hash.unwrap_or_else(|| hash_params(&self.node.params)).hash(&mut h);
+        self.resolved.is_some().hash(&mut h);
+        if let Some(resolved) = self.resolved {
+            hash_param_map(resolved, &mut h);
+        }
         h.finish()
     }
 
