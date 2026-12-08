@@ -17,7 +17,7 @@ rendu du texte sont partagés, sans rien à relier entre deux nœuds.
 ## Formats de fichier
 
 Le paramètre `file` est un chemin relatif au dossier du projet (comme la police du nœud Texte
-ou le fichier du nœud Vidéo). Le nœud relit le fichier quand sa date de modification ou sa
+ou le fichier du nœud Vidéo). Le bouton **Parcourir…** à côté de `file` ouvre l'explorateur de fichiers pour le choisir. Le nœud relit le fichier quand sa date de modification ou sa
 taille change : on peut corriger les paroles dans un éditeur pendant que le projet tourne.
 Un fichier absent, illisible ou qui ne contient aucune phrase reconnue met le nœud en erreur
 (message lisible sur le nœud, `get_errors` côté MCP) ; `file` vide donne zéro phrase, sans erreur.

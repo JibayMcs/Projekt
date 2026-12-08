@@ -35,7 +35,7 @@ Un fichier dont le chemin contient un saut de ligne, ou des caractères qui ne s
 
 1. **Tab** ou **Maj+A** : recherche sous la souris. Tapez quelques lettres, flèches pour choisir, Entrée. La recherche trouve aussi les mots-clés d'un nœud : tapez « export », « enregistrer » ou « mp4 » pour trouver la sortie fichier vidéo, « projecteur » pour la sortie plein écran.
 2. **Bibliothèque** (Ctrl+B) : glissez le nœud vers l'éditeur, ou double-cliquez pour le poser au centre.
-3. **Déposer un fichier** : glissez un fichier du gestionnaire de fichiers vers l'éditeur, le bon nœud est créé.
+3. **Déposer un fichier** : glissez un fichier du gestionnaire de fichiers vers l'éditeur, le bon nœud est créé. Déposé sur un nœud qui accepte ce type de fichier, il remplit le paramètre de fichier de ce nœud à la place. Une police se dépose sur un nœud Texte.
 
 | Fichier déposé | Nœud créé |
 |---|---|
@@ -92,6 +92,16 @@ Exemple : vous supprimez par erreur trois nœuds. Ctrl+Z, ils reviennent avec le
 - Si vous fermez avec des modifications non enregistrées, Projekt demande : Enregistrer, Ne pas enregistrer, ou Annuler.
 
 Les fichiers vidéo, image et audio du projet sont retrouvés par un chemin **relatif au projet** quand ils sont dans le même dossier. Gardez donc vos médias à côté du fichier `.projekt` : vous pourrez déplacer le dossier entier sur un autre ordinateur.
+
+## Parcourir les fichiers
+
+Chaque chemin de fichier ou de dossier a un bouton **Parcourir…** : il ouvre l'explorateur de fichiers de votre système, et le chemin choisi remplit le champ. C'est le cas des polices, du dossier d'enregistrement, du fichier de sous-titres, du fichier audio d'un lecteur, des scènes Ableton et de l'exécutable de Projekt dans le plugin Projekt Link. **Fichier > Ouvrir** et **Enregistrer sous** utilisent le même explorateur.
+
+- L'explorateur tourne à part : l'interface reste utilisable pendant qu'il est ouvert. Un seul explorateur est ouvert à la fois.
+- Si le fichier est dans le dossier du projet, le chemin est gardé **relatif** : le projet reste transportable.
+- Le champ reste modifiable : vous pouvez aussi taper ou coller un chemin.
+
+Sous **Windows** et **macOS**, l'explorateur est toujours disponible. Sous **Linux**, il faut le service **xdg-desktop-portal** (son interface FileChooser) ou le programme **zenity**. Sans l'un des deux, Projekt affiche « Explorateur de fichiers indisponible » et vous saisissez le chemin à la main.
 
 ## Notes, cadres et composants
 

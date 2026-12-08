@@ -70,7 +70,7 @@ Une scène 3D se compose comme une scène de théâtre : des objets, des lumièr
 2. Sur le Matériau, réglez `emission_color` (orange) et `emission_intensity` (par exemple 2). Une surface émissive brille même sans lumière.
 3. Reliez la `output` du Matériau à l'entrée `objet1` d'un **Rendu 3D**.
 4. Reliez la `output` du Rendu 3D à la Sortie écran.
-5. Pour tourner autour : ajoutez une **Caméra 3D** et reliez-la à l'entrée `camera` du Rendu 3D. Faites bouger son `azimuth` avec une modulation (un LFO ou le temps).
+5. Pour tourner autour : ajoutez une **Caméra 3D** et reliez-la à l'entrée `camera` du Rendu 3D. Faites bouger son `azimuth` avec une modulation (un LFO ou le temps). Pour placer la caméra à la souris ou la animer par images clés, voir [Caméra 3D et cadrage](../camera-3d-et-cadrage/).
 
 Autres réglages utiles :
 

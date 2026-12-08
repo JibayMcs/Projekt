@@ -32,7 +32,7 @@ La commande `projekt --codecs` liste ce qui s'ouvre sur votre machine. Le son es
 ## Enregistrer en direct
 
 1. Reliez votre image finale à l'entrée du nœud **Sortie fichier vidéo**.
-2. Réglez `folder` (relatif au projet, `recordings` par défaut), `name`, `codec`, `fps` et, si besoin, `width` et `height` (0 : la taille de l'entrée).
+2. Réglez `folder` (relatif au projet, `recordings` par défaut), `name`, `codec`, `fps` et, si besoin, `width` et `height` (0 : la taille de l'entrée). Le bouton **Parcourir…** à côté de `folder` choisit le dossier sur votre disque.
 3. Pour enregistrer le son joué par la machine, mettez `audio` sur « Sortie système ».
 4. Cliquez sur **Enregistrer** dans le panneau, ou liez `recording` à un canal : un bouton MIDI, une note d'Ableton. Un second clic ferme le fichier.
 
@@ -40,7 +40,7 @@ Le fichier s'appelle `<nom>-AAAAMMJJ-HHMMSSZ.<extension>` (heure UTC). Le pannea
 
 ## Exporter hors ligne
 
-Depuis l'interface : **Fichier > Exporter la vidéo...** (fichier de sortie, durée, cadence, taille, début ou position, codec, débit), avec une barre de progression et un bouton Annuler. Le rendu en direct continue pendant l'export, et le projet exporté est celui qui est ouvert, enregistré ou non.
+Depuis l'interface : **Fichier > Exporter la vidéo...** (fichier de sortie, avec **Parcourir…**, durée, cadence, taille, début ou position, codec, débit), avec une barre de progression et un bouton Annuler. Le rendu en direct continue pendant l'export, et le projet exporté est celui qui est ouvert, enregistré ou non.
 
 En ligne de commande :
 
