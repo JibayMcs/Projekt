@@ -923,7 +923,7 @@ impl Engine {
                     }
                     let warning = (!warnings.is_empty()).then(|| warnings.join(" ; "));
                     let state = self.states.entry(id).or_insert_with(|| NodeState::new(&node.kind, &self.device));
-                    let params = Params::new(node, def).with_resolved(&resolved);
+                    let params = Params::new(node, def).with_resolved(&resolved).with_node_hash(graph.params_hash(id));
                     let needed = state.operator.as_ref().and_then(|op| op.needed_inputs(&params));
                     let ports = graph.effective_input_ports(id);
                     resolutions.insert(id, (resolved, warning));
@@ -944,7 +944,9 @@ impl Engine {
             let node = graph.node(id).expect("node from the topological order");
             let def = registry().get(&node.kind);
             let (resolved, warning) = resolutions.remove(&id).expect("resolved before its evaluation");
-            let params = Params::new(node, def).with_resolved(&resolved);
+            // Memorized by the graph: the parameters are not hashed again on every frame.
+            let params_hash = graph.params_hash(id);
+            let params = Params::new(node, def).with_resolved(&resolved).with_node_hash(params_hash);
             // Inputs of the flattened graph: component ports are traversed, without copying.
             let ports: BTreeMap<String, projekt_graph::PortRef> = graph.effective_input_ports(id);
             let links: BTreeMap<String, NodeId> = ports.iter().map(|(k, p)| (k.clone(), p.node)).collect();
@@ -953,8 +955,8 @@ impl Engine {
             // Signature: kind, parameters, incoming links, version of each upstream node, output.
             let mut h = DefaultHasher::new();
             node.kind.hash(&mut h);
-            format!("{:?}", node.params).hash(&mut h);
-            format!("{resolved:?}").hash(&mut h);
+            params_hash.hash(&mut h);
+            projekt_graph::hash_param_map(&resolved, &mut h);
             for l in node.bindings.values() {
                 self.states.get(&l.source).map_or(0, |e| e.version).hash(&mut h);
             }
@@ -1064,7 +1066,7 @@ impl Engine {
                     queue: &self.queue,
                     encoder: &mut encoder,
                     node: id,
-                    params: Params::new(node, def).with_resolved(&state.resolved),
+                    params: Params::new(node, def).with_resolved(&state.resolved).with_node_hash(params_hash),
                     time,
                     dt,
                     output: state.texture.as_ref(),
@@ -1437,5 +1439,151 @@ mod tests_out_of_memory {
         let Some(engine) = crate::tests::engine() else { return };
         let state = NodeState::new("channels.constant", engine.device());
         assert!(!blocked_by_memory(&state, 7, 0));
+    }
+}
+
+/// What recomputes a node: the content of its signature.
+#[cfg(test)]
+mod tests_signature {
+    use projekt_graph::{Binding, Command, Graph, History, NodeId, ParamValue};
+
+    use super::{Engine, Params, registry};
+    use crate::tests::*;
+
+    /// Evaluates at a fixed instant (time-dependent nodes are not recomputed for that), and
+    /// returns the recomputed nodes.
+    fn recomputed(e: &mut Engine, g: &History, outputs: &[NodeId]) -> Vec<NodeId> {
+        e.evaluate(g.graph(), 0.0, outputs).unwrap().recomputed
+    }
+
+    fn keys(last: f32) -> ParamValue {
+        ParamValue::Text(format!(r#"[{{"t": 0, "v": 0}}, {{"t": 2, "v": {last}}}]"#))
+    }
+
+    #[test]
+    fn a_parameter_or_a_key_recomputes_and_nothing_else_does() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let k = add_node(&mut g, "channels.keyframes");
+        param(&mut g, k, "keys", keys(1.0));
+        let c = add_node(&mut g, "texture.color");
+        let all = [k, c];
+        assert_eq!(recomputed(&mut e, &g, &all), all);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+
+        // One value of one key.
+        param(&mut g, k, "keys", keys(2.0));
+        assert_eq!(recomputed(&mut e, &g, &all), vec![k]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        g.undo().unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![k]);
+        g.redo().unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![k]);
+
+        param(&mut g, c, "color", ParamValue::Color([0.5, 0.0, 0.0, 1.0]));
+        assert_eq!(recomputed(&mut e, &g, &all), vec![c]);
+
+        // The same values again, a move, a rename and a reloaded graph change nothing.
+        param(&mut g, c, "color", ParamValue::Color([0.5, 0.0, 0.0, 1.0]));
+        g.apply(Command::MoveNode { node: c, position: [10.0, 20.0] }).unwrap();
+        g.apply(Command::RenameNode { node: k, name: "Curve".into() }).unwrap();
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        let reloaded = History::new(Graph::from_json(&g.graph().to_json()).unwrap());
+        assert!(recomputed(&mut e, &reloaded, &all).is_empty());
+    }
+
+    #[test]
+    fn a_link_recomputes_the_node_that_reads_it() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let a = add_node(&mut g, "texture.color");
+        let b = add_node(&mut g, "texture.color");
+        let m = add_node(&mut g, "texture.mix");
+        link(&mut g, a, m, "a");
+        link(&mut g, a, m, "b");
+        let all = [a, b, m];
+        recomputed(&mut e, &g, &all);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        unlink(&mut g, a, m, "b");
+        link(&mut g, b, m, "b");
+        assert_eq!(recomputed(&mut e, &g, &all), vec![m]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+    }
+
+    #[test]
+    fn a_modulation_binding_recomputes_the_bound_node() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let k = add_node(&mut g, "channels.keyframes");
+        param(&mut g, k, "keys", keys(1.0));
+        let n = add_node(&mut g, "texture.noise");
+        param(&mut g, n, "speed", ParamValue::Float(0.0));
+        let all = [k, n];
+        recomputed(&mut e, &g, &all);
+        let channel = e.channels(k)[0].0.clone();
+        let mut binding = Binding::new(k, &channel);
+        binding.offset = 3.0;
+        g.apply(Command::BindParam { node: n, param: "scale".into(), binding: binding.clone() }).unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![n]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+        binding.offset = 5.0;
+        g.apply(Command::BindParam { node: n, param: "scale".into(), binding }).unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![n]);
+        // A new result of the source reaches the bound node.
+        param(&mut g, k, "keys", ParamValue::Text(r#"[{"t": 0, "v": 1}]"#.into()));
+        assert_eq!(recomputed(&mut e, &g, &all), all);
+        g.apply(Command::UnbindParam { node: n, param: "scale".into() }).unwrap();
+        assert_eq!(recomputed(&mut e, &g, &all), vec![n]);
+        assert!(recomputed(&mut e, &g, &all).is_empty());
+    }
+
+    #[test]
+    fn resolution_project_folder_and_external_file_recompute() {
+        let Some(mut e) = engine() else { return };
+        let folder = std::env::temp_dir().join(format!("projekt-signature-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("cues.srt");
+        std::fs::write(&file, "1\n00:00:00,000 --> 00:00:01,000\nOne\n").unwrap();
+        let mut g = History::new(Graph::new());
+        let s = add_node(&mut g, "texture.subtitles");
+        param(&mut g, s, "file", ParamValue::Text("cues.srt".into()));
+        e.set_project_folder(Some(&folder));
+        recomputed(&mut e, &g, &[s]);
+        assert!(recomputed(&mut e, &g, &[s]).is_empty());
+
+        std::fs::write(&file, "1\n00:00:00,000 --> 00:00:01,000\nAnother one\n").unwrap();
+        assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
+        assert!(recomputed(&mut e, &g, &[s]).is_empty());
+
+        e.set_resolution(32, 18);
+        assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
+        e.set_project_folder(None);
+        assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
+        assert!(recomputed(&mut e, &g, &[s]).is_empty());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn fingerprint_follows_node_and_bound_values() {
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "texture.noise");
+        let def = registry().get("texture.noise");
+        let fingerprint = |g: &History, bound: Option<f32>| {
+            let resolved = bound.map(|v| [("scale".to_string(), ParamValue::Float(v))].into_iter().collect());
+            let node = g.graph().node(n).unwrap();
+            let mut params = Params::new(node, def);
+            if let Some(r) = &resolved {
+                params = params.with_resolved(r);
+            }
+            let print = params.fingerprint();
+            assert_eq!(print, params.with_node_hash(g.graph().params_hash(n)).fingerprint());
+            print
+        };
+        let base = fingerprint(&g, None);
+        assert_eq!(base, fingerprint(&g, None));
+        assert_ne!(base, fingerprint(&g, Some(1.0)));
+        assert_ne!(fingerprint(&g, Some(1.0)), fingerprint(&g, Some(2.0)));
+        param(&mut g, n, "speed", ParamValue::Float(2.5));
+        assert_ne!(base, fingerprint(&g, None));
     }
 }
