@@ -64,6 +64,7 @@ impl Operator for ShaderMaterial {
             emission: [e[0] * k, e[1] * k, e[2] * k],
             emission_texture: ctx.texture("emission").map(|t| t.view.clone()),
             roughness: p.float("roughness").clamp(0.0, 1.0),
+            metallic: p.float("metallic").clamp(0.0, 1.0),
             displacement: p.float("displacement"),
             displacement_texture: ctx.texture("displacement").map(|t| t.view.clone()),
             shader_textures: texture_inputs(ctx),

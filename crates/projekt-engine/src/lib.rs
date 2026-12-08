@@ -1145,6 +1145,7 @@ impl Engine {
                             value: self.states.get(src_id).and_then(|e| e.channels.first()).map(|(_, v)| *v),
                             channels: self.states.get(src_id).map_or_else(Vec::new, |e| e.channels.clone()),
                             geometry: self.states.get(src_id).and_then(|e| e.geometry.clone()),
+                            version: self.states.get(src_id).map_or(0, |e| e.version),
                         };
                         (port.clone(), input)
                     })

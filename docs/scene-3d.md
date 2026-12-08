@@ -68,6 +68,7 @@ Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement`, `tex
 | `couleur` | couleur de base (RGBA linéaire), multipliée par la texture `couleur` et par la couleur de chaque instance. L'alpha est ignoré : les objets sont opaques. Sans texture reliée, la texture du maillage (glTF) sert |
 | `emission_couleur`, `emission_intensite` | lumière propre de l'objet, **visible sans aucune lumière**. La texture `emission` la module (couleur x texture x intensité). Intensité 0 : pas d'émission. Peut dépasser 1 (le halo en profite) |
 | `rugosite` | 0 : brillant (reflet net), 1 : mat (aucun reflet) |
+| `metallic` | 0 : diélectrique (plastique, pierre...), 1 : métal (aucune part diffuse, reflets teintés par la couleur). À 0 (défaut), le rendu est celui d'avant ce réglage |
 | `deplacement` | distance dont la luminance de la texture `deplacement` pousse chaque sommet le long de sa normale. Les normales deviennent celles des facettes : utilisez une sphère assez finement découpée |
 | `tex1` à `tex4` | textures supplémentaires, lues par le shader WGSL (`sample_tex(tex1, s.uv)`). Non reliées, elles sont vides (transparentes) |
 | `shader` | corps WGSL facultatif, voir plus bas |
@@ -267,12 +268,26 @@ instances ou dessinez plusieurs rendus et mélangez-les.
 |---|---|
 | `profondeur` | test de profondeur (occlusion correcte). Désactivé : le dernier objet recouvre les précédents |
 | `proche`, `loin` | plans de découpe de la caméra |
-| `fond`, `environnement` | couleur d'effacement ; une texture reliée à `environnement` la remplace (projection équirectangulaire dans la direction de chaque pixel, `environnement_intensite` la module) |
+| `fond`, `environnement` | couleur d'effacement ; une texture reliée à `environnement` la remplace si `environment_background` est coché (projection équirectangulaire dans la direction de chaque pixel, `environment_intensity` la module) |
+| `environment_intensity`, `environment_rotation`, `environment_background` | éclairage d'environnement (voir ci-dessous) : intensité, rotation autour de la verticale (degrés), environnement affiché en fond (ciel) ou couleur `fond` |
 | `brouillard`, `brouillard_couleur` | densité (0 : aucun) ; la couleur d'un pixel tend vers celle du brouillard selon `1 - exp(-densité x distance)` |
 | `halo`, `halo_rayon` | halo additif des objets émissifs (bloom simple) : l'émission est rendue seule dans une deuxième cible, floutée (gaussienne séparable à 9 prises, deux itérations, demi-résolution) et ajoutée à l'image. Intensité 0 ou aucun objet émissif : aucune passe supplémentaire |
 | `msaa` | Aucun ou MSAA x4 (cibles couleur, émission et profondeur multi-échantillonnées, résolues dans la texture de sortie) |
 | `eclairage_defaut` | sans lumière reliée : une ambiante douce et un soleil fixe. Désactivé : seules l'émission et les lumières reliées éclairent |
 | `azimut`, `elevation`, `distance`, `champ`, `cible_x/y/z`, `rotation` | caméra du nœud (orbitale), comme Relief 3D et Lidar |
+
+### Éclairage d'environnement (IBL)
+
+Une texture équirectangulaire reliée à `environment` (une image `.hdr` ou `.exr` lue par
+`texture.image`, qui garde ses valeurs au-delà de 1 dans une sortie RGBA 16 bits flottant, ou
+toute texture du graphe) éclaire les objets : irradiance diffuse (intégrale pondérée par le
+cosinus, 32 x 16) et reflet spéculaire préfiltré par rugosité (GGX, 256 x 128 et six niveaux de
+mip, de la rugosité 0 à 1), combinés par la table BRDF de la somme séparée (64 x 64, calculée une
+fois). Ces cartes ne sont recalculées que si la texture d'environnement change (autre texture ou
+nouvelle version du nœud amont), jamais quand la caméra ou la rotation bougent. Avec un
+environnement, l'éclairage par défaut n'est pas ajouté : les lumières reliées s'ajoutent à
+l'environnement. Sans environnement, le module des objets ne contient pas ce code et le rendu
+est identique au pixel près à celui d'avant.
 
 ### Sorties `depth` et SSAO
 
@@ -287,7 +302,8 @@ scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatiqu
 
 ### Limites
 
-- Objets opaques uniquement (pas de transparence, pas de réflexions). Ombres portées des lumières
+- Objets opaques uniquement (pas de transparence, pas de réflexions entre objets : seul
+  l'environnement se reflète). Ombres portées des lumières
   directionnelles et des projecteurs seulement.
 - 4 lumières par rendu (les objets ne sont bornés que par la mémoire).
 - Le déplacement ne recalcule pas les normales lissées.

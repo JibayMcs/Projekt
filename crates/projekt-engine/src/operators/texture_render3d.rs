@@ -39,6 +39,13 @@
 //! a light is a spot or casts shadows, the object module gets the variant of [`SHADOW_WGSL`]
 //! (bindings 11 to 15: the `Shadows` uniforms and the four maps); otherwise it is unchanged, so
 //! the scenes without shadows render exactly as before them.
+//!
+//! Environment: a texture on the `environment` input (equirectangular) is drawn as the background
+//! (unless `environment_background` is off) and lights the objects (image based lighting, see
+//! [`environment`]): its maps are computed when the texture changes, the object module gets the
+//! variant with bindings 16 to 19 (after those of the shadows, so it also has them). Without it
+//! the module has none of this code. The `metallic` of a material removes its diffuse part and
+//! tints its highlights (lights and environment); at 0 the lighting is the one of before.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -47,6 +54,9 @@ use projekt_graph::TextureFormat;
 use wgpu::util::DeviceExt;
 
 use super::scene_3d;
+
+#[path = "texture_render3d/environment.rs"]
+mod environment;
 use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
@@ -72,7 +82,8 @@ struct Scene {
     camera: vec4<f32>,
     // rgb: fog color, w: density
     fog: vec4<f32>,
-    // x: number of lights, y: 1 if environment, z: environment brightness
+    // x: number of lights, y: 1 if environment, z: environment brightness, w: environment
+    // rotation around +Y in radians
     settings: vec4<f32>,
     // Camera basis to recover the direction of a pixel: right, up, forward.
     right: vec4<f32>,
@@ -93,6 +104,7 @@ struct Scene {
 const BACKGROUND_WGSL: &str = r#"
 @group(0) @binding(1) var env: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
+/*ENVIRONMENT_UV*/
 
 struct F { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
 struct Output { @location(0) color: vec4<f32>, /*EMISSION_FIELD*/ };
@@ -106,7 +118,7 @@ fn vs(@builtin(vertex_index) i: u32) -> F {
 @fragment
 fn fs(i: F) -> Output {
     let d = normalize(scene.forward.xyz + i.ndc.x * scene.right.xyz + i.ndc.y * scene.up.xyz);
-    let uv = vec2<f32>(atan2(d.x, -d.z) / 6.283185307 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.141592654);
+    let uv = environment_uv(d);
     var o: Output;
     o.color = vec4<f32>(textureSampleLevel(env, smp, uv, 0.0).rgb * scene.settings.z, 1.0);
     /*EMISSION_VALUE*/
@@ -133,6 +145,8 @@ struct ObjectUniforms {
     values: array<vec4<f32>, 2>,
     // c1 and c2 of a color shader
     colors: array<vec4<f32>, 2>,
+    // x: metallic (0: dielectric, 1: metal)
+    pbr: vec4<f32>,
     /*OBJECT_SHADOW_FIELD*/
 };
 @group(0) @binding(1) var<uniform> obj: ObjectUniforms;
@@ -167,6 +181,7 @@ struct Surface {
 };
 /*PRIVATE_VARS*/
 /*SHADOW_DECLARATIONS*/
+/*ENVIRONMENT_DECLARATIONS*/
 
 struct S {
     @builtin(position) pos: vec4<f32>,
@@ -293,7 +308,10 @@ fn fs(i: S) -> Output {
             specular = specular + b.rgb * att * strength * pow(max(dot(s.normale, h), 0.0), exponent);
         }
     }
-    var color = s.couleur.rgb * diffuse + specular + s.emission;
+    // A metal has no diffuse part and tints its highlights (both unchanged at metallic 0).
+    let metal = select(clamp(obj.pbr.x, 0.0, 1.0), 0.0, unlit);
+    var color = s.couleur.rgb * diffuse * (1.0 - metal) + specular * mix(vec3<f32>(1.0), s.couleur.rgb, metal) + s.emission;
+    /*ENVIRONMENT_LIGHT*/
     /*FS_POST*/
     let camera_dist = length(scene.camera.xyz - i.wp);
     let haze = 1.0 - exp(-scene.fog.w * camera_dist);
@@ -504,12 +522,15 @@ const POINTS_WGSL: [&str; 6] = [
 /// Complete WGSL module of an object pipeline: the user code (BEFORE, so that the line numbers
 /// of an error are theirs), the scene, the object, then the variant for the render mode.
 pub(crate) fn object_source(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool) -> String {
-    object_source_with(code, kind, mode, halo, false)
+    object_source_with(code, kind, mode, halo, false, false)
 }
 
 /// [`object_source`], with the shadow maps and the spot lights if `lights` (bindings 11 to 15,
-/// see [`SHADOW_WGSL`]). Without them the module is exactly the one of before the shadows.
-fn object_source_with(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool, lights: bool) -> String {
+/// see [`SHADOW_WGSL`]), and the image based lighting if `environment` (bindings 16 to 19, see
+/// [`environment::OBJECT_ENVIRONMENT_WGSL`]; it needs `lights` for the numbering of its
+/// bindings). Without them the module is the one of before the shadows and the environment.
+fn object_source_with(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool, lights: bool, environment: bool) -> String {
+    debug_assert!(lights || !environment, "the environment bindings follow those of the shadows");
     let mut source = format!("{}\n{}{}{}", code.unwrap_or(""), SCENE_WGSL, deform_wgsl(0, DEFORM_BINDING), OBJECT_WGSL);
     if code.is_none() {
         source.push('\n');
@@ -534,7 +555,12 @@ fn object_source_with(code: Option<&str>, kind: ShaderKind, mode: RenderMode, ha
         .replace("/*FS_POST*/", fs_post)
         .replace("/*OBJECT_SHADOW_FIELD*/", if lights { SHADOW_OBJECT_FIELD_WGSL } else { "" })
         .replace("/*SHADOW_DECLARATIONS*/", if lights { SHADOW_WGSL } else { "" })
-        .replace("/*LIGHT_EXTENSION*/", if lights { LIGHT_EXTENSION_WGSL } else { "" });
+        .replace("/*LIGHT_EXTENSION*/", if lights { LIGHT_EXTENSION_WGSL } else { "" })
+        .replace(
+            "/*ENVIRONMENT_DECLARATIONS*/",
+            &if environment { format!("{}{}", environment::OBJECT_ENVIRONMENT_WGSL, environment::ENVIRONMENT_UV_WGSL) } else { String::new() },
+        )
+        .replace("/*ENVIRONMENT_LIGHT*/", if environment { environment::OBJECT_ENVIRONMENT_LIGHT_WGSL } else { "" });
     with_emission(&source, halo, OBJECT_EMISSION)
 }
 
@@ -704,6 +730,8 @@ pub(crate) struct Render3d {
     scene_uniforms: Option<wgpu::Buffer>,
     /// Shadow maps of the lights that cast shadows.
     shadows: ShadowMaps,
+    /// Image based lighting maps of the connected environment.
+    environment: environment::EnvironmentLight,
 }
 
 /// Shadow maps, kept between frames and drawn again only when what they show changes.
@@ -932,7 +960,7 @@ impl PartialEq for ShadowKey {
 const SCENE_FLOATS: usize = 76;
 
 /// Floats of the object uniforms (`ObjectUniforms` of [`OBJECT_WGSL`], with the shadow field).
-const OBJECT_UNIFORMS: usize = 40;
+const OBJECT_UNIFORMS: usize = 44;
 
 /// The view-projection of the shadow map of `light` and its texel size (world units; at
 /// distance 1 for a spot), fitted to `casters` (bounding spheres). `None` without casters.
@@ -1109,6 +1137,10 @@ pub(crate) struct Settings {
     depth: bool,
     background: [f32; 4],
     environment: f32,
+    /// Rotation of the environment around +Y, in radians.
+    environment_rotation: f32,
+    /// The environment is drawn behind the objects (otherwise the background color is).
+    environment_background: bool,
     fog: [f32; 4],
     halo: f32,
     halo_radius: f32,
@@ -1122,7 +1154,9 @@ impl Settings {
         Self {
             depth: p.bool("depth"),
             background: p.color("background"),
-            environment: p.float("environment_intensity"),
+            environment: p.float("environment_intensity").max(0.0),
+            environment_rotation: p.float("environment_rotation").to_radians(),
+            environment_background: p.bool("environment_background"),
             fog: [b[0], b[1], b[2], p.float("fog").max(0.0)],
             halo: p.float("halo").max(0.0),
             halo_radius: p.float("halo_radius").max(1.0),
@@ -1207,12 +1241,20 @@ impl Render3d {
         // Without a material, the mesh emission (glTF) applies.
         let emissive = objects.iter().any(|g| g.material.as_ref().map_or_else(|| g.mesh.emission.is_some(), |m| m.emits()));
         let halo = r.halo > 0.0 && emissive;
-        let environment = ctx.texture("environment").map(|t| t.view.clone());
+        let environment = ctx.input("environment").and_then(|i| Some((i.texture.clone()?, i.version)));
         let lights = &lights[..lights.len().min(LIGHTS_MAX)];
         // The object module grows the spot lights and the shadow maps only when a light needs
-        // them: the scenes without stay on the module (and the pixels) of before the shadows.
+        // them, and the image based lighting only with an environment: the scenes without stay
+        // on the module (and the pixels) of before them. The environment bindings come after
+        // those of the shadows.
         let shadowed = lights.iter().any(Light::casts_shadows);
-        let extended = shadowed || lights.iter().any(|l| l.kind == LightKind::Spot);
+        let with_environment = environment.is_some();
+        let extended = shadowed || lights.iter().any(|l| l.kind == LightKind::Spot) || with_environment;
+        // Lighting maps of the environment: computed again only when its texture changes.
+        match &environment {
+            Some((texture, version)) => self.environment.update(ctx, texture, *version)?,
+            None => self.environment.release(),
+        }
 
         // Targets: (re)created when the size, the format, the MSAA or the halo change.
         let key = (w, h, output.format, r.samples, halo);
@@ -1281,6 +1323,9 @@ impl Render3d {
             config.bindings.push(BindingKind::Uniform);
             config.bindings.extend([BindingKind::Depth; LIGHTS_MAX]);
         }
+        if with_environment {
+            config.bindings.extend(environment::OBJECT_BINDINGS);
+        }
 
         for u in &mut self.unshared {
             u.used = false;
@@ -1319,11 +1364,11 @@ impl Render3d {
                 r.depth,
                 code.map_or(0, fingerprint),
                 if extended { ".lights" } else { "" }
-            );
+            ) + if with_environment { ".environment" } else { "" };
             let material_error =
                 |e: String| if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e };
             let pipeline = ctx
-                .pipeline_3d(&pipeline_key, &config, || object_source_with(code, m.shader_kind, mode, halo, extended))
+                .pipeline_3d(&pipeline_key, &config, || object_source_with(code, m.shader_kind, mode, halo, extended, with_environment))
                 .map_err(material_error)?;
             // An edges only wireframe is see-through: no shadow.
             let casts = m.cast_shadows && !(mode == RenderMode::Wireframe && m.wire_edges_only);
@@ -1444,6 +1489,10 @@ impl Render3d {
                     m.shader_colors[1][1],
                     m.shader_colors[1][2],
                     m.shader_colors[1][3],
+                    m.metallic,
+                    0.0,
+                    0.0,
+                    0.0,
                     f32::from(m.receive_shadows),
                     0.0,
                     0.0,
@@ -1503,9 +1552,9 @@ impl Render3d {
             Some(ctx.pipeline_3d(&key, &c, || crate::splat_render::draw_source(halo))?)
         };
 
-        // Background: environment pipeline if a texture is connected.
+        // Background: environment pipeline if a texture is connected and shown.
         let background_pipeline = match &environment {
-            Some(_) => {
+            Some(_) if r.environment_background => {
                 let mut c = Render3dConfig::new(format);
                 c.samples = r.samples;
                 c.second_target = halo;
@@ -1513,9 +1562,12 @@ impl Render3d {
                 c.comparison = wgpu::CompareFunction::LessEqual;
                 c.bindings = vec![BindingKind::Uniform, BindingKind::FilterableTexture, BindingKind::Sampler];
                 let key = format!("render3d.background.{}.{}", r.samples, halo);
-                Some(ctx.pipeline_3d(&key, &c, || with_emission(&format!("{SCENE_WGSL}{BACKGROUND_WGSL}"), halo, "o.emission = vec4<f32>(0.0);"))?)
+                Some(ctx.pipeline_3d(&key, &c, || {
+                    let source = format!("{SCENE_WGSL}{BACKGROUND_WGSL}").replace("/*ENVIRONMENT_UV*/", environment::ENVIRONMENT_UV_WGSL);
+                    with_emission(&source, halo, "o.emission = vec4<f32>(0.0);")
+                })?)
             }
-            None => None,
+            _ => None,
         };
 
         // Shadow maps, drawn before the scene pass that reads them.
@@ -1534,7 +1586,8 @@ impl Render3d {
         let mut u: Vec<f32> = camera.view_projection().iter().flatten().copied().collect();
         u.extend([camera.position[0], camera.position[1], camera.position[2], ctx.time]);
         u.extend(r.fog);
-        u.extend([lights.len() as f32, f32::from(environment.is_some()), r.environment, 0.0]);
+        let rotation = if with_environment { r.environment_rotation } else { 0.0 };
+        u.extend([lights.len() as f32, f32::from(with_environment), r.environment, rotation]);
         let forward = normalize(subtract(camera.target, camera.position));
         let right = normalize(cross_product(forward, camera.up));
         let up = cross_product(right, forward);
@@ -1588,17 +1641,19 @@ impl Render3d {
             },
             depth: &targets.depth.view,
             keep_depth: true,
-            background: if environment.is_some() { [0.0, 0.0, 0.0, 1.0] } else { r.background },
+            background: if background_pipeline.is_some() { [0.0, 0.0, 0.0, 1.0] } else { r.background },
         };
         {
             let slots = ctx.resources.passes.node(ctx.node);
             let mut pass = scene_pass.open(ctx.encoder);
-            if let (Some(p), Some(env)) = (&background_pipeline, &environment) {
+            if let (Some(p), Some((env, _))) = (&background_pipeline, &environment) {
+                // Repeated along u: no seam where the azimuth wraps around.
+                let env_sampler = self.environment.sampler().unwrap_or(&sampler);
                 let binding = p.bind(
                     slots,
                     device,
                     ctx.queue,
-                    &[Binding::UniformBuffer(scene_uniforms), Binding::Texture(env), Binding::Sampler(&sampler)],
+                    &[Binding::UniformBuffer(scene_uniforms), Binding::Texture(&env.view), Binding::Sampler(env_sampler)],
                 );
                 p.draw_bound(&mut pass, &binding, &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 });
             }
@@ -1608,6 +1663,9 @@ impl Render3d {
                 if let Some(views) = &shadow_views {
                     bindings.push(Binding::UniformBuffer(self.shadows.uniforms.as_ref().expect("shadow uniforms")));
                     bindings.extend(views.iter().map(Binding::Texture));
+                }
+                if with_environment {
+                    bindings.extend(self.environment.bindings());
                 }
                 let binding = d.pipeline.bind(slots, device, ctx.queue, &bindings);
                 d.record(&mut pass, &binding, &d.pipeline, device, &self.unshared);
@@ -1680,6 +1738,11 @@ impl Render3d {
         {
             info.push_str(&projekt_i18n::t!("engine.render3d.info_shadows", maps = maps));
         }
+        if with_environment
+            && let Some(info) = &mut self.info
+        {
+            info.push_str(&projekt_i18n::t!("engine.render3d.info_environment"));
+        }
         if splat_count > 0
             && let Some(info) = &mut self.info
         {
@@ -1722,7 +1785,8 @@ impl Operator for Render3d {
         let mut lights: Vec<Light> = (1..=LIGHTS_MAX)
             .filter_map(|i| ctx.geometry_deferred(&format!("light{i}")).and_then(|g| g.light))
             .collect();
-        if lights.is_empty() && r.default_lighting {
+        // An environment lights the scene by itself: no default lights then.
+        if lights.is_empty() && r.default_lighting && ctx.texture("environment").is_none() {
             lights = vec![
                 Light {
                     kind: LightKind::Ambient,
@@ -1759,7 +1823,7 @@ impl Operator for Render3d {
     }
 
     fn gpu_bytes(&self) -> u64 {
-        self.targets.as_ref().map_or(0, |t| targets_bytes(t.key)) + self.shadows.bytes()
+        self.targets.as_ref().map_or(0, |t| targets_bytes(t.key)) + self.shadows.bytes() + self.environment.bytes()
     }
 }
 
@@ -2417,6 +2481,22 @@ mod tests {
         camera: &Camera,
         samples: u32,
     ) -> image::RgbaImage {
+        render_scene(e, renderer, objects, lights, camera, samples, &Default::default(), |_| {})
+    }
+
+    /// Same as [`render_geometries_with`] with the inputs of the node (`environment`) and settings
+    /// changed by `adjust`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_scene(
+        e: &Engine,
+        renderer: &mut Render3d,
+        objects: &[Rc<Geometry>],
+        lights: &[Light],
+        camera: &Camera,
+        samples: u32,
+        inputs: &std::collections::BTreeMap<String, crate::operator::Input>,
+        adjust: impl FnOnce(&mut Settings),
+    ) -> image::RgbaImage {
         let (device, queue) = (e.device(), e.queue());
         let (w, h) = (128u32, 72u32);
         let mut g = History::new(Graph::new());
@@ -2428,14 +2508,18 @@ mod tests {
             depth: true,
             background: [0.0, 0.0, 0.0, 1.0],
             environment: 1.0,
+            environment_rotation: 0.0,
+            environment_background: true,
             fog: [0.0; 4],
             halo: 0.0,
             halo_radius: 16.0,
             samples,
             default_lighting: false,
         };
+        let mut settings = settings;
+        adjust(&mut settings);
         let mut resources = crate::operator::Resources::new(device);
-        let (inputs, states, waiting) = (Default::default(), Default::default(), Default::default());
+        let (states, waiting) = (Default::default(), Default::default());
         let mut enc = device.create_command_encoder(&Default::default());
         {
             let mut ctx = Context {
@@ -2450,7 +2534,7 @@ mod tests {
                 project_resolution: [w, h],
                 project_folder: None,
                 ableton: None,
-                inputs: &inputs,
+                inputs,
                 states: &states,
                 pending: &waiting,
                 resources: &mut resources,
@@ -2691,6 +2775,8 @@ mod tests {
             depth: true,
             background: [0.0, 0.0, 0.0, 1.0],
             environment: 1.0,
+            environment_rotation: 0.0,
+            environment_background: true,
             fog: [0.0; 4],
             halo: 0.0,
             halo_radius: 16.0,
@@ -2986,6 +3072,8 @@ mod tests {
             depth: true,
             background: [0.0, 0.0, 0.0, 1.0],
             environment: 1.0,
+            environment_rotation: 0.0,
+            environment_background: true,
             fog: [0.0; 4],
             halo: 0.0,
             halo_radius: 16.0,
@@ -3169,6 +3257,8 @@ mod tests {
                 depth: true,
                 background: [0.0, 0.0, 0.0, 1.0],
                 environment: 1.0,
+                environment_rotation: 0.0,
+                environment_background: true,
                 fog: [0.0; 4],
                 halo,
                 halo_radius: 16.0,
@@ -3232,3 +3322,7 @@ mod tests {
 #[cfg(test)]
 #[path = "texture_render3d/shadow_tests.rs"]
 mod shadow_tests;
+
+#[cfg(test)]
+#[path = "texture_render3d/environment_tests.rs"]
+mod environment_tests;

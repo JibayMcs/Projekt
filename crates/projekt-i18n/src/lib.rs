@@ -82,6 +82,7 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_image_td", include_str!("../locales/fr/nodes_image_td.toml")),
         ("nodes_replicator", include_str!("../locales/fr/nodes_replicator.toml")),
         ("nodes_3d_shadows", include_str!("../locales/fr/nodes_3d_shadows.toml")),
+        ("nodes_3d_environment", include_str!("../locales/fr/nodes_3d_environment.toml")),
     ],
 }];
 

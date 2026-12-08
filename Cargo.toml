@@ -23,7 +23,7 @@ serde_json = "1"
 thiserror = "2"
 pollster = "0.4"
 bytemuck = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "hdr", "exr"] }
 dirs = "6"
 # Journal facade: the application installs the file logger (projekt-app), the other crates only write lines.
 log = "0.4"

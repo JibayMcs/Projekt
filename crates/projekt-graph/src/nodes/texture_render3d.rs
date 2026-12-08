@@ -28,6 +28,10 @@ fn definition() -> NodeKindDef {
         .with_param(
             ParamDef::new("environment_intensity", ParamValue::Float(1.0)).range(0.0, 20.0),
         )
+        // Turns the environment (background and lighting) around the vertical axis.
+        .with_param(ParamDef::new("environment_rotation", ParamValue::Float(0.0)).range(-180.0, 180.0).unit("°"))
+        // The environment is drawn behind the objects (the sky); otherwise the background color.
+        .with_param(ParamDef::new("environment_background", ParamValue::Bool(true)))
         .with_param(ParamDef::new("fog", ParamValue::Float(0.0)).range(0.0, 5.0))
         .with_param(ParamDef::new("fog_color", ParamValue::Color([0.05, 0.06, 0.09, 1.0])))
         .with_param(ParamDef::new("halo", ParamValue::Float(0.6)).range(0.0, 10.0))

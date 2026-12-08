@@ -15,6 +15,9 @@ pub struct Material {
     pub emission_texture: Option<wgpu::TextureView>,
     /// 0: glossy (sharp, strong highlight), 1: matte (no highlight).
     pub roughness: f32,
+    /// 0: dielectric, 1: metal. A metal has no diffuse part and its reflections (lights and
+    /// environment) take its color.
+    pub metallic: f32,
     /// Distance (world units) by which the luminance of the displacement texture pushes the
     /// vertices along their normal.
     pub displacement: f32,
@@ -83,6 +86,7 @@ impl Default for Material {
             emission: [0.0; 3],
             emission_texture: None,
             roughness: 0.5,
+            metallic: 0.0,
             displacement: 0.0,
             displacement_texture: None,
             shader_textures: Default::default(),
@@ -112,7 +116,7 @@ impl Material {
 
 impl std::fmt::Debug for Material {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Material(color {:?}, emission {:?}, roughness {})", self.color, self.emission, self.roughness)
+        write!(f, "Material(color {:?}, emission {:?}, roughness {}, metallic {})", self.color, self.emission, self.roughness, self.metallic)
     }
 }
 
