@@ -4,6 +4,7 @@
 //! testable on its own; [`app`] holds the eframe interface.
 
 pub mod help;
+pub mod bench;
 pub mod icon;
 pub mod previews;
 pub mod app;

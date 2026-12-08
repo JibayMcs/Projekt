@@ -1,7 +1,9 @@
 //! Command line: `--info`, `--snapshot <project> <png> [--snapshot-position <quarter notes>]
 //! [--bpm <tempo>] [--link-slot <slot>=<stem or JSON>]... [--warmup <s>]`,
 //! `--catalog-json [file]` (node catalog, no window or GPU), `--export <project> <output> ...`
-//! (offline video export, see `crate::export`), `--codecs`, otherwise the interface.
+//! (offline video export, see `crate::export`), `--codecs`, `--bench <project> ...` (performance
+//! measurement, see `crate::bench`), `--bench-scene <output>` (writes its synthetic scene),
+//! otherwise the interface.
 //! `--no-mcp` (or PROJEKT_MCP=0) prevents the built-in MCP server from starting.
 
 use std::path::{Path, PathBuf};
@@ -27,6 +29,10 @@ pub enum Command {
     Catalog { file: Option<PathBuf> },
     /// Deterministic offline video export (`--export`, see `crate::export`).
     Export { project: PathBuf, job: crate::export::ExportJob },
+    /// Windowless performance measurement (`--bench`, see `crate::bench`).
+    Bench(crate::bench::BenchOptions),
+    /// Writes the synthetic scene of the benchmark (`--bench-scene`).
+    BenchScene { output: PathBuf },
     /// Video encoders available on this machine (`--codecs`).
     Codecs,
     Help,
@@ -63,6 +69,14 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             let (project, job) = crate::export::parse(&rest)?;
             Ok(Command::Export { project, job })
         }
+        Some("--bench") => {
+            let rest: Vec<&str> = it.collect();
+            Ok(Command::Bench(crate::bench::parse(&rest)?))
+        }
+        Some("--bench-scene") => match (it.next(), it.next()) {
+            (Some(output), None) if !output.starts_with('-') => Ok(Command::BenchScene { output: output.into() }),
+            _ => Err(t!("cli.bench.scene.usage")),
+        },
         Some("--codecs") => Ok(Command::Codecs),
         Some("--help" | "-h") => Ok(Command::Help),
         Some("--version" | "-V") => Ok(Command::Version),
@@ -135,7 +149,7 @@ pub(crate) fn link_slot_parsed(value: Option<&str>, slots: &mut Vec<LinkSlot>) -
 }
 
 fn help_text() -> String {
-    format!("{}\n{}", t!("cli.help"), t!("export.cli.help"))
+    format!("{}\n{}\n{}", t!("cli.help"), t!("export.cli.help"), t!("cli.bench.help"))
 }
 
 /// Runs the command and returns the process exit code.
@@ -162,6 +176,10 @@ pub fn launch(args: Vec<String>) -> i32 {
         Command::Export { project, job } => {
             crate::journal::init();
             crate::export::command(&project, &job)
+        }
+        Command::Bench(options) => crate::bench::command(&options),
+        Command::BenchScene { output } => {
+            crate::bench::write_scene(&output).map(|()| println!("{}", t!("cli.written", path = output.display())))
         }
         Command::Codecs => {
             crate::export::codecs();
@@ -481,6 +499,9 @@ mod tests {
         assert!(parse_args(&a(&["--snapshot", "p.projekt"])).is_err());
         assert!(parse_args(&a(&["--bogus"])).is_err());
         assert_eq!(parse_args(&a(&["--codecs"])), Ok(Command::Codecs));
+        assert_eq!(parse_args(&a(&["--bench-scene", "s.projekt"])), Ok(Command::BenchScene { output: "s.projekt".into() }));
+        assert!(parse_args(&a(&["--bench-scene"])).is_err());
+        assert!(parse_args(&a(&["--bench-scene", "a", "b"])).is_err());
         assert!(matches!(
             parse_args(&a(&["--export", "p.projekt", "o.mp4", "--duration", "2", "--fps", "30", "--size", "640x360"])),
             Ok(Command::Export { .. })
