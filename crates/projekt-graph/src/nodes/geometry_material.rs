@@ -19,6 +19,8 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("emission_color", ParamValue::Color([1.0, 1.0, 1.0, 1.0])))
         .with_param(float_param("emission_intensity", 0.0, 0.0, 100.0))
         .with_param(float_param("roughness", 0.5, 0.0, 1.0))
+        // 0: dielectric (plastic, stone...), 1: metal (no diffuse part, tinted reflections).
+        .with_param(float_param("metallic", 0.0, 0.0, 1.0))
         .with_param(float_param("displacement", 0.0, -100.0, 100.0))
         .with_param(ParamDef::new(
             "shader",

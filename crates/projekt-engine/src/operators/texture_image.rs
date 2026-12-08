@@ -1,4 +1,10 @@
-//! `texture.image`: a PNG, JPEG or WebP image read from a file.
+//! `texture.image`: a PNG, JPEG or WebP image read from a file, or a Radiance HDR (`.hdr`) or
+//! OpenEXR (`.exr`) high dynamic range image.
+//!
+//! The 8-bit images are uploaded as they are (Rgba8Unorm). The floating point images (HDR, EXR)
+//! keep their values above 1 in an Rgba16Float texture (clamped to the largest half float, non
+//! finite values set to 0): drawn into a Rgba16Float output (the default), they can light a 3D
+//! scene through the `environment` input of `texture.render3d`.
 //!
 //! A relative path is resolved from the project file's folder. The file is watched: if it
 //! changes (date or size), the image is hot-reloaded. If the reload fails (file still being
@@ -29,6 +35,8 @@ struct Loaded {
     view: wgpu::TextureView,
     width: u32,
     height: u32,
+    /// Floating point image (HDR, EXR).
+    hdr: bool,
 }
 
 #[derive(Default)]
@@ -49,6 +57,12 @@ struct Draw {
     scale: [u32; 2],
 }
 
+/// Bits of the half float nearest to `v`, clamped to the finite range (an HDR sun can exceed it),
+/// 0 for a non finite value.
+fn half_float(v: f32) -> u16 {
+    crate::splat_render::f32_to_f16(if v.is_finite() { v } else { 0.0 })
+}
+
 /// Checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
     crate::files::stamp(path)
@@ -56,31 +70,38 @@ fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
 
 impl Image {
     fn load(&mut self, ctx: &Context<'_>, path: &std::path::Path) -> Result<(), String> {
-        let img = image::open(path).map_err(|e| projekt_i18n::t!("engine.image.read_failed", path = path.display(), e = e))?.to_rgba8();
-        let (l, h) = img.dimensions();
+        let decoded = image::open(path).map_err(|e| projekt_i18n::t!("engine.image.read_failed", path = path.display(), e = e))?;
+        let hdr = matches!(decoded, image::DynamicImage::ImageRgb32F(_) | image::DynamicImage::ImageRgba32F(_));
+        let (l, h) = (decoded.width(), decoded.height());
         let max = ctx.device.limits().max_texture_dimension_2d;
         if l > max || h > max {
             return Err(projekt_i18n::t!("engine.image.too_large", width = l, height = h, max = max));
         }
+        // Values as-is, without sRGB conversion (like the whole engine).
+        let (format, bytes, texel) = if hdr {
+            let halves: Vec<u16> = decoded.to_rgba32f().into_raw().into_iter().map(half_float).collect();
+            (wgpu::TextureFormat::Rgba16Float, bytemuck::cast_slice::<u16, u8>(&halves).to_vec(), 8)
+        } else {
+            (wgpu::TextureFormat::Rgba8Unorm, decoded.to_rgba8().into_raw(), 4)
+        };
         let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("projekt.image"),
             size: wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            // Values as-is, without sRGB conversion (like the whole engine).
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         ctx.queue.write_texture(
             texture.as_image_copy(),
-            img.as_raw(),
-            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * l), rows_per_image: Some(h) },
+            &bytes,
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(texel * l), rows_per_image: Some(h) },
             wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
         );
         let view = texture.create_view(&Default::default());
-        self.loaded = Some(Loaded { _texture: texture, view, width: l, height: h });
+        self.loaded = Some(Loaded { _texture: texture, view, width: l, height: h, hdr });
         Ok(())
     }
 }
@@ -155,7 +176,7 @@ impl Operator for Image {
 
     fn info(&self) -> Option<String> {
         let c = self.loaded.as_ref()?;
-        Some(format!("{}x{}", c.width, c.height))
+        Some(if c.hdr { format!("{}x{} HDR", c.width, c.height) } else { format!("{}x{}", c.width, c.height) })
     }
 }
 
@@ -252,6 +273,69 @@ mod tests {
         e.evaluate(g.graph(), 2.0, &[n]).unwrap();
         assert!(e.error(n).is_some());
         assert_eq!(e.read_rgba8(n).unwrap().get_pixel(10, 5).0, [0, 40, 255, 255]);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// RGBA values of the Rgba16Float output of `node`, row by row.
+    fn read_rgba16f(e: &crate::Engine, node: projekt_graph::NodeId) -> (u32, u32, Vec<[f32; 4]>) {
+        let t = e.port_texture(node, "output").expect("output texture");
+        assert_eq!(t.format, projekt_graph::TextureFormat::Rgba16Float);
+        let (w, h) = (t.width, t.height);
+        let row = (w * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = e.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = e.device().create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            t.texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        e.queue().submit(Some(enc.finish()));
+        buffer.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        e.device().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let data = buffer.slice(..).get_mapped_range().unwrap();
+        let texel = |x: u32, y: u32| -> [f32; 4] {
+            let o = (y * row + x * 8) as usize;
+            std::array::from_fn(|c| crate::f16_to_f32(u16::from_le_bytes([data[o + 2 * c], data[o + 2 * c + 1]])))
+        };
+        let values = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).map(|(x, y)| texel(x, y)).collect();
+        (w, h, values)
+    }
+
+    /// Radiance HDR and OpenEXR images keep their values above 1 (Rgba16Float output).
+    #[test]
+    fn hdr_and_exr_images_keep_their_high_values() {
+        let Some(mut e) = engine() else { return };
+        let d = folder("hdr");
+        let left = [4.0, 0.25, 0.0];
+        let right = [0.0, 0.5, 2.5];
+        let img = image::Rgb32FImage::from_fn(8, 4, |x, _| image::Rgb(if x < 4 { left } else { right }));
+        img.save(d.join("sky.hdr")).unwrap();
+        image::DynamicImage::ImageRgb32F(img).to_rgba32f().save(d.join("sky.exr")).unwrap();
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "texture.image");
+        // Stretched: the left half of the output is the left half of the image.
+        param(&mut g, n, "fit", ParamValue::Int(2));
+        for (k, name) in ["sky.hdr", "sky.exr"].into_iter().enumerate() {
+            param(&mut g, n, "file", ParamValue::Text(d.join(name).to_string_lossy().into_owned()));
+            e.evaluate(g.graph(), k as f32, &[n]).unwrap();
+            assert_eq!(e.error(n), None, "{name}");
+            assert_eq!(e.info(n), Some("8x4 HDR"), "{name}");
+            let (w, h, values) = read_rgba16f(&e, n);
+            for (x, expected) in [(w / 8, left), (w - w / 8, right)] {
+                let got = values[((h / 2) * w + x) as usize];
+                for c in 0..3 {
+                    assert!((got[c] - expected[c]).abs() < 0.02, "{name} at x = {x}: {got:?}, expected {expected:?}");
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(d);
     }
 

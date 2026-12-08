@@ -1,0 +1,10 @@
+# Textes français de l'éclairage d'environnement du rendu 3D (texture.render3d : image HDR
+# équirectangulaire, éclairage basé sur l'image, ciel) et du réglage métallique des matériaux.
+
+node.texture.render3d.param.environment_rotation.label = "Rotation de l'environnement (autour de la verticale)"
+node.texture.render3d.param.environment_background.label = "Afficher l'environnement en fond (ciel)"
+
+node.geometry.material.param.metallic.label = "Métallique (0 diélectrique, 1 métal)"
+node.geometry.shader_material.param.metallic.label = "Métallique (0 diélectrique, 1 métal)"
+
+engine.render3d.info_environment = ", éclairage d'environnement"

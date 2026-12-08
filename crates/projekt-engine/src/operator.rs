@@ -316,6 +316,10 @@ pub struct Input {
     pub channels: Vec<(String, f32)>,
     /// Geometry of the upstream node (Geometry inputs).
     pub geometry: Option<Rc<Geometry>>,
+    /// Version of the upstream node: it moves each time its output changes, so a node can keep
+    /// what it derives from an input (for example the lighting maps of an environment texture)
+    /// as long as the version stays the same.
+    pub version: u64,
 }
 
 /// Resources shared by all the operators: sampler, empty texture, cached pipelines.
