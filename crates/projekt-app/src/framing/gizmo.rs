@@ -145,9 +145,9 @@ pub fn show(ui: &mut Ui, area: Rect, s: &CameraSettings, view_height: f32) -> Ou
         let left = area.min.x + (area.width() - 2.0 * BUTTON - GAP) / 2.0;
         let r = Rect::from_min_size(pos2(left + col * (BUTTON + GAP), top + row * (BUTTON + GAP)), Vec2::splat(BUTTON));
         let response = ui.interact(r, Id::unique("framing_gizmo_button").with(k), Sense::drag());
-        let lit = response.hovered() || response.dragged();
-        painter.rect(r, 8.0, if lit { Color32::from_black_alpha(190) } else { fill }, stroke, egui::StrokeKind::Inside);
-        painter.text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if lit { Color32::WHITE } else { Color32::from_white_alpha(200) });
+        let highlighted = response.hovered() || response.dragged();
+        painter.rect(r, 8.0, if highlighted { Color32::from_black_alpha(190) } else { fill }, stroke, egui::StrokeKind::Inside);
+        painter.text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if highlighted { Color32::WHITE } else { Color32::from_white_alpha(200) });
         let response = response.on_hover_text(tip);
         grab_cursor(ui, &response);
         if response.dragged() {
