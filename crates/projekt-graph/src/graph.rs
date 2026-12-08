@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::component::{KIND_COMPONENT, KIND_INPUT, KIND_OUTPUT, PARAM_TYPE, ExposedParam, is_port_kind};
+use crate::show::{Cue, Preset, PresetId, Show};
 use crate::resolution::{LEGACY_RESOLUTION, DEFAULT_PROJECT_RESOLUTION, is_valid_resolution};
 use crate::types::{ParamKind, ParamValue, hash_params};
 use crate::{GraphError, MODEL_VERSION, registry};
@@ -225,6 +226,21 @@ pub enum Command {
     ExposeParam { component: NodeId, node: NodeId, param: String, name: Option<String> },
     /// Removes an exposed parameter from the component (the internal parameter is unchanged).
     HideParam { component: NodeId, name: String },
+    /// Captures the current parameter values of `nodes` (a component brings its whole content)
+    /// as a new preset named `name`, at the end of the preset list. Replayed as `RestorePreset`.
+    CapturePreset { name: String, nodes: Vec<NodeId> },
+    /// Reinserts a preset (id kept) at position `index` of the list: inverse of `RemovePreset`
+    /// and canonical form of `CapturePreset`.
+    RestorePreset { preset: Preset, index: usize },
+    /// Removes a preset, and the cues that recall it.
+    RemovePreset { id: PresetId },
+    /// Replaces an existing preset (same id): rename, new values.
+    UpdatePreset { preset: Preset },
+    /// Moves a preset to position `index` of the list.
+    MovePreset { id: PresetId, index: usize },
+    /// Replaces the whole cue list (add, remove, reorder, edit a cue). Every cue must recall an
+    /// existing preset.
+    SetCues { cues: Vec<Cue> },
     /// Atomic batch: all or nothing.
     Batch(Vec<Command>),
 }
@@ -298,6 +314,9 @@ pub struct Graph {
     /// Ableton scene table and slot names (absent from old files).
     #[serde(default, skip_serializing_if = "Ableton::is_empty")]
     ableton: Ableton,
+    /// Presets and cue list (absent from old files and from projects without presets).
+    #[serde(default, skip_serializing_if = "Show::is_empty")]
+    pub(crate) show: Show,
     #[serde(skip)]
     revision: u64,
     /// [`hash_params`] of the parameters of each node, so that the engine does not hash them
@@ -318,6 +337,7 @@ impl PartialEq for Graph {
             && self.comments == o.comments
             && self.next_comment == o.next_comment
             && self.ableton == o.ableton
+            && self.show == o.show
     }
 }
 
@@ -341,6 +361,7 @@ impl Graph {
             comments: BTreeMap::new(),
             next_comment: 1,
             ableton: Ableton::default(),
+            show: Show::default(),
             revision: 0,
             params_hashes: BTreeMap::new(),
         }
@@ -474,6 +495,7 @@ impl Graph {
             g.check_binding(id, &p, &l)?;
             g.nodes.get_mut(&id).expect("node exists").bindings.insert(p, l);
         }
+        g.show.validate()?;
         g.params_hashes = g.nodes.iter().map(|(id, n)| (*id, hash_params(&n.params))).collect();
         Ok(g)
     }
@@ -820,6 +842,12 @@ impl Graph {
                     vec![component],
                 )
             }
+            Command::CapturePreset { .. }
+            | Command::RestorePreset { .. }
+            | Command::RemovePreset { .. }
+            | Command::UpdatePreset { .. }
+            | Command::MovePreset { .. }
+            | Command::SetCues { .. } => self.exec_show(cmd)?,
             Command::Batch(cmds) => {
                 let (mut fw, mut inv, mut touched) = (vec![], vec![], vec![]);
                 for c in cmds {

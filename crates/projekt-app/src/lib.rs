@@ -18,6 +18,7 @@ pub mod code_editor;
 pub mod code_window;
 pub mod comments;
 pub mod curves;
+pub mod cues_panel;
 pub mod keyframes_editor;
 pub mod subtitles_editor;
 pub mod channels_input;
