@@ -300,6 +300,24 @@ Si l'entrée `camera` est reliée à un nœud **Caméra 3D** (`channels.camera3d
 paramètres de caméra du nœud : plusieurs rendus reliés à la même Caméra 3D regardent la même
 scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatique comprise.
 
+### Projections 360 (dômes, VR)
+
+Le paramètre `projection` vaut Perspective par défaut. Les trois autres choix dessinent la scène
+en 6 faces d'un cube aligné sur la caméra, depuis sa position, puis les reprojettent en une passe
+(le champ de la caméra ne sert pas) :
+
+- **Équirectangulaire 360** : le centre de l'image regarde devant la caméra (format 2:1 conseillé,
+  même convention que l'entrée `environment`) ;
+- **Fisheye (dôme)** : dans le cercle inscrit, transparent autour ; `fisheye_angle` de 180 à 360° ;
+- **Cubemap en croix** : grille 4 x 3 (haut ; gauche, devant, droite, derrière ; bas).
+
+Le halo est appliqué après la reprojection (pas de couture) et la sortie `depth` donne alors la
+distance à la caméra. Le coût est celui d'environ six rendus à la taille d'une face.
+
+Le nœud `texture.projection` convertit une image (vidéo 360 par exemple) entre vue perspective,
+équirectangulaire, fisheye et cubemap en croix, avec une orientation (`yaw`, `pitch`, `roll`).
+Sa résolution se règle avec les paramètres de texture du nœud.
+
 ### Limites
 
 - Objets opaques uniquement (pas de transparence, pas de réflexions entre objets : seul
