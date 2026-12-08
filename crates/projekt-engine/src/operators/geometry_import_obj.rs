@@ -27,7 +27,7 @@ use super::geometry_common::{GeometryNode, Producer};
 use crate::files::resolve_path;
 use crate::geometry::{Geometry, Instance, MAX_VERTICES, Mesh, Rgba8Image, Vertex};
 use crate::splats::srgb_to_linear;
-use crate::{Context, operator};
+use crate::{Context, Params, operator};
 
 /// Largest side of the texture atlas, in pixels.
 const MAX_ATLAS: u32 = 8192;
@@ -40,9 +40,9 @@ const NONE: u32 = u32::MAX;
 
 type Stamp = Option<(SystemTime, u64)>;
 
+/// Checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn stamp(path: &Path) -> Stamp {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 /// Files a load depends on, with their state just before they were read.
@@ -144,6 +144,15 @@ impl Producer for ImportObj {
             }
         };
         Ok(Geometry::with_instances(mesh, vec![Instance { color: model.color, ..Instance::identity() }]))
+    }
+
+    /// The state of the model, its libraries and its textures: a change evaluates the node.
+    fn external_signature(&self, _params: &Params<'_>, _project_folder: Option<&Path>) -> u64 {
+        let mut h = DefaultHasher::new();
+        if let Some(entry) = &self.entry {
+            entry.dependencies.current().hash(&mut h);
+        }
+        h.finish()
     }
 
     /// A model, library or texture modified on disk is read again.
@@ -820,6 +829,7 @@ mod tests {
         // The absent texture is watched: it is loaded as soon as it appears.
         assert!(dependencies.unchanged());
         png(&d.join("absent.png"), 2, 2, [9, 9, 9, 255]);
+        crate::files::expire_stamp(&d.join("absent.png"));
         assert!(!dependencies.unchanged());
         assert!(read(&f).texture.is_some());
         std::fs::remove_file(d.join("m.mtl")).unwrap();
@@ -880,10 +890,13 @@ mod tests {
         assert!(Rc::ptr_eq(&before, &e.geometry(n).unwrap().mesh));
 
         png(&d.join("texture_1001.png"), 16, 16, [255, 255, 0, 255]);
+        // Files are checked at most twice per second: the change is made visible at once.
+        crate::files::expire_stamp(&d.join("texture_1001.png"));
         e.evaluate(g.graph(), 0.2, &[n]).unwrap();
         let after = e.geometry(n).unwrap().mesh.clone();
         assert_eq!(after.texture.as_ref().unwrap().dimensions(), (24, 16));
         std::fs::write(d.join("texturedMesh.mtl"), "newmtl plain\nKd 0 0 1\n").unwrap();
+        crate::files::expire_stamp(&d.join("texturedMesh.mtl"));
         e.evaluate(g.graph(), 0.3, &[n]).unwrap();
         assert!(e.geometry(n).unwrap().mesh.texture.is_none());
         let _ = std::fs::remove_dir_all(d);

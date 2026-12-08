@@ -1,11 +1,14 @@
 //! Building blocks shared by the Geometry nodes (this file declares no operator):
 //! - [`Producer`] and [`GeometryNode`]: a Geometry node only codes the computation of its
-//!   geometry; it is recomputed only if its parameters, its inputs or [`Producer::key`]
-//!   change (so downstream nodes are not recomputed on every frame). An input whose material
+//!   geometry; it is recomputed only if its parameters, its inputs, its files
+//!   ([`Producer::external_signature`]) or the time ([`Producer::time_dependent`]) change, and its
+//!   geometry only if [`Producer::key`] changes too (so downstream nodes are not recomputed on
+//!   every frame). An input whose material
 //!   alone changed (a linked texture, a material value) does not recompute anything either: the
 //!   output takes the new material, see [`follow_materials`];
 //! - the preview: the geometry drawn shaded or in wireframe, slowly rotating, framed
-//!   on its bounding sphere, in the node's `preview` output texture. Point clouds and splats
+//!   on its bounding sphere, in the node's `preview` output texture. The rotation alone redraws
+//!   the node only while its preview is looked at (see [`Operator::animated_preview`]). Point clouds and splats
 //!   are drawn from a sample of their points: with deformers, only the sample is deformed
 //!   (the preview never bakes the geometry).
 
@@ -42,9 +45,25 @@ pub(crate) trait Producer: Default + 'static {
         Ok(())
     }
 
-    /// Value that forces the recomputation when it changes, in addition to the parameters and inputs
-    /// (the time of an animated node, the date of a file...).
+    /// Value that forces the recomputation when it changes, in addition to the parameters, the
+    /// inputs and [`Producer::external_signature`] (the time of an animated node...). Only read
+    /// when the node is evaluated: a key that follows the time needs
+    /// [`Producer::time_dependent`].
     fn key(&self, _ctx: &Context<'_>) -> u64 {
+        0
+    }
+
+    /// True if the geometry changes with time (see [`Operator::time_dependent`]): the node is
+    /// then evaluated at each new instant, even when it is only a dependency. The rotation of the
+    /// preview does not count.
+    fn time_dependent(&self, _params: &Params<'_>) -> bool {
+        false
+    }
+
+    /// Fingerprint of the files the geometry is read from (see
+    /// [`Operator::external_signature`]); part of the key too. Read through
+    /// [`crate::files::stamp`]: asked on every frame.
+    fn external_signature(&self, _params: &Params<'_>, _project_folder: Option<&std::path::Path>) -> u64 {
         0
     }
 }
@@ -95,10 +114,18 @@ impl<P: Producer> Default for GeometryNode<P> {
 }
 
 impl<P: Producer> Operator for GeometryNode<P> {
-    /// The preview rotates: the node is redrawn every frame (the geometry computation,
-    /// however, is cached as long as nothing has changed).
-    fn time_dependent(&self, _params: &Params<'_>) -> bool {
+    fn time_dependent(&self, params: &Params<'_>) -> bool {
+        self.producer.time_dependent(params)
+    }
+
+    /// The preview rotates: the node is redrawn every frame while it is looked at (the geometry
+    /// computation, however, is cached as long as nothing has changed).
+    fn animated_preview(&self, _params: &Params<'_>) -> bool {
         true
+    }
+
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&std::path::Path>) -> u64 {
+        self.producer.external_signature(params, project_folder)
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
@@ -106,7 +133,14 @@ impl<P: Producer> Operator for GeometryNode<P> {
         // The received geometries, not baked: their bake is cached on them, so the same ones
         // give the same baked points.
         let inputs: Vec<Option<Rc<Geometry>>> = P::INPUTS.iter().map(|p| ctx.geometry_deferred(p).cloned()).collect();
-        let (params, key) = (ctx.params.fingerprint(), self.producer.key(ctx));
+        let key = {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            self.producer.key(ctx).hash(&mut h);
+            self.producer.external_signature(&ctx.params, ctx.project_folder).hash(&mut h);
+            h.finish()
+        };
+        let params = ctx.params.fingerprint();
         let reused = self
             .last
             .as_ref()
@@ -128,7 +162,11 @@ impl<P: Producer> Operator for GeometryNode<P> {
         };
         let g = self.last.as_ref().map(|d| d.3.clone()).expect("computed geometry");
         let output = ctx.output_texture()?;
-        self.preview.draw(ctx, &g, output)?;
+        // Nobody looks at the preview (the node only feeds a render or an export): not drawn,
+        // the engine has it drawn once it is looked at.
+        if ctx.preview_watched() {
+            self.preview.draw(ctx, &g, output)?;
+        }
         self.output = Some(output.clone());
         Ok(if changed { OpResult::Geometry(g) } else { OpResult::Unchanged })
     }
@@ -576,6 +614,64 @@ pub(crate) mod tests {
         let mut g = Geometry::with_instances(source.mesh.clone(), source.instances.clone()).with_splats(source.splats.clone());
         g.deformers = stack.to_vec().into();
         Rc::new(g)
+    }
+
+    #[test]
+    fn a_still_geometry_is_not_recomputed_but_its_preview_turns_while_looked_at() {
+        use crate::tests::{add_node, engine, link, param};
+        use projekt_graph::{Command, ParamValue};
+        let Some(mut e) = engine() else { return };
+        let mut g = new_history();
+        let cube = add_node(&mut g, "geometry.cube");
+        let t = add_node(&mut g, "geometry.transform");
+        link(&mut g, cube, t, "input");
+        param(&mut g, t, "scale", ParamValue::Float(1.5));
+        let r = add_node(&mut g, "texture.render3d");
+        link(&mut g, t, r, "object1");
+        // A mere dependency: its preview is not drawn...
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        let geometry = e.geometry(t).expect("geometry").clone();
+        // ...until it is looked at, even at the same instant.
+        let report = e.evaluate(g.graph(), 0.0, &[r, t]).unwrap();
+        assert_eq!(report.recomputed, vec![t], "{report:?}");
+        assert!(preview_drawn(&e, t));
+        assert!(Rc::ptr_eq(&geometry, e.geometry(t).unwrap()), "same geometry");
+        let first = e.read_rgba8(t).unwrap();
+
+        // Only a dependency of the 3D render: neither node is evaluated again as time goes on.
+        for time in [0.5, 1.0] {
+            let report = e.evaluate(g.graph(), time, &[r]).unwrap();
+            assert!(report.reused.contains(&cube) && report.reused.contains(&t), "{report:?}");
+            assert!(!report.recomputed.contains(&cube) && !report.recomputed.contains(&t), "{report:?}");
+        }
+        assert_eq!(e.read_rgba8(t).unwrap(), first, "preview left as it was");
+
+        // Asked as a preview: the preview turns, the geometry stays the same value.
+        let report = e.evaluate(g.graph(), 1.5, &[r, t]).unwrap();
+        assert!(report.recomputed.contains(&t) && !report.recomputed.contains(&cube), "{report:?}");
+        assert!(Rc::ptr_eq(&geometry, e.geometry(t).unwrap()), "same geometry");
+        let turned = e.read_rgba8(t).unwrap();
+        assert_ne!(turned, first, "the preview turned");
+        // Same instant: nothing to redraw.
+        let report = e.evaluate(g.graph(), 1.5, &[r, t]).unwrap();
+        assert!(!report.recomputed.contains(&t), "{report:?}");
+
+        // A node reading the preview texture looks at it too.
+        let mix = add_node(&mut g, "texture.mix");
+        g.apply(Command::Connect { from: (t, "preview".into()), to: (mix, "a".into()) }).unwrap();
+        e.evaluate(g.graph(), 1.5, &[r, mix]).unwrap();
+        let report = e.evaluate(g.graph(), 2.0, &[r, mix]).unwrap();
+        assert!(report.recomputed.contains(&t) && !report.recomputed.contains(&cube), "{report:?}");
+
+        // A geometry animated by time stays recomputed as a mere dependency.
+        let wave = add_node(&mut g, "geometry.deform");
+        link(&mut g, cube, wave, "input");
+        param(&mut g, wave, "noise_amplitude", ParamValue::Float(0.2));
+        param(&mut g, wave, "noise_speed", ParamValue::Float(1.0));
+        link(&mut g, wave, r, "object2");
+        e.evaluate(g.graph(), 2.0, &[r]).unwrap();
+        let report = e.evaluate(g.graph(), 2.5, &[r]).unwrap();
+        assert!(report.recomputed.contains(&wave) && report.reused.contains(&t), "{report:?}");
     }
 
     #[test]

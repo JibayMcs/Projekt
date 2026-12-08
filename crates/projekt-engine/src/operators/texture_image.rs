@@ -6,13 +6,10 @@
 //! new change of the file restarts the read.
 
 use std::path::PathBuf;
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
 use crate::files::{Fit, WGSL_FIT, resolve_path};
 use crate::{Context, Operator, Params, OpResult, header, Uniforms, operator};
-
-/// Interval between two checks of the file date.
-const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
 const FRAGMENT: &str = r#"
 // u.p = (scale x, scale y, 0, 0)
@@ -39,7 +36,6 @@ struct Image {
     path: Option<PathBuf>,
     /// Date and size of the file at the last read attempt.
     seen: Option<(SystemTime, u64)>,
-    last_check: Option<Instant>,
     loaded: Option<Loaded>,
     /// Error of the last read (the previous image stays in use).
     failure: Option<String>,
@@ -53,9 +49,9 @@ struct Draw {
     scale: [u32; 2],
 }
 
+/// Checked on disk at most once per [`crate::files::STAMP_INTERVAL`].
 fn fingerprint(path: &std::path::Path) -> Option<(SystemTime, u64)> {
-    let m = std::fs::metadata(path).ok()?;
-    Some((m.modified().ok()?, m.len()))
+    crate::files::stamp(path)
 }
 
 impl Image {
@@ -90,10 +86,17 @@ impl Image {
 }
 
 impl Operator for Image {
-    // The file is watched: the node is re-evaluated every frame (the check is spaced
-    // out, and the "unchanged" result avoids recomputing downstream nodes).
-    fn time_dependent(&self, _params: &Params<'_>) -> bool {
-        true
+    /// The file is watched: a change of its date or size evaluates the node again (the check is
+    /// spaced out, see [`crate::files::stamp`]).
+    fn external_signature(&self, params: &Params<'_>, project_folder: Option<&std::path::Path>) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let file = params.text("file");
+        if file.trim().is_empty() {
+            return 0;
+        }
+        let mut h = DefaultHasher::new();
+        fingerprint(&resolve_path(&file, project_folder)).hash(&mut h);
+        h.finish()
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
@@ -108,27 +111,21 @@ impl Operator for Image {
             return Ok(OpResult::Image);
         }
         let path = resolve_path(&file, ctx.project_folder);
-        let now = Instant::now();
-        let needs_check = self.path.as_ref() != Some(&path)
-            || self.last_check.is_none_or(|t| now.duration_since(t) >= CHECK_INTERVAL);
         let mut reloaded = false;
-        if needs_check {
-            self.last_check = Some(now);
-            let fresh = fingerprint(&path);
-            let other_file = self.path.as_ref() != Some(&path);
-            if other_file || fresh != self.seen {
-                if other_file {
-                    self.loaded = None; // do not keep the image of another file
+        let fresh = fingerprint(&path);
+        let other_file = self.path.as_ref() != Some(&path);
+        if other_file || fresh != self.seen {
+            if other_file {
+                self.loaded = None; // do not keep the image of another file
+            }
+            self.path = Some(path.clone());
+            self.seen = fresh;
+            match self.load(ctx, &path) {
+                Ok(()) => {
+                    self.failure = None;
+                    reloaded = true;
                 }
-                self.path = Some(path.clone());
-                self.seen = fresh;
-                match self.load(ctx, &path) {
-                    Ok(()) => {
-                        self.failure = None;
-                        reloaded = true;
-                    }
-                    Err(e) => self.failure = Some(e),
-                }
+                Err(e) => self.failure = Some(e),
             }
         }
         let Some(c) = &self.loaded else {
@@ -244,14 +241,14 @@ mod tests {
         param(&mut g, n, "file", ParamValue::Text(f.to_string_lossy().into_owned()));
         e.evaluate(g.graph(), 0.0, &[n]).unwrap();
         assert_eq!(e.read_rgba8(n).unwrap().get_pixel(5, 5).0, [255, 0, 0, 255]);
-        // Same file, other content (different file size): reloaded after the check interval.
+        // Same file, other content (different file size): reloaded at the next check.
         image::RgbaImage::from_fn(64, 36, |x, _| image::Rgba([0, (x * 4) as u8, 255, 255])).save(&f).unwrap();
-        std::thread::sleep(CHECK_INTERVAL + std::time::Duration::from_millis(100));
+        crate::files::expire_stamp(&f);
         e.evaluate(g.graph(), 1.0, &[n]).unwrap();
         assert_eq!(e.read_rgba8(n).unwrap().get_pixel(10, 5).0, [0, 40, 255, 255]);
         // Invalid file: error carried, last image kept.
         std::fs::write(&f, b"pas une image").unwrap();
-        std::thread::sleep(CHECK_INTERVAL + std::time::Duration::from_millis(100));
+        crate::files::expire_stamp(&f);
         e.evaluate(g.graph(), 2.0, &[n]).unwrap();
         assert!(e.error(n).is_some());
         assert_eq!(e.read_rgba8(n).unwrap().get_pixel(10, 5).0, [0, 40, 255, 255]);

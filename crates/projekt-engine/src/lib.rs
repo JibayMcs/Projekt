@@ -183,6 +183,9 @@ struct NodeState {
     /// Set when the last evaluation ran out of GPU memory: the node is not evaluated again until
     /// its signature or the memory epoch changes (see [`OutOfMemory`]).
     out_of_memory: Option<OutOfMemory>,
+    /// The last evaluation left the moving preview undrawn (nobody looked at it, see
+    /// [`Operator::animated_preview`]): it is drawn as soon as someone does, even at the same instant.
+    preview_stale: bool,
 }
 
 /// A node whose evaluation ran out of GPU memory. It stays in error (and is not evaluated
@@ -202,6 +205,24 @@ fn new_operator(kind: &str, device: &wgpu::Device) -> Option<Box<dyn Operator>> 
         op.prepare(device);
         op
     })
+}
+
+/// Nodes that have one of their Texture outputs linked to a node of `order` (the nodes this
+/// frame may evaluate): their image is read. A link to a component boundary counts too.
+fn texture_sources(graph: &Graph, order: &[NodeId]) -> HashSet<NodeId> {
+    let running: HashSet<NodeId> = order.iter().copied().collect();
+    graph
+        .links()
+        .filter(|l| running.contains(&l.to.node) || graph.is_structural(l.to.node))
+        .filter(|l| {
+            graph
+                .node(l.from.node)
+                .and_then(|n| registry().get(&n.kind))
+                .and_then(|k| k.output(&l.from.port))
+                .is_some_and(|p| p.type_ == projekt_graph::PortType::Texture)
+        })
+        .map(|l| l.from.node)
+        .collect()
 }
 
 /// True while the node is in error for GPU memory and nothing has changed since (see
@@ -256,6 +277,7 @@ impl NodeState {
             dt: 0.0,
             gpu: None,
             out_of_memory: None,
+            preview_stale: false,
         }
     }
 }
@@ -862,6 +884,8 @@ impl Engine {
         let mut started: HashSet<NodeId> = HashSet::new();
         let mut walked: HashSet<NodeId> = HashSet::new();
         let mut resolutions: HashMap<NodeId, (BTreeMap<String, ParamValue>, Option<String>)> = HashMap::new();
+        // Nodes whose Texture outputs are linked, computed at the first moving preview met.
+        let mut texture_read: Option<HashSet<NodeId>> = None;
         while let Some((id, stage)) = stack.pop() {
             match stage {
                 Stage::Start => {
@@ -986,12 +1010,21 @@ impl Engine {
                 continue;
             }
             let time_dependent = state.operator.as_ref().is_some_and(|op| op.time_dependent(&params));
+            // A moving preview is drawn only when someone looks at it: a target of this
+            // evaluation, or a node reading one of its Texture outputs. It is then redrawn at
+            // each new instant, or at once if it was left undrawn.
+            let animated_preview = state.operator.as_ref().is_some_and(|op| op.animated_preview(&params));
+            let preview_watched = !animated_preview
+                || outputs.contains(&id)
+                || texture_read.get_or_insert_with(|| texture_sources(graph, &order)).contains(&id);
+            let preview_moves = animated_preview && preview_watched && (state.time != time || state.preview_stale);
             // A node waiting for external data (first video frame) is recomputed on every pass,
             // even at the same instant: this is how its decoding advances.
             let waiting_for_data = state.operator.as_ref().is_some_and(|op| !op.ready());
             let dirty = !state.evaluated
                 || state.signature != signature
                 || waiting_for_data
+                || preview_moves
                 || (time_dependent && (state.time != time || ableton_changed));
             if !dirty {
                 self.states.insert(id, state);
@@ -1077,7 +1110,9 @@ impl Engine {
                     states: &self.states,
                     pending: &pending,
                     resources: &mut self.resources,
+                    preview_watched,
                 };
+                state.preview_stale = !preview_watched;
                 match op.evaluate(&mut ctx) {
                     Ok(r) => {
                         state.error = None;
@@ -1552,6 +1587,8 @@ mod tests_signature {
         assert!(recomputed(&mut e, &g, &[s]).is_empty());
 
         std::fs::write(&file, "1\n00:00:00,000 --> 00:00:01,000\nAnother one\n").unwrap();
+        // Files are checked at most twice per second: the change is made visible at once.
+        crate::files::expire_stamp(&file);
         assert_eq!(recomputed(&mut e, &g, &[s]), vec![s]);
         assert!(recomputed(&mut e, &g, &[s]).is_empty());
 

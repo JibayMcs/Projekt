@@ -351,14 +351,15 @@ impl Producer for Deform {
 
     /// An animated noise or wave changes with time (the time, not the frame count, drives it).
     fn key(&self, ctx: &Context<'_>) -> u64 {
-        if ctx.params.int("mode") == MODE_WAVE {
-            return if Wave::from_params(&ctx.params, ctx.time).is_animated() { ctx.time.to_bits() as u64 } else { 0 };
+        if self.time_dependent(&ctx.params) { u64::from(ctx.time.to_bits()) } else { 0 }
+    }
+
+    /// A moving wave, or a noise with a speed.
+    fn time_dependent(&self, params: &Params<'_>) -> bool {
+        if params.int("mode") == MODE_WAVE {
+            return Wave::from_params(params, 0.0).is_animated();
         }
-        if ctx.params.float("noise_amplitude") != 0.0 && ctx.params.float("noise_speed") != 0.0 {
-            ctx.time.to_bits() as u64
-        } else {
-            0
-        }
+        params.float("noise_amplitude") != 0.0 && params.float("noise_speed") != 0.0
     }
 }
 

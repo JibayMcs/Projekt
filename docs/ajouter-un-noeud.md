@@ -158,10 +158,21 @@ Pour tout ce qui n'est pas une passe unique (effacement, valeur CPU, relais, sha
 ```rust
 pub trait Operator {
     fn prepare(&mut self, _device: &wgpu::Device) {}               // once, at creation
-    fn time_dependent(&self, _params: &Params<'_>) -> bool { false } // recomputed every frame?
+    fn time_dependent(&self, _params: &Params<'_>) -> bool { false } // result follows time?
+    fn animated_preview(&self, _params: &Params<'_>) -> bool { false } // only the shown image moves?
+    fn external_signature(&self, _params: &Params<'_>, _folder: Option<&Path>) -> u64 { 0 } // file date...
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String>;
 }
 ```
+
+`time_dependent` ne vaut `true` que si le **résultat** change avec le temps : le nœud est alors
+recalculé à chaque image, même quand il n'est qu'une dépendance (d'un rendu 3D, d'un export). Un
+nœud dont seule l'image affichée bouge (l'aperçu tournant d'un nœud Géométrie) répond `false` et
+`animated_preview` vrai : le moteur ne le redessine à chaque instant que s'il est regardé (cible
+de `Engine::evaluate`, comme un aperçu à l'écran ou une lecture MCP, ou texture lue par un autre
+nœud) ; `Context::preview_watched()` dit à l'opérateur s'il peut sauter ce dessin. Un fichier lu
+par le nœud entre dans `external_signature`, à travers `files::stamp` (au plus une vérification
+système par demi-seconde et par fichier, pas un appel par image).
 
 Une instance est créée **par nœud** et vit tant que le nœud existe (et garde son type) :
 ses champs sont l'état persistant du nœud (image précédente pour la rétroaction, décodeur
@@ -476,14 +487,20 @@ struct My;
 impl Producer for My {
     const INPUTS: &'static [&'static str] = &["input"];   // Geometry ports, compared with Rc::ptr_eq
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> { /* ctx.geometry("input") */ }
-    fn key(&self, ctx: &Context<'_>) -> u64 { 0 }          // forces a recompute (time, file date...)
+    fn key(&self, ctx: &Context<'_>) -> u64 { 0 }          // forces a recompute (time...)
+    fn time_dependent(&self, _params: &Params<'_>) -> bool { false } // true if `key` follows time
+    fn external_signature(&self, _params: &Params<'_>, _folder: Option<&Path>) -> u64 { 0 } // files::stamp
 }
 operator!("geometry.x", GeometryNode<My>);
 ```
 
-`GeometryNode` ne recalcule la géométrie que si les paramètres (`Params::fingerprint`), les
-entrées ou `key` ont changé, et rend alors `OpResult::Geometry` (les nœuds en aval sont
+`GeometryNode` n'est évalué que si ses paramètres, ses entrées, ses fichiers
+(`external_signature`) ou, pour un nœud `time_dependent`, le temps changent ; il ne recalcule la
+géométrie que si les paramètres (`Params::fingerprint`), les entrées, `key` ou
+`external_signature` ont changé, et rend alors `OpResult::Geometry` (les nœuds en aval sont
 recalculés) ; sinon il ne fait que redessiner l'aperçu en rotation (`OpResult::Unchanged`).
+L'aperçu tournant n'est redessiné à chaque image que tant qu'il est regardé : une géométrie
+statique en amont d'un rendu 3D n'est plus recalculée d'une image à l'autre.
 Les tests lisent la géométrie avec `Engine::geometry(node)` et l'aperçu avec `read_rgba8`.
 
 ### Lire l'état Ableton (nœuds `ableton.*`)

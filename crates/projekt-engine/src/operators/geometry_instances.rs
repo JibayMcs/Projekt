@@ -321,6 +321,11 @@ impl Producer for Instances {
 
     /// Orbits advance with time; the channels move the offsets and the values; the other
     /// layouts are fixed.
+    /// The animated layout moves the copies with time.
+    fn time_dependent(&self, params: &Params<'_>) -> bool {
+        params.int("layout") == 4
+    }
+
     fn key(&self, ctx: &Context<'_>) -> u64 {
         let mut h = DefaultHasher::new();
         if ctx.params.int("layout") == 4 {

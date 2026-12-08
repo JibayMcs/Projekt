@@ -62,6 +62,10 @@ pub struct BenchOptions {
     pub position: f64,
     /// Tempo, simulated Projekt Link slots and warmup.
     pub simulation: SimulationOptions,
+    /// Load measured (`--previews`): every preview animated ([`PreviewMode::All`], the default),
+    /// or the outputs alone ([`PreviewMode::Output`] with no thumbnail on screen, the load of a
+    /// projector or an export).
+    pub previews: PreviewMode,
 }
 
 /// Average, 95th percentile and maximum, in milliseconds.
@@ -149,6 +153,8 @@ pub struct Report {
     pub bpm: f64,
     /// Transport position of the first measured frame, in quarter notes.
     pub position: f64,
+    /// Load measured: `all` (every preview animated) or `output` (see [`BenchOptions::previews`]).
+    pub previews: &'static str,
     /// Nodes of the project, and those evaluated at each frame.
     pub nodes_total: usize,
     pub nodes_targeted: usize,
@@ -178,6 +184,7 @@ pub fn parse(args: &[&str]) -> Result<BenchOptions, String> {
         json: None,
         position: 0.0,
         simulation: SimulationOptions::default(),
+        previews: PreviewMode::All,
     };
     let mut it = args[1..].iter().copied();
     while let Some(option) = it.next() {
@@ -197,6 +204,13 @@ pub fn parse(args: &[&str]) -> Result<BenchOptions, String> {
             "--bpm" => options.simulation.bpm = Some(crate::cli::bpm_parsed(it.next())?),
             "--link-slot" => crate::cli::link_slot_parsed(it.next(), &mut options.simulation.link_slots)?,
             "--warmup" => options.simulation.warmup = Some(crate::cli::warmup_parsed(it.next())?),
+            "--previews" => {
+                options.previews = match it.next() {
+                    Some("all") => PreviewMode::All,
+                    Some("output") => PreviewMode::Output,
+                    _ => return Err(t!("cli.bench.error.previews")),
+                }
+            }
             other => return Err(t!("cli.error.unknown_option", option = other)),
         }
     }
@@ -210,16 +224,18 @@ fn size_parsed(value: &str) -> Option<(u32, u32)> {
     Some((side(w)?, side(h)?))
 }
 
-/// The nodes evaluated at each frame: what the editor computes with every preview animated, minus
-/// the nodes that would send the frames outside (sharing outputs, recording, MIDI, OSC).
-fn targets(graph: &Graph) -> Vec<NodeId> {
+/// The nodes evaluated at each frame: what the editor computes in `mode` (every preview animated,
+/// or the outputs alone with no thumbnail on screen), minus the nodes that would send the frames
+/// outside (sharing outputs, recording, MIDI, OSC).
+fn targets(graph: &Graph, mode: PreviewMode) -> Vec<NodeId> {
     let all: Vec<NodeId> = graph.nodes().map(|n| n.id).collect();
     let outputs: Vec<NodeId> = graph.nodes().filter(|n| n.kind == "output.screen").map(|n| n.id).collect();
+    let visible = if mode == PreviewMode::All { all.as_slice() } else { &[] };
     let needs = preview_modes::needs(&Situation {
-        mode: PreviewMode::All,
+        mode,
         all: &all,
         outputs: &outputs,
-        visible: &all,
+        visible,
         without_image: &[],
         selection: &[],
         hover: None,
@@ -306,7 +322,7 @@ pub fn run(graph: &Graph, folder: Option<&Path>, options: &BenchOptions) -> Resu
     // Offline: the players follow the project time, nothing is recorded or sent to Live.
     engine.set_offline(true);
     let session = Session { link, bpm, origin: engine.offline_origin() };
-    let targets = targets(graph);
+    let targets = targets(graph, options.previews);
 
     let fps = f64::from(BENCH_FPS);
     let start = options.position * 60.0 / bpm;
@@ -397,6 +413,7 @@ pub fn run(graph: &Graph, folder: Option<&Path>, options: &BenchOptions) -> Resu
         warmup_frames: warmup,
         bpm,
         position: options.position,
+        previews: if options.previews == PreviewMode::All { "all" } else { "output" },
         nodes_total: graph.nodes().count(),
         nodes_targeted: targets.len(),
         cpu: Cpu {
@@ -782,7 +799,11 @@ mod tests {
         let options = parse(&["p.projekt", "--frames", "120", "--size", "640x360", "--json", "o.json", "--position", "64"]).unwrap();
         assert_eq!((options.frames, options.size, options.position), (120, Some((640, 360)), 64.0));
         assert_eq!(options.json, Some("o.json".into()));
+        assert_eq!(options.previews, PreviewMode::All);
+        assert_eq!(parse(&["p", "--previews", "output"]).unwrap().previews, PreviewMode::Output);
         for bad in [
+            &["p", "--previews", "hover"][..],
+            &["p", "--previews"],
             &[][..],
             &["--frames", "3"],
             &["p", "--frames", "0"],

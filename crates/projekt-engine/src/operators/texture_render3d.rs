@@ -1960,6 +1960,7 @@ mod tests {
                 states: &states,
                 pending: &waiting,
                 resources: &mut resources,
+                preview_watched: true,
             };
             renderer.render(&mut ctx, objects, lights, camera, &settings).expect("render");
         }
@@ -2227,6 +2228,7 @@ mod tests {
                     states: &states,
                     pending: &waiting,
                     resources: &mut resources,
+                    preview_watched: true,
                 };
                 renderer.render(&mut ctx, &objects, &[], &camera, &settings).expect("render");
             }
@@ -2521,6 +2523,7 @@ mod tests {
                     states: &states,
                     pending: &waiting,
                     resources: &mut resources,
+                    preview_watched: true,
                 };
                 renderer.render(&mut ctx, &objects, &[], &camera, &settings).expect("render");
             }
@@ -2700,6 +2703,7 @@ mod tests {
                         states: &states,
                         pending: &waiting,
                         resources: &mut resources,
+                        preview_watched: true,
                     };
                     renderer.render(&mut ctx, &geometries, &lights, &camera, &settings).expect("render");
                 }
