@@ -32,6 +32,9 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("point_size", ParamValue::Float(4.0)).range(1.0, 256.0).unit("px"))
         .with_param(ParamDef::new("point_round", ParamValue::Bool(true)))
         .with_param(ParamDef::new("point_attenuation", ParamValue::Float(0.0)).range(0.0, 10.0))
+        // Shadows of the lights that cast them (see `geometry.light`).
+        .with_param(ParamDef::new("cast_shadows", ParamValue::Bool(true)))
+        .with_param(ParamDef::new("receive_shadows", ParamValue::Bool(true)))
 }
 
 define_node!(definition);
