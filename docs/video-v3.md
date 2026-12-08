@@ -206,11 +206,13 @@ Le nœud Vidéo applique les conclusions ci-dessus :
   les autres formats non NV12 passent par un swscale YUV vers NV12 (pas de RGB).
 - **Mode de temps** : *Libre* (horloge du nœud, lecture / pause, vitesse, boucle) ou *Calé sur
   l'horloge du projet* : la position vidéo vaut `temps * vitesse + décalage` (modulo la durée
-  en boucle) et le moteur attend l'image voulue (10 s au plus). Même temps, même image, quel
-  que soit l'historique (lecture séquentielle ou saut en arrière / en avant) : c'est ce qui
-  rend l'export hors ligne déterministe. L'image voulue est celle dont l'horodatage est le
-  plus grand parmi ceux inférieurs ou égaux à la position. Troisième mode, *Transport
-  d'Ableton*, voir ci-dessous.
+  en boucle). Hors ligne (export), le moteur attend l'image voulue (10 s au plus) : même temps,
+  même image, quel que soit l'historique (lecture séquentielle ou saut en arrière / en avant),
+  c'est ce qui rend l'export déterministe. En direct, le rendu n'attend jamais : pendant une
+  ouverture, un saut ou un retard du décodeur, l'image précédente reste, et le nœud se déclare
+  en attente tant que l'image voulue n'est pas affichée (une capture réévalue jusque-là).
+  L'image voulue est celle dont l'horodatage est le plus grand parmi ceux inférieurs ou égaux à
+  la position. Troisième mode, *Transport d'Ableton*, voir ci-dessous.
 - **Cargo** : la feature `video` de `projekt-app` (activée par défaut) lie ffmpeg. Sous Linux,
   ce sont les en-têtes et bibliothèques du système (testé avec FFmpeg 6.1 : `ffmpeg-next` 9.1
   compile contre 6.1 comme contre 8.1). `cargo build --no-default-features -p projekt-app`

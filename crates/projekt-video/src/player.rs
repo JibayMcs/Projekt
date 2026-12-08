@@ -6,9 +6,11 @@
 //! [`Player::advance_to`]: it reads the queue without ever decoding itself.
 //!
 //! Two ways to use it:
-//! - **free** (`wait = None`): takes what is already ready, never blocking;
+//! - **free** (`wait = None`): takes what is already ready, never blocking. If the wanted frame
+//!   is not there yet (opening, seek, slow decoder), the previous one stays and
+//!   [`Player::is_settled`] is false: ask again later;
 //! - **locked** (`wait = Some(delay)`): the call waits for the wanted frame, so the result
-//! depends only on `t` (same position, same frame), not on the speed of the machine.
+//!   depends only on `t` (same position, same frame), not on the speed of the machine.
 //!
 //! The wanted frame at position `t` is the one whose timestamp is the greatest among
 //! those lower than or equal to `t` (the first frame if `t` precedes the whole stream).
@@ -122,6 +124,8 @@ pub struct Player {
     /// Seeks requested since opening.
     seeks: u32,
     cache_hits: u64,
+    /// The last [`Player::advance_to`] ended on the wanted frame.
+    settled: bool,
 }
 
 impl Player {
@@ -170,6 +174,7 @@ impl Player {
             decoded: 0,
             seeks: 0,
             cache_hits: 0,
+            settled: false,
         };
         player.set_cache_budget(DEFAULT_CACHE_BYTES);
         player
@@ -188,6 +193,12 @@ impl Player {
     /// True as long as the file is neither open nor in error.
     pub fn is_opening(&self) -> bool {
         self.info.is_none() && self.error.is_none()
+    }
+
+    /// True if the current frame is the wanted one of the last [`advance_to`](Self::advance_to).
+    /// False while the decoder has not delivered it (only without waiting, or after the delay).
+    pub fn is_settled(&self) -> bool {
+        self.settled
     }
 
     /// Duration of the stream in seconds (0 while unknown).
@@ -439,6 +450,7 @@ impl Player {
         };
 
         // The current frame, or a frame of the cache, answers without the decoder.
+        self.settled = true;
         if let Some(pts) = self.current.as_ref().and_then(|f| f.pts_seconds)
             && covers(pts, self.current_successor, position, self.first_pts)
         {
@@ -479,13 +491,19 @@ impl Player {
                         // Nothing ready: in locked mode we wait, except at end of stream or on error.
                         let should_wait = !self.finished && self.error.is_none();
                         let remaining = deadline.map(|l| l.saturating_duration_since(Instant::now()));
-                        let Some(remaining) = remaining.filter(|r| should_wait && !r.is_zero()) else { break };
+                        let Some(remaining) = remaining.filter(|r| should_wait && !r.is_zero()) else {
+                            self.settled = !should_wait;
+                            break;
+                        };
                         match self.messages.recv_timeout(remaining) {
                             Ok(m) => {
                                 self.handle_message(m);
                                 continue;
                             }
-                            Err(RecvTimeoutError::Timeout) => break,
+                            Err(RecvTimeoutError::Timeout) => {
+                                self.settled = false;
+                                break;
+                            }
                             Err(RecvTimeoutError::Disconnected) => {
                                 if self.error.is_none() {
                                     self.error = Some(projekt_i18n::t!("video.decode_thread_stopped"));

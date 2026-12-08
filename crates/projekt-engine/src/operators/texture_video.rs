@@ -3,6 +3,9 @@
 //! - Decoding (NVDEC, VAAPI, D3D11VA or software, see `HwBackend::Auto`) runs in a dedicated
 //!   thread (`projekt_video::Player`) that fills a bounded frame queue: the render thread
 //!   never decodes, it only picks the frame to display.
+//! - Live, it never waits for the decoder either, in any time mode: during an opening, a seek
+//!   or when the decoder is late, the previous frame stays on screen. Only an offline rendering
+//!   waits for the exact frame.
 //! - Frames arrive as NV12 (8-bit 4:2:0) and are uploaded as two textures (Y as R8,
 //!   UV as RG8); a shader converts them to RGB (stream matrix and range). Wider videos
 //!   (hardware or software 10-bit HEVC, ProRes 4:2:2 / 4:4:4, H.264 4:2:2) arrive as
@@ -13,10 +16,12 @@
 //! - "Motion vectors" option: second Texture output "motion" (RG16Float).
 //! - Three time modes. **Free**: a clock owned by the node advances while playback is
 //!   active. **Synced**: the position is a function of the project time (`time * speed +
-//!   offset`) and the engine waits for the wanted frame: offline export is deterministic.
+//!   offset`); offline export waits for the wanted frame and is deterministic. Live, the node
+//!   is not ready (see `Operator::ready`) until it shows that frame: a one-shot render
+//!   (snapshot) evaluates again until then.
 //!   **Ableton transport**: the position is a function of the transport of Live (`transport
 //!   time * speed + offset`, the offset in seconds or in bars); a stopped transport freezes
-//!   the image. It waits for the frame offline only.
+//!   the image.
 //! - A negative speed plays backwards: the player decodes by blocks, without a seek per frame,
 //!   and keeps the decoded frames in a bounded cache in system memory (`cache_mb`), so that a
 //!   short round trip decodes nothing again. Nothing of that cache is in GPU memory.
@@ -35,8 +40,8 @@ mod playing {
     const SYNCED: i32 = 1;
     const TRANSPORT: i32 = 2;
 
-    /// Maximum wait for the wanted frame in synced mode.
-    const SYNCED_WAIT: Duration = Duration::from_secs(10);
+    /// Maximum wait for the wanted frame in an offline rendering.
+    const OFFLINE_WAIT: Duration = Duration::from_secs(10);
 
     /// Shared YUV to RGB conversion: `y` in [0, 1], `cc` (U, V) centred on zero, already at
     /// the range's scale; `u.q.xy` = (Kr, Kb) of the matrix.
@@ -211,6 +216,8 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         transport_time: Option<f64>,
         frame_rate: FrameRateMeter,
         drawn: Option<Draw>,
+        /// Synced mode: the frame of the wanted position has not arrived yet.
+        behind: bool,
         /// Range of the current frame (for the shader).
         full_range: bool,
         /// Layout and conversion parameters of the current frame.
@@ -237,6 +244,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 transport_time: None,
                 frame_rate: FrameRateMeter::new_frame(),
                 drawn: None,
+                behind: false,
                 full_range: false,
                 unit: 256.0,
                 matrix: YuvMatrix::default(),
@@ -492,6 +500,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 self.opened = None;
                 self.planes = None;
                 self.info = None;
+                self.behind = false;
                 ctx.clear(&output.view, [0.0; 4]);
                 self.drawn = None;
                 return Ok(OpResult::Image);
@@ -519,8 +528,9 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
                 self.motion = None;
             }
             let time_mode = ctx.params.int("time_mode");
-            // Offline, the transport mode waits too, so that two exports give the same frames.
-            let locked = time_mode == SYNCED || (time_mode == TRANSPORT && ctx.offline());
+            // Offline, the modes driven by a time wait for the frame, so that two exports give the
+            // same frames. Live, nothing ever waits for the decoder.
+            let locked = ctx.offline() && (time_mode == SYNCED || time_mode == TRANSPORT);
             let duration = self.player.as_ref().map_or(0.0, |l| l.duration());
             let position = self.position(ctx, duration);
             self.last_position = Some(position);
@@ -529,8 +539,9 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
             player.set_looping(ctx.params.bool("loop"));
             player.set_cache_budget((ctx.params.int("cache_mb").max(0) as u64) << 20);
             player.set_reverse(ctx.params.float("speed") < 0.0);
-            // In synced mode, the engine waits for the wanted frame (opening included).
-            let new_frame = player.advance_to(position, locked.then_some(SYNCED_WAIT));
+            // Offline, the engine waits for the wanted frame (opening included).
+            let new_frame = player.advance_to(position, locked.then_some(OFFLINE_WAIT));
+            self.behind = time_mode == SYNCED && !player.is_settled();
             if let Some(e) = player.error() {
                 let e = e.to_string();
                 self.info = None;
@@ -591,10 +602,14 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
             self.info.clone()
         }
 
-        /// Ready as soon as a frame can be displayed, or on error (no waiting possible), or without a
-        /// file: as long as the decoder has not delivered its first frame, the node is not.
+        /// Ready as soon as a frame can be displayed (in synced mode, the frame of the wanted
+        /// position), or on error (no waiting possible), or without a file: as long as the decoder
+        /// has not delivered it, the node is not.
         fn ready(&self) -> bool {
-            self.planes.is_some() || self.player.as_ref().is_none_or(|l| l.error().is_some())
+            match &self.player {
+                Some(l) if l.error().is_none() => self.planes.is_some() && !self.behind,
+                _ => true,
+            }
         }
 
         fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
@@ -693,6 +708,7 @@ mod tests {
     #[test]
     fn test_pattern_is_decoded_and_converted_to_rgb() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("pattern");
         let Some(video) = test_pattern(&d, "pattern.mp4", "320x180", 30, 2) else {
             eprintln!("test skipped: ffmpeg not found");
@@ -747,6 +763,8 @@ mod tests {
     fn synced_mode_is_deterministic() {
         let Some(mut a) = engine() else { return };
         let mut b = engine().unwrap();
+        a.set_offline(true);
+        b.set_offline(true);
         let d = folder("synced");
         let Some(video) = test_pattern(&d, "synced.mp4", "160x90", 30, 3) else {
             eprintln!("test skipped: ffmpeg not found");
@@ -778,6 +796,7 @@ mod tests {
     #[test]
     fn negative_speed_plays_backwards() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("reverse");
         let Some(video) = test_pattern(&d, "reverse.mp4", "160x90", 25, 2) else {
             eprintln!("test skipped: ffmpeg not found");
@@ -790,6 +809,7 @@ mod tests {
         let forward: Vec<_> = instants.iter().map(|t| image_at(&mut e, &g, n, *t)).collect();
         // Speed -1 from the end of the same stretch: the same images, last first.
         let mut e = engine().unwrap();
+        e.set_offline(true);
         param(&mut g, n, "speed", ParamValue::Float(-1.0));
         param(&mut g, n, "offset", ParamValue::Float(40.0 / 25.0));
         for (i, t) in instants.iter().enumerate() {
@@ -934,6 +954,7 @@ mod tests {
     #[test]
     fn uhd_10_bit_and_prores_videos_are_converted_to_rgb() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("uhd-formats");
         let cases: [(&str, &str, &[&str], &str); 3] = [
             ("hevc10.mp4", "HEVC Main 10", HEVC_10, "YUV 16 bits"),
@@ -968,6 +989,7 @@ mod tests {
     #[test]
     fn container_rotation_is_applied() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("rotation");
         // Top half red, bottom half blue.
         let base = d.join("base.mp4");
@@ -1003,6 +1025,7 @@ mod tests {
     #[test]
     fn motion_output_is_exposed_with_the_option() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("motion");
         let video = d.join("mv.mp4");
         // A pattern that scrolls 10 pixels to the right every frame.
@@ -1058,6 +1081,7 @@ mod tests {
     #[test]
     fn node_loop_chains_without_a_gap() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("loop");
         let Some(video) = encoded_pattern(&d, "loop.mp4", "160x90", 25, 1.0, H264_8) else {
             eprintln!("test skipped: ffmpeg missing");
@@ -1089,6 +1113,7 @@ mod tests {
     #[ignore]
     fn uhd_benchmark() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let d = folder("uhd");
         let formats: [(&str, &[&str], &str); 3] =
             [("h264", H264_8, "mp4"), ("hevc10", HEVC_10, "mp4"), ("prores422", PRORES_422, "mov")];
@@ -1133,6 +1158,124 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    /// Evaluates the node at instant `t` until it shows the wanted frame, as a snapshot does.
+    fn settle(e: &mut crate::Engine, g: &History, n: NodeId, t: f32) -> image::RgbaImage {
+        let start = Instant::now();
+        loop {
+            let img = image_at(e, g, n, t);
+            if e.awaiting_data().is_empty() {
+                return img;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "no frame at t = {t}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Live, an evaluation never waits for the decoder, even in synced mode: it keeps the frame
+    /// shown and says it is not ready, then shows the exact frame once decoded.
+    #[test]
+    fn live_evaluation_does_not_wait_for_the_decoder() {
+        let Some(mut live) = engine() else { return };
+        let mut offline = engine().unwrap();
+        offline.set_offline(true);
+        let d = folder("live");
+        let Some(video) = test_pattern(&d, "live.mp4", "320x180", 25, 8) else {
+            eprintln!("test skipped: ffmpeg not found");
+            return;
+        };
+        let mut g = History::new(Graph::new());
+        let n = video_node(&mut g, &video, 4, true, 320, 180);
+
+        // Opening: the file is not even open when the first evaluation returns.
+        live.evaluate(g.graph(), 0.02, &[n]).unwrap();
+        assert_eq!(live.awaiting_data(), vec![n], "the opening was waited for");
+        let first = settle(&mut live, &g, n, 0.02);
+        assert!(first == image_at(&mut offline, &g, n, 0.02));
+
+        // A jump needs a seek: the frame shown stays, nothing is waited for.
+        let img = image_at(&mut live, &g, n, 6.02);
+        assert_eq!(live.awaiting_data(), vec![n], "the seek was waited for");
+        assert!(img == first, "the previous frame must stay during a seek");
+        let reference = image_at(&mut offline, &g, n, 6.02);
+        assert!(reference != first);
+        assert!(settle(&mut live, &g, n, 6.02) == reference);
+
+        // Backwards, the same.
+        let img = image_at(&mut live, &g, n, 3.02);
+        assert_eq!(live.awaiting_data(), vec![n], "the seek backwards was waited for");
+        assert!(img == reference);
+        assert!(settle(&mut live, &g, n, 3.02) == image_at(&mut offline, &g, n, 3.02));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Cost of the video nodes of a real project in live playback (not run by default). The
+    /// transport plays in real time at 60 evaluations per second, and the time of each
+    /// evaluation of each `texture.video` node is reported, the opening apart.
+    /// `PROJEKT_VIDEO_CLIP=file.projekt PROJEKT_VIDEO_BEATS=128:40,480:24 [PROJEKT_VIDEO_BPM=183]
+    /// cargo test -p projekt-engine --features video --release live_playback_benchmark --
+    /// --ignored --nocapture` (`PROJEKT_VIDEO_BEATS`: start beat and length of each passage).
+    #[test]
+    #[ignore]
+    fn live_playback_benchmark() {
+        let Ok(project) = std::env::var("PROJEKT_VIDEO_CLIP") else { return };
+        let Some(mut e) = engine() else { return };
+        let project = PathBuf::from(project);
+        let graph = Graph::from_json(&std::fs::read_to_string(&project).unwrap()).unwrap();
+        e.set_project_folder(project.parent());
+        let bpm: f32 = std::env::var("PROJEKT_VIDEO_BPM").ok().and_then(|v| v.parse().ok()).unwrap_or(183.0);
+        let passages = std::env::var("PROJEKT_VIDEO_BEATS").unwrap_or_else(|_| "128:40,480:24".into());
+        let videos: Vec<NodeId> = graph.nodes().filter(|n| n.kind == "texture.video").map(|n| n.id).collect();
+        for passage in passages.split(',') {
+            let (first, length) = passage.split_once(':').expect("start:length");
+            let (first, length): (f32, f32) = (first.parse().unwrap(), length.parse().unwrap());
+            let frames = (length * 60.0 / bpm * 60.0) as u32;
+            let t0 = Instant::now();
+            let at = |e: &mut crate::Engine, beats: f32, time: f32| {
+                let message = msg_transport(true, bpm, beats, 4, 4);
+                e.set_ableton(Some(simulated_ableton(t0, &[(Duration::ZERO, message)], Duration::ZERO)));
+                e.evaluate(&graph, time, &videos).unwrap();
+            };
+            // Opening and first frame, not measured: the transport waits at the start.
+            let opening = Instant::now();
+            at(&mut e, first, 0.0);
+            while !e.awaiting_data().is_empty() && opening.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(5));
+                at(&mut e, first, 0.0);
+            }
+            println!("passage {passage}: opened in {:.0} ms", opening.elapsed().as_secs_f64() * 1000.0);
+            let mut times = vec![Vec::new(); videos.len()];
+            let mut late = vec![0u32; videos.len()];
+            let start = Instant::now();
+            for k in 1..=frames {
+                let due = start + Duration::from_secs_f64(f64::from(k) / 60.0);
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+                let seconds = k as f32 / 60.0;
+                at(&mut e, first + seconds * bpm / 60.0, seconds);
+                let waiting = e.awaiting_data();
+                for (i, n) in videos.iter().enumerate() {
+                    times[i].push(e.compute_time(*n).unwrap_or_default().as_secs_f64() * 1000.0);
+                    late[i] += u32::from(waiting.contains(n));
+                }
+                let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
+            }
+            for (i, n) in videos.iter().enumerate() {
+                assert_eq!(e.error(*n), None);
+                let name = &graph.node(*n).unwrap().name;
+                let mut sorted = times[i].clone();
+                sorted.sort_by(f64::total_cmp);
+                let q = |p: f64| sorted[((sorted.len() - 1) as f64 * p) as usize];
+                println!(
+                    "MEASURE {passage} {name}: avg {:.2} ms, p99 {:.2} ms, max {:.2} ms, over 5 ms {}, late {} / {frames}",
+                    sorted.iter().sum::<f64>() / sorted.len() as f64,
+                    q(0.99),
+                    q(1.0),
+                    sorted.iter().filter(|t| **t > 5.0).count(),
+                    late[i],
+                );
+            }
+        }
+    }
+
     /// Frame rate measurement (not run by default):
     /// `PROJEKT_VIDEO_MEASURE=file.mp4 cargo test -p projekt-engine --features video --release
     /// frame_rate_benchmark -- --ignored --nocapture`.
@@ -1140,6 +1283,7 @@ mod tests {
     #[ignore]
     fn frame_rate_benchmark() {
         let Some(mut e) = engine() else { return };
+        e.set_offline(true);
         let Ok(files) = std::env::var("PROJEKT_VIDEO_MEASURE") else { return };
         for file in files.split(',') {
             for (acceleration, name) in [(0, "auto"), (4, "software")] {
