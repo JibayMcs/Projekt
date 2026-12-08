@@ -108,3 +108,10 @@ freely, subject to the following restrictions:
 - **Version** : `tungstenite` 0.30.0, `tiny_http` 0.12.0.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/snapview/tungstenite-rs, https://github.com/tiny-http/tiny-http).
 - **Dépendances ajoutées avec elles** : `ascii`, `chunked_transfer` et `sha1` (MIT OR Apache-2.0), `data-encoding` (MIT).
+
+## x11rb (capture d'écran sous Linux)
+
+- **Composant** : crates `x11rb` et `x11rb-protocol`, pour le nœud « Capture d'écran » (`texture.screen_capture`) : protocole X11 en Rust pur (sans libxcb ni libX11), extensions MIT-SHM, RandR et XFixes. Déjà présentes dans l'arbre des dépendances (pile egui/winit), elles deviennent une dépendance directe de `projekt-video` sous Linux.
+- **Version** : 0.13.2.
+- **Licence** : MIT OR Apache-2.0 (https://github.com/psychon/x11rb).
+- **Dépendances ajoutées avec elles** : aucune nouvelle (`gethostname`, `rustix`, `libc` déjà présentes).

@@ -423,6 +423,10 @@ impl Host for McpHost<'_> {
             }
             // The info lists the mesh, node and material names that the filters accept.
             "geometry.import_gltf" => return Some(json!({ "info": self.engine.as_deref()?.info(node) })),
+            "texture.screen_capture" => {
+                let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
+                return Some(screen_capture_details(&projekt_video::screen::source_list(), info));
+            }
             "texture.camera" => {}
             _ => return None,
         }
@@ -496,6 +500,37 @@ pub fn camera_devices_json(devices: &[projekt_video::camera::DeviceInfo]) -> Val
             .map(|d| json!({ "name": d.name, "id": d.id, "modes": d.modes().iter().map(|m| m.text()).collect::<Vec<_>>() }))
             .collect(),
     )
+}
+
+/// `details` of a `texture.screen_capture`: every screen and window with the exact value to
+/// write in `source`, the current state (`info`) and the limits of the platform.
+pub fn screen_capture_details(sources: &[projekt_video::screen::SourceInfo], info: Option<String>) -> Value {
+    let list: Vec<Value> = sources
+        .iter()
+        .map(|s| {
+            json!({
+                "source": s.value(),
+                "kind": s.kind.prefix(),
+                "name": s.name,
+                "id": s.id,
+                "x": s.x,
+                "y": s.y,
+                "width": s.width,
+                "height": s.height,
+                "primary": s.primary,
+            })
+        })
+        .collect();
+    json!({
+        "sources": list,
+        "info": info,
+        "error": projekt_video::screen::source_list_error(),
+        "platform_note": projekt_video::screen::platform_note(),
+        "note": "Write the `source` value as is (`screen: <name>` or `window: <title>`), or a part of a \
+                 window title (`window: firefox`), or `screen: 2` (screens counted from 1); empty: the \
+                 primary screen. Linux captures through X11 only (under Wayland, only XWayland content). \
+                 The region (`region_*`) is in pixels of the source, 0 width or height = to the edge.",
+    })
 }
 
 /// Variable giving the folder of the example projects (otherwise, the repository's `examples`
