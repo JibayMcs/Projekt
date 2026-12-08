@@ -9,7 +9,7 @@
 //! filter) except the last, which goes to the target size: the average thus covers the whole
 //! area of the source pixels, even for a 4K source.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui_wgpu::RenderState;
 use egui::TextureId;
@@ -287,6 +287,7 @@ pub struct Previews {
 
 /// Nodes of `thumbs` that are not in `visible`: their thumbnails are to be released.
 fn off_screen(thumbs: impl Iterator<Item = NodeId>, visible: &[NodeId]) -> Vec<NodeId> {
+    let visible: HashSet<&NodeId> = visible.iter().collect();
     thumbs.filter(|n| !visible.contains(n)).collect()
 }
 
@@ -415,6 +416,7 @@ impl Previews {
             }
         }
         let mut passes = 0;
+        let refresh: HashSet<&NodeId> = refresh.iter().collect();
         for (&n, &px) in nodes.iter().zip(px) {
             let (Some(source), Some(view)) = (engine.texture(n), engine.texture_view(n)) else { continue };
             let (sl, sh) = (source.width(), source.height());

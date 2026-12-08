@@ -18,6 +18,8 @@ use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, Para
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod ui;
+#[cfg(test)]
+mod ui_bench;
 
 use ui::{FilMenu, SourceTransport};
 
@@ -255,6 +257,8 @@ pub struct App {
     search_tab: Option<(Pos2, Search)>,
     /// Lasso of the editor (right drag on the empty graph).
     lasso: view::Lasso,
+    /// What the node editor keeps from one frame to the next.
+    node_cache: view::NodeCache,
     transform: TSTransform,
     rect_editor: Rect,
     outputs: BTreeMap<NodeId, WindowOutput>,
@@ -474,6 +478,7 @@ impl App {
             search_menu: Search::default(),
             search_tab: None,
             lasso: view::Lasso::default(),
+            node_cache: view::NodeCache::default(),
             transform: TSTransform::IDENTITY,
             rect_editor: Rect::NOTHING,
             outputs: BTreeMap::new(),
@@ -791,6 +796,7 @@ impl App {
     fn reset_editor(&mut self) {
         self.previews.clear(&self.rs);
         self.mirror.reset();
+        self.node_cache = view::NodeCache::default();
         // The windows were closed (and committed) before the replacement, see `close_code_windows`.
         self.code_windows.forget();
         self.selection.clear();
@@ -2136,6 +2142,8 @@ impl App {
                 pinned: &self.pinned,
                 show_costs: self.show_costs,
                 silences: &self.silences,
+                area: area_editor,
+                cache: &mut self.node_cache,
             };
             SnarlWidget::new().id(id).style(view::style_editor()).show(&mut self.mirror.snarl, &mut view, ui)
         };
