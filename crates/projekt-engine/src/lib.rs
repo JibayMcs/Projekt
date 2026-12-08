@@ -889,6 +889,9 @@ impl Engine {
     /// Evaluates the nodes needed by `outputs` at instant `time` (seconds).
     pub fn evaluate(&mut self, graph: &Graph, time: f32, outputs: &[NodeId]) -> Result<EvalReport, EngineError> {
         let cpu_start = Instant::now();
+        // Flattened view: the copies of the replicators are nodes like the others (memorized per
+        // revision; a graph without a replicator is its own view, at no cost).
+        let graph = graph.expanded();
         // Validation (cycles, unknown nodes) and the nodes that may run: the frame walks a subset.
         let order = graph.evaluation_order(outputs)?;
         let project = self.forced_resolution.unwrap_or(graph.resolution());

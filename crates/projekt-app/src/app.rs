@@ -2467,11 +2467,29 @@ impl App {
                             .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structural))
                             .map(|x| (x.id, self.project.history.graph().path(x.id).unwrap_or_else(|| x.name.clone())))
                             .collect();
-                        if let Some(new) = picker_node(ui, p, &current, &list)
+                        if let Some(new) = picker_node(ui, p, &current, &list, &projekt_i18n::t!("param.input.default"))
                             && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
                         {
                             errors.push(e);
                         }
+                        continue;
+                    }
+                    // Replicator template: a component of the same level.
+                    if node.kind == projekt_graph::replicator::KIND_REPLICATOR && p.id == projekt_graph::replicator::PARAM_TEMPLATE {
+                        let g = self.project.history.graph();
+                        let list: Vec<(NodeId, String)> =
+                            g.replicator_candidates(n).into_iter().filter_map(|c| g.node(c).map(|x| (c, x.name.clone()))).collect();
+                        let none = projekt_i18n::t!("node.component.replicator.template.none");
+                        if list.is_empty() {
+                            ui.weak(projekt_i18n::t!("node.component.replicator.template.missing"));
+                        }
+                        if let Some(new) = picker_node(ui, p, &current, &list, &none)
+                            && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
+                        {
+                            errors.push(e);
+                        }
+                        ui.weak(projekt_i18n::t!("node.component.replicator.template.hint"));
+                        ui.add_space(4.0);
                         continue;
                     }
                     let bound = binding::is_bound(&node.bindings, &p.id);
@@ -3557,7 +3575,7 @@ pub fn choose_previews(
             let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::SIZE_NODE[0] + 80.0, sync::SIZE_NODE[1] + 160.0));
             if view.is_none_or(|z| z.intersects(rect)) {
                 v.push(n.id);
-                if g.is_component(n.id)
+                if (g.is_component(n.id) || g.is_replicator(n.id))
                     && let Some(s) = view::component_preview(g, n.id)
                 {
                     v.push(s);
@@ -3633,13 +3651,13 @@ fn comment_size(kind: CommentKind) -> [f32; 2] {
 }
 
 /// Dropdown of nodes for an `Int` parameter that designates a node (0 = none).
-fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)]) -> Option<ParamValue> {
+fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)], none: &str) -> Option<ParamValue> {
     let current = match current {
         ParamValue::Int(v) => *v,
         _ => 0,
     };
     let name = |v: i32| match nodes.iter().find(|(id, _)| id.0 as i64 == v as i64) {
-        _ if v == 0 => projekt_i18n::t!("param.input.default"),
+        _ if v == 0 => none.to_string(),
         Some((id, name)) => format!("{name} (#{})", id.0),
         None => projekt_i18n::t!("param.input.missing", id = v),
     };

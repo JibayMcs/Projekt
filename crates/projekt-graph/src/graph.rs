@@ -300,7 +300,7 @@ pub struct Graph {
     pub version: u32,
     next_id: u64,
     pub(crate) nodes: BTreeMap<NodeId, Node>,
-    links: BTreeSet<Link>,
+    pub(crate) links: BTreeSet<Link>,
     /// Project resolution: that of Texture nodes in "Project" mode, and of nodes in
     /// "Inherited" mode without a linked input. Absent from old files: it then equals
     /// [`LEGACY_RESOLUTION`], the resolution they were designed with.
@@ -323,7 +323,11 @@ pub struct Graph {
     /// again on every frame. Nodes are only modified inside this crate: loading fills it and
     /// [`Graph::apply`] refreshes the touched nodes.
     #[serde(skip)]
-    params_hashes: BTreeMap<NodeId, u64>,
+    pub(crate) params_hashes: BTreeMap<NodeId, u64>,
+    /// Flattened view with the replicators instantiated, see [`Graph::expanded`] (`None`
+    /// inside: the graph has no replicator and is its own view). Reset by every change.
+    #[serde(skip)]
+    pub(crate) expanded: std::sync::OnceLock<Option<std::sync::Arc<Graph>>>,
 }
 
 impl PartialEq for Graph {
@@ -364,6 +368,7 @@ impl Graph {
             show: Show::default(),
             revision: 0,
             params_hashes: BTreeMap::new(),
+            expanded: std::sync::OnceLock::new(),
         }
     }
 
@@ -481,7 +486,13 @@ impl Graph {
         // Links are revalidated one by one against those already accepted.
         let to_validate = std::mem::take(&mut g.links);
         for l in to_validate {
-            g.check_link(&l.from, &l.to)?;
+            match g.check_link(&l.from, &l.to) {
+                Ok(()) => {}
+                // A port of a replicator that lost its template (or that template's port): the
+                // link is kept, it feeds nothing until the template comes back.
+                Err(GraphError::UnknownPort { node, .. }) if g.is_replicator(node) => {}
+                Err(e) => return Err(e),
+            }
             g.links.insert(l);
         }
         // Bindings too, one by one (types, source, cycle).
@@ -504,6 +515,8 @@ impl Graph {
     /// On error, the graph is unchanged. Crate-internal: outside the crate, every
     /// modification goes through [`crate::History`], the only public command API.
     pub(crate) fn apply(&mut self, cmd: Command) -> Result<Applied, GraphError> {
+        // The flattened view describes the graph before the change.
+        self.expanded = std::sync::OnceLock::new();
         let composite = matches!(
             cmd,
             Command::Batch(_) | Command::RestoreNode { .. } | Command::RemoveNode { .. } | Command::Group { .. } | Command::Ungroup { .. }
@@ -892,6 +905,10 @@ impl Graph {
         l.validate()?;
         let n = self.nodes.get(&node).ok_or(GraphError::UnknownNode(node))?;
         let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        // The copies are instantiated once per change of the graph, not per frame.
+        if n.kind == crate::replicator::KIND_REPLICATOR {
+            return Err(GraphError::ParamNotBindable(param.to_string()));
+        }
         // A colour component (`c1.g`) binds the colour parameter `c1`.
         let (base, component) = crate::split_binding_key(param);
         let pd = def
@@ -947,6 +964,11 @@ impl Graph {
     fn port_def(&self, p: &PortRef, output: bool) -> Result<crate::PortType, GraphError> {
         let n = self.nodes.get(&p.node).ok_or(GraphError::UnknownNode(p.node))?;
         let def = registry().get(&n.kind).ok_or_else(|| GraphError::UnknownNodeKind(n.kind.clone()))?;
+        if n.kind == crate::replicator::KIND_REPLICATOR {
+            return self
+                .replicator_port_type(p.node, &p.port, output)
+                .ok_or_else(|| GraphError::UnknownPort { node: p.node, port: p.port.clone() });
+        }
         // An input of a growing family exists even before it is presented (loading, undo, MCP).
         if !output
             && def.growing_index(&p.port).is_some()

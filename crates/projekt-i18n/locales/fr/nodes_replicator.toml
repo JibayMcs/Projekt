@@ -1,0 +1,19 @@
+# Textes du Replicator (component.replicator) et de son nœud d'index (component.replicator_index).
+
+# component.replicator
+node.component.replicator.label = "Replicator"
+node.component.replicator.description = "N copies d'un composant modèle du même niveau, chacune avec son index (nœud Index de copie). Mêmes entrées que le modèle ; pour chaque sortie, une sortie fusionnée (grille d'images, géométries réunies, copie 0 pour les canaux) et une sortie par copie (sortie0, sortie1...). Les copies n'existent qu'à l'évaluation : le fichier du projet ne contient que le modèle."
+node.component.replicator.param.template.label = "Composant modèle"
+node.component.replicator.param.copies.label = "Nombre de copies"
+node.component.replicator.template.none = "(aucun)"
+node.component.replicator.template.hint = "Le modèle est un composant du même niveau que le Replicator. Dans le modèle, un nœud Index de copie donne à chaque copie ses canaux index, count et fraction."
+node.component.replicator.template.missing = "Aucun composant à ce niveau : groupez d'abord les nœuds à dupliquer en composant."
+
+# component.replicator_index
+node.component.replicator_index.label = "Index de copie"
+node.component.replicator_index.description = "Dans le modèle d'un Replicator : canaux index (0 à N-1), count (N) et fraction (index / (N - 1)) de la copie, à lier aux paramètres pour différencier les copies. Hors Replicator, garde ses propres valeurs."
+node.component.replicator_index.param.index.label = "Index (hors Replicator)"
+node.component.replicator_index.param.count.label = "Nombre (hors Replicator)"
+
+# Corps du nœud dans l'éditeur.
+node.badge.replicator_summary = "{copies} copie(s) de « {template} »"

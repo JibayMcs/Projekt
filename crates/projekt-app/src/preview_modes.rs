@@ -234,6 +234,8 @@ pub struct FirstImages {
 impl FirstImages {
     /// The nodes of `visible` to compute now. `content` is the [`content_key`] of `graph`.
     pub fn pending(&mut self, graph: &Graph, engine: &Engine, visible: &[NodeId], content: u64, now: Instant) -> Vec<NodeId> {
+        // Flattened view: the merged output of a replicator is a node of it.
+        let graph = graph.expanded();
         if content != self.content {
             *self = Self { content, ..Self::default() };
         }
