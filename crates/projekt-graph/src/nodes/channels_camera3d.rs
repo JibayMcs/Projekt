@@ -1,5 +1,5 @@
 //! Camera 3D: a Channels node that describes an orbital camera (azimuth, elevation, distance,
-//! field of view, target) and its automatic motion. Its channels drive the 3D nodes
+//! field of view, target, roll) and its motion (automatic rotation, keyframed trajectory). Its channels drive the 3D nodes
 //! linked to its `camera` input (relief, lidar), so that several nodes follow the same view.
 
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
@@ -24,6 +24,11 @@ pub(crate) fn add_camera_params(def: NodeKindDef) -> NodeKindDef {
             .range(5.0, 120.0)
             .unit("°"),
     )
+    .with_param(
+        ParamDef::new("roll", ParamValue::Float(0.0))
+            .range(-180.0, 180.0)
+            .unit("°"),
+    )
     .with_param(ParamDef::new("target_x", ParamValue::Float(0.0)).range(-100.0, 100.0))
     .with_param(ParamDef::new("target_y", ParamValue::Float(0.0)).range(-100.0, 100.0))
     .with_param(ParamDef::new("target_z", ParamValue::Float(0.0)).range(-100.0, 100.0))
@@ -35,11 +40,14 @@ pub(crate) fn add_camera_params(def: NodeKindDef) -> NodeKindDef {
         .range(-360.0, 360.0)
         .unit("°/s"),
     )
+    // Saved viewpoints (JSON, see `crate::camera`): edited by the app, no effect on the render.
+    .with_param(ParamDef::new("views", ParamValue::Text(String::new())).hidden())
 }
 
 fn definition() -> NodeKindDef {
-    let def = NodeKindDef::new("channels.camera3d", "channels").with_channel("azimuth").with_channel("elevation").with_channel("distance").with_channel("fov").with_channel("target_x").with_channel("target_y").with_channel("target_z").with_output("output", PortType::Channels);
-    add_camera_params(def)
+    let def = NodeKindDef::new("channels.camera3d", "channels").with_channel("azimuth").with_channel("elevation").with_channel("distance").with_channel("fov").with_channel("target_x").with_channel("target_y").with_channel("target_z").with_channel("roll").with_output("output", PortType::Channels);
+    // Keyframed trajectory (JSON, see `crate::camera`): empty, the parameters drive the camera.
+    add_camera_params(def).with_param(ParamDef::new("path", ParamValue::Text(String::new())).hidden())
 }
 
 define_node!(definition);

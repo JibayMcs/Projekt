@@ -14,7 +14,7 @@ use egui::{
 use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
 use projekt_graph::arrange;
-use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
+use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, PathKind, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod ui;
@@ -46,10 +46,13 @@ use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
 use projekt_audio::DeviceKind;
+use crate::file_dialogs::{self, Outcome, Pending, Request};
 use crate::toasts::{Level, Toasts};
 use crate::view::{self, Search, View};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
+/// Longest wait for the pointer position after files are dropped.
+const DROP_POINTER_WAIT: Duration = Duration::from_millis(300);
 
 pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -151,6 +154,21 @@ enum Act {
     TreeDisplayed,
 }
 
+const PROJECT_EXTENSION: &str = "projekt";
+const DEFAULT_PROJECT_NAME: &str = "projet.projekt";
+
+fn project_request(title: String) -> Request {
+    Request::new(title)
+        .filter(projekt_i18n::t!("file.dialog.projects"), &[PROJECT_EXTENSION])
+        .filter(projekt_i18n::t!("file.dialog.all"), &["*"])
+}
+
+fn component_request(title: String) -> Request {
+    Request::new(title)
+        .filter(projekt_i18n::t!("file.dialog.components"), &[projekt_graph::component::EXTENSION])
+        .filter(projekt_i18n::t!("file.dialog.all"), &["*"])
+}
+
 /// Project resolutions offered in the Output menu.
 const RESOLUTIONS: [[u32; 2]; 4] = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160]];
 
@@ -172,6 +190,18 @@ enum Replacement {
 struct WindowOutput {
     open: bool,
     fullscreen: bool,
+}
+
+/// What the path chosen in the system file explorer is for.
+enum FileChoice {
+    OpenProject,
+    /// `then`: action resumed after a successful save (started from the confirmation).
+    SaveProject { then: Option<Replacement> },
+    ExportComponent(NodeId),
+    ImportComponent,
+    /// "Browse..." button of the typed path windows: only fills their field.
+    ProjectField,
+    ComponentField,
 }
 
 /// Path requested to export a component (`Some`) or import a file (`None`).
@@ -220,6 +250,8 @@ pub struct App {
     code_windows: CodeWindows,
     /// Editors of the phrases of the `texture.subtitles` nodes.
     subtitles: crate::subtitles_editor::Editors,
+    /// Framing window of the 3D cameras (flight, orbit, viewpoints, keys).
+    framing: crate::framing::Framing,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -300,6 +332,8 @@ pub struct App {
     show_costs: bool,
     /// Ableton settings being edited in the window, applied by "Apply".
     ableton_edit: Option<Ableton>,
+    /// "Parcourir..." of a scene of the Ableton window: scene index and the explorer open.
+    ableton_browse: Option<(usize, Pending)>,
     /// Keyboard and mouse state read by the `channels.keyboard` and `channels.mouse` nodes.
     channel_input: crate::channels_input::ChannelInput,
     /// Audio input devices offered by the audio analysis panel, and their refresh.
@@ -333,8 +367,13 @@ pub struct App {
     transition: Option<bool>,
     /// Largest node id seen: a larger node is a new node (it takes the focus).
     max_id_known: u64,
-    /// "Browse..." dialog in progress: expected result (node, parameter, chosen file).
-    browse: Option<Receiver<(NodeId, String, Option<PathBuf>)>>,
+    /// "Browse..." dialog in progress: nodes and parameter that get the chosen path.
+    browse: Option<(Vec<NodeId>, String, Pending)>,
+    /// Dropped files waiting for the pointer position (none is known during the drag), and since
+    /// when.
+    pending_drop: Option<(Vec<PathBuf>, Instant)>,
+    /// System file explorer in progress for a project or a component file.
+    file_choice: Option<(FileChoice, Pending)>,
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
@@ -406,6 +445,7 @@ impl App {
         } else {
             None
         };
+        file_dialogs::probe();
         let mut toasts = Toasts::default();
         for a in &warnings {
             toasts.push(Level::guess(a), a.clone(), Instant::now());
@@ -450,6 +490,8 @@ impl App {
             transition: None,
             max_id_known: u64::MAX,
             browse: None,
+            pending_drop: None,
+            file_choice: None,
             lines_tree: Vec::new(),
             rect_up: None,
             rect_source_audio: None,
@@ -461,6 +503,7 @@ impl App {
             help: false,
             code_windows: CodeWindows::default(),
             subtitles: Default::default(),
+            framing: Default::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -509,6 +552,7 @@ impl App {
             cues: Default::default(),
             show_costs: true,
             ableton_edit: None,
+            ableton_browse: None,
             channel_input: Default::default(),
             audio_devices: Vec::new(),
             silences: crate::audio_diagnostics::Silences::default(),
@@ -809,6 +853,7 @@ impl App {
         self.node_cache = view::NodeCache::default();
         // The windows were closed (and committed) before the replacement, see `close_code_windows`.
         self.code_windows.forget();
+        self.framing = Default::default();
         self.selection.clear();
         self.selection_manual.clear();
         self.selection_editor.clear();
@@ -1012,7 +1057,8 @@ impl App {
         let mut edit = self.ableton_edit.take().unwrap_or_else(|| self.main().history.graph().ableton().clone());
         edit.scenes.resize(Ableton::SCENES_MAX, String::new());
         let mut open = true;
-        let (mut validate, mut reset, mut load) = (false, false, None);
+        let (mut validate, mut reset, mut load, mut browse) = (false, false, None, None);
+        let browsing = self.ableton_browse.is_some();
         egui::Window::new("Ableton").open(&mut open).default_width(440.0).resizable(true).show(ctx, |ui| {
             ui.strong(projekt_i18n::t!("ableton.window.slot_names"));
             egui::Grid::new("slot_names").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
@@ -1032,12 +1078,15 @@ impl App {
             ui.separator();
             ui.strong(projekt_i18n::t!("ableton.window.scenes"));
             egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                egui::Grid::new("scenes").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
+                egui::Grid::new("scenes").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
                     for (i, path) in edit.scenes.iter_mut().enumerate() {
                         let n = i as i32 + 1;
                         ui.label(projekt_i18n::t!("ableton.window.scene_n", n = n));
                         let loadable = !path.trim().is_empty();
-                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(280.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(220.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        if ui.add_enabled(!browsing, egui::Button::new(projekt_i18n::t!("param.path.browse"))).clicked() {
+                            browse = Some(i);
+                        }
                         if ui.add_enabled(loadable, egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
                             load = Some(n);
                         }
@@ -1070,6 +1119,9 @@ impl App {
         if !open {
             self.window_ableton = false;
             self.ableton_edit = None;
+        }
+        if let Some(i) = browse {
+            self.ask_scene(i);
         }
         if let Some(n) = load {
             // Same path as the Master command (scene refused if the project is modified).
@@ -1112,10 +1164,7 @@ impl App {
                     // No file yet: "Save as", then the pending action
                     // (New or Open) resumes if the save succeeds.
                     let r = self.confirmation.take();
-                    self.run(ctx, Act::SaveUnder);
-                    if let Some(d) = &mut self.dialog {
-                        d.then = r;
-                    }
+                    self.ask_save_project(r);
                 }
             }
         } else if discard {
@@ -1307,15 +1356,7 @@ impl App {
                 self.recent.clear();
                 self.save_recent();
             }
-            Act::Open => {
-                let base = self
-                    .project
-                    .path
-                    .clone()
-                    .or_else(|| dirs::document_dir().map(|d| d.join("projet.projekt")))
-                    .unwrap_or_else(|| "projet.projekt".into());
-                self.dialog = Some(Dialog { open: true, path: base.to_string_lossy().into_owned(), then: None });
-            }
+            Act::Open => self.ask_open_project(),
             Act::Save => match self.project.path.clone() {
                 Some(c) => self.save(&c),
                 None => self.run(ctx, Act::SaveUnder),
@@ -1324,15 +1365,7 @@ impl App {
                 let r = self.project.history.graph().resolution();
                 self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
             }
-            Act::SaveUnder => {
-                let base = self
-                    .project
-                    .path
-                    .clone()
-                    .or_else(|| dirs::document_dir().map(|d| d.join("projet.projekt")))
-                    .unwrap_or_else(|| "projet.projekt".into());
-                self.dialog = Some(Dialog { open: false, path: base.to_string_lossy().into_owned(), then: None });
-            }
+            Act::SaveUnder => self.ask_save_project(None),
             Act::Undo => {
                 self.send_code(true);
                 if let Err(e) = self.project.history.undo() {
@@ -1380,20 +1413,13 @@ impl App {
             Act::Ungroup => self.ungroup(),
             Act::Arrange => self.arrange(),
             Act::Level(n) => self.go_at_level(n),
-            Act::ExportComponent(c) => {
-                let name = self.project.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
-                let base = dirs::document_dir().unwrap_or_default().join(format!("{name}.{}", projekt_graph::component::EXTENSION));
-                self.component_dialog = Some(ComponentDialog { exported: Some(c), path: base.to_string_lossy().into_owned() });
-            }
+            Act::ExportComponent(c) => self.ask_export_component(c),
             Act::SaveComponent(c) => match library::save_in(self.project.history.graph(), c, &self.config.components()) {
                 Ok(p) => self.report(projekt_i18n::t!("toast.component.saved_to_library", path = p.display())),
                 Err(e) => self.report(e),
             },
             Act::Import(p) => self.import_path(&p),
-            Act::ImportFile => {
-                let base = self.config.components().join(format!("composant.{}", projekt_graph::component::EXTENSION));
-                self.component_dialog = Some(ComponentDialog { exported: None, path: base.to_string_lossy().into_owned() });
-            }
+            Act::ImportFile => self.ask_import_component(),
             Act::Copy => self.copy(ctx, false),
             Act::Cut => self.copy(ctx, true),
             Act::Paste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
@@ -1453,20 +1479,182 @@ impl App {
         let Some(d) = self.dialog.take() else { return };
         let mut path = PathBuf::from(d.path.trim());
         if path.extension().is_none() {
-            path.set_extension("projekt");
+            path.set_extension(PROJECT_EXTENSION);
         }
         if d.open {
             self.request_replacement(Replacement::Open(path));
         } else {
-            self.save(&path);
-            if let Some(r) = d.then {
-                if self.modified_open() {
-                    // Save failed (message already shown): the question is asked again.
-                    self.confirmation = Some(r);
-                } else {
-                    self.replace(r);
+            self.save_then(&path, d.then);
+        }
+    }
+
+    /// Saves to `path`, then resumes the action that was waiting for the save.
+    fn save_then(&mut self, path: &std::path::Path, then: Option<Replacement>) {
+        self.save(path);
+        if let Some(r) = then {
+            if self.modified_open() {
+                // Save failed (message already shown): the question is asked again.
+                self.confirmation = Some(r);
+            } else {
+                self.replace(r);
+            }
+        }
+    }
+
+    // ------------------------------------------------------ file explorer
+
+    /// True (with a notification) if an explorer is already open: only one at a time.
+    fn file_choice_pending(&mut self) -> bool {
+        let pending = self.file_choice.is_some();
+        if pending {
+            self.notify(Level::Info, projekt_i18n::t!("toast.file_dialog.already_open"));
+        }
+        pending
+    }
+
+    /// Folder of the current project, otherwise Documents.
+    fn dialog_directory(&self) -> Option<PathBuf> {
+        file_dialogs::default_directory(self.project.path.as_deref(), dirs::document_dir())
+    }
+
+    fn ask_open_project(&mut self) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let request = project_request(projekt_i18n::t!("dialog.project.open_title")).directory(self.dialog_directory());
+        self.file_choice = Some((FileChoice::OpenProject, file_dialogs::open_file(request)));
+    }
+
+    fn ask_save_project(&mut self, then: Option<Replacement>) {
+        if self.file_choice_pending() {
+            // The confirmation stays on screen rather than losing the pending action.
+            self.confirmation = then;
+            return;
+        }
+        let name = self
+            .project
+            .path
+            .as_deref()
+            .and_then(Path::file_name)
+            .map_or_else(|| DEFAULT_PROJECT_NAME.into(), |n| n.to_string_lossy().into_owned());
+        let request = project_request(projekt_i18n::t!("dialog.project.save_title"))
+            .directory(self.dialog_directory())
+            .file_name(name)
+            .extension(PROJECT_EXTENSION);
+        self.file_choice = Some((FileChoice::SaveProject { then }, file_dialogs::save_file(request)));
+    }
+
+    fn ask_export_component(&mut self, c: NodeId) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let name = self.project.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
+        let request = component_request(projekt_i18n::t!("dialog.component.export_title"))
+            .directory(self.dialog_directory())
+            .file_name(format!("{}.{}", library::name_of_file(&name), projekt_graph::component::EXTENSION))
+            .extension(projekt_graph::component::EXTENSION);
+        self.file_choice = Some((FileChoice::ExportComponent(c), file_dialogs::save_file(request)));
+    }
+
+    /// Imports start in the library folder, if it exists.
+    fn ask_import_component(&mut self) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let directory = Some(self.config.components()).filter(|d| d.is_dir()).or_else(|| self.dialog_directory());
+        let request = component_request(projekt_i18n::t!("dialog.component.import_title")).directory(directory);
+        self.file_choice = Some((FileChoice::ImportComponent, file_dialogs::open_file(request)));
+    }
+
+    /// "Browse..." of a typed path window: explorer starting from the typed path.
+    fn browse_field(&mut self, choice: FileChoice, typed: &str, save: bool) {
+        if self.file_choice_pending() {
+            return;
+        }
+        let typed = Path::new(typed.trim());
+        let title = projekt_i18n::t!("file.dialog.choose");
+        let (request, extension) = match choice {
+            FileChoice::ProjectField => (project_request(title), PROJECT_EXTENSION),
+            _ => (component_request(title), projekt_graph::component::EXTENSION),
+        };
+        let mut request = request.directory(file_dialogs::default_directory(Some(typed), dirs::document_dir()));
+        let pending = if save {
+            if let Some(name) = typed.file_name() {
+                request = request.file_name(name.to_string_lossy());
+            }
+            file_dialogs::save_file(request.extension(extension))
+        } else {
+            file_dialogs::open_file(request)
+        };
+        self.file_choice = Some((choice, pending));
+    }
+
+    /// Applies the answer of the file explorer (every frame). Without an explorer, falls back to
+    /// the window where the path is typed.
+    fn receive_file_choice(&mut self) {
+        let Some(outcome) = self.file_choice.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
+        let Some((choice, _)) = self.file_choice.take() else { return };
+        match outcome {
+            Outcome::Chosen(path) => match choice {
+                FileChoice::OpenProject => self.request_replacement(Replacement::Open(path)),
+                FileChoice::SaveProject { then } => self.save_then(&path, then),
+                FileChoice::ExportComponent(c) => self.export_component(c, &path),
+                FileChoice::ImportComponent => self.import_path(&path),
+                FileChoice::ProjectField => {
+                    if let Some(d) = &mut self.dialog {
+                        d.path = path.to_string_lossy().into_owned();
+                    }
+                }
+                FileChoice::ComponentField => {
+                    if let Some(d) = &mut self.component_dialog {
+                        d.path = path.to_string_lossy().into_owned();
+                    }
+                }
+            },
+            Outcome::Cancelled => {
+                if matches!(choice, FileChoice::SaveProject { then: Some(_) }) {
+                    self.report(projekt_i18n::t!("toast.project.save_cancelled"));
                 }
             }
+            Outcome::Unavailable => {
+                self.notify(Level::Warning, file_dialogs::unavailable_message());
+                self.type_path(choice);
+            }
+        }
+    }
+
+    /// Fallback without a file explorer: opens the window where the path is typed.
+    fn type_path(&mut self, choice: FileChoice) {
+        let project = || {
+            self.project
+                .path
+                .clone()
+                .or_else(|| dirs::document_dir().map(|d| d.join(DEFAULT_PROJECT_NAME)))
+                .unwrap_or_else(|| DEFAULT_PROJECT_NAME.into())
+                .to_string_lossy()
+                .into_owned()
+        };
+        match choice {
+            FileChoice::OpenProject => self.dialog = Some(Dialog { open: true, path: project(), then: None }),
+            FileChoice::SaveProject { then } => self.dialog = Some(Dialog { open: false, path: project(), then }),
+            FileChoice::ExportComponent(c) => {
+                let name = self.project.history.graph().node(c).map(|n| n.name.clone()).unwrap_or_default();
+                let base = dirs::document_dir().unwrap_or_default().join(format!("{name}.{}", projekt_graph::component::EXTENSION));
+                self.component_dialog = Some(ComponentDialog { exported: Some(c), path: base.to_string_lossy().into_owned() });
+            }
+            FileChoice::ImportComponent => {
+                let base = self.config.components().join(format!("composant.{}", projekt_graph::component::EXTENSION));
+                self.component_dialog = Some(ComponentDialog { exported: None, path: base.to_string_lossy().into_owned() });
+            }
+            // The window is already open.
+            FileChoice::ProjectField | FileChoice::ComponentField => {}
+        }
+    }
+
+    fn export_component(&mut self, c: NodeId, path: &std::path::Path) {
+        match library::export_component(self.project.history.graph(), c, path) {
+            Ok(p) => self.report(projekt_i18n::t!("toast.component.exported", path = p.display())),
+            Err(e) => self.report(e),
         }
     }
 
@@ -2339,6 +2527,7 @@ impl App {
             }
             ui.add_space(4.0);
         }
+        crate::framing::open_button(ui, &mut self.framing, &node.kind, n);
         if node.kind == projekt_graph::component::KIND_COMPONENT {
             self.panel_component(ui, n);
             return;
@@ -2382,7 +2571,7 @@ impl App {
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
         let mut exposures: Vec<Command> = Vec::new();
-        let mut browse: Option<String> = None;
+        let mut browse: Option<(String, PathKind)> = None;
         // Exposable parameters: those of a computed node contained in a component.
         let parent = node.parent.filter(|_| !def.structural);
         let exposes: BTreeMap<String, String> = parent
@@ -2396,7 +2585,7 @@ impl App {
                 let params: Vec<&ParamDef> = def
                     .params
                     .iter()
-                    .filter(|p| group_of(&node.kind, p) == group)
+                    .filter(|p| !p.hidden && group_of(&node.kind, p) == group)
                     // Width and height are only used with a fixed resolution.
                     .filter(|p| fixed || (p.id != resolution::PARAM_WIDTH && p.id != resolution::PARAM_HEIGHT))
                     .collect();
@@ -2562,20 +2751,17 @@ impl App {
                         crate::camera_input::list_widget(ui, n, p, &current, &device, !bound)
                     } else {
                         let mut request = false;
-                        let r = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner;
-                        if request {
-                            browse = Some(p.id.clone());
+                        // Its own ids: the text being typed in a field never moves to another node.
+                        let r = ui
+                            .push_id((n.0, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner)
+                            .inner;
+                        if request && let Some(kind) = &p.path {
+                            browse = Some((p.id.clone(), kind.clone()));
                         }
                         r
                     };
                     if let Some(mut new) = new {
-                        // A file path under the project folder is kept relative.
-                        if p.id == "file"
-                            && let ParamValue::Text(t) = &mut new
-                            && let Some(d) = self.engine.project_folder()
-                        {
-                            *t = projekt_engine::files::relativize(t, d);
-                        }
+                        relativize_value(p, &mut new, self.engine.project_folder());
                         if let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture) {
                             errors.push(e);
                         }
@@ -2625,8 +2811,8 @@ impl App {
                     });
             }
         });
-        if let Some(param) = browse {
-            self.launch_browse(n, &param, &node.kind);
+        if let Some((param, kind)) = browse {
+            self.launch_browse(vec![n], &param, kind);
         }
         for cmd in exposures {
             if let Err(e) = apply(&mut self.project.history, cmd, None) {
@@ -2683,47 +2869,90 @@ impl App {
         }
     }
 
-    /// Opens the file dialog (system portal) in a thread: the UI does not
+    /// Opens the file or folder dialog (system portal) in a thread: the UI does not
     /// freeze. The result is picked up by [`Self::receive_file_chosen`].
-    fn launch_browse(&mut self, n: NodeId, param: &str, kind: &str) {
+    fn launch_browse(&mut self, nodes: Vec<NodeId>, param: &str, kind: PathKind) {
         if self.browse.is_some() {
             return;
         }
-        let (tx, rx) = std::sync::mpsc::channel();
-        let folder = self.engine.project_folder().map(Path::to_path_buf);
-        let extensions = extensions_file(kind);
-        let param = param.to_string();
-        std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title(projekt_i18n::t!("file.dialog.choose"));
-            if let Some(folder) = folder {
-                d = d.set_directory(folder);
+        let title = match &kind {
+            PathKind::File { .. } => projekt_i18n::t!("file.dialog.choose"),
+            PathKind::Folder => projekt_i18n::t!("file.dialog.choose_folder"),
+        };
+        let mut request = Request::new(title).directory(self.engine.project_folder().map(Path::to_path_buf));
+        let pending = match kind {
+            PathKind::File { extensions } => {
+                if !extensions.is_empty() {
+                    let extensions: Vec<&str> = extensions.iter().map(String::as_str).collect();
+                    request = request.filter(projekt_i18n::t!("file.dialog.supported"), &extensions);
+                }
+                file_dialogs::open_file(request.filter(projekt_i18n::t!("file.dialog.all"), &["*"]))
             }
-            if !extensions.is_empty() {
-                d = d.add_filter(projekt_i18n::t!("file.dialog.supported"), extensions);
-            }
-            d = d.add_filter(projekt_i18n::t!("file.dialog.all"), &["*"]);
-            let _ = tx.send((n, param, d.pick_file()));
-        });
-        self.browse = Some(rx);
+            PathKind::Folder => file_dialogs::pick_folder(request),
+        };
+        self.browse = Some((nodes, param.to_string(), pending));
     }
 
-    /// Applies the file chosen in the "Browse..." dialog (relative to the project if possible).
+    /// Applies the path chosen in the "Browse..." dialog (relative to the project if possible),
+    /// as one history entry.
     fn receive_file_chosen(&mut self) {
-        let Some(rx) = &self.browse else { return };
-        let (n, param, path) = match rx.try_recv() {
-            Ok(r) => r,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (NodeId(0), String::new(), None),
+        let Some(outcome) = self.browse.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
+        let Some((nodes, param, _)) = self.browse.take() else { return };
+        let path = match outcome {
+            Outcome::Chosen(path) => path,
+            Outcome::Cancelled => return,
+            Outcome::Unavailable => return self.notify(Level::Warning, file_dialogs::unavailable_message()),
         };
-        self.browse = None;
-        let Some(path) = path else { return };
         let mut text = path.to_string_lossy().into_owned();
         if let Some(d) = self.engine.project_folder() {
             text = projekt_engine::files::relativize(&text, d);
         }
-        if let Err(e) = sync::set(&mut self.project.history, n, &param, ParamValue::Text(text), self.gesture) {
+        let commands = nodes.into_iter().map(|node| Command::SetParam { node, param: param.clone(), value: ParamValue::Text(text.clone()) }).collect();
+        if let Err(e) = apply(&mut self.project.history, Command::Batch(commands), None) {
             self.report(e);
         }
+    }
+
+    /// Folder of the project the scene table is relative to (`None` if the project is not saved).
+    fn scene_folder(&self) -> Option<PathBuf> {
+        self.main().path.as_deref().and_then(Path::parent).map(Path::to_path_buf)
+    }
+
+    /// "Parcourir..." of scene `i` in the Ableton window: the explorer opens in the project folder.
+    fn ask_scene(&mut self, i: usize) {
+        if self.ableton_browse.is_some() {
+            return;
+        }
+        if self.scene_folder().is_none() {
+            return self.notify(Level::Warning, projekt_i18n::t!("toast.ableton.scene_save_first"));
+        }
+        let request = Request::new(projekt_i18n::t!("file.dialog.choose"))
+            .directory(file_dialogs::default_directory(self.main().path.as_deref(), dirs::document_dir()))
+            .filter(projekt_i18n::t!("file.dialog.projects"), &[PROJECT_EXTENSION]);
+        self.ableton_browse = Some((i, file_dialogs::open_file(request)));
+    }
+
+    /// Puts the scene chosen in the explorer in the Ableton window, as a path relative to the
+    /// project folder; outside of it, nothing changes and a notification says why. The change is
+    /// only saved by "Apply", like a typed path.
+    fn receive_scene_chosen(&mut self) {
+        let Some(outcome) = self.ableton_browse.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
+        let Some((i, _)) = self.ableton_browse.take() else { return };
+        let path = match outcome {
+            Outcome::Chosen(path) => path,
+            Outcome::Cancelled => return,
+            Outcome::Unavailable => return self.notify(Level::Warning, file_dialogs::unavailable_message()),
+        };
+        let Some(folder) = self.scene_folder() else {
+            return self.notify(Level::Warning, projekt_i18n::t!("toast.ableton.scene_save_first"));
+        };
+        let Some(relative) = master::relative_scene_path(&path, &folder) else {
+            return self.notify(Level::Warning, projekt_i18n::t!("toast.ableton.scene_outside", folder = folder.display()));
+        };
+        let base = self.main().history.graph().ableton().clone();
+        let edit = self.ableton_edit.get_or_insert(base);
+        edit.scenes.resize(Ableton::SCENES_MAX, String::new());
+        edit.scenes[i] = relative;
     }
 
     /// Multiple selection: common parameters (same id and same type) are
@@ -2753,6 +2982,7 @@ impl App {
             return;
         }
         let mut changes: Vec<(String, ParamValue)> = Vec::new();
+        let mut browse: Option<(String, PathKind)> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.common")).strong()).id_salt("common").default_open(true).show(ui, |ui| {
                 for p in common {
@@ -2760,8 +2990,16 @@ impl App {
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
                     let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
-                    let mut ignore = false;
-                    if let Some(v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut ignore)).inner {
+                    let mut request = false;
+                    let new = ui
+                        .push_id((ids, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut request)).inner)
+                        .inner;
+                    // The dialog offers what the first node accepts.
+                    if request && let Some(kind) = &p.path {
+                        browse = Some((p.id.clone(), kind.clone()));
+                    }
+                    if let Some(mut v) = new {
+                        relativize_value(p, &mut v, self.engine.project_folder());
                         changes.push((p.id.clone(), v));
                     }
                     if different {
@@ -2780,6 +3018,9 @@ impl App {
         }
         for e in errors {
             self.report(e);
+        }
+        if let Some((param, kind)) = browse {
+            self.launch_browse(ids.to_vec(), &param, kind);
         }
     }
 
@@ -2828,6 +3069,7 @@ impl App {
         }
         let mut errors = vec![];
         let mut hide = vec![];
+        let mut browse: Option<(NodeId, String, PathKind)> = None;
         egui::ScrollArea::vertical().id_salt("exposes").max_height(ui.available_height() - 120.0).show(ui, |ui| {
             for (name, node, pd) in &exposes {
                 let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
@@ -2836,10 +3078,15 @@ impl App {
                 let mut displayed = pd.clone();
                 displayed.label = name.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
-                    if let Some(v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, &displayed, &current, bound.then_some("canal"), &mut false)).inner
-                        && let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture)
-                    {
-                        errors.push(e);
+                    let mut request = false;
+                    if let Some(mut v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, &displayed, &current, bound.then_some("canal"), &mut request)).inner {
+                        relativize_value(pd, &mut v, self.engine.project_folder());
+                        if let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture) {
+                            errors.push(e);
+                        }
+                    }
+                    if request && let Some(kind) = &pd.path {
+                        browse = Some((*node, pd.id.clone(), kind.clone()));
                     }
                     if ui.small_button(projekt_i18n::t!("panel.component.hide")).clicked() {
                         hide.push(name.clone());
@@ -2848,6 +3095,9 @@ impl App {
                 ui.add_space(4.0);
             }
         });
+        if let Some((node, param, kind)) = browse {
+            self.launch_browse(vec![node], &param, kind);
+        }
         for name in hide {
             if let Err(e) = apply(&mut self.project.history, Command::HideParam { component: c, name }, None) {
                 errors.push(e);
@@ -2951,6 +3201,7 @@ impl App {
     fn window_dialog(&mut self, ctx: &egui::Context) {
         let mut validate = false;
         let mut undo = false;
+        let mut browse = false;
         if let Some(d) = &mut self.dialog {
             egui::Window::new(if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") })
                 .collapsible(false)
@@ -2967,13 +3218,20 @@ impl App {
                         if ui.button(if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked() {
                             validate = true;
                         }
+                        if file_dialogs::known_available() {
+                            browse |= ui.button(projekt_i18n::t!("param.path.browse")).clicked();
+                        }
                         if ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
                             undo = true;
                         }
                     });
                 });
         }
-        if validate {
+        if browse {
+            if let Some((path, open)) = self.dialog.as_ref().map(|d| (d.path.clone(), d.open)) {
+                self.browse_field(FileChoice::ProjectField, &path, !open);
+            }
+        } else if validate {
             self.validate_dialog();
         } else if undo && self.dialog.take().is_some_and(|d| d.then.is_some()) {
             self.report(projekt_i18n::t!("toast.project.save_cancelled"));
@@ -3046,7 +3304,7 @@ impl App {
     /// Window to export or import a component (path of a *.projekt-comp file).
     fn window_component(&mut self, ctx: &egui::Context) {
         let Some(d) = &mut self.component_dialog else { return };
-        let (mut validate, mut undo) = (false, false);
+        let (mut validate, mut undo, mut browse) = (false, false, false);
         let title = if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_title") } else { projekt_i18n::t!("dialog.component.import_title") };
         egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
             ui.label(projekt_i18n::t!("dialog.component.path_hint"));
@@ -3055,19 +3313,22 @@ impl App {
             validate = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
             ui.horizontal(|ui| {
                 validate |= ui.button(if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
+                if file_dialogs::known_available() {
+                    browse = ui.button(projekt_i18n::t!("param.path.browse")).clicked();
+                }
                 undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
             });
         });
-        if undo {
+        if browse {
+            let (path, save) = (d.path.clone(), d.exported.is_some());
+            self.browse_field(FileChoice::ComponentField, &path, save);
+        } else if undo {
             self.component_dialog = None;
         } else if validate {
             let d = self.component_dialog.take().expect("dialog open");
             let path = PathBuf::from(d.path.trim());
             match d.exported {
-                Some(c) => match library::export_component(self.project.history.graph(), c, &path) {
-                    Ok(p) => self.report(projekt_i18n::t!("toast.component.exported", path = p.display())),
-                    Err(e) => self.report(e),
-                },
+                Some(c) => self.export_component(c, &path),
                 None => self.import_path(&path),
             }
         }
@@ -3222,7 +3483,7 @@ impl eframe::App for App {
         }
         // Keyboard of the editor counts only while its window has the focus and no text is typed.
         // Typing in a text field or in a code window: the keys belong to the text, not to the graph.
-        let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing();
+        let typing = ctx.egui_wants_keyboard_input() || self.code_windows.typing() || self.framing.captures_keyboard();
         let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
         ctx.input(|i| self.channel_input.observe_editor(i, focused && !typing));
         // Frame rate limit changed in the toolbar: surface presentation and memory.
@@ -3397,6 +3658,7 @@ impl eframe::App for App {
             || needs.animated != self.previews_animated;
         // A single evaluation per frame: the animated previews are added to it at a limited rate.
         let mut to_evaluate: Vec<NodeId> = needs.continuous.iter().copied().collect();
+        to_evaluate.extend(self.framing.nodes_to_evaluate(self.project.history.graph()).into_iter().filter(|n| !needs.continuous.contains(n)));
         if previews_due {
             to_evaluate.extend(needs.animated.iter().copied());
         }
@@ -3404,6 +3666,9 @@ impl eframe::App for App {
         // Cues asked by the `channels.cue` nodes, then the values of the fade for this frame.
         for e in self.cues.frame(&mut self.project.history, &mut self.engine) {
             self.report(e);
+        }
+        if let Some(o) = self.framing.param_overrides(self.project.history.graph()) {
+            self.engine.set_param_overrides(&o);
         }
         match self.engine.evaluate(self.project.history.graph(), time, &to_evaluate) {
             Ok(r) => evaluated += r.recomputed.len(),
@@ -3499,7 +3764,8 @@ impl eframe::App for App {
             let dropped = gui_test.drop_request();
             if !dropped.is_empty() {
                 let origin = self.point_drop(&ctx);
-                self.drop_files(dropped, origin);
+                let on = ctx.input(|i| i.pointer.latest_pos()).filter(|p| self.rect_editor.contains(*p));
+                self.drop_files(dropped, origin, on);
             }
         }
         self.remember_layout(&ctx);
@@ -3514,7 +3780,9 @@ impl eframe::App for App {
         }
         {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
-            self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref());
+            if let Some(notice) = self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref()) {
+                self.notify(Level::Warning, notice);
+            }
         }
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
@@ -3526,10 +3794,17 @@ impl eframe::App for App {
         }
         self.button_up(&ctx);
         self.receive_file_chosen();
+        self.receive_scene_chosen();
+        self.receive_file_choice();
         self.window_component(&ctx);
         self.show_outputs(&ctx);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
         for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
+            self.report(e);
+        }
+        let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
+        let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
+        for e in self.framing.show(&ctx, env) {
             self.report(e);
         }
         self.show_subtitles(&ctx);
@@ -3729,37 +4004,80 @@ fn label_param(ui: &mut egui::Ui, label: &str, module: Option<&str>) {
     }
 }
 
+/// Value change per point dragged in a numeric field, from the range of the parameter: fine
+/// enough to set hundredths on a range of -100 to 100 with Shift (egui divides the speed by 10).
+fn drag_speed(range: Option<(f32, f32)>) -> f64 {
+    match range {
+        Some((a, b)) => (f64::from(b - a) / 2000.0).clamp(0.0001, 1.0),
+        None => 0.01,
+    }
+}
+
+/// Precise numeric field of a parameter: typed with the keyboard or dragged (Shift: 10 times
+/// finer), with at least 3 decimals when the value is not a whole number.
+fn drag_float(value: &mut f32, range: Option<(f32, f32)>) -> egui::DragValue<'_> {
+    let decimals = if value.fract() == 0.0 { 0 } else { 3 };
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(decimals).max_decimals(6);
+    match range {
+        Some((a, b)) => field.range(a..=b),
+        None => field,
+    }
+}
+
 /// Numeric fields of equal width across the line (Vec2, Vec3).
-fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32]) -> bool {
+fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>) -> bool {
     let n = values.len() as f32;
     let width = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(40.0);
     ui.horizontal(|ui| {
         values
             .iter_mut()
-            .map(|c| ui.add_sized([width, ui.spacing().interact_size.y], egui::DragValue::new(c).speed(0.01)).changed())
+            .map(|c| ui.add_sized([width, ui.spacing().interact_size.y], drag_float(c, range)).changed())
             .fold(false, |a, b| a | b)
     })
     .inner
 }
 
-/// The parameter is a file path ("Browse..." button).
-fn is_path(p: &ParamDef) -> bool {
-    p.id == "file"
+/// A path under the project folder is kept relative, so the project stays movable.
+fn relativize_value(p: &ParamDef, value: &mut ParamValue, project_folder: Option<&Path>) {
+    if p.path.is_some()
+        && let ParamValue::Text(t) = value
+        && let Some(d) = project_folder
+    {
+        *t = projekt_engine::files::relativize(t, d);
+    }
 }
 
-/// Extensions offered by the "Browse..." dialog according to the node type.
-fn extensions_file(kind: &str) -> &'static [&'static str] {
-    match kind {
-        "texture.image" => &["png", "jpg", "jpeg", "webp"],
-        "texture.video" => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
-        "audio.player" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
-        "audio.analysis" => &["mp3", "wav", "flac", "ogg"],
-        "geometry.import_gltf" => &["gltf", "glb"],
-        "geometry.import_obj" => &["obj"],
-        "geometry.import_point_cloud" => &["ply", "xyz", "pts", "txt", "csv", "las", "laz"],
-        "geometry.import_splats" => &["ply", "splat", "spz"],
-        _ => &[],
-    }
+/// Field of a file or folder path, with its "Browse..." button; a font also has a button to go
+/// back to the built-in one (empty path). The field stays editable (typing, copy and paste).
+fn field_path(ui: &mut egui::Ui, p: &ParamDef, text: &mut String, browse: &mut bool) -> bool {
+    let font = p.id == "font";
+    let hint = match &p.path {
+        Some(PathKind::Folder) => projekt_i18n::t!("file.dialog.choose_folder"),
+        _ => projekt_i18n::t!("file.dialog.choose"),
+    };
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(hint).clicked() {
+                *browse = true;
+            }
+            let mut reset = false;
+            if font {
+                let button = egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE);
+                reset = ui.add_enabled(!text.is_empty(), button).on_hover_text(projekt_i18n::t!("param.path.builtin_font_tooltip")).clicked();
+            }
+            let mut field = egui::TextEdit::singleline(text).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY);
+            if font {
+                field = field.hint_text(projekt_i18n::t!("param.path.builtin_font"));
+            }
+            let changed = ui.add(field).changed();
+            if reset {
+                text.clear();
+            }
+            changed || reset
+        })
+        .inner
+    })
+    .inner
 }
 
 /// Control of a parameter (label above, slider or field across the panel width).
@@ -3778,14 +4096,25 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
     let result = match current {
         ParamValue::Float(v) => {
             let mut x = *v;
-            let r = match range {
+            let changed = match range {
+                // Slider for the coarse setting, precise field on its right.
                 Some((a, b)) => {
-                    ui.spacing_mut().slider_width = width;
-                    ui.add(egui::Slider::new(&mut x, a..=b).suffix(suffix))
+                    let field_width = 72.0 + 7.0 * suffix.chars().count() as f32;
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let size = [field_width, ui.spacing().interact_size.y];
+                            let field = ui.add_sized(size, drag_float(&mut x, range).suffix(suffix)).changed();
+                            ui.spacing_mut().slider_width = ui.available_width().max(60.0);
+                            let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
+                            field || slider
+                        })
+                        .inner
+                    })
+                    .inner
                 }
-                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).speed(0.01).suffix(suffix)),
+                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], drag_float(&mut x, None).suffix(suffix)).changed(),
             };
-            r.changed().then_some(ParamValue::Float(x))
+            changed.then_some(ParamValue::Float(x))
         }
         ParamValue::Int(v) if !p.choices.is_empty() => {
             let mut x = *v;
@@ -3819,11 +4148,11 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x).then_some(ParamValue::Vec2(x))
+            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x).then_some(ParamValue::Vec3(x))
+            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Color(v) => {
             let mut x = *v;
@@ -3831,19 +4160,8 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
         }
         ParamValue::Text(t) => {
             let mut x = t.clone();
-            if is_path(p) {
-                // File path: field and "Browse..." button side by side.
-                let change = ui
-                    .horizontal(|ui| {
-                        let width = (ui.available_width() - 104.0).max(60.0);
-                        let r = ui.add(egui::TextEdit::singleline(&mut x).margin(crate::theme::FIELD_MARGIN).desired_width(width));
-                        if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(projekt_i18n::t!("file.dialog.choose")).clicked() {
-                            *browse = true;
-                        }
-                        r.changed()
-                    })
-                    .inner;
-                change.then_some(ParamValue::Text(x))
+            if p.path.is_some() {
+                field_path(ui, p, &mut x, browse).then_some(ParamValue::Text(x))
             } else if p.id == "keys" {
                 // Keys of `channels.keyframes`: JSON text and its small curve editor.
                 let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
@@ -4063,6 +4381,32 @@ mod tests {
         assert_eq!(input_source("alsa_output.absent.monitor", &list, equivalent_test), None);
         // Known equivalent but absent from the current list: still unavailable.
         assert_eq!(input_source("alsa_output.usb.monitor", &list[..1], equivalent_test), None);
+    }
+
+    #[test]
+    fn only_path_parameters_are_made_relative_to_the_project() {
+        let param = |kind: &str, id: &str| registry().get(kind).and_then(|d| d.param(id)).unwrap();
+        let folder = Some(Path::new("/projets/live"));
+        let relative = |kind: &str, id: &str, text: &str, folder: Option<&Path>| {
+            let mut v = ParamValue::Text(text.into());
+            relativize_value(param(kind, id), &mut v, folder);
+            v
+        };
+        let text = |s: &str| ParamValue::Text(s.into());
+        assert_eq!(relative("texture.text", "font", "/projets/live/fonts/a.ttf", folder), text("fonts/a.ttf"));
+        assert_eq!(relative("output.file", "folder", "/projets/live/renders", folder), text("renders"));
+        assert_eq!(relative("output.file", "folder", "/autre/renders", folder), text("/autre/renders"));
+        assert_eq!(relative("texture.text", "font", "/projets/live/a.ttf", None), text("/projets/live/a.ttf"));
+        assert_eq!(relative("texture.text", "text", "/projets/live/a", folder), text("/projets/live/a"));
+    }
+
+    #[test]
+    fn the_drag_speed_follows_the_range() {
+        // -100 to 100: a tenth per point, a hundredth with Shift.
+        assert!((drag_speed(Some((-100.0, 100.0))) - 0.1).abs() < 1e-9);
+        assert!(drag_speed(Some((0.0, 1.0))) < 0.001);
+        assert_eq!(drag_speed(Some((-100_000.0, 100_000.0))), 1.0);
+        assert_eq!(drag_speed(None), 0.01);
     }
 
     #[test]

@@ -16,6 +16,8 @@ nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de42101
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683" }
 projekt-link-core = { path = ".." }
 projekt-i18n = { path = "../../../crates/projekt-i18n" }
+# Same version and features as the workspace (crates/projekt-app): explorer of the executable.
+rfd = { version = "0.16", default-features = false, features = ["xdg-portal", "async-std"] }
 
 [profile.release]
 lto = "thin"

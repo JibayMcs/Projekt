@@ -9,7 +9,7 @@ fn definition() -> NodeKindDef {
         // Recording in progress: true starts a new file, false closes it.
         .with_param(ParamDef::new("recording", ParamValue::Bool(false)))
         // Folder of the recordings, relative to the project file.
-        .with_param(ParamDef::new("folder", ParamValue::Text("recordings".into())))
+        .with_param(ParamDef::new("folder", ParamValue::Text("recordings".into())).folder())
         // Start of the file name, followed by the date and time.
         .with_param(ParamDef::new("name", ParamValue::Text("projekt".into())))
         // Auto, H.264, HEVC, AV1, VP9, ProRes, PNG sequence (`projekt_video::export::Codec`).

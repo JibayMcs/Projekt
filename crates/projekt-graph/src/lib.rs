@@ -7,6 +7,7 @@
 //! Node kinds are declared one per file in `src/nodes/` (see
 //! `docs/ajouter-un-noeud.md`) and collected by [`Registry::builtin`].
 
+pub mod camera;
 pub mod component;
 pub mod replicator;
 mod error;
@@ -34,7 +35,7 @@ pub use history::{History, Origin};
 pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, MAX_NUMBERED_INPUTS};
 pub use show::{Cue, FadeCurve, Preset, PresetId, PresetValues, Show, interpolate};
 pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};
-pub use types::{ParamDef, ParamKind, ParamValue, PortType, color_component_key, hash_param_map, hash_params, split_binding_key};
+pub use types::{ParamDef, ParamKind, PathKind, ParamValue, PortType, color_component_key, hash_param_map, hash_params, split_binding_key};
 
 /// Re-exported for [`define_node!`]: crates that declare nodes do not depend on it.
 #[doc(hidden)]

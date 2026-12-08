@@ -162,6 +162,18 @@ fn the_face_cameras_look_along_the_faces_of_the_camera() {
 }
 
 #[test]
+fn the_face_cameras_follow_the_roll() {
+    // Banked by 90 degrees: the up of the front face is the right of the level camera (+X).
+    let camera = Camera::orbit([0.0; 3], 3.0, 0.0, 0.0, 45.0, 2.0);
+    assert_eq!(camera.rolled(0.0), camera);
+    let front = face_cameras(&camera.rolled(90.0))[0];
+    for k in 0..3 {
+        assert!((front.target[k] - front.position[k] - [0.0, 0.0, -1.0][k]).abs() < 1e-5, "{front:?}");
+        assert!((front.up[k] - [1.0, 0.0, 0.0][k]).abs() < 1e-5, "{front:?}");
+    }
+}
+
+#[test]
 fn the_faces_follow_the_output_size() {
     let pi = std::f32::consts::PI;
     assert_eq!(face_size(Projection::CubemapCross, 2048, 1536, pi, 8192), 512);

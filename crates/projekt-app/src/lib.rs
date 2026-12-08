@@ -28,6 +28,8 @@ pub mod camera_input;
 pub mod share_input;
 pub mod export;
 pub mod export_window;
+pub mod file_dialogs;
+pub mod framing;
 pub mod screens;
 pub mod simulation;
 pub mod gui_test;

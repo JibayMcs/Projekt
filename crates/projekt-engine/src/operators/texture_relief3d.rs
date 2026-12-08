@@ -161,6 +161,31 @@ mod tests {
         assert!(img.pixels().any(|p| p.0 != [0, 0, 0, 255]), "uniform image");
     }
 
+    /// Relief 3D and Lidar follow the roll, from their parameter or from the 3D Camera.
+    #[test]
+    fn the_roll_turns_the_relief_and_the_lidar() {
+        let Some(mut e) = engine() else { return };
+        for kind in ["texture.relief3d", "texture.lidar"] {
+            let mut g = History::new(Graph::new());
+            let d = add_node(&mut g, "texture.gradient");
+            let n = add_node(&mut g, kind);
+            link(&mut g, d, n, "depth");
+            let cam = add_node(&mut g, "channels.camera3d");
+            let direct = add_node(&mut g, kind);
+            link(&mut g, d, direct, "depth");
+            link(&mut g, cam, n, "camera");
+            e.evaluate(g.graph(), 0.0, &[n, direct]).unwrap();
+            let level = e.read_rgba8(direct).unwrap();
+            assert_eq!(e.read_rgba8(n).unwrap(), level, "{kind}: no roll");
+            param(&mut g, cam, "roll", ParamValue::Float(90.0));
+            param(&mut g, direct, "roll", ParamValue::Float(90.0));
+            e.evaluate(g.graph(), 0.0, &[n, direct]).unwrap();
+            let rolled = e.read_rgba8(direct).unwrap();
+            assert_ne!(rolled, level, "{kind}: the roll turns the image");
+            assert_eq!(e.read_rgba8(n).unwrap(), rolled, "{kind}: channel and parameter agree");
+        }
+    }
+
     /// The 3D Camera channels replace the relief's camera parameters: a camera set to 90
     /// degrees through a channel gives the same image as a relief set to 90 degrees.
     #[test]

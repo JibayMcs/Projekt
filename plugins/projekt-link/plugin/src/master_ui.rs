@@ -6,7 +6,9 @@ use nih_plug::prelude::*;
 use nih_plug_egui::egui::{self, Color32, RichText};
 use nih_plug_egui::widgets::ParamSlider;
 use nih_plug_egui::{create_egui_editor, EguiState};
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::{Arc, Mutex};
 
 pub const WIDTH: u32 = 420;
 pub const HEIGHT: u32 = 300;
@@ -29,12 +31,16 @@ struct UiState {
     fullscreen: bool,
     /// Last result of a local action (launch, send error).
     local_message: String,
+    /// Explorer for the Projekt executable, open in its own thread (the host audio thread is not
+    /// blocked): receives the chosen file, `None` if cancelled. In a mutex because the editor
+    /// state must be `Sync`; the receiver is only ever used from the interface thread.
+    browse: Option<Mutex<Receiver<Option<PathBuf>>>>,
 }
 
 pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHandle) -> Option<Box<dyn Editor>> {
     create_egui_editor(
         state,
-        UiState { format: 0, fullscreen: false, local_message: String::new() },
+        UiState { format: 0, fullscreen: false, local_message: String::new(), browse: None },
         |_, _| {},
         move |ctx, setter, ui_state| {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -61,6 +67,20 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
 
                 // Launch and path
                 ui.horizontal(|ui| {
+                    // Explorer result, if it was closed since the last frame.
+                    if let Some(result) = ui_state.browse.as_mut().map(|rx| rx.get_mut().unwrap_or_else(|e| e.into_inner()).try_recv()) {
+                        match result {
+                            Err(TryRecvError::Empty) => {}
+                            received => {
+                                ui_state.browse = None;
+                                if let Ok(Some(chosen)) = received {
+                                    if let Ok(mut p) = params.projekt_path.write() {
+                                        *p = chosen.to_string_lossy().into_owned();
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let launch = ui.add_enabled(!st.connected && api.is_some(), egui::Button::new(projekt_i18n::t!("plugin.master.launch")));
                     let mut path = params.projekt_path.read().map(|p| p.clone()).unwrap_or_default();
                     let edit = ui.add(
@@ -68,6 +88,9 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
                             .hint_text(projekt_i18n::t!("plugin.master.path_hint"))
                             .desired_width(f32::INFINITY),
                     );
+                    if ui.add_enabled(ui_state.browse.is_none(), egui::Button::new(projekt_i18n::t!("plugin.master.browse"))).clicked() {
+                        ui_state.browse = Some(Mutex::new(open_executable_dialog(&path)));
+                    }
                     if edit.changed() {
                         if let Ok(mut p) = params.projekt_path.write() {
                             *p = path.clone();
@@ -157,4 +180,23 @@ pub fn editor(state: Arc<EguiState>, params: Arc<MasterParams>, handle: MasterHa
             });
         },
     )
+}
+
+/// Explorer for the Projekt executable, in a thread: the answer comes back on the channel (`None`
+/// if the user cancelled). Starts in the folder of `current` if it exists.
+fn open_executable_dialog(current: &str) -> Receiver<Option<PathBuf>> {
+    let (tx, rx) = mpsc::channel();
+    let folder = Path::new(current).parent().filter(|p| p.is_dir()).map(Path::to_path_buf);
+    std::thread::spawn(move || {
+        let mut dialog = rfd::FileDialog::new().set_title(projekt_i18n::t!("plugin.master.browse_title"));
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            dialog = dialog.add_filter(projekt_i18n::t!("plugin.master.browse_filter"), &["exe"]);
+        }
+        let _ = tx.send(dialog.pick_file());
+    });
+    rx
 }

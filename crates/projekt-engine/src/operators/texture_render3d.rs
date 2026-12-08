@@ -2280,6 +2280,42 @@ mod tests {
     }
 
     #[test]
+    fn a_roll_of_90_degrees_turns_the_image() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let planet = emissive_object(&mut g, [2.0, 0.0, 0.0], [1.0, 1.0, 1.0, 1.0]);
+        let r = render_node(&mut g);
+        link(&mut g, planet, r, "object1");
+        e.evaluate(g.graph(), 0.0, &[r]).unwrap();
+        let level = e.read_rgba8(r).unwrap();
+        assert_eq!(pixel(&e, r, 46, 18), [255, 255, 255, 255], "the sphere is to the right of the center");
+
+        // Saved viewpoints and a zero roll change nothing.
+        param(&mut g, r, "views", ParamValue::Text(r#"[{"name":"Side","azimuth":90,"roll":45}]"#.into()));
+        param(&mut g, r, "roll", ParamValue::Float(0.0));
+        e.evaluate(g.graph(), 0.1, &[r]).unwrap();
+        assert_eq!(e.read_rgba8(r).unwrap(), level);
+
+        // The camera banks to the right: what was on the right goes to the top.
+        param(&mut g, r, "roll", ParamValue::Float(90.0));
+        e.evaluate(g.graph(), 0.2, &[r]).unwrap();
+        assert_eq!(pixel(&e, r, 32, 4), [255, 255, 255, 255]);
+        assert_eq!(pixel(&e, r, 46, 18), [0, 0, 255, 255]);
+        assert_eq!(pixel(&e, r, 32, 31), [0, 0, 255, 255]);
+
+        // Through the channel of the Camera 3D node, which then replaces the parameter.
+        let cam = add_node(&mut g, "channels.camera3d");
+        param(&mut g, cam, "azimuth", ParamValue::Float(0.0));
+        param(&mut g, cam, "elevation", ParamValue::Float(0.0));
+        param(&mut g, cam, "distance", ParamValue::Float(6.0));
+        param(&mut g, cam, "roll", ParamValue::Float(-90.0));
+        link(&mut g, cam, r, "camera");
+        e.evaluate(g.graph(), 0.3, &[r]).unwrap();
+        assert_eq!(pixel(&e, r, 32, 31), [255, 255, 255, 255]);
+        assert_eq!(pixel(&e, r, 32, 4), [0, 0, 255, 255]);
+    }
+
+    #[test]
     fn halo_spills_around_an_emissive_object() {
         let Some(mut e) = engine() else { return };
         let mut g = History::new(Graph::new());

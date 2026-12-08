@@ -35,6 +35,8 @@ Tous ont un paramètre **Slot** (1 à 16), 8 macros automatisables (`Macro 1` à
 
 Chaque instance de plugin a un **Slot** : c'est l'identité de la piste côté Projekt. Mettez par exemple le slot 1 sur le kick, le slot 2 sur la basse. Projekt vous permet de nommer les slots (« Kick », « Basse »...) dans la fenêtre des slots, accessible en cliquant sur l'indicateur Ableton.
 
+La fenêtre des slots contient aussi la liste des **scènes** (fichiers `.projekt`) que le plugin Master charge par leur numéro. Chaque scène a un champ de chemin et un bouton **Parcourir…** qui ouvre l'explorateur dans le dossier du projet : enregistrez le projet d'abord, car les chemins sont relatifs à ce dossier.
+
 - Un slot par piste. Utilisez le même slot pour le Notes et le FX d'une même piste.
 - Deux instances sur le même slot voient leurs messages se mélanger.
 
@@ -65,6 +67,8 @@ Posez **Projekt Link Master** sur la piste Master, une seule fois. Ses paramètr
 | `Capture` | interrupteur | armé : Projekt enregistre tant que le transport joue |
 
 La fenêtre du plugin montre l'état de la connexion (pastille verte quand Projekt répond), la scène en cours, un bouton **Lancer Projekt**, la bascule du plein écran projecteur et l'export du clip.
+
+Le bouton **Parcourir…** de cette fenêtre indique l'exécutable de Projekt (fichier `.exe`) que **Lancer Projekt** démarre.
 
 ### Macros
 

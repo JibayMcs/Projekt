@@ -15,7 +15,8 @@ pub fn node_types() -> Vec<&'static NodeKindDef> {
 /// Full catalog as JSON: `format`, `projekt` (application version) and `node_types`. Each
 /// type keeps the names of the registry: `id` (kind), `label` (display name), `category`,
 /// `inputs` and `outputs` (`name`, `type`, `optional`), `params` (`id`, `label`, `type`,
-/// `default`, `min`, `max`, `unit`, `choices`), `channels` (published fixed names, for Channels
+/// `default`, `min`, `max`, `unit`, `choices`, and `path` for a file or folder path:
+/// `kind` `file` with its `extensions`, or `folder`), `channels` (published fixed names, for Channels
 /// nodes) and `structural`. `description` comes from `description`, the description written
 /// for the interface (the caller provides it: it lives outside this crate).
 pub fn catalog_json(projekt_version: &str, description: impl Fn(&NodeKindDef) -> String) -> Value {
@@ -62,5 +63,11 @@ mod tests {
         let audio = v["node_types"].as_array().unwrap().iter().find(|t| t["id"] == "audio.analysis").unwrap();
         assert_eq!(audio["channels"][0], "bass");
         assert_eq!(mix["description"], "text");
+        let param = |kind: &str, id: &str| {
+            let t = v["node_types"].as_array().unwrap().iter().find(|t| t["id"] == kind).unwrap();
+            t["params"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone()
+        };
+        assert_eq!(param("output.file", "folder")["path"]["kind"], "folder");
+        assert_eq!(param("texture.text", "font")["path"]["extensions"][0], "ttf");
     }
 }

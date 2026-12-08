@@ -356,7 +356,11 @@ pub struct SceneObject {
     pub emission: Option<f32>,
 }
 
-/// Orbit camera of the scene (3D camera node). Absent values: defaults of the node.
+/// The text parameters of the orbit camera, for `describe_capabilities`.
+const CAMERA_HELP: &str = "orbit camera of channels.camera3d (also texture.render3d, texture.relief3d, texture.lidar): azimuth, elevation, distance, fov, target_x, target_y, target_z, roll (degrees around the view axis, -180 to 180; positive turns the image counterclockwise) and rotation (automatic, degrees per second). `path` (channels.camera3d only): JSON text, trajectory on the project time, e.g. [{\"t\": 0, \"azimuth\": 0, \"elevation\": 20, \"distance\": 5, \"fov\": 45, \"target_x\": 0, \"target_y\": 0, \"target_z\": 0, \"roll\": 0, \"i\": \"smooth\"}, {\"t\": 4, \"azimuth\": 90, \"distance\": 3}]; `t` in seconds, `i` (linear, smooth or constant) applies to the segment starting at the key, omitted settings take the parameter defaults, ends are held, azimuth and roll turn the shortest way, rotation still adds to the azimuth; empty: the parameters drive the camera. `views`: JSON text of saved viewpoints [{\"name\": \"Front\", \"azimuth\": 0, ..., \"roll\": 0}], no effect on the render.";
+
+/// Orbit camera of the scene (3D camera node). Absent values: defaults of the node. A trajectory
+/// (`path`) or saved viewpoints (`views`) are set afterwards with `set_params` on the camera node.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct SceneCamera {
     /// Azimuth in degrees (-360 to 360).
@@ -369,6 +373,8 @@ pub struct SceneCamera {
     pub fov: Option<f32>,
     /// Aimed point `[x, y, z]`.
     pub target: Option<[f32; 3]>,
+    /// Roll around the view axis in degrees (-180 to 180).
+    pub roll: Option<f32>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -392,6 +398,7 @@ impl Tools {
         json_ok(json!({
             "node_types": crate::catalog::node_types(),
             "port_types": ["Texture", "Channels", "Geometry", "Value"],
+            "camera_3d": CAMERA_HELP,
             "growing_inputs": "a node type with `growing_input` (e.g. \"object\" of texture.render3d) accepts <prefix>N beyond the listed inputs, with no practical limit (object17, object100...)",
             "commands": {
                 "add_node": {"kind": "id of a node type", "position": "[x, y]", "name": "optional", "ref": "local name for the following commands of the batch", "params": "{param: value}"},
@@ -671,6 +678,10 @@ impl Tools {
                         }
                         if !pd.choices.is_empty() {
                             o["choices"] = json!(pd.choices);
+                        }
+                        // The value is the path of a file (with these extensions) or a folder.
+                        if let Some(path) = &pd.path {
+                            o["path"] = json!(path);
                         }
                         if let Some(l) = n.bindings.get(&pd.id) {
                             o["modulation"] = modulation_json(l);
@@ -1235,7 +1246,7 @@ fn build_scene(p: &SceneParams) -> Result<Vec<McpCommand>, String> {
     ];
     let mut cam: Vec<(&str, Value)> = vec![];
     if let Some(c) = &p.camera {
-        for (name, value) in [("azimuth", c.azimuth), ("elevation", c.elevation), ("distance", c.distance), ("fov", c.fov)] {
+        for (name, value) in [("azimuth", c.azimuth), ("elevation", c.elevation), ("distance", c.distance), ("fov", c.fov), ("roll", c.roll)] {
             if let Some(v) = value {
                 cam.push((name, json!(v)));
             }

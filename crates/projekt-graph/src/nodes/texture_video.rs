@@ -8,7 +8,7 @@ fn definition() -> NodeKindDef {
         // Only rendered with motion vectors enabled: RG16Float, displacement in pixels of the
         // video per block (x, y), grid of 8-pixel cells spread over the image.
         .with_output("motion", PortType::Texture)
-        .with_param(ParamDef::new("file", ParamValue::Text(String::new())))
+        .with_param(ParamDef::new("file", ParamValue::Text(String::new())).file(&["mp4", "mov", "mkv", "webm", "avi", "m4v"]))
         .with_param(ParamDef::new("playing", ParamValue::Bool(true)))
         .with_param(ParamDef::new("loop", ParamValue::Bool(true)))
         .with_param(ParamDef::new("speed", ParamValue::Float(1.0)).range(-8.0, 8.0))

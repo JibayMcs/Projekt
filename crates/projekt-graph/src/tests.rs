@@ -758,3 +758,40 @@ fn resize_drag_is_one_history_entry() {
     assert_eq!(h.graph().node(n).unwrap().size, None);
     assert!(h.can_undo(), "l'ajout du nœud reste annulable");
 }
+
+#[test]
+fn path_parameters_declare_their_nature() {
+    use crate::{ParamKind, PathKind, registry};
+    for def in registry().list() {
+        for p in &def.params {
+            // Every parameter named like a path is declared as such, and only `Text` ones are.
+            if matches!(p.id.as_str(), "file" | "font" | "folder") {
+                assert!(p.path.is_some(), "{}.{}", def.id, p.id);
+            }
+            if p.path.is_some() {
+                assert_eq!(p.type_, ParamKind::Text, "{}.{}", def.id, p.id);
+            }
+        }
+    }
+    let path = |kind: &str, id: &str| registry().get(kind).and_then(|d| d.param(id)).and_then(|p| p.path.clone()).unwrap();
+    for kind in ["texture.text", "geometry.text", "texture.subtitles"] {
+        assert_eq!(path(kind, "font"), PathKind::File { extensions: vec!["ttf".into(), "otf".into()] }, "{kind}");
+    }
+    assert_eq!(path("texture.subtitles", "file"), PathKind::File { extensions: vec!["srt".into(), "lrc".into()] });
+    assert_eq!(path("audio.analysis", "file"), path("audio.player", "file"));
+    assert_eq!(path("output.file", "folder"), PathKind::Folder);
+    // A device is not a file of the project.
+    assert_eq!(registry().get("output.v4l2loopback").and_then(|d| d.param("device")).and_then(|p| p.path.clone()), None);
+}
+
+#[test]
+fn a_path_kind_accepts_by_extension_or_folder() {
+    use crate::PathKind;
+    use std::path::Path;
+    let file = PathKind::File { extensions: vec!["ttf".into()] };
+    assert!(file.accepts(Path::new("/a/Font.TTF"), false));
+    assert!(!file.accepts(Path::new("/a/font.otf"), false));
+    assert!(!file.accepts(Path::new("/a/folder.ttf"), true));
+    assert!(PathKind::Folder.accepts(Path::new("/a/b"), true));
+    assert!(!PathKind::Folder.accepts(Path::new("/a/b.mp4"), false));
+}

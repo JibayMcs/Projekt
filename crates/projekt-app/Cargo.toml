@@ -46,6 +46,10 @@ flate2 = { version = "1.1.11", default-features = false, features = ["rust_backe
 semver = "1.0.28"
 base64 = "0.22"
 
+[target.'cfg(not(any(target_os = "windows", target_os = "macos")))'.dependencies]
+# Detection of the file chooser portal (`file_dialogs`); already built for rfd.
+zbus = "5"
+
 [dev-dependencies]
 # Émetteur OSC des tests de réception (messages du plugin Projekt Link).
 projekt-link-core = { path = "../../plugins/projekt-link" }

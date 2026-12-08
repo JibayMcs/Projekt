@@ -123,6 +123,14 @@ pub fn path_relative_valid(relative: &str) -> bool {
         && path.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
+/// Relative name to store in the scene table for the file `chosen`, picked in the explorer.
+/// `None` if the file is not inside the project folder `folder` (or the name is not allowed by
+/// [`path_relative_valid`]): the table only keeps paths relative to the project.
+pub fn relative_scene_path(chosen: &Path, folder: &Path) -> Option<String> {
+    let relative = chosen.strip_prefix(folder).ok()?.to_str()?;
+    (!relative.is_empty() && path_relative_valid(relative)).then(|| relative.to_string())
+}
+
 /// Reads and decodes a scene in the background: rendering does not wait for the disk.
 pub fn read_scene(path: PathBuf) -> Receiver<Result<Graph, String>> {
     let (tx, rx) = mpsc::channel();
@@ -251,6 +259,15 @@ mod tests {
         let mut p = Remote::default();
         assert_eq!(p.process(Control::Fullscreen(true), &table(), None, false), Some(Effect::Fullscreen(true)));
         assert_eq!(p.process(Control::Fullscreen(false), &table(), None, false), Some(Effect::Fullscreen(false)));
+    }
+
+    #[test]
+    fn a_chosen_scene_is_stored_relative_only_inside_the_project_folder() {
+        let folder = Path::new("/project");
+        assert_eq!(relative_scene_path(Path::new("/project/scenes/intro.projekt"), folder), Some("scenes/intro.projekt".to_string()));
+        assert_eq!(relative_scene_path(Path::new("/elsewhere/intro.projekt"), folder), None);
+        assert_eq!(relative_scene_path(Path::new("/project-other/intro.projekt"), folder), None, "prefix of a name is not a folder");
+        assert_eq!(relative_scene_path(Path::new("/project"), folder), None, "the folder itself is not a scene");
     }
 
     #[test]

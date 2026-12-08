@@ -6,7 +6,7 @@ use crate::{NodeKindDef, ParamDef, ParamValue, define_node};
 fn definition() -> NodeKindDef {
     with_preview(
         new_node("geometry.import_obj")
-            .with_param(ParamDef::new("file", ParamValue::Text(String::new())))
+            .with_param(ParamDef::new("file", ParamValue::Text(String::new())).file(&["obj"]))
             .with_param(ParamDef::new("center", ParamValue::Bool(true)))
             .with_param(ParamDef::new("normalize", ParamValue::Bool(true)))
             .with_param(float_param("size", 2.0, 0.001, 1000.0))

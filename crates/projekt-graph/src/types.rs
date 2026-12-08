@@ -109,6 +109,31 @@ pub fn hash_params(params: &BTreeMap<String, ParamValue>) -> u64 {
     h.finish()
 }
 
+/// Nature of a `Text` parameter that designates something on disk: the interface offers to
+/// browse for it and accepts it by drag and drop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PathKind {
+    /// A file with one of these extensions (lowercase, without the dot).
+    File { extensions: Vec<String> },
+    /// A folder.
+    Folder,
+}
+
+impl PathKind {
+    /// True if `path` can be the value of the parameter: a file by its extension
+    /// (case-insensitive), a folder when `is_folder` says so.
+    pub fn accepts(&self, path: &std::path::Path, is_folder: bool) -> bool {
+        match self {
+            Self::File { extensions } => {
+                !is_folder
+                    && path.extension().is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
+            }
+            Self::Folder => is_folder,
+        }
+    }
+}
+
 /// Description of a parameter of a node kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ParamDef {
@@ -126,6 +151,12 @@ pub struct ParamDef {
     /// shows a drop-down list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    /// Set when the value of a `Text` parameter is a file or folder path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathKind>,
+    /// Set for a value edited by a dedicated tool: the parameters panel does not show it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl ParamDef {
@@ -141,7 +172,27 @@ impl ParamDef {
             max: None,
             unit: None,
             choices: vec![],
+            path: None,
+            hidden: false,
         }
+    }
+
+    /// Keeps the parameter out of the parameters panel (still saved, validated and writable).
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+
+    /// `Text` parameter holding the path of a file with one of these extensions.
+    pub fn file(mut self, extensions: &[&str]) -> Self {
+        self.path = Some(PathKind::File { extensions: extensions.iter().map(|e| (*e).to_string()).collect() });
+        self
+    }
+
+    /// `Text` parameter holding the path of a folder.
+    pub fn folder(mut self) -> Self {
+        self.path = Some(PathKind::Folder);
+        self
     }
 
     /// Choice `Int` parameter with `count` values, from 0 to `count - 1`: the labels of the
