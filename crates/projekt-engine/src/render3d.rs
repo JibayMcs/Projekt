@@ -98,6 +98,20 @@ impl Camera {
         Self { position, target: center, up: [0.0, 1.0, 0.0], field_of_view, aspect, near: 0.05, far: 100.0 }
     }
 
+    /// The camera banked by `degrees` around its view axis: `up` turns towards the right of
+    /// the camera, so the image turns counterclockwise. Zero changes nothing.
+    pub fn rolled(mut self, degrees: f32) -> Self {
+        if degrees == 0.0 {
+            return self;
+        }
+        let forward = normalize(subtract(self.target, self.position));
+        let right = normalize(cross_product(forward, self.up));
+        let up = cross_product(right, forward);
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        self.up = std::array::from_fn(|k| up[k] * cos + right[k] * sin);
+        self
+    }
+
     /// View matrix (world to camera).
     pub fn view(&self) -> Mat4 {
         look_at(self.position, self.target, self.up)

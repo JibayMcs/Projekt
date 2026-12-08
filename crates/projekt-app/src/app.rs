@@ -2580,7 +2580,7 @@ impl App {
                 let params: Vec<&ParamDef> = def
                     .params
                     .iter()
-                    .filter(|p| group_of(&node.kind, p) == group)
+                    .filter(|p| !p.hidden && group_of(&node.kind, p) == group)
                     // Width and height are only used with a fixed resolution.
                     .filter(|p| fixed || (p.id != resolution::PARAM_WIDTH && p.id != resolution::PARAM_HEIGHT))
                     .collect();
