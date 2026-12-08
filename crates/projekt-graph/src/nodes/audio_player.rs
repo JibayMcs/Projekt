@@ -5,7 +5,7 @@ use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 fn definition() -> NodeKindDef {
     NodeKindDef::new("audio.player", "channels").with_channel("playing").with_channel("bpm").with_channel("beats").with_channel("beat").with_channel("bar").with_channel("pulse").with_channel("position").with_channel("duration").with_channel("bass").with_channel("mids").with_channel("treble").with_channel("level").with_channel("bass_attack").with_channel("mids_attack").with_channel("treble_attack")
         .with_output("output", PortType::Channels)
-        .with_param(ParamDef::new("file", ParamValue::Text(String::new())))
+        .with_param(ParamDef::new("file", ParamValue::Text(String::new())).file(&["mp3", "wav", "flac", "ogg", "m4a", "aac"]))
         .with_param(ParamDef::new("playing", ParamValue::Bool(true)))
         .with_param(ParamDef::new("loop", ParamValue::Bool(true)))
         .with_param(ParamDef::new("speed", ParamValue::Float(1.0)).range(0.0, 4.0))
