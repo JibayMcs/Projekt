@@ -1,7 +1,8 @@
 //! Reading of the compile errors of a node. The engine keeps them as text: the messages of
 //! wgpu (naga's codespan report, `error: msg` followed by `┌─ wgsl:LINE:COLUMN`) for WGSL,
 //! and `glsl:LINE:COLUMN: msg` for the GLSL translated by naga. Lines are those of the entered
-//! code, since the engine appends its preamble after it.
+//! code, since the engine appends its preamble after it. The Rhai scripts report
+//! `rhai:LINE:COLUMN: msg`.
 
 /// A compile error located in the code: `line` is 1-based, `column` 1-based too (0 when unknown).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,8 +23,8 @@ pub fn parse(error: &str) -> Vec<Diagnostic> {
             out.push(Diagnostic { line: None, column: 0, message: rest.to_string() });
         } else if line.starts_with("glsl :") {
             out.push(Diagnostic { line: None, column: 0, message: line.to_string() });
-        } else if let Some(rest) = line.strip_prefix("glsl:") {
-            // `glsl:LINE:COLUMN: message`
+        } else if let Some(rest) = line.strip_prefix("glsl:").or_else(|| line.strip_prefix("rhai:")) {
+            // `glsl:LINE:COLUMN: message`, same shape for `rhai:`
             let mut parts = rest.splitn(3, ':');
             let (l, c, msg) = (parts.next(), parts.next(), parts.next());
             match (l.and_then(|l| l.trim().parse().ok()), c.and_then(|c| c.trim().parse().ok()), msg) {
@@ -94,6 +95,11 @@ mod tests {
                 Diagnostic { line: None, column: 0, message: "glsl : header".into() },
             ]
         );
+    }
+
+    #[test]
+    fn rhai_messages() {
+        assert_eq!(parse("rhai:3:7: Variable not found: x"), vec![Diagnostic { line: Some(3), column: 7, message: "Variable not found: x".into() }]);
     }
 
     #[test]

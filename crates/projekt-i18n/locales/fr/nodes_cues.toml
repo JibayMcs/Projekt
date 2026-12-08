@@ -1,0 +1,14 @@
+# Presets and cues: the `channels.cue` node and the errors of the model.
+
+node.channels.cue.label = "Cues"
+node.channels.cue.description = "Liste de cues : publie le cue courant et la progression du fondu, et passe au cue suivant ou précédent sur un front montant (paramètre, canal d'entrée ou MIDI)."
+node.channels.cue.param.next.label = "Suivant (front montant)"
+node.channels.cue.param.previous.label = "Précédent (front montant)"
+node.channels.cue.param.next_channel.label = "Canal « suivant »"
+node.channels.cue.param.previous_channel.label = "Canal « précédent »"
+node.channels.cue.param.threshold.label = "Seuil de front"
+
+error.graph.unknown_preset = "preset {v} introuvable"
+error.graph.preset_exists = "le preset {v} existe déjà"
+error.graph.inconsistent_preset = "preset {v} incohérent (identifiant en double ou compteur trop petit)"
+error.graph.invalid_fade = "durée de fondu invalide : {v} s (de 0 à {max} s)"

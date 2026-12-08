@@ -79,11 +79,15 @@ pub fn has_state(graph: &Graph) -> bool {
         match n.kind.as_str() {
             "texture.feedback" | "texture.datamosh" | "texture.particles" | "texture.time_cache" | "texture.optical_flow"
             | "channels.smoothing" | "channels.spring" | "channels.delay" | "channels.envelope" | "channels.trigger"
-            | "channels.counter" | "channels.beat" => true,
+            | "channels.counter" | "channels.beat" | "channels.timer" | "channels.speed" | "channels.lag"
+            | "channels.hold" | "channels.script" => true,
+            // The phase only depends on the previous frames when the rate is modulated.
+            "channels.wave" => n.bindings.contains_key("frequency") || n.bindings.contains_key("tempo"),
             "texture.switch" | "channels.switch" => positive("fade"),
             "audio.analysis" | "texture.to_channels" => positive("smoothing"),
             // Scrolling history.
             "channels.to_texture" => positive("layout"),
+            "channels.trail" => true,
             _ => false,
         }
     })
@@ -180,8 +184,7 @@ impl LinkSimulation {
 
     /// Ableton state at `seconds` of the song, dated `at`, with the given transport.
     pub fn snapshot(&self, transport: TransportSnapshot, seconds: f64, at: Instant) -> LinkSnapshot {
-        let mut state = LinkState::default();
-        state.transport = transport;
+        let mut state = LinkState { transport, ..Default::default() };
         for (number, data) in &self.slots {
             let slot = &mut state.slots[usize::from(number - 1)];
             slot.kind = "fx".into();

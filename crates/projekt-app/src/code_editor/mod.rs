@@ -1,5 +1,5 @@
-//! Native rich code editor for the WGSL and GLSL of the shader nodes: syntax highlighting,
-//! line numbers, compile errors (wavy underline, gutter marker, hover, list), completion,
+//! Native rich code editor for the WGSL and GLSL of the shader nodes and the Rhai of the script
+//! node: syntax highlighting, line numbers, compile errors (wavy underline, gutter marker, hover, list), completion,
 //! auto-indentation, comment toggling, bracket pairing and find.
 //!
 //! The text stays a plain `String` owned by the caller (the code buffer): the editor edits it
@@ -155,6 +155,7 @@ struct Find {
     current: usize,
     focus_query: bool,
     /// Matches of `query` in the text of a revision, computed once per revision.
+    #[allow(clippy::type_complexity)]
     matches: Option<(u64, String, Arc<[(usize, usize)]>)>,
 }
 

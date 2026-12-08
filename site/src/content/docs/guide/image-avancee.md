@@ -81,6 +81,25 @@ Le **Style** (`style`) fixe la teinte, la saturation et le masque de phosphore :
 
 Les lignes et le masque se jugent à la taille réelle : dans une petite vignette, ils peuvent former des moirures. Placez le CRT à la fin de la chaîne, avant la **Sortie**. Pour une image fixe, mettez `noise`, `flicker` et `hum_strength` à 0 et laissez `interlace` désactivé. Une recette complète est dans [Nuages de points et Gaussian splats](../nuages-de-points-et-splats/).
 
+## Grille d'images (`texture.layout`)
+
+Range jusqu'à 16 images côte à côte ; une nouvelle entrée apparaît à mesure que vous reliez. `columns` fixe le nombre de colonnes (0 : grille proche du carré), `margin` et `gap` les espaces en pixels, `background` le fond, et `fit` remplit la case en recadrant, montre toute l'image ou l'étire.
+
+## Distorsion de lentille (`texture.lens_distort`)
+
+Redresse l'image d'un objectif grand angle (`mode` **Corriger**) ou la déforme à l'inverse, par exemple pour un vidéoprojecteur (**Distordre**). `k1`, `k2`, `k3` règlent la courbure en barillet ou en coussinet, `p1` et `p2` le décentrage, `center` et `focal` le centre et la focale de l'objectif, `zoom` recadre le résultat. Ce sont les coefficients que donnent les outils de calibration de caméra courants.
+
+## Suivi de blobs (`channels.blob_track`)
+
+Repère les zones claires d'une image (des mains éclairées, une lampe, des silhouettes) et les suit. Il se trouve dans la catégorie **Canaux** : son entrée est une image, sa sortie des canaux.
+
+- `threshold` : luminosité à partir de laquelle un pixel compte ; `min_size` et `max_size` écartent les taches trop petites ou trop grandes.
+- `max_blobs` : jusqu'à 32 zones suivies.
+- `max_distance` et `persistence` : à quelle distance et pendant combien de temps une zone est reconnue comme la même.
+- Canaux : `count`, puis pour chaque zone `blob1_active`, `blob1_id`, `blob1_x`, `blob1_y`, `blob1_size`.
+
+La sortie `debug` montre ce que voit le nœud : réglez le seuil en la regardant. Les valeurs arrivent avec une ou deux images de retard.
+
 ## Exemple : une vidéo qui se déforme par son propre mouvement
 
 1. Ajoutez un **Vidéo** (`texture.video`) et choisissez un fichier.

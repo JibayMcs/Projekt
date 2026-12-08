@@ -65,7 +65,7 @@ pub fn search<'a>(request: &str, defs: impl Iterator<Item = &'a NodeKindDef>) ->
             n.into_iter().flatten().max().map(|n| (n, d))
         })
         .collect();
-    v.sort_by(|a, b| b.0.cmp(&a.0));
+    v.sort_by_key(|a| std::cmp::Reverse(a.0));
     v.into_iter().map(|(_, d)| d).collect()
 }
 
@@ -127,9 +127,9 @@ pub fn command_insert_on_link(g: &Graph, kind: &str, position: [f32; 2], l: &Lin
     Some((
         Command::Batch(vec![
             Command::Disconnect { from: of.clone(), to: to.clone() },
-            Command::RestoreNode { node: node, links: vec![] },
+            Command::RestoreNode { node, links: vec![] },
             Command::Connect { from: of, to: (id, input.name.clone()) },
-            Command::Connect { from: (id, output.name.clone()), to: to },
+            Command::Connect { from: (id, output.name.clone()), to },
         ]),
         id,
     ))

@@ -161,6 +161,14 @@ pub fn remap_references(n: &mut Node, new_ids: &BTreeMap<NodeId, NodeId>) {
     {
         *v = nv.0 as i32;
     }
+    // A replicator copied with its template uses the copy of the template.
+    if n.kind == crate::replicator::KIND_REPLICATOR
+        && let Some(ParamValue::Int(v)) = n.params.get_mut(crate::replicator::PARAM_TEMPLATE)
+        && *v > 0
+        && let Some(nv) = new_ids.get(&NodeId(*v as u64))
+    {
+        *v = nv.0 as i32;
+    }
 }
 
 impl Graph {
@@ -242,6 +250,7 @@ impl Graph {
                 .collect(),
             KIND_OUTPUT => vec![PortDef { name: PORT_INNER_OUTPUT.into(), type_: self.port_type(id), optional: true }],
             KIND_INPUT => vec![],
+            crate::replicator::KIND_REPLICATOR => self.replicator_inputs(id),
             k => {
                 let Some(def) = registry().get(k) else { return vec![] };
                 let mut ports = def.inputs.clone();
@@ -277,6 +286,7 @@ impl Graph {
                 .collect(),
             KIND_INPUT => vec![PortDef { name: PORT_INNER_INPUT.into(), type_: self.port_type(id), optional: false }],
             KIND_OUTPUT => vec![],
+            crate::replicator::KIND_REPLICATOR => self.replicator_outputs(id),
             k => registry().get(k).map(|d| d.outputs.clone()).unwrap_or_default(),
         }
     }
@@ -302,6 +312,8 @@ impl Graph {
                     let c = n.parent?;
                     from = self.links().find(|l| l.to.node == c && l.to.port == n.name)?.from.clone();
                 }
+                // Its copies only exist in the flattened view (see `Graph::expanded`).
+                crate::replicator::KIND_REPLICATOR => return None,
                 _ => return Some(from),
             }
         }

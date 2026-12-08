@@ -34,13 +34,20 @@ pub mod points;
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
 pub mod deform_gpu;
+// Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
+pub mod dmx;
 pub mod ply;
+// Channels received from the network: message parsing and the store of the network nodes.
+pub mod net_channels;
+// WebSocket client thread (`channels.websocket_in`, `output.websocket`).
+pub mod websocket;
 // Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
 pub mod hands;
 // Ultraleap LeapC, loaded at run time by the Leap Motion node.
 pub mod leapc;
 // Channel values to MIDI messages, without any port (`channels.midi_out`).
 pub mod midi_map;
+pub mod cues;
 mod render3d;
 mod operator;
 mod fullscreen;
@@ -444,6 +451,8 @@ pub struct Engine {
     output_frames: std::collections::VecDeque<Instant>,
     /// CPU cost of the last evaluations, see [`Engine::cpu_costs`].
     cpu: cpu_timing::CpuHistory,
+    /// Values that replace the graph's during a fade (see [`Engine::set_param_overrides`]).
+    overrides: cues::ParamOverrides,
 }
 
 /// Last GPU measurements read back. Nodes and the preview reduction are measured on separate
@@ -504,6 +513,7 @@ impl Engine {
             gpu: GpuTimes::default(),
             output_frames: std::collections::VecDeque::new(),
             cpu: Default::default(),
+            overrides: cues::ParamOverrides::new(),
         }
     }
 
@@ -832,6 +842,27 @@ impl Engine {
         op.ok_or_else(|| projekt_i18n::t!("engine.error.node_not_evaluated"))?.command(name, value)
     }
 
+    /// Values used in place of the graph's for the next frames, by node then parameter: the
+    /// in-between values of a fade between presets (see [`cues::CuePlayer::tick`]). A parameter
+    /// bound to a channel keeps following its channel. Empty: the graph's values. Only the nodes
+    /// listed are touched, without copying the graph.
+    pub fn set_param_overrides(&mut self, overrides: &cues::ParamOverrides) {
+        if self.overrides != *overrides {
+            self.overrides.clone_from(overrides);
+        }
+    }
+
+    /// State of the cue list for the next frames, read by the `channels.cue` nodes.
+    pub fn set_cue_status(&mut self, status: cues::CueStatus) {
+        self.resources.cue_status = status;
+    }
+
+    /// Cue triggers asked by the `channels.cue` nodes since the last call, in order. The caller
+    /// plays them (see [`cues::CuePlayer::trigger`]).
+    pub fn take_cue_requests(&mut self) -> Vec<cues::CueAction> {
+        std::mem::take(&mut self.resources.cue_requests)
+    }
+
     /// Offline rendering (video export, see `docs/export-video.md`): the players follow the
     /// project time instead of the wall clock and open no audio output.
     pub fn set_offline(&mut self, offline: bool) {
@@ -858,6 +889,9 @@ impl Engine {
     /// Evaluates the nodes needed by `outputs` at instant `time` (seconds).
     pub fn evaluate(&mut self, graph: &Graph, time: f32, outputs: &[NodeId]) -> Result<EvalReport, EngineError> {
         let cpu_start = Instant::now();
+        // Flattened view: the copies of the replicators are nodes like the others (memorized per
+        // revision; a graph without a replicator is its own view, at no cost).
+        let graph = graph.expanded();
         // Validation (cycles, unknown nodes) and the nodes that may run: the frame walks a subset.
         let order = graph.evaluation_order(outputs)?;
         let project = self.forced_resolution.unwrap_or(graph.resolution());
@@ -922,7 +956,8 @@ impl Engine {
                     let def = registry().get(&node.kind);
                     // Bound parameters: value of the source channel (scale, offset, range), otherwise base.
                     // The sources are done, so their channels are those of this frame.
-                    let mut resolved: BTreeMap<String, ParamValue> = BTreeMap::new();
+                    // A fade between presets gives its in-between values first; bindings override them.
+                    let mut resolved: BTreeMap<String, ParamValue> = self.overrides.get(&id).cloned().unwrap_or_default();
                     let mut warnings: Vec<String> = Vec::new();
                     // Keys are the parameters, or `param.r`... for one component of a colour. Components
                     // come after the whole colour in key order, so they override it.
@@ -1110,6 +1145,7 @@ impl Engine {
                             value: self.states.get(src_id).and_then(|e| e.channels.first()).map(|(_, v)| *v),
                             channels: self.states.get(src_id).map_or_else(Vec::new, |e| e.channels.clone()),
                             geometry: self.states.get(src_id).and_then(|e| e.geometry.clone()),
+                            version: self.states.get(src_id).map_or(0, |e| e.version),
                         };
                         (port.clone(), input)
                     })
@@ -1259,7 +1295,7 @@ impl Engine {
         let mut output = Vec::with_capacity((l * h * 2) as usize);
         for y in 0..h {
             let row = &data[(y * aligned_row) as usize..][..row_bytes as usize];
-            for c in row.chunks_exact(2) {
+            for c in row.as_chunks::<2>().0 {
                 output.push(f16_to_f32(u16::from_le_bytes([c[0], c[1]])));
             }
         }

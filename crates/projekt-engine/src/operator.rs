@@ -316,6 +316,10 @@ pub struct Input {
     pub channels: Vec<(String, f32)>,
     /// Geometry of the upstream node (Geometry inputs).
     pub geometry: Option<Rc<Geometry>>,
+    /// Version of the upstream node: it moves each time its output changes, so a node can keep
+    /// what it derives from an input (for example the lighting maps of an environment texture)
+    /// as long as the version stays the same.
+    pub version: u64,
 }
 
 /// Resources shared by all the operators: sampler, empty texture, cached pipelines.
@@ -333,6 +337,10 @@ pub struct Resources {
     pub(crate) offline: bool,
     /// Instant of the project time 0 in offline rendering.
     pub(crate) origin: std::time::Instant,
+    /// State of the cue list, read by the `channels.cue` nodes.
+    pub(crate) cue_status: crate::cues::CueStatus,
+    /// Cue triggers asked by the `channels.cue` nodes, taken by the application.
+    pub(crate) cue_requests: Vec<crate::cues::CueAction>,
 }
 
 impl Resources {
@@ -355,7 +363,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now() }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now(), cue_status: Default::default(), cue_requests: Vec::new() }
     }
 }
 
@@ -428,6 +436,16 @@ impl<'a> Context<'a> {
     /// and `channels.mouse`.
     pub fn input_frame(&self) -> &InputFrame {
         &self.resources.input
+    }
+
+    /// State of the cue list (see [`crate::Engine::set_cue_status`]).
+    pub fn cue_status(&self) -> crate::cues::CueStatus {
+        self.resources.cue_status
+    }
+
+    /// Asks the application to play a cue (see [`crate::Engine::take_cue_requests`]).
+    pub fn request_cue(&mut self, action: crate::cues::CueAction) {
+        self.resources.cue_requests.push(action);
     }
 
     /// What arrives on the `port` input, if it is connected.

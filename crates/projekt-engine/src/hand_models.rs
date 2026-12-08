@@ -99,7 +99,7 @@ impl Picture {
         let row = self.width * 4;
         let mut data = Vec::with_capacity(self.data.len());
         for line in self.data.chunks_exact(row) {
-            for px in line.chunks_exact(4).rev() {
+            for px in line.as_chunks::<4>().0.iter().rev() {
                 data.extend_from_slice(px);
             }
         }
@@ -372,6 +372,7 @@ impl Roi {
     }
 
     /// From a pixel of the `input` x `input` crop to the image.
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_image(&self, input: usize) -> Affine {
         let k = self.size / input as f32;
         let (s, c) = self.rotation.sin_cos();
@@ -413,7 +414,7 @@ type Runnable = TypedRunnableModel<TypedModel>;
 fn load_model(bytes: &[u8], side: usize) -> TractResult<Runnable> {
     tract_onnx::onnx()
         .model_for_read(&mut std::io::Cursor::new(bytes))?
-        .with_input_fact(0, f32::fact(&[1, side, side, 3]).into())?
+        .with_input_fact(0, f32::fact([1, side, side, 3]).into())?
         .into_optimized()?
         .into_runnable()
 }

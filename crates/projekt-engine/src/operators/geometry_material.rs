@@ -23,6 +23,7 @@ impl Operator for ApplyMaterial {
             emission: [e[0] * k, e[1] * k, e[2] * k],
             emission_texture: ctx.texture("emission").map(|t| t.view.clone()),
             roughness: p.float("roughness").clamp(0.0, 1.0),
+            metallic: p.float("metallic").clamp(0.0, 1.0),
             displacement: p.float("displacement"),
             displacement_texture: ctx.texture("displacement").map(|t| t.view.clone()),
             shader_textures: super::geometry_shader_material::texture_inputs(ctx),
@@ -41,6 +42,8 @@ impl Operator for ApplyMaterial {
             point_size: p.float("point_size").clamp(1.0, 256.0),
             point_round: p.bool("point_round"),
             point_attenuation: p.float("point_attenuation").max(0.0),
+            cast_shadows: p.bool("cast_shadows"),
+            receive_shadows: p.bool("receive_shadows"),
             ..Default::default()
         };
         // Always a new value: a linked texture may have changed without the parameters

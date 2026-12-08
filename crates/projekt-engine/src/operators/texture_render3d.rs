@@ -32,6 +32,29 @@
 //! bind them in this order (group 0): 0 scene uniforms, 1 object uniforms, 2 `color_tex`,
 //! 3 `emission_tex`, 4 `displacement_tex`, 5 `smp`, 6 deformers, 7 to 10 `tex1` to `tex4`. An
 //! unconnected texture is bound as the empty texture of the engine.
+//!
+//! Cast shadows: every directional or spot light with [`crate::material::ShadowSettings::cast`]
+//! draws a depth map before the scene pass (see [`ShadowMaps`]), with the object vertex shader
+//! itself (instances, displacement and GPU deformers included) and the light as the camera. When
+//! a light is a spot or casts shadows, the object module gets the variant of [`SHADOW_WGSL`]
+//! (bindings 11 to 15: the `Shadows` uniforms and the four maps); otherwise it is unchanged, so
+//! the scenes without shadows render exactly as before them.
+//!
+//! Environment: a texture on the `environment` input (equirectangular) is drawn as the background
+//! (unless `environment_background` is off) and lights the objects (image based lighting, see
+//! [`environment`]): its maps are computed when the texture changes, the object module gets the
+//! variant with bindings 16 to 19 (after those of the shadows, so it also has them). Without it
+//! the module has none of this code. The `metallic` of a material removes its diffuse part and
+//! tints its highlights (lights and environment); at 0 the lighting is the one of before.
+//!
+//! Panoramic projections (`projection` other than perspective, see
+//! [`super::texture_projection`]): the scene is drawn six times from the camera position, one
+//! 90 degree face of a cube aligned with the camera per view (pipelines, buffers and shadow maps
+//! are those of the single view; the scene uniforms, the splat sort and the targets are per face
+//! and kept between frames), then one pass reprojects the faces into the output. The halo is
+//! applied to the reprojected image, so it has no seam between faces, and the `depth` output is
+//! then the distance to the camera instead of the depth along its axis. The field of view of the
+//! camera is not used.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -40,6 +63,10 @@ use projekt_graph::TextureFormat;
 use wgpu::util::DeviceExt;
 
 use super::scene_3d;
+use super::texture_projection::{CUBE_FACES, PROJECTION_WGSL, Projection};
+
+#[path = "texture_render3d/environment.rs"]
+mod environment;
 use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
@@ -48,7 +75,7 @@ use crate::material::{LightKind, Light, Material, RenderMode, ShaderKind};
 use crate::geometry::{Instance, Mesh, Vertex};
 use crate::operator::NodeTexture;
 use crate::fullscreen::{Uniforms, header};
-use crate::render3d::{Camera, Render3dConfig, Draw, Target3d, VertexLayout, ScenePass, Render3dPipeline};
+use crate::render3d::{Camera, Mat4, Render3dConfig, Draw, Target3d, VertexLayout, ScenePass, Render3dPipeline};
 use crate::{Context, Operator, Params, OpResult, operator};
 
 /// Diameter in pixels of the points of a point cloud whose material is not in Points mode.
@@ -65,7 +92,8 @@ struct Scene {
     camera: vec4<f32>,
     // rgb: fog color, w: density
     fog: vec4<f32>,
-    // x: number of lights, y: 1 if environment, z: environment brightness
+    // x: number of lights, y: 1 if environment, z: environment brightness, w: environment
+    // rotation around +Y in radians
     settings: vec4<f32>,
     // Camera basis to recover the direction of a pixel: right, up, forward.
     right: vec4<f32>,
@@ -86,6 +114,7 @@ struct Scene {
 const BACKGROUND_WGSL: &str = r#"
 @group(0) @binding(1) var env: texture_2d<f32>;
 @group(0) @binding(2) var smp: sampler;
+/*ENVIRONMENT_UV*/
 
 struct F { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
 struct Output { @location(0) color: vec4<f32>, /*EMISSION_FIELD*/ };
@@ -99,7 +128,7 @@ fn vs(@builtin(vertex_index) i: u32) -> F {
 @fragment
 fn fs(i: F) -> Output {
     let d = normalize(scene.forward.xyz + i.ndc.x * scene.right.xyz + i.ndc.y * scene.up.xyz);
-    let uv = vec2<f32>(atan2(d.x, -d.z) / 6.283185307 + 0.5, acos(clamp(d.y, -1.0, 1.0)) / 3.141592654);
+    let uv = environment_uv(d);
     var o: Output;
     o.color = vec4<f32>(textureSampleLevel(env, smp, uv, 0.0).rgb * scene.settings.z, 1.0);
     /*EMISSION_VALUE*/
@@ -126,6 +155,9 @@ struct ObjectUniforms {
     values: array<vec4<f32>, 2>,
     // c1 and c2 of a color shader
     colors: array<vec4<f32>, 2>,
+    // x: metallic (0: dielectric, 1: metal)
+    pbr: vec4<f32>,
+    /*OBJECT_SHADOW_FIELD*/
 };
 @group(0) @binding(1) var<uniform> obj: ObjectUniforms;
 @group(0) @binding(2) var color_tex: texture_2d<f32>;
@@ -158,6 +190,8 @@ struct Surface {
     instance_value: f32,
 };
 /*PRIVATE_VARS*/
+/*SHADOW_DECLARATIONS*/
+/*ENVIRONMENT_DECLARATIONS*/
 
 struct S {
     @builtin(position) pos: vec4<f32>,
@@ -276,6 +310,7 @@ fn fs(i: S) -> Output {
             l = d / dist;
             att = 1.0 / (1.0 + (dist * dist) / (b.w * b.w));
         }
+        /*LIGHT_EXTENSION*/
         let ndl = max(dot(s.normale, l), 0.0);
         diffuse = diffuse + b.rgb * ndl * att;
         if ndl > 0.0 {
@@ -283,7 +318,10 @@ fn fs(i: S) -> Output {
             specular = specular + b.rgb * att * strength * pow(max(dot(s.normale, h), 0.0), exponent);
         }
     }
-    var color = s.couleur.rgb * diffuse + specular + s.emission;
+    // A metal has no diffuse part and tints its highlights (both unchanged at metallic 0).
+    let metal = select(clamp(obj.pbr.x, 0.0, 1.0), 0.0, unlit);
+    var color = s.couleur.rgb * diffuse * (1.0 - metal) + specular * mix(vec3<f32>(1.0), s.couleur.rgb, metal) + s.emission;
+    /*ENVIRONMENT_LIGHT*/
     /*FS_POST*/
     let camera_dist = length(scene.camera.xyz - i.wp);
     let haze = 1.0 - exp(-scene.fog.w * camera_dist);
@@ -293,6 +331,112 @@ fn fs(i: S) -> Output {
     /*EMISSION_VALUE*/
     return o;
 }
+"#;
+
+/// Field of the object uniforms read by the shadows: x is 1 if the object receives them.
+const SHADOW_OBJECT_FIELD_WGSL: &str = "shadow: vec4<f32>,";
+
+/// Shadow maps and spot lights (the variant of the object module drawn when a light is a spot
+/// or casts shadows). The maps are read with `textureLoad` and compared by hand: a 2 x 2
+/// bilinear PCF, repeated on a 4 x 4 grid spread over the softness radius.
+const SHADOW_WGSL: &str = r#"
+struct ShadowLight {
+    vp: mat4x4<f32>,
+    // xyz: axis of a spot (direction of the rays), w: cosine of its outer half angle
+    spot: vec4<f32>,
+    // x: cosine of the inner half angle of a spot, y: 1 if the light has a shadow map,
+    // z: bias in texels, w: PCF radius in texels
+    params: vec4<f32>,
+    // x: side of the map in texels, y: world size of a texel (at distance 1 for a spot),
+    // z: 1 for a perspective map (spot)
+    map: vec4<f32>,
+};
+struct Shadows { lights: array<ShadowLight, 4> };
+@group(0) @binding(11) var<uniform> shadows: Shadows;
+@group(0) @binding(12) var shadow_map0: texture_depth_2d;
+@group(0) @binding(13) var shadow_map1: texture_depth_2d;
+@group(0) @binding(14) var shadow_map2: texture_depth_2d;
+@group(0) @binding(15) var shadow_map3: texture_depth_2d;
+
+fn shadow_depth(k: u32, texel: vec2<i32>) -> f32 {
+    switch k {
+        case 0u: { return textureLoad(shadow_map0, texel, 0); }
+        case 1u: { return textureLoad(shadow_map1, texel, 0); }
+        case 2u: { return textureLoad(shadow_map2, texel, 0); }
+        default: { return textureLoad(shadow_map3, texel, 0); }
+    }
+}
+
+// 1 if `depth` is in front of the map at `texel` (lit), 0 behind it (in the shadow).
+fn shadow_test(k: u32, texel: vec2<i32>, size: i32, depth: f32) -> f32 {
+    let t = clamp(texel, vec2<i32>(0), vec2<i32>(size - 1));
+    return select(0.0, 1.0, depth <= shadow_depth(k, t));
+}
+
+// Bilinear PCF: the four texels around `coord` (in texels), weighted by their distance.
+fn shadow_bilinear(k: u32, coord: vec2<f32>, size: i32, depth: f32) -> f32 {
+    let c = coord - 0.5;
+    let base = vec2<i32>(floor(c));
+    let f = fract(c);
+    let t00 = shadow_test(k, base, size, depth);
+    let t10 = shadow_test(k, base + vec2<i32>(1, 0), size, depth);
+    let t01 = shadow_test(k, base + vec2<i32>(0, 1), size, depth);
+    let t11 = shadow_test(k, base + vec2<i32>(1, 1), size, depth);
+    return mix(mix(t00, t10, f.x), mix(t01, t11, f.x), f.y);
+}
+
+// Part of light `k` reaching `p` (normal `n`, direction towards the light `l`), from 0 to 1.
+fn shadow_factor(k: u32, p: vec3<f32>, n: vec3<f32>, l: vec3<f32>) -> f32 {
+    let sl = shadows.lights[k];
+    if sl.params.y < 0.5 || obj.shadow.x < 0.5 {
+        return 1.0;
+    }
+    var texel = sl.map.y;
+    if sl.map.z > 0.5 {
+        texel = texel * length(scene.light_a[k].xyz - p);
+    }
+    // Moves the point towards the light and off its surface by `bias` texels: no acne.
+    let q = p + (n + l) * (sl.params.z * texel);
+    let c = sl.vp * vec4<f32>(q, 1.0);
+    if c.w <= 0.0 {
+        return 1.0;
+    }
+    let ndc = c.xyz / c.w;
+    if abs(ndc.x) > 1.0 || abs(ndc.y) > 1.0 {
+        return 1.0;
+    }
+    // Beyond the far plane of the map: behind every caster.
+    let depth = clamp(ndc.z, 0.0, 1.0);
+    let size = i32(sl.map.x);
+    let coord = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * sl.map.x;
+    let radius = sl.params.w;
+    if radius < 0.01 {
+        return shadow_bilinear(k, coord, size, depth);
+    }
+    var sum = 0.0;
+    for (var i = 0; i < 4; i = i + 1) {
+        for (var j = 0; j < 4; j = j + 1) {
+            let o = (vec2<f32>(f32(i), f32(j)) - 1.5) * (radius / 1.5);
+            sum = sum + shadow_bilinear(k, coord + o, size, depth);
+        }
+    }
+    return sum / 16.0;
+}
+"#;
+
+/// Spot cone and shadows in the light loop of the object fragment shader.
+const LIGHT_EXTENSION_WGSL: &str = r#"
+        if kind == 4 {
+            let d = a.xyz - s.position;
+            let dist = max(length(d), 1e-4);
+            l = d / dist;
+            att = 1.0 / (1.0 + (dist * dist) / (b.w * b.w));
+            let cone = shadows.lights[k];
+            att = att * smoothstep(cone.spot.w, cone.params.x, dot(-l, cone.spot.xyz));
+        }
+        if att > 0.0 && dot(s.normale, l) > 0.0 {
+            att = att * shadow_factor(k, s.position, s.normale, l);
+        }
 "#;
 
 /// Default material: the surface as is.
@@ -388,6 +532,15 @@ const POINTS_WGSL: [&str; 6] = [
 /// Complete WGSL module of an object pipeline: the user code (BEFORE, so that the line numbers
 /// of an error are theirs), the scene, the object, then the variant for the render mode.
 pub(crate) fn object_source(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool) -> String {
+    object_source_with(code, kind, mode, halo, false, false)
+}
+
+/// [`object_source`], with the shadow maps and the spot lights if `lights` (bindings 11 to 15,
+/// see [`SHADOW_WGSL`]), and the image based lighting if `environment` (bindings 16 to 19, see
+/// [`environment::OBJECT_ENVIRONMENT_WGSL`]; it needs `lights` for the numbering of its
+/// bindings). Without them the module is the one of before the shadows and the environment.
+fn object_source_with(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool, lights: bool, environment: bool) -> String {
+    debug_assert!(lights || !environment, "the environment bindings follow those of the shadows");
     let mut source = format!("{}\n{}{}{}", code.unwrap_or(""), SCENE_WGSL, deform_wgsl(0, DEFORM_BINDING), OBJECT_WGSL);
     if code.is_none() {
         source.push('\n');
@@ -409,7 +562,15 @@ pub(crate) fn object_source(code: Option<&str>, kind: ShaderKind, mode: RenderMo
         .replace("/*VS_PARAMS*/", vs_params)
         .replace("/*VS_POST*/", vs_post)
         .replace("/*FS_PRE*/", fs_pre)
-        .replace("/*FS_POST*/", fs_post);
+        .replace("/*FS_POST*/", fs_post)
+        .replace("/*OBJECT_SHADOW_FIELD*/", if lights { SHADOW_OBJECT_FIELD_WGSL } else { "" })
+        .replace("/*SHADOW_DECLARATIONS*/", if lights { SHADOW_WGSL } else { "" })
+        .replace("/*LIGHT_EXTENSION*/", if lights { LIGHT_EXTENSION_WGSL } else { "" })
+        .replace(
+            "/*ENVIRONMENT_DECLARATIONS*/",
+            &if environment { format!("{}{}", environment::OBJECT_ENVIRONMENT_WGSL, environment::ENVIRONMENT_UV_WGSL) } else { String::new() },
+        )
+        .replace("/*ENVIRONMENT_LIGHT*/", if environment { environment::OBJECT_ENVIRONMENT_LIGHT_WGSL } else { "" });
     with_emission(&source, halo, OBJECT_EMISSION)
 }
 
@@ -452,42 +613,163 @@ fn fs(i: VertexOutput) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Pass reprojecting the six faces into the output (bindings 2 to 7, in the order of
+/// [`CUBE_FACES`]). `u.p`: projection, fisheye angle in radians, output size; `u.q`: color of the
+/// pixels without a direction.
+const REPROJECT_WGSL: &str = r#"
+@fragment
+fn fs(i: VertexOutput) -> @location(0) vec4<f32> {
+    let d = pixel_direction(i32(u.p.x), i.pos.xy, u.p.zw, u.p.y, 1.0);
+    if d.w < 0.5 {
+        return u.q;
+    }
+    let face = cube_face(d.xyz);
+    let uv = face_uv(face, d.xyz);
+    switch face {
+        case 0: { return textureSampleLevel(face0, smp, uv, 0.0); }
+        case 1: { return textureSampleLevel(face1, smp, uv, 0.0); }
+        case 2: { return textureSampleLevel(face2, smp, uv, 0.0); }
+        case 3: { return textureSampleLevel(face3, smp, uv, 0.0); }
+        case 4: { return textureSampleLevel(face4, smp, uv, 0.0); }
+        default: { return textureSampleLevel(face5, smp, uv, 0.0); }
+    }
+}
+"#;
+
+const FACE_NAMES: [&str; 6] = ["face0", "face1", "face2", "face3", "face4", "face5"];
+
+fn reproject_source() -> String {
+    format!("{}{PROJECTION_WGSL}{REPROJECT_WGSL}", header(&FACE_NAMES))
+}
+
+/// Side in pixels of the cube faces of an output of `w` x `h`: about the pixel density of the
+/// output in the middle of a face.
+fn face_size(projection: Projection, w: u32, h: u32, fisheye_angle: f32, max: u32) -> u32 {
+    let (w, h) = (w as f32, h as f32);
+    let size = match projection {
+        // The cells of the cross are the faces themselves.
+        Projection::CubemapCross => (w / 4.0).min(h / 3.0).round(),
+        Projection::Equirectangular => (w / std::f32::consts::PI).max(2.0 * h / std::f32::consts::PI).ceil(),
+        Projection::Fisheye => (2.0 * w.min(h) / fisheye_angle).ceil(),
+        Projection::Perspective => w.max(h),
+    };
+    (size as u32).clamp(1, max)
+}
+
+/// The cameras of the six faces: at the position of `camera`, aligned with its view, in the
+/// order of [`CUBE_FACES`].
+fn face_cameras(camera: &Camera) -> [Camera; 6] {
+    let forward = normalize(subtract(camera.target, camera.position));
+    let right = normalize(cross_product(forward, camera.up));
+    let up = cross_product(right, forward);
+    let world = |v: [f32; 3]| -> [f32; 3] { std::array::from_fn(|k| v[0] * right[k] + v[1] * up[k] + v[2] * forward[k]) };
+    CUBE_FACES.map(|[_, face_up, face_forward]| {
+        let direction = world(face_forward);
+        Camera {
+            target: std::array::from_fn(|k| camera.position[k] + direction[k]),
+            up: world(face_up),
+            field_of_view: 90.0,
+            aspect: 1.0,
+            ..*camera
+        }
+    })
+}
+
+/// What a set of targets is for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Role {
+    /// The single perspective view, at the output size.
+    View,
+    /// One face of a panoramic render.
+    Face,
+    /// The output of a panoramic render: what the halo and the depth output need.
+    Panorama,
+}
+
 /// Resources depending on the size, the format, the MSAA and the halo.
 struct Targets {
     key: (u32, u32, TextureFormat, u32, bool),
-    depth: DepthBuffer,
+    role: Role,
+    /// Not for [`Role::Panorama`], which draws no geometry.
+    depth: Option<DepthBuffer>,
     ms_color: Option<wgpu::TextureView>,
     ms_emission: Option<wgpu::TextureView>,
-    /// Halo only: scene image, emission, two blur textures (half resolution).
+    /// Scene image (halo, or always for a face), emission (halo) and, for the halo outside the
+    /// faces, two blur textures (half resolution).
     scene: Option<NodeTexture>,
     emission: Option<NodeTexture>,
     blur: Option<[NodeTexture; 2]>,
-    /// Linear depth published on the `depth` output.
+    /// Linear depth, published on the `depth` output (view and panorama).
     linear_depth: NodeTexture,
 }
 
-/// Bytes of the targets of a key (`Targets::key`): the depth buffer (Depth32Float), the MSAA
-/// colors, and for the halo the scene, the emission and the two half-size blur textures. The
-/// linear depth is a secondary output: the engine counts it.
+impl Targets {
+    fn new(ctx: &Context<'_>, key: (u32, u32, TextureFormat, u32, bool), role: Role) -> Self {
+        let (w, h, texture_format, samples, halo) = key;
+        let (device, format) = (ctx.device, ctx.output_format());
+        let geometry = role != Role::Panorama;
+        let multi = geometry && samples > 1;
+        let half = ((w / 2).max(1), (h / 2).max(1));
+        let blur = halo && role != Role::Face;
+        Self {
+            key,
+            role,
+            depth: geometry.then(|| DepthBuffer::with_samples(device, w, h, samples)),
+            ms_color: multi.then(|| texture_ms(device, w, h, format, samples)),
+            ms_emission: (multi && halo).then(|| texture_ms(device, w, h, format, samples)),
+            scene: (halo || role == Role::Face).then(|| ctx.create_texture(w, h, texture_format)),
+            emission: halo.then(|| ctx.create_texture(w, h, texture_format)),
+            blur: blur.then(|| [ctx.create_texture(half.0, half.1, texture_format), ctx.create_texture(half.0, half.1, texture_format)]),
+            linear_depth: ctx.create_texture(w, h, TextureFormat::Rgba16Float),
+        }
+    }
+
+    /// Keeps `slot` if it holds targets of this key and role, otherwise creates them.
+    fn ensure<'a>(slot: &'a mut Option<Self>, ctx: &Context<'_>, key: (u32, u32, TextureFormat, u32, bool), role: Role) -> &'a Self {
+        if slot.as_ref().is_some_and(|t| t.key != key || t.role != role) {
+            *slot = None;
+        }
+        slot.get_or_insert_with(|| Self::new(ctx, key, role))
+    }
+}
+
+/// Bytes of the targets of a key (`Targets::key`) of a single view: the depth buffer
+/// (Depth32Float), the MSAA colors, and for the halo the scene, the emission and the two
+/// half-size blur textures. The linear depth is a secondary output: the engine counts it.
+#[cfg(test)]
 fn targets_bytes(key: (u32, u32, TextureFormat, u32, bool)) -> u64 {
+    role_bytes(key, Role::View)
+}
+
+/// [`targets_bytes`] for any role. The linear depth of a face is not an output: counted here.
+fn role_bytes(key: (u32, u32, TextureFormat, u32, bool), role: Role) -> u64 {
     let (w, h, format, samples, halo) = key;
     let (half_w, half_h) = ((w / 2).max(1), (h / 2).max(1));
     let bpp = crate::bytes_per_pixel(format);
-    let mut bytes = crate::texture_bytes(w, h, samples, 4);
-    if samples > 1 {
-        bytes += crate::texture_bytes(w, h, samples, bpp);
-        if halo {
-            bytes += crate::texture_bytes(w, h, samples, bpp);
+    let full = crate::texture_bytes(w, h, 1, bpp);
+    let mut bytes = 0;
+    if role != Role::Panorama {
+        bytes += crate::texture_bytes(w, h, samples, 4);
+        if samples > 1 {
+            bytes += crate::texture_bytes(w, h, samples, bpp) * if halo { 2 } else { 1 };
         }
     }
     if halo {
-        bytes += 2 * crate::texture_bytes(w, h, 1, bpp) + 2 * crate::texture_bytes(half_w, half_h, 1, bpp);
+        bytes += 2 * full;
+        if role != Role::Face {
+            bytes += 2 * crate::texture_bytes(half_w, half_h, 1, bpp);
+        }
+    }
+    if role == Role::Face {
+        let linear_depth = crate::bytes_per_pixel(TextureFormat::Rgba16Float);
+        bytes += crate::texture_bytes(w, h, 1, linear_depth) + if halo { 0 } else { full };
     }
     bytes
 }
 
 /// Linear depth of the depth buffer, normalized between near (0) and far (1). `u.x`: near,
-/// `u.y`: far. The buffer is read at sample 0 (MSAA included).
+/// `u.y`: far, `u.z`: side of a cube face in pixels (the distance to the camera is then written),
+/// 0 for the single perspective view. The buffer is read at sample 0 (MSAA included).
 const DEPTH_WGSL: &str = r#"
 struct U { p: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
@@ -504,7 +786,10 @@ fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
     let z = textureLoad(depth_buffer, vec2<i32>(p.xy), 0);
     let n = u.p.x;
     let f = u.p.y;
-    let view_z = n * f / (f - z * (f - n));
+    var view_z = n * f / (f - z * (f - n));
+    if u.p.z > 0.5 {
+        view_z = view_z * length(vec3<f32>(p.xy / u.p.z * 2.0 - 1.0, 1.0));
+    }
     let d = clamp((view_z - n) / (f - n), 0.0, 1.0);
     return vec4<f32>(d, d, d, 1.0);
 }
@@ -564,6 +849,8 @@ fn unshared_budget(device: &wgpu::Device) -> usize {
 #[derive(Default)]
 pub(crate) struct Render3d {
     targets: Option<Targets>,
+    /// Targets of the six faces of the panoramic projections (none in perspective).
+    faces: [Option<Targets>; 6],
     /// The last scene had a material shader: it depends on time.
     has_shader: bool,
     info: Option<String>,
@@ -575,8 +862,370 @@ pub(crate) struct Render3d {
     /// Deformer stacks, one per draw of the frame (several draws share one submission, so
     /// they cannot share one buffer), rewritten only when the stack changes.
     deform_slots: Vec<DeformSlot>,
-    /// Camera, lights and fog, shared by all the draws of the scene pass.
-    scene_uniforms: Option<wgpu::Buffer>,
+    /// Camera, lights and fog, shared by all the draws of a scene pass: one buffer per view (one,
+    /// or the six faces).
+    scene_uniforms: Vec<wgpu::Buffer>,
+    /// Shadow maps of the lights that cast shadows.
+    shadows: ShadowMaps,
+    /// Image based lighting maps of the connected environment.
+    environment: environment::EnvironmentLight,
+}
+
+/// Shadow maps, kept between frames and drawn again only when what they show changes.
+#[derive(Default)]
+struct ShadowMaps {
+    /// One depth map per light slot, recreated when its resolution changes.
+    maps: [Option<DepthBuffer>; LIGHTS_MAX],
+    /// 1 x 1 depth texture bound in place of the missing maps.
+    empty: Option<DepthBuffer>,
+    /// [`SHADOW_WGSL`] `Shadows` uniforms of the object pipelines.
+    uniforms: Option<wgpu::Buffer>,
+    uniform_bytes: Vec<u8>,
+    /// Scene uniforms of the pass of each light (the light seen as a camera).
+    pass_uniforms: Vec<wgpu::Buffer>,
+    /// Bind groups and object uniforms of the shadow passes.
+    slots: crate::pass_cache::SlotList,
+    /// What the maps were drawn from (`None`: draw them again).
+    drawn: Option<ShadowKey>,
+    /// A caster changes without its key showing it (displacement texture): draw again every frame.
+    volatile: bool,
+    /// Bounding spheres of the casters of the last frame, by geometry.
+    #[allow(clippy::type_complexity)]
+    bounds: Vec<(Rc<Geometry>, Option<([f32; 3], f32)>)>,
+    /// Number of maps drawn by the last frame (for the tests).
+    passes_drawn: usize,
+}
+
+impl ShadowMaps {
+    /// Bounding sphere of a caster, kept as long as the geometry is drawn (the bounds of a big
+    /// mesh cost a pass over its vertices).
+    fn sphere(&mut self, g: &Rc<Geometry>, m: &Material) -> Option<([f32; 3], f32)> {
+        if let Some((_, sphere)) = self.bounds.iter().find(|(kept, _)| Rc::ptr_eq(kept, g)) {
+            return *sphere;
+        }
+        let sphere = caster_sphere(g, m);
+        self.bounds.push((g.clone(), sphere));
+        sphere
+    }
+
+    /// Frees the maps (no light casts shadows any more).
+    fn release(&mut self) {
+        self.maps = Default::default();
+        self.pass_uniforms.clear();
+        self.drawn = None;
+        self.bounds.clear();
+        self.passes_drawn = 0;
+    }
+
+    /// Views of the four maps, the empty one in place of the missing ones.
+    fn views(&mut self, device: &wgpu::Device) -> [wgpu::TextureView; LIGHTS_MAX] {
+        let empty = self.empty.get_or_insert_with(|| DepthBuffer::new(device, 1, 1)).view.clone();
+        std::array::from_fn(|k| self.maps[k].as_ref().map_or_else(|| empty.clone(), |m| m.view.clone()))
+    }
+
+    fn bytes(&self) -> u64 {
+        self.maps.iter().flatten().map(|m| crate::texture_bytes(m.width, m.height, 1, 4)).sum()
+    }
+
+    /// Writes the `Shadows` uniforms (spot cones, matrices and settings of the maps) when they change.
+    fn write_uniforms(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, lights: &[Light]) {
+        let mut u = vec![0.0f32; LIGHTS_MAX * 28];
+        for (k, light) in lights.iter().enumerate().take(LIGHTS_MAX) {
+            let o = &mut u[k * 28..(k + 1) * 28];
+            if light.kind == LightKind::Spot {
+                let d = normalize(light.direction);
+                let outer = light.spot_angle.clamp(1.0, 89.0).to_radians().cos();
+                let inner = (light.spot_angle * (1.0 - light.spot_blend.clamp(0.0, 1.0))).to_radians().cos();
+                o[16..20].copy_from_slice(&[d[0], d[1], d[2], outer]);
+                // smoothstep needs an edge before the other.
+                o[20] = inner.max(outer + 1e-4);
+            }
+            if let (Some(map), Some((vp, texel))) = (&self.maps[k], self.projection(k)) {
+                o[..16].copy_from_slice(bytemuck::cast_slice(&vp));
+                o[21] = 1.0;
+                o[22] = light.shadow.bias;
+                o[23] = light.shadow.softness;
+                o[24] = map.width as f32;
+                o[25] = texel;
+                o[26] = f32::from(light.kind == LightKind::Spot);
+            }
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&u);
+        let buffer = self.uniforms.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("projekt.render3d.shadows"),
+                size: bytes.len() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        if self.uniform_bytes != bytes {
+            queue.write_buffer(buffer, 0, bytes);
+            self.uniform_bytes = bytes.to_vec();
+        }
+    }
+
+    /// Matrix and texel size of the map of light slot `k`, as last drawn.
+    fn projection(&self, k: usize) -> Option<(Mat4, f32)> {
+        let key = self.drawn.as_ref()?;
+        key.lights.iter().zip(&key.texels).find(|((slot, _, _), _)| *slot == k).map(|((_, vp, _), texel)| (*vp, *texel))
+    }
+}
+
+impl Render3d {
+    /// Draws the shadow map of every light that casts shadows, unless the lights and the casters
+    /// are those the maps were drawn from.
+    fn record_shadows(&mut self, ctx: &mut Context<'_>, lights: &[Light], draws: &[Draw3d], sampler: &wgpu::Sampler) {
+        let device = ctx.device;
+        let casters: Vec<&Draw3d> = draws.iter().filter(|d| d.shadow_pipeline.is_some()).collect();
+        let spheres: Vec<([f32; 3], f32)> = casters.iter().filter_map(|d| d.sphere).collect();
+        let mut key = ShadowKey { lights: Vec::new(), texels: Vec::new(), eyes: Vec::new(), casters: Vec::new() };
+        for (k, light) in lights.iter().enumerate() {
+            if !light.casts_shadows() {
+                continue;
+            }
+            let Some((vp, texel, eye, near, far)) = shadow_projection(light, &spheres) else { continue };
+            key.lights.push((k, vp, light.shadow.resolution));
+            key.texels.push(texel);
+            key.eyes.push((eye, near, far));
+        }
+        let mut always = false;
+        for d in &casters {
+            always |= d.displaced;
+            key.casters.push(CasterKey {
+                geometry: d.geometry.clone(),
+                uniforms: d.uniforms,
+                deformers: self.deform_slots[d.deform].packed.clone(),
+                vertex_buffer: d.unshared.map(|i| self.unshared[i].buffer.clone()),
+            });
+        }
+        // Maps of the lights that cast shadows, (re)created at their resolution; the others freed.
+        let mut resized = false;
+        for k in 0..LIGHTS_MAX {
+            let size = key.lights.iter().find(|(slot, _, _)| *slot == k).map(|(_, _, size)| *size);
+            match (size, &self.shadows.maps[k]) {
+                (None, _) => self.shadows.maps[k] = None,
+                (Some(size), Some(map)) if map.width == size => {}
+                (Some(size), _) => {
+                    self.shadows.maps[k] = Some(DepthBuffer::new(device, size, size));
+                    resized = true;
+                }
+            }
+        }
+        if !always && !resized && !self.shadows.volatile && self.shadows.drawn.as_ref() == Some(&key) {
+            self.shadows.passes_drawn = 0;
+            return;
+        }
+
+        let shadows = &mut self.shadows;
+        shadows.slots.restart();
+        while shadows.pass_uniforms.len() < key.lights.len() {
+            shadows.pass_uniforms.push(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("projekt.render3d.shadow_scene"),
+                size: (SCENE_FLOATS * 4) as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        for (i, ((k, vp, size), (eye, near, far))) in key.lights.iter().zip(&key.eyes).enumerate() {
+            // The scene uniforms with the light as the camera: the object vertex shader runs as is
+            // (the points keep their size in texels of the map).
+            let mut u = [0.0f32; SCENE_FLOATS];
+            u[..16].copy_from_slice(bytemuck::cast_slice(vp));
+            u[16..19].copy_from_slice(eye);
+            u[SCENE_FLOATS - 4..].copy_from_slice(&[*size as f32, *size as f32, *near, *far]);
+            let scene = &shadows.pass_uniforms[i];
+            ctx.queue.write_buffer(scene, 0, bytemuck::cast_slice(&u));
+            let map = shadows.maps[*k].as_ref().expect("shadow map");
+            let mut pass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("projekt.shadow_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &map.view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            for d in &casters {
+                let pipeline = d.shadow_pipeline.as_ref().expect("caster");
+                let binding = pipeline.bind(&mut shadows.slots, device, ctx.queue, &d.bindings(scene, sampler, &self.deform_slots[d.deform].buffer));
+                d.record(&mut pass, &binding, pipeline, device, &self.unshared);
+            }
+        }
+        shadows.passes_drawn = key.lights.len();
+        shadows.drawn = Some(key);
+        shadows.volatile = always;
+    }
+}
+
+/// What a set of shadow maps depends on.
+struct ShadowKey {
+    /// Per map: light slot, view-projection matrix and resolution.
+    lights: Vec<(usize, Mat4, u32)>,
+    /// Per map: world size of a texel (at distance 1 for a spot).
+    texels: Vec<f32>,
+    /// Per map: position of the eye, near and far planes.
+    eyes: Vec<([f32; 3], f32, f32)>,
+    casters: Vec<CasterKey>,
+}
+
+/// A caster as its shadow sees it. Its pipeline follows from its geometry (material and render
+/// mode), its deformer slot is compared by content.
+struct CasterKey {
+    geometry: Rc<Geometry>,
+    uniforms: [f32; OBJECT_UNIFORMS],
+    deformers: Vec<u32>,
+    vertex_buffer: Option<wgpu::Buffer>,
+}
+
+impl PartialEq for ShadowKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.lights == other.lights
+            && self.casters.len() == other.casters.len()
+            && self.casters.iter().zip(&other.casters).all(|(a, b)| {
+                Rc::ptr_eq(&a.geometry, &b.geometry)
+                    && a.uniforms.map(f32::to_bits) == b.uniforms.map(f32::to_bits)
+                    && a.deformers == b.deformers
+                    && a.vertex_buffer == b.vertex_buffer
+            })
+    }
+}
+
+/// Floats of the scene uniforms (`Scene` of [`SCENE_WGSL`]).
+const SCENE_FLOATS: usize = 76;
+
+/// Floats of the object uniforms (`ObjectUniforms` of [`OBJECT_WGSL`], with the shadow field).
+const OBJECT_UNIFORMS: usize = 44;
+
+/// The view-projection of the shadow map of `light` and its texel size (world units; at
+/// distance 1 for a spot), fitted to `casters` (bounding spheres). `None` without casters.
+fn shadow_projection(light: &Light, casters: &[([f32; 3], f32)]) -> Option<(Mat4, f32, [f32; 3], f32, f32)> {
+    if casters.is_empty() {
+        return None;
+    }
+    let resolution = light.shadow.resolution.max(1) as f32;
+    let d = normalize(light.direction);
+    let up = if d[1].abs() > 0.99 { [0.0, 0.0, 1.0] } else { [0.0, 1.0, 0.0] };
+    match light.kind {
+        LightKind::Spot => {
+            let distances = casters.iter().map(|(c, r)| (length(subtract(*c, light.position)), *r));
+            let far = distances.clone().map(|(d, r)| d + r).fold(0.0f32, f32::max).max(0.02);
+            let near = distances.map(|(d, r)| d - r).fold(f32::MAX, f32::min).max(far * 1e-3).max(0.01);
+            let far = far.max(near * 2.0);
+            // A little wider than the cone: the PCF filter reads past its edge.
+            let angle = (light.spot_angle + 2.0).min(89.5);
+            let camera = Camera {
+                position: light.position,
+                target: [light.position[0] + d[0], light.position[1] + d[1], light.position[2] + d[2]],
+                up,
+                field_of_view: 2.0 * angle,
+                aspect: 1.0,
+                near,
+                far,
+            };
+            let texel = 2.0 * angle.to_radians().tan() / resolution;
+            Some((camera.view_projection(), texel, light.position, near, far))
+        }
+        _ => {
+            // One map fitted to the sphere around all the casters.
+            let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+            for (c, r) in casters {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(c[k] - r);
+                    hi[k] = hi[k].max(c[k] + r);
+                }
+            }
+            let center = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
+            let radius = (length(subtract(hi, lo)) / 2.0).max(1e-3);
+            let eye = [center[0] - d[0] * 2.0 * radius, center[1] - d[1] * 2.0 * radius, center[2] - d[2] * 2.0 * radius];
+            let view = crate::render3d::look_at(eye, center, up);
+            let (near, far) = (radius, 3.0 * radius);
+            let projection = crate::render3d::orthographic(radius, radius, near, far);
+            Some((crate::render3d::multiply(&projection, &view), 2.0 * radius / resolution, eye, near, far))
+        }
+    }
+}
+
+/// Bounding sphere of what `g` draws, grown for what moves its vertices on the GPU (deformers,
+/// displacement texture), whose reach the CPU does not know.
+fn caster_sphere(g: &Geometry, m: &Material) -> Option<([f32; 3], f32)> {
+    let (center, radius) = g.bounding_sphere()?;
+    let mut radius = radius + m.displacement.abs();
+    if !g.deformers.is_empty() {
+        radius = radius * 1.5 + 0.5;
+    }
+    Some((center, radius))
+}
+
+fn length(v: [f32; 3]) -> f32 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+/// One object draw of the scene pass (and of the shadow passes if it casts shadows).
+struct Draw3d {
+    geometry: Rc<Geometry>,
+    pipeline: Rc<Render3dPipeline>,
+    uniforms: [f32; OBJECT_UNIFORMS],
+    /// Color, emission, displacement, then `tex1` to `tex4` (bound at bindings 2 to 4 and 7 to 10).
+    views: [wgpu::TextureView; 7],
+    /// Index into `self.unshared` for the wireframe and points modes.
+    unshared: Option<usize>,
+    /// Index into `self.deform_slots`.
+    deform: usize,
+    /// Depth only pipeline of the shadow passes, if the object casts shadows and a light has a map.
+    shadow_pipeline: Option<Rc<Render3dPipeline>>,
+    /// Bounding sphere of what the object draws, for the fitting of the shadow maps.
+    sphere: Option<([f32; 3], f32)>,
+    /// A displacement texture moves the vertices: its content may change without anything else.
+    displaced: bool,
+}
+
+impl Draw3d {
+    /// The 11 bindings of the object pipelines, with `scene` as the scene uniforms.
+    fn bindings<'a>(&'a self, scene: &'a wgpu::Buffer, sampler: &'a wgpu::Sampler, deformers: &'a wgpu::Buffer) -> Vec<Binding<'a>> {
+        vec![
+            Binding::UniformBuffer(scene),
+            Binding::Uniform(bytemuck::cast_slice(&self.uniforms)),
+            Binding::Texture(&self.views[0]),
+            Binding::Texture(&self.views[1]),
+            Binding::Texture(&self.views[2]),
+            Binding::Sampler(sampler),
+            Binding::Storage(deformers),
+            Binding::Texture(&self.views[3]),
+            Binding::Texture(&self.views[4]),
+            Binding::Texture(&self.views[5]),
+            Binding::Texture(&self.views[6]),
+        ]
+    }
+
+    /// Records the draw into `pass` with `binding`.
+    fn record(&self, pass: &mut wgpu::RenderPass<'_>, binding: &wgpu::BindGroup, pipeline: &Render3dPipeline, device: &wgpu::Device, unshared: &[UnsharedMesh]) {
+        let inst = self.geometry.instance_buffer(device);
+        let instance_count = self.geometry.instances.len() as u32;
+        if let Some(index) = self.unshared {
+            let shared = &unshared[index];
+            pipeline.draw_bound(
+                pass,
+                binding,
+                &Draw { vertices: &[&shared.buffer, inst, &shared.colors], indices: None, vertex_count: shared.count, instance_count },
+            );
+            return;
+        }
+        let buffers = self.geometry.mesh.buffers(device);
+        pipeline.draw_bound(
+            pass,
+            binding,
+            &Draw {
+                vertices: &[&buffers.vertices, inst, &buffers.colors],
+                indices: Some((&buffers.indices, buffers.index_count)),
+                vertex_count: 0,
+                instance_count,
+            },
+        );
+    }
 }
 
 struct DeformSlot {
@@ -626,11 +1275,18 @@ pub(crate) struct Settings {
     depth: bool,
     background: [f32; 4],
     environment: f32,
+    /// Rotation of the environment around +Y, in radians.
+    environment_rotation: f32,
+    /// The environment is drawn behind the objects (otherwise the background color is).
+    environment_background: bool,
     fog: [f32; 4],
     halo: f32,
     halo_radius: f32,
     samples: u32,
     default_lighting: bool,
+    projection: Projection,
+    /// Angle of the fisheye projection, in radians.
+    fisheye_angle: f32,
 }
 
 impl Settings {
@@ -639,12 +1295,16 @@ impl Settings {
         Self {
             depth: p.bool("depth"),
             background: p.color("background"),
-            environment: p.float("environment_intensity"),
+            environment: p.float("environment_intensity").max(0.0),
+            environment_rotation: p.float("environment_rotation").to_radians(),
+            environment_background: p.bool("environment_background"),
             fog: [b[0], b[1], b[2], p.float("fog").max(0.0)],
             halo: p.float("halo").max(0.0),
             halo_radius: p.float("halo_radius").max(1.0),
             samples: if p.int("msaa") == 1 { 4 } else { 1 },
             default_lighting: p.bool("default_lighting"),
+            projection: Projection::from_int(p.int("projection")),
+            fisheye_angle: p.float("fisheye_angle").clamp(180.0, 360.0).to_radians(),
         }
     }
 }
@@ -724,23 +1384,39 @@ impl Render3d {
         // Without a material, the mesh emission (glTF) applies.
         let emissive = objects.iter().any(|g| g.material.as_ref().map_or_else(|| g.mesh.emission.is_some(), |m| m.emits()));
         let halo = r.halo > 0.0 && emissive;
-        let environment = ctx.texture("environment").map(|t| t.view.clone());
+        let environment = ctx.input("environment").and_then(|i| Some((i.texture.clone()?, i.version)));
+        let lights = &lights[..lights.len().min(LIGHTS_MAX)];
+        // The object module grows the spot lights and the shadow maps only when a light needs
+        // them, and the image based lighting only with an environment: the scenes without stay
+        // on the module (and the pixels) of before them. The environment bindings come after
+        // those of the shadows.
+        let shadowed = lights.iter().any(Light::casts_shadows);
+        let with_environment = environment.is_some();
+        let extended = shadowed || lights.iter().any(|l| l.kind == LightKind::Spot) || with_environment;
+        // Lighting maps of the environment: computed again only when its texture changes.
+        match &environment {
+            Some((texture, version)) => self.environment.update(ctx, texture, *version)?,
+            None => self.environment.release(),
+        }
 
         // Targets: (re)created when the size, the format, the MSAA or the halo change.
-        let key = (w, h, output.format, r.samples, halo);
-        if self.targets.as_ref().is_none_or(|c| c.key != key) {
-            let multi = r.samples > 1;
-            let half = ((w / 2).max(1), (h / 2).max(1));
-            self.targets = Some(Targets {
-                key,
-                depth: DepthBuffer::with_samples(device, w, h, r.samples),
-                ms_color: multi.then(|| texture_ms(device, w, h, format, r.samples)),
-                ms_emission: (multi && halo).then(|| texture_ms(device, w, h, format, r.samples)),
-                scene: halo.then(|| ctx.create_texture(w, h, output.format)),
-                emission: halo.then(|| ctx.create_texture(w, h, output.format)),
-                blur: halo.then(|| [ctx.create_texture(half.0, half.1, output.format), ctx.create_texture(half.0, half.1, output.format)]),
-                linear_depth: ctx.create_texture(w, h, TextureFormat::Rgba16Float),
-            });
+        let panoramic = r.projection != Projection::Perspective;
+        let cameras: Vec<Camera> = if panoramic { face_cameras(camera).to_vec() } else { vec![*camera] };
+        // Size of a view: the output, or a face.
+        let (vw, vh) = if panoramic {
+            let side = face_size(r.projection, w, h, r.fisheye_angle, device.limits().max_texture_dimension_2d);
+            (side, side)
+        } else {
+            (w, h)
+        };
+        if panoramic {
+            Targets::ensure(&mut self.targets, ctx, (w, h, output.format, 1, halo), Role::Panorama);
+            for face in &mut self.faces {
+                Targets::ensure(face, ctx, (vw, vh, output.format, r.samples, halo), Role::Face);
+            }
+        } else {
+            self.faces = Default::default();
+            Targets::ensure(&mut self.targets, ctx, (w, h, output.format, r.samples, halo), Role::View);
         }
 
         // Pipelines (one per distinct material shader): compiled before opening the pass.
@@ -784,18 +1460,19 @@ impl Render3d {
             BindingKind::FilterableTexture,
             BindingKind::FilterableTexture,
         ];
-
-        struct Draw3d {
-            geometry: Rc<Geometry>,
-            pipeline: Rc<Render3dPipeline>,
-            uniforms: [f32; 36],
-            /// Color, emission, displacement, then `tex1` to `tex4` (bound at bindings 2 to 4 and 7 to 10).
-            views: [wgpu::TextureView; 7],
-            /// Index into `self.unshared` for the wireframe and points modes.
-            unshared: Option<usize>,
-            /// Index into `self.deform_slots`.
-            deform: usize,
+        let mut shadow_config = config.clone();
+        shadow_config.samples = 1;
+        shadow_config.second_target = false;
+        shadow_config.comparison = wgpu::CompareFunction::Less;
+        shadow_config.color = false;
+        if extended {
+            config.bindings.push(BindingKind::Uniform);
+            config.bindings.extend([BindingKind::Depth; LIGHTS_MAX]);
         }
+        if with_environment {
+            config.bindings.extend(environment::OBJECT_BINDINGS);
+        }
+
         for u in &mut self.unshared {
             u.used = false;
         }
@@ -827,17 +1504,26 @@ impl Render3d {
                 (mode, kind) => format!(".{mode:?}.{kind:?}"),
             };
             let pipeline_key = format!(
-                "render3d.object.{}.{}.{}.{:x}{variant}",
+                "render3d.object.{}.{}.{}.{:x}{variant}{}",
                 r.samples,
                 halo,
                 r.depth,
-                code.map_or(0, fingerprint)
-            );
+                code.map_or(0, fingerprint),
+                if extended { ".lights" } else { "" }
+            ) + if with_environment { ".environment" } else { "" };
+            let material_error =
+                |e: String| if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e };
             let pipeline = ctx
-                .pipeline_3d(&pipeline_key, &config, || object_source(code, m.shader_kind, mode, halo))
-                .map_err(|e| {
-                    if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e }
-                })?;
+                .pipeline_3d(&pipeline_key, &config, || object_source_with(code, m.shader_kind, mode, halo, extended, with_environment))
+                .map_err(material_error)?;
+            // An edges only wireframe is see-through: no shadow.
+            let casts = m.cast_shadows && !(mode == RenderMode::Wireframe && m.wire_edges_only);
+            let shadow_pipeline = if shadowed && casts {
+                let key = format!("render3d.shadow.{:x}{variant}", code.map_or(0, fingerprint));
+                Some(ctx.pipeline_3d(&key, &shadow_config, || object_source(code, m.shader_kind, mode, false)).map_err(material_error)?)
+            } else {
+                None
+            };
             let (color_tex, emission_tex, displacement_tex) = (
                 m.color_texture.clone().or_else(|| g.mesh.texture_view(device, ctx.queue).cloned()),
                 m.emission_texture.clone().or_else(|| g.mesh.emission_view(device, ctx.queue).cloned()),
@@ -949,7 +1635,18 @@ impl Render3d {
                     m.shader_colors[1][1],
                     m.shader_colors[1][2],
                     m.shader_colors[1][3],
+                    m.metallic,
+                    0.0,
+                    0.0,
+                    0.0,
+                    f32::from(m.receive_shadows),
+                    0.0,
+                    0.0,
+                    0.0,
                 ],
+                sphere: if shadow_pipeline.is_some() { self.shadows.sphere(g, m) } else { None },
+                shadow_pipeline,
+                displaced: options[3] > 0.5,
                 unshared,
                 deform: self.deform_slot(device, ctx.queue, draws.len(), &packed),
                 views: [
@@ -964,30 +1661,9 @@ impl Render3d {
             });
         }
 
-        // Gaussian splats: preprocessing and sort (compute) before the pass, drawn after the meshes.
         self.splats.begin_frame();
-        let mut splat_draws: Vec<usize> = Vec::new();
-        let mut splat_count = 0usize;
-        {
-            let view = crate::splat_render::SplatView { camera, viewport: [w, h], fog: r.fog };
-            let mut seen: Vec<*const crate::splats::SplatCloud> = Vec::new();
-            for g in objects {
-                if g.splats.is_none() {
-                    continue;
-                }
-                // The splat renderer applies the deformers in its preprocessing pass; a stack too
-                // deep for the GPU is baked.
-                let g = if crate::deform_gpu::pack(&g.deformers).is_ok() { g } else { g.baked_ref() };
-                let Some(cloud) = g.splats.as_ref() else { continue };
-                let occurrence = seen.iter().filter(|&&p| std::ptr::eq(p, Rc::as_ptr(cloud))).count();
-                seen.push(Rc::as_ptr(cloud));
-                if let Some(index) = self.splats.prepare(device, ctx.queue, ctx.encoder, g, occurrence, &view)? {
-                    splat_draws.push(index);
-                    splat_count += cloud.len() * g.instances.len();
-                }
-            }
-        }
-        let splat_pipeline = if splat_draws.is_empty() {
+        let has_splats = objects.iter().any(|g| g.splats.is_some());
+        let splat_pipeline = if !has_splats {
             None
         } else {
             let mut c = Render3dConfig::new(format);
@@ -1001,9 +1677,9 @@ impl Render3d {
             Some(ctx.pipeline_3d(&key, &c, || crate::splat_render::draw_source(halo))?)
         };
 
-        // Background: environment pipeline if a texture is connected.
+        // Background: environment pipeline if a texture is connected and shown.
         let background_pipeline = match &environment {
-            Some(_) => {
+            Some(_) if r.environment_background => {
                 let mut c = Render3dConfig::new(format);
                 c.samples = r.samples;
                 c.second_target = halo;
@@ -1011,141 +1687,28 @@ impl Render3d {
                 c.comparison = wgpu::CompareFunction::LessEqual;
                 c.bindings = vec![BindingKind::Uniform, BindingKind::FilterableTexture, BindingKind::Sampler];
                 let key = format!("render3d.background.{}.{}", r.samples, halo);
-                Some(ctx.pipeline_3d(&key, &c, || with_emission(&format!("{SCENE_WGSL}{BACKGROUND_WGSL}"), halo, "o.emission = vec4<f32>(0.0);"))?)
+                Some(ctx.pipeline_3d(&key, &c, || {
+                    let source = format!("{SCENE_WGSL}{BACKGROUND_WGSL}").replace("/*ENVIRONMENT_UV*/", environment::ENVIRONMENT_UV_WGSL);
+                    with_emission(&source, halo, "o.emission = vec4<f32>(0.0);")
+                })?)
             }
-            None => None,
+            _ => None,
         };
 
-        // Scene uniforms.
-        let mut u: Vec<f32> = camera.view_projection().iter().flatten().copied().collect();
-        u.extend([camera.position[0], camera.position[1], camera.position[2], ctx.time]);
-        u.extend(r.fog);
-        u.extend([lights.len() as f32, f32::from(environment.is_some()), r.environment, 0.0]);
-        let forward = normalize(subtract(camera.target, camera.position));
-        let right = normalize(cross_product(forward, camera.up));
-        let up = cross_product(right, forward);
-        let t = (camera.field_of_view.to_radians() / 2.0).tan();
-        for (v, k) in [(right, t * camera.aspect), (up, t), (forward, 1.0)] {
-            u.extend([v[0] * k, v[1] * k, v[2] * k, 0.0]);
-        }
-        let mut light_a = [[0.0f32; 4]; LIGHTS_MAX];
-        let mut light_b = [[0.0f32; 4]; LIGHTS_MAX];
-        for (k, light) in lights.iter().take(LIGHTS_MAX).enumerate() {
-            light_a[k] = match light.kind {
-                LightKind::Ambient => [0.0, 0.0, 0.0, 1.0],
-                LightKind::Directional => {
-                    let d = normalize(light.direction);
-                    [-d[0], -d[1], -d[2], 2.0]
-                }
-                LightKind::Point => [light.position[0], light.position[1], light.position[2], 3.0],
-            };
-            light_b[k] = [light.color[0], light.color[1], light.color[2], light.range];
-        }
-        u.extend(light_a.iter().flatten());
-        u.extend(light_b.iter().flatten());
-        u.extend([w as f32, h as f32, camera.near, camera.far]);
-        // One buffer for the whole scene, written once: every draw binds it.
-        let bytes: &[u8] = bytemuck::cast_slice(&u);
-        if self.scene_uniforms.as_ref().is_none_or(|b| b.size() != bytes.len() as u64) {
-            self.scene_uniforms = Some(device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("projekt.render3d.scene"),
-                size: bytes.len() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-        let scene_uniforms = self.scene_uniforms.as_ref().expect("scene uniforms");
-        ctx.queue.write_buffer(scene_uniforms, 0, bytes);
-
-        // The pass: background, then one call per object.
+        // Shadow maps, drawn before the scene pass that reads them.
         let sampler = ctx.sampler().clone();
-        let targets = self.targets.as_ref().expect("targets created");
-        let destination = targets.scene.as_ref().map_or(&output.view, |s| &s.view);
-        let emission_view = targets.emission.as_ref().map(|e| &e.view);
-        let multi = r.samples > 1;
-        let scene_pass = ScenePass {
-            color: if multi { targets.ms_color.as_ref().expect("MSAA target") } else { destination },
-            resolution: multi.then_some(destination),
-            second: match (halo, multi) {
-                (false, _) => None,
-                (true, true) => Some((targets.ms_emission.as_ref().expect("MSAA emission"), emission_view)),
-                (true, false) => Some((emission_view.expect("emission"), None)),
-            },
-            depth: &targets.depth.view,
-            keep_depth: true,
-            background: if environment.is_some() { [0.0, 0.0, 0.0, 1.0] } else { r.background },
-        };
-        {
-            let slots = ctx.resources.passes.node(ctx.node);
-            let mut pass = scene_pass.open(ctx.encoder);
-            if let (Some(p), Some(env)) = (&background_pipeline, &environment) {
-                let binding = p.bind(
-                    slots,
-                    device,
-                    ctx.queue,
-                    &[Binding::UniformBuffer(scene_uniforms), Binding::Texture(env), Binding::Sampler(&sampler)],
-                );
-                p.draw_bound(&mut pass, &binding, &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 });
-            }
-            for d in &draws {
-                let inst = d.geometry.instance_buffer(device);
-                let binding = d.pipeline.bind(
-                    slots,
-                    device,
-                    ctx.queue,
-                    &[
-                        Binding::UniformBuffer(scene_uniforms),
-                        Binding::Uniform(bytemuck::cast_slice(&d.uniforms)),
-                        Binding::Texture(&d.views[0]),
-                        Binding::Texture(&d.views[1]),
-                        Binding::Texture(&d.views[2]),
-                        Binding::Sampler(&sampler),
-                        Binding::Storage(&self.deform_slots[d.deform].buffer),
-                        Binding::Texture(&d.views[3]),
-                        Binding::Texture(&d.views[4]),
-                        Binding::Texture(&d.views[5]),
-                        Binding::Texture(&d.views[6]),
-                    ],
-                );
-                if let Some(index) = d.unshared {
-                    let shared = &self.unshared[index];
-                    d.pipeline.draw_bound(
-                        &mut pass,
-                        &binding,
-                        &Draw {
-                            vertices: &[&shared.buffer, inst, &shared.colors],
-                            indices: None,
-                            vertex_count: shared.count,
-                            instance_count: d.geometry.instances.len() as u32,
-                        },
-                    );
-                    continue;
-                }
-                let buffers = d.geometry.mesh.buffers(device);
-                d.pipeline.draw_bound(
-                    &mut pass,
-                    &binding,
-                    &Draw {
-                        vertices: &[&buffers.vertices, inst, &buffers.colors],
-                        indices: Some((&buffers.indices, buffers.index_count)),
-                        vertex_count: 0,
-                        instance_count: d.geometry.instances.len() as u32,
-                    },
-                );
-            }
-            if let Some(p) = &splat_pipeline {
-                for &index in &splat_draws {
-                    self.splats.draw(index, device, ctx.queue, &mut pass, p, [w, h]);
-                }
-            }
+        self.shadows.bounds.retain(|(g, _)| draws.iter().any(|d| d.sphere.is_some() && Rc::ptr_eq(&d.geometry, g)));
+        if shadowed {
+            self.record_shadows(ctx, lights, &draws, &sampler);
+        } else {
+            self.shadows.release();
+        }
+        if extended {
+            self.shadows.write_uniforms(device, ctx.queue, lights);
         }
 
-        self.unshared.retain(|u| u.used);
-        // After the draws: freeing shifts the indices of the entries.
-        self.splats.end_frame();
-
-        // Linear depth for the `depth` output (and the SSAO node).
-        {
+        // One scene pass per view: the camera, or the six faces of the cube around it.
+        let depth_pipeline = {
             let multisampled = r.samples > 1;
             let mut c = Render3dConfig::new(wgpu::TextureFormat::Rgba16Float);
             c.depth = false;
@@ -1154,18 +1717,151 @@ impl Render3d {
                 if multisampled { BindingKind::DepthMultisampled } else { BindingKind::Depth },
             ];
             let key = format!("render3d.linear_depth.{multisampled}");
-            let pipeline = ctx.pipeline_3d(&key, &c, || {
+            ctx.pipeline_3d(&key, &c, || {
                 let kind = if multisampled { "texture_depth_multisampled_2d" } else { "texture_depth_2d" };
                 DEPTH_WGSL.replace("DEPTH_TYPE", kind)
-            })?;
-            let targets = self.targets.as_ref().expect("targets created");
-            let uniforms = [camera.near, camera.far, 0.0, 0.0];
+            })?
+        };
+        let mut splat_count = 0usize;
+        for (view, camera) in cameras.iter().enumerate() {
+            // Gaussian splats: preprocessing and sort (compute) before the pass, drawn after the
+            // meshes. Each view has its own sorted order (the cloud is uploaded once).
+            let mut splat_draws: Vec<usize> = Vec::new();
+            if has_splats {
+                let splat_view = crate::splat_render::SplatView { camera, viewport: [vw, vh], fog: r.fog };
+                let mut seen: Vec<*const crate::splats::SplatCloud> = Vec::new();
+                for g in objects {
+                    if g.splats.is_none() {
+                        continue;
+                    }
+                    // The splat renderer applies the deformers in its preprocessing pass; a stack
+                    // too deep for the GPU is baked.
+                    let g = if crate::deform_gpu::pack(&g.deformers).is_ok() { g } else { g.baked_ref() };
+                    let Some(cloud) = g.splats.as_ref() else { continue };
+                    let occurrence = seen.iter().filter(|&&p| std::ptr::eq(p, Rc::as_ptr(cloud))).count();
+                    seen.push(Rc::as_ptr(cloud));
+                    let slot = occurrence + (view << 16);
+                    if let Some(index) = self.splats.prepare(device, ctx.queue, ctx.encoder, g, slot, &splat_view)? {
+                        splat_draws.push(index);
+                        if view == 0 {
+                            splat_count += cloud.len() * g.instances.len();
+                        }
+                    }
+                }
+            }
+
+            // Scene uniforms.
+            let mut u: Vec<f32> = camera.view_projection().iter().flatten().copied().collect();
+            u.extend([camera.position[0], camera.position[1], camera.position[2], ctx.time]);
+            u.extend(r.fog);
+            let rotation = if with_environment { r.environment_rotation } else { 0.0 };
+            u.extend([lights.len() as f32, f32::from(with_environment), r.environment, rotation]);
+            let forward = normalize(subtract(camera.target, camera.position));
+            let right = normalize(cross_product(forward, camera.up));
+            let up = cross_product(right, forward);
+            let t = (camera.field_of_view.to_radians() / 2.0).tan();
+            for (v, k) in [(right, t * camera.aspect), (up, t), (forward, 1.0)] {
+                u.extend([v[0] * k, v[1] * k, v[2] * k, 0.0]);
+            }
+            let mut light_a = [[0.0f32; 4]; LIGHTS_MAX];
+            let mut light_b = [[0.0f32; 4]; LIGHTS_MAX];
+            for (k, light) in lights.iter().take(LIGHTS_MAX).enumerate() {
+                light_a[k] = match light.kind {
+                    LightKind::Ambient => [0.0, 0.0, 0.0, 1.0],
+                    LightKind::Directional => {
+                        let d = normalize(light.direction);
+                        [-d[0], -d[1], -d[2], 2.0]
+                    }
+                    LightKind::Point => [light.position[0], light.position[1], light.position[2], 3.0],
+                    LightKind::Spot => [light.position[0], light.position[1], light.position[2], 4.0],
+                };
+                light_b[k] = [light.color[0], light.color[1], light.color[2], light.range];
+            }
+            u.extend(light_a.iter().flatten());
+            u.extend(light_b.iter().flatten());
+            u.extend([vw as f32, vh as f32, camera.near, camera.far]);
+            debug_assert_eq!(u.len(), SCENE_FLOATS);
+            // One buffer for the whole view, written once: every draw binds it.
+            let bytes: &[u8] = bytemuck::cast_slice(&u);
+            while self.scene_uniforms.len() <= view {
+                self.scene_uniforms.push(device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("projekt.render3d.scene"),
+                    size: bytes.len() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            let scene_uniforms = &self.scene_uniforms[view];
+            ctx.queue.write_buffer(scene_uniforms, 0, bytes);
+
+            // The pass: background, then one call per object.
+            let targets = if panoramic { &self.faces[view] } else { &self.targets }.as_ref().expect("targets created");
+            let depth_view = &targets.depth.as_ref().expect("depth buffer").view;
+            let destination = targets.scene.as_ref().map_or(&output.view, |s| &s.view);
+            let emission_view = targets.emission.as_ref().map(|e| &e.view);
+            let multi = r.samples > 1;
+            let scene_pass = ScenePass {
+                color: if multi { targets.ms_color.as_ref().expect("MSAA target") } else { destination },
+                resolution: multi.then_some(destination),
+                second: match (halo, multi) {
+                    (false, _) => None,
+                    (true, true) => Some((targets.ms_emission.as_ref().expect("MSAA emission"), emission_view)),
+                    (true, false) => Some((emission_view.expect("emission"), None)),
+                },
+                depth: depth_view,
+                keep_depth: true,
+                background: if background_pipeline.is_some() { [0.0, 0.0, 0.0, 1.0] } else { r.background },
+            };
+            {
+                let slots = ctx.resources.passes.node(ctx.node);
+                let mut pass = scene_pass.open(ctx.encoder);
+                if let (Some(p), Some((env, _))) = (&background_pipeline, &environment) {
+                    // Repeated along u: no seam where the azimuth wraps around.
+                    let env_sampler = self.environment.sampler().unwrap_or(&sampler);
+                    let binding = p.bind(
+                        slots,
+                        device,
+                        ctx.queue,
+                        &[Binding::UniformBuffer(scene_uniforms), Binding::Texture(&env.view), Binding::Sampler(env_sampler)],
+                    );
+                    p.draw_bound(&mut pass, &binding, &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 });
+                }
+                let shadow_views = extended.then(|| self.shadows.views(device));
+                for d in &draws {
+                    let mut bindings = d.bindings(scene_uniforms, &sampler, &self.deform_slots[d.deform].buffer);
+                    if let Some(views) = &shadow_views {
+                        bindings.push(Binding::UniformBuffer(self.shadows.uniforms.as_ref().expect("shadow uniforms")));
+                        bindings.extend(views.iter().map(Binding::Texture));
+                    }
+                    if with_environment {
+                        bindings.extend(self.environment.bindings());
+                    }
+                    let binding = d.pipeline.bind(slots, device, ctx.queue, &bindings);
+                    d.record(&mut pass, &binding, &d.pipeline, device, &self.unshared);
+                }
+                if let Some(p) = &splat_pipeline {
+                    for &index in &splat_draws {
+                        self.splats.draw(index, device, ctx.queue, &mut pass, p, [vw, vh]);
+                    }
+                }
+            }
+
+            // Linear depth for the `depth` output (and the SSAO node).
+            let uniforms = [camera.near, camera.far, if panoramic { vw as f32 } else { 0.0 }, 0.0];
             ctx.draw_3d(
-                &pipeline,
+                &depth_pipeline,
                 &Target3d { color: &targets.linear_depth.view, depth: None, background: [1.0; 4] },
-                &[Binding::Uniform(bytemuck::cast_slice(&uniforms)), Binding::Texture(&targets.depth.view)],
+                &[Binding::Uniform(bytemuck::cast_slice(&uniforms)), Binding::Texture(depth_view)],
                 &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 },
             );
+        }
+
+        self.unshared.retain(|u| u.used);
+        // After the draws: freeing shifts the indices of the entries.
+        self.splats.end_frame();
+
+        if panoramic {
+            self.reproject(ctx, output, r, halo)?;
         }
 
         // Halo: blur of the emission then addition to the image.
@@ -1195,11 +1891,63 @@ impl Render3d {
             lights = lights.len(),
             halo = if halo { projekt_i18n::t!("engine.render3d.info_halo") } else { String::new() }
         ));
+        let maps = self.shadows.maps.iter().flatten().count();
+        if maps > 0
+            && let Some(info) = &mut self.info
+        {
+            info.push_str(&projekt_i18n::t!("engine.render3d.info_shadows", maps = maps));
+        }
+        if with_environment
+            && let Some(info) = &mut self.info
+        {
+            info.push_str(&projekt_i18n::t!("engine.render3d.info_environment"));
+        }
         if splat_count > 0
             && let Some(info) = &mut self.info
         {
             info.push_str(&projekt_i18n::t!("engine.render3d.info_splats", count = splat_count));
         }
+        if panoramic
+            && let Some(info) = &mut self.info
+        {
+            info.push_str(&projekt_i18n::t!("engine.render3d.info_faces", size = vw));
+        }
+        Ok(())
+    }
+
+    /// Reprojects the six faces into the output (into the scene and emission textures of the
+    /// halo if there is one) and their distances into the linear depth.
+    fn reproject(&mut self, ctx: &mut Context<'_>, output: &NodeTexture, r: &Settings, halo: bool) -> Result<(), String> {
+        let uniforms = Uniforms {
+            p: [r.projection as i32 as f32, r.fisheye_angle, output.width as f32, output.height as f32],
+            ..Default::default()
+        };
+        let targets = self.targets.as_ref().expect("targets created");
+        let faces: [&Targets; 6] = std::array::from_fn(|k| self.faces[k].as_ref().expect("face targets"));
+        let pipeline = ctx.pipeline("render3d.reproject", &FACE_NAMES, reproject_source)?;
+        let color = faces.map(|f| &f.scene.as_ref().expect("face image").view);
+        let destination = targets.scene.as_ref().map_or(&output.view, |s| &s.view);
+        ctx.draw(&pipeline, destination, &uniforms, &color);
+        if halo {
+            let emission = faces.map(|f| &f.emission.as_ref().expect("face emission").view);
+            ctx.draw(&pipeline, &targets.emission.as_ref().expect("emission").view, &uniforms, &emission);
+        }
+        // The distances have their own format; without a direction, as far as the background.
+        let mut config = Render3dConfig::new(wgpu::TextureFormat::Rgba16Float);
+        config.depth = false;
+        config.bindings = vec![BindingKind::Uniform, BindingKind::Sampler];
+        config.bindings.extend([BindingKind::FilterableTexture; 6]);
+        let pipeline = ctx.pipeline_3d("render3d.reproject_depth", &config, reproject_source)?;
+        let uniforms = Uniforms { q: [1.0; 4], ..uniforms };
+        let sampler = ctx.sampler().clone();
+        let mut bindings = vec![Binding::Uniform(bytemuck::bytes_of(&uniforms)), Binding::Sampler(&sampler)];
+        bindings.extend(faces.map(|f| Binding::Texture(&f.linear_depth.view)));
+        ctx.draw_3d(
+            &pipeline,
+            &Target3d { color: &targets.linear_depth.view, depth: None, background: [1.0; 4] },
+            &bindings,
+            &Draw { vertices: &[], indices: None, vertex_count: 3, instance_count: 1 },
+        );
         Ok(())
     }
 }
@@ -1237,7 +1985,8 @@ impl Operator for Render3d {
         let mut lights: Vec<Light> = (1..=LIGHTS_MAX)
             .filter_map(|i| ctx.geometry_deferred(&format!("light{i}")).and_then(|g| g.light))
             .collect();
-        if lights.is_empty() && r.default_lighting {
+        // An environment lights the scene by itself: no default lights then.
+        if lights.is_empty() && r.default_lighting && ctx.texture("environment").is_none() {
             lights = vec![
                 Light {
                     kind: LightKind::Ambient,
@@ -1245,6 +1994,7 @@ impl Operator for Render3d {
                     direction: [0.0, -1.0, 0.0],
                     position: [0.0; 3],
                     range: 1.0,
+                    ..Default::default()
                 },
                 Light {
                     kind: LightKind::Directional,
@@ -1252,6 +2002,7 @@ impl Operator for Render3d {
                     direction: [-0.4, -0.7, -0.6],
                     position: [0.0; 3],
                     range: 1.0,
+                    ..Default::default()
                 },
             ];
         }
@@ -1272,7 +2023,7 @@ impl Operator for Render3d {
     }
 
     fn gpu_bytes(&self) -> u64 {
-        self.targets.as_ref().map_or(0, |t| targets_bytes(t.key))
+        self.targets.iter().chain(self.faces.iter().flatten()).map(|t| role_bytes(t.key, t.role)).sum::<u64>() + self.shadows.bytes() + self.environment.bytes()
     }
 }
 
@@ -1918,17 +2669,33 @@ mod tests {
     /// units looking at the origin, black background, no halo or MSAA.
     fn render_geometries(e: &Engine, objects: &[Rc<Geometry>], lights: &[Light]) -> image::RgbaImage {
         let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
-        render_geometries_with(&e, &mut Render3d::default(), objects, lights, &camera, 1)
+        render_geometries_with(e, &mut Render3d::default(), objects, lights, &camera, 1)
     }
 
     /// Same as [`render_geometries`] with a camera, a renderer (kept between frames) and samples.
-    fn render_geometries_with(
+    pub(super) fn render_geometries_with(
         e: &Engine,
         renderer: &mut Render3d,
         objects: &[Rc<Geometry>],
         lights: &[Light],
         camera: &Camera,
         samples: u32,
+    ) -> image::RgbaImage {
+        render_scene(e, renderer, objects, lights, camera, samples, &Default::default(), |_| {})
+    }
+
+    /// Same as [`render_geometries_with`] with the inputs of the node (`environment`) and settings
+    /// changed by `adjust`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_scene(
+        e: &Engine,
+        renderer: &mut Render3d,
+        objects: &[Rc<Geometry>],
+        lights: &[Light],
+        camera: &Camera,
+        samples: u32,
+        inputs: &std::collections::BTreeMap<String, crate::operator::Input>,
+        adjust: impl FnOnce(&mut Settings),
     ) -> image::RgbaImage {
         let (device, queue) = (e.device(), e.queue());
         let (w, h) = (128u32, 72u32);
@@ -1941,14 +2708,20 @@ mod tests {
             depth: true,
             background: [0.0, 0.0, 0.0, 1.0],
             environment: 1.0,
+            environment_rotation: 0.0,
+            environment_background: true,
             fog: [0.0; 4],
             halo: 0.0,
             halo_radius: 16.0,
             samples,
             default_lighting: false,
+            projection: Default::default(),
+            fisheye_angle: std::f32::consts::PI,
         };
+        let mut settings = settings;
+        adjust(&mut settings);
         let mut resources = crate::operator::Resources::new(device);
-        let (inputs, states, waiting) = (Default::default(), Default::default(), Default::default());
+        let (states, waiting) = (Default::default(), Default::default());
         let mut enc = device.create_command_encoder(&Default::default());
         {
             let mut ctx = Context {
@@ -1963,7 +2736,7 @@ mod tests {
                 project_resolution: [w, h],
                 project_folder: None,
                 ableton: None,
-                inputs: &inputs,
+                inputs,
                 states: &states,
                 pending: &waiting,
                 resources: &mut resources,
@@ -2013,7 +2786,7 @@ mod tests {
     }
 
     fn sun() -> Light {
-        Light { kind: LightKind::Directional, color: [1.0; 3], direction: [0.0, 0.0, 1.0], position: [0.0; 3], range: 1.0 }
+        Light { kind: LightKind::Directional, color: [1.0; 3], direction: [0.0, 0.0, 1.0], position: [0.0; 3], range: 1.0, ..Default::default() }
     }
 
     #[test]
@@ -2022,7 +2795,7 @@ mod tests {
         let cloud = Rc::new(Geometry::from_mesh(point_grid(8, [1.0, 0.0, 0.0, 1.0])));
         assert!(cloud.material.is_none());
         // A sun that lights nothing the camera sees: unlit points keep their color anyway.
-        let img = render_geometries(&e, &[cloud.clone()], &[sun()]);
+        let img = render_geometries(&e, std::slice::from_ref(&cloud), &[sun()]);
         let red = count_pixels(&img, |p| p == [255, 0, 0, 255]);
         assert!(red >= 64, "every point is visible in its color ({red} red pixels)");
         assert_eq!(count_pixels(&img, |p| p[1] > 0 || p[2] > 0), 0, "nothing else is drawn");
@@ -2050,14 +2823,14 @@ mod tests {
         let n = quad.vertices.len();
         let quad = Geometry::from_mesh(quad.with_colors(Some(vec![[1.0, 1.0, 0.0, 1.0]; n])));
         let quad = Rc::new(quad.with_material(Material { color: [1.0, 0.0, 1.0, 1.0], roughness: 1.0, ..Default::default() }));
-        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0 };
+        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0, ..Default::default() };
         let img = render_geometries(&e, &[quad], &[ambient]);
         assert_eq!(img.get_pixel(64, 36).0, [255, 0, 0, 255]);
         assert_eq!(img.get_pixel(1, 1).0, [0, 0, 0, 255]);
     }
 
     /// One splat of linear color `rgb`, isotropic standard deviation `sigma`, at `position`.
-    fn splat(position: [f32; 3], sigma: f32, opacity: f32, rgb: [f32; 3]) -> crate::splats::SplatCloud {
+    pub(super) fn splat(position: [f32; 3], sigma: f32, opacity: f32, rgb: [f32; 3]) -> crate::splats::SplatCloud {
         let mut s = crate::splats::SplatCloud::new(0);
         s.push(position, [sigma; 3], [1.0, 0.0, 0.0, 0.0], opacity, [0.0; 3], &[]);
         s.set_linear_color(0, rgb);
@@ -2072,7 +2845,7 @@ mod tests {
     fn a_single_opaque_red_splat_colors_the_center_red() {
         let Some(e) = engine() else { return };
         let g = Rc::new(Geometry::from_splats(splat([0.0; 3], 0.3, 1.0, [1.0, 0.0, 0.0])));
-        let img = render_geometries(&e, &[g.clone()], &[]);
+        let img = render_geometries(&e, std::slice::from_ref(&g), &[]);
         let p = center(&img);
         assert!(p[0] >= 245 && p[1] <= 3 && p[2] <= 3, "{p:?}");
         assert_eq!(img.get_pixel(1, 1).0, [0, 0, 0, 255], "the background stays black around the splat");
@@ -2146,7 +2919,7 @@ mod tests {
         let mut renderer = Render3d::default();
         let mut seen = |azimuth: f32| {
             let camera = Camera::orbit([0.0; 3], 6.0, azimuth, 0.0, 45.0, 128.0 / 72.0);
-            center(&render_geometries_with(&e, &mut renderer, &[g.clone()], &[], &camera, 1))
+            center(&render_geometries_with(&e, &mut renderer, std::slice::from_ref(&g), &[], &camera, 1))
         };
         let front = seen(0.0);
         let side = seen(90.0);
@@ -2163,7 +2936,7 @@ mod tests {
         let mut renderer = Render3d::default();
         let camera = Camera::orbit([0.0; 3], 6.0, 0.0, 0.0, 45.0, 128.0 / 72.0);
         for _ in 0..3 {
-            render_geometries_with(&e, &mut renderer, &[g.clone()], &[], &camera, 1);
+            render_geometries_with(&e, &mut renderer, std::slice::from_ref(&g), &[], &camera, 1);
         }
         assert_eq!(renderer.splats.sorts, 1);
         let moved = Camera::orbit([0.0; 3], 6.0, 10.0, 0.0, 45.0, 128.0 / 72.0);
@@ -2204,11 +2977,15 @@ mod tests {
             depth: true,
             background: [0.0, 0.0, 0.0, 1.0],
             environment: 1.0,
+            environment_rotation: 0.0,
+            environment_background: true,
             fog: [0.0; 4],
             halo: 0.0,
             halo_radius: 16.0,
             samples: 4,
             default_lighting: false,
+            projection: Default::default(),
+            fisheye_angle: std::f32::consts::PI,
         };
         let mut renderer = Render3d::default();
         let mut resources = crate::operator::Resources::new(device);
@@ -2289,7 +3066,7 @@ mod tests {
         let raw = Rc::new(grid.with_material(points));
         let cloud = with_stack(raw.clone(), &[noise_at(1.7), gradient_along_x()]);
         assert_eq!(deform_plan(&cloud, &Material::default()).1.len(), 1 + 2 * crate::deform_gpu::RECORD_WORDS, "drawn on the GPU");
-        let gpu = render_geometries(e, &[cloud.clone()], &[]);
+        let gpu = render_geometries(e, std::slice::from_ref(&cloud), &[]);
         let cpu = render_geometries(e, &[cloud.baked()], &[]);
         let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
         assert!(visible > 24 * 24, "the points are visible ({visible} pixels)");
@@ -2307,8 +3084,8 @@ mod tests {
         let quad = Rc::new(Geometry::from_mesh(quad).with_material(Material { roughness: 1.0, ..Default::default() }));
         let painted = with_stack(quad, &[gradient_along_x()]);
         assert!(!painted.mesh.is_point_cloud());
-        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0 };
-        let gpu = render_geometries(e, &[painted.clone()], &[ambient]);
+        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0, ..Default::default() };
+        let gpu = render_geometries(e, std::slice::from_ref(&painted), &[ambient]);
         let cpu = render_geometries(e, &[painted.baked()], &[ambient]);
         assert_eq!(differing(&gpu, &cpu, 2), 0);
         let (left, right) = (gpu.get_pixel(52, 36).0, gpu.get_pixel(76, 36).0);
@@ -2342,8 +3119,8 @@ mod tests {
         let (drawn, packed) = deform_plan(&painted, &Material::default());
         assert!(Rc::ptr_eq(&drawn, &painted.baked()) && drawn.deformers.is_empty());
         assert_eq!(packed, NO_DEFORMERS);
-        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0 };
-        let gpu = render_geometries(e, &[painted.clone()], &[ambient]);
+        let ambient = Light { kind: LightKind::Ambient, color: [1.0; 3], direction: [0.0, -1.0, 0.0], position: [0.0; 3], range: 1.0, ..Default::default() };
+        let gpu = render_geometries(e, std::slice::from_ref(&painted), &[ambient]);
         assert_eq!(differing(&gpu, &render_geometries(e, &[painted.baked()], &[ambient]), 0), 0);
         assert!(count_pixels(&gpu, |p| p[0] > 0) > 50, "the edges are drawn");
 
@@ -2428,9 +3205,9 @@ mod tests {
         ];
         for (name, degree, stack) in stacks {
             let raw = splats_after_vertices(degree);
-            let unmoved = render_geometries(e, &[raw.clone()], &[]);
+            let unmoved = render_geometries(e, std::slice::from_ref(&raw), &[]);
             let g = with_stack(raw.clone(), &stack);
-            let gpu = render_geometries(e, &[g.clone()], &[]);
+            let gpu = render_geometries(e, std::slice::from_ref(&g), &[]);
             let cpu = render_geometries(e, &[g.baked()], &[]);
             let visible = count_pixels(&cpu, |p| p[0] > 0 || p[1] > 0 || p[2] > 0);
             assert!(visible > 400, "{name}: the splats are visible ({visible} pixels)");
@@ -2448,7 +3225,7 @@ mod tests {
         for frame in 0..4 {
             // A new geometry every frame, as the point nodes output it: same splats, new stack.
             let g = with_stack(raw.clone(), &[noise_at(frame as f32 * 0.5), gradient_along_x()]);
-            images.push(render_geometries_with(e, &mut renderer, &[g.clone()], &[], &camera, 1));
+            images.push(render_geometries_with(e, &mut renderer, std::slice::from_ref(&g), &[], &camera, 1));
             assert!(!g.is_baked(), "frame {frame}: the splats are not baked");
         }
         assert_eq!(renderer.splats.uploads, 1, "the cloud is uploaded once");
@@ -2457,7 +3234,7 @@ mod tests {
 
         // Deeper than the GPU takes: the bake is drawn.
         let deep = with_stack(raw, &vec![noise_at(0.3); crate::deform_gpu::MAX_GPU_DEFORMERS + 1]);
-        let img = render_geometries_with(e, &mut renderer, &[deep.clone()], &[], &camera, 1);
+        let img = render_geometries_with(e, &mut renderer, std::slice::from_ref(&deep), &[], &camera, 1);
         assert!(deep.is_baked() && count_pixels(&img, |p| p[0] > 0) > 100);
     }
 
@@ -2499,11 +3276,15 @@ mod tests {
             depth: true,
             background: [0.0, 0.0, 0.0, 1.0],
             environment: 1.0,
+            environment_rotation: 0.0,
+            environment_background: true,
             fog: [0.0; 4],
             halo: 0.0,
             halo_radius: 16.0,
             samples: 1,
             default_lighting: false,
+            projection: Default::default(),
+            fisheye_angle: std::f32::consts::PI,
         };
         let mut renderer = Render3d::default();
         let mut resources = crate::operator::Resources::new(device);
@@ -2645,6 +3426,7 @@ mod tests {
             direction: [-0.4, -0.7, -0.6],
             position: [0.0; 3],
             range: 1.0,
+            ..Default::default()
         }];
         let camera = Camera::orbit([0.0; 3], 16.0, 20.0, 25.0, 45.0, 1920.0 / 1080.0);
         // (name, number of objects, instances per object)
@@ -2681,11 +3463,15 @@ mod tests {
                 depth: true,
                 background: [0.0, 0.0, 0.0, 1.0],
                 environment: 1.0,
+                environment_rotation: 0.0,
+                environment_background: true,
                 fog: [0.0; 4],
                 halo,
                 halo_radius: 16.0,
                 samples,
                 default_lighting: false,
+                projection: Default::default(),
+                fisheye_angle: std::f32::consts::PI,
             };
             let mut resources = crate::operator::Resources::new(device);
             let mut image = |renderer: &mut Render3d| {
@@ -2740,3 +3526,15 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "texture_render3d/shadow_tests.rs"]
+mod shadow_tests;
+
+#[cfg(test)]
+#[path = "texture_render3d/environment_tests.rs"]
+mod environment_tests;
+
+#[cfg(test)]
+#[path = "texture_render3d/projection_tests.rs"]
+mod projection_tests;

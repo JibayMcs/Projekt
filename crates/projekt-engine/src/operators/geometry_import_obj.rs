@@ -568,7 +568,7 @@ fn bake_atlas(tiles: &[Tile], rects: &[Rect], (width, height): (u32, u32)) -> Rg
                 let target = &mut atlas.as_mut()[start..start + row];
                 match &image {
                     Some(i) => target.copy_from_slice(&i.as_raw()[y as usize * row..][..row]),
-                    None => target.chunks_exact_mut(4).for_each(|p| p.copy_from_slice(&tile.color)),
+                    None => target.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.copy_from_slice(&tile.color)),
                 }
             }
         }
@@ -643,7 +643,7 @@ fn load(path: &Path, dependencies: &mut Dependencies) -> Result<Model, String> {
 
     // Without texture, a uniform `Kd` is the instance color; otherwise it goes to the vertices.
     let kd = |c: &Corner| materials[c.material as usize].color;
-    let uniform = obj.corners.first().map(&kd).filter(|first| obj.corners.iter().all(|c| kd(c) == *first));
+    let uniform = obj.corners.first().map(kd).filter(|first| obj.corners.iter().all(|c| kd(c) == *first));
     let per_vertex_kd = texture.is_none() && uniform.is_none();
     let color = match uniform {
         Some([r, g, b]) if texture.is_none() => [r, g, b, 1.0],
@@ -699,7 +699,7 @@ fn smooth_normals(obj: &Obj) -> Vec<[f32; 3]> {
         return Vec::new();
     }
     let mut sum = vec![[0.0f32; 3]; obj.positions.len()];
-    for t in obj.indices.chunks_exact(3) {
+    for t in obj.indices.as_chunks::<3>().0 {
         let p: [usize; 3] = std::array::from_fn(|k| obj.corners[t[k] as usize].position as usize);
         let (a, b, c) = (obj.positions[p[0]], obj.positions[p[1]], obj.positions[p[2]]);
         let u: [f32; 3] = std::array::from_fn(|k| b[k] - a[k]);

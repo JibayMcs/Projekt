@@ -7,8 +7,19 @@ use projekt_engine::share::{ndi, spout, v4l2};
 use projekt_graph::{NodeId, ParamDef, ParamValue};
 
 /// Kinds whose evaluation never shows on screen but must run every frame (they send images out,
-/// or record them: `output.file`), or messages (`channels.midi_out`, `ableton.control`).
-pub const SENDING_KINDS: [&str; 6] = ["output.ndi", "output.spout", "output.v4l2loopback", "output.file", "channels.midi_out", "ableton.control"];
+/// or record them: `output.file`), or messages (`channels.midi_out`, `ableton.control`, `output.dmx`,
+/// `output.websocket`), or watch their triggers (`channels.cue`).
+pub const SENDING_KINDS: [&str; 9] = [
+    "output.ndi",
+    "output.spout",
+    "output.v4l2loopback",
+    "output.file",
+    "channels.midi_out",
+    "ableton.control",
+    "output.dmx",
+    "output.websocket",
+    "channels.cue",
+];
 
 /// True for the parameters shown as a list rather than a text field.
 pub fn has_list(kind: &str, param: &str) -> bool {

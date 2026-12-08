@@ -241,7 +241,7 @@ impl Reader {
             match self.format {
                 TextureFormat::Rgba8 => out.extend_from_slice(row),
                 TextureFormat::Rgba16Float => {
-                    out.extend(row.chunks_exact(2).map(|c| self.table[usize::from(u16::from_le_bytes([c[0], c[1]]))]))
+                    out.extend(row.as_chunks::<2>().0.iter().map(|c| self.table[usize::from(u16::from_le_bytes([c[0], c[1]]))]))
                 }
             }
         }

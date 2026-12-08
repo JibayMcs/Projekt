@@ -42,7 +42,7 @@ fn every_available_codec_writes_a_readable_file() {
         let r = Recorder::start(EncodeSettings { path: path.clone(), codec, width: w, height: h, fps, bitrate_mbps: 0.0, audio: true, fragmented: codec == Codec::H264 });
         for k in 0..30u32 {
             let mut img = vec![0u8; (w * h * 4) as usize];
-            for (i, p) in img.chunks_exact_mut(4).enumerate() {
+            for (i, p) in img.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 p.copy_from_slice(&[(i as u32 % w * 255 / w) as u8, (k * 8) as u8, 128, 255]);
             }
             r.video(img, i64::from(k)).unwrap();

@@ -212,10 +212,9 @@ impl Operator for OscIn {
             self.values.clear();
             self.published = false;
             let now = Instant::now();
-            if let Some((failed, at, message)) = &self.failure {
-                if *failed == scope && now.saturating_duration_since(*at) < RETRY {
-                    return Err(message.clone());
-                }
+            if let Some((failed, at, message)) = &self.failure
+                && *failed == scope && now.saturating_duration_since(*at) < RETRY {
+                return Err(message.clone());
             }
             match Listener::bind(scope.0, scope.1) {
                 Ok(listener) => {

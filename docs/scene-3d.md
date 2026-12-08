@@ -68,6 +68,7 @@ Entrées : `geometrie` (obligatoire), `couleur`, `emission`, `deplacement`, `tex
 | `couleur` | couleur de base (RGBA linéaire), multipliée par la texture `couleur` et par la couleur de chaque instance. L'alpha est ignoré : les objets sont opaques. Sans texture reliée, la texture du maillage (glTF) sert |
 | `emission_couleur`, `emission_intensite` | lumière propre de l'objet, **visible sans aucune lumière**. La texture `emission` la module (couleur x texture x intensité). Intensité 0 : pas d'émission. Peut dépasser 1 (le halo en profite) |
 | `rugosite` | 0 : brillant (reflet net), 1 : mat (aucun reflet) |
+| `metallic` | 0 : diélectrique (plastique, pierre...), 1 : métal (aucune part diffuse, reflets teintés par la couleur). À 0 (défaut), le rendu est celui d'avant ce réglage |
 | `deplacement` | distance dont la luminance de la texture `deplacement` pousse chaque sommet le long de sa normale. Les normales deviennent celles des facettes : utilisez une sphère assez finement découpée |
 | `tex1` à `tex4` | textures supplémentaires, lues par le shader WGSL (`sample_tex(tex1, s.uv)`). Non reliées, elles sont vides (transparentes) |
 | `shader` | corps WGSL facultatif, voir plus bas |
@@ -198,13 +199,43 @@ sont alors perdus.
 
 | Paramètre | Effet |
 |---|---|
-| `genre` | Ambiante (éclaire tout, sans direction), Directionnelle (rayons parallèles, le soleil), Ponctuelle (ampoule) |
+| `genre` | Ambiante (éclaire tout, sans direction), Directionnelle (rayons parallèles, le soleil), Ponctuelle (ampoule), Projecteur (spot : une ampoule limitée à un cône autour de `direction`) |
 | `couleur`, `intensite` | la couleur est multipliée par l'intensité (peut dépasser 1) |
 | `direction` | sens de **propagation** des rayons (directionnelle) : `(0, 0, -1)` éclaire les faces tournées vers +Z |
-| `position`, `portee` | position (ponctuelle) ; à `portee` unités, l'intensité est divisée par deux (atténuation `1 / (1 + (d / portée)^2)`) |
+| `position`, `portee` | position (ponctuelle, projecteur) ; à `portee` unités, l'intensité est divisée par deux (atténuation `1 / (1 + (d / portée)^2)`) |
+| `spot_angle`, `spot_blend` | projecteur : demi-angle du cône (degrés) et part du cône, depuis son bord, où la lumière s'éteint en fondu (0 : bord net) |
+| `cast_shadows` | projette des ombres (directionnelle et projecteur). **Désactivé par défaut** : les projets existants se rendent à l'identique |
+| `shadow_resolution` | côté de la carte d'ombre : 512, 1024 (défaut), 2048 ou 4096 texels |
+| `shadow_softness` | rayon du filtre PCF en texels de la carte (0 : filtre bilinéaire 2 x 2 seul, bord net) |
+| `shadow_bias` | décalage du point ombré vers la lumière et le long de sa normale, en texels : plus fort supprime l'acné (rayures sombres), trop fort décolle l'ombre de l'objet |
 
 Éclairage : diffus de Lambert plus reflet de Blinn-Phong dont l'exposant et la force dépendent
 de la rugosité. Le rendu accepte 4 lumières (`lumiere1` à `lumiere4`).
+
+### Ombres portées
+
+Une lumière directionnelle ou un projecteur dont `cast_shadows` est actif dessine une **carte
+d'ombre** (profondeur vue depuis la lumière) avant la passe de la scène :
+
+- directionnelle : une seule carte orthographique ajustée à la sphère englobant les objets qui
+  projettent une ombre (pas de cascades). Un grand sol qui projette agrandit la carte et réduit sa
+  précision : décochez `cast_shadows` sur son matériau ;
+- projecteur : une carte en perspective qui couvre le cône, plans proche et lointain ajustés aux
+  objets qui projettent ;
+- ponctuelle : pas d'ombre (il faudrait une carte cubique, six passes par lumière).
+
+Le filtrage est un PCF : comparaison bilinéaire 2 x 2, répétée sur une grille 4 x 4 étalée sur
+le rayon `shadow_softness`. Le matériau choisit pour chaque objet s'il projette (`cast_shadows`)
+et s'il reçoit (`receive_shadows`) les ombres, actifs par défaut ; un fil de fer en arêtes seules
+ne projette jamais. Les instances, les matériaux shader (le même shader de sommets, le `fn material`
+ne change que les couleurs), le déplacement par texture et les déformations calculées sur la carte
+graphique projettent l'ombre de la géométrie déplacée. Les splats gaussiens ne projettent ni ne
+reçoivent d'ombre ; les points projettent des carrés de leur taille en texels de la carte.
+
+Les cartes sont créées une fois (recréées si leur résolution change) et ne sont redessinées que si
+une lumière ou un objet qui projette change ; un objet qui lit une texture de déplacement les fait
+redessiner à chaque image. Sans aucune lumière à ombre ni projecteur, le shader des objets est
+exactement celui d'avant les ombres (test `a_scene_without_shadows_renders_exactly_as_before`).
 
 ## Onde sur les points (`geometry.deform`, mode Onde)
 
@@ -237,12 +268,26 @@ instances ou dessinez plusieurs rendus et mélangez-les.
 |---|---|
 | `profondeur` | test de profondeur (occlusion correcte). Désactivé : le dernier objet recouvre les précédents |
 | `proche`, `loin` | plans de découpe de la caméra |
-| `fond`, `environnement` | couleur d'effacement ; une texture reliée à `environnement` la remplace (projection équirectangulaire dans la direction de chaque pixel, `environnement_intensite` la module) |
+| `fond`, `environnement` | couleur d'effacement ; une texture reliée à `environnement` la remplace si `environment_background` est coché (projection équirectangulaire dans la direction de chaque pixel, `environment_intensity` la module) |
+| `environment_intensity`, `environment_rotation`, `environment_background` | éclairage d'environnement (voir ci-dessous) : intensité, rotation autour de la verticale (degrés), environnement affiché en fond (ciel) ou couleur `fond` |
 | `brouillard`, `brouillard_couleur` | densité (0 : aucun) ; la couleur d'un pixel tend vers celle du brouillard selon `1 - exp(-densité x distance)` |
 | `halo`, `halo_rayon` | halo additif des objets émissifs (bloom simple) : l'émission est rendue seule dans une deuxième cible, floutée (gaussienne séparable à 9 prises, deux itérations, demi-résolution) et ajoutée à l'image. Intensité 0 ou aucun objet émissif : aucune passe supplémentaire |
 | `msaa` | Aucun ou MSAA x4 (cibles couleur, émission et profondeur multi-échantillonnées, résolues dans la texture de sortie) |
 | `eclairage_defaut` | sans lumière reliée : une ambiante douce et un soleil fixe. Désactivé : seules l'émission et les lumières reliées éclairent |
 | `azimut`, `elevation`, `distance`, `champ`, `cible_x/y/z`, `rotation` | caméra du nœud (orbitale), comme Relief 3D et Lidar |
+
+### Éclairage d'environnement (IBL)
+
+Une texture équirectangulaire reliée à `environment` (une image `.hdr` ou `.exr` lue par
+`texture.image`, qui garde ses valeurs au-delà de 1 dans une sortie RGBA 16 bits flottant, ou
+toute texture du graphe) éclaire les objets : irradiance diffuse (intégrale pondérée par le
+cosinus, 32 x 16) et reflet spéculaire préfiltré par rugosité (GGX, 256 x 128 et six niveaux de
+mip, de la rugosité 0 à 1), combinés par la table BRDF de la somme séparée (64 x 64, calculée une
+fois). Ces cartes ne sont recalculées que si la texture d'environnement change (autre texture ou
+nouvelle version du nœud amont), jamais quand la caméra ou la rotation bougent. Avec un
+environnement, l'éclairage par défaut n'est pas ajouté : les lumières reliées s'ajoutent à
+l'environnement. Sans environnement, le module des objets ne contient pas ce code et le rendu
+est identique au pixel près à celui d'avant.
 
 ### Sorties `depth` et SSAO
 
@@ -255,9 +300,29 @@ Si l'entrée `camera` est reliée à un nœud **Caméra 3D** (`channels.camera3d
 paramètres de caméra du nœud : plusieurs rendus reliés à la même Caméra 3D regardent la même
 scène. Sinon, les paramètres du nœud pilotent la caméra, rotation automatique comprise.
 
+### Projections 360 (dômes, VR)
+
+Le paramètre `projection` vaut Perspective par défaut. Les trois autres choix dessinent la scène
+en 6 faces d'un cube aligné sur la caméra, depuis sa position, puis les reprojettent en une passe
+(le champ de la caméra ne sert pas) :
+
+- **Équirectangulaire 360** : le centre de l'image regarde devant la caméra (format 2:1 conseillé,
+  même convention que l'entrée `environment`) ;
+- **Fisheye (dôme)** : dans le cercle inscrit, transparent autour ; `fisheye_angle` de 180 à 360° ;
+- **Cubemap en croix** : grille 4 x 3 (haut ; gauche, devant, droite, derrière ; bas).
+
+Le halo est appliqué après la reprojection (pas de couture) et la sortie `depth` donne alors la
+distance à la caméra. Le coût est celui d'environ six rendus à la taille d'une face.
+
+Le nœud `texture.projection` convertit une image (vidéo 360 par exemple) entre vue perspective,
+équirectangulaire, fisheye et cubemap en croix, avec une orientation (`yaw`, `pitch`, `roll`).
+Sa résolution se règle avec les paramètres de texture du nœud.
+
 ### Limites
 
-- Objets opaques uniquement (pas de transparence, pas d'ombres portées, pas de réflexions).
+- Objets opaques uniquement (pas de transparence, pas de réflexions entre objets : seul
+  l'environnement se reflète). Ombres portées des lumières
+  directionnelles et des projecteurs seulement.
 - 4 lumières par rendu (les objets ne sont bornés que par la mémoire).
 - Le déplacement ne recalcule pas les normales lissées.
 - MSAA : 1 ou 4 échantillons (4 est garanti par WebGPU pour les formats RGBA 8 et 16 bits flottants).

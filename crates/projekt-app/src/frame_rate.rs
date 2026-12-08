@@ -14,11 +14,13 @@ use eframe::egui_wgpu::SurfaceConfig;
 use eframe::wgpu::PresentMode;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Default)]
 pub enum FrameLimit {
     Unlimited,
     I30,
     I60,
     I120,
+    #[default]
     Sync,
 }
 
@@ -82,11 +84,6 @@ impl FrameLimit {
     }
 }
 
-impl Default for FrameLimit {
-    fn default() -> Self {
-        FrameLimit::Sync
-    }
-}
 
 #[cfg(test)]
 mod tests {

@@ -254,7 +254,7 @@ fn redact_after(text: &str, marker: &str, replacement: &str, drive_check: bool) 
     let mut rest = text;
     while let Some(i) = rest.find(marker) {
         let after = &rest[i + marker.len()..];
-        let name_len = after.find(|c: char| matches!(c, '/' | '\\' | ' ' | '"' | '\'' | ',' | ';' | ')' | '\n')).unwrap_or(after.len());
+        let name_len = after.find(['/', '\\', ' ', '"', '\'', ',', ';', ')', '\n']).unwrap_or(after.len());
         let after_drive = drive_check && rest[..i].ends_with(':');
         out.push_str(&rest[..i]);
         if name_len == 0 || after_drive || after.starts_with('~') {
@@ -278,7 +278,7 @@ fn redact_windows_users(text: &str) -> String {
         let (i, len) = found;
         let has_drive = i >= 2 && text.as_bytes()[i - 1] == b':' && text.as_bytes()[i - 2].is_ascii_alphabetic();
         let after = &text[i + len..];
-        let name_len = after.find(|c: char| matches!(c, '/' | '\\' | ' ' | '"' | '\'' | ',' | ';' | ')' | '\n')).unwrap_or(after.len());
+        let name_len = after.find(['/', '\\', ' ', '"', '\'', ',', ';', ')', '\n']).unwrap_or(after.len());
         if has_drive && name_len > 0 && !after.starts_with('%') {
             out.push_str(&text[at..i - 2]);
             out.push_str("%USERPROFILE%");

@@ -57,11 +57,25 @@ const GLSL_PRELUDE: &[&str] = &[
     "iChannel0", "iChannel1", "image",
 ];
 
+const RHAI_KEYWORDS: &[&str] = &[
+    "break", "catch", "const", "continue", "do", "else", "false", "fn", "for", "if", "in", "let", "loop", "return",
+    "switch", "throw", "true", "try", "until", "while",
+];
+
+const RHAI_FUNCTIONS: &[&str] = &[
+    "abs", "ceiling", "clamp", "contains", "cos", "exp", "filter", "floor", "keys", "len", "lerp", "ln", "log", "map",
+    "max", "min", "print", "push", "reduce", "round", "sign", "sin", "sqrt", "tan", "to_float", "to_int", "values",
+];
+
+/// Variables the `channels.script` node gives to its script.
+const RHAI_PRELUDE: &[&str] = &["a", "b", "time", "dt", "tempo", "beats", "beat", "bar", "playing", "state"];
+
 /// All candidates for `language`: keywords, types, functions, then the prelude.
 pub fn candidates(language: Language) -> Vec<Item> {
     let (keywords, types, functions, prelude) = match language {
         Language::Wgsl => (WGSL_KEYWORDS, WGSL_TYPES, WGSL_FUNCTIONS, WGSL_PRELUDE),
         Language::Glsl => (GLSL_KEYWORDS, GLSL_TYPES, GLSL_FUNCTIONS, GLSL_PRELUDE),
+        Language::Rhai => (RHAI_KEYWORDS, &[][..], RHAI_FUNCTIONS, RHAI_PRELUDE),
     };
     let mut items = Vec::new();
     items.extend(keywords.iter().map(|&label| Item { label, kind: ItemKind::Keyword }));

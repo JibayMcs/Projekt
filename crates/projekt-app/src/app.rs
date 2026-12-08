@@ -288,6 +288,7 @@ pub struct App {
     /// Master commands and session state (fade to black, loaded scene, message).
     remote: Remote,
     /// Scene being read in the background: (number, file, expected result).
+    #[allow(clippy::type_complexity)]
     loading_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
     /// Audio diagnostic being built in the background, copied to the clipboard when it arrives.
     pending_audio_diagnostic: Option<Receiver<String>>,
@@ -339,6 +340,8 @@ pub struct App {
     rect_up: Option<Rect>,
     /// "Audio source" list of the panel, captured for the test helper (`None` outside tests).
     rect_source_audio: Option<Rect>,
+    /// Presets and cues: player and window.
+    cues: crate::cues_panel::CuePanel,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
 }
@@ -503,6 +506,7 @@ impl App {
             pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
+            cues: Default::default(),
             show_costs: true,
             ableton_edit: None,
             channel_input: Default::default(),
@@ -794,6 +798,7 @@ impl App {
 
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
+        self.cues.reset();
         self.previews.clear(&self.rs);
         // Another document: its revisions, node ids and pins have nothing to do with the last one's.
         self.content = (u64::MAX, 0);
@@ -913,6 +918,7 @@ impl App {
                 settings: Some(&mut self.settings),
                 code_windows: Some(&mut self.code_windows),
                 frame_times: Some(&self.frame_times),
+                cues: Some(&mut self.cues),
             };
             let n = mcp.bridge.process(&mut host);
             (host.project_replaces, n)
@@ -1759,6 +1765,8 @@ impl App {
                     .on_hover_text(projekt_i18n::t!("menu.view.gpu_cost.tooltip"));
                 ui.checkbox(&mut self.window_performance, projekt_i18n::t!("menu.view.performance_panel.label"))
                     .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
+                ui.checkbox(&mut self.cues.open, projekt_i18n::t!("menu.view.cues_panel.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.cues_panel.tooltip"));
                 ui.separator();
                 for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
                     if ui.button(t).clicked() {
@@ -2088,7 +2096,7 @@ impl App {
                     })
                     .inner
             });
-        self.rect_up = self.gui_test.is_some().then(|| r.inner.rect);
+        self.rect_up = self.gui_test.is_some().then_some(r.inner.rect);
         if r.inner.clicked() {
             self.up();
         }
@@ -2460,11 +2468,29 @@ impl App {
                             .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structural))
                             .map(|x| (x.id, self.project.history.graph().path(x.id).unwrap_or_else(|| x.name.clone())))
                             .collect();
-                        if let Some(new) = picker_node(ui, p, &current, &list)
+                        if let Some(new) = picker_node(ui, p, &current, &list, &projekt_i18n::t!("param.input.default"))
                             && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
                         {
                             errors.push(e);
                         }
+                        continue;
+                    }
+                    // Replicator template: a component of the same level.
+                    if node.kind == projekt_graph::replicator::KIND_REPLICATOR && p.id == projekt_graph::replicator::PARAM_TEMPLATE {
+                        let g = self.project.history.graph();
+                        let list: Vec<(NodeId, String)> =
+                            g.replicator_candidates(n).into_iter().filter_map(|c| g.node(c).map(|x| (c, x.name.clone()))).collect();
+                        let none = projekt_i18n::t!("node.component.replicator.template.none");
+                        if list.is_empty() {
+                            ui.weak(projekt_i18n::t!("node.component.replicator.template.missing"));
+                        }
+                        if let Some(new) = picker_node(ui, p, &current, &list, &none)
+                            && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
+                        {
+                            errors.push(e);
+                        }
+                        ui.weak(projekt_i18n::t!("node.component.replicator.template.hint"));
+                        ui.add_space(4.0);
                         continue;
                     }
                     let bound = binding::is_bound(&node.bindings, &p.id);
@@ -2521,7 +2547,7 @@ impl App {
                                 if file || link {
                                     set_source(&mut self.project.history, crate::audio_diagnostics::SOURCE_DEVICE);
                                 }
-                                (name != current).then(|| ParamValue::Text(name))
+                                (name != current).then_some(ParamValue::Text(name))
                             }
                         }
                     } else if crate::export_window::has_button(&node.kind, &p.id) {
@@ -2823,7 +2849,7 @@ impl App {
             }
         });
         for name in hide {
-            if let Err(e) = apply(&mut self.project.history, Command::HideParam { component: c, name: name }, None) {
+            if let Err(e) = apply(&mut self.project.history, Command::HideParam { component: c, name }, None) {
                 errors.push(e);
             }
         }
@@ -2914,7 +2940,7 @@ impl App {
         }
         match self.engine.error(n) {
             Some(_) => {
-                ui.colored_label(theme::ERROR_TEXT, projekt_i18n::t!("panel.code.error"));
+                ui.colored_label(theme::ERROR_TEXT, code_window::error_status(language));
             }
             None => {
                 ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
@@ -2958,7 +2984,7 @@ impl App {
     fn add_comment(&mut self, kind: CommentKind, top_left: Pos2) {
         let mut comment = projekt_graph::Comment::new(kind, [top_left.x, top_left.y], comment_size(kind));
         comment.parent = self.level();
-        if let Err(e) = apply(&mut self.project.history, Command::AddComment { comment: comment }, None) {
+        if let Err(e) = apply(&mut self.project.history, Command::AddComment { comment }, None) {
             self.report(e);
         }
     }
@@ -3108,6 +3134,7 @@ fn g_add(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], level: Option
 /// Tree rows under `parent`: a component is a collapsible header (open if it
 /// contains the displayed level), a plain node a selectable row.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::only_used_in_recursion)]
 fn line_tree(
     ui: &mut egui::Ui,
     g: &Graph,
@@ -3120,7 +3147,7 @@ fn line_tree(
     gui_test: bool,
 ) {
     let mut children: Vec<&projekt_graph::Node> = g.children(parent).filter(|n| !projekt_graph::component::is_port_kind(&n.kind)).collect();
-    children.sort_by(|a, b| (!g.is_component(a.id), a.name.to_lowercase()).cmp(&(!g.is_component(b.id), b.name.to_lowercase())));
+    children.sort_by_key(|a| (!g.is_component(a.id), a.name.to_lowercase()));
     for n in children {
         if g.is_component(n.id) {
             let open_here = current == Some(n.id);
@@ -3374,6 +3401,10 @@ impl eframe::App for App {
             to_evaluate.extend(needs.animated.iter().copied());
         }
         self.engine.set_input(self.channel_input.frame());
+        // Cues asked by the `channels.cue` nodes, then the values of the fade for this frame.
+        for e in self.cues.frame(&mut self.project.history, &mut self.engine) {
+            self.report(e);
+        }
         match self.engine.evaluate(self.project.history.graph(), time, &to_evaluate) {
             Ok(r) => evaluated += r.recomputed.len(),
             Err(e) => self.report(e.to_string()),
@@ -3475,6 +3506,13 @@ impl eframe::App for App {
         self.show_window_ableton(&ctx);
         self.show_window_performance(&ctx);
         {
+            let selection = self.nodes_selected();
+            let level = self.level();
+            for e in self.cues.window(&ctx, &mut self.project.history, &selection, level) {
+                self.report(e);
+            }
+        }
+        {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref());
         }
@@ -3539,7 +3577,7 @@ pub fn choose_previews(
             let rect = Rect::from_min_size(pos2(n.position[0], n.position[1]), vec2(sync::SIZE_NODE[0] + 80.0, sync::SIZE_NODE[1] + 160.0));
             if view.is_none_or(|z| z.intersects(rect)) {
                 v.push(n.id);
-                if g.is_component(n.id)
+                if (g.is_component(n.id) || g.is_replicator(n.id))
                     && let Some(s) = view::component_preview(g, n.id)
                 {
                     v.push(s);
@@ -3615,13 +3653,13 @@ fn comment_size(kind: CommentKind) -> [f32; 2] {
 }
 
 /// Dropdown of nodes for an `Int` parameter that designates a node (0 = none).
-fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)]) -> Option<ParamValue> {
+fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)], none: &str) -> Option<ParamValue> {
     let current = match current {
         ParamValue::Int(v) => *v,
         _ => 0,
     };
     let name = |v: i32| match nodes.iter().find(|(id, _)| id.0 as i64 == v as i64) {
-        _ if v == 0 => projekt_i18n::t!("param.input.default"),
+        _ if v == 0 => none.to_string(),
         Some((id, name)) => format!("{name} (#{})", id.0),
         None => projekt_i18n::t!("param.input.missing", id = v),
     };
@@ -3653,7 +3691,7 @@ fn group_title(group: &str) -> String {
 fn group_of(kind: &str, p: &ParamDef) -> &'static str {
     if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT {
         "resolution"
-    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl") {
+    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl" | "channels.script") {
         "code"
     } else {
         "params"
@@ -4035,13 +4073,13 @@ mod tests {
         let g = h.graph();
         let view = Rect::from_min_size(pos2(-100.0, -100.0), vec2(1000.0, 1000.0));
         // Editor displayed: the node in view, and the selection even out of view.
-        assert_eq!(choose_previews(&g, None, &[b], true, Some(view)), vec![a, b]);
+        assert_eq!(choose_previews(g, None, &[b], true, Some(view)), vec![a, b]);
         // Editor not displayed: only the selection.
-        assert_eq!(choose_previews(&g, None, &[b], false, Some(view)), vec![b]);
+        assert_eq!(choose_previews(g, None, &[b], false, Some(view)), vec![b]);
         // No known area: all the nodes of the level.
-        assert_eq!(choose_previews(&g, None, &[], true, None), vec![a, b]);
+        assert_eq!(choose_previews(g, None, &[], true, None), vec![a, b]);
         // Unknown id ignored, duplicates removed.
-        assert_eq!(choose_previews(&g, None, &[NodeId(9999), a, a], false, None), vec![a]);
+        assert_eq!(choose_previews(g, None, &[NodeId(9999), a, a], false, None), vec![a]);
     }
 
     #[test]
@@ -4054,16 +4092,16 @@ mod tests {
         let c = g.nodes().find(|n| g.is_component(n.id)).map(|n| n.id).expect("component");
         assert_eq!(g.parent_of(a), Some(c));
         // Up from the component: back to the root, the left component to select.
-        assert_eq!(target_up(&g, Some(c)), Some((None, c)));
-        assert_eq!(target_up(&g, None), None);
+        assert_eq!(target_up(g, Some(c)), Some((None, c)));
+        assert_eq!(target_up(g, None), None);
         // Go to a node of the component from the root: level change.
-        assert_eq!(target_go_at_node(&g, None, a), Some((Some(c), true)));
+        assert_eq!(target_go_at_node(g, None, a), Some((Some(c), true)));
         // Already in the node's level: no change, only framing.
-        assert_eq!(target_go_at_node(&g, Some(c), b), Some((Some(c), false)));
+        assert_eq!(target_go_at_node(g, Some(c), b), Some((Some(c), false)));
         // Go to the component itself from the root: the root level, no change.
-        assert_eq!(target_go_at_node(&g, None, c), Some((None, false)));
+        assert_eq!(target_go_at_node(g, None, c), Some((None, false)));
         // Unknown node: nothing to do.
-        assert_eq!(target_go_at_node(&g, None, NodeId(9999)), None);
+        assert_eq!(target_go_at_node(g, None, NodeId(9999)), None);
     }
 
     #[test]

@@ -918,7 +918,7 @@ mod tests {
         let data = buffer.slice(..).get_mapped_range().unwrap();
         let mut v = Vec::new();
         for y in 0..h {
-            for c in data[(y * row) as usize..][..(w * 8) as usize].chunks_exact(2) {
+            for c in data[(y * row) as usize..][..(w * 8) as usize].as_chunks::<2>().0 {
                 v.push(crate::f16_to_f32(u16::from_le_bytes([c[0], c[1]])));
             }
         }
@@ -1136,13 +1136,13 @@ mod tests {
         let size = (2 * N) as u64 * 8;
         let resolved = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bench.resolved"),
-            size: size,
+            size,
             usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
             mapped_at_creation: false,
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bench.readback"),
-            size: size,
+            size,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -1183,8 +1183,8 @@ mod tests {
             rx.recv().unwrap().unwrap();
             let data = readback.slice(..).get_mapped_range().unwrap();
             let marks: Vec<u64> = data
-                .chunks_exact(8)
-                .map(|c| u64::from_le_bytes(c.try_into().unwrap()))
+                .as_chunks::<8>().0.iter()
+                .map(|c| u64::from_le_bytes(*c))
                 .collect();
             drop(data);
             readback.unmap();

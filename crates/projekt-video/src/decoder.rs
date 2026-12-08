@@ -562,7 +562,7 @@ fn nv12_from_yuv420(src: &AvFrame) -> Vec<u8> {
     for (r, row) in uv_plane.chunks_exact_mut(cw * 2).enumerate() {
         let u_row = &src.data(1)[r * src.stride(1)..][..cw];
         let v_row = &src.data(2)[r * src.stride(2)..][..cw];
-        for ((d, u), v) in row.chunks_exact_mut(2).zip(u_row).zip(v_row) {
+        for ((d, u), v) in row.as_chunks_mut::<2>().0.iter_mut().zip(u_row).zip(v_row) {
             d[0] = *u;
             d[1] = *v;
         }
@@ -608,7 +608,7 @@ fn rotation_from_matrix(bytes: &[u8]) -> i32 {
         return 0;
     }
     let mut m = [0i32; 9];
-    for (i, c) in bytes.chunks_exact(4).take(9).enumerate() {
+    for (i, c) in bytes.as_chunks::<4>().0.iter().take(9).enumerate() {
         m[i] = i32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
     }
     let angle = unsafe { ffi::av_display_rotation_get(m.as_ptr()) };

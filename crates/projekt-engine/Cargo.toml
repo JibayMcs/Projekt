@@ -38,6 +38,8 @@ projekt-audio = { path = "../projekt-audio" }
 midir = "=0.11.1"
 # OSC encoding and decoding (`channels.osc_in`, `channels.osc_out`).
 rosc = "0.11"
+# Scripts of `channels.script`: pure Rust embedded language.
+rhai = "1.27"
 # Keyframes of `channels.keyframes`: stored as JSON text in a parameter.
 serde_json.workspace = true
 # Point cloud importers: LAS and LAZ files (the `laz` feature is the pure Rust port of LASzip,
@@ -48,6 +50,14 @@ flate2 = "1.1"
 # Camera hand tracking (`channels.hand_tracking`): pure Rust ONNX inference of the embedded
 # MediaPipe Hands models, no system library. Pinned to 0.22: 0.23 needs Rust 1.91.
 tract-onnx = "=0.22.5"
+
+# Game controllers (`channels.gamepad`): evdev and libudev on Linux. On Windows, XInput rather
+# than the default Windows.Gaming.Input, which gives nothing to an unfocused window.
+gilrs = { version = "0.11.2", default-features = false, features = ["xinput"] }
+# WebSocket client (`channels.websocket_in`, `output.websocket`), without TLS.
+tungstenite = "0.30"
+# HTTP server of `channels.http_in`.
+tiny_http = "0.12"
 
 # NDI runtime (`share::ndi`): loaded at run time (dlopen / LoadLibrary), never linked, so Projekt
 # starts without it and says clearly what to install.

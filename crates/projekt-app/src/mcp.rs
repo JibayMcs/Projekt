@@ -9,12 +9,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use projekt_engine::cues::CueAction;
 use projekt_engine::{Engine, RollingTimes};
 use projekt_i18n::t;
 use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
-    BatchResult, Bridge, CommandError, ErrorReport, GraphState, HistoryResult, Host, McpCommand, McpServer, NodeChannels, NodeError,
+    BatchResult, Bridge, CommandError, CueRequest, ErrorReport, GraphState, HistoryResult, Host, McpCommand, McpServer, NodeChannels, NodeError,
     PreviewRequest, PreviewState, Reply, SnapshotRequest, SubtitlesRequest, TransportRequest, apply_commands, bounded_png, channels_report, redo_from_mcp,
     start_with_wakeup, undo_from_mcp,
 };
@@ -134,6 +135,9 @@ pub struct McpHost<'a> {
     /// CPU times of the whole frames of the application (interface included), absent outside
     /// the application: `get_performance` then reports them as null.
     pub frame_times: Option<&'a RollingTimes>,
+    /// Cue player of the application, absent outside it: `recall_preset` then answers with an
+    /// error.
+    pub cues: Option<&'a mut crate::cues_panel::CuePanel>,
 }
 
 impl McpHost<'_> {
@@ -148,7 +152,7 @@ impl McpHost<'_> {
 
     fn state_history(&self, done: bool) -> HistoryResult {
         HistoryResult {
-            done: done,
+            done,
             can_undo: self.project.history.can_undo(),
             can_redo: self.project.history.can_redo(),
             revision: self.project.history.graph().revision(),
@@ -354,6 +358,27 @@ impl Host for McpHost<'_> {
         bounded_png(&image, request.max_size)
     }
 
+    /// Plays a cue or recalls a preset through the player of the application: one undoable step
+    /// marked as coming from the MCP.
+    fn cue(&mut self, request: CueRequest) -> Result<Value, String> {
+        let Some(panel) = self.cues.as_deref_mut() else { return Err("presets cannot be recalled in this instance".into()) };
+        let action = match request {
+            CueRequest::Next => CueAction::Next,
+            CueRequest::Previous => CueAction::Previous,
+            CueRequest::Go(i) => CueAction::Go(i),
+            CueRequest::Recall { preset, fade, curve } => CueAction::Recall { preset, fade, curve },
+        };
+        let played = self.project.history.with_origin(Origin::Mcp, |h| panel.trigger(h, action))?;
+        let status = panel.player.status(self.project.history.graph());
+        Ok(json!({
+            "played": played,
+            "current_cue": status.current,
+            "cue_count": status.count,
+            "fading": panel.fading(),
+            "revision": self.project.history.graph().revision(),
+        }))
+    }
+
     /// Transport command of an `audio.player` node, through the visible engine (evaluated node).
     fn transport(&mut self, request: TransportRequest) -> Result<Value, String> {
         let Some(engine) = self.engine.as_deref_mut() else { return Err(WITHOUT_GPU.into()) };
@@ -394,10 +419,14 @@ impl Host for McpHost<'_> {
             "audio.player" => return Some(audio_player_details(&projekt_audio::outputs())),
             "texture.subtitles" => {
                 let engine = self.engine.as_deref()?;
-                return Some(subtitles_details(&engine.channels(node), engine.info(node)));
+                return Some(subtitles_details(engine.channels(node), engine.info(node)));
             }
             // The info lists the mesh, node and material names that the filters accept.
             "geometry.import_gltf" => return Some(json!({ "info": self.engine.as_deref()?.info(node) })),
+            "texture.screen_capture" => {
+                let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
+                return Some(screen_capture_details(&projekt_video::screen::source_list(), info));
+            }
             "texture.camera" => {}
             _ => return None,
         }
@@ -473,6 +502,37 @@ pub fn camera_devices_json(devices: &[projekt_video::camera::DeviceInfo]) -> Val
     )
 }
 
+/// `details` of a `texture.screen_capture`: every screen and window with the exact value to
+/// write in `source`, the current state (`info`) and the limits of the platform.
+pub fn screen_capture_details(sources: &[projekt_video::screen::SourceInfo], info: Option<String>) -> Value {
+    let list: Vec<Value> = sources
+        .iter()
+        .map(|s| {
+            json!({
+                "source": s.value(),
+                "kind": s.kind.prefix(),
+                "name": s.name,
+                "id": s.id,
+                "x": s.x,
+                "y": s.y,
+                "width": s.width,
+                "height": s.height,
+                "primary": s.primary,
+            })
+        })
+        .collect();
+    json!({
+        "sources": list,
+        "info": info,
+        "error": projekt_video::screen::source_list_error(),
+        "platform_note": projekt_video::screen::platform_note(),
+        "note": "Write the `source` value as is (`screen: <name>` or `window: <title>`), or a part of a \
+                 window title (`window: firefox`), or `screen: 2` (screens counted from 1); empty: the \
+                 primary screen. Linux captures through X11 only (under Wayland, only XWayland content). \
+                 The region (`region_*`) is in pixels of the source, 0 width or height = to the edge.",
+    })
+}
+
 /// Variable giving the folder of the example projects (otherwise, the repository's `examples`
 /// folder, when the application runs from a repository).
 pub const VARIABLE_EXAMPLES: &str = "PROJEKT_EXAMPLES";
@@ -527,7 +587,7 @@ mod tests {
     }
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
-        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None }
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None, cues: None }
     }
 
     #[test]

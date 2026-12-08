@@ -122,7 +122,7 @@ fn groups(n: u32) -> [u32; 3] {
 /// Largest number of drawn (instance, splat) pairs per geometry on this device.
 pub(crate) fn capacity(device: &wgpu::Device) -> u64 {
     let l = device.limits();
-    u64::from(l.max_storage_buffer_binding_size).min(l.max_buffer_size) / BYTES_PER_SLOT
+    l.max_storage_buffer_binding_size.min(l.max_buffer_size) / BYTES_PER_SLOT
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -772,6 +772,7 @@ pub(crate) struct SplatRenderer {
 }
 
 /// Inverse of an affine matrix (columns); `None` if singular.
+#[allow(clippy::needless_range_loop)]
 fn affine_inverse(m: &Mat4) -> Option<Mat4> {
     let a = |r: usize, c: usize| m[c][r];
     let det = a(0, 0) * (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1)) - a(0, 1) * (a(1, 0) * a(2, 2) - a(1, 2) * a(2, 0))
@@ -1073,9 +1074,9 @@ mod tests {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let data = readback.slice(..).get_mapped_range().unwrap();
             let words: &[u32] = bytemuck::cast_slice(&data);
-            let mut expected: Vec<(u32, u32)> = pairs.chunks_exact(2).map(|p| (p[0], p[1])).collect();
+            let mut expected: Vec<(u32, u32)> = pairs.as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
             expected.sort_by_key(|p| p.0); // stable
-            let got: Vec<(u32, u32)> = words[..count as usize * 2].chunks_exact(2).map(|p| (p[0], p[1])).collect();
+            let got: Vec<(u32, u32)> = words[..count as usize * 2].as_chunks::<2>().0.iter().map(|p| (p[0], p[1])).collect();
             assert!(got == expected, "count {count}: first differences {:?}", got.iter().zip(&expected).find(|(a, b)| a != b));
             assert_eq!(&words[count as usize * 2 + 4..][..2], &[count * 6, 1], "draw arguments");
         }

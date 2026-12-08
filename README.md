@@ -67,13 +67,14 @@ le rendu sans fenêtre (`--info`, `--snapshot`), qui passent tous par le même c
 Sous Linux, la compilation demande des en-têtes système, en plus de Rust stable (Debian, Ubuntu) :
 
 ```
-sudo apt install pkg-config libpulse-dev libasound2-dev
+sudo apt install pkg-config libpulse-dev libasound2-dev libudev-dev
 sudo apt install libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libclang-dev
 ```
 
 - `libpulse-dev` (obligatoire) : en-têtes de PulseAudio pour `projekt-audio`, qui lit les sources
   « monitor » de PulseAudio et PipeWire (`libpulse-sys`). Sans eux, la compilation échoue.
 - `libasound2-dev` : ALSA, utilisé par `cpal` pour la capture audio (`alsa-sys`).
+- `libudev-dev` : détection des manettes de jeu par `gilrs` (`libudev-sys`).
 - `libavcodec-dev`, `libavformat-dev`, `libavutil-dev`, `libswscale-dev`, `libclang-dev` : ffmpeg du
   système pour la lecture vidéo, activée par défaut dans `projekt-app` (feature `ffmpeg`,
   `libclang-dev` pour bindgen). `cargo build --no-default-features` compile sans elle ; le build

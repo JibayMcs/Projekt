@@ -75,7 +75,7 @@ pub struct ApplyCommandsParams {
     /// Batch of commands, applied together or not at all. Each command has an `op` field naming
     /// the operation: add_node, remove_node, connect, disconnect, set_param, bind_modulation,
     /// unbind_modulation, move_node, resize_node, rename_node, arrange_nodes, group, ungroup, expose_param,
-    /// hide_param. Nodes are designated by id, or by the `ref` given to a node (or group)
+    /// hide_param, capture_preset, update_preset, rename_preset, remove_preset, move_preset, set_cues. Nodes are designated by id, or by the `ref` given to a node (or group)
     /// created earlier in the same batch.
     pub commands: Vec<McpCommand>,
 }
@@ -292,6 +292,32 @@ pub struct TransportParams {
     pub node: Option<u64>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct CreatePresetParams {
+    /// Name of the preset.
+    pub name: String,
+    /// Ids of the captured nodes; a component brings its whole content.
+    pub nodes: Vec<u64>,
+    /// Also add a cue recalling the preset at the end of the cue list, with this fade (seconds).
+    pub cue_fade: Option<f32>,
+    /// Curve of that cue: `linear` (default), `smooth`, `ease_in` or `ease_out`.
+    pub cue_curve: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RecallPresetParams {
+    /// What to play: `next` (GO), `previous`, `cue` (with `cue`), or `preset` (with `preset`).
+    pub action: String,
+    /// Position of the cue in the list, from 0 (action `cue`).
+    pub cue: Option<usize>,
+    /// Id or exact name of the preset (action `preset`).
+    pub preset: Option<Value>,
+    /// Fade in seconds for action `preset` (default 0: cut).
+    pub fade: Option<f32>,
+    /// Curve for action `preset`: `linear` (default), `smooth`, `ease_in` or `ease_out`.
+    pub curve: Option<String>,
+}
+
 /// Change of one phrase of a subtitle file.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubtitleEditParams {
@@ -382,7 +408,13 @@ impl Tools {
                 "group": {"nodes": "ids or refs of the same level", "name": "optional", "ref": "local name for the created component"},
                 "ungroup": {"component": "id or ref of a component"},
                 "expose_param": {"component": "id or ref", "node": "id or ref of a contained node", "param": "parameter id", "name": "optional"},
-                "hide_param": {"component": "id or ref", "name": "exposed name to remove"}
+                "hide_param": {"component": "id or ref", "name": "exposed name to remove"},
+                "capture_preset": {"name": "text", "nodes": "ids or refs (a component brings its content)"},
+                "update_preset": {"preset": "preset id: captures the current values of its nodes again"},
+                "rename_preset": {"preset": "preset id", "name": "text"},
+                "remove_preset": {"preset": "preset id (its cues go too)"},
+                "move_preset": {"preset": "preset id", "index": "new position from 0"},
+                "set_cues": {"cues": "whole cue list: [{\"preset\": id, \"fade\": seconds, \"curve\": \"linear|smooth|ease_in|ease_out\", \"label\": \"optional\"}]"}
             }
         }))
     }
@@ -603,7 +635,7 @@ impl Tools {
 
     #[tool(
         name = "describe_node",
-        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
+        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `texture.screen_capture`, `details.sources` lists every screen and window with the exact value to write in `source` (`screen: DP-1`, `window: <title>`), its position and size, and `details.platform_note` the limits of the platform (Wayland); for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
     )]
     async fn describe_node(&self, Parameters(p): Parameters<DescribeNodeParams>) -> CallToolResult {
         let e = match self.ask(Request::Graph).await {
@@ -938,6 +970,93 @@ impl Tools {
         match self.ask(Request::Subtitles(SubtitlesRequest { node, edits, shift: p.shift })).await {
             Ok(Response::Subtitles(Ok(v))) => json_ok(v),
             Ok(Response::Subtitles(Err(m))) => text_error(m),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "list_presets",
+        description = "Lists the presets (named snapshots of parameter values: id, name, component, captured node ids, value count) and the cue list (index, preset, fade in seconds, curve) of the project. Presets are created with create_preset, edited with apply_commands (capture_preset, update_preset, rename_preset, remove_preset, move_preset, set_cues) and played with recall_preset."
+    )]
+    async fn list_presets(&self) -> CallToolResult {
+        match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => json_ok(crate::presets_json(&e.graph)),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "create_preset",
+        description = "Captures the current parameter values of nodes as a new preset (a component brings all the nodes it contains), optionally adding a cue that recalls it at the end of the cue list. One undoable step. Example: {\"name\": \"Calme\", \"nodes\": [4, 7], \"cue_fade\": 3, \"cue_curve\": \"smooth\"}. Returns the id of the preset."
+    )]
+    async fn create_preset(&self, Parameters(p): Parameters<CreatePresetParams>) -> CallToolResult {
+        let graph = match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => e.graph,
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        let id = graph.show().next_preset_id();
+        let mut commands = vec![McpCommand::CapturePreset { name: p.name, nodes: p.nodes.into_iter().map(McpNode::Id).collect() }];
+        if p.cue_fade.is_some() || p.cue_curve.is_some() {
+            let mut cues: Vec<crate::McpCue> = graph
+                .show()
+                .cues()
+                .iter()
+                .map(|c| crate::McpCue { preset: c.preset.0, fade: c.fade, curve: Some(c.curve.name().to_string()), label: c.label.clone() })
+                .collect();
+            cues.push(crate::McpCue { preset: id.0, fade: p.cue_fade.unwrap_or(0.0), curve: p.cue_curve, label: String::new() });
+            commands.push(McpCommand::SetCues { cues });
+        }
+        match self.ask(Request::Apply(commands)).await {
+            Ok(Response::Apply(Ok(r))) => json_ok(json!({ "applied": true, "preset": id.0, "revision": r.revision })),
+            Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "recall_preset",
+        description = "Plays the cue list or recalls a preset, with its fade: numbers, vectors and colors move from their current value to the preset's, integers, toggles and texts switch at mid-fade. The target values are written at once as one undoable step (undo also stops the fade). Actions: {\"action\": \"next\"} (GO), {\"action\": \"previous\"}, {\"action\": \"cue\", \"cue\": 2}, {\"action\": \"preset\", \"preset\": \"Calme\", \"fade\": 4, \"curve\": \"smooth\"} (a preset outside the cue list, by id or name)."
+    )]
+    async fn recall_preset(&self, Parameters(p): Parameters<RecallPresetParams>) -> CallToolResult {
+        let request = match p.action.as_str() {
+            "next" => crate::CueRequest::Next,
+            "previous" => crate::CueRequest::Previous,
+            "cue" => match p.cue {
+                Some(i) => crate::CueRequest::Go(i),
+                None => return text_error("action `cue` expects `cue`, the position of the cue from 0"),
+            },
+            "preset" => {
+                let graph = match self.ask(Request::Graph).await {
+                    Ok(Response::Graph(e)) => e.graph,
+                    Ok(_) => return unexpected(),
+                    Err(m) => return text_error(m),
+                };
+                let show = graph.show();
+                let found = match &p.preset {
+                    Some(Value::Number(n)) => n.as_u64().and_then(|id| show.preset(projekt_graph::PresetId(id))),
+                    Some(Value::String(name)) => show.preset_named(name),
+                    _ => return text_error("action `preset` expects `preset`, an id or a name (see list_presets)"),
+                };
+                let Some(preset) = found else { return text_error("preset not found (see list_presets)") };
+                let curve = match crate::curve_of(p.curve.as_deref()) {
+                    Ok(c) => c,
+                    Err(m) => return text_error(m),
+                };
+                let fade = p.fade.unwrap_or(0.0);
+                if !fade.is_finite() || !(0.0..=projekt_graph::Cue::FADE_MAX).contains(&fade) {
+                    return text_error(format!("`fade`: from 0 to {} seconds", projekt_graph::Cue::FADE_MAX));
+                }
+                crate::CueRequest::Recall { preset: preset.id, fade, curve }
+            }
+            other => return text_error(format!("unknown action \"{other}\": next, previous, cue or preset")),
+        };
+        match self.ask(Request::Cue(request)).await {
+            Ok(Response::Cue(Ok(v))) => json_ok(v),
+            Ok(Response::Cue(Err(m))) => text_error(m),
             Ok(_) => unexpected(),
             Err(m) => text_error(m),
         }

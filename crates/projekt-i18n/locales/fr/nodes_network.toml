@@ -1,0 +1,60 @@
+# French texts of the controller and network nodes: one `key = "value"` line per text.
+
+# channels.gamepad
+node.channels.gamepad.label = "Manette de jeu"
+node.channels.gamepad.description = "Lit les sticks, les gâchettes et les boutons d'une manette : canaux left_x, left_y, right_x, right_y, left_trigger, right_trigger, button_a, button_b, dpad_up... Les noms suivent la disposition Xbox."
+node.channels.gamepad.keywords = "manette, gamepad, joystick, contrôleur, xbox, playstation, stick, gâchette"
+node.channels.gamepad.param.device.label = "Manette (partie du nom, vide : toutes)"
+node.channels.gamepad.param.number.label = "Numéro parmi les manettes qui correspondent"
+node.channels.gamepad.param.deadzone.label = "Zone morte des sticks"
+node.channels.gamepad.info.connected = "Manette : {name}"
+node.channels.gamepad.info.unavailable = "Aucune manette correspondante"
+node.channels.gamepad.info.devices = "Manettes branchées : {list}"
+node.channels.gamepad.error.init = "lecture des manettes impossible : {e}"
+
+# channels.websocket_in
+node.channels.websocket_in.label = "Entrée WebSocket"
+node.channels.websocket_in.description = "Se connecte à un serveur WebSocket et publie en canaux les messages reçus, en JSON {{\"nom\": valeur}} ou en texte nom=valeur. Reconnexion automatique."
+node.channels.websocket_in.keywords = "websocket, réseau, web, json, serveur, entrée, pilotage"
+node.channels.websocket_in.param.url.label = "Adresse du serveur (ws://hôte:port)"
+node.channels.websocket_in.info.connected = "Connecté à {url}"
+node.channels.websocket_in.info.connecting = "Connexion à {url}..."
+node.channels.websocket_in.info.unreadable = "Messages sans canal lisible : {count}"
+
+# output.websocket
+node.output.websocket.label = "Sortie WebSocket"
+node.output.websocket.description = "Envoie les canaux de l'entrée en JSON à un serveur WebSocket, quand ils changent et à cadence bornée. Les canaux ressortent inchangés."
+node.output.websocket.keywords = "websocket, réseau, web, json, serveur, sortie, envoyer"
+node.output.websocket.param.active.label = "Actif"
+node.output.websocket.param.url.label = "Adresse du serveur (ws://hôte:port)"
+node.output.websocket.param.rate.label = "Cadence d'envoi maximale"
+node.output.websocket.info.sending = "Connecté à {url}, canaux envoyés : {count}"
+node.output.websocket.info.connecting = "Connexion à {url}..."
+node.output.websocket.info.stopped = "Envoi arrêté"
+
+# Shared by the WebSocket nodes
+websocket.error.url = "adresse WebSocket invalide : « {url} » (attendu : ws://hôte:port)"
+websocket.error.tls = "les connexions chiffrées (wss://) ne sont pas prises en charge, utiliser ws://"
+websocket.error.connect = "connexion à {url} impossible : {e}"
+websocket.error.lost = "connexion à {url} perdue : {e}"
+websocket.error.no_address = "hôte introuvable"
+websocket.error.closed = "fermée par le serveur"
+websocket.error.silent = "le serveur ne répond plus"
+
+# channels.http_in
+node.channels.http_in.label = "Entrée HTTP"
+node.channels.http_in.description = "Petit serveur HTTP pour piloter Projekt depuis un téléphone ou un script : POST /channels avec du JSON {{\"nom\": valeur}} change les canaux, GET /channels les lit."
+node.channels.http_in.keywords = "http, serveur, web, api, rest, téléphone, script, curl, réseau, pilotage"
+node.channels.http_in.param.port.label = "Port"
+node.channels.http_in.param.network.label = "Accessible depuis le réseau local (sans mot de passe)"
+node.channels.http_in.info.local = "http://127.0.0.1:{port}/channels (cette machine seulement)"
+node.channels.http_in.info.network = "Port {port}, ouvert au réseau local : http://<adresse de cette machine>:{port}/channels"
+node.channels.http_in.info.unreadable = "Requêtes sans canal lisible : {count}"
+node.channels.http_in.error.port = "port invalide : {port}"
+node.channels.http_in.error.forbidden_port = "le port {port} est réservé à Projekt"
+node.channels.http_in.error.bind = "impossible d'ouvrir le port {port} : {e}"
+node.channels.http_in.error.origin = "requête refusée : elle vient d'un autre site ou d'un autre hôte"
+node.channels.http_in.error.path = "adresse inconnue : seule /channels existe"
+node.channels.http_in.error.method = "méthode non prise en charge : GET ou POST"
+node.channels.http_in.error.body = "corps illisible : attendu du JSON {{\"nom\": valeur}} ou du texte nom=valeur"
+node.channels.http_in.error.too_large = "corps de requête trop grand"

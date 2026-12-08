@@ -74,6 +74,11 @@ impl ParamValue {
         }
     }
 
+    /// True if every numeric component is finite (always true for `Bool` and `Text`).
+    pub fn is_finite(&self) -> bool {
+        self.components().iter().all(|c| c.is_finite())
+    }
+
     /// Numeric components, for the range check.
     fn components(&self) -> Vec<f32> {
         match self {

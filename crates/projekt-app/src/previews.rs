@@ -186,7 +186,7 @@ impl ReductionPool {
 fn thumbnail_texture(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("projekt.thumbnail"),
-        size: wgpu::Extent3d { width: width, height: height, depth_or_array_layers: 1 },
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -314,7 +314,7 @@ pub fn reduction_steps(source: (u32, u32), target: (u32, u32)) -> Vec<(u32, u32)
 pub fn display_widths(g: &Graph, level: Option<NodeId>, nodes: &[NodeId]) -> Vec<f32> {
     let mut widths: HashMap<NodeId, f32> = HashMap::new();
     for n in nodes.iter().filter_map(|n| g.node(*n)).filter(|n| n.parent == level) {
-        let shown = if g.is_component(n.id) { crate::view::component_preview(g, n.id) } else { None };
+        let shown = if g.is_component(n.id) || g.is_replicator(n.id) { crate::view::component_preview(g, n.id) } else { None };
         for target in std::iter::once(n.id).chain(shown) {
             let w = widths.entry(target).or_default();
             *w = w.max(n.body_size()[0]);
@@ -373,6 +373,8 @@ impl Previews {
     }
 
     pub fn update(&mut self, engine: &Engine, graph: &Graph, rs: &RenderState) {
+        // Flattened view: the merged output of a replicator is a node of it.
+        let graph = graph.expanded();
         let mut renderer = rs.renderer.write();
         // Deleted nodes (or without texture): full texture and thumbnail released.
         let to_remove: Vec<NodeId> = self
