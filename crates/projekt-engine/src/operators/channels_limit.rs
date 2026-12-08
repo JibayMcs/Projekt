@@ -9,7 +9,7 @@ fn bounds(min: f32, max: f32) -> (f32, f32) {
 }
 
 /// Folds `value` into `[lo, hi]` according to `mode` (0: clamp, 1: loop, 2: mirror).
-fn fold(value: f32, lo: f32, hi: f32, mode: i32) -> f32 {
+pub(crate) fn fold(value: f32, lo: f32, hi: f32, mode: i32) -> f32 {
     let span = hi - lo;
     if span <= 0.0 {
         return lo;

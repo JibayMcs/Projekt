@@ -79,7 +79,10 @@ pub fn has_state(graph: &Graph) -> bool {
         match n.kind.as_str() {
             "texture.feedback" | "texture.datamosh" | "texture.particles" | "texture.time_cache" | "texture.optical_flow"
             | "channels.smoothing" | "channels.spring" | "channels.delay" | "channels.envelope" | "channels.trigger"
-            | "channels.counter" | "channels.beat" => true,
+            | "channels.counter" | "channels.beat" | "channels.timer" | "channels.speed" | "channels.lag"
+            | "channels.hold" => true,
+            // The phase only depends on the previous frames when the rate is modulated.
+            "channels.wave" => n.bindings.contains_key("frequency") || n.bindings.contains_key("tempo"),
             "texture.switch" | "channels.switch" => positive("fade"),
             "audio.analysis" | "texture.to_channels" => positive("smoothing"),
             // Scrolling history.
