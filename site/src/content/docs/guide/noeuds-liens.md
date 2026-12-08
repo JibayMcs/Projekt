@@ -39,6 +39,10 @@ Exemples réels :
 - **Bruit** : `scale`, `speed`, `seed`.
 - **Seuil** : `threshold`, `softness`, `low_color`, `high_color`.
 
+### Régler finement un nombre
+
+Un champ numérique se règle de deux façons : cliquez dedans pour taper la valeur, ou glissez la souris pour la faire varier. Pour un réglage précis, maintenez **Maj** pendant le glissement : la variation est dix fois plus fine. Quand la valeur n'est pas un nombre entier, le champ affiche au moins trois décimales.
+
 ## Les modulations : faire bouger un réglage
 
 Une **modulation** (on dit aussi une **liaison**) branche un paramètre sur un **canal**. Le paramètre se met alors à suivre ce canal : la musique, un oscillateur ou le temps le fait bouger tout seul.

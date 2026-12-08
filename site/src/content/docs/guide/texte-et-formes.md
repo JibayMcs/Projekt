@@ -22,6 +22,8 @@ Le nœud **Texte** (`texture.text`) affiche un texte, sur plusieurs lignes si be
 | `outline_width`, `outline_color` | le contour |
 | `shadow_offset`, `shadow_color` | l'ombre portée (invisible tant que sa couleur est transparente) |
 
+Pour choisir une police sur votre disque, cliquez sur **Parcourir…** à côté de `font` : le chemin est gardé relatif quand la police est dans le dossier du projet. Le bouton **Police intégrée** revient à la police par défaut. Vous pouvez aussi glisser un fichier de police sur un nœud Texte.
+
 Le fond est transparent : posez le texte sur une autre image avec un **Composite**.
 
 ## Forme

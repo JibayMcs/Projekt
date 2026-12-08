@@ -26,6 +26,7 @@ Si vous découvrez Projekt, suivez les trois premières pages dans l'ordre. Elle
 - [Canaux avancés](./canaux-avances/) : motifs, clés d'animation, ressort, clavier et souris.
 - [3D : formes, texte et matériaux](./3d-formes-texte-materiaux/) : lignes, texte en volume, fil de fer, occlusion.
 - [Caméra et carte HDMI](./camera-et-carte-hdmi/) : une webcam ou une carte d'acquisition en direct.
+- [Caméra 3D et cadrage](./camera-3d-et-cadrage/) : placer la caméra en volant ou en tournant autour, points de vue, images clés et roulis.
 - [Partager l'image : NDI, Spout, v4l2loopback](./partage-image/) : Resolume, OBS, visio.
 - [Enregistrer et exporter une vidéo](./enregistrer-exporter-video/) : en direct ou hors ligne.
 - [Sortie et performance](./sortie-performance/) : l'écran, le projecteur, la fluidité.

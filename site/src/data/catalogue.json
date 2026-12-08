@@ -2355,6 +2355,17 @@
           "label": "Fichier audio (source Fichier ; chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "mp3",
+              "wav",
+              "flac",
+              "ogg",
+              "m4a",
+              "aac"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -2443,6 +2454,17 @@
           "label": "Fichier audio (chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "mp3",
+              "wav",
+              "flac",
+              "ogg",
+              "m4a",
+              "aac"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -2856,7 +2878,8 @@
         "fov",
         "target_x",
         "target_y",
-        "target_z"
+        "target_z",
+        "roll"
       ],
       "description": "Canaux d'une caméra orbitale (position, cible) pour le rendu 3D.",
       "id": "channels.camera3d",
@@ -2918,6 +2941,17 @@
           "default": {
             "Float": 0.0
           },
+          "id": "roll",
+          "label": "Roulis (-180 à 180 degrés)",
+          "max": 180.0,
+          "min": -180.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
           "id": "target_x",
           "label": "Cible X",
           "max": 100.0,
@@ -2957,6 +2991,30 @@
           "min": -360.0,
           "type": "Float",
           "unit": "°/s"
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "views",
+          "label": "Points de vue",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "path",
+          "label": "Trajectoire",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
         }
       ]
     },
@@ -10213,6 +10271,13 @@
           "label": "Fichier (.gltf ou .glb ; chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "gltf",
+              "glb"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -10346,6 +10411,12 @@
           "label": "Fichier (.obj ; chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "obj"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -10505,6 +10576,18 @@
           "label": "Fichier (.ply, .xyz, .pts, .txt, .csv, .las, .laz ; chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "ply",
+              "xyz",
+              "pts",
+              "txt",
+              "csv",
+              "las",
+              "laz"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -10665,6 +10748,14 @@
           "label": "Fichier (.ply, .splat ou .spz ; chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "ply",
+              "splat",
+              "spz"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -14290,6 +14381,13 @@
           "label": "Police (fichier .ttf ou .otf)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "ttf",
+              "otf"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -14967,6 +15065,9 @@
           "label": "Dossier (relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "kind": "folder"
+          },
           "type": "Text",
           "unit": null
         },
@@ -18817,6 +18918,15 @@
           "label": "Fichier (PNG, JPEG, WebP ; chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "png",
+              "jpg",
+              "jpeg",
+              "webp"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -19636,6 +19746,17 @@
           "default": {
             "Float": 0.0
           },
+          "id": "roll",
+          "label": "Roulis (-180 à 180 degrés)",
+          "max": 180.0,
+          "min": -180.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
           "id": "target_x",
           "label": "Cible X",
           "max": 100.0,
@@ -19675,6 +19796,18 @@
           "min": -360.0,
           "type": "Float",
           "unit": "°/s"
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "views",
+          "label": "Points de vue",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
         },
         {
           "choices": [
@@ -21740,6 +21873,17 @@
           "default": {
             "Float": 0.0
           },
+          "id": "roll",
+          "label": "Roulis (-180 à 180 degrés)",
+          "max": 180.0,
+          "min": -180.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
           "id": "target_x",
           "label": "Cible X",
           "max": 100.0,
@@ -21779,6 +21923,18 @@
           "min": -360.0,
           "type": "Float",
           "unit": "°/s"
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "views",
+          "label": "Points de vue",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
         },
         {
           "choices": [
@@ -22290,6 +22446,17 @@
           "default": {
             "Float": 0.0
           },
+          "id": "roll",
+          "label": "Roulis (-180 à 180 degrés)",
+          "max": 180.0,
+          "min": -180.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
           "id": "target_x",
           "label": "Cible X",
           "max": 100.0,
@@ -22329,6 +22496,18 @@
           "min": -360.0,
           "type": "Float",
           "unit": "°/s"
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "views",
+          "label": "Points de vue",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
         },
         {
           "choices": [
@@ -23449,6 +23628,13 @@
           "label": "Fichier .srt ou .lrc (chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "srt",
+              "lrc"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -23572,6 +23758,13 @@
           "label": "Police (fichier .ttf ou .otf ; chemin relatif au projet, vide pour la police intégrée)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "ttf",
+              "otf"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -23931,6 +24124,13 @@
           "label": "Police (fichier .ttf ou .otf ; chemin relatif au projet, vide pour la police intégrée)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "ttf",
+              "otf"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
@@ -24820,6 +25020,17 @@
           "label": "Fichier vidéo (chemin relatif au projet)",
           "max": null,
           "min": null,
+          "path": {
+            "extensions": [
+              "mp4",
+              "mov",
+              "mkv",
+              "webm",
+              "avi",
+              "m4v"
+            ],
+            "kind": "file"
+          },
           "type": "Text",
           "unit": null
         },
