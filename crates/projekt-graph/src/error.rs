@@ -2,7 +2,7 @@
 
 use projekt_i18n::t;
 
-use crate::{CommentId, NodeId, PortType};
+use crate::{CommentId, NodeId, PortType, PresetId};
 
 /// Reason why a command or a load is rejected.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,6 +47,10 @@ pub enum GraphError {
     ExposureNotFound(String),
     LegacyFormat(u32),
     Json(String),
+    UnknownPreset(PresetId),
+    PresetExists(PresetId),
+    InconsistentPreset(PresetId),
+    InvalidFade(f32),
 }
 
 /// The message is the French text of the catalog (`error.graph.*`).
@@ -93,6 +97,10 @@ impl std::fmt::Display for GraphError {
             Self::ExposureNotFound(v) => t!("error.graph.exposure_not_found", v = v),
             Self::LegacyFormat(v) => t!("error.graph.legacy_format", v = v),
             Self::Json(v) => t!("error.graph.json", v = v),
+            Self::UnknownPreset(v) => t!("error.graph.unknown_preset", v = v.0),
+            Self::PresetExists(v) => t!("error.graph.preset_exists", v = v.0),
+            Self::InconsistentPreset(v) => t!("error.graph.inconsistent_preset", v = v.0),
+            Self::InvalidFade(v) => t!("error.graph.invalid_fade", v = v, max = crate::Cue::FADE_MAX),
         };
         f.write_str(&text)
     }

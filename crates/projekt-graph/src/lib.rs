@@ -15,6 +15,7 @@ mod registry;
 pub mod arrange;
 pub mod hands;
 pub mod resolution;
+pub mod show;
 mod types;
 
 // Files of `src/nodes/`: one module per file, discovered by build.rs.
@@ -30,6 +31,7 @@ pub use error::GraphError;
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
 pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, MAX_NUMBERED_INPUTS};
+pub use show::{Cue, FadeCurve, Preset, PresetId, PresetValues, Show, interpolate};
 pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};
 pub use types::{ParamDef, ParamKind, ParamValue, PortType, color_component_key, hash_param_map, hash_params, split_binding_key};
 

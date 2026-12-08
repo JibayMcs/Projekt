@@ -10,6 +10,7 @@ mod channels;
 mod commands;
 mod gpu_memory;
 mod history;
+mod presets;
 mod server;
 mod simulation;
 mod tools;
@@ -26,6 +27,7 @@ pub use catalog::{CATALOG_FORMAT, catalog_json, node_types};
 pub use channels::{ChannelValue, NodeChannels, channels_report, produces_channels};
 pub use commands::{BatchResult, CommandError, CreatedId, McpCommand, McpNode, McpPort, apply_commands, value_json};
 pub use gpu_memory::{MemoryEntry, gpu_memory_json, mb as memory_mb};
+pub use presets::{CueRequest, McpCue, curve_of, presets_json};
 pub use history::{REDO_REFUSED, UNDO_REFUSED, redo_from_mcp, undo_from_mcp};
 pub use simulation::{
     BPM_RANGE, Keys, LINK_SLOTS, LinkSlot, LinkSource, MAX_WARMUP, SLOT_CHANNELS, SimulationOptions, ValuesError, parse_values,
@@ -222,6 +224,11 @@ pub trait Host {
     fn subtitles(&mut self, _request: SubtitlesRequest) -> Result<Value, String> {
         Err("subtitle editing is not available in this instance".into())
     }
+    /// Plays a cue or recalls a preset (tool `recall_preset`), with its fade: one undoable step.
+    /// Returns a JSON summary. Unavailable by default.
+    fn cue(&mut self, _request: CueRequest) -> Result<Value, String> {
+        Err("presets cannot be recalled in this instance".into())
+    }
     /// GPU time measured per frame and per node (tool `get_performance`). Unavailable by default.
     fn performance(&mut self) -> Result<Value, String> {
         Err("performance measurement is not available in this instance".into())
@@ -264,6 +271,7 @@ pub enum Request {
     SnapshotAt(SnapshotRequest),
     Transport(TransportRequest),
     Subtitles(SubtitlesRequest),
+    Cue(CueRequest),
     Examples,
     Performance,
     NodeDetails(NodeId),
@@ -284,6 +292,7 @@ pub enum Response {
     SnapshotAt(Result<Vec<u8>, String>),
     Transport(Result<Value, String>),
     Subtitles(Result<Value, String>),
+    Cue(Result<Value, String>),
     Examples(Option<PathBuf>),
     Performance(Result<Value, String>),
     NodeDetails(Option<Value>),
@@ -391,6 +400,7 @@ fn respond(host: &mut dyn Host, m: Message) {
         Request::SnapshotAt(d) => Response::SnapshotAt(host.snapshot_at(d)),
         Request::Transport(d) => Response::Transport(host.transport(d)),
         Request::Subtitles(d) => Response::Subtitles(host.subtitles(d)),
+        Request::Cue(d) => Response::Cue(host.cue(d)),
         Request::Examples => Response::Examples(host.examples_folder()),
         Request::Performance => Response::Performance(host.performance()),
         Request::NodeDetails(node) => Response::NodeDetails(host.node_details(node)),

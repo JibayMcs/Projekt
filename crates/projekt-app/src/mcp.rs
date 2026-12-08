@@ -9,12 +9,13 @@
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use projekt_engine::cues::CueAction;
 use projekt_engine::{Engine, RollingTimes};
 use projekt_i18n::t;
 use projekt_graph::{NodeId, Origin};
 use projekt_link::{LinkSnapshot, SLOTS};
 use projekt_mcp::{
-    BatchResult, Bridge, CommandError, ErrorReport, GraphState, HistoryResult, Host, McpCommand, McpServer, NodeChannels, NodeError,
+    BatchResult, Bridge, CommandError, CueRequest, ErrorReport, GraphState, HistoryResult, Host, McpCommand, McpServer, NodeChannels, NodeError,
     PreviewRequest, PreviewState, Reply, SnapshotRequest, SubtitlesRequest, TransportRequest, apply_commands, bounded_png, channels_report, redo_from_mcp,
     start_with_wakeup, undo_from_mcp,
 };
@@ -134,6 +135,9 @@ pub struct McpHost<'a> {
     /// CPU times of the whole frames of the application (interface included), absent outside
     /// the application: `get_performance` then reports them as null.
     pub frame_times: Option<&'a RollingTimes>,
+    /// Cue player of the application, absent outside it: `recall_preset` then answers with an
+    /// error.
+    pub cues: Option<&'a mut crate::cues_panel::CuePanel>,
 }
 
 impl McpHost<'_> {
@@ -354,6 +358,27 @@ impl Host for McpHost<'_> {
         bounded_png(&image, request.max_size)
     }
 
+    /// Plays a cue or recalls a preset through the player of the application: one undoable step
+    /// marked as coming from the MCP.
+    fn cue(&mut self, request: CueRequest) -> Result<Value, String> {
+        let Some(panel) = self.cues.as_deref_mut() else { return Err("presets cannot be recalled in this instance".into()) };
+        let action = match request {
+            CueRequest::Next => CueAction::Next,
+            CueRequest::Previous => CueAction::Previous,
+            CueRequest::Go(i) => CueAction::Go(i),
+            CueRequest::Recall { preset, fade, curve } => CueAction::Recall { preset, fade, curve },
+        };
+        let played = self.project.history.with_origin(Origin::Mcp, |h| panel.trigger(h, action))?;
+        let status = panel.player.status(self.project.history.graph());
+        Ok(json!({
+            "played": played,
+            "current_cue": status.current,
+            "cue_count": status.count,
+            "fading": panel.fading(),
+            "revision": self.project.history.graph().revision(),
+        }))
+    }
+
     /// Transport command of an `audio.player` node, through the visible engine (evaluated node).
     fn transport(&mut self, request: TransportRequest) -> Result<Value, String> {
         let Some(engine) = self.engine.as_deref_mut() else { return Err(WITHOUT_GPU.into()) };
@@ -527,7 +552,7 @@ mod tests {
     }
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
-        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None }
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None, cues: None }
     }
 
     #[test]
