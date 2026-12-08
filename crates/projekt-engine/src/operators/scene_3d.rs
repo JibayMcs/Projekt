@@ -143,7 +143,8 @@ pub(crate) fn camera(ctx: &Context<'_>, aspect: f32) -> Camera {
         linked("target_y").unwrap_or_else(|| p.float("target_y")),
         linked("target_z").unwrap_or_else(|| p.float("target_z")),
     ];
-    Camera::orbit(target, distance, azimuth, elevation, fov, aspect)
+    let roll = linked("roll").unwrap_or_else(|| p.float("roll"));
+    Camera::orbit(target, distance, azimuth, elevation, fov, aspect).rolled(roll)
 }
 
 /// Number of columns and rows of the grid, clamped to 2..=512.

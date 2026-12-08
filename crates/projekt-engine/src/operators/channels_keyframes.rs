@@ -106,7 +106,7 @@ fn sample(keys: &[Key], t: f64) -> f32 {
     let eased = match a.interpolation {
         Interpolation::Constant => return a.v,
         Interpolation::Linear => u,
-        Interpolation::Smooth => u * u * (3.0 - 2.0 * u),
+        Interpolation::Smooth => projekt_graph::camera::smoothstep(u),
         Interpolation::Bezier => bezier(a.control, u),
     };
     a.v + (b.v - a.v) * eased

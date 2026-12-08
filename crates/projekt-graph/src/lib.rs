@@ -7,6 +7,7 @@
 //! Node kinds are declared one per file in `src/nodes/` (see
 //! `docs/ajouter-un-noeud.md`) and collected by [`Registry::builtin`].
 
+pub mod camera;
 pub mod component;
 pub mod replicator;
 mod error;

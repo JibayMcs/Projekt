@@ -154,6 +154,9 @@ pub struct ParamDef {
     /// Set when the value of a `Text` parameter is a file or folder path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathKind>,
+    /// Set for a value edited by a dedicated tool: the parameters panel does not show it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 impl ParamDef {
@@ -170,7 +173,14 @@ impl ParamDef {
             unit: None,
             choices: vec![],
             path: None,
+            hidden: false,
         }
+    }
+
+    /// Keeps the parameter out of the parameters panel (still saved, validated and writable).
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
     }
 
     /// `Text` parameter holding the path of a file with one of these extensions.
