@@ -22,6 +22,9 @@ mod headless;
 pub mod gpu_errors;
 mod gpu_timing;
 mod bindings;
+mod pass_cache;
+mod image_request;
+pub use image_request::ImageRequest;
 pub mod material;
 // Point clouds and Gaussian splats: splat data model, unified point editing, PLY reader.
 pub mod splats;
@@ -848,6 +851,8 @@ impl Engine {
         let mut cpu_nodes = self.cpu.frame_list();
         let mut encoder =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("projekt.frame") });
+        // The previous frame is submitted: the cached pass resources can be written again.
+        self.resources.passes.begin_frame(|id| self.states.contains_key(&id));
         self.collect_gpu();
         // GPU measurement started at the first recomputed node only: a frame that is entirely
         // reused places no marker and submits nothing.
@@ -1109,6 +1114,8 @@ impl Engine {
             if let Some(error) = pollster::block_on(memory_scope.pop()) {
                 let mark = OutOfMemory { signature, epoch: self.memory_epoch };
                 fail_out_of_memory(&mut state, &self.device, id, &error, mark);
+                // The cached bind groups must not keep alive textures that are being freed.
+                self.resources.passes.clear();
                 // Changed: downstream nodes see the lost texture and their version moves.
                 changed = true;
             }
@@ -1211,69 +1218,19 @@ impl Engine {
         Ok((l, h, output))
     }
 
-    /// Reads a node's texture on the CPU as RGBA8. Linear values are clamped to [0, 1] then
-    /// quantized to 8 bits (no sRGB conversion).
+    /// Reads a node's texture on the CPU as RGBA8, waiting for the GPU: for offline rendering
+    /// and tests only. A running interface uses [`Engine::request_rgba8`].
     pub fn read_rgba8(&self, node: NodeId) -> Result<image::RgbaImage, EngineError> {
+        let mut request = self.request_rgba8(node)?;
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| EngineError::Read(e.to_string()))?;
+        request.try_take().unwrap_or_else(|| Err(EngineError::Read("the GPU did not map the buffer".into())))
+    }
+
+    /// Submits the copy of a node's current texture and returns at once: the image is collected
+    /// a frame or more later with [`ImageRequest::try_take`].
+    pub fn request_rgba8(&self, node: NodeId) -> Result<ImageRequest, EngineError> {
         let t = self.node_texture(node).ok_or(EngineError::NoTexture(node))?;
-        let (l, h) = (t.width, t.height);
-        let pixel_bytes = match t.format {
-            TextureFormat::Rgba16Float => 8,
-            TextureFormat::Rgba8 => 4,
-        };
-        let row_bytes = l * pixel_bytes;
-        let aligned_row = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("projekt.readback"),
-            size: (aligned_row * h) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_texture_to_buffer(
-            t.texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(aligned_row),
-                    rows_per_image: Some(h),
-                },
-            },
-            wgpu::Extent3d { width: l, height: h, depth_or_array_layers: 1 },
-        );
-        self.queue.submit(Some(enc.finish()));
-        let (tx, rx) = std::sync::mpsc::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r);
-        });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| EngineError::Read(e.to_string()))?;
-        rx.recv()
-            .map_err(|e| EngineError::Read(e.to_string()))?
-            .map_err(|e| EngineError::Read(e.to_string()))?;
-        let data = buffer.slice(..).get_mapped_range().map_err(|e| EngineError::Read(e.to_string()))?;
-        let mut img = image::RgbaImage::new(l, h);
-        for y in 0..h {
-            let row = &data[(y * aligned_row) as usize..][..row_bytes as usize];
-            for x in 0..l {
-                let px = &row[(x * pixel_bytes) as usize..][..pixel_bytes as usize];
-                let rgba = match t.format {
-                    TextureFormat::Rgba8 => [px[0], px[1], px[2], px[3]],
-                    TextureFormat::Rgba16Float => {
-                        let c = |i: usize| {
-                            let f = f16_to_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]));
-                            (f.clamp(0.0, 1.0) * 255.0).round() as u8
-                        };
-                        [c(0), c(1), c(2), c(3)]
-                    }
-                };
-                img.put_pixel(x, y, image::Rgba(rgba));
-            }
-        }
-        drop(data);
-        buffer.unmap();
-        Ok(img)
+        Ok(ImageRequest::submit(&self.device, &self.queue, t))
     }
 }
 

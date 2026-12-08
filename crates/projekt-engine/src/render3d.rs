@@ -9,6 +9,7 @@
 use crate::gpu_state::DEPTH_FORMAT;
 use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
 use crate::fullscreen::clean_error;
+use crate::pass_cache::SlotList;
 
 /// 4x4 column-major matrix (`m[column][row]`), like `mat4x4<f32>` in WGSL: `bytemuck`
 /// copies it as is into a uniform buffer.
@@ -279,6 +280,17 @@ impl Render3dPipeline {
         draw: &Draw<'_>,
     ) {
         let binding = bind_group(device, &self.layout, &self.types, bindings);
+        self.record(encoder, target, &binding, draw);
+    }
+
+    /// The bind group of a draw, reused from the next slot of `slots`.
+    pub(crate) fn bind(&self, slots: &mut SlotList, device: &wgpu::Device, queue: &wgpu::Queue, bindings: &[Binding<'_>]) -> wgpu::BindGroup {
+        assert_eq!(self.types.len(), bindings.len(), "number of bindings differs from the pipeline's");
+        slots.bind(device, queue, &self.layout, bindings)
+    }
+
+    /// Like [`draw`](Self::draw), with a bind group of [`bind`](Self::bind).
+    pub(crate) fn record(&self, encoder: &mut wgpu::CommandEncoder, target: &Target3d<'_>, binding: &wgpu::BindGroup, draw: &Draw<'_>) {
         let [r, g, b, a] = target.background.map(f64::from);
         let depth = self.depth.then(|| wgpu::RenderPassDepthStencilAttachment {
             view: target.depth.expect("this pipeline needs a depth buffer"),
@@ -298,19 +310,7 @@ impl Render3dPipeline {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &binding, &[]);
-        for (i, t) in draw.vertices.iter().enumerate() {
-            pass.set_vertex_buffer(i as u32, t.slice(..));
-        }
-        let instances = 0..draw.instance_count.max(1);
-        match draw.indices {
-            Some((buffer, n)) => {
-                pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..n, 0, instances);
-            }
-            None => pass.draw(0..draw.vertex_count, instances),
-        }
+        self.draw_bound(&mut pass, binding, draw);
     }
 }
 
@@ -375,8 +375,13 @@ impl Render3dPipeline {
     /// Draws into an already open pass (see [`ScenePass::open`]).
     pub fn draw_into(&self, device: &wgpu::Device, pass: &mut wgpu::RenderPass<'_>, bindings: &[Binding<'_>], draw: &Draw<'_>) {
         let binding = bind_group(device, &self.layout, &self.types, bindings);
+        self.draw_bound(pass, &binding, draw);
+    }
+
+    /// Like [`draw_into`](Self::draw_into), with a bind group of [`bind`](Self::bind).
+    pub(crate) fn draw_bound(&self, pass: &mut wgpu::RenderPass<'_>, binding: &wgpu::BindGroup, draw: &Draw<'_>) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &binding, &[]);
+        pass.set_bind_group(0, binding, &[]);
         for (i, t) in draw.vertices.iter().enumerate() {
             pass.set_vertex_buffer(i as u32, t.slice(..));
         }
@@ -402,8 +407,14 @@ impl Render3dPipeline {
         offset: u64,
     ) {
         let binding = bind_group(device, &self.layout, &self.types, bindings);
+        self.draw_indirect_bound(pass, &binding, indirect, offset);
+    }
+
+    /// Like [`draw_indirect_into`](Self::draw_indirect_into), with a bind group of
+    /// [`bind`](Self::bind).
+    pub(crate) fn draw_indirect_bound(&self, pass: &mut wgpu::RenderPass<'_>, binding: &wgpu::BindGroup, indirect: &wgpu::Buffer, offset: u64) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &binding, &[]);
+        pass.set_bind_group(0, binding, &[]);
         pass.draw_indirect(indirect, offset);
     }
 }

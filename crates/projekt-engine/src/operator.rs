@@ -11,6 +11,7 @@ use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue, hash_p
 use crate::compute::ComputePipeline;
 use crate::input::InputFrame;
 use crate::geometry::Geometry;
+use crate::pass_cache::PassCache;
 use crate::bindings::{Binding, BindingKind};
 use crate::fullscreen::{FullscreenPipeline, Uniforms};
 use crate::render3d::{Target3d, Render3dConfig, Draw, Render3dPipeline};
@@ -307,6 +308,8 @@ pub struct Resources {
     pipelines: HashMap<(String, wgpu::TextureFormat), Result<Rc<FullscreenPipeline>, String>>,
     pipelines_compute: HashMap<String, Result<Rc<ComputePipeline>, String>>,
     pipelines_3d: HashMap<(String, wgpu::TextureFormat), Result<Rc<Render3dPipeline>, String>>,
+    /// Uniform buffers and bind groups of the passes, reused from one frame to the next.
+    pub(crate) passes: PassCache,
     /// Keyboard and mouse state of the frame, read through [`Context::input_frame`].
     pub(crate) input: InputFrame,
     /// Offline rendering (video export): the clock of [`Context::now`] is the project time.
@@ -335,7 +338,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now() }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now() }
     }
 }
 
@@ -537,7 +540,9 @@ impl<'a> Context<'a> {
         uniforms: &Uniforms,
         textures: &[&wgpu::TextureView],
     ) {
-        pipeline.draw(self.device, self.encoder, &self.resources.sampler, target, uniforms, textures);
+        let resources = &mut *self.resources;
+        let slots = resources.passes.node(self.node);
+        pipeline.draw(self.device, self.queue, self.encoder, slots, &resources.sampler, target, uniforms, textures);
     }
 
     /// Compute pipeline cached under `key`: compiled on the first request (`source` is only
@@ -561,7 +566,8 @@ impl<'a> Context<'a> {
 
     /// Encodes a compute pass of `groups` workgroups.
     pub fn compute(&mut self, pipeline: &ComputePipeline, bindings: &[Binding<'_>], groups: [u32; 3]) {
-        pipeline.execute(self.device, self.encoder, bindings, groups);
+        let binding = pipeline.bind(self.resources.passes.node(self.node), self.device, self.queue, bindings);
+        pipeline.record(self.encoder, &binding, groups);
     }
 
     /// 3D rendering pipeline cached under `key` (and the format of `config`).
@@ -587,7 +593,8 @@ impl<'a> Context<'a> {
         bindings: &[Binding<'_>],
         draw: &Draw<'_>,
     ) {
-        pipeline.draw(self.device, self.encoder, target, bindings, draw);
+        let binding = pipeline.bind(self.resources.passes.node(self.node), self.device, self.queue, bindings);
+        pipeline.record(self.encoder, target, &binding, draw);
     }
 
     /// Creates a work texture (intermediate passes, previous image...), usable as a target and
