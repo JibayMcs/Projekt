@@ -7,7 +7,7 @@ fn definition() -> NodeKindDef {
     with_preview(
         new_node("geometry.text")
             .with_param(ParamDef::new("text", ParamValue::Text("Projekt".into())))
-            .with_param(ParamDef::new("font", ParamValue::Text(String::new())))
+            .with_param(ParamDef::new("font", ParamValue::Text(String::new())).file(&["ttf", "otf"]))
             .with_param(float_param("size", 1.0, 0.001, 1000.0))
             .with_param(float_param("depth", 0.25, 0.0001, 1000.0))
             .with_param(float_param("bevel", 0.02, 0.0, 1000.0))

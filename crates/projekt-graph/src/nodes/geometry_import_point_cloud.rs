@@ -7,7 +7,7 @@ use crate::{NodeKindDef, ParamDef, ParamValue, define_node};
 fn definition() -> NodeKindDef {
     with_preview(
         new_node("geometry.import_point_cloud")
-            .with_param(ParamDef::new("file", ParamValue::Text(String::new())))
+            .with_param(ParamDef::new("file", ParamValue::Text(String::new())).file(&["ply", "xyz", "pts", "txt", "csv", "las", "laz"]))
             .with_param(ParamDef::new("center", ParamValue::Bool(true)))
             .with_param(ParamDef::new("normalize", ParamValue::Bool(true)))
             .with_param(float_param("size", 1.0, 0.0001, 10000.0))

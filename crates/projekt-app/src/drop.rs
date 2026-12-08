@@ -1,11 +1,12 @@
 //! Drag and drop of files from the file manager: the file type (its
 //! extension, and for `.ply` its header) gives the node to create, at the point where the file
-//! is dropped. `.txt` and `.csv` are left out: too many other files use these extensions (the
-//! point cloud node still reads them, chosen with "Browse...").
+//! is dropped. Dropped on an existing node, a file fills the path parameter that accepts it.
+//! `.txt` and `.csv` create nothing: too many other files use these extensions (the point cloud
+//! node still reads them, chosen with "Browse..." or dropped on it).
 
 use std::path::{Path, PathBuf};
 
-use projekt_graph::component;
+use projekt_graph::{Graph, NodeId, component, registry};
 
 /// What a dropped file becomes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,7 @@ const AUDIO: &[&str] = &["mp3", "wav", "flac", "ogg", "m4a", "aac"];
 const GLTF: &[&str] = &["gltf", "glb"];
 const POINT_CLOUD: &[&str] = &["las", "laz", "xyz", "pts"];
 const SPLATS: &[&str] = &["splat", "spz"];
+const SUBTITLES: &[&str] = &["srt", "lrc"];
 
 /// Decides what a file becomes from its extension (case-insensitive). A `.ply` file is read
 /// (header only) to tell Gaussian splats from a point cloud or a mesh.
@@ -50,6 +52,8 @@ pub fn classify(path: &Path) -> Option<Drop> {
         Some(Drop::Node("geometry.import_point_cloud"))
     } else if SPLATS.contains(&ext) {
         Some(Drop::Node("geometry.import_splats"))
+    } else if SUBTITLES.contains(&ext) {
+        Some(Drop::Node("texture.subtitles"))
     } else {
         None
     }
@@ -63,6 +67,20 @@ fn ply_kind(path: &Path) -> &'static str {
     } else {
         "geometry.import_point_cloud"
     }
+}
+
+/// Parameter filled by dropping `path` on the node `node`: the first of its path parameters
+/// that accepts it and is not in `taken` (already filled by the same drop). On a component,
+/// its exposed parameters are looked at. Returns the node that owns the parameter.
+pub fn target_param(g: &Graph, node: NodeId, path: &Path, is_folder: bool, taken: &[(NodeId, String)]) -> Option<(NodeId, String)> {
+    let accepts = |owner: NodeId, p: &projekt_graph::ParamDef| {
+        p.path.as_ref().is_some_and(|k| k.accepts(path, is_folder)) && !taken.iter().any(|(n, id)| *n == owner && *id == p.id)
+    };
+    if g.is_component(node) {
+        return g.exposed_params(node).into_iter().find(|(_, n, p)| accepts(*n, p)).map(|(_, n, p)| (n, p.id));
+    }
+    let def = registry().get(&g.node(node)?.kind)?;
+    def.params.iter().find(|p| accepts(node, p)).map(|p| (node, p.id.clone()))
 }
 
 /// Sentence describing what dropping these files will create (overlay while hovering).
@@ -182,6 +200,41 @@ mod tests {
             path_for_project(Path::new("/elsewhere/v.mp4"), None),
             "/elsewhere/v.mp4"
         );
+    }
+
+    #[test]
+    fn a_file_dropped_on_a_node_targets_the_parameter_that_accepts_it() {
+        let mut h = projekt_graph::History::new(Graph::new());
+        let mut add = |kind: &str| {
+            let cmd = h.graph().add_command(kind, [0.0, 0.0], None).unwrap();
+            h.apply(cmd).unwrap().created.unwrap()
+        };
+        let text = add("texture.text");
+        let subtitles = add("texture.subtitles");
+        let output = add("output.file");
+        let cloud = add("geometry.import_point_cloud");
+        let color = add("texture.color");
+        let g = h.graph().clone();
+        let target = |node: NodeId, path: &str, folder: bool| target_param(&g, node, Path::new(path), folder, &[]);
+        assert_eq!(target(text, "/f/a.TTF", false), Some((text, "font".into())));
+        assert_eq!(target(subtitles, "/f/a.otf", false), Some((subtitles, "font".into())));
+        assert_eq!(target(subtitles, "/f/a.lrc", false), Some((subtitles, "file".into())));
+        assert_eq!(target(output, "/f/renders", true), Some((output, "folder".into())));
+        assert_eq!(target(cloud, "/f/a.csv", false), Some((cloud, "file".into())));
+        assert_eq!(target(output, "/f/a.mp4", false), None);
+        assert_eq!(target(text, "/f/a.png", false), None);
+        assert_eq!(target(color, "/f/a.ttf", false), None);
+        assert_eq!(target(NodeId(9999), "/f/a.ttf", false), None);
+        // A parameter already filled by this drop is not filled twice.
+        assert_eq!(target_param(&g, text, Path::new("/f/b.ttf"), false, &[(text, "font".into())]), None);
+    }
+
+    #[test]
+    fn subtitle_files_create_a_subtitles_node() {
+        for name in ["a.srt", "a.LRC"] {
+            assert_eq!(classify(Path::new(name)), Some(Drop::Node("texture.subtitles")), "{name}");
+        }
+        assert_eq!(classify(Path::new("a.ttf")), None);
     }
 
     #[test]

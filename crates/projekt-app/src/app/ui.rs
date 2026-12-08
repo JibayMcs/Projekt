@@ -515,8 +515,49 @@ impl App {
         }
     }
 
-    /// Dropped files: the file type gives the node, created at the drop point.
-    pub(super) fn drop_files(&mut self, paths: Vec<PathBuf>, origin: [f32; 2]) {
+    /// Fills the path parameters of the node under the screen point `p` with the dropped files
+    /// it accepts, as one history entry. Returns the files left over.
+    fn drop_on_node(&mut self, paths: Vec<PathBuf>, p: egui::Pos2) -> Vec<PathBuf> {
+        let Some(node) = self.lasso.node_at(p) else { return paths };
+        let folder = self.project.path.as_deref().and_then(Path::parent);
+        let g = self.project.history.graph();
+        let mut taken: Vec<(NodeId, String)> = Vec::new();
+        let mut commands = Vec::new();
+        let mut rest = Vec::new();
+        for path in paths {
+            let Some((owner, param)) = drop::target_param(g, node, &path, path.is_dir(), &taken) else {
+                rest.push(path);
+                continue;
+            };
+            // The file of an audio analysis is only read from the File source.
+            if param == "file" && g.node(owner).is_some_and(|n| n.kind == "audio.analysis") {
+                let source = ParamValue::Int(crate::audio_diagnostics::SOURCE_FILE);
+                commands.push(Command::SetParam { node: owner, param: "source".into(), value: source });
+            }
+            let value = ParamValue::Text(drop::path_for_project(&path, folder));
+            commands.push(Command::SetParam { node: owner, param: param.clone(), value });
+            taken.push((owner, param));
+        }
+        if !commands.is_empty() {
+            match apply(&mut self.project.history, Command::Batch(commands), None) {
+                Ok(_) => {
+                    self.selection_manual = vec![node];
+                    self.selection = vec![node];
+                    self.notify(Level::Success, projekt_i18n::t!("toast.drop.param_set"));
+                }
+                Err(e) => self.notify(Level::Error, e),
+            }
+        }
+        rest
+    }
+
+    /// Dropped files: on a node that accepts them they fill its parameter, otherwise the file
+    /// type gives the node, created at the drop point. `on` is the pointer on screen, if known.
+    pub(super) fn drop_files(&mut self, paths: Vec<PathBuf>, origin: [f32; 2], on: Option<egui::Pos2>) {
+        let paths = match on {
+            Some(p) => self.drop_on_node(paths, p),
+            None => paths,
+        };
         let positions = drop::positions(origin, paths.len());
         let mut created = Vec::new();
         let mut ignored = 0;
@@ -626,8 +667,24 @@ impl App {
                 .collect()
         });
         if !dropped.is_empty() {
-            let origin = self.point_drop(ctx);
-            self.drop_files(dropped, origin);
+            self.pending_drop = Some((dropped, Instant::now()));
+        }
+        // The system gives no pointer position during a file drag: when it is unknown at the drop,
+        // the first one received just after is awaited, to know which node was aimed at.
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        if let Some((_, since)) = &self.pending_drop {
+            if pointer.is_none() && since.elapsed() < DROP_POINTER_WAIT {
+                ctx.request_repaint();
+            } else if let Some((paths, _)) = self.pending_drop.take() {
+                let origin = self.point_drop(ctx);
+                // Only a node actually visible under the pointer: not covered by a window.
+                let on = pointer.filter(|p| {
+                    self.tab == Tab::Editor
+                        && self.rect_editor.contains(*p)
+                        && ctx.layer_id_at(*p).is_none_or(|l| l.order == egui::Order::Background)
+                });
+                self.drop_files(paths, origin, on);
+            }
         }
     }
 

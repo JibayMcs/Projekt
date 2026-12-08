@@ -672,6 +672,10 @@ impl Tools {
                         if !pd.choices.is_empty() {
                             o["choices"] = json!(pd.choices);
                         }
+                        // The value is the path of a file (with these extensions) or a folder.
+                        if let Some(path) = &pd.path {
+                            o["path"] = json!(path);
+                        }
                         if let Some(l) = n.bindings.get(&pd.id) {
                             o["modulation"] = modulation_json(l);
                         }

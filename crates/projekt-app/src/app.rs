@@ -14,7 +14,7 @@ use egui::{
 use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
 use projekt_graph::arrange;
-use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, ParamValue, PortType, registry, resolution};
+use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, PathKind, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod ui;
@@ -50,6 +50,10 @@ use crate::toasts::{Level, Toasts};
 use crate::view::{self, Search, View};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
+/// Answer of a "Browse..." dialog: nodes, parameter, chosen path (`None`: cancelled).
+type BrowseResult = (Vec<NodeId>, String, Option<PathBuf>);
+/// Longest wait for the pointer position after files are dropped.
+const DROP_POINTER_WAIT: Duration = Duration::from_millis(300);
 
 pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -333,8 +337,11 @@ pub struct App {
     transition: Option<bool>,
     /// Largest node id seen: a larger node is a new node (it takes the focus).
     max_id_known: u64,
-    /// "Browse..." dialog in progress: expected result (node, parameter, chosen file).
-    browse: Option<Receiver<(NodeId, String, Option<PathBuf>)>>,
+    /// "Browse..." dialog in progress: expected result (nodes, parameter, chosen path).
+    browse: Option<Receiver<BrowseResult>>,
+    /// Dropped files waiting for the pointer position (none is known during the drag), and since
+    /// when.
+    pending_drop: Option<(Vec<PathBuf>, Instant)>,
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
@@ -450,6 +457,7 @@ impl App {
             transition: None,
             max_id_known: u64::MAX,
             browse: None,
+            pending_drop: None,
             lines_tree: Vec::new(),
             rect_up: None,
             rect_source_audio: None,
@@ -2382,7 +2390,7 @@ impl App {
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
         let mut exposures: Vec<Command> = Vec::new();
-        let mut browse: Option<String> = None;
+        let mut browse: Option<(String, PathKind)> = None;
         // Exposable parameters: those of a computed node contained in a component.
         let parent = node.parent.filter(|_| !def.structural);
         let exposes: BTreeMap<String, String> = parent
@@ -2562,20 +2570,17 @@ impl App {
                         crate::camera_input::list_widget(ui, n, p, &current, &device, !bound)
                     } else {
                         let mut request = false;
-                        let r = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner;
-                        if request {
-                            browse = Some(p.id.clone());
+                        // Its own ids: the text being typed in a field never moves to another node.
+                        let r = ui
+                            .push_id((n.0, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner)
+                            .inner;
+                        if request && let Some(kind) = &p.path {
+                            browse = Some((p.id.clone(), kind.clone()));
                         }
                         r
                     };
                     if let Some(mut new) = new {
-                        // A file path under the project folder is kept relative.
-                        if p.id == "file"
-                            && let ParamValue::Text(t) = &mut new
-                            && let Some(d) = self.engine.project_folder()
-                        {
-                            *t = projekt_engine::files::relativize(t, d);
-                        }
+                        relativize_value(p, &mut new, self.engine.project_folder());
                         if let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture) {
                             errors.push(e);
                         }
@@ -2625,8 +2630,8 @@ impl App {
                     });
             }
         });
-        if let Some(param) = browse {
-            self.launch_browse(n, &param, &node.kind);
+        if let Some((param, kind)) = browse {
+            self.launch_browse(vec![n], &param, kind);
         }
         for cmd in exposures {
             if let Err(e) = apply(&mut self.project.history, cmd, None) {
@@ -2683,37 +2688,46 @@ impl App {
         }
     }
 
-    /// Opens the file dialog (system portal) in a thread: the UI does not
+    /// Opens the file or folder dialog (system portal) in a thread: the UI does not
     /// freeze. The result is picked up by [`Self::receive_file_chosen`].
-    fn launch_browse(&mut self, n: NodeId, param: &str, kind: &str) {
+    fn launch_browse(&mut self, nodes: Vec<NodeId>, param: &str, kind: PathKind) {
         if self.browse.is_some() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
         let folder = self.engine.project_folder().map(Path::to_path_buf);
-        let extensions = extensions_file(kind);
         let param = param.to_string();
         std::thread::spawn(move || {
-            let mut d = rfd::FileDialog::new().set_title(projekt_i18n::t!("file.dialog.choose"));
+            let title = match &kind {
+                PathKind::File { .. } => projekt_i18n::t!("file.dialog.choose"),
+                PathKind::Folder => projekt_i18n::t!("file.dialog.choose_folder"),
+            };
+            let mut d = rfd::FileDialog::new().set_title(title);
             if let Some(folder) = folder {
                 d = d.set_directory(folder);
             }
-            if !extensions.is_empty() {
-                d = d.add_filter(projekt_i18n::t!("file.dialog.supported"), extensions);
-            }
-            d = d.add_filter(projekt_i18n::t!("file.dialog.all"), &["*"]);
-            let _ = tx.send((n, param, d.pick_file()));
+            let chosen = match kind {
+                PathKind::File { extensions } => {
+                    if !extensions.is_empty() {
+                        d = d.add_filter(projekt_i18n::t!("file.dialog.supported"), &extensions);
+                    }
+                    d.add_filter(projekt_i18n::t!("file.dialog.all"), &["*"]).pick_file()
+                }
+                PathKind::Folder => d.pick_folder(),
+            };
+            let _ = tx.send((nodes, param, chosen));
         });
         self.browse = Some(rx);
     }
 
-    /// Applies the file chosen in the "Browse..." dialog (relative to the project if possible).
+    /// Applies the path chosen in the "Browse..." dialog (relative to the project if possible),
+    /// as one history entry.
     fn receive_file_chosen(&mut self) {
         let Some(rx) = &self.browse else { return };
-        let (n, param, path) = match rx.try_recv() {
+        let (nodes, param, path) = match rx.try_recv() {
             Ok(r) => r,
             Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => (NodeId(0), String::new(), None),
+            Err(TryRecvError::Disconnected) => (Vec::new(), String::new(), None),
         };
         self.browse = None;
         let Some(path) = path else { return };
@@ -2721,7 +2735,8 @@ impl App {
         if let Some(d) = self.engine.project_folder() {
             text = projekt_engine::files::relativize(&text, d);
         }
-        if let Err(e) = sync::set(&mut self.project.history, n, &param, ParamValue::Text(text), self.gesture) {
+        let commands = nodes.into_iter().map(|node| Command::SetParam { node, param: param.clone(), value: ParamValue::Text(text.clone()) }).collect();
+        if let Err(e) = apply(&mut self.project.history, Command::Batch(commands), None) {
             self.report(e);
         }
     }
@@ -2753,6 +2768,7 @@ impl App {
             return;
         }
         let mut changes: Vec<(String, ParamValue)> = Vec::new();
+        let mut browse: Option<(String, PathKind)> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.common")).strong()).id_salt("common").default_open(true).show(ui, |ui| {
                 for p in common {
@@ -2760,8 +2776,16 @@ impl App {
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
                     let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
-                    let mut ignore = false;
-                    if let Some(v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut ignore)).inner {
+                    let mut request = false;
+                    let new = ui
+                        .push_id((ids, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut request)).inner)
+                        .inner;
+                    // The dialog offers what the first node accepts.
+                    if request && let Some(kind) = &p.path {
+                        browse = Some((p.id.clone(), kind.clone()));
+                    }
+                    if let Some(mut v) = new {
+                        relativize_value(p, &mut v, self.engine.project_folder());
                         changes.push((p.id.clone(), v));
                     }
                     if different {
@@ -2780,6 +2804,9 @@ impl App {
         }
         for e in errors {
             self.report(e);
+        }
+        if let Some((param, kind)) = browse {
+            self.launch_browse(ids.to_vec(), &param, kind);
         }
     }
 
@@ -2828,6 +2855,7 @@ impl App {
         }
         let mut errors = vec![];
         let mut hide = vec![];
+        let mut browse: Option<(NodeId, String, PathKind)> = None;
         egui::ScrollArea::vertical().id_salt("exposes").max_height(ui.available_height() - 120.0).show(ui, |ui| {
             for (name, node, pd) in &exposes {
                 let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
@@ -2836,10 +2864,15 @@ impl App {
                 let mut displayed = pd.clone();
                 displayed.label = name.clone();
                 ui.push_id((node.0, &pd.id), |ui| {
-                    if let Some(v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, &displayed, &current, bound.then_some("canal"), &mut false)).inner
-                        && let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture)
-                    {
-                        errors.push(e);
+                    let mut request = false;
+                    if let Some(mut v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, &displayed, &current, bound.then_some("canal"), &mut request)).inner {
+                        relativize_value(pd, &mut v, self.engine.project_folder());
+                        if let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture) {
+                            errors.push(e);
+                        }
+                    }
+                    if request && let Some(kind) = &pd.path {
+                        browse = Some((*node, pd.id.clone(), kind.clone()));
                     }
                     if ui.small_button(projekt_i18n::t!("panel.component.hide")).clicked() {
                         hide.push(name.clone());
@@ -2848,6 +2881,9 @@ impl App {
                 ui.add_space(4.0);
             }
         });
+        if let Some((node, param, kind)) = browse {
+            self.launch_browse(vec![node], &param, kind);
+        }
         for name in hide {
             if let Err(e) = apply(&mut self.project.history, Command::HideParam { component: c, name }, None) {
                 errors.push(e);
@@ -3499,7 +3535,8 @@ impl eframe::App for App {
             let dropped = gui_test.drop_request();
             if !dropped.is_empty() {
                 let origin = self.point_drop(&ctx);
-                self.drop_files(dropped, origin);
+                let on = ctx.input(|i| i.pointer.latest_pos()).filter(|p| self.rect_editor.contains(*p));
+                self.drop_files(dropped, origin, on);
             }
         }
         self.remember_layout(&ctx);
@@ -3729,37 +3766,80 @@ fn label_param(ui: &mut egui::Ui, label: &str, module: Option<&str>) {
     }
 }
 
+/// Value change per point dragged in a numeric field, from the range of the parameter: fine
+/// enough to set hundredths on a range of -100 to 100 with Shift (egui divides the speed by 10).
+fn drag_speed(range: Option<(f32, f32)>) -> f64 {
+    match range {
+        Some((a, b)) => (f64::from(b - a) / 2000.0).clamp(0.0001, 1.0),
+        None => 0.01,
+    }
+}
+
+/// Precise numeric field of a parameter: typed with the keyboard or dragged (Shift: 10 times
+/// finer), with at least 3 decimals when the value is not a whole number.
+fn drag_float(value: &mut f32, range: Option<(f32, f32)>) -> egui::DragValue<'_> {
+    let decimals = if value.fract() == 0.0 { 0 } else { 3 };
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(decimals).max_decimals(6);
+    match range {
+        Some((a, b)) => field.range(a..=b),
+        None => field,
+    }
+}
+
 /// Numeric fields of equal width across the line (Vec2, Vec3).
-fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32]) -> bool {
+fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>) -> bool {
     let n = values.len() as f32;
     let width = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(40.0);
     ui.horizontal(|ui| {
         values
             .iter_mut()
-            .map(|c| ui.add_sized([width, ui.spacing().interact_size.y], egui::DragValue::new(c).speed(0.01)).changed())
+            .map(|c| ui.add_sized([width, ui.spacing().interact_size.y], drag_float(c, range)).changed())
             .fold(false, |a, b| a | b)
     })
     .inner
 }
 
-/// The parameter is a file path ("Browse..." button).
-fn is_path(p: &ParamDef) -> bool {
-    p.id == "file"
+/// A path under the project folder is kept relative, so the project stays movable.
+fn relativize_value(p: &ParamDef, value: &mut ParamValue, project_folder: Option<&Path>) {
+    if p.path.is_some()
+        && let ParamValue::Text(t) = value
+        && let Some(d) = project_folder
+    {
+        *t = projekt_engine::files::relativize(t, d);
+    }
 }
 
-/// Extensions offered by the "Browse..." dialog according to the node type.
-fn extensions_file(kind: &str) -> &'static [&'static str] {
-    match kind {
-        "texture.image" => &["png", "jpg", "jpeg", "webp"],
-        "texture.video" => &["mp4", "mov", "mkv", "webm", "avi", "m4v"],
-        "audio.player" => &["mp3", "wav", "flac", "ogg", "m4a", "aac"],
-        "audio.analysis" => &["mp3", "wav", "flac", "ogg"],
-        "geometry.import_gltf" => &["gltf", "glb"],
-        "geometry.import_obj" => &["obj"],
-        "geometry.import_point_cloud" => &["ply", "xyz", "pts", "txt", "csv", "las", "laz"],
-        "geometry.import_splats" => &["ply", "splat", "spz"],
-        _ => &[],
-    }
+/// Field of a file or folder path, with its "Browse..." button; a font also has a button to go
+/// back to the built-in one (empty path). The field stays editable (typing, copy and paste).
+fn field_path(ui: &mut egui::Ui, p: &ParamDef, text: &mut String, browse: &mut bool) -> bool {
+    let font = p.id == "font";
+    let hint = match &p.path {
+        Some(PathKind::Folder) => projekt_i18n::t!("file.dialog.choose_folder"),
+        _ => projekt_i18n::t!("file.dialog.choose"),
+    };
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(hint).clicked() {
+                *browse = true;
+            }
+            let mut reset = false;
+            if font {
+                let button = egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE);
+                reset = ui.add_enabled(!text.is_empty(), button).on_hover_text(projekt_i18n::t!("param.path.builtin_font_tooltip")).clicked();
+            }
+            let mut field = egui::TextEdit::singleline(text).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY);
+            if font {
+                field = field.hint_text(projekt_i18n::t!("param.path.builtin_font"));
+            }
+            let changed = ui.add(field).changed();
+            if reset {
+                text.clear();
+            }
+            changed || reset
+        })
+        .inner
+    })
+    .inner
 }
 
 /// Control of a parameter (label above, slider or field across the panel width).
@@ -3778,14 +3858,25 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
     let result = match current {
         ParamValue::Float(v) => {
             let mut x = *v;
-            let r = match range {
+            let changed = match range {
+                // Slider for the coarse setting, precise field on its right.
                 Some((a, b)) => {
-                    ui.spacing_mut().slider_width = width;
-                    ui.add(egui::Slider::new(&mut x, a..=b).suffix(suffix))
+                    let field_width = 72.0 + 7.0 * suffix.chars().count() as f32;
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let size = [field_width, ui.spacing().interact_size.y];
+                            let field = ui.add_sized(size, drag_float(&mut x, range).suffix(suffix)).changed();
+                            ui.spacing_mut().slider_width = ui.available_width().max(60.0);
+                            let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
+                            field || slider
+                        })
+                        .inner
+                    })
+                    .inner
                 }
-                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).speed(0.01).suffix(suffix)),
+                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], drag_float(&mut x, None).suffix(suffix)).changed(),
             };
-            r.changed().then_some(ParamValue::Float(x))
+            changed.then_some(ParamValue::Float(x))
         }
         ParamValue::Int(v) if !p.choices.is_empty() => {
             let mut x = *v;
@@ -3819,11 +3910,11 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x).then_some(ParamValue::Vec2(x))
+            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x).then_some(ParamValue::Vec3(x))
+            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Color(v) => {
             let mut x = *v;
@@ -3831,19 +3922,8 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
         }
         ParamValue::Text(t) => {
             let mut x = t.clone();
-            if is_path(p) {
-                // File path: field and "Browse..." button side by side.
-                let change = ui
-                    .horizontal(|ui| {
-                        let width = (ui.available_width() - 104.0).max(60.0);
-                        let r = ui.add(egui::TextEdit::singleline(&mut x).margin(crate::theme::FIELD_MARGIN).desired_width(width));
-                        if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(projekt_i18n::t!("file.dialog.choose")).clicked() {
-                            *browse = true;
-                        }
-                        r.changed()
-                    })
-                    .inner;
-                change.then_some(ParamValue::Text(x))
+            if p.path.is_some() {
+                field_path(ui, p, &mut x, browse).then_some(ParamValue::Text(x))
             } else if p.id == "keys" {
                 // Keys of `channels.keyframes`: JSON text and its small curve editor.
                 let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
@@ -4063,6 +4143,32 @@ mod tests {
         assert_eq!(input_source("alsa_output.absent.monitor", &list, equivalent_test), None);
         // Known equivalent but absent from the current list: still unavailable.
         assert_eq!(input_source("alsa_output.usb.monitor", &list[..1], equivalent_test), None);
+    }
+
+    #[test]
+    fn only_path_parameters_are_made_relative_to_the_project() {
+        let param = |kind: &str, id: &str| registry().get(kind).and_then(|d| d.param(id)).unwrap();
+        let folder = Some(Path::new("/projets/live"));
+        let relative = |kind: &str, id: &str, text: &str, folder: Option<&Path>| {
+            let mut v = ParamValue::Text(text.into());
+            relativize_value(param(kind, id), &mut v, folder);
+            v
+        };
+        let text = |s: &str| ParamValue::Text(s.into());
+        assert_eq!(relative("texture.text", "font", "/projets/live/fonts/a.ttf", folder), text("fonts/a.ttf"));
+        assert_eq!(relative("output.file", "folder", "/projets/live/renders", folder), text("renders"));
+        assert_eq!(relative("output.file", "folder", "/autre/renders", folder), text("/autre/renders"));
+        assert_eq!(relative("texture.text", "font", "/projets/live/a.ttf", None), text("/projets/live/a.ttf"));
+        assert_eq!(relative("texture.text", "text", "/projets/live/a", folder), text("/projets/live/a"));
+    }
+
+    #[test]
+    fn the_drag_speed_follows_the_range() {
+        // -100 to 100: a tenth per point, a hundredth with Shift.
+        assert!((drag_speed(Some((-100.0, 100.0))) - 0.1).abs() < 1e-9);
+        assert!(drag_speed(Some((0.0, 1.0))) < 0.001);
+        assert_eq!(drag_speed(Some((-100_000.0, 100_000.0))), 1.0);
+        assert_eq!(drag_speed(None), 0.01);
     }
 
     #[test]

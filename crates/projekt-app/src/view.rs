@@ -535,6 +535,11 @@ impl Lasso {
         self.nodes.push((id, rect));
     }
 
+    /// Node displayed at the screen point `p`, the one drawn last (on top) if several overlap.
+    pub fn node_at(&self, p: egui::Pos2) -> Option<NodeId> {
+        self.nodes.iter().rev().find(|(_, r)| r.contains(p)).map(|(id, _)| *id)
+    }
+
     /// View to keep while a gesture lasts (`None` outside a gesture).
     pub fn held_view(&self) -> Option<TSTransform> {
         self.view

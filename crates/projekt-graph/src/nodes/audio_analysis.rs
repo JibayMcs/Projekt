@@ -22,7 +22,7 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new(
             "file",
             ParamValue::Text(String::new()),
-        ))
+        ).file(&["mp3", "wav", "flac", "ogg", "m4a", "aac"]))
         .with_param(ParamDef::new("playing", ParamValue::Bool(true)))
         .with_param(ParamDef::new("loop", ParamValue::Bool(true)))
         .with_param(ParamDef::new(
