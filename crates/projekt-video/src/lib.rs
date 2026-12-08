@@ -14,6 +14,8 @@ pub mod cache;
 pub use cache::{DEFAULT_CACHE_BYTES, FrameCache};
 /// Live capture from cameras and capture cards (always compiled, ffmpeg not needed).
 pub mod camera;
+/// Screen and window capture (always compiled, ffmpeg not needed).
+pub mod screen;
 #[cfg(feature = "ffmpeg")]
 pub mod decoder;
 /// Video file writing: codecs, encoders, PNG sequences, recording thread (docs/export-video.md).

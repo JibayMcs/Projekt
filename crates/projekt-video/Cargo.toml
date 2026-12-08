@@ -24,15 +24,27 @@ image.workspace = true
 # Camera capture (`camera` module): V4L2 ioctls written by hand (no bindgen) on Linux.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "=0.2.191"
+# Screen and window capture (`screen` module): X11 protocol in pure Rust (no libxcb), with the
+# MIT-SHM, RandR and XFixes extensions. Already in the tree through the egui/winit stack.
+x11rb = { version = "=0.13.2", default-features = false, features = ["shm", "randr", "xfixes"] }
 
 # Camera capture on Windows: Media Foundation interfaces. The MF functions themselves are loaded
-# at run time (LoadLibrary), so projekt.exe imports no extra DLL.
+# at run time (LoadLibrary), so projekt.exe imports no extra DLL. Screen capture (`screen`
+# module): DXGI Desktop Duplication, Direct3D 11 staging textures, GDI and PrintWindow.
 [target.'cfg(windows)'.dependencies]
 windows = { version = "=0.62.2", features = [
     "Win32_Foundation",
     "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_LibraryLoader",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [[bin]]
