@@ -125,6 +125,7 @@ fn server_exposes_the_tools_and_goes_through_history() {
             settings: None,
             code_windows: None,
             frame_times: None,
+            cues: None,
         };
         server.bridge.process_one(&mut host, Duration::from_millis(10));
     };

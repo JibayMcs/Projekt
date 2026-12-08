@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use projekt_graph::{Binding, Command, History, NodeId, Origin, ParamKind, ParamValue, registry};
+use projekt_graph::{Binding, Command, History, NodeId, Origin, ParamKind, ParamValue, Preset, PresetId, registry};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -94,6 +94,19 @@ pub enum McpCommand {
     ExposeParam { component: McpNode, node: McpNode, param: String, name: Option<String> },
     /// Removes an exposed parameter from the component (the inner parameter does not change).
     HideParam { component: McpNode, name: String },
+    /// Captures the current parameter values of `nodes` (a component brings its whole content)
+    /// as a new preset named `name`.
+    CapturePreset { name: String, nodes: Vec<McpNode> },
+    /// Captures the current values again into an existing preset (same nodes), keeping its name.
+    UpdatePreset { preset: u64 },
+    /// Renames a preset.
+    RenamePreset { preset: u64, name: String },
+    /// Removes a preset and the cues that recall it.
+    RemovePreset { preset: u64 },
+    /// Moves a preset to position `index` of the list (from 0).
+    MovePreset { preset: u64, index: usize },
+    /// Replaces the whole cue list, in playing order.
+    SetCues { cues: Vec<crate::presets::McpCue> },
 }
 
 /// Node created by a batch.
@@ -191,6 +204,10 @@ pub fn value_json(v: &ParamValue) -> Value {
         ParamValue::Color(a) => serde_json::json!(a),
         ParamValue::Text(t) => Value::String(t.clone()),
     }
+}
+
+fn existing_preset(h: &History, id: u64) -> Result<Preset, String> {
+    h.graph().show().preset(PresetId(id)).cloned().ok_or_else(|| format!("unknown preset: {id} (see list_presets)"))
 }
 
 fn param_kind(h: &History, node: NodeId, param: &str) -> Option<ParamKind> {
@@ -300,6 +317,26 @@ fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
         }],
         McpCommand::HideParam { component, name } => {
             vec![Command::HideParam { component: n(component)?, name: name.clone() }]
+        }
+        McpCommand::CapturePreset { name, nodes } => {
+            let nodes = nodes.iter().map(n).collect::<Result<Vec<NodeId>, String>>()?;
+            vec![Command::CapturePreset { name: name.clone(), nodes }]
+        }
+        McpCommand::UpdatePreset { preset } => {
+            let mut p = existing_preset(h, *preset)?;
+            let nodes: Vec<NodeId> = p.component.map_or_else(|| p.values.keys().copied().collect(), |c| vec![c]);
+            p.values = h.graph().capture_values(&nodes);
+            vec![Command::UpdatePreset { preset: p }]
+        }
+        McpCommand::RenamePreset { preset, name } => {
+            let mut p = existing_preset(h, *preset)?;
+            p.name = name.clone();
+            vec![Command::UpdatePreset { preset: p }]
+        }
+        McpCommand::RemovePreset { preset } => vec![Command::RemovePreset { id: PresetId(*preset) }],
+        McpCommand::MovePreset { preset, index } => vec![Command::MovePreset { id: PresetId(*preset), index: *index }],
+        McpCommand::SetCues { cues } => {
+            vec![Command::SetCues { cues: cues.iter().map(|c| c.to_cue()).collect::<Result<_, _>>()? }]
         }
         McpCommand::ArrangeNodes { component, nodes } => {
             let level = component.as_ref().map(n).transpose()?;

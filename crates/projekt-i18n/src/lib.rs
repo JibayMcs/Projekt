@@ -76,6 +76,7 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_dmx", include_str!("../locales/fr/nodes_dmx.toml")),
         ("nodes_network", include_str!("../locales/fr/nodes_network.toml")),
         ("nodes_channels_td_time", include_str!("../locales/fr/nodes_channels_td_time.toml")),
+        ("nodes_cues", include_str!("../locales/fr/nodes_cues.toml")),
     ],
 }];
 

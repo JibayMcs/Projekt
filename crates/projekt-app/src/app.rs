@@ -339,6 +339,8 @@ pub struct App {
     rect_up: Option<Rect>,
     /// "Audio source" list of the panel, captured for the test helper (`None` outside tests).
     rect_source_audio: Option<Rect>,
+    /// Presets and cues: player and window.
+    cues: crate::cues_panel::CuePanel,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
 }
@@ -503,6 +505,7 @@ impl App {
             pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
+            cues: Default::default(),
             show_costs: true,
             ableton_edit: None,
             channel_input: Default::default(),
@@ -794,6 +797,7 @@ impl App {
 
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
+        self.cues.reset();
         self.previews.clear(&self.rs);
         // Another document: its revisions, node ids and pins have nothing to do with the last one's.
         self.content = (u64::MAX, 0);
@@ -913,6 +917,7 @@ impl App {
                 settings: Some(&mut self.settings),
                 code_windows: Some(&mut self.code_windows),
                 frame_times: Some(&self.frame_times),
+                cues: Some(&mut self.cues),
             };
             let n = mcp.bridge.process(&mut host);
             (host.project_replaces, n)
@@ -1759,6 +1764,8 @@ impl App {
                     .on_hover_text(projekt_i18n::t!("menu.view.gpu_cost.tooltip"));
                 ui.checkbox(&mut self.window_performance, projekt_i18n::t!("menu.view.performance_panel.label"))
                     .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
+                ui.checkbox(&mut self.cues.open, projekt_i18n::t!("menu.view.cues_panel.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.cues_panel.tooltip"));
                 ui.separator();
                 for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
                     if ui.button(t).clicked() {
@@ -3374,6 +3381,10 @@ impl eframe::App for App {
             to_evaluate.extend(needs.animated.iter().copied());
         }
         self.engine.set_input(self.channel_input.frame());
+        // Cues asked by the `channels.cue` nodes, then the values of the fade for this frame.
+        for e in self.cues.frame(&mut self.project.history, &mut self.engine) {
+            self.report(e);
+        }
         match self.engine.evaluate(self.project.history.graph(), time, &to_evaluate) {
             Ok(r) => evaluated += r.recomputed.len(),
             Err(e) => self.report(e.to_string()),
@@ -3474,6 +3485,13 @@ impl eframe::App for App {
         self.remember_layout(&ctx);
         self.show_window_ableton(&ctx);
         self.show_window_performance(&ctx);
+        {
+            let selection = self.nodes_selected();
+            let level = self.level();
+            for e in self.cues.window(&ctx, &mut self.project.history, &selection, level) {
+                self.report(e);
+            }
+        }
         {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref());
