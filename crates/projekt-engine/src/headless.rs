@@ -50,7 +50,8 @@ pub fn new_headless() -> Result<Headless, EngineError> {
 }
 
 /// True when the windowless adapter is a software renderer (for example lavapipe on a CI
-/// runner without GPU): timing budgets are meaningless there.
+/// runner without GPU): timing budgets are meaningless there. Used by the cost tests only.
+#[cfg(test)]
 pub fn adapter_is_software() -> bool {
     new_headless().is_ok_and(|h| h.info.device_type == wgpu::DeviceType::Cpu)
 }

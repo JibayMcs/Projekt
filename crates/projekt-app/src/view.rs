@@ -1061,7 +1061,7 @@ impl SnarlViewer<NodeId> for View<'_> {
             let side = r.rect.height();
             let right = ui.min_rect().right().max(r.rect.right() + side);
             let place = Rect::from_center_size(egui::pos2(right - side / 2.0, r.rect.center().y), vec2(side, side));
-            let button = ui.interact(place, ui.id().with(("open_code", id.0)), egui::Sense::click());
+            let button = ui.interact(place, ui.scope_id().with(("open_code", id.0)), egui::Sense::click());
             let color = if button.hovered() { Color32::WHITE } else { theme::TEXT_HEADER };
             if button.hovered() {
                 ui.painter().rect_filled(place.expand(side * 0.1), side * 0.2, Color32::from_black_alpha(40));

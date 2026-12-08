@@ -752,7 +752,7 @@ mod tests {
     #[test]
     fn find_steps_keep_the_focus_in_the_query_field() {
         let ctx = egui::Context::default();
-        let id = Id::new("code");
+        let id = Id::unique("code");
         let mut text = String::from("let a = 1;\nlet b = a + a;\n");
         let mut editor = CodeEditor { find: Some(Find { query: "a".into(), focus_query: true, ..Default::default() }), ..Default::default() };
         frame(&ctx, &mut editor, &mut text, id, vec![]);
