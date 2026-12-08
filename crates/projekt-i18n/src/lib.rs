@@ -56,6 +56,7 @@ pub static LANGUAGES: &[Language] = &[Language {
         ("nodes_p2_materials", include_str!("../locales/fr/nodes_p2_materials.toml")),
         ("nodes_p2_channels_signal", include_str!("../locales/fr/nodes_p2_channels_signal.toml")),
         ("nodes_p2_channels_routing", include_str!("../locales/fr/nodes_p2_channels_routing.toml")),
+        ("nodes_channels_td_routing", include_str!("../locales/fr/nodes_channels_td_routing.toml")),
         ("nodes_optical_flow", include_str!("../locales/fr/nodes_optical_flow.toml")),
         ("nodes_camera", include_str!("../locales/fr/nodes_camera.toml")),
         ("nodes_share", include_str!("../locales/fr/nodes_share.toml")),
