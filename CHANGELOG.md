@@ -4,6 +4,12 @@ Format : une section `## [X.Y.Z] - AAAA-MM-JJ` par version. Le script `scripts/r
 refuse de publier une version sans section ici, et la CI reprend cette section comme notes
 de la release.
 
+## [0.11.1] - 2026-12-08
+
+### Corrections
+- **Leap Motion** : Projekt ne se ferme plus dès qu'une main apparaît au-dessus du capteur. Testé sur un Leap Motion Controller d'origine avec le service Ultraleap 5.17 sous Linux (95 images par seconde).
+- Guide **Mains et gestes** : règle udev à ajouter quand le pilote webcam de Linux réclame le capteur en même temps que le service Ultraleap.
+
 ## [0.11.0] - 2026-12-08
 
 Cette version ouvre Projekt au pilotage de spectacle (cues, lumières, manettes, réseau), enrichit la 3D et ajoute des nœuds pour les canaux, les images et la structure des projets. Chaque sujet a sa page dans le guide.

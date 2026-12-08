@@ -87,6 +87,14 @@ sudo systemctl restart ultraleap-hand-tracking-service
 
 Débranchez puis rebranchez le capteur.
 
+Le pilote webcam du noyau (`uvcvideo`) peut aussi réclamer le capteur en même temps que le service : `dmesg` affiche alors « interface 0 claimed by uvcvideo while 'leapd' sets config », et le service finit par ne plus l'ouvrir (« Failed to open LMC »). Cette règle l'en détache sans toucher à vos webcams :
+
+```sh
+echo 'ACTION=="bind", SUBSYSTEM=="usb", DRIVER=="uvcvideo", ATTRS{idVendor}=="f182", ATTRS{idProduct}=="0003", RUN+="/bin/sh -c '"'"'echo -n %k > /sys/bus/usb/drivers/uvcvideo/unbind'"'"'"' \
+  | sudo tee -a /etc/udev/rules.d/99-leapmotion.rules
+sudo udevadm control --reload-rules
+```
+
 ### Vérifier avec le panneau de contrôle Ultraleap
 
 Lancez le panneau de contrôle (dans le menu des applications, ou avec `ultraleap-hand-tracking-control-panel`). Il doit voir le capteur et afficher vos mains. Tant que ce n'est pas le cas, Projekt ne les verra pas non plus. Si le service ne répond pas :
