@@ -34,6 +34,8 @@ pub mod points;
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
 pub mod deform_gpu;
+// Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
+pub mod dmx;
 pub mod ply;
 // Hand tracking: shared model, channels, gestures, skeleton and demo of the hand sources.
 pub mod hands;
