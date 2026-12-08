@@ -25,11 +25,14 @@ de projet nommé `synthetic` se désigne par `./synthetic`.
 | `--bpm <tempo>` | celui de la scène, sinon 120 | tempo du transport simulé |
 | `--link-slot <slot>=<stem\|JSON>` | analyse constante à 0,5 | contenu d'un slot Projekt Link, comme pour `--snapshot` |
 | `--warmup <s>` | 2 | secondes jouées avant la mesure |
+| `--preview-mode <all\|output\|hover\|frozen>` | `all` | mode d'aperçu de l'éditeur dont la charge est mesurée |
 
 ### Ce qui est mesuré
 
-- La charge du mode d'aperçus « tous » : chaque image évalue tous les nœuds du projet, sorties
-  comprises.
+- La charge de l'éditeur dans le mode de `--preview-mode`. Par défaut « tous » : chaque image
+  évalue tous les nœuds du projet, sorties comprises. Les autres modes reprennent la sélection de
+  l'éditeur (`preview_modes::needs`), tous les nœuds à l'écran, sans sélection, survol ni
+  épingle : « sortie seule », « au survol » et « figés » évaluent alors les mêmes nœuds.
 - Le temps avance de 1/60 s par image, quel que soit le coût réel des images : deux mesures
   évaluent les mêmes instants. Un transport Ableton simulé joue.
 - Le travail GPU d'une image est attendu avant la suivante : les images ne s'empilent pas.
@@ -151,3 +154,48 @@ avant et après alternés (charge moyenne de 4 à 11) :
 L'évaluation baisse de 75 % sur la scène synthétique et de 15 % sur le clip, où les courbes sont
 plus petites. Le coût hors nœuds (évaluation moins nœuds) passe d'environ 4,9 à 0,7 ms et de 2,4
 à 1,2 ms. Les mêmes nœuds sont recalculés.
+
+## Mode « Figés » : rien ne se calcule hors des sorties
+
+En « Figés », seuls sont calculés les chaînes des sorties (projecteur, partages) et les aperçus
+épinglés. Ce qui y échappait, et la règle désormais :
+
+- un nœud visible sans image restait calculé à chaque image tant que sa texture manquait (relais
+  sans source, par exemple). Une première image est maintenant demandée jusqu'à ce que le nœud
+  soit calculé et que rien en amont n'attende de données (`Operator::ready`), 10 s au plus
+  (`preview_modes::FirstImages`), puis plus tant que le graphe ne change pas ;
+- les miniatures des sorties étaient animées : seules les épinglées le sont ;
+- une miniature sans réduction utile (petite texture, fort zoom) montrait la texture du nœud, donc
+  bougeait avec lui : une miniature fixe est toujours une copie ;
+- déplacer ou redimensionner un nœud refaisait toutes les miniatures : il faut désormais un
+  changement de ce qui est rendu (`preview_modes::content_key`) ;
+- l'outil MCP `get_errors` évaluait tous les nœuds : en « Figés », seulement ceux qu'aucune
+  évaluation n'a parcourus depuis le dernier changement du graphe. `snapshot` évalue toujours le
+  nœud demandé, une fois par appel.
+
+Une miniature recréée (zoom qui change sa taille, nœud qui revient à l'écran, graphe modifié)
+reprend l'image courante du nœud, puis reste fixe.
+
+Mesuré le 8 décembre 2026 sur la machine de la référence, médiane de 3 mesures par mode, modes
+alternés, machine très chargée (charge moyenne de 19 à 28) : comparer les modes entre eux, pas
+avec les tableaux précédents. L'interface et les miniatures ne sont pas mesurées.
+
+| Scène synthétique (102 nœuds) | tous | sortie seule | au survol | figés |
+|---|---|---|---|---|
+| Nœuds recalculés par image | 99 | 76 | 76 | 76 |
+| Évaluation CPU, moyenne (ms) | 2,58 | 1,24 | 1,26 | 1,22 |
+| Évaluation CPU, p95 (ms) | 3,62 | 1,57 | 1,62 | 1,85 |
+| dont dans les nœuds (ms) | 1,05 | 0,52 | 0,53 | 0,51 |
+| GPU par image (ms) | 0,92 | 0,83 | 0,84 | 0,83 |
+
+| Clip (129 nœuds) | tous | sortie seule | au survol | figés |
+|---|---|---|---|---|
+| Nœuds recalculés par image | 123 | 93 | 93 | 93 |
+| Évaluation CPU, moyenne (ms) | 7,65 | 2,20 | 2,07 | 2,15 |
+| Évaluation CPU, p95 (ms) | 11,26 | 3,45 | 3,50 | 3,76 |
+| dont dans les nœuds (ms) | 5,43 | 1,05 | 0,98 | 1,00 |
+| GPU par image (ms) | 2,48 | 1,84 | 1,91 | 1,85 |
+
+Le clip n'a aucune branche morte : ses 129 nœuds alimentent une sortie. Les 93 nœuds recalculés en
+« Figés » sont ceux dont l'image change ; l'écart avec « tous » vient surtout des aperçus tournants
+des géométries, que personne ne regarde.

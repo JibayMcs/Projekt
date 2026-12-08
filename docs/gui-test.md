@@ -280,10 +280,11 @@ configuration (`apercu.txt` dans le dossier de configuration de Projekt). Par d�
 | Tous en temps réel (`tous`) | tous les nœuds | tous les aperçus visibles |
 | Sortie seule (`sortie`) | sorties (et leurs dépendances), visionneuse | sorties, nœuds épinglés |
 | Au survol (`survol`) | sorties | sorties, nœud survolé, sélection, épinglés |
-| Figés (`fige`) | sorties | sorties, épinglés |
+| Figés (`fige`) | sorties | épinglés |
 
 - Un aperçu non animé garde sa dernière image. Un aperçu sans image encore (premier affichage) est
-  calculé une fois.
+  calculé jusqu'à l'avoir (10 s au plus s'il attend des données), puis plus tant que le graphe ne
+  change pas. En Figés, aucune miniature ne bouge hors des épinglées, y compris celles des sorties.
 - Épingle : la case « Aperçu en temps réel » du panneau de paramètres garde un nœud animé dans les
   modes Sortie seule et Figés (session seulement, non sauvegardée).
 - Pause (bouton « Pause » ou Espace) : le temps du projet est gelé ; les nœuds temporels ne changent

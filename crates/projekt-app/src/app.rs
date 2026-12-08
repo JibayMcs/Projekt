@@ -39,7 +39,7 @@ use crate::gpu;
 use crate::binding;
 use crate::mcp::{self, McpHost, Mcp};
 use crate::layout::Layout;
-use crate::preview_modes::{self, PreviewMode, PreviewSettings, Situation};
+use crate::preview_modes::{self, FirstImages, PERIOD_PREVIEWS, PreviewMode, PreviewSettings, Situation};
 use crate::master::{self, Effect, Remote};
 use crate::project::{Configuration, Project, save_document, put_scene};
 use crate::recent::{self, Recent, RowAction};
@@ -50,9 +50,6 @@ use crate::toasts::{Level, Toasts};
 use crate::view::{self, Search, View};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
-/// Refresh period of the animated previews (30 fps). Projector outputs, and depending on the mode
-/// the viewer, are computed every frame; the other previews only at this rate.
-const PERIOD_PREVIEWS: Duration = Duration::from_millis(33);
 
 pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<(), String> {
     let options = eframe::NativeOptions {
@@ -207,6 +204,12 @@ pub struct App {
     previews_revision: u64,
     previews_nodes: Vec<NodeId>,
     previews_widths: Vec<u32>,
+    /// `preview_modes::content_key` of the graph, with the revision it was computed at.
+    content: (u64, u64),
+    /// [`App::content`] key of the last update of the previews: a new one redoes all thumbnails.
+    previews_content: u64,
+    /// Visible previews still waiting for their first image.
+    first_images: FirstImages,
     /// `PROJEKT_PREVIEWS=all`: old behavior (everything evaluated every frame, full-resolution
     /// textures), to compare `PROJEKT_PROFILE=1` measurements.
     previews_all: bool,
@@ -433,6 +436,9 @@ impl App {
             previews_revision: u64::MAX,
             previews_nodes: Vec::new(),
             previews_widths: Vec::new(),
+            content: (u64::MAX, 0),
+            previews_content: 0,
+            first_images: FirstImages::default(),
             previews_all: std::env::var("PROJEKT_PREVIEWS").is_ok_and(|v| v == "all"),
             pinned: BTreeSet::new(),
             search_tree: String::new(),
@@ -542,7 +548,6 @@ impl App {
         self.notify(level, text);
     }
 
-    /// Nodes evaluated every frame: projector outputs and nodes without a Texture output.
     /// Does the node produce a texture (hence a preview)? Value and channel nodes do not.
     fn produces_texture(&self, n: NodeId) -> bool {
         self.project
@@ -550,11 +555,6 @@ impl App {
             .graph()
             .node(n)
             .is_some_and(|x| registry().get(&x.kind).is_some_and(|k| k.outputs.iter().any(|p| p.type_ == PortType::Texture)))
-    }
-
-    /// Preview waiting for its first computation: texture node, with neither texture nor error.
-    fn awaits_image(&self, n: NodeId) -> bool {
-        self.produces_texture(n) && self.engine.texture(n).is_none() && self.engine.error(n).is_none()
     }
 
     /// Preview mode chosen by the user (toolbar, MCP): remembered in the configuration.
@@ -795,6 +795,11 @@ impl App {
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
         self.previews.clear(&self.rs);
+        // Another document: its revisions, node ids and pins have nothing to do with the last one's.
+        self.content = (u64::MAX, 0);
+        self.previews_revision = u64::MAX;
+        self.first_images = FirstImages::default();
+        self.pinned.clear();
         self.mirror.reset();
         self.node_cache = view::NodeCache::default();
         // The windows were closed (and committed) before the replacement, see `close_code_windows`.
@@ -3334,19 +3339,27 @@ impl eframe::App for App {
         let mut outputs = self.nodes_output();
         outputs.extend(self.project.history.graph().nodes().filter(|n| crate::share_input::SENDING_KINDS.contains(&n.kind.as_str())).map(|n| n.id));
         let visible = if old { Vec::new() } else { self.nodes_a_preview() };
-        let without_image: Vec<NodeId> = if old { Vec::new() } else { visible.iter().copied().filter(|n| self.awaits_image(*n)).collect() };
-        let hover = self.hover.filter(|n| self.project.history.graph().node(*n).is_some());
+        let graph = self.project.history.graph();
+        let revision = graph.revision();
+        if self.content.0 != revision {
+            self.content = (revision, preview_modes::content_key(graph));
+        }
+        let content = self.content.1;
+        let without_image = if old { Vec::new() } else { self.first_images.pending(graph, &self.engine, &visible, content, now) };
+        // A deleted node (selected, pinned) is not asked to the engine, which would refuse the frame.
+        let hover = self.hover.filter(|n| graph.node(*n).is_some());
+        let selection: Vec<NodeId> = self.selection.iter().copied().filter(|n| graph.node(*n).is_some()).collect();
+        let pinned: BTreeSet<NodeId> = self.pinned.iter().copied().filter(|n| graph.node(*n).is_some()).collect();
         let needs = preview_modes::needs(&Situation {
             mode: if old { PreviewMode::All } else { self.settings.mode },
             all: &ids,
             outputs: &outputs,
             visible: &visible,
             without_image: &without_image,
-            selection: &self.selection,
+            selection: &selection,
             hover,
-            pinned: &self.pinned,
+            pinned: &pinned,
         });
-        let revision = self.project.history.graph().revision();
         let scale = self.transform.scaling * ctx.pixels_per_point();
         let px: Vec<f32> = crate::previews::display_widths(self.project.history.graph(), self.level(), &visible).iter().map(|w| w * scale).collect();
         let widths: Vec<u32> = px.iter().map(|p| (p.max(1.0).ceil() as u32).next_power_of_two()).collect();
@@ -3367,14 +3380,16 @@ impl eframe::App for App {
         }
         if previews_due {
             if !old {
-                // Graph change: all visible thumbnails are redone; otherwise only the animated
-                // ones and those whose size changed (the others keep their last frame).
-                let complete = revision != self.previews_revision;
-                let refresh: Vec<NodeId> = if complete { visible.clone() } else { needs.animated.iter().copied().collect() };
-                self.previews.reduce(&mut self.engine, &self.rs, &visible, &refresh, &px);
+                // Change of what is rendered (not a mere move): all visible thumbnails are redone;
+                // otherwise only the animated ones, those that just stopped being animated (their
+                // last frame) and those whose size changed (the others keep their last frame).
+                let complete = content != self.previews_content;
+                let refresh: Vec<NodeId> = if complete { visible.clone() } else { needs.animated.union(&self.previews_animated).copied().collect() };
+                self.previews.reduce(&mut self.engine, &self.rs, &visible, &refresh, &needs.animated, &px);
             }
             self.previews_maj = now;
             self.previews_revision = revision;
+            self.previews_content = content;
             self.previews_widths = widths;
             self.previews_nodes = visible;
             self.previews_animated = needs.animated;

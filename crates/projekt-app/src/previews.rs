@@ -8,8 +8,11 @@
 //! free at every zoom and lightens sampling. Each step halves the previous one (exact 2x2 box
 //! filter) except the last, which goes to the target size: the average thus covers the whole
 //! area of the source pixels, even for a 4K source.
+//!
+//! A thumbnail that is not animated is always a copy, even when no reduction is worth it: showing
+//! the node texture itself would make it move whenever the node is recomputed for an output.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use eframe::egui_wgpu::RenderState;
 use egui::TextureId;
@@ -126,8 +129,6 @@ impl Reducer {
 
 /// Reduced thumbnail of a node.
 struct Thumbnail {
-    /// Engine texture it comes from (changes if the engine recreates it).
-    source: wgpu::Texture,
     target: wgpu::Texture,
     view_target: wgpu::TextureView,
     /// Binding of the first step (reading the engine texture), reused as long as the source and
@@ -329,6 +330,16 @@ pub fn thumbnail_width(px: f32, source: u32) -> Option<u32> {
     (wanted.saturating_mul(4) < source.saturating_mul(3)).then_some(wanted)
 }
 
+/// Size of the thumbnail of a source of `(width, height)` pixels shown on `px` screen pixels:
+/// the reduced size, or `None` to show the node texture itself, which only an animated (`live`)
+/// thumbnail may do; a still one then gets a copy at the size of the source.
+pub fn thumbnail_size(px: f32, (width, height): (u32, u32), live: bool) -> Option<(u32, u32)> {
+    match thumbnail_width(px, width) {
+        Some(w) => Some((w, ((w as f32 * height as f32 / width as f32).round() as u32).max(1))),
+        None => (!live).then_some((width, height)),
+    }
+}
+
 /// Rectangle of a preview of proportion `aspect` (height / width) fitted in `area`: as large as
 /// the area allows, centred. Without a valid proportion, the whole area.
 pub fn fit_preview(area: egui::Rect, aspect: Option<f32>) -> egui::Rect {
@@ -399,11 +410,19 @@ impl Previews {
     /// Reduces the textures of `nodes` (each displayed as a thumbnail as wide, in screen pixels,
     /// as the matching entry of `px`) to textures of a suitable size. A single GPU submission, no CPU readback.
     /// Only the thumbnails of `refresh` are recomputed (the others keep their last image,
-    /// unless they do not exist yet). A node whose source is already small enough has no
-    /// reduced thumbnail.
+    /// unless they do not exist yet or their size changes). An animated node (`live`) whose
+    /// source is already small enough has no thumbnail of its own, see [`thumbnail_size`].
     /// The thumbnails of nodes absent from `nodes` (out of view) are released: when they
     /// reappear, they are recreated from the current content.
-    pub fn reduce(&mut self, engine: &mut Engine, rs: &RenderState, nodes: &[NodeId], refresh: &[NodeId], px: &[f32]) {
+    pub fn reduce(
+        &mut self,
+        engine: &mut Engine,
+        rs: &RenderState,
+        nodes: &[NodeId],
+        refresh: &[NodeId],
+        live: &BTreeSet<NodeId>,
+        px: &[f32],
+    ) {
         let device = &rs.device;
         let reducer = self.reducer.get_or_insert_with(|| Reducer::new(device));
         self.pool.call += 1;
@@ -419,16 +438,16 @@ impl Previews {
         let refresh: HashSet<&NodeId> = refresh.iter().collect();
         for (&n, &px) in nodes.iter().zip(px) {
             let (Some(source), Some(view)) = (engine.texture(n), engine.texture_view(n)) else { continue };
-            let (sl, sh) = (source.width(), source.height());
-            let Some(width) = thumbnail_width(px, sl) else {
+            let Some((width, height)) = thumbnail_size(px, (source.width(), source.height()), live.contains(&n)) else {
                 if let Some(m) = self.thumbs.remove(&n) {
                     renderer.free_texture(&m.id);
                 }
                 continue;
             };
-            let height = ((width as f32 * sh as f32 / sl as f32).round() as u32).max(1);
+            // The source texture may change (a switch relaying another input): a still thumbnail
+            // does not follow it.
             let fresh = !refresh.contains(&n)
-                && self.thumbs.get(&n).is_some_and(|m| m.target.width() == width && m.target.height() == height && m.source == *source);
+                && self.thumbs.get(&n).is_some_and(|m| m.target.width() == width && m.target.height() == height);
             if fresh {
                 continue;
             }
@@ -443,10 +462,9 @@ impl Previews {
                     }
                     None => renderer.register_native_texture(device, &view_target, wgpu::FilterMode::Linear),
                 };
-                self.thumbs.insert(n, Thumbnail { source: source.clone(), target, view_target, binding: None, id });
+                self.thumbs.insert(n, Thumbnail { target, view_target, binding: None, id });
             }
             let Some(m) = self.thumbs.get_mut(&n) else { continue };
-            m.source = source.clone();
             encode_pyramid(device, reducer, &mut self.pool, &mut encoder, source, view, m);
             passes += 1;
         }
@@ -487,6 +505,17 @@ mod tests {
         // Source already small: no reduction.
         assert_eq!(thumbnail_width(168.0, 256), None);
         assert_eq!(thumbnail_width(10.0, 1920), Some(WIDTH_MIN));
+    }
+
+    #[test]
+    fn a_still_thumbnail_never_shows_the_node_texture() {
+        // Worth reducing: same size whether it moves or not.
+        for live in [true, false] {
+            assert_eq!(thumbnail_size(168.0, (1920, 1080), live), Some((256, 144)));
+        }
+        // Source already small: the animated one shows it, the still one keeps a copy.
+        assert_eq!(thumbnail_size(168.0, (256, 144), true), None);
+        assert_eq!(thumbnail_size(168.0, (256, 144), false), Some((256, 144)));
     }
 
     #[test]
