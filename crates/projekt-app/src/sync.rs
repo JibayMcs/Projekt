@@ -239,7 +239,15 @@ pub fn command_rewire(g: &Graph, snarl: &Snarl<NodeId>, from: OutPinId, to: InPi
         other => other.into_iter().collect(),
     };
     cmds.retain(|c| *c != kept);
-    match command_connect(g, (a, &po), (b, &pi)) {
+    // Ports of different types: the default converter is inserted between the two nodes.
+    let connection = match (crate::convert::output_type(g, a, &po), crate::convert::input_type(g, b, &pi)) {
+        (Some(tf), Some(tt)) if tf != tt => {
+            let (convert, _) = crate::convert::command_convert(g, (a, &po), (b, &pi), crate::convert::middle(g, a, b))?;
+            convert
+        }
+        _ => command_connect(g, (a, &po), (b, &pi)),
+    };
+    match connection {
         Command::Batch(v) => {
             for c in v {
                 if !cmds.contains(&c) {
@@ -256,9 +264,21 @@ pub fn command_rewire(g: &Graph, snarl: &Snarl<NodeId>, from: OutPinId, to: InPi
 /// wire is shown in the editor right away: several picked-up wires are connected one by one in
 /// the same frame, and the next ones must not take this one for deleted.
 pub fn rewire(h: &mut History, snarl: &mut Snarl<NodeId>, from: OutPinId, to: InPinId) -> Result<(), String> {
+    let g = h.graph();
+    if let (Some(&a), Some(&b)) = (snarl.get_node(from.node), snarl.get_node(to.node))
+        && let (Some(po), Some(pi)) = (name_output(g, a, from.output), name_input(g, b, to.input))
+        && let (Some(tf), Some(tt)) = (crate::convert::output_type(g, a, &po), crate::convert::input_type(g, b, &pi))
+        && !crate::convert::accepts(tf, tt)
+    {
+        return Err(crate::convert::refusal(tf, tt));
+    }
     let Some(cmd) = command_rewire(h.graph(), snarl, from, to) else { return Ok(()) };
+    let converted = matches!(&cmd, Command::Batch(v) if v.iter().any(|c| matches!(c, Command::RestoreNode { .. })));
     apply(h, cmd, None)?;
-    snarl.connect(from, to);
+    // A converter node is not in the editor yet: the next reconcile draws it and its two wires.
+    if !converted {
+        snarl.connect(from, to);
+    }
     Ok(())
 }
 

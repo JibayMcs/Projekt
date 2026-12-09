@@ -317,6 +317,14 @@ theme.port_type.channels = "Canaux"
 theme.port_type.geometry = "Géométrie"
 theme.port_type.value = "Valeur"
 
+# Port tooltips and refused wires
+port.tooltip.convert_out = "Lâcher sur une entrée {to} insère {converter}"
+port.tooltip.convert_in = "Une sortie {from} lâchée ici insère {converter}"
+error.convert.texture_to_geometry = "Une texture ne peut pas devenir une géométrie : branchez-la sur l'entrée color d'un Matériau, qui l'applique à la géométrie."
+error.convert.channels_to_geometry = "Des canaux ne peuvent pas devenir une géométrie : liez-les plutôt à un réglage d'un nœud de géométrie, ou passez par une texture (Canaux vers Texture)."
+error.convert.geometry_to_channels = "Une géométrie ne donne pas de canaux : rendez-la d'abord en texture (Rendu 3D), puis convertissez la texture en canaux."
+error.convert.generic = "Impossible de relier {from} à {to} : ces deux types ne se convertissent pas. Reliez des ports du même type."
+
 # Presets and cues window (cues_panel.rs)
 menu.view.cues_panel.label = "Presets et cues"
 menu.view.cues_panel.tooltip = "Fenêtre des presets (instantanés de paramètres) et de la liste de cues, avec GO et fondus."

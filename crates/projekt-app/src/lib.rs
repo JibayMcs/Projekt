@@ -12,6 +12,7 @@ pub mod library;
 pub mod frame_rate;
 pub mod recent;
 pub mod catalog;
+pub mod convert;
 pub mod cli;
 pub mod code;
 pub mod code_editor;
