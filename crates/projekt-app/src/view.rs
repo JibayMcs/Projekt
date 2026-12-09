@@ -638,6 +638,27 @@ fn wire_origin_id() -> egui::Id {
     egui::Id::NULL.with("projekt_wire_origin")
 }
 
+/// Channels output a wire is being dragged from, kept so the parameters panel can take the drop
+/// (the editor only reports a drop over its own area).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelDrag {
+    pub node: NodeId,
+    pub port: String,
+}
+
+fn channel_drag_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_channel_drag")
+}
+
+/// Channels output being dragged (kept until [`end_channel_drag`], also on the release frame).
+pub fn channel_drag(ctx: &egui::Context) -> Option<ChannelDrag> {
+    ctx.data(|d| d.get_temp::<ChannelDrag>(channel_drag_id()))
+}
+
+pub fn end_channel_drag(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<ChannelDrag>(channel_drag_id()));
+}
+
 /// Port look while a wire is dragged: the ports that would accept it stay lit, the others fade.
 /// `pin` is the id the pin widget will get; `is_output` the side of the port shown.
 fn info_port_dragging(ui: &egui::Ui, type_: PortType, is_output: bool) -> PinInfo {
@@ -1283,6 +1304,13 @@ impl SnarlViewer<NodeId> for View<'_> {
             let size = ui.min_rect().size();
             if let Some(m) = self.cache.measuring(id) {
                 record(&mut m.outputs, index, size);
+            }
+        }
+        if p.type_ == PortType::Channels {
+            let ctx = ui.ctx();
+            let widget = ui.next_auto_id();
+            if ctx.dragged_id() == Some(widget) && ctx.input(|i| i.pointer.primary_down() && !i.modifiers.command) {
+                ctx.data_mut(|d| d.insert_temp(channel_drag_id(), ChannelDrag { node: id, port: p.label.clone() }));
             }
         }
         info_port_dragging(ui, p.type_, true)
