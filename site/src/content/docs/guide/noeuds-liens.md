@@ -51,7 +51,7 @@ Les autres paires ne se relient pas : le fil est refusé et un message explique 
 
 Ces nœuds changent aussi de type, mais ils ne s'insèrent pas tout seuls : ajoutez-les à la main, puis reliez-les.
 
-- **Texture vers canaux** : **Suivi de blobs**, **Flux optique**, **Mapping de pixels**, **Suivi des mains**.
+- **Texture vers canaux** : **Suivi de blobs**, **Flux optique**, **Mapping de pixels**, **Suivi des mains** (image d'une caméra).
 - **Canaux vers texture** : **Traîne de canaux**.
 
 ### Les ports surlignés pendant le glisser
