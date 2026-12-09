@@ -614,10 +614,80 @@ pub fn touched(nodes: &[(NodeId, Rect)], selection: Rect) -> Vec<NodeId> {
 }
 
 /// Port label: colored by type, with the type in a tooltip.
-fn port_label(ui: &mut egui::Ui, name: &str, type_: PortType) {
+fn port_label(ui: &mut egui::Ui, name: &str, type_: PortType, is_input: bool) {
     let text = egui::RichText::new(name).color(theme::TEXT);
     let r = ui.add(egui::Label::new(text).sense(egui::Sense::hover()));
-    hover_text(r, || format!("{} ({})", name, theme::name_type(type_)));
+    hover_text(r, || {
+        let mut lines = vec![format!("{} ({})", name, theme::name_type(type_))];
+        lines.extend(crate::convert::converter_lines(type_, is_input));
+        lines.join("\n")
+    });
+}
+
+/// Id and side of the port a wire is being dragged from, with its type: kept in the context
+/// because egui-snarl does not publish its drag state.
+#[derive(Clone, Copy)]
+struct WireOrigin {
+    widget: egui::Id,
+    /// The wire starts from an output (it looks for an input).
+    from_output: bool,
+    type_: PortType,
+}
+
+fn wire_origin_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_wire_origin")
+}
+
+/// Channels output a wire is being dragged from, kept so the parameters panel can take the drop
+/// (the editor only reports a drop over its own area).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelDrag {
+    pub node: NodeId,
+    pub port: String,
+}
+
+fn channel_drag_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_channel_drag")
+}
+
+/// Channels output being dragged (kept until [`end_channel_drag`], also on the release frame).
+pub fn channel_drag(ctx: &egui::Context) -> Option<ChannelDrag> {
+    ctx.data(|d| d.get_temp::<ChannelDrag>(channel_drag_id()))
+}
+
+pub fn end_channel_drag(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.remove::<ChannelDrag>(channel_drag_id()));
+}
+
+/// Port look while a wire is dragged: the ports that would accept it stay lit, the others fade.
+/// `pin` is the id the pin widget will get; `is_output` the side of the port shown.
+fn info_port_dragging(ui: &egui::Ui, type_: PortType, is_output: bool) -> PinInfo {
+    let ctx = ui.ctx();
+    let widget = ui.next_auto_id();
+    let dragged = ctx.dragged_id().filter(|_| ctx.input(|i| i.pointer.primary_down() && !i.modifiers.command));
+    let Some(dragged) = dragged else { return info_port(type_) };
+    if dragged == widget {
+        ctx.data_mut(|d| d.insert_temp(wire_origin_id(), WireOrigin { widget, from_output: is_output, type_ }));
+        return info_port(type_);
+    }
+    match ctx.data(|d| d.get_temp::<WireOrigin>(wire_origin_id())) {
+        Some(o) if o.widget == dragged => {
+            if o.from_output == is_output {
+                // Same side as the origin: the wire cannot end here.
+                return info_port(type_);
+            }
+            let (from, to) = if o.from_output { (o.type_, type_) } else { (type_, o.type_) };
+            if crate::convert::accepts(from, to) {
+                let mut info = info_port(type_);
+                info.stroke = Some(Stroke::new(2.5 * SCALE_EDITOR, theme::TEXT));
+                info
+            } else {
+                let c = theme::color_port(type_).gamma_multiply(0.25);
+                PinInfo::circle().with_fill(c).with_wire_color(c).with_stroke(Stroke::new(1.5 * SCALE_EDITOR, theme::BACKGROUND_NODE.gamma_multiply(0.5)))
+            }
+        }
+        _ => info_port(type_),
+    }
 }
 
 /// Like `Response::on_hover_text`, the text being built only while the tooltip is shown.
@@ -1213,13 +1283,13 @@ impl SnarlViewer<NodeId> for View<'_> {
             // The id the label takes: the pin keeps the same one, even during a drag.
             ui.skip_ahead_auto_ids(1);
         } else {
-            port_label(ui, &p.label, p.type_);
+            port_label(ui, &p.label, p.type_, true);
             let size = ui.min_rect().size();
             if let Some(m) = self.cache.measuring(id) {
                 record(&mut m.inputs, index, size);
             }
         }
-        info_port(p.type_)
+        info_port_dragging(ui, p.type_, false)
     }
 
     fn show_output(&mut self, pin: &OutPin, ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) -> impl egui_snarl::ui::SnarlPin + 'static {
@@ -1230,13 +1300,20 @@ impl SnarlViewer<NodeId> for View<'_> {
             take_room(ui, self.cache.measured.get(&id).and_then(|m| m.outputs.get(index)).copied().unwrap_or_default());
             ui.skip_ahead_auto_ids(1);
         } else {
-            port_label(ui, &p.label, p.type_);
+            port_label(ui, &p.label, p.type_, false);
             let size = ui.min_rect().size();
             if let Some(m) = self.cache.measuring(id) {
                 record(&mut m.outputs, index, size);
             }
         }
-        info_port(p.type_)
+        if p.type_ == PortType::Channels {
+            let ctx = ui.ctx();
+            let widget = ui.next_auto_id();
+            if ctx.dragged_id() == Some(widget) && ctx.input(|i| i.pointer.primary_down() && !i.modifiers.command) {
+                ctx.data_mut(|d| d.insert_temp(channel_drag_id(), ChannelDrag { node: id, port: p.label.clone() }));
+            }
+        }
+        info_port_dragging(ui, p.type_, true)
     }
 
     fn has_body(&mut self, node: &NodeId) -> bool {

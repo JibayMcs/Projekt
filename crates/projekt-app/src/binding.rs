@@ -28,6 +28,76 @@ pub fn sources(g: &Graph, target: NodeId) -> Vec<(NodeId, String)> {
         .collect()
 }
 
+/// Row of the parameters panel a wire can be dropped on: a bindable parameter (or one colour
+/// component, `param` then being its binding key) of `node`, with its place on screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropRow {
+    pub node: NodeId,
+    pub param: String,
+    pub rect: egui::Rect,
+}
+
+/// Rows published by the parameters panel this frame (see [`publish_rows`]).
+fn rows_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_binding_drop_rows")
+}
+
+/// Forgets the rows of the previous frame (the panel publishes them again while it is drawn).
+pub fn begin_rows(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(rows_id(), Vec::<DropRow>::new()));
+}
+
+/// Adds one row to the ones the panel publishes this frame.
+pub fn publish_row(ctx: &egui::Context, row: DropRow) {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Vec<DropRow>>(rows_id()).push(row));
+}
+
+/// Rows published this frame.
+pub fn rows(ctx: &egui::Context) -> Vec<DropRow> {
+    ctx.data(|d| d.get_temp::<Vec<DropRow>>(rows_id())).unwrap_or_default()
+}
+
+/// Row under the point `p`, the last published one when they overlap.
+pub fn row_at(rows: &[DropRow], p: egui::Pos2) -> Option<&DropRow> {
+    rows.iter().rev().find(|r| r.rect.contains(p))
+}
+
+/// Command binding `param` of `node` to `channel` of `source`, with the default scale, offset and range.
+pub fn bind_command(node: NodeId, param: &str, source: NodeId, channel: &str) -> Command {
+    Command::BindParam { node, param: param.to_string(), binding: Binding::new(source, channel) }
+}
+
+/// What a wire from a Channels output dropped on a row leads to.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Plan {
+    /// A single channel: bound right away.
+    Bind(Command),
+    /// Several channels: the user picks one.
+    Choose { channels: Vec<String> },
+}
+
+/// Decides what dropping a wire from the Channels output of `source` (whose channels are
+/// `channels`) on `row` does. The error is a message for the user, nothing is bound.
+pub fn plan_drop(g: &Graph, source: NodeId, channels: &[String], row: &DropRow) -> Result<Plan, String> {
+    if row.node == source {
+        return Err(projekt_i18n::t!("binding.drop.same_node"));
+    }
+    let Some(target) = g.node(row.node) else { return Err(projekt_i18n::t!("binding.drop.not_bindable")) };
+    if !sources(g, row.node).iter().any(|(id, _)| *id == source) {
+        return Err(projekt_i18n::t!("binding.drop.other_level"));
+    }
+    let base = projekt_graph::split_binding_key(&row.param).0;
+    let bindable = registry().get(&target.kind).is_some_and(|k| k.params.iter().any(|p| p.id == base && is_bindable(p)));
+    if !bindable {
+        return Err(projekt_i18n::t!("binding.drop.not_bindable"));
+    }
+    match channels {
+        [] => Err(projekt_i18n::t!("binding.no_channel")),
+        [only] => Ok(Plan::Bind(bind_command(row.node, &row.param, source, only))),
+        _ => Ok(Plan::Choose { channels: channels.to_vec() }),
+    }
+}
+
 /// Text of the current value of a bound parameter.
 pub fn text_value(v: &ParamValue) -> String {
     match v {
@@ -181,4 +251,106 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
         }
     }
     error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Pos2, Rect};
+
+    fn add(h: &mut History, kind: &str) -> NodeId {
+        h.apply(Command::AddNode { kind: kind.into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap()
+    }
+
+    fn bindable_param(h: &History, n: NodeId) -> String {
+        let kind = &h.graph().node(n).unwrap().kind;
+        registry().get(kind).unwrap().params.iter().find(|p| is_bindable(p)).unwrap().id.clone()
+    }
+
+    fn row(node: NodeId, param: &str) -> DropRow {
+        DropRow { node, param: param.into(), rect: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(10.0, 10.0)) }
+    }
+
+    fn names(c: &[&str]) -> Vec<String> {
+        c.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_row_under_the_pointer_is_found() {
+        let a = row(NodeId(1), "x");
+        let mut b = row(NodeId(1), "y");
+        b.rect = Rect::from_min_max(Pos2::new(0.0, 10.0), Pos2::new(10.0, 20.0));
+        let rows = [a.clone(), b.clone()];
+        assert_eq!(row_at(&rows, Pos2::new(5.0, 5.0)), Some(&a));
+        assert_eq!(row_at(&rows, Pos2::new(5.0, 15.0)), Some(&b));
+        assert_eq!(row_at(&rows, Pos2::new(50.0, 5.0)), None);
+        assert_eq!(row_at(&[], Pos2::new(5.0, 5.0)), None);
+    }
+
+    #[test]
+    fn one_channel_is_bound_directly_with_default_settings() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let param = bindable_param(&h, f);
+        let plan = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &param)).unwrap();
+        assert_eq!(plan, Plan::Bind(Command::BindParam { node: f, param: param.clone(), binding: Binding::new(lfo, "out") }));
+        let Plan::Bind(cmd) = plan else { unreachable!() };
+        h.apply(cmd).unwrap();
+        assert!(is_bound(&h.graph().node(f).unwrap().bindings, &param));
+        h.undo().unwrap();
+        assert!(!is_bound(&h.graph().node(f).unwrap().bindings, &param));
+    }
+
+    #[test]
+    fn several_channels_ask_which_one() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let param = bindable_param(&h, f);
+        let plan = plan_drop(h.graph(), lfo, &names(&["a", "b"]), &row(f, &param)).unwrap();
+        assert_eq!(plan, Plan::Choose { channels: names(&["a", "b"]) });
+    }
+
+    #[test]
+    fn a_colour_component_key_is_accepted() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.color"));
+        let color = registry().get("texture.color").unwrap().params.iter().find(|p| p.type_ == ParamKind::Color).unwrap().id.clone();
+        let key = projekt_graph::color_component_key(&color, 1);
+        assert!(plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &key)).is_ok());
+    }
+
+    #[test]
+    fn the_source_cannot_be_the_target() {
+        let mut h = History::new(Graph::new());
+        let lfo = add(&mut h, "value.lfo");
+        let param = bindable_param(&h, lfo);
+        let e = plan_drop(h.graph(), lfo, &names(&["out"]), &row(lfo, &param)).unwrap_err();
+        assert_eq!(e, projekt_i18n::t!("binding.drop.same_node"));
+    }
+
+    #[test]
+    fn a_parameter_that_cannot_be_bound_is_refused() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let e = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, "does_not_exist")).unwrap_err();
+        assert_eq!(e, projekt_i18n::t!("binding.drop.not_bindable"));
+    }
+
+    #[test]
+    fn a_source_at_another_level_is_refused() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let param = bindable_param(&h, f);
+        h.apply(Command::Group { nodes: vec![f], name: None }).unwrap();
+        let e = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &param)).unwrap_err();
+        assert_eq!(e, projekt_i18n::t!("binding.drop.other_level"));
+    }
+
+    #[test]
+    fn a_source_without_channel_binds_nothing() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let param = bindable_param(&h, f);
+        assert!(plan_drop(h.graph(), lfo, &[], &row(f, &param)).is_err());
+    }
 }
