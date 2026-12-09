@@ -296,6 +296,8 @@ pub struct App {
     node_cache: view::NodeCache,
     transform: TSTransform,
     rect_editor: Rect,
+    /// Channel choice offered where a wire from a Channels output was dropped on a parameter row.
+    channel_menu: Option<ChannelMenu>,
     outputs: BTreeMap<NodeId, WindowOutput>,
     screens: Vec<Screen>,
     component_dialog: Option<ComponentDialog>,
@@ -533,6 +535,7 @@ impl App {
             node_cache: view::NodeCache::default(),
             transform: TSTransform::IDENTITY,
             rect_editor: Rect::NOTHING,
+            channel_menu: None,
             outputs: BTreeMap::new(),
             screens: screens::detect(),
             component_dialog: None,
@@ -2469,6 +2472,7 @@ impl App {
 
     fn panel_params(&mut self, ui: &mut egui::Ui) {
         self.rect_source_audio = None;
+        binding::begin_rows(ui.ctx());
         ui.heading(projekt_i18n::t!("panel.params.title"));
         if self.fixed.is_some_and(|f| self.project.history.graph().node(f).is_none()) {
             self.fixed = None;
@@ -2607,6 +2611,7 @@ impl App {
                             ui.weak(projekt_i18n::t!("panel.params.texture_size", width = l, height = h));
                         }
                     }
+                    let row_top = ui.cursor().min.y;
                     let current = node.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let file = crate::audio_diagnostics::mode_file(node.params.get("source"));
                     let link = crate::audio_diagnostics::mode_link(node.params.get("source"));
@@ -2786,9 +2791,14 @@ impl App {
                                     binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture)
                                 });
                                 errors.extend(e.inner);
+                                drop_row(ui, n, &component.id, e.response.rect);
                             }
-                        } else if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture) {
-                            errors.push(e);
+                        } else {
+                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture) {
+                                errors.push(e);
+                            }
+                            let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
+                            drop_row(ui, n, &p.id, rect);
                         }
                     }
                     if let Some(c) = parent {
@@ -2825,6 +2835,59 @@ impl App {
         let ctx = ui.ctx().clone();
         for a in output_actions {
             self.run(&ctx, a);
+        }
+    }
+
+    /// A wire dragged from a Channels output and released over a bindable row of the parameters
+    /// panel binds that parameter to the source (the editor itself never sees such a drop).
+    /// With several channels, a small menu at the drop point asks which one.
+    fn channel_drop(&mut self, ctx: &egui::Context) {
+        if let Some(drag) = view::channel_drag(ctx) {
+            let (down, released, pos) = ctx.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.latest_pos()));
+            if !down {
+                view::end_channel_drag(ctx);
+                if let Some(pos) = pos.filter(|_| released) {
+                    let rows = binding::rows(ctx);
+                    if let Some(row) = binding::row_at(&rows, pos) {
+                        let channels: Vec<String> = self.engine.channels(drag.node).iter().map(|(c, _)| c.clone()).collect();
+                        match binding::plan_drop(self.project.history.graph(), drag.node, &channels, row) {
+                            Ok(binding::Plan::Bind(cmd)) => {
+                                if let Err(e) = apply(&mut self.project.history, cmd, None) {
+                                    self.report(e);
+                                }
+                            }
+                            Ok(binding::Plan::Choose { channels }) => {
+                                self.channel_menu = Some(ChannelMenu { node: row.node, param: row.param.clone(), source: drag.node, channels, pos });
+                            }
+                            Err(e) => self.report(e),
+                        }
+                    }
+                }
+            }
+        }
+        let Some(menu) = self.channel_menu.clone() else { return };
+        let mut chosen = None;
+        let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.weak(projekt_i18n::t!("binding.drop.choose"));
+                for c in &menu.channels {
+                    if ui.button(c).clicked() {
+                        chosen = Some(c.clone());
+                    }
+                }
+            });
+        });
+        let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
+        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let closing = chosen.is_some() || outside || escape;
+        if let Some(channel) = chosen {
+            let cmd = binding::bind_command(menu.node, &menu.param, menu.source, &channel);
+            if let Err(e) = apply(&mut self.project.history, cmd, None) {
+                self.report(e);
+            }
+        }
+        if closing {
+            self.channel_menu = None;
         }
     }
 
@@ -3766,6 +3829,7 @@ impl eframe::App for App {
         self.window_help(&ctx);
         self.state_empty(&ctx);
         self.menu_fil(&ctx);
+        self.channel_drop(&ctx);
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
@@ -3978,6 +4042,38 @@ fn group_of(kind: &str, p: &ParamDef) -> &'static str {
     } else {
         "params"
     }
+}
+
+/// Channel choice waiting at the point where a wire was dropped on a parameter row.
+#[derive(Clone)]
+struct ChannelMenu {
+    node: NodeId,
+    param: String,
+    source: NodeId,
+    channels: Vec<String>,
+    pos: egui::Pos2,
+}
+
+/// Publishes a parameter row as a drop target for Channels wires and, while one is dragged,
+/// highlights it (stronger under the pointer).
+fn drop_row(ui: &egui::Ui, node: NodeId, param: &str, rect: Rect) {
+    let rect = rect.intersect(ui.clip_rect());
+    if !rect.is_positive() {
+        return;
+    }
+    let ctx = ui.ctx();
+    if ctx.input(|i| i.pointer.primary_down()) && view::channel_drag(ctx).is_some() {
+        let over = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| rect.contains(p));
+        let color = theme::MODULATION;
+        ui.painter().rect(
+            rect.expand(2.0),
+            3.0,
+            color.gamma_multiply(if over { 0.30 } else { 0.10 }),
+            egui::Stroke::new(if over { 2.0 } else { 1.0 }, color.gamma_multiply(if over { 1.0 } else { 0.5 })),
+            egui::StrokeKind::Outside,
+        );
+    }
+    binding::publish_row(ctx, binding::DropRow { node, param: param.to_string(), rect });
 }
 
 /// Error or warning box of the panel: colored title and wrapped message.
