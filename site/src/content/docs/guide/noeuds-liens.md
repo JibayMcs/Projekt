@@ -7,7 +7,7 @@ sidebar:
 
 ## Les quatre types de ports
 
-Chaque entrée et chaque sortie d'un nœud a un type. On ne peut relier que des ports du même type. Les couleurs des fils vous guident.
+Chaque entrée et chaque sortie d'un nœud a un type. On ne peut relier que des ports du même type, ou des types que Projekt sait convertir (voir [Relier des types différents](#relier-des-types-différents)). Les couleurs des fils vous guident.
 
 | Type | Ce qui circule | Exemple de nœuds |
 |---|---|---|
@@ -27,6 +27,40 @@ Les noms entre parenthèses « (opt.) » sur une entrée indiquent qu'elle est f
 Une entrée n'accepte qu'un seul fil. Une sortie peut en alimenter autant que vous voulez.
 
 **Exemple.** Relier la `output` d'un nœud **Bruit** à l'entrée `input` d'un nœud **Flou**, puis la `output` du **Flou** à l'entrée `input` de **Sortie écran** : vous obtenez un bruit flou en plein écran.
+
+## Relier des types différents
+
+Certains types se convertissent tout seuls. Quand vous reliez une sortie à une entrée d'un autre type, Projekt insère le nœud convertisseur qui correspond, à mi-chemin entre les deux nœuds, et branche les deux fils. Un seul Ctrl+Z défait l'ensemble. Si l'entrée avait déjà un fil, le convertisseur le remplace.
+
+| Sortie | Entrée | Nœud inséré |
+|---|---|---|
+| **Texture** | **Canaux** | Texture vers canaux |
+| **Canaux** | **Texture** | Canaux vers texture |
+| **Géométrie** | **Texture** | Rendu 3D (rend la géométrie en image) |
+
+### Ce qui reste refusé
+
+Les autres paires ne se relient pas : le fil est refusé et un message explique pourquoi. Voici quoi faire à la place :
+
+- **Texture vers géométrie** : branchez la texture sur l'entrée `color` d'un **Matériau**, qui l'applique à la géométrie.
+- **Canaux vers géométrie** : liez les canaux à un réglage d'un nœud de géométrie (voir [Lâcher un câble Canaux](#lâcher-un-câble-canaux-sur-un-réglage)), ou passez par une texture.
+- **Géométrie vers canaux** : rendez d'abord la géométrie en texture avec **Rendu 3D**, puis convertissez la texture avec **Texture vers canaux**.
+- **Toute autre paire** (par exemple une **Valeur** vers une texture) : reliez des ports du même type.
+
+### Les autres convertisseurs
+
+Ces nœuds changent aussi de type, mais ils ne s'insèrent pas tout seuls : ajoutez-les à la main, puis reliez-les.
+
+- **Texture vers canaux** : **Suivi de blobs**, **Flux optique**, **Mapping de pixels**, **Suivi des mains**.
+- **Canaux vers texture** : **Traîne de canaux**.
+
+### Les ports surlignés pendant le glisser
+
+Quand vous glissez un fil depuis une sortie, les entrées qui peuvent le recevoir restent vives, entourées d'un trait plus épais. Les autres s'estompent. Les ports du même côté que le départ ne changent pas. Le surlignage tient compte des convertisseurs : une sortie **Texture** éclaire ainsi les entrées **Canaux**.
+
+### L'infobulle des ports
+
+Survolez le nom d'un port : la première ligne donne son nom et son type. Dessous, une ligne par convertisseur qui s'insère avec ce port. Sur une sortie : « Lâcher sur une entrée Canaux insère Texture vers canaux ». Sur une entrée : « Une sortie Texture lâchée ici insère Texture vers canaux ». Un port sans convertisseur n'affiche que sa première ligne.
 
 ## Les paramètres
 
@@ -73,6 +107,16 @@ Pour retirer la modulation, cliquez sur **Délier** : le paramètre reprend sa v
 ![Panneau Modulations : un paramètre lié à un canal, avec échelle et décalage](../../../assets/guide/modulations.png)
 
 Un paramètre modulé est affiché en vert dans la liste « Modulations » du panneau, et le nœud montre un petit bandeau vert.
+
+### Lâcher un câble Canaux sur un réglage
+
+Au lieu de cliquer sur **Lier à un canal**, vous pouvez lier un réglage avec un câble :
+
+1. Sélectionnez le nœud qui doit être piloté : le panneau de droite affiche ses paramètres.
+2. Glissez depuis la sortie **Canaux** d'un nœud source (par exemple une **Analyse audio**) et lâchez le fil sur un réglage du panneau de droite.
+3. Si la source n'a qu'un seul canal, le réglage est lié tout de suite, avec une échelle de 1 et un décalage de 0. Si elle en a plusieurs, un petit menu **Canal à lier** s'ouvre à l'endroit où vous avez lâché le fil : choisissez le canal.
+
+Le lâcher est refusé, avec un message, si le réglage ne peut pas être lié à un canal, si la source se trouve à un autre niveau du projet (dans un composant différent du nœud piloté), ou si la source et le nœud sont le même. Réglez ensuite l'**Échelle**, le **Décalage** et **Borner** comme pour une liaison ordinaire.
 
 ### D'où viennent les canaux ?
 
