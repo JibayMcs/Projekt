@@ -61,7 +61,7 @@ impl std::fmt::Display for GraphError {
             Self::UnknownNode(v) => t!("error.graph.unknown_node", v = format!("{:?}", v)),
             Self::NodeExists(v) => t!("error.graph.node_exists", v = format!("{:?}", v)),
             Self::UnknownPort { node, port } => t!("error.graph.unknown_port", node = format!("{:?}", node), port = port),
-            Self::IncompatibleTypes { from, to } => t!("error.graph.incompatible_types", from = format!("{:?}", from), to = format!("{:?}", to)),
+            Self::IncompatibleTypes { from, to } => t!("error.graph.incompatible_types", from = type_name(*from), to = type_name(*to)),
             Self::InputOccupied { node, port } => t!("error.graph.input_occupied", node = format!("{:?}", node), port = port),
             Self::Cycle => t!("error.graph.cycle"),
             Self::LinkNotFound => t!("error.graph.link_not_found"),
@@ -107,3 +107,13 @@ impl std::fmt::Display for GraphError {
 }
 
 impl std::error::Error for GraphError {}
+
+/// French name of a port type, from the catalog (`theme.port_type.*`).
+fn type_name(t: crate::PortType) -> String {
+    match t {
+        crate::PortType::Texture => t!("theme.port_type.texture"),
+        crate::PortType::Channels => t!("theme.port_type.channels"),
+        crate::PortType::Geometry => t!("theme.port_type.geometry"),
+        crate::PortType::Value => t!("theme.port_type.value"),
+    }
+}
