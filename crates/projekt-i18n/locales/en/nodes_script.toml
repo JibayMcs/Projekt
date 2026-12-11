@@ -1,1 +1,17 @@
 # English catalog, translated from locales/fr/nodes_script.toml
+# English texts of the script node (channels.script) and of its code editor.
+
+node.channels.script.label = "Script"
+node.channels.script.description = "Computes channels with a Rhai script: a and b inputs, time, Ableton tempo and position, and a state kept from one frame to the next."
+node.channels.script.param.code.label = "Rhai code"
+node.channels.script.param.reset_button.label = "Clear the state (button)"
+
+panel.code.rhai.hint = "Rhai script: a and b maps, time, dt, tempo, beats, beat, bar, playing, state; the last value is the channel map, e.g. #{{ value: a.x ?? 0.0 }}"
+panel.code.script_error = "Script error"
+
+engine.channels.script.too_many_operations = "limit of {max} operations per frame exceeded (endless loop?)"
+engine.channels.script.too_long = "script stopped after {max} ms"
+engine.channels.script.not_a_map = "the script must return a channel map (#{{ name: value }}), not \"{found}\""
+engine.channels.script.not_a_number = "channel \"{channel}\" must be a number, not \"{found}\""
+engine.channels.script.state_not_a_map = "the state variable must remain a map; its content was cleared"
+engine.channels.script.no_sleep = "sleep is disabled: it would freeze the rendering"

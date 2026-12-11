@@ -1,1 +1,21 @@
 # English catalog, translated from locales/fr/nodes_optical_flow.toml
+# English texts of the optical flow node (texture.optical_flow).
+
+node.texture.optical_flow.label = "Optical Flow"
+node.texture.optical_flow.description = "Motion between the current frame and the previous one (video, camera, render): vectors for Displace and Datamosh, color preview and average motion channels."
+node.texture.optical_flow.param.working_resolution.label = "Working resolution"
+node.texture.optical_flow.param.working_resolution.choice.0 = "Half (1/2)"
+node.texture.optical_flow.param.working_resolution.choice.1 = "Quarter (1/4)"
+node.texture.optical_flow.param.levels.label = "Pyramid levels (large motions)"
+node.texture.optical_flow.param.window.label = "Analysis window radius"
+node.texture.optical_flow.param.iterations.label = "Iterations per level"
+node.texture.optical_flow.param.smoothing.label = "Temporal smoothing"
+node.texture.optical_flow.param.threshold.label = "Noise threshold (pixels per frame at 60 fps)"
+node.texture.optical_flow.param.encoding.label = "Vector format"
+node.texture.optical_flow.param.encoding.choice.0 = "RG map for Displace (0.5 = still)"
+node.texture.optical_flow.param.encoding.choice.1 = "Datamosh motion input"
+node.texture.optical_flow.param.encoding.choice.2 = "Normalized coordinates (uv)"
+node.texture.optical_flow.param.rate.label = "Vector scale"
+node.texture.optical_flow.param.rate.choice.0 = "Between two source frames"
+node.texture.optical_flow.param.rate.choice.1 = "Per frame at 60 fps"
+node.texture.optical_flow.param.preview_range.label = "Speed at full preview brightness (pixels per frame at 60 fps)"

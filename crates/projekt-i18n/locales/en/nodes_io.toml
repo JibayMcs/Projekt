@@ -1,1 +1,39 @@
 # English catalog, translated from locales/fr/nodes_io.toml
+# English texts of the P1 nodes (nodes_io): one `key = "value"` line per text.
+
+# channels.midi_in
+node.channels.midi_in.label = "MIDI In"
+node.channels.midi_in.description = "Reads a MIDI device: controllers (cc_<n>, from 0 to 1), notes (note, velocity, gate), pitch and modulation wheels."
+node.channels.midi_in.param.device.label = "MIDI device (name or start of the name, empty for the first one)"
+node.channels.midi_in.param.channel.label = "MIDI channel (0 for all, 1 to 16)"
+node.channels.midi_in.param.learn.label = "Learn (the next controller received is remembered)"
+node.channels.midi_in.param.learned_cc.label = "Remembered controller (-1: none, published on the \"learned\" channel)"
+node.channels.midi_in.info.devices = "Devices: {list}"
+node.channels.midi_in.info.no_device = "none"
+node.channels.midi_in.info.unavailable = "{name} (unavailable)"
+node.channels.midi_in.info.connected = "Connected: {name}"
+node.channels.midi_in.info.learning = "Learning: move a controller"
+node.channels.midi_in.info.learned = "Controller learned: {cc}. Enter it in \"Remembered controller\"."
+node.channels.midi_in.error.init = "MIDI unavailable: {e}"
+
+# channels.osc_in
+node.channels.osc_in.label = "OSC In"
+node.channels.osc_in.description = "Listens on a UDP port and publishes each received OSC address as a channel (/fader/1 becomes fader_1)."
+node.channels.osc_in.param.port.label = "UDP listening port (never 47810 or 47811)"
+node.channels.osc_in.param.filter.label = "Address filter (prefix, empty to accept everything)"
+node.channels.osc_in.param.network.label = "Listen on the local network (for a tablet; when off, only this computer can send)"
+node.channels.osc_in.error.forbidden_port = "port {port} is reserved for Projekt (Link and MCP), choose another one"
+node.channels.osc_in.error.bind = "cannot listen on UDP port {port}: {e}"
+node.channels.osc_in.info.listening = "Listening on port {port}"
+
+# channels.osc_out
+node.channels.osc_out.label = "OSC Out"
+node.channels.osc_out.description = "Sends the channels of its input to an OSC address and port, only when a value changes."
+node.channels.osc_out.param.host.label = "Destination host"
+node.channels.osc_out.param.port.label = "Destination port (never 47810 or 47811)"
+node.channels.osc_out.param.prefix.label = "Address prefix (for example /projekt)"
+node.channels.osc_out.param.max_rate.label = "Maximum rate"
+node.channels.osc_out.error.forbidden_port = "port {port} is reserved for Projekt (Link and MCP), choose another one"
+node.channels.osc_out.error.host = "host not found: {host}"
+node.channels.osc_out.error.socket = "cannot open the UDP socket: {e}"
+node.channels.osc_out.info.sending = "Sending to {host}:{port}"

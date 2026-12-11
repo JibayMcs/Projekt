@@ -1,1 +1,18 @@
 # English catalog, translated from locales/fr/nodes_time.toml
+# English texts of the P1 nodes (nodes_time): one `key = "value"` line per text.
+
+node.texture.switch.label = "Texture Switch"
+node.texture.switch.description = "Shows one of eight inputs, chosen by an index that can be modulated, with an optional crossfade."
+node.texture.switch.param.index.label = "Selected input (0 to 7)"
+node.texture.switch.param.fade.label = "Crossfade duration"
+node.texture.time_cache.label = "Time Cache"
+node.texture.time_cache.description = "Keeps the last frames on the GPU and outputs a past frame: delay, echoes, slit-scan with a delay map."
+node.texture.time_cache.param.frames.label = "Frames in memory"
+node.texture.time_cache.param.cache_scale.label = "Cache resolution (fraction of the output)"
+node.texture.time_cache.param.delay.label = "Delay (frames; maximum with a map)"
+node.texture.time_cache.param.interpolate.label = "Interpolate between two frames"
+node.texture.time_cache.param.freeze.label = "Freeze recording"
+node.texture.time_cache.param.memory_limit.label = "Maximum cache memory (MB)"
+node.texture.time_cache.info = "{frames}/{capacity} frames, {size}, cache memory: {memory} MB"
+node.texture.time_cache.error.memory = "cache too large: {frames} frames of {size} need {memory} MB, above the limit of {limit} MB. Reduce the frames or the cache resolution, or raise the limit."
+node.texture.time_cache.error.size = "cache resolution {size} too large for the graphics card (maximum {max} px per side)"

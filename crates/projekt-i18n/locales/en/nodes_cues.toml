@@ -1,1 +1,15 @@
 # English catalog, translated from locales/fr/nodes_cues.toml
+# Presets and cues: the `channels.cue` node and the errors of the model.
+
+node.channels.cue.label = "Cues"
+node.channels.cue.description = "Cue list: publishes the current cue and the fade progress, and goes to the next or previous cue on a rising edge (parameter, input channel or MIDI)."
+node.channels.cue.param.next.label = "Next (rising edge)"
+node.channels.cue.param.previous.label = "Previous (rising edge)"
+node.channels.cue.param.next_channel.label = "\"Next\" channel"
+node.channels.cue.param.previous_channel.label = "\"Previous\" channel"
+node.channels.cue.param.threshold.label = "Edge threshold"
+
+error.graph.unknown_preset = "preset {v} not found"
+error.graph.preset_exists = "preset {v} already exists"
+error.graph.inconsistent_preset = "inconsistent preset {v} (duplicate identifier or counter too small)"
+error.graph.invalid_fade = "invalid fade duration: {v} s (from 0 to {max} s)"

@@ -1,1 +1,56 @@
 # English catalog, translated from locales/fr/nodes_p2_channels_routing.toml
+# English texts of the "routing and inputs" channel nodes (spring, delay, limit, switch, merge, fan, keyboard, mouse).
+
+node.channels.spring.label = "Spring"
+node.channels.spring.description = "Damped spring (stiffness, damping, mass) that follows each input channel: it does not overshoot the target when critically damped."
+node.channels.spring.param.stiffness.label = "Stiffness"
+node.channels.spring.param.damping.label = "Damping"
+node.channels.spring.param.mass.label = "Mass"
+
+node.channels.delay.label = "Delay"
+node.channels.delay.description = "Delays each input channel, in seconds or in beats of the project tempo (limited, interpolated buffer)."
+node.channels.delay.param.mode.label = "Delay unit"
+node.channels.delay.param.mode.choice.0 = "Seconds"
+node.channels.delay.param.mode.choice.1 = "Beats"
+node.channels.delay.param.delay.label = "Delay in seconds"
+node.channels.delay.param.beats.label = "Delay in beats"
+node.channels.delay.param.tempo.label = "Project tempo (beats)"
+
+node.channels.limit.label = "Limit"
+node.channels.limit.description = "Limits each channel between a minimum and a maximum (clamp, loop or mirror), then quantizes it in steps."
+node.channels.limit.param.mode.label = "Out of range"
+node.channels.limit.param.mode.choice.0 = "Clamp"
+node.channels.limit.param.mode.choice.1 = "Loop"
+node.channels.limit.param.mode.choice.2 = "Mirror"
+node.channels.limit.param.min.label = "Minimum"
+node.channels.limit.param.max.label = "Maximum"
+node.channels.limit.param.step.label = "Quantization step (0 = none)"
+
+node.channels.switch.label = "Switch"
+node.channels.switch.description = "Picks one channel node among four inputs (input_0 to input_3) by index, with an optional fade."
+node.channels.switch.param.index.label = "Input index (0 to 3)"
+node.channels.switch.param.fade.label = "Fade duration"
+
+node.channels.merge.label = "Merge Channels"
+node.channels.merge.description = "Combines the channels of up to four inputs (input_0 to input_3), with an optional prefix to avoid duplicates."
+node.channels.merge.param.prefix.label = "Prefix the names (in1_, in2_...)"
+
+node.channels.fan.label = "Fan"
+node.channels.fan.description = "Splits an integer index into N 0/1 channels (only one active), or gathers N channels into an index."
+node.channels.fan.param.mode.label = "Direction"
+node.channels.fan.param.mode.choice.0 = "Split (index to channels)"
+node.channels.fan.param.mode.choice.1 = "Gather (channels to index)"
+node.channels.fan.param.count.label = "Number of channels"
+node.channels.fan.param.index.label = "Active index (-1 = none)"
+node.channels.fan.param.prefix.label = "Channel name prefix"
+
+node.channels.keyboard.label = "Keyboard"
+node.channels.keyboard.description = "Keyboard keys as 0/1 channels, in toggle or hold mode. Active only when the output window or the editor has focus."
+node.channels.keyboard.param.keys.label = "Keys (separated by spaces: a s space up)"
+node.channels.keyboard.param.mode.label = "Mode"
+node.channels.keyboard.param.mode.choice.0 = "Toggle (one press changes the state)"
+node.channels.keyboard.param.mode.choice.1 = "Hold (1 while the key is down)"
+
+node.channels.mouse.label = "Mouse"
+node.channels.mouse.description = "Normalized mouse position over the output window (x, y) and its buttons (left, right, middle)."
+node.channels.mouse.param.invert_y.label = "Vertical axis points up"
