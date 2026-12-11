@@ -1325,10 +1325,11 @@ impl App {
                 ui.label(RichText::new(&m.date).color(theme::TEXT_SOFT));
             }
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                if m.notes.trim().is_empty() {
+                let notes = m.notes_in(projekt_i18n::language());
+                if notes.trim().is_empty() {
                     ui.label(projekt_i18n::t!("update.notes.empty"));
                 }
-                for line in m.notes.lines() {
+                for line in notes.lines() {
                     let t = line.trim_end();
                     if let Some(title) = t.trim_start().strip_prefix('#') {
                         ui.label(RichText::new(title.trim_start_matches('#').trim()).strong());
