@@ -275,9 +275,13 @@ impl Controller {
         self.folder_app.as_deref()
     }
 
-    /// Page to open when in-place installation is not possible.
+    /// Page to open when in-place installation is not possible, in the current language.
     pub fn page(&self) -> String {
-        self.available.as_ref().map(|m| m.page.clone()).filter(|p| !p.is_empty()).unwrap_or_else(|| DEFAULT_PAGE.to_string())
+        self.available
+            .as_ref()
+            .map(|m| m.page_in(projekt_i18n::language()).to_string())
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| DEFAULT_PAGE.to_string())
     }
 
     /// Downloads, verifies then installs the available version, in a background thread.

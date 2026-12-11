@@ -66,7 +66,7 @@ if [ -f site/scripts/catalogue.sh ]; then
   sh site/scripts/catalogue.sh
 fi
 
-# The site's release notes page is generated from CHANGELOG.md.
+# La page Nouveautés du site est générée depuis CHANGELOG.md (français) et CHANGELOG.en.md (anglais).
 if [ -f site/scripts/generer-nouveautes.sh ]; then
   sh site/scripts/generer-nouveautes.sh
 fi

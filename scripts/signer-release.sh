@@ -122,6 +122,7 @@ doc = {
     "notes": open(notes_f, encoding="utf-8").read().strip(),
     "notes_en": open(notes_en_f, encoding="utf-8").read().strip(),
     "page": "https://projekt.jibaymcs.fr/nouveautes/",
+    "page_en": "https://projekt.jibaymcs.fr/en/nouveautes/",
     "assets": assets,
 }
 if installateurs:

@@ -32,6 +32,7 @@ l'installe sur place sur demande. Le code est dans `crates/projekt-app/src/updat
   "notes": "markdown, en français",
   "notes_en": "markdown, en anglais",
   "page": "https://projekt.jibaymcs.fr/nouveautes/",
+  "page_en": "https://projekt.jibaymcs.fr/en/nouveautes/",
   "assets": {
     "windows-x64": { "url": "https://…/Projekt-0.4.0-windows-x64.zip", "sha256": "hex", "taille": 123, "signature": "base64" },
     "linux-x64":   { "url": "https://…/Projekt-0.4.0-linux-x64.tar.gz", "sha256": "hex", "taille": 123, "signature": "base64" }
@@ -46,7 +47,7 @@ l'application ne le lit pas et se met à jour par les archives de `assets`, y co
 
 `signature` est la signature ed25519 (base64) des octets de l'archive. Seul `version` est
 obligatoire ; sans archive pour la plateforme, le bandeau propose la page de
-téléchargement (`page`).
+téléchargement (`page`, ou `page_en` en anglais).
 
 ### Notes de version bilingues
 
@@ -59,6 +60,8 @@ Les notes s'écrivent en deux fichiers à la racine du dépôt : `CHANGELOG.md` 
   ne lisent que lui ;
 - `notes_en` : la section anglaise. Si elle est absente (anciens manifestes) ou vide,
   l'application affiche `notes`, même en anglais ;
+- `page_en` : la page Nouveautés anglaise, ouverte à la place de `page` quand l'interface est en
+  anglais. Absente ou vide, `page` sert dans les deux langues ;
 - les notes de la release GitHub (`--notes X.Y.Z`) : l'anglais, un séparateur, puis le français.
 
 `site/scripts/recuperer-releases.sh` copie le `release.json` tel quel dans `latest.json`.
