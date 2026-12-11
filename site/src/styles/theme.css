@@ -559,3 +559,45 @@ site-search dialog {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Language select: same look as the version select ---------- */
+starlight-lang-select select {
+  margin-inline: 0;
+  width: calc(var(--sl-select-width) + 1.5rem);
+  padding-block: 0.3rem;
+  padding-inline: 1.9rem 1.6rem;
+  background-color: var(--bg-1);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-family: var(--font-code);
+  font-size: var(--step--1);
+}
+starlight-lang-select select:hover {
+  border-color: var(--accent);
+}
+starlight-lang-select .label-icon {
+  inset-inline-start: 0.5rem;
+}
+starlight-lang-select .caret {
+  inset-inline-end: 0.25rem;
+}
+
+/* Tablet widths: version, theme and language must all fit in the header. */
+@media (min-width: 50rem) and (max-width: 72rem) {
+  header.header .right-group,
+  header.header .social-icons {
+    gap: var(--space-2);
+  }
+  header.header .social-icons::after,
+  header.header site-search button kbd {
+    display: none;
+  }
+  header.header .version-select select {
+    max-width: 6.5rem;
+  }
+  header.header starlight-lang-select select {
+    width: 7.25rem;
+    padding-inline: 1.7rem 1.1rem;
+  }
+}

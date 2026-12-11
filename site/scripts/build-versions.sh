@@ -6,7 +6,8 @@
 #   /versions.json
 #
 # Design (configuration, package.json, composants, styles, polices, accueil) : toujours celui de
-# main. Contenu (site/src/content/docs/** et site/src/data/catalogue.json) : celui de chaque tag.
+# main. Contenu (site/src/content/docs/** et site/src/data/catalogue*.json) : celui de chaque tag.
+# Chaque version a ses deux langues : le français à sa racine, l'anglais sous en/.
 # Un tag est lu avec `git archive` ; aucun worktree n'est créé.
 set -eu
 
@@ -67,7 +68,7 @@ site_de_tag() {
   # par lien symbolique : il résout les chemins réels). Repli sur une copie si le FS diffère.
   cp -al "$SITE/node_modules" "$dossier/node_modules" 2>/dev/null || cp -a "$SITE/node_modules" "$dossier/node_modules"
 
-  rm -rf "$dossier/src/content/docs" "$dossier/src/data/catalogue.json"
+  rm -rf "$dossier/src/content/docs" "$dossier/src/data/catalogue.json" "$dossier/src/data/catalogue.en.json"
   mkdir -p "$dossier/src/content" "$dossier/src/data"
   git -C "$ROOT" archive "$2" site/src/content/docs | tar -C "$dossier/src/content" --strip-components=3 -xf -
   if git -C "$ROOT" cat-file -e "$2:site/src/data/catalogue.json" 2>/dev/null; then
@@ -76,14 +77,20 @@ site_de_tag() {
     # Tag sans référence des nœuds : la collection n'ajoute aucune page de référence.
     printf '{"format":1,"projekt":"%s","node_types":[]}\n' "$1" > "$dossier/src/data/catalogue.json"
   fi
-  # Home page: the custom one of main (src/pages/index.astro, already copied with the site), so a
-  # tag's own docs index is dropped.
-  rm -f "$dossier/src/content/docs/index.mdx"
-  # Release notes page: regenerated from the tag's own CHANGELOG.md (the committed page can lag
-  # behind the CHANGELOG).
+  # Référence anglaise : seulement si le tag a son catalogue anglais.
+  if git -C "$ROOT" cat-file -e "$2:site/src/data/catalogue.en.json" 2>/dev/null; then
+    git -C "$ROOT" show "$2:site/src/data/catalogue.en.json" > "$dossier/src/data/catalogue.en.json"
+  fi
+  # Home pages: the custom ones of main (src/pages/, already copied with the site), so a tag's
+  # own docs index is dropped.
+  rm -f "$dossier/src/content/docs/index.mdx" "$dossier/src/content/docs/en/index.mdx"
+  # Release notes pages: regenerated from the tag's own CHANGELOG.md and CHANGELOG.en.md (the
+  # committed page can lag behind the CHANGELOG).
   if git -C "$ROOT" cat-file -e "$2:CHANGELOG.md" 2>/dev/null && [ -f "$dossier/src/content/docs/nouveautes.mdx" ]; then
     git -C "$ROOT" show "$2:CHANGELOG.md" > "$TMP/changelog-$1.md"
-    (cd "$dossier" && sh scripts/generer-nouveautes.sh "$TMP/changelog-$1.md" 2>/dev/null)
+    # Absent du tag : le script ne touche pas la page anglaise.
+    git -C "$ROOT" show "$2:CHANGELOG.en.md" > "$TMP/changelog-$1.en.md" 2>/dev/null || rm -f "$TMP/changelog-$1.en.md"
+    (cd "$dossier" && sh scripts/generer-nouveautes.sh "$TMP/changelog-$1.md" "$TMP/changelog-$1.en.md" 2>/dev/null)
   fi
 
   donnees_ci "$dossier"

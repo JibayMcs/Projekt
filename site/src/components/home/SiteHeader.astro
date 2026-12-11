@@ -1,41 +1,38 @@
 ---
 // Same navigation as the docs header: logo, main sections, link to the GitHub repository.
-// Below 860 px the links and the theme switch fold into a panel opened by a menu button
+// Below 1000 px the links and the theme switch fold into a panel opened by a menu button
 // (same pattern as the Starlight docs on mobile). A single switch is rendered.
 import ThemeSwitch from '../ThemeSwitch.astro';
 import GitHubLink from '../GitHubLink.astro';
 import logo from '../../assets/brand/projekt-dark.svg';
+import { langOf, langRoot, pathIn, ui } from '../../i18n/ui';
 
-const base = import.meta.env.BASE_URL;
-const links = [
-  ['Bien démarrer', `${base}guide/`],
-  ['Musique', `${base}musique/`],
-  ['Claude et MCP', `${base}ia/`],
-  ['Référence', `${base}reference/`],
-  ['Nouveautés', `${base}nouveautes/`],
-  ['Téléchargements', `${base}telechargements/`],
-];
+const lang = langOf(Astro.url);
+const t = ui[lang].header;
+const root = langRoot(lang);
+const other = t.otherLanguage;
 ---
 
 <projekt-site-header>
   <header class="site-header">
-    <a class="site-header__logo" href={base} aria-label="Projekt, accueil">
+    <a class="site-header__logo" href={root} aria-label={t.home}>
       <img src={logo.src} width="104" height="40" alt="" />
     </a>
-    <button class="site-header__menu-button" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Menu" hidden>
+    <button class="site-header__menu-button" type="button" aria-expanded="false" aria-controls="site-menu" aria-label={t.menu} hidden>
       <svg class="icon-open" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
       <svg class="icon-close" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18" /></svg>
     </button>
     <div class="site-header__panel" id="site-menu">
-      <nav aria-label="Navigation principale">
+      <nav aria-label={t.nav}>
         <ul>
-          {links.map(([label, href]) => <li><a href={href}>{label}</a></li>)}
+          {t.links.map(([label, path]) => <li><a href={root + path}>{label}</a></li>)}
         </ul>
       </nav>
+      <a class="site-header__lang" href={pathIn(Astro.url, other.lang)} hreflang={other.lang} lang={other.lang}>{other.label}</a>
       <GitHubLink />
       <div class="site-header__theme">
-        <span class="site-header__theme-label" aria-hidden="true">Thème de la documentation</span>
-        <ThemeSwitch note="l’accueil reste sombre, ce choix s’applique à la documentation" />
+        <span class="site-header__theme-label" aria-hidden="true">{t.themeLabel}</span>
+        <ThemeSwitch note={t.themeNote} />
       </div>
     </div>
   </header>
@@ -63,7 +60,7 @@ const links = [
         }
       });
       panel.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => set(false)));
-      matchMedia('(min-width: 860px)').addEventListener('change', (e) => e.matches && set(false));
+      matchMedia('(min-width: 1000px)').addEventListener('change', (e) => e.matches && set(false));
     }
   }
   if (!customElements.get('projekt-site-header')) customElements.define('projekt-site-header', ProjektSiteHeader);
@@ -91,6 +88,8 @@ const links = [
   nav a { color: var(--soft); text-decoration: none; font-size: var(--step--1); font-weight: 500; padding: var(--space-2) 0; }
   nav a:hover { color: var(--text); }
   .site-header__theme-label { display: none; }
+  .site-header__lang { padding: 0.3rem 0.6rem; border: 1px solid var(--line); border-radius: var(--radius-md); color: var(--soft); text-decoration: none; font-family: var(--font-code); font-size: var(--step--1); line-height: 1.2; }
+  .site-header__lang:hover { color: var(--text); border-color: var(--accent); }
 
   .site-header__menu-button {
     display: grid;
@@ -112,11 +111,15 @@ const links = [
   projekt-site-header[data-open] .icon-open { display: none; }
   projekt-site-header[data-open] .icon-close { display: block; }
 
-  @media (min-width: 860px) {
+  @media (min-width: 1000px) {
     .site-header__menu-button { display: none !important; }
   }
+  @media (min-width: 1000px) and (max-width: 1100px) {
+    .site-header, .site-header__panel { gap: var(--space-3); }
+    ul { column-gap: var(--space-3); }
+  }
 
-  @media (max-width: 859.98px) {
+  @media (max-width: 999.98px) {
     /* No JS: the links simply wrap under the logo. */
     projekt-site-header:not([data-js]) .site-header { flex-wrap: wrap; }
     projekt-site-header:not([data-js]) .site-header__panel { flex-wrap: wrap; }
@@ -137,6 +140,7 @@ const links = [
     }
     projekt-site-header[data-open] .site-header { position: fixed; background: var(--bg-0); }
     projekt-site-header[data-open] .site-header__panel { display: flex; }
+    projekt-site-header[data-js] .site-header__lang { align-self: flex-start; }
     projekt-site-header[data-js] ul { flex-direction: column; gap: 0; }
     projekt-site-header[data-js] nav a {
       display: block;
@@ -151,7 +155,7 @@ const links = [
 </style>
 
 <style is:global>
-  @media (max-width: 859.98px) {
+  @media (max-width: 999.98px) {
     body.site-menu-open { overflow: hidden; }
   }
 </style>

@@ -6,6 +6,7 @@ const { head, entry } = Astro.locals.starlightRoute;
 const own = (attrs: Record<string, unknown>) => {
   const key = String(attrs.property ?? attrs.name ?? '');
   const rel = String(attrs.rel ?? '');
+  if (rel === 'alternate' && attrs.hreflang) return true;
   return /^(og:|twitter:|theme-color$)/.test(key) || /^(canonical|icon|shortcut icon|apple-touch-icon|manifest)$/.test(rel);
 };
 const kept = head.filter(({ tag, attrs }) => tag !== 'link' && tag !== 'meta' ? true : !own(attrs));
