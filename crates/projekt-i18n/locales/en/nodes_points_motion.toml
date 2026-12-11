@@ -1,0 +1,37 @@
+# English catalog, translated from locales/fr/nodes_points_motion.toml
+# English texts of the point motion nodes: one `key = "value"` line per text.
+
+# geometry.points_noise
+node.geometry.points_noise.label = "Point Noise"
+node.geometry.points_noise.description = "Moves in 3D, with animation, the points of a point cloud, the vertices of a mesh (rendered as a point cloud) or Gaussian splats: swirling noise (curl) or value noise, over one to four octaves."
+node.geometry.points_noise.keywords = "cloud, points, splat, noise, turbulence, swirl, curl, perlin, deform, animate, audio"
+node.geometry.points_noise.param.mode.label = "Noise type"
+node.geometry.points_noise.param.mode.choice.0 = "Curl (swirls)"
+node.geometry.points_noise.param.mode.choice.1 = "Value noise"
+node.geometry.points_noise.param.amplitude.label = "Amplitude"
+node.geometry.points_noise.param.frequency.label = "Frequency"
+node.geometry.points_noise.param.speed.label = "Speed"
+node.geometry.points_noise.param.seed.label = "Seed"
+node.geometry.points_noise.param.axis_amount.label = "Amount per axis"
+node.geometry.points_noise.param.octaves.label = "Octaves"
+
+# geometry.points_scatter
+node.geometry.points_scatter.label = "Scatter Points"
+node.geometry.points_scatter.description = "Explodes or implodes a point cloud, the vertices of a mesh (rendered as a point cloud) or Gaussian splats around a center. The amount goes from 0 (intact) to 1 (scattered) and works well when driven by audio."
+node.geometry.points_scatter.keywords = "cloud, points, splat, scatter, disperse, explosion, implosion, disintegrate, turbulence, gravity, audio"
+node.geometry.points_scatter.param.amount.label = "Amount (0 intact, 1 scattered)"
+node.geometry.points_scatter.param.distance.label = "Distance (negative: implosion)"
+node.geometry.points_scatter.param.mode.label = "Direction"
+node.geometry.points_scatter.param.mode.choice.0 = "Radial from the center"
+node.geometry.points_scatter.param.mode.choice.1 = "Along an axis"
+node.geometry.points_scatter.param.mode.choice.2 = "Random"
+node.geometry.points_scatter.param.center.label = "Center"
+node.geometry.points_scatter.param.axis.label = "Axis (along an axis mode)"
+node.geometry.points_scatter.param.turbulence.label = "Turbulence"
+node.geometry.points_scatter.param.turbulence_scale.label = "Turbulence frequency"
+node.geometry.points_scatter.param.delay.label = "Start time spread"
+node.geometry.points_scatter.param.spread.label = "Force spread"
+node.geometry.points_scatter.param.seed.label = "Seed"
+node.geometry.points_scatter.param.gravity.label = "Gravity (fall)"
+node.geometry.points_scatter.param.shrink.label = "Shrink splats"
+node.geometry.points_scatter.param.fade.label = "Fade out"

@@ -1,0 +1,19 @@
+# English catalog, translated from locales/fr/nodes_hands_camera.toml
+# English texts of the hands camera nodes: one `key = "value"` line per text.
+
+# channels.hand_tracking
+node.channels.hand_tracking.label = "Hand Tracking"
+node.channels.hand_tracking.description = "Finds hands in any image (camera, video, NDI...) with a local AI model (MediaPipe Hands, on the CPU, no connection needed): 21 joints per hand, up to two hands. Same channels, gestures and skeleton as the Leap Motion node. The image fills the whole width of the hand cube: for a 16:9 image, y goes from 0.22 to 0.78 (set the interaction volume to stretch it)."
+node.channels.hand_tracking.keywords = "hands, hand, fingers, gestures, camera, webcam, tracking, mediapipe, skeleton, pinch, ai"
+node.channels.hand_tracking.param.mirror.label = "Mirror view (selfie, for a webcam facing you)"
+node.channels.hand_tracking.param.max_hands.label = "Maximum tracked hands (1 or 2)"
+node.channels.hand_tracking.param.detection_threshold.label = "Hand detection threshold"
+node.channels.hand_tracking.param.presence_threshold.label = "Presence threshold to keep a hand"
+node.channels.hand_tracking.info.no_input = "Connect an image (camera, video...) to the input"
+node.channels.hand_tracking.info.loading = "Loading the tracking model..."
+node.channels.hand_tracking.info.running = "{fps} fps analyzed | inference {ms} ms | {hands} hand(s)"
+node.channels.hand_tracking.error.model = "Cannot read the hand tracking model: {e}"
+node.channels.hand_tracking.error.inference = "Image analysis failed: {e}"
+node.channels.hand_tracking.error.picture = "Invalid image: {len} bytes for {width} x {height} RGBA pixels"
+node.channels.hand_tracking.error.panic = "Hand tracking crashed on this image: {e}"
+node.channels.hand_tracking.error.panic_unknown = "Hand tracking crashed on this image"

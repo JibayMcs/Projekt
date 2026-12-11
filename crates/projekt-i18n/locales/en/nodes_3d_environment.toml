@@ -1,0 +1,11 @@
+# English catalog, translated from locales/fr/nodes_3d_environment.toml
+# English texts of the 3D render environment lighting (texture.render3d: equirectangular
+# HDR image, image-based lighting, sky) and of the metalness setting of materials.
+
+node.texture.render3d.param.environment_rotation.label = "Environment rotation (around the vertical axis)"
+node.texture.render3d.param.environment_background.label = "Show the environment as background (sky)"
+
+node.geometry.material.param.metallic.label = "Metalness (0 dielectric, 1 metal)"
+node.geometry.shader_material.param.metallic.label = "Metalness (0 dielectric, 1 metal)"
+
+engine.render3d.info_environment = ", environment lighting"

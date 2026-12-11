@@ -4,6 +4,9 @@ import starlight from '@astrojs/starlight';
 // `PROJEKT_DOC_BASE` est posée par scripts/build-versions.sh ("/dev/", "/v0.4.0/", "/").
 const base = process.env.PROJEKT_DOC_BASE || '/';
 
+/** Sidebar group with its French label and its English one. */
+const group = (label, en, items) => ({ label, translations: { en }, items });
+
 export default defineConfig({
   site: 'https://projekt.jibaymcs.fr',
   base,
@@ -12,8 +15,13 @@ export default defineConfig({
     starlight({
       title: 'Projekt',
       description: 'Documentation de Projekt, le graphe de nœuds visuel pour le live avec Ableton.',
+      // French stays at the root (its URLs never change), English lives under /en/. A page
+      // without a file in src/content/docs/en/ shows the French one with a notice.
       defaultLocale: 'root',
-      locales: { root: { label: 'Français', lang: 'fr' } },
+      locales: {
+        root: { label: 'Français', lang: 'fr' },
+        en: { label: 'English', lang: 'en' },
+      },
       logo: {
         light: './src/assets/brand/projekt-light.svg',
         dark: './src/assets/brand/projekt-dark.svg',
@@ -47,26 +55,24 @@ export default defineConfig({
         Head: './src/components/Head.astro',
       },
       sidebar: [
-        { label: 'Bien démarrer', items: [{ autogenerate: { directory: 'guide' } }] },
+        group('Bien démarrer', 'Get started', [{ autogenerate: { directory: 'guide' } }]),
         // These pages are `sidebar.hidden` so that the group above does not list them twice.
-        {
-          label: 'Spectacle, pilotage et 3D',
-          items: [
-            'guide/presets-et-cues',
-            'guide/lumieres-dmx',
-            'guide/manettes-et-reseau',
-            'guide/ombres-environnement-projections-3d',
-            'guide/capture-ecran',
-            'guide/script',
-            'guide/replicator',
-          ],
-        },
-        { label: 'Musique', items: [{ autogenerate: { directory: 'musique' } }] },
-        { label: 'Claude et MCP', items: [{ autogenerate: { directory: 'ia' } }] },
-        { label: 'Référence des nœuds', items: [{ autogenerate: { directory: 'reference' } }] },
-        { label: 'Contribuer', items: [{ autogenerate: { directory: 'developpeurs' } }] },
-        { label: 'Téléchargements', slug: 'telechargements' },
-        { label: 'Nouveautés', slug: 'nouveautes' },
+        // Their labels are the page titles, translated with the pages.
+        group('Spectacle, pilotage et 3D', 'Shows, control and 3D', [
+          'guide/presets-et-cues',
+          'guide/lumieres-dmx',
+          'guide/manettes-et-reseau',
+          'guide/ombres-environnement-projections-3d',
+          'guide/capture-ecran',
+          'guide/script',
+          'guide/replicator',
+        ]),
+        group('Musique', 'Music', [{ autogenerate: { directory: 'musique' } }]),
+        group('Claude et MCP', 'Claude and MCP', [{ autogenerate: { directory: 'ia' } }]),
+        group('Référence des nœuds', 'Node reference', [{ autogenerate: { directory: 'reference' } }]),
+        group('Contribuer', 'Contribute', [{ autogenerate: { directory: 'developpeurs' } }]),
+        { label: 'Téléchargements', translations: { en: 'Downloads' }, slug: 'telechargements' },
+        { label: 'Nouveautés', translations: { en: "What's new" }, slug: 'nouveautes' },
       ],
     }),
   ],

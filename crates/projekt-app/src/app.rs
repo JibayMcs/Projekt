@@ -48,6 +48,7 @@ use crate::theme;
 use projekt_audio::DeviceKind;
 use crate::file_dialogs::{self, Outcome, Pending, Request};
 use crate::toasts::{Level, Toasts};
+use projekt_i18n::Preference;
 use crate::view::{self, Search, View};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
@@ -286,6 +287,8 @@ pub struct App {
     confirmation: Option<Replacement>,
     /// Updates: check, banner, installation.
     maj: crate::update::Controller,
+    /// Language chosen in the menu (applied at the next start, see `crate::language`).
+    language_preference: Preference,
     /// Question « enregistrer avant d'installer ? » en attente.
     maj_confirmation: bool,
     search_menu: Search,
@@ -394,6 +397,7 @@ impl App {
         // Update check: background thread, never blocking (see `update`).
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
         maj.at_startup(without_update);
+        let language_preference = Preference::load(config.folder());
         let mut warnings = vec![];
         let mut recent = config.recent();
         let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
@@ -528,6 +532,7 @@ impl App {
             dialog: None,
             confirmation: None,
             maj,
+            language_preference,
             maj_confirmation: false,
             search_menu: Search::default(),
             search_tab: None,
@@ -590,6 +595,38 @@ impl App {
         match self.main.as_mut() {
             Some(p) => p.write_autosave(config),
             None => self.project.write_autosave(config),
+        }
+    }
+
+    /// "Language" submenu: system language or one of the catalog, each written in its own.
+    fn menu_language(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button(projekt_i18n::t!("menu.help.language.title"), |ui| {
+            theme::menu_padding(ui);
+            let automatic = (Preference::Auto, projekt_i18n::t!("menu.help.language.auto"));
+            let languages = projekt_i18n::LANGUAGES.iter().map(|l| (Preference::Language(l.code), l.native_name.to_string()));
+            for (preference, name) in std::iter::once(automatic).chain(languages) {
+                if ui.radio(self.language_preference == preference, name).clicked() {
+                    self.choose_language(preference);
+                    ui.close();
+                }
+            }
+        });
+    }
+
+    /// Saves the language preference and asks for a restart: the labels are computed at startup.
+    fn choose_language(&mut self, preference: Preference) {
+        if preference == self.language_preference {
+            return;
+        }
+        match preference.save(self.config.folder()) {
+            Ok(()) => {
+                self.language_preference = preference;
+                self.notify(Level::Warning, projekt_i18n::t!("toast.language.restart"));
+            }
+            Err(e) => {
+                let text = projekt_i18n::t!("io.write", path = self.config.folder().display(), error = e);
+                self.notify(Level::Error, text);
+            }
         }
     }
 
@@ -1288,10 +1325,11 @@ impl App {
                 ui.label(RichText::new(&m.date).color(theme::TEXT_SOFT));
             }
             egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                if m.notes.trim().is_empty() {
+                let notes = m.notes_in(projekt_i18n::language());
+                if notes.trim().is_empty() {
                     ui.label(projekt_i18n::t!("update.notes.empty"));
                 }
-                for line in m.notes.lines() {
+                for line in notes.lines() {
                     let t = line.trim_end();
                     if let Some(title) = t.trim_start().strip_prefix('#') {
                         ui.label(RichText::new(title.trim_start_matches('#').trim()).strong());
@@ -2013,6 +2051,8 @@ impl App {
                 {
                     self.report(e);
                 }
+                ui.separator();
+                self.menu_language(ui);
                 ui.separator();
                 ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT));
             });

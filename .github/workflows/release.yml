@@ -33,7 +33,9 @@ jobs:
             echo "Le tag $GITHUB_REF_NAME ne correspond pas à la version du workspace ($CARGO)." >&2
             exit 1
           fi
-          grep -q "^## \[$VERSION\] - " CHANGELOG.md || { echo "CHANGELOG.md sans section pour $VERSION." >&2; exit 1; }
+          for journal in CHANGELOG.md CHANGELOG.en.md; do
+            grep -q "^## \[$VERSION\] - " "$journal" || { echo "$journal sans section pour $VERSION." >&2; exit 1; }
+          done
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   windows:
@@ -222,6 +224,7 @@ jobs:
           set -eu
           ls -l sortie
           sh scripts/signer-release.sh "$VERSION" sortie
+          # Notes de la release : section anglaise, séparateur, section française.
           sh scripts/signer-release.sh --notes "$VERSION" > notes.md
       - name: Créer la GitHub Release
         run: |

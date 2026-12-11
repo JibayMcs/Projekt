@@ -1,6 +1,6 @@
 # Site de documentation de Projekt
 
-Site statique Astro + Starlight (français, thème sombre par défaut, recherche Pagefind), publié sur <https://projekt.jibaymcs.fr>.
+Site statique Astro + Starlight (français et anglais, thème « Système » par défaut, recherche Pagefind), publié sur <https://projekt.jibaymcs.fr>.
 
 ## Lancer en local
 
@@ -26,6 +26,44 @@ Créer un fichier `.md` ou `.mdx` dans le bon dossier de `src/content/docs/` (av
 
 Pour ordonner les pages, utiliser `sidebar: { order: 2 }` dans l'en-tête de la page. `telechargements.mdx` et `nouveautes.mdx` sont à la racine.
 
+## Deux langues (i18n)
+
+Le français est à la racine (`/guide/...`), l'anglais sous `/en/` (`/en/guide/...`). Les adresses françaises ne changent jamais.
+
+### Ajouter ou traduire une page
+
+La version anglaise d'une page a **le même chemin et le même nom de fichier**, sous `src/content/docs/en/` :
+
+| Français | Anglais |
+| --- | --- |
+| `src/content/docs/guide/noeuds-liens.md` | `src/content/docs/en/guide/noeuds-liens.md` |
+| `src/content/docs/telechargements.mdx` | `src/content/docs/en/telechargements.mdx` |
+
+Les noms de fichiers restent en français : c'est ce qui relie les deux versions (sélecteur de langue, `hreflang`). Traduire `title` et `description` dans l'en-tête, garder `sidebar.order` et `sidebar.hidden`. Un chemin d'image relatif prend un `../` de plus. Les termes anglais sont ceux de [`docs/dev/glossary-en.md`](../docs/dev/glossary-en.md).
+
+### Repli
+
+Tant qu'une page n'a pas de fichier anglais, Starlight sert la page **française** à l'adresse `/en/...`, avec l'interface en anglais et une notice « pas encore traduite ». Rien à configurer : il suffit d'ajouter le fichier pour remplacer le repli. Les deux langues ont chacune leur index de recherche Pagefind (une page en repli est indexée côté anglais).
+
+### Où sont les textes
+
+| Texte | Fichier |
+| --- | --- |
+| composants maison (en-tête, pied de page, sélecteur de version, thème, lien GitHub, balises de partage) | `src/i18n/ui.ts` |
+| page d'accueil (`/` et `/en/`) | `src/i18n/home.ts` (mise en page : `src/components/home/HomePage.astro`) |
+| référence des nœuds générée | `src/i18n/reference.ts` |
+| libellés de la barre latérale | `astro.config.mjs` (`translations: { en: ... }`) |
+| interface de Starlight | fournie par Starlight |
+
+Les composants lisent la langue dans l'adresse de la page (`langOf(Astro.url)`).
+
+### Pages générées
+
+- **Référence des nœuds** : `/en/reference/` vient de `src/data/catalogue.en.json`, écrit avec `catalogue.json` par `scripts/catalogue.sh`. Sans ce fichier, les pages françaises s'affichent en repli.
+- **Nouveautés** : `scripts/generer-nouveautes.sh` écrit `en/nouveautes.mdx` depuis `CHANGELOG.en.md` s'il existe.
+
+`npm run check` contrôle les deux langues : balises de partage, `<html lang>`, `hreflang`, titres et descriptions uniques dans chaque langue.
+
 ## Versions
 
 `scripts/build-versions.sh` construit tout le site dans `site/dist` :
@@ -35,13 +73,15 @@ Pour ordonner les pages, utiliser `sidebar: { order: 2 }` dans l'en-tête de la 
 - `/` : la release la plus récente construite, avec `base` = `/` ;
 - `/versions.json` : `[{"version","chemin","date","derniere"}]`, lu par le sélecteur de version de l'en-tête (composant `ThemeSelect` surchargé), qui conserve la page courante quand elle existe dans l'autre version.
 
+Chaque version a ses deux langues (`/vX.Y.Z/` et `/vX.Y.Z/en/`), et le sélecteur de version conserve la langue. Un tag sans pages anglaises les affiche en repli.
+
 Le design vient toujours de `main`, le contenu de chaque tag :
 
 | Vient de `main` (design) | Vient du tag (contenu) |
 | --- | --- |
 | configuration Astro et Starlight (`astro.config.mjs`), `package.json` et `package-lock.json` | `src/content/docs/**` |
-| composants (`src/components/`), styles (`src/styles/`), polices, logo et autres assets | `src/data/catalogue.json` (référence des nœuds) |
-| page d'accueil `src/content/docs/index.mdx` | |
+| composants (`src/components/`), textes (`src/i18n/`), styles (`src/styles/`), polices, logo et autres assets | `src/data/catalogue.json` et `catalogue.en.json` (référence des nœuds) |
+| pages d'accueil (`src/pages/`) | `CHANGELOG.md` et `CHANGELOG.en.md` (pages Nouveautés) |
 | schéma des collections (`src/content.config.ts`) | |
 
 Chaque tag est lu avec `git archive` (aucun worktree). Son contenu est copié dans un dossier temporaire, à la place de celui de `main`, puis construit avec le site de `main` (`node_modules` copié en liens durs). Les URL restent celles de toujours : `/guide/...` (racine), `/dev/...`, `/vX.Y.Z/...`.
@@ -98,7 +138,7 @@ Chaîne complète, de la version à la mise en ligne :
 3. `.github/workflows/docs.yml` se déclenche à la fin du workflow Release (`workflow_run`), sur `release: published`, sur un push vers `main` touchant `site/**`, `deploy/docs/**`, `docs/**` ou `CHANGELOG.md`, ou à la main (`workflow_dispatch`). Il :
    - fait un checkout complet (historique et tags) ;
    - lance `site/scripts/recuperer-releases.sh` : télécharge les archives des 3 dernières releases non préliminaires dans `site/public/telechargements/vX.Y.Z/` et copie le `release.json` de la plus récente vers `site/public/mises-a-jour/latest.json` (rien s'il n'y a aucune release) ;
-   - lance `site/scripts/generer-nouveautes.sh` : écrit la page Nouveautés depuis `CHANGELOG.md` ;
+   - lance `site/scripts/generer-nouveautes.sh` : écrit la page Nouveautés depuis `CHANGELOG.md` (et l'anglaise depuis `CHANGELOG.en.md`) ;
    - construit l'image `deploy/docs/Dockerfile` et la pousse sur `ghcr.io/jibaymcs/projekt-docs` (tags `latest` et SHA du commit, cache GHA) ;
    - appelle `curl -fsS -X POST "$DOKPLOY_DEPLOY_URL"` si le secret existe.
 4. Dokploy (application de type image Docker `ghcr.io/jibaymcs/projekt-docs:latest` sur HLM) tire la nouvelle image et redémarre le conteneur.

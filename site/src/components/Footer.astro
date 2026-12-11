@@ -1,20 +1,31 @@
 ---
 import Default from '@astrojs/starlight/components/Footer.astro';
 import { docVersion } from '../version';
+import { langOf, ui } from '../i18n/ui';
 
 const version = docVersion();
+const t = ui[langOf(Astro.url)];
 ---
 
 <Default {...Astro.props}><slot /></Default>
 <div class="projekt-footer">
   <span class="projekt-footer__brand"><span class="pixel-motif" aria-hidden="true"></span>Projekt {version}</span>
-  <span>Documentation du logiciel de visuels temps réel en nœuds.</span>
+  <span>{t.footerTagline}</span>
 </div>
 
 <script>
   // Port type badges: a table cell that only holds a port type name becomes a coloured badge.
   // (Done in the browser because the Markdown processor offers no plugin hook here.)
-  const kinds: Record<string, string> = { Texture: 'texture', Canaux: 'channels', 'Géométrie': 'geometry', Valeur: 'value' };
+  // French and English names: an untranslated page shown under /en/ keeps the French ones.
+  const kinds: Record<string, string> = {
+    Texture: 'texture',
+    Canaux: 'channels',
+    Channels: 'channels',
+    'Géométrie': 'geometry',
+    Geometry: 'geometry',
+    Valeur: 'value',
+    Value: 'value',
+  };
   document.querySelectorAll('.sl-markdown-content td').forEach((cell) => {
     const text = cell.textContent?.trim() ?? '';
     const kind = kinds[text];

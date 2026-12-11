@@ -96,6 +96,15 @@ pub enum Event {
     Control(Control),
 }
 
+/// Sets the interface language of the plugin to the system language (no saved preference
+/// here). To call before building any translated text; only the first call has an effect.
+pub fn apply_system_language() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        projekt_i18n::set_language(projekt_i18n::system_language());
+    });
+}
+
 /// Port: `PROJEKT_LINK_PORT` if valid, otherwise 47810.
 pub fn parse_port(value: Option<&str>) -> u16 {
     value

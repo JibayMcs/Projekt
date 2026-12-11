@@ -1,0 +1,19 @@
+# English catalog, translated from locales/fr/nodes_points_core.toml
+# English texts of the point cloud and Gaussian splat foundation (PLY reader, splat clouds): one `key = "value"` line per text.
+
+engine.ply.read_failed = "reading {path}: {e}"
+engine.ply.not_ply = "this is not a PLY file (\"ply\" header missing)"
+engine.ply.no_end_header = "incomplete PLY header (end_header line missing)"
+engine.ply.bad_format = "unknown PLY format: {format}"
+engine.ply.bad_header_line = "invalid PLY header line: {line}"
+engine.ply.unknown_type = "unknown PLY property type: {name}"
+engine.ply.property_outside_element = "PLY property declared outside an element"
+engine.ply.too_many = "too many {element} elements in the PLY ({count}, maximum {max})"
+engine.ply.truncated = "truncated PLY file (element {element}, row {row})"
+engine.ply.bad_value = "invalid value in the PLY (element {element}, row {row}): {value}"
+engine.ply.no_vertex = "no vertex element in the PLY"
+engine.ply.missing_property = "property {name} missing from element {element}"
+engine.ply.bad_face_index = "face index outside the vertices ({index})"
+engine.ply.not_gaussian = "this PLY is not a Gaussian splat cloud (f_dc_0, opacity, scale_0 and rot_0 properties expected)"
+engine.ply.bad_sh_count = "unexpected number of f_rest coefficients ({count}): expected 0, 9, 24 or 45"
+engine.splats.too_many = "too many splats ({count}, maximum {max})"

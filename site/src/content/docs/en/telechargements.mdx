@@ -1,0 +1,47 @@
+---
+title: Downloads
+description: Download the latest version of Projekt.
+---
+
+import { readFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
+
+export const fichier = resolve(process.cwd(), 'public/mises-a-jour/latest.json');
+export const latest = existsSync(fichier) ? JSON.parse(readFileSync(fichier, 'utf8')) : null;
+export const taille = (o) => (o / 1048576).toFixed(1) + ' MB';
+
+{latest ? (
+  <>
+    <p>Latest version: <strong>{latest.version}</strong> ({latest.date}). <a href="../nouveautes/">See what's new</a>.</p>
+    <CardGrid>
+      {latest.installateurs?.['windows-x64'] && (
+        <Card title="Windows (64-bit): installer" icon="rocket">
+          <p>The recommended choice. It installs for your account, without administrator rights, with shortcuts and an uninstaller.</p>
+          <LinkButton href={latest.installateurs['windows-x64'].url} icon="down-caret">Download the installer</LinkButton>
+          <p>Size: {taille(latest.installateurs['windows-x64'].taille)}</p>
+          <p>SHA-256: <code style="word-break: break-all">{latest.installateurs['windows-x64'].sha256}</code></p>
+        </Card>
+      )}
+      {latest.assets?.['windows-x64'] && (
+        <Card title={latest.installateurs?.['windows-x64'] ? 'Windows (64-bit): zip archive' : 'Windows (64-bit)'}>
+          {latest.installateurs?.['windows-x64'] && <p>Portable option: unzip it wherever you like.</p>}
+          <LinkButton href={latest.assets['windows-x64'].url} icon="down-caret" variant={latest.installateurs?.['windows-x64'] ? 'minimal' : 'primary'}>Download the zip</LinkButton>
+          <p>Size: {taille(latest.assets['windows-x64'].taille)}</p>
+          <p>SHA-256: <code style="word-break: break-all">{latest.assets['windows-x64'].sha256}</code></p>
+        </Card>
+      )}
+      {latest.assets?.['linux-x64'] && (
+        <Card title="Linux (64-bit)">
+          <p><code>tar.gz</code> archive: extract it, then run <code>sh install.sh</code> to install it without sudo.</p>
+          <LinkButton href={latest.assets['linux-x64'].url} icon="down-caret">Download</LinkButton>
+          <p>Size: {taille(latest.assets['linux-x64'].taille)}</p>
+          <p>SHA-256: <code style="word-break: break-all">{latest.assets['linux-x64'].sha256}</code></p>
+        </Card>
+      )}
+    </CardGrid>
+    <p>Step by step: <a href="../guide/installer/">installation guide</a>.</p>
+  </>
+) : (
+  <p>The first version is coming soon.</p>
+)}

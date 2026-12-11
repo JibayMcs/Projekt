@@ -1,0 +1,32 @@
+# English catalog, translated from locales/fr/nodes_points_filter.toml
+# English texts of the point filtering nodes: one `key = "value"` line per text.
+
+# geometry.points_decimate
+node.geometry.points_decimate.label = "Decimate Points"
+node.geometry.points_decimate.description = "Keeps only some of the points of a point cloud, the vertices of a mesh (rendered as a point cloud) or Gaussian splats: one point in N, a target count or a proportion, evenly or at random."
+node.geometry.points_decimate.keywords = "cloud, points, splat, decimate, reduce, lighten, downsample, subsample"
+node.geometry.points_decimate.param.mode.label = "Mode"
+node.geometry.points_decimate.param.mode.choice.0 = "One in N"
+node.geometry.points_decimate.param.mode.choice.1 = "Target count"
+node.geometry.points_decimate.param.mode.choice.2 = "Proportion"
+node.geometry.points_decimate.param.value.label = "Value (N, number of points, or proportion from 0 to 1)"
+node.geometry.points_decimate.param.random.label = "Random choice (otherwise even)"
+node.geometry.points_decimate.param.seed.label = "Seed (random choice)"
+
+# geometry.points_crop
+node.geometry.points_crop.label = "Crop Points"
+node.geometry.points_crop.description = "Cuts a point cloud, the vertices of a mesh (rendered as a point cloud) or Gaussian splats with a box, a sphere, a vertical cylinder or a plane, with optional inversion and soft edge."
+node.geometry.points_crop.keywords = "cloud, points, splat, crop, cut, box, sphere, cylinder, plane, mask"
+node.geometry.points_crop.param.shape.label = "Shape"
+node.geometry.points_crop.param.shape.choice.0 = "Box"
+node.geometry.points_crop.param.shape.choice.1 = "Sphere"
+node.geometry.points_crop.param.shape.choice.2 = "Vertical cylinder"
+node.geometry.points_crop.param.shape.choice.3 = "Half-space / plane"
+node.geometry.points_crop.param.center.label = "Center (or point on the plane)"
+node.geometry.points_crop.param.size.label = "Size (box; Y height of the cylinder)"
+node.geometry.points_crop.param.radius.label = "Radius (sphere, cylinder)"
+node.geometry.points_crop.param.rotation.label = "Box rotation"
+node.geometry.points_crop.param.normal.label = "Plane normal (kept side)"
+node.geometry.points_crop.param.invert.label = "Invert"
+node.geometry.points_crop.param.soft.label = "Soft edge"
+node.geometry.points_crop.param.fade_width.label = "Fade width"

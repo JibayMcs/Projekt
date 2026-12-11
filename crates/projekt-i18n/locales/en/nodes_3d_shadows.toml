@@ -1,0 +1,20 @@
+# English catalog, translated from locales/fr/nodes_3d_shadows.toml
+# English texts of the cast shadows and spotlights of the 3D render (texture.render3d,
+# geometry.light, geometry.material).
+
+node.geometry.light.param.type.choice.3 = "Spotlight"
+node.geometry.light.param.spot_angle.label = "Spotlight: cone half angle"
+node.geometry.light.param.spot_blend.label = "Spotlight: cone edge fade (0: sharp, 1: from the axis)"
+node.geometry.light.param.cast_shadows.label = "Casts shadows (directional and spotlight)"
+node.geometry.light.param.shadow_resolution.label = "Shadows: map resolution"
+node.geometry.light.param.shadow_resolution.choice.0 = "512"
+node.geometry.light.param.shadow_resolution.choice.1 = "1024"
+node.geometry.light.param.shadow_resolution.choice.2 = "2048"
+node.geometry.light.param.shadow_resolution.choice.3 = "4096"
+node.geometry.light.param.shadow_softness.label = "Shadows: edge softness (PCF filter radius)"
+node.geometry.light.param.shadow_bias.label = "Shadows: bias (texels, against shadow acne stripes)"
+
+node.geometry.material.param.cast_shadows.label = "Casts a shadow"
+node.geometry.material.param.receive_shadows.label = "Receives shadows"
+
+engine.render3d.info_shadows = ", {maps} shadow maps"

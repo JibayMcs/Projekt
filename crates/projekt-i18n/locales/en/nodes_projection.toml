@@ -1,0 +1,23 @@
+# English catalog, translated from locales/fr/nodes_projection.toml
+# English texts of the P1 nodes (nodes_projection): one `key = "value"` line per text.
+
+node.texture.corner_pin.label = "Corner Pin"
+node.texture.corner_pin.description = "Warps the image onto a free quadrilateral defined by its four corners (perspective projection)."
+node.texture.corner_pin.param.top_left.label = "Top left corner"
+node.texture.corner_pin.param.top_right.label = "Top right corner"
+node.texture.corner_pin.param.bottom_right.label = "Bottom right corner"
+node.texture.corner_pin.param.bottom_left.label = "Bottom left corner"
+node.texture.corner_pin.param.quality.label = "Sampling quality"
+node.texture.corner_pin.param.quality.choice.0 = "Fast (1 sample)"
+node.texture.corner_pin.param.quality.choice.1 = "Medium (4 samples)"
+node.texture.corner_pin.param.quality.choice.2 = "High (16 samples)"
+node.texture.corner_pin.param.mask.label = "Mask outside the quadrilateral"
+engine.texture.corner_pin.degenerate = "The four corners do not form a convex quadrilateral."
+
+node.texture.to_channels.label = "Texture to Channels"
+node.texture.to_channels.description = "Analyzes an area of the image on the GPU and publishes its average color, its luminance and the position of the brightest point (with a delay of one frame)."
+node.texture.to_channels.param.x.label = "Area: X"
+node.texture.to_channels.param.y.label = "Area: Y"
+node.texture.to_channels.param.width.label = "Area: width"
+node.texture.to_channels.param.height.label = "Area: height"
+node.texture.to_channels.param.smoothing.label = "Smoothing"

@@ -34,12 +34,19 @@ pub struct Manifest {
     pub version: String,
     #[serde(default)]
     pub date: String,
-    /// Release notes, in markdown.
+    /// Release notes in French, in markdown. The name stays `notes` for the versions already
+    /// installed.
     #[serde(default)]
     pub notes: String,
-    /// Release page (news, download).
+    /// Release notes in English, in markdown (absent from the manifests of older releases).
+    #[serde(default)]
+    pub notes_en: String,
+    /// Release page in French (news, download). Read by every version.
     #[serde(default)]
     pub page: String,
+    /// Release page in English (absent from the manifests of older releases).
+    #[serde(default)]
+    pub page_en: String,
     #[serde(default)]
     pub assets: BTreeMap<String, Archive>,
 }
@@ -48,6 +55,16 @@ impl Manifest {
     /// Announced version, in semver format.
     pub fn version_semver(&self) -> Result<Version, String> {
         read_version(&self.version)
+    }
+
+    /// Release notes in `language` (code such as `"fr"` or `"en"`), falling back to `notes`.
+    pub fn notes_in(&self, language: &str) -> &str {
+        if language == "en" && !self.notes_en.trim().is_empty() { &self.notes_en } else { &self.notes }
+    }
+
+    /// Release page in `language` (code such as `"fr"` or `"en"`), falling back to `page`.
+    pub fn page_in(&self, language: &str) -> &str {
+        if language == "en" && !self.page_en.trim().is_empty() { &self.page_en } else { &self.page }
     }
 
     /// Archive of the current platform, if the manifest publishes one.
@@ -176,6 +193,35 @@ mod tests {
         if let Some(p) = platform() {
             assert!(m.archive().is_some(), "{p}");
         }
+    }
+
+    #[test]
+    fn the_notes_follow_the_language() {
+        let m = parse(r#"{"version":"1.2.3","notes":"- mieux","notes_en":"- better"}"#).unwrap();
+        assert_eq!(m.notes_in("en"), "- better");
+        assert_eq!(m.notes_in("fr"), "- mieux");
+    }
+
+    #[test]
+    fn the_page_follows_the_language() {
+        let m = parse(r#"{"version":"1.2.3","page":"https://x/nouveautes/","page_en":"https://x/en/nouveautes/"}"#).unwrap();
+        assert_eq!(m.page_in("en"), "https://x/en/nouveautes/");
+        assert_eq!(m.page_in("fr"), "https://x/nouveautes/");
+        // Blank English page, or a manifest without one: the French page.
+        let m = parse(r#"{"version":"1.2.3","page":"https://x/nouveautes/","page_en":" "}"#).unwrap();
+        assert_eq!(m.page_in("en"), "https://x/nouveautes/");
+        assert_eq!(parse(EXAMPLE).unwrap().page_in("en"), "https://x/n/");
+    }
+
+    #[test]
+    fn a_manifest_without_english_notes_is_still_read() {
+        let m = parse(EXAMPLE).unwrap();
+        assert!(m.notes_en.is_empty());
+        assert_eq!(m.notes_in("en"), "- better");
+        assert_eq!(m.notes_in("fr"), "- better");
+        // Blank English notes: same fallback.
+        let m = parse(r#"{"version":"1.2.3","notes":"- mieux","notes_en":" "}"#).unwrap();
+        assert_eq!(m.notes_in("en"), "- mieux");
     }
 
     #[test]

@@ -1,0 +1,27 @@
+# English catalog, translated from locales/fr/nodes_points_obj.toml
+# English texts of the OBJ point cloud and mesh import nodes: one `key = "value"` line per text.
+
+# geometry.import_obj
+node.geometry.import_obj.label = "Import OBJ"
+node.geometry.import_obj.description = "Imports a Wavefront OBJ model with its materials and textures, for example the texturedMesh.obj from Meshroom. Several textures are combined into a single atlas (8192 px at most). Hot reloaded."
+node.geometry.import_obj.keywords = "obj, mesh, model, meshroom, photogrammetry, scan"
+node.geometry.import_obj.param.file.label = "File (.obj; path relative to the project)"
+node.geometry.import_obj.param.center.label = "Center on the origin"
+node.geometry.import_obj.param.normalize.label = "Normalize size"
+node.geometry.import_obj.param.size.label = "Size (largest dimension)"
+node.geometry.import_obj.param.up_axis.label = "Up axis of the file"
+node.geometry.import_obj.param.up_axis.choice.0 = "Y"
+node.geometry.import_obj.param.up_axis.choice.1 = "Z"
+node.geometry.import_obj.param.flip_v.label = "Flip V (textures)"
+node.geometry.import_obj.param.tex_resolution.label = "Preview resolution"
+node.geometry.import_obj.param.tex_width.label = "Preview width"
+node.geometry.import_obj.param.tex_height.label = "Preview height"
+node.geometry.import_obj.param.tex_format.label = "Preview format"
+
+engine.obj.no_file = "no OBJ file selected"
+engine.obj.read_failed = "reading {path}: {e}"
+engine.obj.bad_vertex = "line {line}: invalid coordinates"
+engine.obj.bad_face = "line {line}: invalid face"
+engine.obj.bad_index = "line {line}: index outside the data declared so far"
+engine.obj.no_vertex = "no vertex in the OBJ file"
+engine.obj.too_many_vertices = "too many vertices in the OBJ file (maximum {max})"

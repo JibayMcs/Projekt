@@ -13,8 +13,12 @@
 //! value may contain `{name}` placeholders, replaced by the named arguments of [`t!`]; `{{`
 //! and `}}` stand for literal braces.
 //!
-//! A key that is missing from the catalog is never fatal: the lookup returns the key itself
+//! A key that is not translated yet falls back to the default language (French). A key that
+//! is missing everywhere is never fatal: the lookup returns the key itself
 //! and records it (see [`missing`]), so that the tests can assert that no key is missing.
+//!
+//! The language of a launch is chosen by [`resolve`]: command line, `PROJEKT_LANG`, saved
+//! [`Preference`], then the language of the system.
 //!
 //! See `docs/dev/i18n.md` for the conventions (key names, files, tests).
 
@@ -24,74 +28,134 @@ use std::fmt::Display;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+mod locale;
 mod parse;
 
+pub use locale::{LANGUAGE_VARIABLE, Preference, detect_from, find_language, language_of_locale, resolve, system_language, system_locale};
 pub use parse::{ParseError, parse};
 
-/// A language of the interface: its code and its catalog files `(name, content)`.
+/// A language of the interface: its code, its name and its catalog files `(name, content)`.
 pub struct Language {
     pub code: &'static str,
+    /// Name of the language, written in that language (shown as is in the language menu).
+    pub native_name: &'static str,
     pub files: &'static [(&'static str, &'static str)],
 }
 
 /// Available languages. The first one is the default and the fallback of the others.
-pub static LANGUAGES: &[Language] = &[Language {
-    code: "fr",
-    files: &[
-        ("graph", include_str!("../locales/fr/graph.toml")),
-        ("engine", include_str!("../locales/fr/engine.toml")),
-        ("media", include_str!("../locales/fr/media.toml")),
-        ("app", include_str!("../locales/fr/app.toml")),
-        ("ui", include_str!("../locales/fr/ui.toml")),
-        ("plugin", include_str!("../locales/fr/plugin.toml")),
-        ("nodes_image", include_str!("../locales/fr/nodes_image.toml")),
-        ("nodes_generators", include_str!("../locales/fr/nodes_generators.toml")),
-        ("nodes_time", include_str!("../locales/fr/nodes_time.toml")),
-        ("nodes_projection", include_str!("../locales/fr/nodes_projection.toml")),
-        ("nodes_3d_projection", include_str!("../locales/fr/nodes_3d_projection.toml")),
-        ("nodes_channels", include_str!("../locales/fr/nodes_channels.toml")),
-        ("nodes_io", include_str!("../locales/fr/nodes_io.toml")),
-        ("nodes_geometry", include_str!("../locales/fr/nodes_geometry.toml")),
-        ("nodes_p2_geometry", include_str!("../locales/fr/nodes_p2_geometry.toml")),
-        ("nodes_p2_image", include_str!("../locales/fr/nodes_p2_image.toml")),
-        ("nodes_p2_materials", include_str!("../locales/fr/nodes_p2_materials.toml")),
-        ("nodes_p2_channels_signal", include_str!("../locales/fr/nodes_p2_channels_signal.toml")),
-        ("nodes_p2_channels_routing", include_str!("../locales/fr/nodes_p2_channels_routing.toml")),
-        ("nodes_channels_td_routing", include_str!("../locales/fr/nodes_channels_td_routing.toml")),
-        ("nodes_optical_flow", include_str!("../locales/fr/nodes_optical_flow.toml")),
-        ("nodes_camera", include_str!("../locales/fr/nodes_camera.toml")),
-        ("nodes_screen_capture", include_str!("../locales/fr/nodes_screen_capture.toml")),
-        ("nodes_share", include_str!("../locales/fr/nodes_share.toml")),
-        ("nodes_export", include_str!("../locales/fr/nodes_export.toml")),
-        ("nodes_points_core", include_str!("../locales/fr/nodes_points_core.toml")),
-        ("nodes_points_import", include_str!("../locales/fr/nodes_points_import.toml")),
-        ("nodes_points_obj", include_str!("../locales/fr/nodes_points_obj.toml")),
-        ("nodes_splats", include_str!("../locales/fr/nodes_splats.toml")),
-        ("nodes_points_filter", include_str!("../locales/fr/nodes_points_filter.toml")),
-        ("nodes_points_motion", include_str!("../locales/fr/nodes_points_motion.toml")),
-        ("nodes_points_color", include_str!("../locales/fr/nodes_points_color.toml")),
-        ("nodes_points_sample", include_str!("../locales/fr/nodes_points_sample.toml")),
-        ("nodes_hands_core", include_str!("../locales/fr/nodes_hands_core.toml")),
-        ("nodes_hands_leap", include_str!("../locales/fr/nodes_hands_leap.toml")),
-        ("nodes_hands_camera", include_str!("../locales/fr/nodes_hands_camera.toml")),
-        ("nodes_midi_out", include_str!("../locales/fr/nodes_midi_out.toml")),
-        ("nodes_ableton_control", include_str!("../locales/fr/nodes_ableton_control.toml")),
-        ("nodes_dmx", include_str!("../locales/fr/nodes_dmx.toml")),
-        ("nodes_network", include_str!("../locales/fr/nodes_network.toml")),
-        ("nodes_channels_td_time", include_str!("../locales/fr/nodes_channels_td_time.toml")),
-        ("nodes_cues", include_str!("../locales/fr/nodes_cues.toml")),
-        ("nodes_image_td", include_str!("../locales/fr/nodes_image_td.toml")),
-        ("nodes_replicator", include_str!("../locales/fr/nodes_replicator.toml")),
-        ("nodes_3d_shadows", include_str!("../locales/fr/nodes_3d_shadows.toml")),
-        ("nodes_3d_environment", include_str!("../locales/fr/nodes_3d_environment.toml")),
-        ("nodes_script", include_str!("../locales/fr/nodes_script.toml")),
-    ],
-}];
+pub static LANGUAGES: &[Language] = &[
+    Language {
+        code: "fr",
+        native_name: "Français",
+        files: &[
+            ("graph", include_str!("../locales/fr/graph.toml")),
+            ("engine", include_str!("../locales/fr/engine.toml")),
+            ("media", include_str!("../locales/fr/media.toml")),
+            ("app", include_str!("../locales/fr/app.toml")),
+            ("ui", include_str!("../locales/fr/ui.toml")),
+            ("plugin", include_str!("../locales/fr/plugin.toml")),
+            ("nodes_image", include_str!("../locales/fr/nodes_image.toml")),
+            ("nodes_generators", include_str!("../locales/fr/nodes_generators.toml")),
+            ("nodes_time", include_str!("../locales/fr/nodes_time.toml")),
+            ("nodes_projection", include_str!("../locales/fr/nodes_projection.toml")),
+            ("nodes_3d_projection", include_str!("../locales/fr/nodes_3d_projection.toml")),
+            ("nodes_channels", include_str!("../locales/fr/nodes_channels.toml")),
+            ("nodes_io", include_str!("../locales/fr/nodes_io.toml")),
+            ("nodes_geometry", include_str!("../locales/fr/nodes_geometry.toml")),
+            ("nodes_p2_geometry", include_str!("../locales/fr/nodes_p2_geometry.toml")),
+            ("nodes_p2_image", include_str!("../locales/fr/nodes_p2_image.toml")),
+            ("nodes_p2_materials", include_str!("../locales/fr/nodes_p2_materials.toml")),
+            ("nodes_p2_channels_signal", include_str!("../locales/fr/nodes_p2_channels_signal.toml")),
+            ("nodes_p2_channels_routing", include_str!("../locales/fr/nodes_p2_channels_routing.toml")),
+            ("nodes_channels_td_routing", include_str!("../locales/fr/nodes_channels_td_routing.toml")),
+            ("nodes_optical_flow", include_str!("../locales/fr/nodes_optical_flow.toml")),
+            ("nodes_camera", include_str!("../locales/fr/nodes_camera.toml")),
+            ("nodes_screen_capture", include_str!("../locales/fr/nodes_screen_capture.toml")),
+            ("nodes_share", include_str!("../locales/fr/nodes_share.toml")),
+            ("nodes_export", include_str!("../locales/fr/nodes_export.toml")),
+            ("nodes_points_core", include_str!("../locales/fr/nodes_points_core.toml")),
+            ("nodes_points_import", include_str!("../locales/fr/nodes_points_import.toml")),
+            ("nodes_points_obj", include_str!("../locales/fr/nodes_points_obj.toml")),
+            ("nodes_splats", include_str!("../locales/fr/nodes_splats.toml")),
+            ("nodes_points_filter", include_str!("../locales/fr/nodes_points_filter.toml")),
+            ("nodes_points_motion", include_str!("../locales/fr/nodes_points_motion.toml")),
+            ("nodes_points_color", include_str!("../locales/fr/nodes_points_color.toml")),
+            ("nodes_points_sample", include_str!("../locales/fr/nodes_points_sample.toml")),
+            ("nodes_hands_core", include_str!("../locales/fr/nodes_hands_core.toml")),
+            ("nodes_hands_leap", include_str!("../locales/fr/nodes_hands_leap.toml")),
+            ("nodes_hands_camera", include_str!("../locales/fr/nodes_hands_camera.toml")),
+            ("nodes_midi_out", include_str!("../locales/fr/nodes_midi_out.toml")),
+            ("nodes_ableton_control", include_str!("../locales/fr/nodes_ableton_control.toml")),
+            ("nodes_dmx", include_str!("../locales/fr/nodes_dmx.toml")),
+            ("nodes_network", include_str!("../locales/fr/nodes_network.toml")),
+            ("nodes_channels_td_time", include_str!("../locales/fr/nodes_channels_td_time.toml")),
+            ("nodes_cues", include_str!("../locales/fr/nodes_cues.toml")),
+            ("nodes_image_td", include_str!("../locales/fr/nodes_image_td.toml")),
+            ("nodes_replicator", include_str!("../locales/fr/nodes_replicator.toml")),
+            ("nodes_3d_shadows", include_str!("../locales/fr/nodes_3d_shadows.toml")),
+            ("nodes_3d_environment", include_str!("../locales/fr/nodes_3d_environment.toml")),
+            ("nodes_script", include_str!("../locales/fr/nodes_script.toml")),
+        ],
+    },
+    Language {
+        code: "en",
+        native_name: "English",
+        files: &[
+            ("graph", include_str!("../locales/en/graph.toml")),
+            ("engine", include_str!("../locales/en/engine.toml")),
+            ("media", include_str!("../locales/en/media.toml")),
+            ("app", include_str!("../locales/en/app.toml")),
+            ("ui", include_str!("../locales/en/ui.toml")),
+            ("plugin", include_str!("../locales/en/plugin.toml")),
+            ("nodes_image", include_str!("../locales/en/nodes_image.toml")),
+            ("nodes_generators", include_str!("../locales/en/nodes_generators.toml")),
+            ("nodes_time", include_str!("../locales/en/nodes_time.toml")),
+            ("nodes_projection", include_str!("../locales/en/nodes_projection.toml")),
+            ("nodes_3d_projection", include_str!("../locales/en/nodes_3d_projection.toml")),
+            ("nodes_channels", include_str!("../locales/en/nodes_channels.toml")),
+            ("nodes_io", include_str!("../locales/en/nodes_io.toml")),
+            ("nodes_geometry", include_str!("../locales/en/nodes_geometry.toml")),
+            ("nodes_p2_geometry", include_str!("../locales/en/nodes_p2_geometry.toml")),
+            ("nodes_p2_image", include_str!("../locales/en/nodes_p2_image.toml")),
+            ("nodes_p2_materials", include_str!("../locales/en/nodes_p2_materials.toml")),
+            ("nodes_p2_channels_signal", include_str!("../locales/en/nodes_p2_channels_signal.toml")),
+            ("nodes_p2_channels_routing", include_str!("../locales/en/nodes_p2_channels_routing.toml")),
+            ("nodes_channels_td_routing", include_str!("../locales/en/nodes_channels_td_routing.toml")),
+            ("nodes_optical_flow", include_str!("../locales/en/nodes_optical_flow.toml")),
+            ("nodes_camera", include_str!("../locales/en/nodes_camera.toml")),
+            ("nodes_screen_capture", include_str!("../locales/en/nodes_screen_capture.toml")),
+            ("nodes_share", include_str!("../locales/en/nodes_share.toml")),
+            ("nodes_export", include_str!("../locales/en/nodes_export.toml")),
+            ("nodes_points_core", include_str!("../locales/en/nodes_points_core.toml")),
+            ("nodes_points_import", include_str!("../locales/en/nodes_points_import.toml")),
+            ("nodes_points_obj", include_str!("../locales/en/nodes_points_obj.toml")),
+            ("nodes_splats", include_str!("../locales/en/nodes_splats.toml")),
+            ("nodes_points_filter", include_str!("../locales/en/nodes_points_filter.toml")),
+            ("nodes_points_motion", include_str!("../locales/en/nodes_points_motion.toml")),
+            ("nodes_points_color", include_str!("../locales/en/nodes_points_color.toml")),
+            ("nodes_points_sample", include_str!("../locales/en/nodes_points_sample.toml")),
+            ("nodes_hands_core", include_str!("../locales/en/nodes_hands_core.toml")),
+            ("nodes_hands_leap", include_str!("../locales/en/nodes_hands_leap.toml")),
+            ("nodes_hands_camera", include_str!("../locales/en/nodes_hands_camera.toml")),
+            ("nodes_midi_out", include_str!("../locales/en/nodes_midi_out.toml")),
+            ("nodes_ableton_control", include_str!("../locales/en/nodes_ableton_control.toml")),
+            ("nodes_dmx", include_str!("../locales/en/nodes_dmx.toml")),
+            ("nodes_network", include_str!("../locales/en/nodes_network.toml")),
+            ("nodes_channels_td_time", include_str!("../locales/en/nodes_channels_td_time.toml")),
+            ("nodes_cues", include_str!("../locales/en/nodes_cues.toml")),
+            ("nodes_image_td", include_str!("../locales/en/nodes_image_td.toml")),
+            ("nodes_replicator", include_str!("../locales/en/nodes_replicator.toml")),
+            ("nodes_3d_shadows", include_str!("../locales/en/nodes_3d_shadows.toml")),
+            ("nodes_3d_environment", include_str!("../locales/en/nodes_3d_environment.toml")),
+            ("nodes_script", include_str!("../locales/en/nodes_script.toml")),
+        ],
+    },
+];
 
 /// Index in [`LANGUAGES`] of the current language.
 static CURRENT: AtomicUsize = AtomicUsize::new(0);
 
-/// Selects the language by its code (`"fr"`). Returns false if it does not exist.
+/// Selects the language by its code (`"fr"`, `"en"`). Returns false if it does not exist.
 pub fn set_language(code: &str) -> bool {
     match LANGUAGES.iter().position(|l| l.code == code) {
         Some(i) => {

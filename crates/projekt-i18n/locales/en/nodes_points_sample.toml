@@ -1,0 +1,34 @@
+# English catalog, translated from locales/fr/nodes_points_sample.toml
+# English texts of the point sampling nodes: one `key = "value"` line per text.
+
+# geometry.mesh_to_points
+node.geometry.mesh_to_points.label = "Mesh to Points"
+node.geometry.mesh_to_points.description = "Evenly samples the surface of a mesh into a colored point cloud (texture, otherwise vertex colors, otherwise instance color). A point cloud passes through as is; Gaussian splats become colored points placed at their centers."
+node.geometry.mesh_to_points.keywords = "cloud, points, lidar, scan, sweep, sample, surface, mesh, splat, convert"
+node.geometry.mesh_to_points.param.count.label = "Number of points (on the surface)"
+node.geometry.mesh_to_points.param.seed.label = "Seed"
+node.geometry.mesh_to_points.param.jitter.label = "Scatter off the surface (along the normal)"
+
+# geometry.points_sweep
+node.geometry.points_sweep.label = "Lidar Sweep"
+node.geometry.points_sweep.description = "Reveals a point cloud or Gaussian splats as a sweep front passes (plane, sphere or rotating beam): the points stay for a moment then fade away, with an optional colored sweep head and measurement noise."
+node.geometry.points_sweep.keywords = "cloud, points, lidar, scan, sweep, sample, surface, mesh, splat, reveal, appear"
+node.geometry.points_sweep.param.shape.label = "Front shape"
+node.geometry.points_sweep.param.shape.choice.0 = "Plane along an axis"
+node.geometry.points_sweep.param.shape.choice.1 = "Sphere from a center"
+node.geometry.points_sweep.param.shape.choice.2 = "Rotation around an axis"
+node.geometry.points_sweep.param.axis.label = "Axis (plane, rotation)"
+node.geometry.points_sweep.param.axis.choice.0 = "X"
+node.geometry.points_sweep.param.axis.choice.1 = "Y"
+node.geometry.points_sweep.param.axis.choice.2 = "Z"
+node.geometry.points_sweep.param.center.label = "Center (sphere, rotation)"
+node.geometry.points_sweep.param.speed.label = "Speed (passes per second, 0 = manual position)"
+node.geometry.points_sweep.param.position.label = "Position (if speed is zero)"
+node.geometry.points_sweep.param.loop_mode.label = "Repeat"
+node.geometry.points_sweep.param.loop_mode.choice.0 = "Loop"
+node.geometry.points_sweep.param.loop_mode.choice.1 = "Back and forth"
+node.geometry.points_sweep.param.persistence.label = "Persistence"
+node.geometry.points_sweep.param.fade.label = "Fade duration"
+node.geometry.points_sweep.param.head_width.label = "Head width (share of the path)"
+node.geometry.points_sweep.param.head_color.label = "Head color"
+node.geometry.points_sweep.param.noise.label = "Measurement noise"

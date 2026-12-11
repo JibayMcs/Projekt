@@ -1,13 +1,16 @@
 ---
 import ThemeSwitch from './ThemeSwitch.astro';
 import { docVersion } from '../version';
+import { langOf, ui } from '../i18n/ui';
 
 const version = docVersion();
 const base = import.meta.env.BASE_URL;
+const lang = langOf(Astro.url);
+const t = ui[lang].version;
 ---
 
 <div class="version-select">
-  <select class="version-select__input" aria-label="Version de la documentation" data-base={base}>
+  <select class="version-select__input" aria-label={t.label} data-base={base} data-latest={t.latest} data-lang-prefix={lang === 'en' ? 'en/' : ''}>
     <option value="" selected>{version}</option>
   </select>
 </div>
@@ -17,6 +20,9 @@ const base = import.meta.env.BASE_URL;
   document.querySelectorAll<HTMLSelectElement>('.version-select__input').forEach((select) => {
     const base = select.dataset.base ?? '/';
     const current = select.options[0].textContent ?? '';
+    const latest = select.dataset.latest;
+    // Préfixe de langue ('' ou 'en/') : il fait partie du chemin, donc la langue est conservée.
+    const prefix = select.dataset.langPrefix ?? '';
     // Chemin de la page courante, sans le préfixe de version.
     const rest = location.pathname.startsWith(base) ? location.pathname.slice(base.length) : '';
     fetch('/versions.json', { cache: 'no-cache' })
@@ -27,7 +33,7 @@ const base = import.meta.env.BASE_URL;
         for (const v of versions) {
           const o = document.createElement('option');
           o.value = v.chemin;
-          o.textContent = v.derniere ? `${v.version} (dernière)` : v.version;
+          o.textContent = v.derniere ? `${v.version} (${latest})` : v.version;
           if (v.chemin === base) o.selected = true;
           select.append(o);
         }
@@ -40,11 +46,13 @@ const base = import.meta.env.BASE_URL;
     select.addEventListener('change', async () => {
       const chemin = select.value;
       const cible = chemin + rest + location.search + location.hash;
+      // Page absente de l'autre version : son accueil, dans la même langue.
+      const accueil = chemin + prefix;
       try {
         const r = await fetch(chemin + rest, { method: 'HEAD' });
-        location.href = r.ok ? cible : chemin;
+        location.href = r.ok ? cible : accueil;
       } catch {
-        location.href = chemin;
+        location.href = accueil;
       }
     });
   });

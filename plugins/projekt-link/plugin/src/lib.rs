@@ -50,6 +50,8 @@ fn macro_param(n: usize) -> FloatParam {
 
 impl Default for LinkParams {
     fn default() -> Self {
+        // The parameter names are translated: language first.
+        projekt_link_core::apply_system_language();
         Self {
             slot: IntParam::new(projekt_i18n::t!("plugin.param.slot"), 1, IntRange::Linear { min: 1, max: 16 }),
             macro1: macro_param(1),
@@ -77,6 +79,8 @@ pub struct FxParams {
 
 impl Default for FxParams {
     fn default() -> Self {
+        // The parameter names are translated: language first.
+        projekt_link_core::apply_system_language();
         Self {
             link: Arc::new(LinkParams::default()),
             analysis: BoolParam::new(projekt_i18n::t!("plugin.param.analysis"), true),
@@ -354,6 +358,8 @@ pub struct MasterParams {
 
 impl Default for MasterParams {
     fn default() -> Self {
+        // The parameter names are translated: language first.
+        projekt_link_core::apply_system_language();
         Self {
             slot: IntParam::new(projekt_i18n::t!("plugin.param.slot"), 16, IntRange::Linear { min: 1, max: 16 }),
             macro1: macro_param(1),
@@ -542,6 +548,8 @@ pub struct ControlParams {
 
 impl Default for ControlParams {
     fn default() -> Self {
+        // The parameter names are translated: language first.
+        projekt_link_core::apply_system_language();
         Self { slot: IntParam::new(projekt_i18n::t!("plugin.param.slot"), 1, IntRange::Linear { min: 1, max: 16 }) }
     }
 }

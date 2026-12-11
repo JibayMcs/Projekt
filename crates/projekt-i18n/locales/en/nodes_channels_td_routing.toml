@@ -1,0 +1,26 @@
+# English catalog, translated from locales/fr/nodes_channels_td_routing.toml
+# English texts of the channel routing and history nodes (select, rename, trail).
+
+node.channels.select.label = "Select Channels"
+node.channels.select.description = "Keeps the channels whose name matches the pattern: comma-separated list, * wildcard, ch[1-8] range, ^name exclusion."
+node.channels.select.param.pattern.label = "Pattern (e.g. kick_*, ch[1-8], ^ch3)"
+
+node.channels.rename.label = "Rename Channels"
+node.channels.rename.description = "Renames the channels that match a pattern: new name with wildcards, prefix and suffix, or numbering."
+node.channels.rename.param.mode.label = "Mode"
+node.channels.rename.param.mode.choice.0 = "Pattern to new name"
+node.channels.rename.param.mode.choice.1 = "Prefix and suffix"
+node.channels.rename.param.mode.choice.2 = "Numbering"
+node.channels.rename.param.from.label = "Channels to rename (pattern)"
+node.channels.rename.param.to.label = "New name (* = matched part or number)"
+node.channels.rename.param.prefix.label = "Prefix"
+node.channels.rename.param.suffix.label = "Suffix"
+node.channels.rename.param.start.label = "First number"
+node.channels.rename.param.digits.label = "Minimum digits"
+
+node.channels.trail.label = "Channel Trail"
+node.channels.trail.description = "History of the last seconds of each channel: a texture (one row per channel, one column per instant, raw values) for curves and oscilloscopes, plus min, max and average channels."
+node.channels.trail.param.window.label = "History length"
+node.channels.trail.param.samples.label = "Recorded instants"
+engine.channels.trail.no_channels = "no channel to record"
+engine.channels.trail.too_many_channels = "too many channels to record ({count}, maximum {max})"

@@ -1,0 +1,26 @@
+# English catalog, translated from locales/fr/nodes_points_import.toml
+# English texts of the point cloud import (PLY, LAS, LAZ, XYZ, PTS, CSV) nodes: one `key = "value"` line per text.
+
+# geometry.import_point_cloud
+node.geometry.import_point_cloud.label = "Import Point Cloud"
+node.geometry.import_point_cloud.description = "Imports a PLY, XYZ, PTS, TXT, CSV, LAS or LAZ point cloud with its colors (or its intensity as gray). A PLY with faces (photogrammetry mesh, Meshroom) stays a surface. The file is reloaded when it changes."
+node.geometry.import_point_cloud.keywords = "cloud, points, lidar, scan, ply, las, laz, xyz, pts, csv, meshroom, photogrammetry"
+node.geometry.import_point_cloud.param.file.label = "File (.ply, .xyz, .pts, .txt, .csv, .las, .laz; path relative to the project)"
+node.geometry.import_point_cloud.param.center.label = "Center on the bounding box"
+node.geometry.import_point_cloud.param.normalize.label = "Normalize size"
+node.geometry.import_point_cloud.param.size.label = "Size (longest side, if normalized)"
+node.geometry.import_point_cloud.param.up_axis.label = "Up axis of the file"
+node.geometry.import_point_cloud.param.up_axis.choice.0 = "Automatic (Z for LAS and LAZ, Y otherwise)"
+node.geometry.import_point_cloud.param.up_axis.choice.1 = "Y up"
+node.geometry.import_point_cloud.param.up_axis.choice.2 = "Z up"
+node.geometry.import_point_cloud.param.max_points.label = "Maximum points (0: all; a mesh is kept whole)"
+
+# Reading errors
+engine.point_import.no_file = "no point cloud file selected"
+engine.point_import.read_failed = "reading {path}: {e}"
+engine.point_import.unknown_extension = "unrecognized format: {path} (expected: .ply, .xyz, .pts, .txt, .csv, .las or .laz)"
+engine.point_import.gaussian = "this PLY contains Gaussian splats: use the \"Import Gaussian Splats\" node"
+engine.point_import.empty = "no point in the file"
+engine.point_import.bad_line = "invalid line {line}: \"{text}\" (expected: x y z, with optional intensity and r g b)"
+engine.point_import.too_many = "too many points ({count}, maximum {max}): lower the maximum number of points"
+engine.point_import.truncated = "truncated file ({read} points read out of {total})"
