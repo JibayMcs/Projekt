@@ -7,5 +7,6 @@
 set -eu
 
 cd "$(dirname "$0")/../.."
+# La langue est toujours forcée : sans --lang, elle suivrait celle de la machine.
 cargo run --release --quiet -p projekt-app -- --lang fr --catalog-json site/src/data/catalogue.json
 cargo run --release --quiet -p projekt-app -- --lang en --catalog-json site/src/data/catalogue.en.json

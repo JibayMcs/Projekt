@@ -9,3 +9,7 @@ license.workspace = true
 # Aucune dépendance : les catalogues sont embarqués dans le binaire (include_str!) et lus par un
 # analyseur de quelques dizaines de lignes (voir docs/dev/i18n.md).
 [dependencies]
+
+# Pour les tests seulement : construire le registre des nœuds (sans GPU) en anglais.
+[dev-dependencies]
+projekt-graph = { path = "../projekt-graph" }
