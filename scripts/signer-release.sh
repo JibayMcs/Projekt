@@ -9,32 +9,46 @@
 #       Les archives restent la source de mise à jour (champ « assets ») ; l'installateur est
 #       un téléchargement distinct (champ « installateurs », ignoré par les anciennes versions).
 #   sh scripts/signer-release.sh --notes X.Y.Z
-#       Affiche sur la sortie standard la section de CHANGELOG.md de cette version.
+#       Affiche sur la sortie standard les notes de la release GitHub : la section de cette
+#       version dans CHANGELOG.en.md, un séparateur, puis celle de CHANGELOG.md.
+#
+# Dans release.json, « notes » porte la section française (seul champ lu par les versions déjà
+# installées) et « notes_en » la section anglaise. Les deux sections sont obligatoires.
 #
 # La clé privée ed25519 (PEM, openssl) est lue dans la variable d'environnement
 # PROJEKT_SIGNING_KEY (contenu PEM), ou dans le fichier désigné par PROJEKT_SIGNING_KEY_FILE.
 # La signature porte sur les octets de l'archive (openssl pkeyutl -sign -rawin), en base64.
 # Variables facultatives : PROJEKT_RELEASE_DATE (AAAA-MM-JJ, défaut : aujourd'hui, UTC),
-# PROJEKT_CHANGELOG (défaut : CHANGELOG.md à la racine du dépôt).
+# PROJEKT_CHANGELOG et PROJEKT_CHANGELOG_EN (défaut : CHANGELOG.md et CHANGELOG.en.md à la
+# racine du dépôt).
 set -eu
 
 RACINE=$(cd "$(dirname "$0")/.." && pwd)
 CHANGELOG=${PROJEKT_CHANGELOG:-$RACINE/CHANGELOG.md}
+CHANGELOG_EN=${PROJEKT_CHANGELOG_EN:-$RACINE/CHANGELOG.en.md}
 
 notes() {
-  # Corps de la section « ## [$1] » jusqu'à la section suivante, sans lignes vides aux bords.
+  # Corps de la section « ## [$1] » du fichier $2 jusqu'à la section suivante, sans lignes
+  # vides aux bords.
   awk -v v="$1" '
     /^## \[/ { if (dans) exit; dans = (index($0, "## [" v "]") == 1); next }
     dans { print }
-  ' "$CHANGELOG" | awk '{ if (!NF && !debut) next; debut = 1; lignes[++n] = $0 }
+  ' "$2" | awk '{ if (!NF && !debut) next; debut = 1; lignes[++n] = $0 }
     END { while (n > 0 && lignes[n] == "") n--; for (i = 1; i <= n; i++) print lignes[i] }'
+}
+
+# Remplit TEXTE (français) et TEXTE_EN (anglais), ou échoue si une section manque.
+lire_notes() {
+  TEXTE=$(notes "$1" "$CHANGELOG")
+  [ -n "$TEXTE" ] || { echo "signer-release : pas de section $1 dans $CHANGELOG" >&2; exit 1; }
+  TEXTE_EN=$(notes "$1" "$CHANGELOG_EN")
+  [ -n "$TEXTE_EN" ] || { echo "signer-release : pas de section $1 dans $CHANGELOG_EN" >&2; exit 1; }
 }
 
 if [ "${1:-}" = "--notes" ]; then
   VERSION=${2:?usage : $0 --notes X.Y.Z}
-  TEXTE=$(notes "$VERSION")
-  [ -n "$TEXTE" ] || { echo "signer-release : pas de section $VERSION dans $CHANGELOG" >&2; exit 1; }
-  printf '%s\n' "$TEXTE"
+  lire_notes "$VERSION"
+  printf '%s\n\n---\n\n%s\n' "$TEXTE_EN" "$TEXTE"
   exit 0
 fi
 
@@ -43,8 +57,7 @@ DOSSIER=${2:?usage : $0 X.Y.Z DOSSIER}
 [ -d "$DOSSIER" ] || { echo "signer-release : dossier introuvable : $DOSSIER" >&2; exit 1; }
 DOSSIER=$(cd "$DOSSIER" && pwd)
 
-TEXTE=$(notes "$VERSION")
-[ -n "$TEXTE" ] || { echo "signer-release : pas de section $VERSION dans $CHANGELOG" >&2; exit 1; }
+lire_notes "$VERSION"
 
 # Clé privée dans un fichier temporaire à droits restreints, effacé en sortie.
 TMP=$(mktemp -d)
@@ -63,6 +76,8 @@ DATE=${PROJEKT_RELEASE_DATE:-$(date -u +%Y-%m-%d)}
 BASE_URL="https://projekt.jibaymcs.fr/telechargements/v$VERSION"
 NOTES_FICHIER="$TMP/notes.txt"
 printf '%s\n' "$TEXTE" > "$NOTES_FICHIER"
+NOTES_EN_FICHIER="$TMP/notes-en.txt"
+printf '%s\n' "$TEXTE_EN" > "$NOTES_EN_FICHIER"
 
 LIGNES="$TMP/assets.tsv"
 : > "$LIGNES"
@@ -90,9 +105,9 @@ for PAIRE in "windows-x64:Projekt-$VERSION-windows-x64.zip:assets" "linux-x64:Pr
   echo "signer-release : $NOM signé ($TAILLE octets)" >&2
 done
 
-python3 - "$VERSION" "$DATE" "$NOTES_FICHIER" "$LIGNES" "$DOSSIER/release.json" "$INSTALLATEURS" <<'PY'
+python3 - "$VERSION" "$DATE" "$NOTES_FICHIER" "$LIGNES" "$DOSSIER/release.json" "$INSTALLATEURS" "$NOTES_EN_FICHIER" <<'PY'
 import json, sys
-version, date, notes_f, lignes_f, sortie, inst_f = sys.argv[1:]
+version, date, notes_f, lignes_f, sortie, inst_f, notes_en_f = sys.argv[1:]
 def lire(chemin):
     r = {}
     for l in open(chemin, encoding="utf-8"):
@@ -105,6 +120,7 @@ doc = {
     "version": version,
     "date": date,
     "notes": open(notes_f, encoding="utf-8").read().strip(),
+    "notes_en": open(notes_en_f, encoding="utf-8").read().strip(),
     "page": "https://projekt.jibaymcs.fr/nouveautes/",
     "assets": assets,
 }

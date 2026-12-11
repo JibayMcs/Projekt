@@ -4,23 +4,22 @@
 // localStorage under `starlight-theme` ('light' | 'dark' | '' or absent for System, the default).
 // `note`: extra help shown in the tooltips and read by screen readers (the home page uses it to
 // say that the choice applies to the docs).
+import { langOf, ui } from '../i18n/ui';
+
 interface Props {
   note?: string;
 }
 const { note } = Astro.props;
 const noteId = note ? 'theme-switch-note' : undefined;
-const options = [
-  { value: 'light', label: 'Clair', title: 'Thème clair' },
-  { value: 'dark', label: 'Sombre', title: 'Thème sombre' },
-  { value: 'auto', label: 'Système', title: 'Thème du système' },
-];
+const t = ui[langOf(Astro.url)].theme;
+const options = (['light', 'dark', 'auto'] as const).map((value) => ({ value, label: t[value][0], title: t[value][1] }));
 ---
 
 <projekt-theme-switch>
-  <div class="theme-switch" role="radiogroup" aria-label="Thème de l’interface" aria-describedby={noteId} title={note} data-value="auto">
+  <div class="theme-switch" role="radiogroup" aria-label={t.label} aria-describedby={noteId} title={note} data-value="auto">
     <span class="theme-switch__pill" aria-hidden="true"></span>
     {options.map((o) => (
-      <button type="button" role="radio" aria-checked="false" aria-label={o.label} title={note ? `${o.title} : ${note}` : o.title} data-value={o.value} tabindex="-1">
+      <button type="button" role="radio" aria-checked="false" aria-label={o.label} title={note ? `${o.title}${t.separator}${note}` : o.title} data-value={o.value} tabindex="-1">
         {o.value === 'light' && (
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" /></svg>
         )}

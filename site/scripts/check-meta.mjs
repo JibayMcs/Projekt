@@ -1,6 +1,7 @@
-// Checks the sharing tags of every built page (site/dist, all versions). No network access.
-// Fails when a page lacks a tag, a URL is not absolute https, the share image is missing or
-// heavier than 300 KB (WhatsApp), or a title/description is empty or shared by two pages.
+// Checks the sharing tags of every built page (site/dist, all versions, French and English).
+// No network access. Fails when a page lacks a tag, a URL is not absolute https, the share image
+// is missing or heavier than 300 KB (WhatsApp), a title/description is empty or shared by two
+// pages of the same language, <html lang> is wrong, or an hreflang alternate is missing.
 // Usage: node scripts/check-meta.mjs [dist]
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -43,6 +44,10 @@ function parse(html) {
 }
 
 const isHttps = (u) => /^https:\/\/[^\s/]+\/?\S*$/.test(u);
+// A build is the root, dev/ or vX.Y.Z/ ; inside it, French is at the top and English under en/.
+const BUILD = /^(?:(dev|v\d+\.\d+\.\d+)\/)?(en\/)?/;
+const langOf = (rel) => (BUILD.exec(rel)[2] ? 'en' : 'fr');
+const OG_LOCALE = { fr: 'fr_FR', en: 'en_US' };
 // Pages of a build keep the build's own path, so the URL must be SITE + path of the file.
 const REQUIRED = [
   'description', 'theme-color', 'og:type', 'og:site_name', 'og:locale', 'og:title', 'og:description', 'og:url',
@@ -70,6 +75,9 @@ for (const file of htmlFiles(dist)) {
   const { meta, links, title } = parse(html);
   const err = (m) => errors.push(`${rel}: ${m}`);
   const first = (k) => meta[k]?.[0];
+  const lang = langOf(rel);
+  const htmlLang = html.match(/<html\b[^>]*?\slang=["']([^"']*)["']/i)?.[1];
+  if (htmlLang !== lang) err(`<html lang> is ${htmlLang}, expected ${lang}`);
 
   if (!title) err('empty or missing <title>');
   for (const k of REQUIRED) {
@@ -87,10 +95,23 @@ for (const file of htmlFiles(dist)) {
     if (first('og:url') !== canonical) err(`og:url (${first('og:url')}) differs from the canonical URL`);
   }
 
-  const wantType = rel === 'index.html' || /^(dev|v\d+\.\d+\.\d+)\/index\.html$/.test(rel) ? 'website' : 'article';
+  // hreflang: one alternate per language, pointing to a page of the same build.
+  const alternates = Object.fromEntries(
+    links.filter((l) => l.rel === 'alternate' && l.hreflang).map((l) => [l.hreflang, l.href]),
+  );
+  for (const k of ['fr', 'en', 'x-default']) {
+    const href = alternates[k];
+    if (!href) err(`missing hreflang ${k}`);
+    else if (!href.startsWith(SITE + '/')) err(`hreflang ${k} is not an absolute URL of the site: ${href}`);
+    else if (!existsSync(join(dist, decodeURI(href.slice(SITE.length + 1)), 'index.html'))) err(`hreflang ${k} has no page: ${href}`);
+  }
+  if (canonical && alternates[lang] !== canonical) err(`hreflang ${lang} differs from the canonical URL`);
+
+  // The home page of a build, in either language.
+  const wantType = rel.replace(BUILD, '') === 'index.html' ? 'website' : 'article';
   if (first('og:type') && first('og:type') !== wantType) err(`og:type is ${first('og:type')}, expected ${wantType}`);
   if (first('og:site_name') && first('og:site_name') !== 'Projekt') err('og:site_name must be "Projekt"');
-  if (first('og:locale') && first('og:locale') !== 'fr_FR') err('og:locale must be fr_FR');
+  if (first('og:locale') && first('og:locale') !== OG_LOCALE[lang]) err(`og:locale must be ${OG_LOCALE[lang]}`);
   if (first('twitter:card') && first('twitter:card') !== 'summary_large_image') err('twitter:card must be summary_large_image');
   if (first('theme-color') && first('theme-color').toLowerCase() !== '#0b0b10') err('theme-color must be #0B0B10');
   if (first('og:title') && first('og:title').trim() === '') err('empty og:title');
@@ -121,9 +142,11 @@ for (const file of htmlFiles(dist)) {
   }
 }
 
-// Duplicates are checked inside one build (a version folder), not across versions of the same page.
+// Duplicates are checked inside one language of one build (a version folder), not across versions
+// or languages: an untranslated English page repeats the French title and description.
 function group(rel) {
-  return /^(dev|v\d+\.\d+\.\d+)\//.exec(rel)?.[1] ?? '/';
+  const [, build = '/'] = BUILD.exec(rel);
+  return `${build} (${langOf(rel)})`;
 }
 for (const [what, map] of [['title', titles], ['description', descriptions]]) {
   for (const [value, list] of map) {

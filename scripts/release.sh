@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prépare une release : sh scripts/release.sh X.Y.Z
 # Vérifie l'arbre propre et la branche main, met la version dans Cargo.toml (workspace) et
-# Cargo.lock, exige une section X.Y.Z dans CHANGELOG.md, régénère le catalogue du site s'il
-# existe, committe « Release X.Y.Z » et pose le tag annoté vX.Y.Z.
+# Cargo.lock, exige une section X.Y.Z dans CHANGELOG.md (français) et dans CHANGELOG.en.md
+# (anglais), régénère le catalogue du site s'il existe, committe « Release X.Y.Z » et pose le tag annoté vX.Y.Z.
 # Ne pousse rien : la commande à lancer est affichée à la fin.
 set -eu
 
@@ -25,9 +25,17 @@ if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
   echo "release : le tag $TAG existe déjà" >&2; exit 1
 fi
 
-# Le CHANGELOG doit avoir une section pour cette version (vérifié avant toute modification).
-if ! grep -q "^## \[$VERSION\] - [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" CHANGELOG.md; then
-  echo "release : CHANGELOG.md n'a pas de section « ## [$VERSION] - AAAA-MM-JJ » ; l'écrire d'abord" >&2
+# Les deux CHANGELOG (français et anglais) doivent avoir une section pour cette version
+# (vérifié avant toute modification).
+MANQUANTS=""
+for journal in CHANGELOG.md CHANGELOG.en.md; do
+  if ! grep -q "^## \[$VERSION\] - [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]" "$journal"; then
+    echo "release : $journal n'a pas de section « ## [$VERSION] - AAAA-MM-JJ »" >&2
+    MANQUANTS=1
+  fi
+done
+if [ -n "$MANQUANTS" ]; then
+  echo "release : les notes de version s'écrivent en français et en anglais ; compléter d'abord" >&2
   exit 1
 fi
 
