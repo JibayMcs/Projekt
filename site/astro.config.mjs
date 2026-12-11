@@ -42,6 +42,7 @@ export default defineConfig({
       },
       components: {
         ThemeSelect: './src/components/ThemeSelect.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
         Footer: './src/components/Footer.astro',
         Head: './src/components/Head.astro',
       },

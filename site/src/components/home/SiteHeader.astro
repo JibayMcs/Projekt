@@ -1,8 +1,9 @@
 ---
-// Same navigation as the docs header: logo, main sections, no public repository link.
+// Same navigation as the docs header: logo, main sections, link to the GitHub repository.
 // Below 860 px the links and the theme switch fold into a panel opened by a menu button
 // (same pattern as the Starlight docs on mobile). A single switch is rendered.
 import ThemeSwitch from '../ThemeSwitch.astro';
+import GitHubLink from '../GitHubLink.astro';
 import logo from '../../assets/brand/projekt-dark.svg';
 
 const base = import.meta.env.BASE_URL;
@@ -31,6 +32,7 @@ const links = [
           {links.map(([label, href]) => <li><a href={href}>{label}</a></li>)}
         </ul>
       </nav>
+      <GitHubLink />
       <div class="site-header__theme">
         <span class="site-header__theme-label" aria-hidden="true">Thème de la documentation</span>
         <ThemeSwitch note="l’accueil reste sombre, ce choix s’applique à la documentation" />
