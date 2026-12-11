@@ -4009,7 +4009,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "projekt-app"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -4046,7 +4046,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-audio"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "cpal",
  "libpulse-binding",
@@ -4059,14 +4059,14 @@ dependencies = [
 
 [[package]]
 name = "projekt-dsp"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "realfft",
 ]
 
 [[package]]
 name = "projekt-engine"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "ab_glyph",
  "bytemuck",
@@ -4103,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-graph"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "inventory",
  "projekt-i18n",
@@ -4113,14 +4113,14 @@ dependencies = [
 
 [[package]]
 name = "projekt-i18n"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "projekt-graph",
 ]
 
 [[package]]
 name = "projekt-link"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "projekt-link-core",
 ]
@@ -4135,7 +4135,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-mcp"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -4153,7 +4153,7 @@ dependencies = [
 
 [[package]]
 name = "projekt-video"
-version = "0.13.0"
+version = "0.14.0"
 dependencies = [
  "ffmpeg-next",
  "image",

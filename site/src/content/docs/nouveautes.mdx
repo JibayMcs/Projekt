@@ -5,6 +5,20 @@ description: "Historique des versions de Projekt."
 
 {/* Page générée depuis CHANGELOG.md par scripts/generer-nouveautes.sh */}
 
+## [0.14.0] - 2026-12-11
+
+Projekt parle maintenant anglais : l'interface, le plugin Projekt Link, le guide et les notes de version existent en français et en anglais.
+
+### Nouveautés
+- **Interface en anglais** : au premier lancement, Projekt s'affiche en français si votre système est en français, sinon en anglais. Le menu **Aide > Langue** propose **Automatique (système)**, **Français** ou **English** ; le choix s'applique au redémarrage.
+- **Ligne de commande** : `--lang fr` ou `--lang en` (et la variable `PROJEKT_LANG`) forcent la langue d'un lancement, y compris pour `--help`, `--snapshot` et `--catalog-json`.
+- **Plugin Projekt Link** : ses fenêtres suivent la langue du système.
+- **Documentation en anglais** : tout le guide, les pages Musique, Claude et MCP, Contribuer, la référence des nœuds, les téléchargements et les nouveautés existent sous `/en/`, avec un sélecteur de langue dans la barre du haut. Les adresses françaises ne changent pas.
+- **Notes de version bilingues** : la page Nouveautés existe dans les deux langues, la release GitHub donne les notes en anglais puis en français, et le bandeau de mise à jour les affiche dans la langue de l'interface, avec le lien vers la bonne page.
+
+### Améliorations
+- Site : un lien vers le dépôt GitHub, avec son nombre d'étoiles, dans la barre du haut de la documentation et de l'accueil.
+
 ## [0.13.0] - 2026-12-11
 
 Cette version simplifie le câblage : les types qui se convertissent se relient tout seuls, les ports compatibles s'allument pendant le glisser, et un câble Canaux lâché sur un réglage le lie au canal.
