@@ -37,7 +37,7 @@ The **Audio Analysis** node listens to the **sound played by your computer** (th
 4. **External sound card (USB interface, dedicated output).** If the music goes out through an external card and Windows keeps something else as the default output, "system output" does not hear it. In the "Sound to analyze" list, choose **"output: <card name>"**. The full steps are in the [Sound and Ableton](../../musique/) section.
 5. **No separate player?** An **Audio Analysis** node can also analyze a file: set `source` to "File" and pick the file. Turn on `muted` if you don't want to hear it.
 
-6. **Ableton on an ASIO driver?** Sound sent to the card through an ASIO driver bypasses the Windows mixer: loopback does not see it. Listen to an input of the card connected to an output with a cable, or use the Ableton source (Projekt Link) of the next version. Details in [External sound card](../../musique/carte-son-externe/).
+6. **Ableton on an ASIO driver?** Sound sent to the card through an ASIO driver bypasses the Windows mixer: loopback does not see it. Listen to an input of the card connected to an output with a cable, or use the Ableton source (Projekt Link), available since version 0.5.0. Details in [External sound card](../../musique/carte-son-externe/).
 
 If the card was unplugged, its name shows "(unavailable)": plug it back in and select it again in the list.
 

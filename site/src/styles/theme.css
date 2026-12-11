@@ -563,7 +563,6 @@ site-search dialog {
 /* ---------- Language select: same look as the version select ---------- */
 starlight-lang-select select {
   margin-inline: 0;
-  width: calc(var(--sl-select-width) + 1.5rem);
   padding-block: 0.3rem;
   padding-inline: 1.9rem 1.6rem;
   background-color: var(--bg-1);
@@ -575,6 +574,11 @@ starlight-lang-select select {
 }
 starlight-lang-select select:hover {
   border-color: var(--accent);
+}
+/* Starlight's own width (7em) cut "Français" to "Françai…": the header rule below, more specific
+   than Starlight's scoped one, makes room for both languages whole. */
+header.header starlight-lang-select select {
+  width: 8.25rem;
 }
 starlight-lang-select .label-icon {
   inset-inline-start: 0.5rem;

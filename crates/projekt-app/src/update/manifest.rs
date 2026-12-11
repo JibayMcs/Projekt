@@ -41,9 +41,12 @@ pub struct Manifest {
     /// Release notes in English, in markdown (absent from the manifests of older releases).
     #[serde(default)]
     pub notes_en: String,
-    /// Release page (news, download).
+    /// Release page in French (news, download). Read by every version.
     #[serde(default)]
     pub page: String,
+    /// Release page in English (absent from the manifests of older releases).
+    #[serde(default)]
+    pub page_en: String,
     #[serde(default)]
     pub assets: BTreeMap<String, Archive>,
 }
@@ -57,6 +60,11 @@ impl Manifest {
     /// Release notes in `language` (code such as `"fr"` or `"en"`), falling back to `notes`.
     pub fn notes_in(&self, language: &str) -> &str {
         if language == "en" && !self.notes_en.trim().is_empty() { &self.notes_en } else { &self.notes }
+    }
+
+    /// Release page in `language` (code such as `"fr"` or `"en"`), falling back to `page`.
+    pub fn page_in(&self, language: &str) -> &str {
+        if language == "en" && !self.page_en.trim().is_empty() { &self.page_en } else { &self.page }
     }
 
     /// Archive of the current platform, if the manifest publishes one.
@@ -192,6 +200,17 @@ mod tests {
         let m = parse(r#"{"version":"1.2.3","notes":"- mieux","notes_en":"- better"}"#).unwrap();
         assert_eq!(m.notes_in("en"), "- better");
         assert_eq!(m.notes_in("fr"), "- mieux");
+    }
+
+    #[test]
+    fn the_page_follows_the_language() {
+        let m = parse(r#"{"version":"1.2.3","page":"https://x/nouveautes/","page_en":"https://x/en/nouveautes/"}"#).unwrap();
+        assert_eq!(m.page_in("en"), "https://x/en/nouveautes/");
+        assert_eq!(m.page_in("fr"), "https://x/nouveautes/");
+        // Blank English page, or a manifest without one: the French page.
+        let m = parse(r#"{"version":"1.2.3","page":"https://x/nouveautes/","page_en":" "}"#).unwrap();
+        assert_eq!(m.page_in("en"), "https://x/nouveautes/");
+        assert_eq!(parse(EXAMPLE).unwrap().page_in("en"), "https://x/n/");
     }
 
     #[test]

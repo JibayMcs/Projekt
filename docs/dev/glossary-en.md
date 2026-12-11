@@ -206,7 +206,10 @@ Référence unique pour toutes les traductions de Projekt (catalogues `locales/e
 | Minuteur | Timer |
 | Compteur | Counter |
 | Logique | Logic |
-| Tempo, temps (musical), mesure, battement | Tempo, beat, bar, beat |
+| Tempo | Tempo |
+| temps (musical) | musical time |
+| mesure | bar |
+| battement | beat |
 | noire (unité de position) | quarter note |
 | Retard | Delay |
 | Inertie | Lag |
