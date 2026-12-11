@@ -136,6 +136,9 @@ Référence unique pour toutes les traductions de Projekt (catalogues `locales/e
 | Décalage chromatique | Chromatic Shift |
 | Carte de couleurs | Color Map |
 | Teinte / Saturation | Hue / Saturation |
+| décalage (position, temps) | offset |
+| Réinitialiser | Reset |
+| Étirer, Répéter, Miroir (bords) | Stretch, Repeat, Mirror |
 | luminosité, luminance | brightness, luminance |
 | halo | glow (nœud : Bloom) |
 | Flux optique | Optical Flow |
@@ -162,6 +165,9 @@ Référence unique pour toutes les traductions de Projekt (catalogues `locales/e
 | Clés d'animation | Keyframes |
 | trajectoire | path |
 | maillage | mesh |
+| sommet | vertex |
+| fil de fer | wireframe |
+| brouillard | fog |
 | Matériau | Material |
 | rugosité, métal | roughness, metalness |
 | Lumière | Light |
@@ -216,6 +222,8 @@ Référence unique pour toutes les traductions de Projekt (catalogues `locales/e
 | Onde | Wave |
 | Vitesse | Speed |
 | graine (aléatoire) | seed |
+| plage (de valeurs) | range |
+| signature (musicale) | time signature |
 | boucle | loop |
 | Lecture, pause, arrêt | Play, pause, stop |
 
@@ -226,6 +234,8 @@ Référence unique pour toutes les traductions de Projekt (catalogues `locales/e
 | Lecteur audio | Audio Player |
 | Analyse audio | Audio Analysis |
 | basses, médiums, aigus | bass, mids, treble |
+| Muet | Muted |
+| sortie système | system output |
 | niveau | level |
 | attaques (détectées dans le son) | onsets |
 | périphérique | device |
