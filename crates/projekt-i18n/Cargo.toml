@@ -1,11 +1,11 @@
 [package]
 name = "projekt-i18n"
-description = "Table de traduction de Projekt : clés anglaises stables, catalogue français, macro t!"
+description = "Table de traduction de Projekt : clés anglaises stables, catalogues français et anglais, macro t!"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
-# Aucune dépendance : le catalogue est embarqué dans le binaire (include_str!) et lu par un
+# Aucune dépendance : les catalogues sont embarqués dans le binaire (include_str!) et lus par un
 # analyseur de quelques dizaines de lignes (voir docs/dev/i18n.md).
 [dependencies]
