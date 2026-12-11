@@ -1,1 +1,31 @@
 # English catalog, translated from locales/fr/nodes_3d_projection.toml
+# English texts of the 360 projections (domes, VR): `projection` setting of the 3D Render
+# (texture.render3d) and conversion node texture.projection.
+
+node.texture.render3d.param.projection.label = "Projection"
+node.texture.render3d.param.projection.choice.0 = "Perspective"
+node.texture.render3d.param.projection.choice.1 = "Equirectangular 360"
+node.texture.render3d.param.projection.choice.2 = "Fisheye (dome)"
+node.texture.render3d.param.projection.choice.3 = "Cross cubemap"
+node.texture.render3d.param.fisheye_angle.label = "Fisheye angle"
+engine.render3d.info_faces = ", 6 faces of {size} px"
+
+node.texture.projection.label = "360 Projection"
+node.texture.projection.description = "Converts an image between perspective view, equirectangular 360, fisheye (dome) and cross cubemap: 360 videos, fulldome, VR."
+node.texture.projection.param.source.label = "Input projection"
+node.texture.projection.param.source.choice.0 = "Perspective"
+node.texture.projection.param.source.choice.1 = "Equirectangular 360"
+node.texture.projection.param.source.choice.2 = "Fisheye (dome)"
+node.texture.projection.param.source.choice.3 = "Cross cubemap"
+node.texture.projection.param.source_angle.label = "Input fisheye angle"
+node.texture.projection.param.source_fov.label = "Input vertical field of view (perspective)"
+node.texture.projection.param.projection.label = "Output projection"
+node.texture.projection.param.projection.choice.0 = "Perspective"
+node.texture.projection.param.projection.choice.1 = "Equirectangular 360"
+node.texture.projection.param.projection.choice.2 = "Fisheye (dome)"
+node.texture.projection.param.projection.choice.3 = "Cross cubemap"
+node.texture.projection.param.fisheye_angle.label = "Output fisheye angle"
+node.texture.projection.param.fov.label = "Output vertical field of view (perspective)"
+node.texture.projection.param.yaw.label = "Yaw (look right)"
+node.texture.projection.param.pitch.label = "Pitch (look up)"
+node.texture.projection.param.roll.label = "Roll"

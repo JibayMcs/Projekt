@@ -1,1 +1,15 @@
 # English catalog, translated from locales/fr/nodes_ableton_control.toml
+# English texts of the ableton control nodes: one `key = "value"` line per text.
+
+# ableton.control
+node.ableton.control.label = "Ableton Control"
+node.ableton.control.description = "Sends the channels of its input to the Projekt Link Control plugin of an Ableton slot, which plays them as MIDI (controllers, notes, pitch bend, aftertouch, program change) on its track, using the 16 mappings of MIDI Out, without a MIDI port. Another track receives them through its MIDI From input. The channels pass through unchanged."
+node.ableton.control.keywords = "ableton, control, midi, cc, automation, plugin, link, projekt link control, note, slot"
+node.ableton.control.param.solo.label = "Solo for MIDI Map (0: all, N: only mapping N sends)"
+node.ableton.control.param.max_rate.label = "Maximum rate per mapping"
+node.ableton.control.param.deadband.label = "Dead zone (minimum change, as a fraction of the range)"
+node.ableton.control.param.note_length.label = "Length of triggered notes"
+node.ableton.control.info.connected = "Projekt Link Control plugin of slot {slot} connected"
+node.ableton.control.info.waiting = "Waiting for the Projekt Link Control plugin on slot {slot}: put it on an Ableton MIDI track with this slot"
+node.ableton.control.info.absent = "Projekt Link inactive (headless mode, or port in use): the node sends nothing"
+node.ableton.control.info.offline = "Offline render: nothing is sent to Ableton"

@@ -1,1 +1,20 @@
 # English catalog, translated from locales/fr/nodes_replicator.toml
+# Texts of the Replicator (component.replicator) and of its index node (component.replicator_index).
+
+# component.replicator
+node.component.replicator.label = "Replicator"
+node.component.replicator.description = "N copies of a template component from the same level, each with its own index (Copy Index node). Same inputs as the template; for each output, one merged output (image grid, combined geometries, copy 0 for channels) and one output per copy (sortie0, sortie1...). The copies only exist during evaluation: the project file only contains the template."
+node.component.replicator.param.template.label = "Template component"
+node.component.replicator.param.copies.label = "Number of copies"
+node.component.replicator.template.none = "(none)"
+node.component.replicator.template.hint = "The template is a component at the same level as the Replicator. Inside the template, a Copy Index node gives each copy its index, count and fraction channels."
+node.component.replicator.template.missing = "No component at this level: first group the nodes to duplicate into a component."
+
+# component.replicator_index
+node.component.replicator_index.label = "Copy Index"
+node.component.replicator_index.description = "Inside the template of a Replicator: index (0 to N-1), count (N) and fraction (index / (N - 1)) channels of the copy, to bind to parameters so that copies differ. Outside a Replicator, keeps its own values."
+node.component.replicator_index.param.index.label = "Index (outside a Replicator)"
+node.component.replicator_index.param.count.label = "Count (outside a Replicator)"
+
+# Body of the node in the editor.
+node.badge.replicator_summary = "{copies} copy(ies) of \"{template}\""

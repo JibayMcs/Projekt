@@ -1,1 +1,61 @@
 # English catalog, translated from locales/fr/nodes_network.toml
+# English texts of the controller and network nodes: one `key = "value"` line per text.
+
+# channels.gamepad
+node.channels.gamepad.label = "Gamepad"
+node.channels.gamepad.description = "Reads the sticks, triggers and buttons of a gamepad: left_x, left_y, right_x, right_y, left_trigger, right_trigger, button_a, button_b, dpad_up... channels. The names follow the Xbox layout."
+node.channels.gamepad.keywords = "gamepad, joystick, controller, xbox, playstation, stick, trigger"
+node.channels.gamepad.param.device.label = "Gamepad (part of the name, empty: all)"
+node.channels.gamepad.param.number.label = "Number among the matching gamepads"
+node.channels.gamepad.param.deadzone.label = "Stick dead zone"
+node.channels.gamepad.info.connected = "Gamepad: {name}"
+node.channels.gamepad.info.unavailable = "No matching gamepad"
+node.channels.gamepad.info.devices = "Connected gamepads: {list}"
+node.channels.gamepad.error.init = "cannot read gamepads: {e}"
+
+# channels.websocket_in
+node.channels.websocket_in.label = "WebSocket In"
+node.channels.websocket_in.description = "Connects to a WebSocket server and publishes the received messages as channels, as JSON {{\"name\": value}} or as name=value text. Reconnects automatically."
+node.channels.websocket_in.keywords = "websocket, network, web, json, server, input, remote control"
+node.channels.websocket_in.param.url.label = "Server address (ws://host:port)"
+node.channels.websocket_in.info.connected = "Connected to {url}"
+node.channels.websocket_in.info.connecting = "Connecting to {url}..."
+node.channels.websocket_in.info.unreadable = "Messages without a readable channel: {count}"
+
+# output.websocket
+node.output.websocket.label = "WebSocket Out"
+node.output.websocket.description = "Sends the input channels as JSON to a WebSocket server, when they change and at a limited rate. The channels pass through unchanged."
+node.output.websocket.keywords = "websocket, network, web, json, server, output, send"
+node.output.websocket.param.active.label = "Active"
+node.output.websocket.param.url.label = "Server address (ws://host:port)"
+node.output.websocket.param.rate.label = "Maximum send rate"
+node.output.websocket.info.sending = "Connected to {url}, channels sent: {count}"
+node.output.websocket.info.connecting = "Connecting to {url}..."
+node.output.websocket.info.stopped = "Sending stopped"
+
+# Shared by the WebSocket nodes
+websocket.error.url = "invalid WebSocket address: \"{url}\" (expected: ws://host:port)"
+websocket.error.tls = "encrypted connections (wss://) are not supported, use ws://"
+websocket.error.connect = "cannot connect to {url}: {e}"
+websocket.error.lost = "connection to {url} lost: {e}"
+websocket.error.no_address = "host not found"
+websocket.error.closed = "closed by the server"
+websocket.error.silent = "the server no longer responds"
+
+# channels.http_in
+node.channels.http_in.label = "HTTP In"
+node.channels.http_in.description = "Small HTTP server to control Projekt from a phone or a script: POST /channels with JSON {{\"name\": value}} changes the channels, GET /channels reads them."
+node.channels.http_in.keywords = "http, server, web, api, rest, phone, script, curl, network, remote control"
+node.channels.http_in.param.port.label = "Port"
+node.channels.http_in.param.network.label = "Reachable from the local network (no password)"
+node.channels.http_in.info.local = "http://127.0.0.1:{port}/channels (this computer only)"
+node.channels.http_in.info.network = "Port {port}, open to the local network: http://<address of this computer>:{port}/channels"
+node.channels.http_in.info.unreadable = "Requests without a readable channel: {count}"
+node.channels.http_in.error.port = "invalid port: {port}"
+node.channels.http_in.error.forbidden_port = "port {port} is reserved for Projekt"
+node.channels.http_in.error.bind = "cannot open port {port}: {e}"
+node.channels.http_in.error.origin = "request refused: it comes from another site or another host"
+node.channels.http_in.error.path = "unknown address: only /channels exists"
+node.channels.http_in.error.method = "unsupported method: GET or POST"
+node.channels.http_in.error.body = "unreadable body: expected JSON {{\"name\": value}} or name=value text"
+node.channels.http_in.error.too_large = "request body too large"
