@@ -4114,6 +4114,9 @@ dependencies = [
 [[package]]
 name = "projekt-i18n"
 version = "0.13.0"
+dependencies = [
+ "projekt-graph",
+]
 
 [[package]]
 name = "projekt-link"

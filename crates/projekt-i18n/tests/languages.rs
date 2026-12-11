@@ -1,9 +1,10 @@
-//! The languages have the same catalog files, and a key not translated yet falls back to French.
+//! The languages have the same catalog files, with the same keys and placeholders, and a key
+//! not translated yet falls back to French.
 //! This file is its own process: changing the current language disturbs no other test.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use projekt_i18n::{LANGUAGES, catalog_of, placeholders};
+use projekt_i18n::{LANGUAGES, catalog_of, parse, placeholders};
 
 #[test]
 fn french_is_first_and_every_language_has_the_same_files() {
@@ -23,21 +24,58 @@ fn french_is_first_and_every_language_has_the_same_files() {
     }
 }
 
-/// A translated key exists in French, with the same placeholders.
+/// Keys and values of one catalog file.
+fn entries(content: &str) -> BTreeMap<String, String> {
+    parse(content).unwrap().into_iter().collect()
+}
+
+fn placeholder_set(text: &str) -> BTreeSet<String> {
+    placeholders(text).into_iter().collect()
+}
+
+/// File by file, every language has exactly the French keys: nothing missing, nothing extra.
 #[test]
-fn a_translation_matches_the_french_key() {
-    let french = catalog_of(0);
+fn every_file_has_the_same_keys_as_the_french_one() {
     let mut errors = Vec::new();
-    for (i, language) in LANGUAGES.iter().enumerate().skip(1) {
-        for (key, text) in catalog_of(i) {
-            match french.get(key) {
-                None => errors.push(format!("{}: `{key}` is not a French key", language.code)),
-                Some(original) => {
-                    let set = |t: &str| placeholders(t).into_iter().collect::<BTreeSet<_>>();
-                    if set(original) != set(text) {
-                        errors.push(format!("{}: `{key}` expects {:?}, has {:?}", language.code, set(original), set(text)));
-                    }
+    for language in &LANGUAGES[1..] {
+        for ((name, french), (_, translated)) in LANGUAGES[0].files.iter().zip(language.files) {
+            let (french, translated) = (entries(french), entries(translated));
+            let file = format!("{}/{name}.toml", language.code);
+            errors.extend(french.keys().filter(|k| !translated.contains_key(*k)).map(|k| format!("{file}: missing key `{k}`")));
+            errors.extend(translated.keys().filter(|k| !french.contains_key(*k)).map(|k| format!("{file}: `{k}` is not in the French file")));
+        }
+    }
+    assert!(errors.is_empty(), "{} problem(s):\n{}", errors.len(), errors.join("\n"));
+}
+
+/// A translated text takes the same `{arguments}` as the French one.
+#[test]
+fn every_translation_has_the_french_placeholders() {
+    let mut errors = Vec::new();
+    for language in &LANGUAGES[1..] {
+        for ((name, french), (_, translated)) in LANGUAGES[0].files.iter().zip(language.files) {
+            let french = entries(french);
+            for (key, text) in entries(translated) {
+                let Some(original) = french.get(&key) else { continue };
+                let (want, got) = (placeholder_set(original), placeholder_set(&text));
+                if want != got {
+                    errors.push(format!("{}/{name}.toml: `{key}` expects {want:?}, has {got:?}", language.code));
                 }
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{} problem(s):\n{}", errors.len(), errors.join("\n"));
+}
+
+/// The English style forbids em and en dashes (see `docs/dev/glossary-en.md`).
+#[test]
+fn english_texts_have_no_long_dash() {
+    let english = LANGUAGES.iter().find(|l| l.code == "en").unwrap();
+    let mut errors = Vec::new();
+    for (name, content) in english.files {
+        for (key, text) in entries(content) {
+            if text.contains(['\u{2013}', '\u{2014}']) {
+                errors.push(format!("en/{name}.toml: `{key}`: {text}"));
             }
         }
     }
