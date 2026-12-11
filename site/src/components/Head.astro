@@ -1,5 +1,6 @@
 ---
 import SeoMeta from './SeoMeta.astro';
+import LangRedirect from './LangRedirect.astro';
 
 // Starlight's head entries, minus the ones SeoMeta writes itself (so nothing is duplicated).
 const { head, entry } = Astro.locals.starlightRoute;
@@ -14,5 +15,6 @@ const title = head.find((h) => h.tag === 'title')?.content ?? entry.data.title;
 const description = String(entry.data.description ?? head.find((h) => h.attrs?.name === 'description')?.attrs?.content ?? '');
 ---
 
+<LangRedirect />
 {kept.map(({ tag: Tag, attrs, content }) => <Tag {...attrs} set:html={content} />)}
 <SeoMeta title={String(title)} description={description} type="article" />

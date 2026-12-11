@@ -1,0 +1,27 @@
+---
+// First visit only: sends the visitor to the same page in the language of their browser
+// (French for a French browser, English otherwise). The language of every page viewed is then
+// remembered, so a choice made with the language picker, or a shared link, is never undone.
+// Runs inline in <head>, before anything is drawn. Bots (no JS, or a crawler user agent) are left alone.
+const base = import.meta.env.BASE_URL;
+---
+
+<script is:inline define:vars={{ base }}>
+  (() => {
+    const KEY = 'projekt-lang';
+    try {
+      const page = document.documentElement.lang.startsWith('en') ? 'en' : 'fr';
+      const stored = localStorage.getItem(KEY);
+      localStorage.setItem(KEY, page);
+      if (stored || navigator.webdriver || /bot|crawl|spider|slurp|preview/i.test(navigator.userAgent)) return;
+      const wanted = (navigator.languages && navigator.languages[0] || navigator.language || '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
+      if (wanted === page) return;
+      const path = location.pathname;
+      if (!path.startsWith(base)) return;
+      const rest = path.slice(base.length);
+      const target = wanted === 'en' ? base + 'en/' + rest : base + rest.replace(/^en(\/|$)/, '');
+      localStorage.setItem(KEY, wanted);
+      location.replace(target + location.search + location.hash);
+    } catch {}
+  })();
+</script>

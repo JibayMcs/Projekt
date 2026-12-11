@@ -1,4 +1,5 @@
 ---
+import LangRedirect from '../LangRedirect.astro';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Image } from 'astro:assets';
@@ -63,6 +64,7 @@ const gallery = [g1, g2, g3, g4, g5, g6].map((img, i) => [img, t.gallery.alts[i]
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <LangRedirect />
     <title>{t.title}</title>
     <meta name="description" content={t.description} />
     <SeoMeta title={t.title} description={t.description} type="website" />
