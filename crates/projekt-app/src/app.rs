@@ -663,7 +663,7 @@ impl App {
             let automatic = (Preference::Auto, projekt_i18n::t!("menu.help.language.auto"));
             let languages = projekt_i18n::LANGUAGES.iter().map(|l| (Preference::Language(l.code), l.native_name.to_string()));
             for (preference, name) in std::iter::once(automatic).chain(languages) {
-                if ui.radio(self.language_preference == preference, name).clicked() {
+                if theme::menu_radio(ui, self.language_preference == preference, &name).clicked() {
                     self.choose_language(preference);
                     ui.close();
                 }
@@ -1110,12 +1110,27 @@ impl App {
         self.frame_all = true;
     }
 
-    /// Ableton indicator of the status bar; a click opens the slots and scenes window.
+    /// Ableton state in the tool bar, after the transport source: a dot and one or two words, the
+    /// full state in the tooltip. A click opens the slots and scenes window. It is the only place
+    /// of this state in the editor (the status bar does not repeat it).
     fn indicator_ableton(&mut self, ui: &mut egui::Ui) {
-        let (text, color, hover) = self.ableton_state();
-        let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
-        let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
-        if response.clicked() {
+        use projekt_i18n::t;
+        let (full, _, hover) = self.ableton_state();
+        let (short, color) = match (&self.binding, self.engine.ableton()) {
+            (None, _) if self.ports_occupied.contains(&"Link") => (t!("toolbar.ableton.port_busy"), theme::ERROR),
+            (None, _) => (t!("toolbar.ableton.unavailable"), theme::ERROR),
+            (Some(_), Some(snap)) => {
+                let r = master::summarize(snap, self.main().history.graph().ableton());
+                match (r.connected, r.bpm) {
+                    (false, _) => (t!("toolbar.ableton.waiting"), theme::TEXT_SOFT),
+                    (true, Some(bpm)) => (t!("toolbar.ableton.tempo", bpm = format!("{bpm:.0}")), theme::OK),
+                    (true, None) => (t!("toolbar.ableton.connected"), theme::OK),
+                }
+            }
+            (Some(_), None) => (t!("toolbar.ableton.waiting"), theme::TEXT_SOFT),
+        };
+        let tooltip = if hover.is_empty() { full } else { format!("{full}\n{hover}") };
+        if theme::bar_status(ui, color, short, self.window_ableton, &tooltip).clicked() {
             self.window_ableton = !self.window_ableton;
         }
     }
@@ -1383,12 +1398,14 @@ impl App {
         let version = self.maj.available.as_ref().map(|m| m.version.clone()).unwrap_or_default();
         let can_install = self.maj.install_possible();
         ui.horizontal(|ui| {
+            theme::bar_spacing(ui);
             if let Some(p) = self.maj.progress() {
                 ui.spinner();
                 ui.label(projekt_i18n::t!("update.toast.progress", version = version, step = p.step().label()));
                 if p.step() == crate::update::Step::Download {
-                    ui.add(egui::ProgressBar::new(p.fraction()).desired_width(220.0).show_percentage());
-                    ui.label(RichText::new(format!("{:.1} Mo", p.bytes_received() as f64 / 1_048_576.0)).color(theme::TEXT_SOFT));
+                    ui.add(egui::ProgressBar::new(p.fraction()).desired_width(theme::BANNER_PROGRESS_WIDTH).show_percentage());
+                    let size = format!("{:.1}", p.bytes_received() as f64 / 1_048_576.0);
+                    ui.label(RichText::new(projekt_i18n::t!("update.banner.megabytes", size = size)).small().color(theme::TEXT_SOFT));
                 }
                 return;
             }
@@ -2001,23 +2018,27 @@ impl App {
     // ------------------------------------------------------------------ views
 
     fn menu(&mut self, ui: &mut egui::Ui) -> Vec<Act> {
+        use projekt_i18n::t;
         let mut actions = vec![];
+        // Entry with its shortcut in the right column: pushes `act` and closes the menu.
+        let entry = |ui: &mut egui::Ui, actions: &mut Vec<Act>, text: String, shortcut: Option<&str>, enabled: bool, act: Act| {
+            if theme::menu_item(ui, &text, shortcut, enabled).clicked() {
+                actions.push(act);
+                ui.close();
+            }
+        };
         egui::MenuBar::new().ui(ui, |ui| {
             theme::menu_padding(ui);
-            ui.menu_button(projekt_i18n::t!("menu.file.title"), |ui| {
+            ui.menu_button(t!("menu.file.title"), |ui| {
                 theme::menu_padding(ui);
-                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open)] {
-                    if ui.button(t).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
-                ui.menu_button(projekt_i18n::t!("menu.file.recent.title"), |ui| {
+                entry(ui, &mut actions, t!("menu.file.new"), Some(&t!("menu.shortcut.new")), true, Act::New);
+                entry(ui, &mut actions, t!("menu.file.open"), Some(&t!("menu.shortcut.open")), true, Act::Open);
+                ui.menu_button(t!("menu.file.recent.title"), |ui| {
                     theme::menu_padding(ui);
                     ui.set_min_width(recent::MENU_WIDTH);
                     let entries = self.recent.entries().to_vec();
                     if entries.is_empty() {
-                        ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("menu.file.recent.empty")));
+                        theme::menu_note(ui, &t!("menu.file.recent.empty"));
                     }
                     for path in &entries {
                         let width = ui.available_width();
@@ -2033,114 +2054,82 @@ impl App {
                     }
                     if !entries.is_empty() {
                         ui.separator();
-                        if ui.button(projekt_i18n::t!("menu.file.recent.clear")).clicked() {
+                        if ui.button(t!("menu.file.recent.clear")).clicked() {
                             actions.push(Act::ClearRecent);
                             ui.close();
                         }
                     }
                 });
-                for (t, a) in [(projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
-                    if ui.button(t).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
                 ui.separator();
-                if ui.button(projekt_i18n::t!("export.menu.item")).on_hover_text(projekt_i18n::t!("export.menu.tooltip")).clicked() {
+                entry(ui, &mut actions, t!("menu.file.save"), Some(&t!("menu.shortcut.save")), true, Act::Save);
+                entry(ui, &mut actions, t!("menu.file.save_as"), None, true, Act::SaveUnder);
+                ui.separator();
+                if ui.button(t!("export.menu.item")).on_hover_text(t!("export.menu.tooltip")).clicked() {
                     actions.push(Act::ExportVideo);
                     ui.close();
                 }
             });
-            ui.menu_button(projekt_i18n::t!("menu.edit.title"), |ui| {
+            ui.menu_button(t!("menu.edit.title"), |ui| {
                 theme::menu_padding(ui);
-                if ui.add_enabled(self.project.history.can_undo(), egui::Button::new(projekt_i18n::t!("menu.edit.undo"))).clicked() {
-                    actions.push(Act::Undo);
-                    ui.close();
-                }
-                if ui.add_enabled(self.project.history.can_redo(), egui::Button::new(projekt_i18n::t!("menu.edit.redo"))).clicked() {
-                    actions.push(Act::Redo);
-                    ui.close();
-                }
+                let (undo, redo) = (self.project.history.can_undo(), self.project.history.can_redo());
+                entry(ui, &mut actions, t!("menu.edit.undo"), Some(&t!("menu.shortcut.undo")), undo, Act::Undo);
+                entry(ui, &mut actions, t!("menu.edit.redo"), Some(&t!("menu.shortcut.redo")), redo, Act::Redo);
                 ui.separator();
                 let has_selection = !self.selection.is_empty();
-                for (t, a, active) in [
-                    (projekt_i18n::t!("menu.edit.copy"), Act::Copy, has_selection),
-                    (projekt_i18n::t!("menu.edit.cut"), Act::Cut, has_selection),
-                    (projekt_i18n::t!("menu.edit.paste"), Act::Paste, true),
-                    (projekt_i18n::t!("menu.edit.duplicate"), Act::Duplicate, has_selection),
-                    (projekt_i18n::t!("menu.edit.select_all"), Act::AllSelect, true),
-                    (projekt_i18n::t!("menu.edit.arrange"), Act::Arrange, true),
-                    (projekt_i18n::t!("menu.edit.frame_selection"), Act::Wrap, has_selection),
-                    (projekt_i18n::t!("menu.edit.add_note"), Act::AddComment(CommentKind::Note), true),
-                    (projekt_i18n::t!("menu.edit.add_frame"), Act::AddComment(CommentKind::Frame), true),
-                ] {
-                    if ui.add_enabled(active, egui::Button::new(t)).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
-            });
-            ui.menu_button(projekt_i18n::t!("menu.view.title"), |ui| {
-                theme::menu_padding(ui);
-                ui.checkbox(&mut self.mep.left_open, projekt_i18n::t!("menu.view.left_panel.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.left_panel.tooltip"));
-                for (t, a, help) in [
-                    (
-                        projekt_i18n::t!("menu.view.library.label"),
-                        Act::Library,
-                        projekt_i18n::t!("menu.view.library.tooltip"),
-                    ),
-                    (
-                        projekt_i18n::t!("menu.view.tree.label"),
-                        Act::TreeDisplayed,
-                        projekt_i18n::t!("menu.view.tree.tooltip"),
-                    ),
-                ] {
-                    if ui.button(t).on_hover_text(help).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
-                ui.checkbox(&mut self.show_costs, projekt_i18n::t!("menu.view.gpu_cost.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.gpu_cost.tooltip"));
-                ui.checkbox(&mut self.window_performance, projekt_i18n::t!("menu.view.performance_panel.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
-                ui.checkbox(&mut self.cues.open, projekt_i18n::t!("menu.view.cues_panel.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.cues_panel.tooltip"));
-                ui.checkbox(&mut self.panels.open, projekt_i18n::t!("menu.view.panels.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.panels.tooltip"));
+                entry(ui, &mut actions, t!("menu.edit.copy_item"), Some(&t!("menu.shortcut.copy")), has_selection, Act::Copy);
+                entry(ui, &mut actions, t!("menu.edit.cut_item"), Some(&t!("menu.shortcut.cut")), has_selection, Act::Cut);
+                entry(ui, &mut actions, t!("menu.edit.paste"), Some(&t!("menu.shortcut.paste")), true, Act::Paste);
+                entry(ui, &mut actions, t!("menu.edit.duplicate"), Some(&t!("menu.shortcut.duplicate")), has_selection, Act::Duplicate);
                 ui.separator();
-                for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
-                    if ui.button(t).clicked() {
-                        actions.push(a);
+                entry(ui, &mut actions, t!("menu.edit.select_all"), Some(&t!("menu.shortcut.select_all")), true, Act::AllSelect);
+                entry(ui, &mut actions, t!("menu.edit.arrange"), Some(&t!("menu.shortcut.arrange")), true, Act::Arrange);
+                ui.separator();
+                entry(ui, &mut actions, t!("menu.edit.frame_selection"), None, has_selection, Act::Wrap);
+                entry(ui, &mut actions, t!("menu.edit.add_note"), None, true, Act::AddComment(CommentKind::Note));
+                entry(ui, &mut actions, t!("menu.edit.add_frame"), None, true, Act::AddComment(CommentKind::Frame));
+            });
+            ui.menu_button(t!("menu.view.title"), |ui| {
+                theme::menu_padding(ui);
+                // Actions first, then the panels and windows shown or hidden, then the framing.
+                for (text, shortcut, act, help) in [
+                    (t!("menu.view.library.label"), t!("menu.shortcut.library"), Act::Library, t!("menu.view.library.tooltip")),
+                    (t!("menu.view.tree.label"), t!("menu.shortcut.tree"), Act::TreeDisplayed, t!("menu.view.tree.tooltip")),
+                ] {
+                    if theme::menu_item(ui, &text, Some(&shortcut), true).on_hover_text(help).clicked() {
+                        actions.push(act);
                         ui.close();
                     }
                 }
+                ui.separator();
+                theme::menu_checkbox(ui, &mut self.mep.left_open, &t!("menu.view.left_panel.label")).on_hover_text(t!("menu.view.left_panel.tooltip"));
+                theme::menu_checkbox(ui, &mut self.show_costs, &t!("menu.view.gpu_cost.label")).on_hover_text(t!("menu.view.gpu_cost.tooltip"));
+                theme::menu_checkbox(ui, &mut self.window_performance, &t!("menu.view.performance_panel.label"))
+                    .on_hover_text(t!("menu.view.performance_panel.tooltip"));
+                theme::menu_checkbox(ui, &mut self.cues.open, &t!("menu.view.cues_panel.label")).on_hover_text(t!("menu.view.cues_panel.tooltip"));
+                theme::menu_checkbox(ui, &mut self.panels.open, &t!("menu.view.panels.label")).on_hover_text(t!("menu.view.panels.tooltip"));
+                ui.separator();
+                entry(ui, &mut actions, t!("menu.view.frame_selection"), Some(&t!("menu.shortcut.frame_selection")), true, Act::Frame);
+                entry(ui, &mut actions, t!("menu.view.frame_all"), Some(&t!("menu.shortcut.frame_all")), true, Act::All);
             });
-            ui.menu_button(projekt_i18n::t!("menu.help.title"), |ui| {
+            ui.menu_button(t!("menu.help.title"), |ui| {
                 theme::menu_padding(ui);
-                if ui
-                    .button(projekt_i18n::t!("menu.help.shortcuts.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.shortcuts.tooltip"))
+                if theme::menu_item(ui, &t!("menu.help.shortcuts.label"), Some(&t!("menu.shortcut.help")), true)
+                    .on_hover_text(t!("menu.help.shortcuts.tooltip"))
                     .clicked()
                 {
                     actions.push(Act::Help);
                     ui.close();
                 }
                 ui.separator();
-                if ui
-                    .button(projekt_i18n::t!("menu.help.open_journal.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.open_journal.tooltip"))
-                    .clicked()
-                {
+                if ui.button(t!("menu.help.open_journal.label")).on_hover_text(t!("menu.help.open_journal.tooltip")).clicked() {
                     if let Err(e) = crate::journal::open_folder() {
-                        self.report(projekt_i18n::t!("toast.journal.open_failed", error = e));
+                        self.report(t!("toast.journal.open_failed", error = e));
                     }
                     ui.close();
                 }
                 if ui
-                    .button(projekt_i18n::t!("menu.help.copy_audio_diagnostic.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.copy_audio_diagnostic.tooltip"))
+                    .button(t!("menu.help.copy_audio_diagnostic.label"))
+                    .on_hover_text(t!("menu.help.copy_audio_diagnostic.tooltip"))
                     .clicked()
                 {
                     self.request_audio_diagnostic(ui.ctx());
@@ -2148,57 +2137,53 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(!self.maj.check_in_progress() && !self.maj.installing(), egui::Button::new(projekt_i18n::t!("menu.help.check_updates.label")))
-                    .on_hover_text(projekt_i18n::t!("menu.help.check_updates.tooltip"))
+                    .add_enabled(!self.maj.check_in_progress() && !self.maj.installing(), egui::Button::new(t!("menu.help.check_updates.label")))
+                    .on_hover_text(t!("menu.help.check_updates.tooltip"))
                     .clicked()
                 {
                     actions.push(Act::SearchUpdate);
                     ui.close();
                 }
                 let mut verify = self.maj.prefs.verify;
-                if ui
-                    .checkbox(&mut verify, projekt_i18n::t!("menu.help.auto_check.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.auto_check.tooltip"))
+                if theme::menu_checkbox(ui, &mut verify, &t!("menu.help.auto_check.label"))
+                    .on_hover_text(t!("menu.help.auto_check.tooltip"))
                     .changed()
                     && let Err(e) = self.maj.set_check(verify)
                 {
                     self.report(e);
                 }
                 ui.separator();
+                // The version is at the right of the status bar, not repeated here.
                 self.menu_language(ui);
-                ui.separator();
-                ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT));
             });
-            ui.menu_button(projekt_i18n::t!("menu.component.title"), |ui| {
+            ui.menu_button(t!("menu.component.title"), |ui| {
                 theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let selection = self.nodes_selected();
                 let component = selection.iter().copied().find(|n| g.is_component(*n));
-                let inputs: [(String, Option<Act>); 5] = [
-                    (projekt_i18n::t!("menu.component.group"), (!selection.is_empty()).then_some(Act::Group)),
-                    (projekt_i18n::t!("menu.component.ungroup"), component.map(|_| Act::Ungroup)),
-                    (projekt_i18n::t!("menu.component.enter"), component.map(|c| Act::Level(Some(c)))),
-                    (projekt_i18n::t!("menu.component.save_to_library"), component.map(Act::SaveComponent)),
-                    (projekt_i18n::t!("menu.component.export"), component.map(Act::ExportComponent)),
-                ];
-                for (t, a) in inputs {
-                    let active = a.is_some();
-                    if ui.add_enabled(active, egui::Button::new(t)).clicked()
-                        && let Some(a) = a
+                let parent = self.level().map(|c| g.parent_of(c));
+                entry(ui, &mut actions, t!("menu.component.group"), Some(&t!("menu.shortcut.group")), !selection.is_empty(), Act::Group);
+                for (text, shortcut, act) in [
+                    (t!("menu.component.ungroup"), Some(t!("menu.shortcut.ungroup")), component.map(|_| Act::Ungroup)),
+                    (t!("menu.component.enter"), None, component.map(|c| Act::Level(Some(c)))),
+                    (t!("menu.component.save_to_library"), None, component.map(Act::SaveComponent)),
+                    (t!("menu.component.export"), None, component.map(Act::ExportComponent)),
+                ] {
+                    if theme::menu_item(ui, &text, shortcut.as_deref(), act.is_some()).clicked()
+                        && let Some(a) = act
                     {
                         actions.push(a);
                         ui.close();
                     }
                 }
-                if self.level().is_some() && ui.button(projekt_i18n::t!("menu.component.go_up")).clicked() {
-                    actions.push(Act::Level(self.level().and_then(|c| self.project.history.graph().parent_of(c))));
-                    ui.close();
+                if let Some(parent) = parent {
+                    entry(ui, &mut actions, t!("menu.component.go_up"), None, true, Act::Level(parent));
                 }
                 ui.separator();
-                ui.label(projekt_i18n::t!("menu.component.library"));
+                theme::menu_section(ui, &t!("menu.component.library"));
                 let list = library::list(&self.config.components());
                 if list.is_empty() {
-                    ui.weak(projekt_i18n::t!("menu.component.library_empty"));
+                    theme::menu_note(ui, &t!("menu.component.library_empty"));
                 }
                 for e in list {
                     if ui.button(&e.name).on_hover_text(e.path.display().to_string()).clicked() {
@@ -2206,20 +2191,19 @@ impl App {
                         ui.close();
                     }
                 }
-                if ui.button(projekt_i18n::t!("menu.component.import")).clicked() {
-                    actions.push(Act::ImportFile);
-                    ui.close();
-                }
+                ui.separator();
+                entry(ui, &mut actions, t!("menu.component.import"), None, true, Act::ImportFile);
             });
-            ui.menu_button(projekt_i18n::t!("menu.projection.title"), |ui| {
+            ui.menu_button(t!("menu.projection.title"), |ui| {
                 theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let source = self.nodes_selected().into_iter().find(|n| {
                     g.outputs_of(*n).iter().any(|p| p.type_ == PortType::Texture)
                 });
                 if ui
-                    .add_enabled(source.is_some(), egui::Button::new(projekt_i18n::t!("menu.projection.multi_projector")))
-                    .on_hover_text(projekt_i18n::t!("menu.projection.multi_projector_tooltip"))
+                    .add_enabled(source.is_some(), egui::Button::new(t!("menu.projection.multi_projector")))
+                    .on_hover_text(t!("menu.projection.multi_projector_tooltip"))
+                    .on_disabled_hover_text(t!("menu.projection.multi_projector_tooltip"))
                     .clicked()
                     && let Some(n) = source
                 {
@@ -2227,24 +2211,24 @@ impl App {
                     ui.close();
                 }
             });
-            ui.menu_button(projekt_i18n::t!("menu.output.title"), |ui| {
+            ui.menu_button(t!("menu.output.title"), |ui| {
                 theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let outputs = self.nodes_output();
-                ui.label(projekt_i18n::t!("menu.output.windows.tooltip"));
+                theme::menu_section(ui, &t!("menu.output.windows.title"));
                 if outputs.is_empty() {
-                    ui.weak(projekt_i18n::t!("menu.output.no_screen_node"));
+                    theme::menu_note(ui, &t!("menu.output.no_screen_node"));
                 }
                 for n in &outputs {
                     let f = self.outputs.get(n).copied().unwrap_or_default();
-                    ui.horizontal(|ui| {
+                    theme::menu_indented(ui, |ui| {
                         let mut open = f.open;
                         let name = g.path(*n).unwrap_or_default();
-                        if ui.checkbox(&mut open, name).changed() {
+                        if ui.checkbox(&mut open, name).on_hover_text(t!("menu.output.windows.tooltip")).changed() {
                             actions.push(Act::ToggleOutput(*n));
                         }
                         let mut full = f.fullscreen;
-                        if ui.checkbox(&mut full, projekt_i18n::t!("menu.output.fullscreen")).changed() {
+                        if ui.checkbox(&mut full, t!("menu.output.fullscreen")).changed() {
                             actions.push(Act::FullscreenOutput(*n));
                         }
                         if let Some(i) = choice_screen(ui, ("screen-menu", n.0), &self.screens, self.screen_of(*n)) {
@@ -2253,26 +2237,22 @@ impl App {
                     });
                 }
                 if !outputs.is_empty() {
-                    if ui.button(projekt_i18n::t!("menu.output.open_all")).clicked() {
-                        actions.push(Act::OpenOutputs);
-                    }
-                    if ui.button(projekt_i18n::t!("menu.output.fullscreen_shortcut")).clicked() {
-                        actions.push(Act::Fullscreen);
-                    }
+                    entry(ui, &mut actions, t!("menu.output.open_all"), None, true, Act::OpenOutputs);
+                    entry(ui, &mut actions, t!("menu.output.fullscreen_shortcut"), Some(&t!("menu.shortcut.fullscreen")), true, Act::Fullscreen);
                 }
                 ui.separator();
-                ui.label(projekt_i18n::t!("menu.output.detected_screens"));
+                theme::menu_section(ui, &t!("menu.output.detected_screens"));
                 for e in &self.screens {
-                    ui.weak(e.label());
+                    theme::menu_note(ui, &e.label());
                 }
-                if ui.button(projekt_i18n::t!("menu.output.detect_screens")).clicked() {
+                if ui.button(t!("menu.output.detect_screens")).clicked() {
                     actions.push(Act::Redetect);
                 }
                 ui.separator();
+                theme::menu_section(ui, &t!("menu.output.resolution.title"));
                 let current = g.resolution();
-                ui.label(projekt_i18n::t!("menu.output.project_resolution", width = current[0], height = current[1]));
                 for r in RESOLUTIONS {
-                    if ui.radio(current == r, format!("{}x{}", r[0], r[1])).clicked() && current != r {
+                    if theme::menu_radio(ui, current == r, &format!("{}x{}", r[0], r[1])).clicked() && current != r {
                         actions.push(Act::Resolution(r));
                     }
                 }
@@ -2281,59 +2261,91 @@ impl App {
         actions
     }
 
+    /// Status bar: what the project is (revision, nodes, links), how the rendering goes (GPU time,
+    /// output frame rate, nodes in error), what this instance cannot do (ports held by another
+    /// instance), the graphics adapter, and the version on the right. The Ableton state and the
+    /// transport are in the tool bar only: one place per information.
     fn bar_state(&mut self, ui: &mut egui::Ui) {
+        use projekt_i18n::t;
+        let ports = self.ports_shown_in_status();
         ui.horizontal(|ui| {
-            let g = self.project.history.graph();
-            let tip = |r: egui::Response, t: &str| {
-                r.on_hover_text(t);
-            };
-            tip(
-                ui.label(RichText::new(projekt_i18n::t!("status.revision.label")).color(theme::TEXT_SOFT)),
-                &projekt_i18n::t!("status.revision.tooltip"),
-            );
-            tip(
-                ui.label(RichText::new(format!("{}", g.revision())).monospace()),
-                &projekt_i18n::t!("status.revision.tooltip_short"),
-            );
-            ui.separator();
-            tip(
-                ui.label(projekt_i18n::t!("status.nodes.label", count = g.nodes().count())),
-                &projekt_i18n::t!("status.nodes.tooltip"),
-            );
-            tip(
-                ui.label(
-                    RichText::new(projekt_i18n::t!("status.links.label", count = g.links().count())).color(theme::TEXT_SOFT),
-                ),
-                &projekt_i18n::t!("status.links.tooltip"),
-            );
-            ui.separator();
-            tip(
-                ui.label(RichText::new(&self.adapter).color(theme::TEXT_SOFT)),
-                &projekt_i18n::t!("status.gpu.tooltip"),
-            );
-            ui.separator();
-            self.indicator_gpu(ui);
-            ui.separator();
-            if self.source_effective() == SourceTransport::Audio {
-                tip(
-                    ui.label(RichText::new(projekt_i18n::t!("status.transport.audio_player.label")).color(theme::TEXT_SOFT)),
-                    &projekt_i18n::t!("status.transport.audio_player.tooltip"),
-                );
-            } else {
-                self.indicator_ableton(ui);
-            }
-            if !self.ports_occupied.is_empty() {
-                ui.separator();
-                let text = projekt_i18n::t!("status.port.busy.label", ports = self.ports_occupied.join(", "));
-                tip(
-                    ui.label(RichText::new(text).color(theme::WARNING)),
-                    &projekt_i18n::t!("status.port.busy.tooltip"),
-                );
-            }
+            theme::bar_spacing(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                theme::bar_spacing(ui);
                 self.indicator_version(ui);
+                theme::bar_separator(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    theme::bar_spacing(ui);
+                    let g = self.project.history.graph();
+                    let soft = |text: String| RichText::new(text).small().color(theme::TEXT_SOFT);
+                    let revision = format!("{} {}", t!("status.revision.label"), g.revision());
+                    ui.label(soft(revision)).on_hover_text(t!("status.revision.tooltip"));
+                    theme::bar_separator(ui);
+                    let counts = format!(
+                        "{} · {}",
+                        t!("status.nodes.label", count = g.nodes().count()),
+                        t!("status.links.label", count = g.links().count())
+                    );
+                    let help = format!("{}\n{}", t!("status.nodes.tooltip"), t!("status.links.tooltip"));
+                    ui.label(soft(counts)).on_hover_text(help);
+                    theme::bar_separator(ui);
+                    self.indicator_gpu(ui);
+                    self.indicator_errors(ui);
+                    if !ports.is_empty() {
+                        theme::bar_separator(ui);
+                        let text = t!("status.port.busy.label", ports = ports.join(", "));
+                        ui.label(RichText::new(text).small().color(theme::WARNING)).on_hover_text(t!("status.port.busy.tooltip"));
+                    }
+                    theme::bar_separator(ui);
+                    // Last: the least useful, shortened first when the bar is narrow.
+                    let adapter = format!("{}\n{}", self.adapter, t!("status.gpu.tooltip"));
+                    ui.add(egui::Label::new(soft(self.adapter.clone())).truncate()).on_hover_text(adapter);
+                });
             });
         });
+        // Notifications stack in the bottom right corner of the editor, a gutter inside it: above
+        // this bar and left of the parameters panel, never over them. Other tabs: the same place,
+        // from the panel widths. The startup warnings of the busy ports are withdrawn: the bar
+        // shows them for as long as they hold.
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let corner = if self.tab == Tab::Editor && self.rect_editor.is_positive() {
+            self.rect_editor.right_bottom()
+        } else {
+            pos2(screen.right() - self.mep.right - theme::SPACE_M, ui.max_rect().top() - theme::SPACE_M)
+        };
+        let insets = vec2(screen.right() - corner.x, screen.bottom() - corner.y) + vec2(theme::SPACE_M, theme::SPACE_M);
+        self.toasts.set_insets(ctx.cumulative_frame_nr(), insets);
+        if !self.ports_occupied.is_empty() {
+            let link = self.binding_error.clone().filter(|_| self.ports_occupied.contains(&"Link"));
+            let mcp = mcp::prefix_other_instance();
+            self.toasts.withdraw(|text| Some(text) == link.as_deref() || text.starts_with(&mcp));
+        }
+    }
+
+    /// Ports held by another instance that the status bar lists. The Link port is left to the
+    /// Ableton indicator of the tool bar when the transport is Ableton: it shows it there.
+    fn ports_shown_in_status(&self) -> Vec<&'static str> {
+        let ableton_shown = self.source_effective() == SourceTransport::Ableton;
+        self.ports_occupied.iter().copied().filter(|p| !(ableton_shown && *p == "Link")).collect()
+    }
+
+    /// Nodes in error, in the status bar: their count, a click goes to the first one. Nothing
+    /// when every node evaluates.
+    fn indicator_errors(&mut self, ui: &mut egui::Ui) {
+        let g = self.project.history.graph();
+        let errors: Vec<(NodeId, String)> = g.nodes().filter(|n| self.engine.error(n.id).is_some()).map(|n| (n.id, n.name.clone())).collect();
+        let Some((first, name)) = errors.first().cloned() else { return };
+        theme::bar_separator(ui);
+        let text = if errors.len() == 1 {
+            projekt_i18n::t!("status.errors.one")
+        } else {
+            projekt_i18n::t!("status.errors.many", count = errors.len())
+        };
+        let text = RichText::new(text).small().color(theme::ERROR_TEXT);
+        if theme::bar_status(ui, theme::ERROR, text, false, &projekt_i18n::t!("status.errors.tooltip", name = name)).clicked() {
+            self.go_at_node(first);
+        }
     }
 
     /// Version of the application, at the right of the status bar. A click does what
@@ -2343,7 +2355,7 @@ impl App {
         let latest = self.maj.available.as_ref().map(|m| m.version.clone());
         let ind = crate::update::indicator::indicator(crate::version(), latest.as_deref(), busy);
         let color = if ind.accent { theme::ACCENT } else { theme::TEXT_SOFT };
-        let button = egui::Button::new(RichText::new(ind.text.as_str()).color(color)).frame(false);
+        let button = egui::Button::new(RichText::new(ind.text.as_str()).small().color(color)).frame(false);
         if ui.add_enabled(ind.clickable, button).on_hover_text(ind.tooltip.as_str()).clicked() {
             self.search_update();
         }
@@ -2352,25 +2364,25 @@ impl App {
         }
     }
 
-    /// GPU time per frame and real output frame rate (distinct from the UI's).
+    /// GPU time per frame and real output frame rate (distinct from the UI's), in mono: the
+    /// values change every frame and must not make the bar jitter. A click shows or hides the
+    /// performance panel.
     fn indicator_gpu(&mut self, ui: &mut egui::Ui) {
         let output = self.engine.output_frame_rate();
-        let response = match (self.engine.gpu_timing_available(), self.engine.gpu_frame()) {
+        let (text, color) = match (self.engine.gpu_timing_available(), self.engine.gpu_frame()) {
             (true, Some(d)) => {
                 let ms = d.as_secs_f32() * 1000.0;
                 // Current frame entirely reused (pause, static scene): old value.
                 let old = if self.engine.gpu_frame_current() { String::new() } else { projekt_i18n::t!("status.gpu.last_measure") };
-                ui.label(
-                    RichText::new(projekt_i18n::t!("status.gpu.measure", ms = format!("{ms:5.2}"), old = old, output = format!("{output:3.0}")))
-                        .monospace()
-                        .color(crate::performance::color_part(crate::performance::part_budget(ms))),
-                )
+                let text = projekt_i18n::t!("status.gpu.measure", ms = format!("{ms:5.2}"), old = old, output = format!("{output:3.0}"));
+                (text, crate::performance::color_part(crate::performance::part_budget(ms)))
             }
-            (true, None) => ui.label(RichText::new(projekt_i18n::t!("status.gpu.measuring")).monospace().color(theme::TEXT_SOFT)),
-            (false, _) => ui.label(RichText::new(projekt_i18n::t!("status.gpu.unavailable", output = format!("{output:3.0}"))).monospace().color(theme::TEXT_SOFT)),
+            (true, None) => (projekt_i18n::t!("status.gpu.measuring"), theme::TEXT_SOFT),
+            (false, _) => (projekt_i18n::t!("status.gpu.unavailable", output = format!("{output:3.0}")), theme::TEXT_SOFT),
         };
-        let response = response.on_hover_text(projekt_i18n::t!("status.gpu.tooltip_long", fps = format!("{:.0}", self.fps), mode = self.engine.gpu_timing_mode()));
-        if response.interact(egui::Sense::click()).clicked() {
+        let response = ui.selectable_label(self.window_performance, RichText::new(text).monospace().color(color));
+        let tip = projekt_i18n::t!("status.gpu.tooltip_long", fps = format!("{:.0}", self.fps), mode = self.engine.gpu_timing_mode());
+        if response.on_hover_text(tip).clicked() {
             self.window_performance = !self.window_performance;
         }
     }

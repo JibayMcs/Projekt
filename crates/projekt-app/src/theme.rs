@@ -296,6 +296,161 @@ pub fn icon_modulation(ui: &mut egui::Ui, color: Color32) {
 // Helpers of the "bars" zone (menu bar, tool bar, status bar, indicators, banners, toasts), added by its own task: keep them inside this section so
 // that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
 
+/// Gap between the items of one group of a bar (a caption and its control, two buttons).
+pub const BAR_ITEM_GAP: f32 = SPACE_S;
+/// Gap between two groups of a bar: a separator line stands in its middle. The separator itself
+/// is `BAR_GROUP_GAP - 2 * BAR_ITEM_GAP` wide, the item gap of the row completes it.
+pub const BAR_GROUP_GAP: f32 = SPACE_XL;
+/// Diameter of a status dot (Ableton state).
+pub const STATUS_DOT: f32 = SPACE_S;
+/// Size of the load gauge of the tool bar.
+pub const LOAD_GAUGE: egui::Vec2 = egui::vec2(SPACE_2XL * 2.0, SPACE_S);
+/// Width range of the position slider of the audio player in the tool bar: it takes what the
+/// bar leaves, within these bounds.
+pub const PLAYER_SLIDER_MIN: f32 = SPACE_2XL * 3.0;
+pub const PLAYER_SLIDER_MAX: f32 = SPACE_2XL * 8.0;
+/// Width of a notification (toast): fixed, so that stacked toasts line up.
+pub const TOAST_WIDTH: f32 = SPACE_2XL * 14.0;
+/// Largest width of the context menu of a wire: a long title is shortened, whole on hover.
+pub const WIRE_MENU_WIDTH: f32 = SPACE_2XL * 12.0;
+/// Width of the download progress bar of the update banner.
+pub const BANNER_PROGRESS_WIDTH: f32 = SPACE_2XL * 9.0;
+
+/// Spacing of a bar row: items of a group `BAR_ITEM_GAP` apart.
+pub fn bar_spacing(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.x = BAR_ITEM_GAP;
+}
+
+/// Separator between two groups of a bar: a vertical line, the height of a control minus a
+/// margin, in the middle of a `BAR_GROUP_GAP` gap.
+pub fn bar_separator(ui: &mut egui::Ui) {
+    let width = (BAR_GROUP_GAP - 2.0 * ui.spacing().item_spacing.x).max(STROKE);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, CONTROL_HEIGHT), egui::Sense::hover());
+    let x = rect.center().x;
+    ui.painter().vline(x, rect.y_range().shrink(SPACE_XS), stroke(STROKE, BORDER));
+}
+
+/// Caption of a group of the tool bar ("Previews", "Transport"): small, soft, with its tooltip.
+pub fn bar_caption(ui: &mut egui::Ui, text: &str, tooltip: &str) -> egui::Response {
+    ui.label(egui::RichText::new(text).size(TEXT_SMALL).color(TEXT_SOFT)).on_hover_text(tooltip)
+}
+
+/// Square icon button of a bar, `CONTROL_HEIGHT` wide and high: every icon button of the bars
+/// has this size. `active`: the button shows an on state (accent, like a selected control).
+pub fn bar_icon_button(ui: &mut egui::Ui, glyph: &str, active: bool, tooltip: &str) -> egui::Response {
+    ui.scope(|ui| {
+        // The padding centres the glyph in the square: the button is not wider than high.
+        ui.spacing_mut().button_padding = egui::vec2((CONTROL_HEIGHT - ICON_SIZE) / 2.0, 0.0);
+        let button = egui::Button::new(egui::RichText::new(glyph).size(ICON_SIZE))
+            .selected(active)
+            .min_size(egui::vec2(CONTROL_HEIGHT, CONTROL_HEIGHT));
+        ui.add(button).on_hover_text(tooltip)
+    })
+    .inner
+}
+
+/// Segmented control: mutually exclusive choices `(label, tooltip)` in one recessed track. The
+/// track is the only surface; the selected choice is highlighted like a selected control, a thin
+/// line separates two neighbours that are both unselected. The whole control is
+/// `CONTROL_HEIGHT` high. Returns the index clicked, if any.
+pub fn segmented(ui: &mut egui::Ui, choices: &[(String, String)], selected: usize) -> Option<usize> {
+    let mut clicked = None;
+    egui::Frame::new()
+        .fill(BACKGROUND_HOLLOW)
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(margin(SPACE_2XS))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = SPACE_2XS;
+            ui.spacing_mut().interact_size.y = CONTROL_HEIGHT - 2.0 * SPACE_2XS;
+            ui.spacing_mut().button_padding.y = 0.0;
+            let mut rects = Vec::with_capacity(choices.len());
+            for (i, (label, tooltip)) in choices.iter().enumerate() {
+                let response = ui.selectable_label(i == selected, label.as_str()).on_hover_text(tooltip.as_str());
+                if response.clicked() {
+                    clicked = Some(i);
+                }
+                rects.push(response.rect);
+            }
+            for (i, pair) in rects.windows(2).enumerate() {
+                if i != selected && i + 1 != selected {
+                    let x = (pair[0].right() + pair[1].left()) / 2.0;
+                    ui.painter().vline(x, pair[0].y_range().shrink(SPACE_XS), stroke(STROKE, BORDER));
+                }
+            }
+        });
+    clicked
+}
+
+/// Status indicator of a bar: a colored dot then a short text, in one clickable control drawn
+/// like a selectable label (hover and selected states). The text stays short (one or two words);
+/// the full state goes in `tooltip`.
+pub fn bar_status(ui: &mut egui::Ui, color: Color32, text: impl Into<egui::WidgetText>, selected: bool, tooltip: &str) -> egui::Response {
+    let padding = ui.spacing().button_padding;
+    let galley = text.into().into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
+    let width = 2.0 * padding.x + STATUS_DOT + SPACE_XS + galley.size().x;
+    let height = CONTROL_HEIGHT.max(galley.size().y + 2.0 * padding.y);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        let painter = ui.painter();
+        if selected || response.hovered() || response.has_focus() {
+            painter.rect(rect.expand(visuals.expansion), visuals.corner_radius, visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+        }
+        let dot = egui::pos2(rect.left() + padding.x + STATUS_DOT / 2.0, rect.center().y);
+        painter.circle_filled(dot, STATUS_DOT / 2.0, color);
+        let text_at = egui::pos2(dot.x + STATUS_DOT / 2.0 + SPACE_XS, rect.center().y - galley.size().y / 2.0);
+        painter.galley(text_at, galley, visuals.text_color());
+    }
+    if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
+}
+
+/// Section caption inside a menu ("Library", "Detected screens"): the section title style,
+/// its left edge on the text of the menu entries.
+pub fn menu_section(ui: &mut egui::Ui, text: &str) {
+    menu_indented(ui, |ui| {
+        ui.label(egui::RichText::new(text.to_uppercase()).size(TEXT_SECTION).strong().color(TEXT_SOFT));
+    });
+}
+
+/// Secondary line of a menu (an empty state, a detected screen): small, soft, aligned on the text
+/// of the entries.
+pub fn menu_note(ui: &mut egui::Ui, text: &str) {
+    menu_indented(ui, |ui| {
+        ui.label(egui::RichText::new(text).size(TEXT_SMALL).color(TEXT_SOFT));
+    });
+}
+
+/// Row of a menu whose content is not a button (check boxes, radio buttons, a row of controls):
+/// indented by the button padding, so that its left edge lines up with the text of the entries.
+pub fn menu_indented<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.horizontal(|ui| {
+        ui.add_space(ITEM_PADDING_X);
+        add(ui)
+    })
+    .inner
+}
+
+/// Menu entry with its keyboard shortcut right-aligned in its own column. `enabled`: greyed out
+/// otherwise.
+pub fn menu_item(ui: &mut egui::Ui, text: &str, shortcut: Option<&str>, enabled: bool) -> egui::Response {
+    // Between the text and the shortcut: at least twice this gap (the shortcut is right-aligned).
+    let mut button = egui::Button::new(text).gap(SPACE_M);
+    if let Some(s) = shortcut {
+        button = button.shortcut_text(egui::RichText::new(s).color(TEXT_SOFT));
+    }
+    ui.add_enabled(enabled, button)
+}
+
+/// Check box of a menu, aligned on the text of the entries.
+pub fn menu_checkbox(ui: &mut egui::Ui, value: &mut bool, text: &str) -> egui::Response {
+    menu_indented(ui, |ui| ui.checkbox(value, text))
+}
+
+/// Radio button of a menu, aligned on the text of the entries.
+pub fn menu_radio(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
+    menu_indented(ui, |ui| ui.radio(selected, text))
+}
+
 // --- Port types --------------------------------------------------------------------------------
 
 pub fn color_port(t: PortType) -> Color32 {

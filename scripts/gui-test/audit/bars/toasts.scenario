@@ -1,0 +1,12 @@
+# Bars: a warning notification (a dropped file of an unsupported type) above the status bar,
+# left of the parameters panel; then hovered (its delay pauses) and closed by a click.
+project examples/v3/demo.projekt
+wait 3
+move W/2 H/2
+drop docs/gui-test.md
+wait 1
+move-text Attention
+wait 1
+click-text Attention
+wait 1
+check-no-text Attention

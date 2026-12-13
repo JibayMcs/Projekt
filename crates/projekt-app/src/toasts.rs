@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align2, Color32, Frame, Margin, RichText, Sense, Stroke, vec2};
+use egui::{Align2, Color32, Margin, RichText, Sense, Vec2, vec2};
 
 use crate::theme;
 
@@ -79,6 +79,11 @@ pub struct Toast {
 #[derive(Default)]
 pub struct Toasts {
     list: Vec<Toast>,
+    /// Distance of the stack from the right and bottom edges of the window, given for one frame
+    /// (`frame` number) by the editor chrome: the stack then sits above the status bar and left
+    /// of the parameters panel. Without it (performance view), the stack keeps a margin of the
+    /// window corner.
+    insets: Option<(u64, Vec2)>,
 }
 
 impl Toasts {
@@ -103,6 +108,18 @@ impl Toasts {
         if self.list.len() > MAXIMUM {
             self.list.remove(0);
         }
+    }
+
+    /// Places the stack, for the frame `frame` only, `insets` away from the right and bottom
+    /// edges of the window.
+    pub fn set_insets(&mut self, frame: u64, insets: Vec2) {
+        self.insets = Some((frame, insets));
+    }
+
+    /// Withdraws the notifications whose text matches: their information is shown elsewhere,
+    /// permanently (the status bar).
+    pub fn withdraw(&mut self, shown_elsewhere: impl Fn(&str) -> bool) {
+        self.list.retain(|t| !shown_elsewhere(&t.text));
     }
 
     /// Removes expired notifications.
@@ -139,60 +156,46 @@ impl Toasts {
         }
         let mut close = None;
         let mut hovered = None;
+        let insets = match self.insets {
+            Some((frame, insets)) if frame == ctx.cumulative_frame_nr() => insets,
+            _ => vec2(theme::SPACE_M, theme::SPACE_M),
+        };
+        // Room for the colored strip on the left, inside the margin of the frame.
+        let strip = theme::SPACE_XS;
+        let frame = theme::frame_popup().inner_margin(Margin {
+            left: (theme::SPACE_M + strip) as i8,
+            right: theme::SPACE_M as i8,
+            top: theme::SPACE_M as i8,
+            bottom: theme::SPACE_M as i8,
+        });
+        let inner_width = theme::TOAST_WIDTH - 2.0 * theme::SPACE_M - strip;
         egui::Area::new(egui::Id::unique("projekt-toasts"))
             .order(egui::Order::Tooltip)
-            .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -40.0))
+            .anchor(Align2::RIGHT_BOTTOM, -insets)
             .show(ctx, |ui| {
-                ui.set_max_width(380.0);
-                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.spacing_mut().item_spacing.y = theme::SPACE_S;
                 for (i, t) in self.list.iter().enumerate().rev() {
                     let color = t.level.color();
                     let opacity = Self::opacity(t, now);
                     let response = ui
                         .scope(|ui| {
                             ui.set_opacity(opacity);
-                            Frame::new()
-                                .fill(Color32::from_rgb(32, 34, 41))
-                                .stroke(Stroke::new(1.0, theme::BORDER))
-                                .corner_radius(egui::CornerRadius::same(7))
-                                .inner_margin(Margin {
-                                    left: 12,
-                                    right: 12,
-                                    top: 8,
-                                    bottom: 9,
-                                })
-                                .shadow(egui::Shadow {
-                                    offset: [0, 4],
-                                    blur: 14,
-                                    spread: 0,
-                                    color: Color32::from_black_alpha(120),
-                                })
+                            frame
                                 .show(ui, |ui| {
-                                    ui.set_min_width(260.0);
-                                    ui.vertical(|ui| {
-                                        ui.label(
-                                            RichText::new(t.level.title())
-                                                .small()
-                                                .strong()
-                                                .color(color),
-                                        );
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(&t.text).color(theme::TEXT),
-                                            )
-                                            .wrap(),
-                                        );
-                                    });
+                                    ui.set_width(inner_width);
+                                    ui.spacing_mut().item_spacing.y = theme::SPACE_2XS;
+                                    ui.label(RichText::new(t.level.title()).small().strong().color(color));
+                                    ui.add(egui::Label::new(RichText::new(&t.text).color(theme::TEXT)).wrap());
                                 })
                                 .response
                         })
                         .inner;
                     // Colored strip on the left: the level reads at a glance.
                     let r = response.rect;
+                    let radius = theme::RADIUS;
                     ui.painter().rect_filled(
-                        egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + 3.5, r.max.y))
-                            .shrink2(vec2(0.0, 1.0)),
-                        egui::CornerRadius { nw: 7, sw: 7, ne: 0, se: 0 },
+                        egui::Rect::from_min_max(r.min, egui::pos2(r.min.x + strip, r.max.y)),
+                        egui::CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 },
                         color.gamma_multiply(opacity),
                     );
                     let response = ui.interact(r, egui::Id::unique(("toast", i)), Sense::click());
@@ -249,6 +252,25 @@ mod tests {
         assert_eq!(t.list().len(), MAXIMUM);
         t.purge(t0 + Duration::from_secs(5));
         assert!(t.is_empty());
+    }
+
+    #[test]
+    fn a_message_shown_elsewhere_is_withdrawn() {
+        let t0 = Instant::now();
+        let mut t = Toasts::default();
+        t.push(Level::Warning, "Autre instance : port MCP occupé", t0);
+        t.push(Level::Error, "boom", t0);
+        t.withdraw(|text| text.starts_with("Autre instance"));
+        assert_eq!(t.list().len(), 1);
+        assert_eq!(t.list()[0].text, "boom");
+    }
+
+    #[test]
+    fn insets_are_recorded_with_their_frame() {
+        let mut t = Toasts::default();
+        assert!(t.insets.is_none());
+        t.set_insets(7, vec2(300.0, 40.0));
+        assert_eq!(t.insets, Some((7, vec2(300.0, 40.0))));
     }
 
     #[test]
