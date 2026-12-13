@@ -179,6 +179,7 @@ impl Act {
                 | Act::Wrap
                 | Act::AddComment(_)
                 | Act::AddNode(_)
+                | Act::Projectors(_)
         )
     }
 }
@@ -3757,10 +3758,16 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
         // MIDI Learn: the control that moved binds the setting waiting for it; "Forget MIDI" unbinds.
-        if let Some((heard, Some(target))) = self.midi_learn.poll()
-            && let Err(e) = crate::midi_learn::finish(&mut self.project.history, &target, &heard)
-        {
-            self.report(e);
+        // A control heard while the performance view is shown (learn armed before F10) is not bound.
+        if let Some((heard, Some(target))) = self.midi_learn.poll() {
+            let bound = if self.performance.learning_allowed() {
+                crate::midi_learn::finish(&mut self.project.history, &target, &heard)
+            } else {
+                Err(projekt_i18n::t!("midi_learn.locked").to_string())
+            };
+            if let Err(e) = bound {
+                self.report(e);
+            }
         }
         if let Some((node, param)) = binding::take_forget(&ctx)
             && let Err(e) = sync::apply(&mut self.project.history, projekt_graph::Command::UnbindParam { node, param }, None)
@@ -4110,7 +4117,14 @@ impl eframe::App for App {
         }
         if !self.performance.active {
             let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
-            let mut env = crate::panels::Env { history: &mut self.project.history, engine: &self.engine, cues: &mut self.cues, learn: &mut self.midi_learn, gesture: self.gesture };
+            let mut env = crate::panels::Env {
+                history: &mut self.project.history,
+                engine: &self.engine,
+                cues: &mut self.cues,
+                learn: &mut self.midi_learn,
+                gesture: self.gesture,
+                learn_allowed: self.performance.learning_allowed(),
+            };
             for e in self.panels.show(&ctx, docked, &mut env) {
                 self.report(e);
             }
@@ -4738,6 +4752,32 @@ mod tests {
 
     fn add_color(h: &mut History, x: f32) -> NodeId {
         h.apply(Command::AddNode { kind: "texture.color".into(), position: [x, 0.0], name: None }).unwrap().created.unwrap()
+    }
+
+    #[test]
+    fn the_performance_view_refuses_every_structural_action() {
+        let refused = [
+            Act::New,
+            Act::Undo,
+            Act::Redo,
+            Act::Group,
+            Act::Ungroup,
+            Act::Arrange,
+            Act::Cut,
+            Act::Paste,
+            Act::Duplicate,
+            Act::Wrap,
+            Act::AddNode("texture.color".into()),
+            Act::Resolution([1920, 1080]),
+            Act::Projectors(NodeId(1)),
+        ];
+        for (i, act) in refused.iter().enumerate() {
+            assert!(act.changes_structure(), "action {i} must be refused in the performance view");
+        }
+        let allowed = [Act::Save, Act::TogglePause, Act::Help, Act::Frame, Act::All];
+        for (i, act) in allowed.iter().enumerate() {
+            assert!(!act.changes_structure(), "action {i} must stay allowed in the performance view");
+        }
     }
 
     #[test]

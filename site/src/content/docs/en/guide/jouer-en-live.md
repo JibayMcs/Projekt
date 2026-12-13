@@ -98,7 +98,14 @@ The **Master** block has two buttons: **Black (fade)**, which fades over the cho
 
 ### The lock
 
-While the performance view is shown, the graph is **locked**: an action that would change its structure (adding or deleting a node, for example) is refused, with a message. Panels stay in play mode, so a click cannot change them by mistake. The padlock in the header reminds you of this. To change the graph, go back to the editor with F10.
+While the performance view is shown, the graph and the panels are **locked** so that a click changes nothing during the set. The following are refused, with a message:
+
+- actions that change the structure of the graph: adding, deleting, cutting, pasting, duplicating, grouping, rearranging, changing the resolution, opening the multi-projector assistant;
+- the panels' **edit mode**: moving, resizing or deleting a widget. Panels stay in play mode;
+- **MIDI learn**: "Learn MIDI" and "Forget MIDI" do not appear in the widget menu, and a control heard while the view is shown is not learned;
+- the **mapping mode** and the **multi-projector assistant**.
+
+What stays allowed: playing the widgets (faders, buttons, XY, preset pads, cue GO), the black, the output and the cues. The padlock in the header reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
 
 ## A typical concert
 
@@ -122,7 +129,7 @@ While the performance view is shown, the graph is **locked**: an action that wou
 - Move forward with **Space** or with the GO of your controller. Go back with **Backspace** if needed.
 - Trigger a precise state with the pads (keys **1** to **9**, or your controller).
 - Use **B** for cuts and silences, and **Cut** for a hard cut.
-- Do not touch the graph during the set: it is locked. If a setting must change, do it in the panel, in play mode.
+- Do not change the graph or MIDI learn during the set: they are locked. Settings are played directly in the panel, in play mode.
 
 **After the set.** Go back to the editor with **F10** and save the project.
 

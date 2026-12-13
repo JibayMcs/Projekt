@@ -521,6 +521,7 @@ framing.gizmo.roll = "Glisser à gauche ou à droite : incliner l'horizon (rouli
 midi_learn.menu.learn = "Apprendre MIDI"
 midi_learn.menu.forget = "Oublier MIDI"
 midi_learn.waiting = "MIDI : en attente..."
+midi_learn.locked = "Apprentissage MIDI refusé : la vue de performance est affichée (F10 pour revenir à l'éditeur)"
 midi_learn.node_name = "MIDI : {device}"
 midi_learn.indicator_tooltip = "Piloté par un contrôle MIDI"
 midi_learn.error.gone = "Le réglage n'existe plus."
