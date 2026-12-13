@@ -190,6 +190,15 @@ impl Configuration {
         write(&self.folder.join("frame_rate.txt"), limit.key())
     }
 
+    /// State of the performance view (preferences, see `crate::performance_view::store`).
+    pub fn performance_view(&self) -> crate::performance_view::store::Stored {
+        std::fs::read_to_string(self.folder.join("performance_view.txt")).map(|t| crate::performance_view::store::Stored::from_text(&t)).unwrap_or_default()
+    }
+
+    pub fn remember_performance_view(&self, state: &crate::performance_view::store::Stored) -> Result<(), String> {
+        write(&self.folder.join("performance_view.txt"), &state.to_text())
+    }
+
     /// Recent projects, most recent first (empty on first launch).
     pub fn recent(&self) -> crate::recent::Recent {
         std::fs::read_to_string(self.folder.join("recent.txt")).map(|t| crate::recent::Recent::from_text(&t)).unwrap_or_default()

@@ -264,6 +264,13 @@ impl App {
                 SourceTransport::Audio => self.transport_audio(ui, &mut actions),
             }
 
+            separator(ui);
+            // Performance view (F10): plays the set in place of the graph editor.
+            let tip = format!("{} (F10)", projekt_i18n::t!("perfview.toggle.tooltip"));
+            let button = egui::Button::new(RichText::new(egui_phosphor::regular::MONITOR_PLAY).size(16.0)).selected(self.performance.active);
+            if ui.add(button).on_hover_text(tip).clicked() {
+                self.performance.toggle(&mut self.panels);
+            }
             // Frame rate and load, on the right.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.indicator_load(ui));
         });

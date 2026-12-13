@@ -74,6 +74,10 @@ pub struct Triggers {
     /// Widget waiting for the next control to be taught.
     pub learning: Option<(PanelId, WidgetId)>,
     last: HashMap<WidgetId, Instant>,
+    /// Keep listening even when nothing needs the messages (the performance view's indicator).
+    pub monitor: bool,
+    /// Instant of the last message heard.
+    pub last_heard: Option<Instant>,
 }
 
 impl Triggers {
@@ -98,7 +102,7 @@ impl Triggers {
 
     /// Keeps the listener alive only while it is useful (a trigger exists or one is learned).
     pub fn sync(&mut self, graph: &Graph, wake: impl Fn() + Send + Clone + 'static) {
-        let wanted = self.learning.is_some() || any_trigger(graph);
+        let wanted = self.monitor || self.learning.is_some() || any_trigger(graph);
         match (wanted, self.listener.is_some()) {
             (true, false) => self.listen(wake),
             (false, true) => {
@@ -111,7 +115,11 @@ impl Triggers {
 
     /// What the devices sent since the last call.
     pub fn heard(&mut self) -> Vec<MidiHeard> {
-        self.rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default()
+        let heard: Vec<MidiHeard> = self.rx.as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        if !heard.is_empty() {
+            self.last_heard = Some(Instant::now());
+        }
+        heard
     }
 
     /// True if `widget` may fire at `now` (not fired less than [`DEBOUNCE`] ago); records the firing.

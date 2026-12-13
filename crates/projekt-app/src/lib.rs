@@ -47,6 +47,7 @@ pub mod layout;
 pub mod preview_modes;
 pub mod panels;
 pub mod performance;
+pub mod performance_view;
 pub mod clipboard;
 pub mod project;
 pub mod search;

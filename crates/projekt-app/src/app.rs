@@ -155,6 +155,32 @@ enum Act {
     TreeDisplayed,
 }
 
+impl Act {
+    /// True if the action edits the graph, or replaces the project: refused in the performance view.
+    fn changes_structure(&self) -> bool {
+        matches!(
+            self,
+            Act::New
+                | Act::Open
+                | Act::OpenRecent(_)
+                | Act::Undo
+                | Act::Redo
+                | Act::Group
+                | Act::Ungroup
+                | Act::Arrange
+                | Act::Import(_)
+                | Act::ImportFile
+                | Act::Resolution(_)
+                | Act::Cut
+                | Act::Paste
+                | Act::Duplicate
+                | Act::Wrap
+                | Act::AddComment(_)
+                | Act::AddNode(_)
+        )
+    }
+}
+
 const PROJECT_EXTENSION: &str = "projekt";
 const DEFAULT_PROJECT_NAME: &str = "projet.projekt";
 
@@ -392,6 +418,8 @@ pub struct App {
     cues: crate::cues_panel::CuePanel,
     /// Control panels: window, edit and play.
     panels: crate::panels::PanelsWindow,
+    /// Performance view (F10): plays the set in place of the graph editor.
+    performance: crate::performance_view::PerformanceView,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
 }
@@ -472,6 +500,8 @@ impl App {
             .and_then(|v| PreviewMode::from_name(&v))
             .or_else(|| config.mode_preview().and_then(|v| PreviewMode::from_name(&v)))
             .unwrap_or_default();
+        let mut panels = crate::panels::PanelsWindow::default();
+        let performance = crate::performance_view::PerformanceView::restore(config.performance_view(), &mut panels);
         Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             midi_learn: Default::default(),
@@ -566,7 +596,8 @@ impl App {
             window_ableton: false,
             window_performance: false,
             cues: Default::default(),
-            panels: Default::default(),
+            panels,
+            performance,
             show_costs: true,
             ableton_edit: None,
             ableton_browse: None,
@@ -893,6 +924,7 @@ impl App {
     fn reset_editor(&mut self) {
         self.cues.reset();
         self.panels.reset();
+        self.performance.reset();
         self.previews.clear(&self.rs);
         // Another document: its revisions, node ids and pins have nothing to do with the last one's.
         self.content = (u64::MAX, 0);
@@ -1062,8 +1094,18 @@ impl App {
 
     /// Ableton indicator of the status bar; a click opens the slots and scenes window.
     fn indicator_ableton(&mut self, ui: &mut egui::Ui) {
+        let (text, color, hover) = self.ableton_state();
+        let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
+        let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
+        if response.clicked() {
+            self.window_ableton = !self.window_ableton;
+        }
+    }
+
+    /// State of Projekt Link (Ableton): text, colour and tooltip (status bar, performance view).
+    fn ableton_state(&self) -> (String, Color32, String) {
         let gray = Color32::GRAY;
-        let (text, color, hover) = match (&self.binding, self.engine.ableton()) {
+        match (&self.binding, self.engine.ableton()) {
             (None, _) => (
                 projekt_i18n::t!("ableton.status.unavailable"),
                 Color32::from_rgb(230, 120, 120),
@@ -1075,11 +1117,47 @@ impl App {
                 (master::summary_text(&r), color, projekt_i18n::t!("ableton.status.click_tooltip"))
             }
             (Some(_), None) => (projekt_i18n::t!("ableton.status.waiting_link"), gray, String::new()),
+        }
+    }
+
+    /// Draws the performance view in the central area and applies what it asks.
+    fn show_performance(&mut self, ui: &mut egui::Ui) {
+        let outputs: Vec<(NodeId, String)> = {
+            let g = self.project.history.graph();
+            self.nodes_output().into_iter().map(|n| (n, g.path(n).unwrap_or_default())).collect()
         };
-        let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
-        let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
-        if response.clicked() {
-            self.window_ableton = !self.window_ableton;
+        let gpu_ms = if self.engine.gpu_timing_available() { self.engine.gpu_frame().map(|d| d.as_secs_f32() * 1000.0) } else { None };
+        let (text, color, _) = self.ableton_state();
+        let info = crate::performance_view::Indicators { fps: self.fps, gpu_ms, ableton: (text, color) };
+        let previews = &self.previews;
+        let texture = |n: NodeId| previews.id(n);
+        let mut env = crate::performance_view::Env {
+            history: &mut self.project.history,
+            engine: &self.engine,
+            cues: &mut self.cues,
+            panels: &mut self.panels,
+            learn: &mut self.midi_learn,
+            gesture: self.gesture,
+            black: &mut self.remote.black,
+            outputs: &outputs,
+            texture: &texture,
+            info: &info,
+        };
+        let outcome = self.performance.show(ui, &mut env);
+        for e in outcome.errors {
+            self.report(e);
+        }
+        if outcome.leave {
+            self.performance.toggle(&mut self.panels);
+        }
+    }
+
+    /// Writes the state of the performance view to the preferences when it changed.
+    fn remember_performance(&mut self) {
+        if let Some(state) = self.performance.changed(&self.panels)
+            && let Err(e) = self.config.remember_performance_view(&state)
+        {
+            self.report(e);
         }
     }
 
@@ -1399,6 +1477,11 @@ impl App {
     // ---------------------------------------------------------------- actions
 
     fn run(&mut self, ctx: &egui::Context, act: Act) {
+        // The performance view's padlock: nothing that changes the graph (or replaces the project) runs.
+        if self.performance.active && act.changes_structure() {
+            self.notify(Level::Warning, projekt_i18n::t!("perfview.locked.message"));
+            return;
+        }
         match act {
             Act::New => self.request_replacement(Replacement::New),
             Act::OpenRecent(path) => self.request_replacement(Replacement::Open(path)),
@@ -3700,8 +3783,27 @@ impl eframe::App for App {
         if ctx.options(|o| o.quit_shortcuts != quit_shortcuts) {
             ctx.options_mut(|o| o.quit_shortcuts = quit_shortcuts);
         }
+        // Performance view keys: F10 switches everywhere, the others only in the view and never while
+        // typing. They are taken out of the input first, so Space is GO here and not the pause.
+        if !framing_keys {
+            for a in crate::performance_view::keys::read(&ctx, self.performance.active, typing) {
+                match a {
+                    crate::performance_view::keys::Action::Toggle => self.performance.toggle(&mut self.panels),
+                    other => {
+                        if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, self.remote.black) {
+                            self.report(e);
+                        }
+                    }
+                }
+            }
+        }
+        self.performance.tick(now, &mut self.remote.black);
+        if self.performance.animating() {
+            ctx.request_repaint();
+        }
         let mut actions = if framing_keys { Vec::new() } else { self.shortcuts(&ctx, typing) };
-        if !typing {
+        // The performance view locks the graph: no deletion, paste or shortcut of the editor.
+        if !typing && !self.performance.active {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
                 let s = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
                 let on_editor = i.pointer.hover_pos().is_some_and(|p| self.rect_editor.contains(p));
@@ -3861,6 +3963,7 @@ impl eframe::App for App {
         }
         // MIDI triggers of the panels (pads, GO), fired whether the window is open or not.
         let learning = self.midi_learn.is_waiting();
+        self.panels.monitor_midi(self.performance.active);
         for e in self.panels.frame(&ctx, &mut self.project.history, &mut self.cues, learning) {
             self.report(e);
         }
@@ -3913,19 +4016,25 @@ impl eframe::App for App {
         }
         egui::Panel::top("tools").show(ui, |ui| actions.extend(self.bar_tools(ui)));
         egui::Panel::bottom("state").show(ui, |ui| self.bar_state(ui));
-        if self.mep.left_open {
+        if self.mep.left_open && !self.performance.active {
             let r = egui::Panel::left("tree")
                 .default_size(self.mep.left)
                 .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
                 .show(ui, |ui| actions.extend(self.panel_left(ui)));
             self.mep.left = r.response.rect.width();
         }
-        let r = egui::Panel::right("parameters")
-            .default_size(self.mep.right)
-            .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
-            .show(ui, |ui| self.panel_params(ui));
-        self.mep.right = r.response.rect.width();
+        if !self.performance.active {
+            let r = egui::Panel::right("parameters")
+                .default_size(self.mep.right)
+                .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
+                .show(ui, |ui| self.panel_params(ui));
+            self.mep.right = r.response.rect.width();
+        }
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.performance.active {
+                self.show_performance(ui);
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Editor, projekt_i18n::t!("tabs.editor.label"))
                     .on_hover_text(projekt_i18n::t!("tabs.editor.tooltip"));
@@ -3942,7 +4051,7 @@ impl eframe::App for App {
                 Tab::Viewer => self.viewer(ui),
             }
         });
-        if self.tab == Tab::Editor {
+        if self.tab == Tab::Editor && !self.performance.active {
             let level = self.level();
             let errors =
                 comments::show(&ctx, self.rect_editor, self.transform, &mut self.project.history, &mut self.comments, self.gesture, level);
@@ -3967,16 +4076,17 @@ impl eframe::App for App {
             }
         }
         self.remember_layout(&ctx);
+        self.remember_performance();
         self.show_window_ableton(&ctx);
         self.show_window_performance(&ctx);
-        {
+        if !self.performance.active {
             let selection = self.nodes_selected();
             let level = self.level();
             for e in self.cues.window(&ctx, &mut self.project.history, &selection, level) {
                 self.report(e);
             }
         }
-        {
+        if !self.performance.active {
             let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
             let mut env = crate::panels::Env { history: &mut self.project.history, engine: &self.engine, cues: &mut self.cues, learn: &mut self.midi_learn, gesture: self.gesture };
             for e in self.panels.show(&ctx, docked, &mut env) {

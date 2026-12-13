@@ -425,6 +425,61 @@ impl PanelsWindow {
         (step, errors)
     }
 
+    /// The panels in play mode only, for the performance view: tabs to choose the panel (no
+    /// rename, delete or creation) and the grid, never the edit mode. Returns the errors.
+    pub fn embedded(&mut self, ui: &mut Ui, env: &mut Env) -> Vec<String> {
+        self.edit = false;
+        self.interaction = None;
+        self.selected_widget = None;
+        self.renaming = None;
+        let mut acts: Vec<Act> = Vec::new();
+        if self.selected.is_none_or(|id| env.history.graph().panel(id).is_none()) {
+            self.selected = env.history.graph().panels().first().map(|p| p.id);
+        }
+        let g = env.history.graph();
+        let current = self.current(g).map(|p| p.id);
+        ui.horizontal_wrapped(|ui| {
+            for p in g.panels() {
+                if ui.selectable_label(current == Some(p.id), &p.name).clicked() {
+                    acts.push(Act::SelectPanel(p.id));
+                }
+            }
+        });
+        if let Some(panel) = self.current(g).cloned() {
+            self.grid(ui, env, &panel, &mut acts);
+        } else {
+            ui.weak(t!("panels.empty"));
+        }
+        self.apply(env, acts, ui.ctx())
+    }
+
+    /// Id of the panel shown (remembered by the performance view).
+    pub fn selected_panel(&self) -> Option<PanelId> {
+        self.selected
+    }
+
+    /// Shows the panel `id` (when it exists).
+    pub fn select_panel(&mut self, id: PanelId) {
+        self.selected = Some(id);
+    }
+
+    /// Leaves the edit mode (the performance view locks it).
+    pub fn stop_editing(&mut self) {
+        self.edit = false;
+        self.interaction = None;
+        self.selected_widget = None;
+    }
+
+    /// Instant of the last MIDI message heard, for the performance view's indicator.
+    pub fn midi_heard_at(&self) -> Option<std::time::Instant> {
+        self.triggers.last_heard
+    }
+
+    /// Keeps the MIDI listener on even without triggers, so the indicator can blink.
+    pub fn monitor_midi(&mut self, on: bool) {
+        self.triggers.monitor = on;
+    }
+
     /// Applies what the drawing asked for.
     fn apply(&mut self, env: &mut Env, acts: Vec<Act>, ctx: &Context) -> Vec<String> {
         let mut errors = Vec::new();
