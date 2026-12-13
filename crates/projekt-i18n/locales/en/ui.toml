@@ -422,7 +422,7 @@ panels.midi.no_target = "No target: nothing to learn."
 # Performance view (F10)
 perfview.title = "Performance"
 perfview.toggle.tooltip = "Performance view: play the set without seeing the graph"
-perfview.lock.tooltip = "Locked: the graph structure and the panel settings are frozen, played values stay editable"
+perfview.lock.tooltip = "Locked: the graph structure cannot be changed. Settings played from the panels and the screen choice of the outputs remain available"
 perfview.locked.message = "Performance view: action refused, the graph is locked (F10 to go back to the editor)"
 perfview.exit.tooltip = "Back to the editor (F10)"
 perfview.fullscreen.enter = "Window fullscreen"

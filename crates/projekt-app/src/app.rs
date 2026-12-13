@@ -1512,18 +1512,8 @@ impl App {
                 self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
             }
             Act::SaveUnder => self.ask_save_project(None),
-            Act::Undo => {
-                self.send_code(true);
-                if let Err(e) = self.project.history.undo() {
-                    self.report(e.to_string());
-                }
-            }
-            Act::Redo => {
-                self.send_code(true);
-                if let Err(e) = self.project.history.redo() {
-                    self.report(e.to_string());
-                }
-            }
+            Act::Undo => self.undo_now(),
+            Act::Redo => self.redo_now(),
             Act::ToggleOutput(n) => {
                 let f = self.outputs.entry(n).or_default();
                 f.open = !f.open;
@@ -3579,6 +3569,22 @@ impl App {
         }
     }
 
+    /// Flushes pending code edits, then undoes one revision (shared by the actions and the output window).
+    fn undo_now(&mut self) {
+        self.send_code(true);
+        if let Err(e) = self.project.history.undo() {
+            self.report(e.to_string());
+        }
+    }
+
+    /// Flushes pending code edits, then redoes one revision.
+    fn redo_now(&mut self) {
+        self.send_code(true);
+        if let Err(e) = self.project.history.redo() {
+            self.report(e.to_string());
+        }
+    }
+
     /// Enters or leaves the mapping mode. `output`: the window concerned (key M in a window);
     /// `None` (viewer button): the open output window, else the first output, which is opened.
     fn toggle_mapping(&mut self, output: Option<NodeId>) {
@@ -3619,6 +3625,7 @@ impl App {
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
             let (mut map_toggle, mut errors) = (false, Vec::new());
+            let (mut undo_asked, mut redo_asked) = (false, false);
             let mapping_here = self.mapping.is_active(n);
             let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
@@ -3633,14 +3640,10 @@ impl App {
                 // M enters or leaves the mapping mode; Ctrl+Z / Ctrl+Y work in this window while it is on.
                 map_toggle = ui.ctx().input_mut(|i| i.consume_key(Modifiers::NONE, Key::M));
                 if mapping_here {
-                    let (redo, undo) = ui.ctx().input_mut(|i| {
+                    (redo_asked, undo_asked) = ui.ctx().input_mut(|i| {
                         let r = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
                         (r, !r && i.consume_key(Modifiers::COMMAND, Key::Z))
                     });
-                    let result = if redo { self.project.history.redo().map(|_| ()) } else if undo { self.project.history.undo().map(|_| ()) } else { Ok(()) };
-                    if let Err(e) = result {
-                        errors.push(e.to_string());
-                    }
                 }
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
                     let area = ui.max_rect();
@@ -3664,12 +3667,20 @@ impl App {
             for e in errors {
                 self.report(e);
             }
+            if redo_asked {
+                self.redo_now();
+            } else if undo_asked {
+                self.undo_now();
+            }
             if map_toggle {
                 self.toggle_mapping(Some(n));
             }
             let f = self.outputs.entry(n).or_default();
             if close {
                 *f = WindowOutput::default();
+                if self.mapping.is_active(n) {
+                    self.mapping.stop();
+                }
             } else if toggle {
                 f.fullscreen = !f.fullscreen;
             } else if quit {
