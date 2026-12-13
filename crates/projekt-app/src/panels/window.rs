@@ -6,7 +6,7 @@
 //! graph is never borrowed while it changes. Every change is a graph command (undoable); the
 //! gestures on a control are grouped by the history key of the parameter, one undo per gesture.
 
-use egui::{Align, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportCommand, ViewportId, vec2};
+use egui::{Align, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueAction;
 use projekt_graph::{Command, Graph, History, MidiTrigger, NodeId, Panel, PanelId, ParamKind, Widget, WidgetId, WidgetKind, WidgetTarget, registry};
@@ -136,6 +136,54 @@ fn cell_rect(origin: Pos2, cell: [u32; 2], span: [u32; 2], size: f32) -> Rect {
 /// Size of a cell for a grid of `columns` columns in `width` points.
 fn cell_size(width: f32, columns: u32) -> f32 {
     ((width - GAP * columns.saturating_sub(1) as f32) / columns.max(1) as f32).clamp(CELL_MIN, CELL_MAX)
+}
+
+/// Height of a row that holds only text (labels) in a panel fitted to its area (points): the
+/// height of one line of text, not of a cell.
+const TEXT_ROW: f32 = 30.0;
+
+/// For each of the `rows` first rows: true when at least one widget covers it and all the widgets
+/// covering it are texts (labels). Such a row takes [`TEXT_ROW`] in a fitted panel.
+fn text_rows(widgets: &[Widget], rows: u32) -> Vec<bool> {
+    (0..rows)
+        .map(|y| {
+            let mut covering = widgets.iter().filter(|w| w.cell[1] <= y && y < w.cell[1] + w.span[1]).peekable();
+            covering.peek().is_some() && covering.all(|w| w.kind == WidgetKind::Label)
+        })
+        .collect()
+}
+
+/// Size of a cell for a panel that must fit whole in `width` x `height` points without scrolling
+/// (the performance view): the smaller of the size the width allows and the size the height allows,
+/// the text rows taking [`TEXT_ROW`]. Within [`CELL_MIN`] and [`CELL_MAX`].
+fn fit_cell_size(width: f32, height: f32, columns: u32, text: &[bool]) -> f32 {
+    let by_width = (width - GAP * columns.saturating_sub(1) as f32) / columns.max(1) as f32;
+    let texts = text.iter().filter(|t| **t).count() as f32;
+    let cells = text.len() as f32 - texts;
+    let by_height = if cells > 0.0 { (height + GAP - texts * (TEXT_ROW + GAP)) / cells - GAP } else { f32::INFINITY };
+    by_width.min(by_height).clamp(CELL_MIN, CELL_MAX)
+}
+
+/// Top of each row (from 0) and, last, the bottom of the grid plus one gap: a text row takes
+/// [`TEXT_ROW`], the others `size`.
+fn row_tops(text: &[bool], size: f32) -> Vec<f32> {
+    let mut tops = Vec::with_capacity(text.len() + 1);
+    let mut y = 0.0;
+    tops.push(y);
+    for t in text {
+        y += if *t { TEXT_ROW } else { size } + GAP;
+        tops.push(y);
+    }
+    tops
+}
+
+/// Like [`cell_rect`] with rows of their own heights (see [`row_tops`]).
+fn span_rect(origin: Pos2, cell: [u32; 2], span: [u32; 2], size: f32, tops: &[f32]) -> Rect {
+    let x = cell_rect(origin, cell, span, size);
+    let last = tops.len().saturating_sub(1);
+    let top = tops[(cell[1] as usize).min(last)];
+    let bottom = tops[((cell[1] + span[1]) as usize).min(last)] - GAP;
+    Rect::from_min_max(pos2(x.min.x, origin.y + top), pos2(x.max.x, origin.y + bottom.max(top)))
 }
 
 /// Key of the binding of a control (a colour component has its own key); `None` when the
@@ -425,7 +473,7 @@ impl PanelsWindow {
                     self.edit_bar(ui, env.history.graph(), &panel, &mut acts);
                 }
                 let learn_allowed = env.learn_allowed;
-                self.grid(ui, env, &panel, learn_allowed, &mut acts);
+                self.grid(ui, env, &panel, learn_allowed, false, &mut acts);
                 if self.edit
                     && let Some(w) = self.selected_widget.and_then(|id| panel.widget(id))
                 {
@@ -466,7 +514,7 @@ impl PanelsWindow {
         });
         if let Some(panel) = self.current(g).cloned() {
             // Play mode in the performance view: no MIDI learn entry in the menus.
-            self.grid(ui, env, &panel, false, &mut acts);
+            self.grid(ui, env, &panel, false, true, &mut acts);
         } else {
             ui.weak(t!("panels.empty"));
         }
@@ -747,11 +795,24 @@ impl PanelsWindow {
 
     // --- Grid --------------------------------------------------------------------------------
 
-    fn grid(&mut self, ui: &mut Ui, env: &mut Env, panel: &Panel, learn_allowed: bool, acts: &mut Vec<Act>) {
+    fn grid(&mut self, ui: &mut Ui, env: &mut Env, panel: &Panel, learn_allowed: bool, fit: bool, acts: &mut Vec<Act>) {
         let g = env.history.graph();
-        let size = cell_size(ui.available_width() - 8.0, panel.columns);
-        let extra = if self.edit { SPARE_ROWS } else { 1 };
-        let rows = (grid::rows_used(&panel.widgets) + extra).max(if self.edit { 4 } else { 2 });
+        // `fit` (the performance view, play mode): the whole panel fits in the area, no spare row,
+        // the cells follow the smaller of the width and the height, a text row takes one line.
+        let fit = fit && !self.edit;
+        let rows = if fit {
+            grid::rows_used(&panel.widgets).max(1)
+        } else {
+            let extra = if self.edit { SPARE_ROWS } else { 1 };
+            (grid::rows_used(&panel.widgets) + extra).max(if self.edit { 4 } else { 2 })
+        };
+        let text = if fit { text_rows(&panel.widgets, rows) } else { vec![false; rows as usize] };
+        let size = if fit {
+            fit_cell_size(ui.available_width() - 8.0, ui.available_height() - 8.0, panel.columns, &text)
+        } else {
+            cell_size(ui.available_width() - 8.0, panel.columns)
+        };
+        let tops = row_tops(&text, size);
         let fine = ui.input(|i| i.modifiers.shift);
         let status = env.cues.player.status(g);
         let fading = env.cues.player.fading_preset();
@@ -760,7 +821,7 @@ impl PanelsWindow {
         let max_height = if self.edit { (ui.available_height() - 170.0).max(160.0) } else { ui.available_height() };
         egui::Frame::new().fill(play::BACKGROUND).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt(("panel-grid", panel.id.0)).max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
-                let total = vec2(grid_width(size, panel.columns), rows as f32 * (size + GAP) - GAP);
+                let total = vec2(grid_width(size, panel.columns), tops.last().copied().unwrap_or(0.0) - GAP);
                 let (area, _) = ui.allocate_exact_size(total, Sense::hover());
                 let origin = area.min;
                 let p = ui.painter_at(area);
@@ -772,7 +833,7 @@ impl PanelsWindow {
                     }
                 }
                 for (w, r) in panel.widgets.iter().zip(&resolved) {
-                    let rect = cell_rect(origin, w.cell, w.span, size);
+                    let rect = span_rect(origin, w.cell, w.span, size, &tops);
                     // The pad lit is the one of the preset fading in, whatever asked for it.
                     let lit = matches!((&w.target, fading), (Some(WidgetTarget::Preset { preset }), Some(l)) if *preset == l);
                     let mode = if self.edit { Mode::Display } else { Mode::Play };
@@ -1071,7 +1132,6 @@ fn grid_width(size: f32, columns: u32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::pos2;
     use projekt_graph::{ParamValue, PresetId};
 
     fn add_node(h: &mut History, kind: &str) -> NodeId {
@@ -1237,6 +1297,45 @@ mod tests {
         assert_eq!(cell_size(10.0, 8), CELL_MIN);
         let r = cell_rect(pos2(0.0, 0.0), [1, 2], [2, 1], 50.0);
         assert_eq!((r.min, r.size()), (pos2(56.0, 112.0), vec2(106.0, 50.0)));
+    }
+
+    #[test]
+    fn a_fitted_panel_holds_whole_in_its_area() {
+        // The live set of the performance view: a title on row 0, then 6 rows of widgets, on 8
+        // columns, in the panels area of a 1600x900 window.
+        let mut widgets = Vec::new();
+        let mut add = |kind, cell: [u32; 2], span: [u32; 2]| {
+            let mut w = Widget::new(kind, cell);
+            w.span = span;
+            widgets.push(w);
+        };
+        add(WidgetKind::Label, [0, 0], [8, 1]);
+        add(WidgetKind::Fader, [0, 1], [1, 3]);
+        add(WidgetKind::Xy, [3, 1], [3, 3]);
+        add(WidgetKind::FaderHorizontal, [0, 4], [6, 1]);
+        add(WidgetKind::PresetPad, [0, 5], [2, 2]);
+        add(WidgetKind::CueGo, [7, 5], [1, 2]);
+        let rows = grid::rows_used(&widgets);
+        assert_eq!(rows, 7);
+        let text = text_rows(&widgets, rows);
+        assert_eq!(text, vec![true, false, false, false, false, false, false], "only the title row is text");
+        let (width, height) = (970.0, 790.0);
+        let size = fit_cell_size(width, height, 8, &text);
+        let tops = row_tops(&text, size);
+        assert!(grid_width(size, 8) <= width + 1e-3, "fits the width");
+        assert!(tops[rows as usize] - GAP <= height + 1e-3, "fits the height: {tops:?}");
+        assert!(size >= 100.0, "the cells stay big: {size}");
+        let title = span_rect(pos2(0.0, 0.0), [0, 0], [8, 1], size, &tops);
+        assert_eq!(title.height(), TEXT_ROW, "the title takes one line, not a cell");
+        let pad = span_rect(pos2(0.0, 0.0), [0, 5], [2, 2], size, &tops);
+        assert!(pad.max.y <= height + 1e-3 && (pad.height() - (2.0 * size + GAP)).abs() < 1e-3);
+        // A wide, low area: the height decides; without text rows the rows are uniform.
+        let low = fit_cell_size(2000.0, 400.0, 8, &[false; 4]);
+        assert!((4.0 * (low + GAP) - GAP - 400.0).abs() < 1e-3);
+        assert_eq!(row_tops(&[false; 2], 50.0), vec![0.0, 56.0, 112.0]);
+        assert_eq!(span_rect(pos2(0.0, 0.0), [1, 2], [2, 1], 50.0, &row_tops(&[false; 3], 50.0)), cell_rect(pos2(0.0, 0.0), [1, 2], [2, 1], 50.0));
+        assert_eq!(fit_cell_size(10_000.0, 10_000.0, 4, &[false]), CELL_MAX);
+        assert_eq!(fit_cell_size(10.0, 10.0, 8, &[false; 9]), CELL_MIN);
     }
 
     #[test]

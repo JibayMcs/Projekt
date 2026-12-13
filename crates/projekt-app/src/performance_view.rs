@@ -262,7 +262,9 @@ impl PerformanceView {
         let area = ui.available_rect_before_wrap();
         let regions = layout::split(area, GAP, self.preview_open, self.preview_fraction);
         if let (Some(preview), Some(handle)) = (regions.preview, regions.handle) {
-            ui.scope_builder(UiBuilder::new().max_rect(preview), |ui| self.preview(ui, env));
+            let image = self.preview(ui, preview, env);
+            let list = Rect::from_min_max(pos2(preview.min.x, (image.max.y + GAP).min(preview.max.y)), preview.max);
+            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| cue_list(ui, env));
             self.splitter(ui, handle, area);
         }
         ui.scope_builder(UiBuilder::new().max_rect(regions.panels), |ui| self.panels_area(ui, env, &mut out));
@@ -327,10 +329,13 @@ impl PerformanceView {
         let name = |i: Option<usize>| i.and_then(|i| cue_title(g, i)).map_or_else(|| t!("perfview.cues.none"), |s| theme::truncate(&s, 16));
         ui.label(RichText::new(t!("perfview.cues.current")).color(theme::TEXT_SOFT));
         ui.label(RichText::new(name(status.current)).strong().color(theme::TEXT_HEADER));
-        let (rect, _) = ui.allocate_exact_size(vec2(70.0, 8.0), Sense::hover());
-        ui.painter().rect_filled(rect, CornerRadius::same(4), theme::BACKGROUND_HOLLOW);
-        let filled = Rect::from_min_size(rect.min, vec2(rect.width() * status.progress.clamp(0.0, 1.0), rect.height()));
-        ui.painter().rect_filled(filled, CornerRadius::same(4), if status.fading { theme::ACCENT } else { theme::OK });
+        // The progress of the fade, only while a fade runs.
+        if status.fading {
+            let (rect, _) = ui.allocate_exact_size(vec2(70.0, 8.0), Sense::hover());
+            ui.painter().rect_filled(rect, CornerRadius::same(4), theme::BACKGROUND_HOLLOW);
+            let filled = Rect::from_min_size(rect.min, vec2(rect.width() * status.progress.clamp(0.0, 1.0), rect.height()));
+            ui.painter().rect_filled(filled, CornerRadius::same(4), theme::ACCENT);
+        }
         ui.label(RichText::new(t!("perfview.cues.next")).color(theme::TEXT_SOFT));
         ui.label(name(next));
         let back = egui::Button::new(format!("{} {}", egui_phosphor::regular::SKIP_BACK, t!("perfview.cues.back")));
@@ -410,8 +415,8 @@ impl PerformanceView {
         ui.painter().rect_filled(Rect::from_center_size(handle.center(), vec2(2.0, handle.height())), 1.0, color);
     }
 
-    fn preview(&self, ui: &mut Ui, env: &Env) {
-        let area = ui.max_rect();
+    /// Draws the preview at the top of `area`; returns the rectangle of the image.
+    fn preview(&self, ui: &Ui, area: Rect, env: &Env) -> Rect {
         let p = ui.painter_at(area);
         let shown = self.shown_output(env.outputs);
         match shown.and_then(|n| (env.texture)(n).map(|t| (n, t))) {
@@ -425,12 +430,14 @@ impl PerformanceView {
                     p.rect_filled(rect, 0.0, Color32::from_black_alpha((*env.black * 255.0).round() as u8));
                 }
                 p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+                rect
             }
             None => {
                 let rect = layout::fit_top(area, 16.0 / 9.0);
                 p.rect_filled(rect, CornerRadius::same(8), Color32::BLACK);
                 p.text(rect.center(), Align2::CENTER_CENTER, t!("perfview.preview.empty"), FontId::proportional(15.0), theme::TEXT_SOFT);
                 p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+                rect
             }
         }
     }
@@ -442,11 +449,81 @@ impl PerformanceView {
             return;
         }
         // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
+        // The panel fits whole in the area (see `PanelsWindow::embedded`): no scrolling.
         let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture, learn_allowed: false };
-        egui::ScrollArea::vertical().id_salt("perfview-panels").auto_shrink([false, false]).show(ui, |ui| {
-            out.errors.extend(env.panels.embedded(ui, &mut panel_env));
-        });
+        out.errors.extend(env.panels.embedded(ui, &mut panel_env));
     }
+}
+
+/// Place of a cue of the list relative to the cue player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CueMark {
+    Current,
+    /// The one GO plays.
+    Next,
+    Other,
+}
+
+/// Mark of the cue at `index` when the player is at `current` in a list of `count` cues.
+pub fn cue_mark(index: usize, current: Option<usize>, count: usize) -> CueMark {
+    if current == Some(index) {
+        CueMark::Current
+    } else if next_cue_index(current, count) == Some(index) {
+        CueMark::Next
+    } else {
+        CueMark::Other
+    }
+}
+
+/// Fade of a cue as shown in the list: its duration in seconds, or "cut" without fade.
+pub fn fade_text(seconds: f32) -> String {
+    if seconds > 0.0 { t!("perfview.cues.fade", s = format!("{seconds:.1}")) } else { t!("perfview.cues.cut") }
+}
+
+/// The cue list under the preview: every cue with its name and fade, the current one highlighted,
+/// the next one (the one GO plays) marked. Display only: GO, Back and the keys play the cues.
+fn cue_list(ui: &mut Ui, env: &Env) {
+    let g = env.history.graph();
+    let status = env.cues.player.status(g);
+    ui.label(RichText::new(t!("perfview.cues.list")).strong().color(theme::TEXT_SOFT));
+    if status.count == 0 {
+        ui.label(RichText::new(t!("perfview.cues.empty")).color(theme::TEXT_SOFT));
+        return;
+    }
+    egui::ScrollArea::vertical().id_salt("perfview-cue-list").auto_shrink([false, false]).show(ui, |ui| {
+        for (i, cue) in g.show().cues().iter().enumerate() {
+            let mark = cue_mark(i, status.current, status.count);
+            let fill = if mark == CueMark::Current { theme::ACCENT.gamma_multiply(0.35) } else { Color32::TRANSPARENT };
+            let stroke = if mark == CueMark::Next { Stroke::new(1.0, theme::ACCENT) } else { Stroke::NONE };
+            let row = egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let glyph = match mark {
+                        CueMark::Current => egui_phosphor::regular::PLAY,
+                        CueMark::Next => egui_phosphor::regular::CARET_RIGHT,
+                        CueMark::Other => "",
+                    };
+                    // The mark in a slot of its own: the numbers stay aligned.
+                    ui.add_sized(vec2(14.0, 16.0), egui::Label::new(RichText::new(glyph).color(theme::ACCENT)));
+                    ui.label(RichText::new((i + 1).to_string()).color(theme::TEXT_SOFT));
+                    let title = cue_title(g, i).unwrap_or_default();
+                    let text = RichText::new(theme::truncate(&title, 28));
+                    ui.label(if mark == CueMark::Current { text.strong().color(theme::TEXT_HEADER) } else { text });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(fade_text(cue.fade)).color(theme::TEXT_SOFT));
+                    });
+                });
+            });
+            let tip = match mark {
+                CueMark::Current => Some(t!("perfview.cues.current_tooltip")),
+                CueMark::Next => Some(t!("perfview.cues.next_tooltip")),
+                CueMark::Other => None,
+            };
+            if let Some(tip) = tip {
+                row.response.on_hover_text(tip);
+            }
+        }
+    });
 }
 
 /// The command that creates the game panel from the presets and cues of `graph`. It is one
@@ -469,7 +546,7 @@ fn no_panel(ui: &mut Ui, out: &mut Outcome) {
         ui.label(RichText::new(t!("panels.intro")).color(theme::TEXT_SOFT));
         ui.add_space(8.0);
         if asking {
-            ui.label(t!("panels.game.confirm"));
+            ui.label(t!("panels.game.confirm.question"));
             ui.horizontal(|ui| {
                 if ui.add(egui::Button::new(t!("panels.game.confirm.yes")).fill(theme::ACCENT.gamma_multiply(0.45))).clicked() {
                     out.create_game_panel = true;
@@ -570,6 +647,18 @@ mod tests {
         assert_eq!(cue_title(h.graph(), 0).as_deref(), Some("Intro"));
         assert_eq!(cue_title(h.graph(), 1).as_deref(), Some("Final"));
         assert_eq!(cue_title(h.graph(), 2), None);
+    }
+
+    #[test]
+    fn the_cue_list_marks_the_current_and_the_next_cue() {
+        assert_eq!(cue_mark(0, None, 3), CueMark::Next, "before any GO, the first cue is next");
+        assert_eq!(cue_mark(1, None, 3), CueMark::Other);
+        assert_eq!(cue_mark(1, Some(1), 3), CueMark::Current);
+        assert_eq!(cue_mark(2, Some(1), 3), CueMark::Next);
+        assert_eq!(cue_mark(0, Some(1), 3), CueMark::Other);
+        assert_eq!(cue_mark(2, Some(2), 3), CueMark::Current, "at the end, no next cue");
+        assert!(fade_text(2.5).contains("2.5"));
+        assert_ne!(fade_text(0.0), fade_text(0.5));
     }
 
     #[test]
