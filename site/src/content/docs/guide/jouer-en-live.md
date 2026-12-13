@@ -98,7 +98,14 @@ Le bloc **Master** a deux boutons : **Noir (fondu)**, qui fond en la durée rég
 
 ### Le verrou
 
-Quand la vue de performance est affichée, le graphe est **verrouillé** : une action qui modifierait sa structure (ajouter ou supprimer un nœud, par exemple) est refusée, avec un message. Les panneaux restent en mode jeu, pour qu'un clic ne les change pas par erreur. Le cadenas dans l'en-tête le rappelle. Pour modifier le graphe, revenez à l'éditeur avec F10.
+Quand la vue de performance est affichée, le graphe et les panneaux sont **verrouillés** pour qu'un clic ne change rien pendant le set. Sont refusés, avec un message :
+
+- les actions qui changent la structure du graphe (ajouter, supprimer, couper, coller, dupliquer, grouper, réorganiser, changer la résolution, ouvrir l'assistant multi-projecteurs) ;
+- le **mode Édition** des panneaux : déplacer, redimensionner ou supprimer un widget. Les panneaux restent en mode jeu ;
+- l'**apprentissage MIDI** : « Apprendre MIDI » et « Oublier MIDI » n'apparaissent pas dans le menu des widgets, et un contrôle entendu pendant la vue n'est pas appris ;
+- le **mode mapping** et l'**assistant multi-projecteurs**.
+
+Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO des cues), le noir, la sortie et les cues. Le cadenas dans l'en-tête le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
 
 ## Déroulé type d'un concert
 
@@ -122,7 +129,7 @@ Quand la vue de performance est affichée, le graphe est **verrouillé** : une a
 - Avancez avec **Espace** ou avec le GO de votre contrôleur. Reculez avec **Retour arrière** si besoin.
 - Déclenchez un état précis avec les pads (touches **1** à **9**, ou votre contrôleur).
 - Utilisez **B** pour les coupures et les silences, et **Coupe** pour une coupure franche.
-- Ne touchez pas au graphe pendant le set : il est verrouillé. Si un réglage doit changer, faites-le dans le panneau, en mode jeu.
+- Ne modifiez ni le graphe ni l'apprentissage MIDI pendant le set : ils sont verrouillés. Les réglages se jouent directement dans le panneau, en mode jeu.
 
 **Après le set.** Revenez à l'éditeur avec **F10** et enregistrez le projet.
 

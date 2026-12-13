@@ -42,6 +42,8 @@ pub struct Env<'a> {
     pub learn: &'a mut MidiLearn,
     /// Counter of the mouse gestures (see `sync::set`).
     pub gesture: u64,
+    /// False while the performance view locks the MIDI learn: the learning actions are refused.
+    pub learn_allowed: bool,
 }
 
 /// What a frame of drawing asks for.
@@ -407,7 +409,8 @@ impl PanelsWindow {
                 if self.edit {
                     self.edit_bar(ui, env.history.graph(), &panel, &mut acts);
                 }
-                self.grid(ui, env, &panel, &mut acts);
+                let learn_allowed = env.learn_allowed;
+                self.grid(ui, env, &panel, learn_allowed, &mut acts);
                 if self.edit
                     && let Some(w) = self.selected_widget.and_then(|id| panel.widget(id))
                 {
@@ -446,7 +449,8 @@ impl PanelsWindow {
             }
         });
         if let Some(panel) = self.current(g).cloned() {
-            self.grid(ui, env, &panel, &mut acts);
+            // Play mode in the performance view: no MIDI learn entry in the menus.
+            self.grid(ui, env, &panel, false, &mut acts);
         } else {
             ui.weak(t!("panels.empty"));
         }
@@ -488,6 +492,7 @@ impl PanelsWindow {
                 Act::Cmd(c, key) => sync::apply(env.history, c, key.as_deref()).map(|_| ()),
                 Act::Set(node, param, value) => sync::set(env.history, node, &param, value, env.gesture),
                 Act::Fire(panel, widget) => self.fire(env.history, env.cues, panel, widget),
+                Act::LearnParam(_, _) | Act::LearnTrigger(_, _) if !env.learn_allowed => Err(t!("midi_learn.locked").to_string()),
                 Act::LearnParam(node, key) => {
                     self.triggers.cancel_learning();
                     let ctx = ctx.clone();
@@ -720,7 +725,7 @@ impl PanelsWindow {
 
     // --- Grid --------------------------------------------------------------------------------
 
-    fn grid(&mut self, ui: &mut Ui, env: &mut Env, panel: &Panel, acts: &mut Vec<Act>) {
+    fn grid(&mut self, ui: &mut Ui, env: &mut Env, panel: &Panel, learn_allowed: bool, acts: &mut Vec<Act>) {
         let g = env.history.graph();
         let size = cell_size(ui.available_width() - 8.0, panel.columns);
         let extra = if self.edit { SPARE_ROWS } else { 1 };
@@ -752,7 +757,7 @@ impl PanelsWindow {
                         self.edit_widget(ui, panel, w, rect, origin, size, acts);
                     } else {
                         self.waiting_overlay(ui, &p, rect, w, r, env.learn);
-                        self.widget_menu(&resp, panel, w, r, g, acts);
+                        self.widget_menu(&resp, panel, w, r, g, learn_allowed, acts);
                         self.outcome(outcome, panel, w, r, acts);
                     }
                 }
@@ -812,9 +817,11 @@ impl PanelsWindow {
         }
     }
 
-    /// Right-click menu of a widget in play mode: "Learn MIDI" and "Forget MIDI".
-    fn widget_menu(&mut self, resp: &egui::Response, panel: &Panel, w: &Widget, r: &Resolved, g: &Graph, acts: &mut Vec<Act>) {
-        if w.kind == WidgetKind::Label {
+    /// Right-click menu of a widget in play mode: "Learn MIDI" and "Forget MIDI". Without
+    /// `learn_allowed` (the performance view) the menu offers neither.
+    #[allow(clippy::too_many_arguments)]
+    fn widget_menu(&mut self, resp: &egui::Response, panel: &Panel, w: &Widget, r: &Resolved, g: &Graph, learn_allowed: bool, acts: &mut Vec<Act>) {
+        if w.kind == WidgetKind::Label || !learn_allowed {
             return;
         }
         resp.context_menu(|ui| {

@@ -175,6 +175,11 @@ impl PerformanceView {
     }
 
     /// Enters or leaves the view.
+    /// False while the view is shown: the MIDI learn (menus and waiting) is locked, see `App::ui`.
+    pub fn learning_allowed(&self) -> bool {
+        !self.active
+    }
+
     pub fn toggle(&mut self, panels: &mut PanelsWindow) {
         self.active = !self.active;
         if self.active {
@@ -453,7 +458,8 @@ impl PerformanceView {
     fn panels_block(&mut self, ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
         block(ui, |ui| {
             ui.label(RichText::new(t!("perfview.panels.title")).strong());
-            let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture };
+            // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
+            let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture, learn_allowed: false };
             out.errors.extend(env.panels.embedded(ui, &mut panel_env));
         });
     }
@@ -544,6 +550,13 @@ mod tests {
         assert!(!view.animating());
         view.cut(&mut black);
         assert_eq!(black, 0.0, "the cut is immediate");
+    }
+
+    #[test]
+    fn the_midi_learn_is_locked_while_the_view_is_shown() {
+        assert!(PerformanceView::default().learning_allowed());
+        let shown = PerformanceView { active: true, ..PerformanceView::default() };
+        assert!(!shown.learning_allowed(), "no MIDI learn in the performance view");
     }
 
     #[test]
