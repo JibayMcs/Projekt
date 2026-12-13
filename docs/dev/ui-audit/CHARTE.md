@@ -117,7 +117,7 @@ celle des entrées de menu (`menu_padding`).
 | `TEXT_HEADING` | 17 | en-tête de fenêtre ou de panneau (`TextStyle::Heading`) |
 | `TEXT_BODY` | 13,5 | corps : libellés, boutons, champs (`Body`, `Button`) |
 | `TEXT_SMALL` | 12,5 | unités, légendes, valeurs secondaires (`Small`) |
-| `TEXT_SECTION` | 11,5 | titres de section en majuscules (`title_section`) |
+| `TEXT_SECTION` | 12,5 | titres de section en majuscules (`title_section`), au minimum lisible de la charte (égal à `TEXT_SMALL`) |
 | `TEXT_MONO` | 12,5 | code et valeurs (`Monospace`) |
 | `TEXT_MIN` | 11 | taille minimale lisible : rien de plus petit hors zoom de l'éditeur |
 

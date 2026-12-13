@@ -936,7 +936,10 @@ impl View<'_> {
             let g = self.history.graph();
             let inner_count = g.children(Some(id)).filter(|n| !component::is_port_kind(&n.kind)).count();
             let exposes = g.exposed_params(id).len();
-            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = inner_count, exposed = exposes)).small().color(theme::TEXT_SOFT));
+            // Singular and plural forms are separate keys, in every language.
+            let nodes = if inner_count == 1 { projekt_i18n::t!("node.badge.nodes_one", count = inner_count) } else { projekt_i18n::t!("node.badge.nodes_other", count = inner_count) };
+            let exposed = if exposes == 1 { projekt_i18n::t!("node.badge.exposed_one", count = exposes) } else { projekt_i18n::t!("node.badge.exposed_other", count = exposes) };
+            text_fixed(ui, body.x, egui::RichText::new(projekt_i18n::t!("node.badge.component_summary", nodes = nodes, exposed = exposed)).small().color(theme::TEXT_SOFT));
         } else {
             let curves = self.curves.series(id);
             if curves.is_empty() {

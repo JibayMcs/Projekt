@@ -174,12 +174,14 @@ impl ExportWindow {
                 ui.add_space(theme::SPACE_XS);
                 // Every number has the same width: their right edges line up.
                 ui.spacing_mut().interact_size.x = theme::FIELD_NUMBER_WIDTH;
+                // Every field of the column, numbers included, has this exact size.
+                let field = egui::vec2(theme::FIELD_NUMBER_WIDTH, theme::CONTROL_HEIGHT);
                 egui::Grid::new("export_settings").num_columns(2).spacing([theme::SPACE_L, theme::SPACE_S]).show(ui, |ui| {
                     ui.label(t!("export.window.duration"));
-                    ui.add(egui::DragValue::new(&mut self.duration).range(0.1..=36_000.0).speed(0.5));
+                    ui.add_sized(field, egui::DragValue::new(&mut self.duration).range(0.1..=36_000.0).speed(0.5));
                     ui.end_row();
                     ui.label(t!("export.window.fps"));
-                    ui.add(egui::DragValue::new(&mut self.fps).range(1..=240));
+                    ui.add_sized(field, egui::DragValue::new(&mut self.fps).range(1..=240));
                     ui.end_row();
                     ui.label(t!("export.window.size"));
                     ui.horizontal(|ui| {
@@ -203,10 +205,10 @@ impl ExportWindow {
                     ui.end_row();
                     if self.use_position {
                         ui.label(t!("export.window.position"));
-                        ui.add(egui::DragValue::new(&mut self.position).range(0.0..=100_000.0).speed(1.0));
+                        ui.add_sized(field, egui::DragValue::new(&mut self.position).range(0.0..=100_000.0).speed(1.0));
                     } else {
                         ui.label(t!("export.window.start"));
-                        ui.add(egui::DragValue::new(&mut self.start).range(0.0..=36_000.0).speed(0.1));
+                        ui.add_sized(field, egui::DragValue::new(&mut self.start).range(0.0..=36_000.0).speed(0.1));
                     }
                     ui.end_row();
                     ui.label(t!("export.window.codec"));
@@ -218,7 +220,8 @@ impl ExportWindow {
                     ui.end_row();
                     ui.label(t!("export.window.bitrate"));
                     let auto = t!("export.window.bitrate_auto");
-                    ui.add(
+                    ui.add_sized(
+                        field,
                         egui::DragValue::new(&mut self.bitrate)
                             .range(0.0..=400.0)
                             .speed(0.5)

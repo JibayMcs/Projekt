@@ -4611,7 +4611,7 @@ fn diagnostic(ui: &mut egui::Ui, title: &str, message: &str, color: Color32, tex
     theme::frame_diagnostic(color).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(egui::RichText::new(title).strong().color(text));
-        ui.add(egui::Label::new(egui::RichText::new(message).monospace().color(text)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(message).color(text)).wrap());
     });
     ui.add_space(theme::SPACE_S);
 }

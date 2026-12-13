@@ -84,7 +84,7 @@ pub const STROKE_STRONG: f32 = 2.0;
 /// panel headings; TITLE: titles of large screens (performance view, home); MONO: code, values.
 pub const TEXT_SMALL: f32 = 12.5;
 pub const TEXT_BODY: f32 = 13.5;
-pub const TEXT_SECTION: f32 = 11.5;
+pub const TEXT_SECTION: f32 = TEXT_SMALL;
 pub const TEXT_HEADING: f32 = 17.0;
 pub const TEXT_TITLE: f32 = 22.0;
 pub const TEXT_MONO: f32 = 12.5;
