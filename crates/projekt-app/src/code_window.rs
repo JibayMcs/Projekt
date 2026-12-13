@@ -12,7 +12,7 @@
 
 use std::time::{Duration, Instant};
 
-use egui::{Align, Color32, Context, CursorIcon, Id, Layout, Pos2, Rect, Response, RichText, ScrollArea, Sense, Ui, UiBuilder, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
+use egui::{Color32, Context, CursorIcon, Id, Pos2, Rect, Response, ScrollArea, Sense, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_graph::{History, NodeId, registry};
 
@@ -23,15 +23,15 @@ use crate::theme;
 /// Share of the graph editor area taken by a docked window when it opens.
 const DOCKED_SHARE: f32 = 0.6;
 /// Smallest height of the editor, whatever the size of the window (points).
-const EDITOR_MIN_HEIGHT: f32 = 160.0;
+const EDITOR_MIN_HEIGHT: f32 = theme::CODE_EDITOR_MIN_HEIGHT;
 /// Height of the list of compile errors under the editor (points).
-const DIAGNOSTICS_HEIGHT: f32 = 120.0;
-/// Height of the status line under the editor (points).
-const STATUS_HEIGHT: f32 = 24.0;
+const DIAGNOSTICS_HEIGHT: f32 = theme::CODE_DIAGNOSTICS_HEIGHT;
+/// Height of the status line under the editor (points): one control and the gap above it.
+const STATUS_HEIGHT: f32 = theme::CONTROL_HEIGHT + theme::SPACE_S;
 /// Size of a window when it is detached (points).
 const DETACHED_SIZE: [f32; 2] = [900.0, 640.0];
 /// Color of the compiled status (the error one is [`theme::ERROR_TEXT`]).
-const COMPILED_TEXT: Color32 = Color32::from_rgb(120, 200, 140);
+const COMPILED_TEXT: Color32 = theme::OK;
 
 /// Language of the code of a node, for the nodes whose `code` parameter is edited in a code
 /// window: `None` for the other nodes.
@@ -123,26 +123,21 @@ impl HeaderDrag {
 fn header(ui: &mut Ui, title: &str, hint: &str, detached: bool) -> (Step, Response) {
     let mut step = Step::Keep;
     let sense = if detached { Sense::hover() } else { Sense::drag() };
-    let row = ui.scope_builder(UiBuilder::new().id_salt("header").sense(sense), |ui| {
-        ui.horizontal(|ui| {
-            // Not selectable: selecting its text would take the drag away from the row.
-            ui.add(egui::Label::new(RichText::new(title).strong()).selectable(false)).on_hover_text(hint);
-            // Right to left: close is the rightmost button.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if theme::icon_button(ui, egui_phosphor::regular::X, &projekt_i18n::t!("window.code.close")).clicked() {
-                    step = Step::Close;
-                }
-                if detached {
-                    if theme::icon_button(ui, egui_phosphor::regular::ARROW_SQUARE_IN, &projekt_i18n::t!("window.code.dock")).clicked() {
-                        step = Step::Dock;
-                    }
-                } else if theme::icon_button(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, &projekt_i18n::t!("window.code.detach")).clicked() {
-                    step = Step::Detach;
-                }
-            });
-        });
+    // The title bar of every window (band, heading-size title, close cross), with the button
+    // that detaches or docks the window left of the cross.
+    let (closed, mut response) = theme::window_title_bar(ui, title, hint, &projekt_i18n::t!("window.code.close"), sense, |ui| {
+        ui.visuals_mut().button_frame = false;
+        if detached {
+            if theme::icon_button(ui, egui_phosphor::regular::ARROW_SQUARE_IN, &projekt_i18n::t!("window.code.dock")).clicked() {
+                step = Step::Dock;
+            }
+        } else if theme::icon_button(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, &projekt_i18n::t!("window.code.detach")).clicked() {
+            step = Step::Detach;
+        }
     });
-    let mut response = row.response;
+    if closed {
+        step = Step::Close;
+    }
     if !detached {
         if response.dragged() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -249,18 +244,22 @@ impl CodeWindows {
         let mut errors = vec![];
 
         let mut steps = Vec::new();
+        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && ctx.memory(|m| m.focused().is_none()) && !ctx.any_popup_open();
         if let Some(area) = area {
             for (i, w) in self.windows.iter_mut().enumerate().filter(|(_, w)| !w.detached) {
                 let node = w.node;
                 let title = title_of(history, node, w.language);
                 // Each new window starts a little lower and further right than the previous one.
-                let offset = vec2(24.0, 24.0) * (i % 6) as f32;
-                let rect = Rect::from_min_size(area.min + vec2(24.0, 24.0) + offset, area.size() * DOCKED_SHARE);
+                let cascade = vec2(theme::SPACE_2XL, theme::SPACE_2XL);
+                let offset = cascade * (i % 6) as f32;
+                let size = (area.size() * DOCKED_SHARE).max(theme::CODE_WINDOW_MIN_SIZE).min(area.size() - cascade - offset);
+                let rect = Rect::from_min_size(area.min + cascade + offset, size);
                 let mut step = Step::Keep;
                 let mut focused = false;
                 let mut grip = None;
                 let mut window = egui::Window::new(title.clone())
                     .id(window_id(node))
+                    .frame(theme::frame_window())
                     .title_bar(false)
                     .resizable(true)
                     .collapsible(false)
@@ -275,6 +274,12 @@ impl CodeWindows {
                 });
                 if let (Some(shown), Some(grip)) = (shown, grip) {
                     w.drag.follow(&grip, shown.response.rect, area);
+                    // Escape closes the window on top, as every window (not while typing: the
+                    // editor keeps Escape for its completion and find bar).
+                    if escape && ctx.top_layer_id() == Some(shown.response.layer_id) {
+                        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+                        step = Step::Close;
+                    }
                 }
                 if !focused {
                     errors.extend(w.buffer.send(history, now, true));
@@ -372,16 +377,15 @@ fn contents(w: &mut CodeWindow, ui: &mut Ui, history: &mut History, engine: &Eng
     let editor_id = window_id(node).with("editor");
     w.buffer.sync(history, node, now);
     let (step, grip) = header(ui, title, &language_hint(language), detached);
-    ui.separator();
 
     let error = engine.error(node);
     let diagnostics = error.map(code_editor::parse_diagnostics).unwrap_or_default();
     // The editor takes what the status line and the list of errors leave.
     let reserved = STATUS_HEIGHT + if error.is_some() { DIAGNOSTICS_HEIGHT } else { 0.0 };
     let height = (ui.available_height() - reserved).max(EDITOR_MIN_HEIGHT);
-    let options = code_editor::Options { id: editor_id, language, diagnostics: &diagnostics };
-    // Both directions: long lines scroll inside the editor instead of widening the window.
-    let changed = ScrollArea::both()
+    let options = code_editor::Options { id: editor_id, language, diagnostics: &diagnostics, min_height: height };
+    // Long lines wrap inside the editor (never cut by its right edge): the text scrolls vertically.
+    let changed = ScrollArea::vertical()
         .id_salt("code")
         .auto_shrink([false, false])
         .min_scrolled_height(height)

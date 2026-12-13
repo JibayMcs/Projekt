@@ -782,6 +782,322 @@ pub fn list_text(ui: &egui::Ui, rect: egui::Rect, x: f32, text: &str, color: Col
 //
 // Helpers of the "windows" zone (help, cues, export, code, subtitles, projectors, screens, journal), added by its own task: keep them inside this section so
 // that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
+//
+// Every floating window of the application goes through [`Floating`]: the same title bar (egui's,
+// heading size, close cross on the right), the same frame ([`frame_window`]), the same margins,
+// the same placement inside the work area (never over the menu, tool and status bars, never off
+// the screen), Escape closing the window on top, and the actions in a bottom row whose
+// validation is the rightmost button ([`window_actions`], [`button_primary`]).
+
+/// Width of a dialog: a question, a path to type, a short assistant.
+pub const DIALOG_WIDTH: f32 = SPACE_2XL * 18.0;
+/// Width of a tool window (presets and cues, export, release notes).
+pub const WINDOW_WIDTH: f32 = SPACE_2XL * 22.0;
+/// Width of the help window: the keys column and the text column side by side.
+pub const HELP_WIDTH: f32 = SPACE_2XL * 28.0;
+/// Width of a wide editing window (subtitles).
+pub const WINDOW_WIDTH_WIDE: f32 = SPACE_2XL * 36.0;
+/// Widest column of keys in the help window; a longer gesture wraps on two lines.
+pub const HELP_KEYS_WIDTH: f32 = SPACE_2XL * 8.0;
+/// Room kept on the right of a scrolled text for the scroll bar, so that no text runs under it.
+pub const SCROLL_GUTTER: f32 = SPACE_L;
+/// Width of a numeric field in a form (duration, frame rate, fade): every number of a form has
+/// the same width, so that their right edges line up.
+pub const FIELD_NUMBER_WIDTH: f32 = SPACE_2XL * 3.0;
+/// Width of the controls column of a dialog form (lists, slider and value).
+pub const DIALOG_FIELD_WIDTH: f32 = SPACE_2XL * 10.0;
+/// Width of the node search popup (Tab): that of its search field (`view::menu_add`).
+pub const SEARCH_POPUP_WIDTH: f32 = SPACE_2XL * 10.0;
+/// Width of a drop-down list in a form row (fade curve, size presets).
+pub const FIELD_CHOICE_WIDTH: f32 = SPACE_2XL * 5.0;
+/// Height of the compile errors list under a code editor.
+pub const CODE_DIAGNOSTICS_HEIGHT: f32 = SPACE_2XL * 5.0;
+/// Smallest height of a code editor, whatever the size of its window.
+pub const CODE_EDITOR_MIN_HEIGHT: f32 = SPACE_2XL * 6.0;
+/// Smallest default size of a docked code window: enough for about 80 columns and 20 lines
+/// (on a small screen it takes the whole work area rather than 60% of it).
+pub const CODE_WINDOW_MIN_SIZE: egui::Vec2 = egui::vec2(WINDOW_WIDTH_WIDE, WINDOW_WIDTH);
+/// Room between the line numbers and the code, and between the numbers and the left edge
+/// (which holds the error marker).
+pub const CODE_GUTTER_PADDING: f32 = SPACE_L;
+/// Radius of the error marker of a line, in the gutter of a code editor.
+pub const CODE_MARKER_RADIUS: f32 = SPACE_XS;
+
+/// Id of the work area in the egui context memory (see [`set_work_area`]).
+fn work_area_id() -> egui::Id {
+    egui::Id::unique("projekt-window-work-area")
+}
+
+/// Records the work area of the frame: the full width of the screen, between the bars at the top
+/// (menu, tools, tabs) and the status bar at the bottom. The floating windows stay inside it.
+pub fn set_work_area(ctx: &egui::Context, area: egui::Rect) {
+    if area.is_positive() {
+        ctx.data_mut(|d| d.insert_temp(work_area_id(), area));
+    }
+}
+
+/// Area a floating window may cover: the recorded work area (the whole screen before the first
+/// frame records it), inset by the window margin so that a window never touches the bars.
+pub fn work_area(ctx: &egui::Context) -> egui::Rect {
+    let area = ctx.data(|d| d.get_temp::<egui::Rect>(work_area_id())).unwrap_or_else(|| ctx.content_rect());
+    area.shrink(SPACE_L)
+}
+
+/// Where a floating window opens in the work area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Centred, fixed: a dialog that asks for an answer.
+    Dialog,
+    /// Centred, movable.
+    Center,
+    /// Along the right edge, at the top, movable: a tool window kept open beside the editor.
+    Right,
+}
+
+/// Floating window of the application: one structure for all (see the head of this section).
+pub struct Floating {
+    id: egui::Id,
+    title: egui::WidgetText,
+    width: f32,
+    place: Place,
+    /// Default height of a resizable window; `None`: the window fits its content.
+    height: Option<f32>,
+}
+
+/// What a [`Floating`] window gave back this frame.
+pub struct Shown<R> {
+    /// Value returned by the contents (`None` when the window is not drawn).
+    pub inner: Option<R>,
+    /// The close cross was clicked, or Escape was pressed on the window on top.
+    pub closed: bool,
+    /// Rectangle of the window.
+    pub rect: Option<egui::Rect>,
+}
+
+impl Floating {
+    /// A window whose position and size are remembered under `id`, titled `title`.
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug, title: impl Into<egui::WidgetText>) -> Self {
+        Self { id: egui::Id::unique(("projekt-window", id)), title: title.into(), width: WINDOW_WIDTH, place: Place::Center, height: None }
+    }
+
+    /// A dialog: centred, fixed, [`DIALOG_WIDTH`] wide.
+    pub fn dialog(id: impl std::hash::Hash + std::fmt::Debug, title: impl Into<egui::WidgetText>) -> Self {
+        Self::new(id, title).width(DIALOG_WIDTH).place(Place::Dialog)
+    }
+
+    /// Width of the window (outer), at most the work area.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub fn place(mut self, place: Place) -> Self {
+        self.place = place;
+        self
+    }
+
+    /// Resizable window, opening `height` high (at most the work area).
+    pub fn resizable(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Shows the window and its contents. The contents get the width of the window; their height
+    /// is bounded by the work area (a long content scrolls in its own `ScrollArea`).
+    pub fn show<R>(self, ctx: &egui::Context, add: impl FnOnce(&mut egui::Ui) -> R) -> Shown<R> {
+        let area = work_area(ctx);
+        let width = self.width.min(area.width());
+        // Escape belongs to a focused field (it leaves the field) or to an open popup first.
+        let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && ctx.memory(|m| m.focused().is_none()) && !ctx.any_popup_open();
+        let mut open = true;
+        let mut window = egui::Window::new(self.title)
+            .id(self.id)
+            .frame(frame_window())
+            .open(&mut open)
+            .collapsible(false)
+            .constrain_to(area)
+            .min_width(width)
+            .max_width(width)
+            .default_width(width);
+        window = match self.place {
+            Place::Dialog => window.pivot(egui::Align2::CENTER_CENTER).fixed_pos(area.center()),
+            Place::Center => window.pivot(egui::Align2::CENTER_CENTER).default_pos(area.center()),
+            Place::Right => window.pivot(egui::Align2::RIGHT_TOP).default_pos(area.right_top()),
+        };
+        window = match self.height {
+            Some(h) => window.resizable([false, true]).default_height(h.min(area.height())),
+            None => window.resizable(false),
+        };
+        let shown = window.show(ctx, |ui| {
+            // Fixed width: the wrapped texts and the right-aligned actions use all of it.
+            ui.set_width(ui.available_width());
+            // At most the height of the work area, title bar and margins taken out: a long
+            // content scrolls in a `ScrollArea` that takes `ui.available_height()`.
+            let chrome = ui.text_style_height(&TextStyle::Heading) + 4.0 * SPACE_L + 2.0 * STROKE;
+            ui.set_max_height(area.height() - chrome);
+            add(ui)
+        });
+        let mut closed = !open;
+        if let Some(s) = &shown
+            && escape
+            && ctx.top_layer_id() == Some(s.response.layer_id)
+        {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            closed = true;
+        }
+        let rect = shown.as_ref().map(|s| s.response.rect);
+        Shown { inner: shown.and_then(|s| s.inner), closed, rect }
+    }
+}
+
+/// Bottom row of a window: a separator, then the action buttons right-aligned. The row is laid
+/// out from the right: add the validation FIRST (it ends up rightmost), then the other actions
+/// (cancel last, leftmost).
+pub fn window_actions<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.add_space(SPACE_XS);
+    ui.separator();
+    ui.add_space(SPACE_XS);
+    row_from_right(ui, add)
+}
+
+/// Height taken by [`window_actions`]: what a `ScrollArea` above it leaves free so the actions
+/// stay inside the window (spaces, separator, the row, the item spacings between them).
+pub fn window_actions_height(ui: &egui::Ui) -> f32 {
+    let spacing = ui.spacing().item_spacing.y;
+    2.0 * SPACE_XS + SPACE_S + CONTROL_HEIGHT + 4.0 * spacing
+}
+
+/// Left column of a form row: the label, at a fixed width shared by all the rows of the form
+/// (computed with [`label_column_width`]) so the fields line up.
+pub fn form_label(ui: &mut egui::Ui, text: &str, width: f32) {
+    let size = egui::vec2(width, CONTROL_HEIGHT);
+    ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_size(size);
+        ui.add(egui::Label::new(text).truncate());
+    });
+}
+
+/// Width of the widest of `labels` in the body font: the label column of a form.
+pub fn label_column_width<'a>(ui: &egui::Ui, labels: impl IntoIterator<Item = &'a str>) -> f32 {
+    let font = TextStyle::Body.resolve(ui.style());
+    labels
+        .into_iter()
+        .map(|l| ui.fonts_mut(|f| f.layout_no_wrap(l.to_owned(), font.clone(), TEXT).size().x))
+        .fold(0.0, f32::max)
+        .ceil()
+}
+
+/// One row of controls laid out from the right edge (first added, rightmost), one control high:
+/// the end of a list row (its actions), the actions of a window.
+pub fn row_from_right<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let size = egui::vec2(ui.available_width(), CONTROL_HEIGHT);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), add).inner
+}
+
+/// Validation button of a window or a dialog: accent fill, dark text. One per window.
+pub fn button_primary(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
+    let label = egui::RichText::new(text).color(if enabled { BACKGROUND_EDITOR } else { TEXT_SOFT });
+    let mut button = egui::Button::new(label);
+    if enabled {
+        button = button.fill(ACCENT);
+    }
+    ui.add_enabled(enabled, button)
+}
+
+/// Explanation under the fields of a window (what the action does, a limit): small, soft, wrapped.
+pub fn window_note(ui: &mut egui::Ui, text: &str) {
+    ui.add(egui::Label::new(egui::RichText::new(text).size(TEXT_SMALL).color(TEXT_SOFT)).wrap());
+}
+
+/// Title of a group inside a window (presets, cues): the section style of the panels, with the
+/// gap between sections above it unless it opens the window.
+pub fn window_section(ui: &mut egui::Ui, text: &str, first: bool) {
+    if !first {
+        ui.add_space(SPACE_XL - SPACE_S);
+    }
+    title_section(ui, text);
+}
+
+/// Path field of a window, as wide as the row: a long path wraps on several lines instead of
+/// hiding its start. Enter adds no line: `submitted` tells the caller it was pressed in the field.
+/// `browse`: shows "Browse…" on the right of the field, set to true when clicked.
+pub fn path_field(ui: &mut egui::Ui, text: &mut String, browse: Option<&mut bool>) -> PathField {
+    ui.horizontal_top(|ui| {
+        let label = projekt_i18n::t!("param.path.browse");
+        let button = match browse {
+            Some(_) => {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font, TEXT).size().x) + 2.0 * ui.spacing().button_padding.x + ui.spacing().item_spacing.x
+            }
+            None => 0.0,
+        };
+        let response = ui.add(
+            egui::TextEdit::multiline(text)
+                .desired_rows(1)
+                .return_key(None)
+                .margin(FIELD_MARGIN)
+                .desired_width(ui.available_width() - button),
+        );
+        // A pasted path keeps no line break.
+        if response.changed() && text.contains(['\n', '\r']) {
+            text.retain(|c| c != '\n' && c != '\r');
+        }
+        let submitted = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if let Some(clicked) = browse {
+            *clicked |= ui.button(label).clicked();
+        }
+        PathField { response, submitted }
+    })
+    .inner
+}
+
+/// What [`path_field`] gave back.
+pub struct PathField {
+    pub response: egui::Response,
+    /// Enter was pressed in the field.
+    pub submitted: bool,
+}
+
+/// Title of a popup that is not a menu (the node search): the section style, aligned on the
+/// left edge of the popup's contents.
+pub fn popup_title(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text.to_uppercase()).size(TEXT_SECTION).strong().color(TEXT_SOFT));
+}
+
+/// Title bar drawn by hand, for the windows that put their own buttons in it (the code windows):
+/// the band, the heading-size centred title and the close cross of egui's title bars. `buttons`
+/// adds the extra buttons, right to left, left of the cross; `close_tooltip` names the cross. `sense`: what the band senses (a
+/// drag moves a docked window). Returns whether the cross was clicked, and the band's response.
+pub fn window_title_bar(ui: &mut egui::Ui, title: &str, hint: &str, close_tooltip: &str, sense: egui::Sense, buttons: impl FnOnce(&mut egui::Ui)) -> (bool, egui::Response) {
+    let band = ui.painter().add(egui::Shape::Noop);
+    let heading = egui::TextStyle::Heading.resolve(ui.style());
+    let row_height = ui.fonts_mut(|f| f.row_height(&heading));
+    let inner = ui.max_rect();
+    let top = egui::Rect::from_min_size(inner.min, egui::vec2(inner.width(), row_height));
+    let response = ui.interact(top, ui.scope_id().with("title-bar"), sense);
+    let mut closed = false;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(top).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+        let (rect, close) = ui.allocate_exact_size(egui::vec2(row_height, row_height), egui::Sense::click());
+        let cross = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(ui.spacing().icon_width)).shrink(SPACE_2XS);
+        let visuals = ui.style().interact(&close);
+        ui.painter().line_segment([cross.left_top(), cross.right_bottom()], visuals.fg_stroke);
+        ui.painter().line_segment([cross.right_top(), cross.left_bottom()], visuals.fg_stroke);
+        closed = close.on_hover_text(close_tooltip).clicked();
+        buttons(ui);
+    });
+    let galley = ui.fonts_mut(|f| f.layout_no_wrap(title.to_string(), heading, TEXT));
+    ui.painter().galley(egui::pos2(top.center().x - galley.size().x / 2.0, top.top()), galley, TEXT);
+    let response = response.on_hover_text(hint);
+    let margin = SPACE_L;
+    let band_rect = egui::Rect::from_min_max(top.min - egui::vec2(margin, margin), egui::pos2(top.max.x + margin, top.max.y + margin));
+    let mut radius = CornerRadius::same(RADIUS_LARGE);
+    radius.sw = 0;
+    radius.se = 0;
+    ui.painter().set(band, egui::Shape::rect_filled(band_rect, radius, ui.visuals().widgets.open.weak_bg_fill));
+    // Below the band: the same gap as under egui's title bar (its margin, then the window's).
+    ui.advance_cursor_after_rect(egui::Rect::from_min_max(top.min, egui::pos2(top.max.x, top.max.y + 2.0 * margin - ui.spacing().item_spacing.y)));
+    (closed, response)
+}
 
 // --- Applying to the egui context --------------------------------------------------------------
 

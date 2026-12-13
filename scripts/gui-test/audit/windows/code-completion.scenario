@@ -1,0 +1,16 @@
+# Windows: the code window of the shader Ondes, the caret at the end of its code, then the
+# completion popup opened by typing the start of an identifier ("sam": sample_texture...).
+project scripts/gui-test/audit/fixtures/windows.projekt
+wait 4
+click-node Ondes
+check-panel Ondes
+click-text U+E1BC
+wait 1.5
+click-text fn image
+key ctrl+End
+key Return
+type sam
+wait 1
+check-text sample_texture
+key Escape
+wait 0.5

@@ -32,42 +32,42 @@ pub fn shortcuts() -> Vec<(String, Vec<(String, String)>)> {
 
 /// Help window. Returns `false` when it should close.
 pub fn window(ctx: &egui::Context) -> bool {
-    let mut open = true;
-    let height = (ctx.content_rect().height() - 140.0).clamp(200.0, 640.0);
-    egui::Window::new(t!("help.window.title"))
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
-        .show(ctx, |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(height)
-                .min_scrolled_height(height)
-                .auto_shrink([true, false])
-                .show(ui, |ui| {
-                    // A single grid: the columns line up from one section to the next.
-                    egui::Grid::new("shortcuts")
-                        .num_columns(2)
-                        .spacing([28.0, 5.0])
-                        .show(ui, |ui| {
-                            for (theme_name, lines) in shortcuts() {
-                                ui.label(RichText::new(theme_name).strong().color(theme::ACCENT));
-                                ui.label("");
-                                ui.end_row();
-                                for (key, role) in lines {
-                                    ui.label(
-                                        RichText::new(key)
-                                            .monospace()
-                                            .color(theme::TEXT_HEADER),
-                                    );
-                                    ui.label(role);
-                                    ui.end_row();
-                                }
-                            }
-                        });
-                });
+    let all = shortcuts();
+    let shown = theme::Floating::new("help", t!("help.window.title")).width(theme::HELP_WIDTH).show(ctx, |ui| {
+        // The keys column is as wide as the longest key, at most HELP_KEYS_WIDTH (a longer
+        // gesture wraps): the descriptions get the rest, minus the room of the scroll bar.
+        let mono = egui::TextStyle::Monospace.resolve(ui.style());
+        let widest = ui.fonts_mut(|f| {
+            all.iter()
+                .flat_map(|(_, lines)| lines.iter())
+                .map(|(key, _)| f.layout_no_wrap(key.clone(), mono.clone(), theme::TEXT).size().x)
+                .fold(0.0, f32::max)
         });
-    open && !ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        let keys_width = widest.ceil().min(theme::HELP_KEYS_WIDTH);
+        let gap = theme::SPACE_XL;
+        egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, true]).show(ui, |ui| {
+            let text_width = (ui.available_width() - theme::SCROLL_GUTTER - keys_width - gap).max(keys_width);
+            for (n, (theme_name, lines)) in all.iter().enumerate() {
+                theme::window_section(ui, theme_name, n == 0);
+                for (key, role) in lines {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        column(ui, keys_width, RichText::new(key).monospace().color(theme::TEXT_HEADER));
+                        column(ui, text_width, RichText::new(role));
+                    });
+                }
+            }
+        });
+    });
+    !shown.closed
+}
+
+/// A wrapped text in a column of `width` points, top aligned.
+fn column(ui: &mut egui::Ui, width: f32, text: RichText) {
+    ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.set_width(width);
+        ui.add(egui::Label::new(text).wrap());
+    });
 }
 
 /// Examples to offer: `.projekt` files of the `examples/v3` folder (`PROJEKT_EXAMPLES` variable,
@@ -153,28 +153,26 @@ pub fn state_empty(
     let mut choice = None;
     egui::Area::new(egui::Id::unique("projekt-empty-state"))
         .order(egui::Order::Middle)
-        .fixed_pos(area.center() - vec2(230.0, 170.0))
+        .pivot(Align2::CENTER_CENTER)
+        .fixed_pos(area.center())
         .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(theme::BACKGROUND_PANEL.gamma_multiply(0.92))
-                .stroke(egui::Stroke::new(1.0, theme::BORDER))
-                .corner_radius(egui::CornerRadius::same(10))
-                .inner_margin(egui::Margin::same(22))
+            theme::frame_window()
+                .inner_margin(theme::margin(theme::SPACE_2XL))
                 .show(ui, |ui| {
-                    ui.set_width(416.0);
+                    ui.set_width(theme::DIALOG_WIDTH);
                     ui.label(
                         RichText::new(t!("help.empty.title"))
-                            .size(22.0)
+                            .size(theme::TEXT_TITLE)
                             .color(theme::TEXT_HEADER),
                     );
                     ui.label(
                         RichText::new(t!("help.empty.subtitle"))
                             .color(theme::TEXT_SOFT),
                     );
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SPACE_L);
                     egui::Grid::new("empty-state-gestures")
                         .num_columns(2)
-                        .spacing([16.0, 7.0])
+                        .spacing([theme::SPACE_XL, theme::SPACE_S])
                         .show(ui, |ui| {
                             for (key, role) in empty_gestures() {
                                 ui.label(RichText::new(key).monospace().color(theme::ACCENT));
@@ -182,7 +180,7 @@ pub fn state_empty(
                                 ui.end_row();
                             }
                         });
-                    ui.add_space(12.0);
+                    ui.add_space(theme::SPACE_L);
                     ui.horizontal(|ui| {
                         if ui
                             .button(t!("help.empty.library.label"))
@@ -207,9 +205,7 @@ pub fn state_empty(
                         }
                     });
                     if !recent.is_empty() {
-                        ui.add_space(14.0);
-                        ui.label(RichText::new(t!("recent.title")).strong());
-                        ui.add_space(2.0);
+                        theme::window_section(ui, &t!("recent.title"), false);
                         for path in recent {
                             let width = ui.available_width();
                             let exists = existence.is_file(path, std::time::Instant::now());
@@ -221,9 +217,7 @@ pub fn state_empty(
                         }
                     }
                     if !examples.is_empty() {
-                        ui.add_space(14.0);
-                        ui.label(RichText::new(t!("help.empty.examples")).strong());
-                        ui.add_space(2.0);
+                        theme::window_section(ui, &t!("help.empty.examples"), false);
                         ui.horizontal_wrapped(|ui| {
                             for (name, path) in examples {
                                 if ui
