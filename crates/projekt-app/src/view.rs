@@ -21,8 +21,8 @@ use crate::theme;
 pub use crate::theme::color_port;
 
 pub const THUMBNAIL: egui::Vec2 = egui::vec2(168.0, 94.5);
-/// Side of the resize handle at the bottom right of a node, in graph units.
-const RESIZE_HANDLE: f32 = 12.0;
+/// Height of the mini curves of a node with channels, in graph units.
+const CURVE_HEIGHT: f32 = 46.0;
 /// Smallest height of a preview in a node with a user size, in graph units.
 const PREVIEW_MIN: f32 = 24.0;
 /// Change of the measured rest of a node body (points) that is taken into account: smaller
@@ -141,6 +141,13 @@ impl NodeCache {
     }
 }
 
+/// egui-snarl starts the header and each input row with an empty room (drag space, pin spacing,
+/// both nil here), followed by the item spacing: taken back, so that the title and the input
+/// labels start at the card margin, aligned with the body (preview, costs).
+fn cancel_lead_spacing(ui: &mut egui::Ui) {
+    ui.add_space(-ui.spacing().item_spacing.x);
+}
+
 /// Takes the room `size` in a node part, from the side its layout starts on.
 fn take_room(ui: &mut egui::Ui, size: Vec2) {
     let used = ui.min_rect();
@@ -158,6 +165,10 @@ fn record(sizes: &mut Vec<Vec2>, index: usize, size: Vec2) {
 /// Editor zoom range (screen pixels per graph unit).
 pub const ZOOM_MIN: f32 = 0.2;
 pub const ZOOM_MAX: f32 = 3.0;
+/// Step of the background grid (graph units): a multiple of the spacing scale.
+const GRID_STEP: f32 = 5.0 * theme::SPACE_M;
+/// Width of a wire (graph units).
+const WIRE_WIDTH: f32 = theme::STROKE_STRONG;
 /// Mouse wheel zoom sensitivity (egui: 1/200 by default).
 pub const SPEED_WHEEL: f32 = 1.0 / 350.0;
 /// Animated zoom speed: share of the path covered per second (exponential).
@@ -168,7 +179,7 @@ const SPEED_ZOOM: f32 = 16.0;
 /// shadow, ports on the edge, curved wires, discreet grid). Values are given at scale 1:
 /// egui-snarl scales them up itself.
 pub fn style_editor() -> egui_snarl::ui::SnarlStyle {
-    use egui::{CornerRadius, Margin, Shadow};
+    use egui::CornerRadius;
     use egui_snarl::ui::{BackgroundPattern, Grid, NodeLayout, PinPlacement, SelectionStyle, WireStyle};
     let mut style = egui_snarl::ui::SnarlStyle::new();
     style.crisp_magnified_text = Some(true);
@@ -178,35 +189,39 @@ pub fn style_editor() -> egui_snarl::ui::SnarlStyle {
     // content, and nodes no longer overlap.
     style.node_layout = Some(NodeLayout::sandwich());
     style.pin_placement = Some(PinPlacement::Edge);
-    style.pin_size = Some(11.0);
-    style.pin_stroke = Some(Stroke::new(1.5, theme::BACKGROUND_NODE));
-    style.wire_width = Some(2.4);
+    style.pin_size = Some(theme::NODE_PIN);
+    style.pin_stroke = Some(Stroke::new(theme::STROKE_ACCENT, theme::BACKGROUND_NODE));
+    style.wire_width = Some(WIRE_WIDTH);
     style.wire_style = Some(WireStyle::Bezier3);
     style.wire_smoothness = Some(1.0);
     style.header_drag_space = Some(vec2(0.0, 0.0));
     style.collapsible = Some(false);
     style.node_frame = Some(
         egui::Frame::new()
-            .inner_margin(Margin::symmetric(7, 6))
+            .inner_margin(theme::NODE_MARGIN)
             .fill(theme::BACKGROUND_NODE)
-            .stroke(Stroke::new(1.0, theme::BORDER_NODE))
-            .corner_radius(CornerRadius::same(9))
-            .shadow(Shadow { offset: [0, 4], blur: 10, spread: 0, color: Color32::from_black_alpha(120) }),
+            .stroke(Stroke::new(theme::STROKE, theme::BORDER_NODE))
+            .corner_radius(CornerRadius::same(theme::NODE_RADIUS))
+            .shadow(theme::NODE_SHADOW),
     );
     style.header_frame = Some(
-        // egui-snarl grows the header around the node content by this margin: the horizontal one
-        // stays below the node frame's (7), so the coloured banner remains inside the node.
-        egui::Frame::new().inner_margin(Margin::symmetric(5, 3)).corner_radius(CornerRadius::same(6)).fill(theme::color_category(theme::category("texture", ""))),
+        // egui-snarl grows the header around the node content by this margin: the band stays
+        // NODE_HEADER_INSET inside the card on the top and the sides, its corners concentric.
+        egui::Frame::new()
+            .inner_margin(theme::NODE_HEADER_MARGIN)
+            .corner_radius(CornerRadius::same(theme::NODE_HEADER_RADIUS))
+            .fill(theme::color_category(theme::category("texture", ""))),
     );
+    // egui-snarl's own selection (not used by Projekt's, which outlines the card): same look.
     style.select_style = Some(SelectionStyle {
-        margin: Margin::same(3),
-        rounding: CornerRadius::same(12),
-        fill: Color32::from_rgba_unmultiplied(96, 156, 245, 22),
-        stroke: Stroke::new(2.0, theme::ACCENT),
+        margin: theme::margin(theme::SPACE_2XS),
+        rounding: CornerRadius::same(theme::NODE_RADIUS + theme::SPACE_2XS as u8),
+        fill: Color32::TRANSPARENT,
+        stroke: Stroke::new(theme::NODE_STROKE_SELECTED, theme::ACCENT),
     });
     style.bg_frame = Some(egui::Frame::new().fill(theme::BACKGROUND_EDITOR));
-    style.bg_pattern = Some(BackgroundPattern::Grid(Grid::new(vec2(40.0, 40.0), 0.0)));
-    style.bg_pattern_stroke = Some(Stroke::new(1.0, theme::GRID));
+    style.bg_pattern = Some(BackgroundPattern::Grid(Grid::new(vec2(GRID_STEP, GRID_STEP), 0.0)));
+    style.bg_pattern_stroke = Some(Stroke::new(theme::STROKE, theme::GRID));
     style
 }
 
@@ -286,6 +301,33 @@ impl AnimationView {
         self.last = Some(current);
         current
     }
+}
+
+/// Share of the editor area the framed content may fill (the rest is an even margin around it).
+const FRAMING_FILL: f32 = 0.9;
+/// Highest zoom of a framing: a single small node is not blown up.
+const FRAMING_MAX: f32 = 1.5;
+
+/// View (graph to screen) that frames the box `min..max` (graph units) in `area`. Everything fits,
+/// at a zoom between [`ZOOM_MIN`] and [`FRAMING_MAX`]. `readable` (opening a project or a
+/// component): the zoom never goes below [`theme::ZOOM_READABLE`], so the node texts can be read;
+/// along an axis where the content then no longer fits, the view shows its start (left, top)
+/// instead of its middle.
+pub fn framing(area: Rect, min: [f32; 2], max: [f32; 2], readable: bool) -> TSTransform {
+    let size = vec2((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
+    let fit = (area.width() * FRAMING_FILL / size.x).min(area.height() * FRAMING_FILL / size.y);
+    let floor = if readable { theme::ZOOM_READABLE } else { ZOOM_MIN };
+    let scale = fit.clamp(floor, FRAMING_MAX);
+    let margin = area.size() * (1.0 - FRAMING_FILL) / 2.0;
+    let axis = |i: usize| {
+        let (lo, hi, a_min, a_size) = (min[i], max[i], area.min[i], area.size()[i]);
+        if readable && (hi - lo) * scale > a_size - 2.0 * margin[i] {
+            a_min + margin[i] - lo * scale
+        } else {
+            a_min + a_size / 2.0 - (lo + hi) / 2.0 * scale
+        }
+    };
+    TSTransform::new(vec2(axis(0), axis(1)), scale)
 }
 
 /// `t` zoomed by factor `k` around screen point `center` (that graph point does not move).
@@ -681,11 +723,11 @@ fn info_port_dragging(ui: &egui::Ui, type_: PortType, is_output: bool) -> PinInf
             let (from, to) = if o.from_output { (o.type_, type_) } else { (type_, o.type_) };
             if crate::convert::accepts(from, to) {
                 let mut info = info_port(type_);
-                info.stroke = Some(Stroke::new(2.5 * SCALE_EDITOR, theme::TEXT));
+                info.stroke = Some(Stroke::new(theme::STROKE_STRONG * SCALE_EDITOR, theme::TEXT));
                 info
             } else {
                 let c = theme::color_port(type_).gamma_multiply(0.25);
-                PinInfo::circle().with_fill(c).with_wire_color(c).with_stroke(Stroke::new(1.5 * SCALE_EDITOR, theme::BACKGROUND_NODE.gamma_multiply(0.5)))
+                PinInfo::circle().with_fill(c).with_wire_color(c).with_stroke(Stroke::new(theme::STROKE_ACCENT * SCALE_EDITOR, theme::BACKGROUND_NODE.gamma_multiply(0.5)))
             }
         }
         _ => info_port(type_),
@@ -703,7 +745,7 @@ fn hover_text(response: egui::Response, text: impl FnOnce() -> String) -> egui::
 /// Port look: filled disc of the type color, wire of the same color.
 fn info_port(type_: PortType) -> PinInfo {
     let c = theme::color_port(type_);
-    PinInfo::circle().with_fill(c).with_wire_color(c).with_stroke(Stroke::new(1.5 * SCALE_EDITOR, theme::BACKGROUND_NODE))
+    PinInfo::circle().with_fill(c).with_wire_color(c).with_stroke(Stroke::new(theme::STROKE_ACCENT * SCALE_EDITOR, theme::BACKGROUND_NODE))
 }
 
 /// Text at width `width`, wrapped if needed.
@@ -716,14 +758,14 @@ fn text_fixed(ui: &mut egui::Ui, width: f32, text: egui::RichText) {
 
 /// Progress bar and time of an audio player: "0:12 / 3:45", the state in color.
 fn bar_player(ui: &mut egui::Ui, width: f32, position: f32, duration: f32, plays: bool, k: f32) {
-    let (area, _) = ui.allocate_exact_size(vec2(width, 16.0 * k), egui::Sense::hover());
+    let (area, _) = ui.allocate_exact_size(vec2(width, theme::SPACE_XL * k), egui::Sense::hover());
     let p = ui.painter();
     let color = theme::color_category(theme::category("audio.player", ""));
     let track = egui::Rect::from_min_size(
-        area.left_center() + vec2(0.0, -2.0 * k),
-        vec2(width, 4.0 * k),
+        area.left_center() + vec2(0.0, -theme::SPACE_2XS * k),
+        vec2(width, theme::SPACE_XS * k),
     );
-    p.rect_filled(track, 2.0 * k, theme::BACKGROUND_HOLLOW);
+    p.rect_filled(track, theme::SPACE_2XS * k, theme::BACKGROUND_HOLLOW);
     let part = if duration > 0.0 {
         (position / duration).clamp(0.0, 1.0)
     } else {
@@ -732,7 +774,7 @@ fn bar_player(ui: &mut egui::Ui, width: f32, position: f32, duration: f32, plays
     let filled = egui::Rect::from_min_size(track.min, vec2(width * part, track.height()));
     p.rect_filled(
         filled,
-        2.0 * k,
+        theme::SPACE_2XS * k,
         if plays {
             color
         } else {
@@ -741,7 +783,7 @@ fn bar_player(ui: &mut egui::Ui, width: f32, position: f32, duration: f32, plays
     );
     p.circle_filled(
         egui::pos2(track.min.x + width * part, track.center().y),
-        4.0 * k,
+        theme::SPACE_XS * k,
         if plays {
             theme::TEXT_HEADER
         } else {
@@ -755,56 +797,74 @@ fn bar_player(ui: &mut egui::Ui, width: f32, position: f32, duration: f32, plays
 fn frame_preview(ui: &mut egui::Ui, texture: Option<egui::TextureId>, aspect: Option<f32>, size: egui::Vec2, k: f32) {
     let (frame, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(frame, 4.0 * k, theme::BACKGROUND_HOLLOW);
+    // One surface: the recessed fill, no outline (the node card already draws one).
+    let radius = theme::RADIUS_SMALL as f32 * k;
+    p.rect_filled(frame, radius, theme::BACKGROUND_HOLLOW);
     if let Some(t) = texture {
-        let image = fit_preview(frame.shrink(2.0 * k), aspect);
-        p.image(t, image, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        let image = fit_preview(frame, aspect);
+        p.add(egui::epaint::RectShape::filled(image, radius, Color32::WHITE).with_texture(t, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))));
     }
-    p.rect_stroke(frame, 4.0 * k, Stroke::new(k, theme::BORDER_NODE), egui::StrokeKind::Inside);
 }
 
-/// Badge of a parameter bound to a channel: the source and the current value.
+/// Most lines of the source of a modulation badge.
+const BADGE_ROWS: usize = 2;
+
+/// Badge of a parameter bound to a channel ("param <- Source.channel"): the parameter and its
+/// current value on the first line, the source under them on the whole width (at most
+/// [`BADGE_ROWS`] lines, then "…" with the whole text in a tooltip). A tinted fill without
+/// outline: the node card is the only framed surface.
 fn badge_modulation(ui: &mut egui::Ui, width: f32, text: &str, value: &str, k: f32) {
+    let padding = theme::margin_xy(theme::SPACE_S * k, theme::SPACE_XS * k);
+    let (param, source) = text.split_once(" <- ").unwrap_or((text, ""));
     egui::Frame::new()
         .fill(theme::MODULATION.gamma_multiply(0.14))
-        .stroke(Stroke::new(k, theme::MODULATION.gamma_multiply(0.55)))
-        .corner_radius(egui::CornerRadius::same((4.0 * k) as u8))
-        .inner_margin(egui::Margin::symmetric((5.0 * k) as i8, (2.0 * k) as i8))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL * k as u8))
+        .inner_margin(padding)
         .show(ui, |ui| {
-            let inside = width - 10.0 * k - 2.0 * k;
+            let inside = width - padding.sum().x;
             ui.set_width(inside);
+            ui.spacing_mut().item_spacing.y = theme::SPACE_2XS * k;
             ui.horizontal(|ui| {
                 theme::icon_modulation(ui, theme::MODULATION);
+                // The value keeps its room at the right end; the parameter takes the rest.
                 let font = egui::TextStyle::Monospace.resolve(ui.style());
-                let l_value = if value.is_empty() {
-                    0.0
-                } else {
-                    ui.fonts_mut(|f| f.layout_no_wrap(value.to_string(), font, theme::TEXT).size().x) + ui.spacing().item_spacing.x
-                };
-                // A single line: the source (truncated if needed, whole in a tooltip) then the value.
-                let l_text = (ui.available_width() - l_value).max(10.0);
-                ui.allocate_ui_with_layout(vec2(l_text, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.set_width(l_text);
-                    ui.add(egui::Label::new(egui::RichText::new(text).small().color(theme::MODULATION)).truncate()).on_hover_text(text);
+                let l_value = if value.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.layout_no_wrap(value.to_string(), font, theme::TEXT).size().x) };
+                let l_param = (ui.available_width() - l_value - ui.spacing().item_spacing.x).max(0.0);
+                let row = ui.text_style_height(&egui::TextStyle::Body);
+                ui.allocate_ui_with_layout(vec2(l_param, row), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_width(l_param);
+                    ui.add(egui::Label::new(egui::RichText::new(param).color(theme::MODULATION)).truncate());
                 });
                 if !value.is_empty() {
                     ui.label(egui::RichText::new(value).monospace().color(theme::TEXT));
                 }
             });
+            if !source.is_empty() {
+                let small = egui::TextStyle::Small.resolve(ui.style());
+                let mut job = egui::text::LayoutJob::single_section(source.to_owned(), egui::TextFormat::simple(small, theme::MODULATION));
+                job.wrap = egui::text::TextWrapping { max_width: inside, max_rows: BADGE_ROWS, break_anywhere: false, overflow_character: Some('…') };
+                let galley = ui.fonts_mut(|f| f.layout_job(job));
+                let elided = galley.elided;
+                let (place, response) = ui.allocate_exact_size(vec2(inside, galley.size().y), egui::Sense::hover());
+                ui.painter().galley(place.min, galley, theme::MODULATION);
+                if elided {
+                    response.on_hover_text(text);
+                }
+            }
         });
 }
 
-/// Red banner of a node in error: start of the message (details in a tooltip).
+/// Banner of a node in error: start of the message (details in a tooltip). A tinted fill without
+/// outline and without an "Error" title: the red header and outline of the card already say it.
 fn banner_error(ui: &mut egui::Ui, width: f32, error: &str, k: f32) {
     let short: String = error.lines().take(3).collect::<Vec<_>>().join("\n");
+    let padding = theme::margin_xy(theme::SPACE_S * k, theme::SPACE_XS * k);
     egui::Frame::new()
         .fill(theme::ERROR.gamma_multiply(0.22))
-        .stroke(Stroke::new(k, theme::ERROR))
-        .corner_radius(egui::CornerRadius::same((4.0 * k) as u8))
-        .inner_margin(egui::Margin::symmetric((5.0 * k) as i8, (3.0 * k) as i8))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL * k as u8))
+        .inner_margin(padding)
         .show(ui, |ui| {
-            ui.set_width(width - 10.0 * k - 2.0 * k);
-            ui.label(egui::RichText::new(projekt_i18n::t!("node.badge.error")).strong().small().color(theme::ERROR_TEXT));
+            ui.set_width(width - padding.sum().x);
             ui.add(egui::Label::new(egui::RichText::new(short).small().color(theme::ERROR_TEXT)).wrap());
         });
 }
@@ -824,17 +884,21 @@ impl View<'_> {
     /// Handle at the bottom right of a node: a drag resizes its body (one history entry per
     /// drag), a double-click restores the automatic size. `rect` is in the node layer frame.
     fn resize_handle(&mut self, id: NodeId, rect: Rect, ui: &mut egui::Ui) {
-        let side = RESIZE_HANDLE * SCALE_EDITOR;
+        let side = theme::NODE_GRIP * SCALE_EDITOR;
         let handle = Rect::from_min_size(rect.max - vec2(side, side), vec2(side, side));
         let response = ui
             .interact(handle, egui::Id::NULL.with(("node_resize", id.0)), egui::Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::ResizeNwSe);
         let response = hover_text(response, || projekt_i18n::t!("node.resize.tooltip"));
-        // Grip: two short diagonal lines in the corner.
-        let grip = handle.shrink(side * 0.25);
-        let stroke = Stroke::new(SCALE_EDITOR, theme::TEXT_SOFT);
-        ui.painter().line_segment([grip.right_top(), grip.left_bottom()], stroke);
-        ui.painter().line_segment([grip.right_center() + vec2(0.0, 2.0), grip.center_bottom()], stroke);
+        // Grip: two short diagonal lines in the corner, only while the node is hovered (at rest the
+        // corner stays clean and never mixes with the last output pin).
+        let hovered = self.ctx.data(|d| d.get_temp::<Option<u64>>(key_hover(false))).flatten() == Some(id.0);
+        if hovered || response.hovered() || response.dragged() {
+            let grip = handle.shrink(side * 0.25);
+            let stroke = Stroke::new(theme::STROKE * SCALE_EDITOR, theme::TEXT_SOFT);
+            ui.painter().line_segment([grip.right_top(), grip.left_bottom()], stroke);
+            ui.painter().line_segment([grip.right_center(), grip.center_bottom()], stroke);
+        }
         if response.double_clicked() {
             self.attempt(Command::ResizeNode { node: id, size: None });
         } else if response.dragged() {
@@ -880,7 +944,7 @@ impl View<'_> {
                     ui.monospace(theme::format_value(v));
                 }
             } else {
-                curves::draw(ui, vec2(body.x, 46.0 * k), curves, self.time, k);
+                curves::draw(ui, vec2(body.x, CURVE_HEIGHT * k), curves, self.time, k);
             }
         }
         // A component shows the preview of its inner node, a texture or an output its own.
@@ -985,7 +1049,7 @@ impl View<'_> {
             && !self.engine.channels(id).is_empty()
         {
             let level = self.engine.channels(id).iter().find(|(n, _)| n == "level").map_or(0.0, |(_, v)| *v);
-            crate::audio_diagnostics::level_meter(ui, width, level, 6.0 * k);
+            crate::audio_diagnostics::level_meter(ui, width, level, theme::SPACE_S * k);
             if self.silences.alert(id, Instant::now()) {
                 let device = match self.history.graph().node(id).and_then(|n| n.params.get("device")) {
                     Some(ParamValue::Text(t)) => t.clone(),
@@ -1086,6 +1150,7 @@ impl SnarlViewer<NodeId> for View<'_> {
 
     fn show_header(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {
         let id = snarl[node];
+        cancel_lead_spacing(ui);
         if self.cache.culled {
             let origin = ui.min_rect().min;
             let (size, (offset, title)) = self.cache.measured.get(&id).map_or_else(Default::default, |m| (m.header, m.title));
@@ -1193,12 +1258,20 @@ impl SnarlViewer<NodeId> for View<'_> {
         let position = snarl.get_node_info(node).map_or(egui::Pos2::ZERO, |n| n.pos);
         self.cull(id, position);
         let hovered = self.ctx.data(|d| d.get_temp::<Option<u64>>(key_hover(true))).flatten() == Some(id.0);
+        // A strong outline takes its extra width from the inner margin: the frame keeps its size
+        // and the content does not move when the node is selected.
+        let strong = |frame: egui::Frame, color: Color32| {
+            let extra = (theme::NODE_STROKE_SELECTED * k - frame.stroke.width).round().max(0.0) as i8;
+            let m = frame.inner_margin;
+            let inner = egui::Margin { left: m.left - extra, right: m.right - extra, top: m.top - extra, bottom: m.bottom - extra };
+            frame.inner_margin(inner).stroke(Stroke::new(frame.stroke.width + extra as f32, color))
+        };
         let frame = if self.engine.error(id).is_some() {
-            default.stroke(Stroke::new(2.0 * k, theme::ERROR)).fill(theme::ERROR_BACKGROUND)
+            strong(default, theme::ERROR).fill(theme::ERROR_BACKGROUND)
         } else if self.highlighted.contains(&id) {
-            default.stroke(Stroke::new(2.0 * k, theme::ACCENT))
+            strong(default, theme::ACCENT)
         } else if hovered {
-            default.stroke(Stroke::new(1.5 * k, theme::ACCENT.gamma_multiply(0.75)))
+            default.stroke(Stroke::new(default.stroke.width, theme::ACCENT.gamma_multiply(0.6)))
         } else {
             default
         };
@@ -1280,6 +1353,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         let (id, index) = (snarl[pin.id.node], pin.id.input);
         let ports = self.cache.ports(self.history.graph(), id);
         let Some(p) = ports.inputs.get(index) else { return PinInfo::circle() };
+        cancel_lead_spacing(ui);
         if self.cache.culled {
             take_room(ui, self.cache.measured.get(&id).and_then(|m| m.inputs.get(index)).copied().unwrap_or_default());
             // The id the label takes: the pin keeps the same one, even during a drag.
@@ -1777,5 +1851,55 @@ mod tests_lasso {
         assert_eq!(LassoMode::Replace.apply(&[a], &[b]), vec![b]);
         assert_eq!(LassoMode::Add.apply(&[a, b], &[b, c]), vec![a, b, c]);
         assert_eq!(LassoMode::Remove.apply(&[a, b], &[b, c]), vec![a]);
+    }
+}
+
+#[cfg(test)]
+mod tests_framing {
+    use super::*;
+
+    fn area() -> Rect {
+        Rect::from_min_size(egui::pos2(100.0, 50.0), vec2(1000.0, 600.0))
+    }
+
+    /// F and Home: everything fits, centred (the former computation, unchanged).
+    #[test]
+    fn framing_all_fits_and_centres() {
+        let (min, max) = ([0.0, 0.0], [4000.0, 1000.0]);
+        let t = framing(area(), min, max, false);
+        let k = (1000.0 * FRAMING_FILL / 4000.0).min(600.0 * FRAMING_FILL / 1000.0);
+        assert!((t.scaling - k).abs() < 1e-5);
+        let centre = t * egui::pos2(2000.0, 500.0);
+        assert!((centre - area().center()).length() < 1e-3);
+    }
+
+    /// Opening: the zoom stays readable, and a graph that no longer fits shows its start.
+    #[test]
+    fn opening_keeps_the_text_readable_and_shows_the_start() {
+        let (min, max) = ([0.0, 0.0], [4000.0, 1000.0]);
+        let t = framing(area(), min, max, true);
+        assert!((t.scaling - theme::ZOOM_READABLE).abs() < 1e-5);
+        let start = t * egui::pos2(0.0, 0.0);
+        let margin = area().size() * (1.0 - FRAMING_FILL) / 2.0;
+        assert!((start.x - (area().left() + margin.x)).abs() < 1e-3);
+        assert!((start.y - (area().top() + margin.y)).abs() < 1e-3);
+    }
+
+    /// Opening a small graph: same framing as F, centred, never blown up beyond the maximum.
+    #[test]
+    fn opening_a_small_graph_is_centred() {
+        let (min, max) = ([0.0, 0.0], [200.0, 100.0]);
+        let t = framing(area(), min, max, true);
+        assert!((t.scaling - FRAMING_MAX).abs() < 1e-5);
+        let centre = t * egui::pos2(100.0, 50.0);
+        assert!((centre - area().center()).length() < 1e-3);
+        assert_eq!(framing(area(), min, max, false).scaling, t.scaling);
+    }
+
+    /// A note on a light colour is written dark, on a dark colour light.
+    #[test]
+    fn comment_text_contrasts_with_its_colour() {
+        assert_eq!(theme::text_on(Color32::from_rgb(250, 220, 90)), theme::BACKGROUND_EDITOR);
+        assert_eq!(theme::text_on(Color32::from_rgb(40, 40, 52)), theme::TEXT_HEADER);
     }
 }

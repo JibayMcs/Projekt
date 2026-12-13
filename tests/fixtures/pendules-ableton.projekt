@@ -8,7 +8,7 @@
       "name": "Orbites pendules",
       "position": [
         36.0,
-        207.0
+        296.0
       ],
       "params": {
         "code": {
@@ -48,7 +48,7 @@
       "name": "Traînée",
       "position": [
         332.0,
-        249.0
+        376.0
       ],
       "params": {
         "reset": {
@@ -65,7 +65,7 @@
       "name": "Atténuation de la traînée",
       "position": [
         628.0,
-        222.0
+        342.0
       ],
       "params": {
         "factor": {
@@ -91,7 +91,7 @@
       "name": "Noir",
       "position": [
         -260.0,
-        348.0
+        504.0
       ],
       "params": {
         "color": {
@@ -110,7 +110,7 @@
       "name": "Composite",
       "position": [
         924.0,
-        237.0
+        364.0
       ],
       "params": {
         "mode": {
@@ -127,7 +127,7 @@
       "name": "Flash",
       "position": [
         1220.0,
-        234.0
+        354.0
       ],
       "params": {},
       "bindings": {
@@ -149,7 +149,7 @@
       "name": "Sortie écran",
       "position": [
         1516.0,
-        261.0
+        388.0
       ],
       "params": {}
     },
@@ -159,7 +159,7 @@
       "name": "Notes du slot 1",
       "position": [
         -260.0,
-        174.0
+        252.0
       ],
       "params": {
         "attack": {
@@ -195,7 +195,7 @@
       "name": "Macros du slot 1",
       "position": [
         -260.0,
-        564.0
+        744.0
       ],
       "params": {
         "slot": {

@@ -1957,6 +1957,12 @@ impl App {
 
     /// Frames the selection (or everything if `selection` is false or nothing is selected).
     fn frame(&mut self, selection: bool) {
+        self.frame_view(selection, false);
+    }
+
+    /// Like [`Self::frame`]; `readable` (opening a project or a component) keeps the node texts
+    /// readable rather than fitting everything (see [`view::framing`]).
+    fn frame_view(&mut self, selection: bool, readable: bool) {
         let g = self.project.history.graph();
         let level = self.level();
         let ids: Vec<NodeId> = match (selection, self.nodes_selected()) {
@@ -1985,10 +1991,7 @@ impl App {
             }
             return;
         };
-        let (w, h) = ((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
-        let scale = (area.width() * 0.9 / w).min(area.height() * 0.9 / h).clamp(view::ZOOM_MIN, 1.5);
-        let center = vec2((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
-        self.target_view = Some(TSTransform::new(area.center().to_vec2() - center * scale, scale));
+        self.target_view = Some(view::framing(area, min, max, readable));
     }
 
     /// Previews toolbar: mode (remembered) and project animation pause.
@@ -2455,9 +2458,9 @@ impl App {
         let name = self.level().and_then(|c| self.project.history.graph().node(c)).map(|n| n.name.clone()).unwrap_or_default();
         let r = egui::Area::new(egui::Id::unique("up-button"))
             .order(egui::Order::Foreground)
-            .fixed_pos(self.rect_editor.left_top() + vec2(12.0, 12.0))
+            .fixed_pos(self.rect_editor.left_top() + vec2(theme::SPACE_L, theme::SPACE_L))
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
+                theme::frame_popup()
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             theme::icon_component(ui, theme::ACCENT);
@@ -2490,7 +2493,7 @@ impl App {
         if self.frame_all && self.rect_editor.width() > 10.0 {
             self.frame_all = false;
             let focus = self.focus_after.take().is_some();
-            self.frame(focus);
+            self.frame_view(focus, !focus);
             if let (Some(incoming), Some(target)) = (self.transition.take(), self.target_view) {
                 let start = view::zoom_around(target, self.rect_editor.center(), if incoming { 0.4 } else { 2.4 });
                 self.animation_view.start(start, target);
@@ -2566,7 +2569,7 @@ impl App {
                 self.framing_auto = None;
             } else {
                 if area != self.rect_editor {
-                    self.frame(false);
+                    self.frame_view(false, true);
                 }
                 self.framing_auto = Some((self.rect_editor, remains - 1));
                 ui.ctx().request_repaint();
@@ -4192,7 +4195,13 @@ impl eframe::App for App {
                     .on_hover_text(projekt_i18n::t!("tabs.editor.tooltip"));
                 ui.selectable_value(&mut self.tab, Tab::Viewer, projekt_i18n::t!("tabs.viewer.label"))
                     .on_hover_text(projekt_i18n::t!("tabs.viewer.tooltip"));
-                ui.weak(projekt_i18n::t!("editor.shortcuts_hint"));
+                // Editor shortcuts: a secondary note, set apart from the tabs (right side, small),
+                // only where they apply.
+                if self.tab == Tab::Editor {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("editor.shortcuts_hint")).small().weak()).truncate());
+                    });
+                }
             });
             match self.tab {
                 Tab::Editor => {

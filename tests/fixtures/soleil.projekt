@@ -8,7 +8,7 @@
       "name": "Analyse audio (sortie système)",
       "position": [
         0.0,
-        753.0
+        878.0
       ],
       "params": {
         "device": {
@@ -28,7 +28,7 @@
       "name": "Transport Ableton",
       "position": [
         0.0,
-        149.0
+        66.0
       ],
       "params": {
         "release": {
@@ -42,7 +42,7 @@
       "name": "Caméra orbitale",
       "position": [
         0.0,
-        579.0
+        606.0
       ],
       "params": {
         "azimuth": {
@@ -77,7 +77,7 @@
       "name": "Source (Soleil ou repli)",
       "position": [
         0.0,
-        323.0
+        318.0
       ],
       "params": {}
     },
@@ -108,7 +108,7 @@
       "name": "Repli orangé",
       "position": [
         336.0,
-        160.0
+        168.0
       ],
       "params": {
         "color_1": {
@@ -149,8 +149,8 @@
       "kind": "texture.video",
       "name": "Soleil (vidéo)",
       "position": [
-        50.248535,
-        369.90625
+        40.0,
+        360.0
       ],
       "params": {
         "acceleration": {
@@ -189,7 +189,7 @@
       "name": "Vidéo sur le repli",
       "position": [
         632.0,
-        216.0
+        228.0
       ],
       "params": {
         "mode": {
@@ -207,7 +207,7 @@
       "name": "sortie",
       "position": [
         928.0,
-        280.0
+        300.0
       ],
       "params": {
         "type": {
@@ -221,8 +221,8 @@
       "kind": "component.output",
       "name": "mouvement",
       "position": [
-        350.33463,
-        549.1661
+        336.0,
+        432.0
       ],
       "params": {
         "type": {
@@ -237,7 +237,7 @@
       "name": "Lignes de niveau",
       "position": [
         296.0,
-        270.0
+        308.0
       ],
       "params": {}
     },
@@ -262,7 +262,7 @@
       "name": "Analyse audio (médiums)",
       "position": [
         40.0,
-        336.0
+        360.0
       ],
       "params": {
         "device": {
@@ -283,7 +283,7 @@
       "name": "Lignes de niveau de la granulation",
       "position": [
         336.0,
-        180.0
+        222.0
       ],
       "params": {
         "background": {
@@ -338,7 +338,7 @@
       "name": "sortie",
       "position": [
         632.0,
-        247.0
+        304.0
       ],
       "params": {
         "type": {
@@ -353,7 +353,7 @@
       "name": "Disque solaire",
       "position": [
         296.0,
-        526.0
+        596.0
       ],
       "params": {}
     },
@@ -402,7 +402,7 @@
       "name": "sortie",
       "position": [
         632.0,
-        172.0
+        180.0
       ],
       "params": {
         "type": {
@@ -489,7 +489,7 @@
       "name": "Soleil en relief 3D",
       "position": [
         592.0,
-        379.0
+        430.0
       ],
       "params": {
         "azimuth": {
@@ -562,7 +562,7 @@
       "name": "Particules des zones brillantes",
       "position": [
         296.0,
-        782.0
+        884.0
       ],
       "params": {
         "contrast": {
@@ -642,7 +642,7 @@
       "name": "Relief et lignes",
       "position": [
         888.0,
-        406.0
+        464.0
       ],
       "params": {
         "mode": {
@@ -659,7 +659,7 @@
       "name": "Ajout des particules",
       "position": [
         1184.0,
-        406.0
+        464.0
       ],
       "params": {
         "mode": {
@@ -676,7 +676,7 @@
       "name": "Disque mis en évidence",
       "position": [
         1480.0,
-        406.0
+        464.0
       ],
       "params": {
         "mode": {
@@ -693,7 +693,7 @@
       "name": "Datamosh (attaques de basses)",
       "position": [
         1776.0,
-        391.0
+        442.0
       ],
       "params": {
         "amplification": {
@@ -740,7 +740,7 @@
       "name": "Sortie",
       "position": [
         2072.0,
-        430.0
+        488.0
       ],
       "params": {}
     }
