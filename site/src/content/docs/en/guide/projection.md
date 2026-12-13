@@ -106,7 +106,7 @@ Mapping mode aligns the projection directly on the image, with the mouse and the
 | Double-click on a mask line | adds a point on that line |
 | Right-click on a mask point | removes that point (three points remain at minimum) |
 | **Delete** | removes the point under the pointer, otherwise the selection (mask) |
-| Arrow keys | moves the selection by one pixel of the output. With **Shift**, a tenth of a pixel. A burst of arrows (key held down, or successive presses with nothing else in between) is a single undo step |
+| Arrow keys | moves the selection by one pixel of the output. With **Shift**, a tenth of a pixel. A burst of arrows (key held down, or presses less than 0.6 s apart with nothing else in between) is a single undo step; presses further apart are undone one by one. An arrow that moves nothing (no selection, handle at its limit) adds nothing to the history |
 | **G** | shows the test pattern (black background, white lines, frame) in place of the image |
 | **Ctrl+Z** / **Ctrl+Y** (or **Ctrl+Shift+Z**) | undo / redo, while the mode is active in this window (in the main window, these shortcuts always work) |
 | **Escape** or **M** | leaves the mode. Escape leaves the mode before leaving fullscreen. On the viewer: **Escape** or the **Mapping mode** button |

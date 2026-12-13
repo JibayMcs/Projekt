@@ -106,7 +106,7 @@ Le mode mapping cale la projection directement sur l'image, à la souris et au c
 | Double-clic sur le trait d'un masque | ajoute un point sur ce trait |
 | Clic droit sur un point d'un masque | retire ce point (trois points restent au minimum) |
 | **Suppr** | retire le point sous le pointeur, sinon la sélection (masque) |
-| Flèches | déplace la sélection d'un pixel de la sortie. Avec **Maj**, un dixième de pixel. Une rafale de flèches (touche maintenue, ou appuis successifs sans autre action entre eux) est une seule annulation |
+| Flèches | déplace la sélection d'un pixel de la sortie. Avec **Maj**, un dixième de pixel. Une rafale de flèches (touche maintenue, ou appuis rapprochés de moins de 0,6 s sans autre action entre eux) est une seule annulation ; des appuis plus espacés s'annulent un par un. Une flèche qui ne déplace rien (aucune sélection, point en butée) n'ajoute rien à l'historique |
 | **G** | affiche la mire (fond noir, lignes blanches, cadre) à la place de l'image |
 | **Ctrl+Z** / **Ctrl+Y** (ou **Ctrl+Maj+Z**) | annule / refait, tant que le mode est actif dans cette fenêtre (dans la fenêtre principale, ces raccourcis marchent toujours) |
 | **Échap** ou **M** | quitte le mode. Échap quitte le mode avant de quitter le plein écran. Sur la visionneuse : **Échap** ou le bouton **Mode mapping** |

@@ -4168,6 +4168,10 @@ impl eframe::App for App {
                 Tab::Viewer => self.viewer(ui),
             }
         });
+        // The mapping on the viewer ends once the viewer is no longer shown (another tab).
+        if self.tab != Tab::Viewer && self.mapping.active_output().is_some() && self.mapping.surface() == crate::mapping::Surface::Viewer {
+            self.mapping.stop();
+        }
         if self.tab == Tab::Editor && !self.performance.active {
             let level = self.level();
             let errors =

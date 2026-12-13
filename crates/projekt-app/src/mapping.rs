@@ -6,11 +6,14 @@
 //! transforms the image after it would shift the alignment (the banner says so, without blocking).
 //!
 //! Every edit goes through the history. A whole gesture (press, drag, release) shares one key,
-//! so it is a single undo step; each arrow press, insertion or removal is a step of its own.
+//! so it is a single undo step; so is a burst of arrow keys (a held key with its repeats, or presses
+//! less than [`NUDGE_BURST_GAP`] apart). Presses further apart, insertions and removals are steps of
+//! their own. An arrow that moves nothing (no selection, or a handle at its limit) writes nothing.
 
 mod geometry;
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use egui::{Color32, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Stroke, Ui, vec2};
 use projekt_graph::{Command, Graph, History, Node, NodeId, ParamValue, registry};
@@ -42,6 +45,8 @@ const MIN_POLYGON: usize = 3;
 const MAX_POLYGON: usize = 256;
 const ACCENT: Color32 = Color32::from_rgb(255, 170, 40);
 const ARROWS: [Key; 4] = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
+/// Longest pause between two arrow presses of one burst (one undo step); a longer one starts a new step.
+pub const NUDGE_BURST_GAP: Duration = Duration::from_millis(600);
 
 /// Nodes of mapping upstream of `output`, the nearest to the output first.
 pub fn targets(g: &Graph, output: NodeId) -> Vec<NodeId> {
@@ -303,8 +308,9 @@ pub struct Mapping {
     frame: Option<(Pos2, bool)>,
     /// Counter of gestures: shared by the writes of a drag, never reset (history keys stay unique).
     gesture: u64,
-    /// Burst of arrow keys in progress: its node and history key (one undo step for the burst).
-    nudge_burst: Option<(NodeId, String)>,
+    /// Burst of arrow keys in progress: its node, history key (one undo step for the burst) and the
+    /// last time an arrow moved or was held.
+    nudge_burst: Option<(NodeId, String, Instant)>,
 }
 
 /// What a frame of the mode asks of the application.
@@ -343,6 +349,7 @@ impl Mapping {
 
     pub fn stop(&mut self) {
         self.output = None;
+        self.mire = false;
         self.target = None;
         self.selection.clear();
         self.drag = None;
@@ -398,30 +405,45 @@ impl Mapping {
         sync::apply(h, cmd, Some(&d.key)).map(|_| ())
     }
 
-    /// Moves the selection by `delta` (normalized frame). The nudges of one burst of arrow keys
-    /// share a history key, so the whole burst is a single undo step (see [`Mapping::track_burst`]).
-    fn nudge(&mut self, h: &mut History, node: NodeId, delta: [f32; 2]) -> Result<(), String> {
+    /// Moves the selection by `delta` (normalized frame) at time `now`. The nudges of one burst of
+    /// arrow keys share a history key, so the whole burst is a single undo step: the burst goes on
+    /// while the presses are at most [`NUDGE_BURST_GAP`] apart (see also [`Mapping::track_burst`]).
+    /// A nudge that moves nothing (empty selection, handles at their limit) writes nothing.
+    fn nudge(&mut self, h: &mut History, node: NodeId, delta: [f32; 2], now: Instant) -> Result<(), String> {
         let Some(n) = h.graph().node(node).cloned() else { return Ok(()) };
         let Some(model) = Model::read(&n) else { return Ok(()) };
         let selection: BTreeSet<usize> = self.selection.iter().copied().filter(|i| *i < model.points.len()).collect();
-        let key = match &self.nudge_burst {
-            Some((b, k)) if *b == node => k.clone(),
+        let cmd = model.moved(&selection, delta).command(&n);
+        if matches!(&cmd, Command::Batch(v) if v.is_empty()) {
+            return Ok(());
+        }
+        let key = match &mut self.nudge_burst {
+            Some((b, k, last)) if *b == node && now.saturating_duration_since(*last) <= NUDGE_BURST_GAP => {
+                *last = now;
+                k.clone()
+            }
             _ => {
                 self.gesture += 1;
                 let k = format!("nudge:{}:{}", node.0, self.gesture);
-                self.nudge_burst = Some((node, k.clone()));
+                self.nudge_burst = Some((node, k.clone(), now));
                 k
             }
         };
-        sync::apply(h, model.moved(&selection, delta).command(&n), Some(&key)).map(|_| ())
+        sync::apply(h, cmd, Some(&key)).map(|_| ())
     }
 
-    /// Ends the burst of arrow keys once no arrow is held and something else happens (a click,
-    /// another key): held arrows with their repeats, and taps with nothing between them, stay one
-    /// burst. Any other edit of the history also closes the undo step on its own.
-    fn track_burst(&mut self, arrows_held: bool, other_action: bool) {
+    /// Follows the keyboard each frame at time `now`. The burst of arrow keys ends once no arrow is
+    /// held and something else happens (a click, another key). While an arrow is held without a new
+    /// press (waiting for the key repeat), the burst is kept alive, so a held key stays one step
+    /// whatever the repeat delay. Any other edit of the history also closes the undo step on its own.
+    fn track_burst(&mut self, arrows_held: bool, fresh_press: bool, other_action: bool, now: Instant) {
         if !arrows_held && other_action {
             self.nudge_burst = None;
+        } else if arrows_held
+            && !fresh_press
+            && let Some((_, _, last)) = &mut self.nudge_burst
+        {
+            *last = now;
         }
     }
 
@@ -513,14 +535,16 @@ impl Mapping {
                 keyboard && i.key_pressed(Key::Delete),
             )
         });
-        // A burst of arrows ends at the first other action once no arrow is held.
-        let (arrows_held, other_action) = ui.input(|i| {
+        // A burst of arrows ends at the first other action once no arrow is held, or after a pause.
+        let now = Instant::now();
+        let (arrows_held, fresh_press, other_action) = ui.input(|i| {
             let held = ARROWS.iter().any(|k| i.key_down(*k));
+            let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if ARROWS.contains(key)));
             let other = i.pointer.any_pressed()
                 || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if !ARROWS.contains(key)));
-            (held, other)
+            (held, fresh, other)
         });
-        self.track_burst(arrows_held, other_action);
+        self.track_burst(arrows_held, fresh_press, other_action, now);
         let hover = if over || self.drag.is_some() { pos.and_then(|p| model.pick(image, &screen, p)) } else { None };
         let segments = model.segments();
         let on_segment = if hover.is_none() { pos.and_then(|p| nearest_segment(&screen, &segments, p, LINE_TOLERANCE)) } else { None };
@@ -598,7 +622,7 @@ impl Mapping {
                 [k(Key::ArrowRight) - k(Key::ArrowLeft), k(Key::ArrowDown) - k(Key::ArrowUp)]
             });
             if dir != [0.0, 0.0]
-                && let Err(e) = self.nudge(h, target, [dir[0] * step[0], dir[1] * step[1]])
+                && let Err(e) = self.nudge(h, target, [dir[0] * step[0], dir[1] * step[1]], now)
             {
                 out.errors.push(e);
             }
@@ -805,29 +829,35 @@ mod tests {
         assert_eq!(points(&h, n).len(), 3);
     }
 
+    /// Injected clock: `ms(t0, x)` is `x` milliseconds after `t0`.
+    fn ms(t0: Instant, x: u64) -> Instant {
+        t0 + Duration::from_millis(x)
+    }
+
     #[test]
     fn arrows_move_one_output_pixel_and_shift_a_tenth() {
         let mut h = History::new(Graph::new());
         let n = add(&mut h, "texture.corner_pin");
         let mut m = Mapping::default();
         m.selection = selected(&[2]);
+        let t0 = Instant::now();
         let step = pixel_step((1000, 500), false);
-        m.nudge(&mut h, n, step).unwrap();
+        m.nudge(&mut h, n, step, t0).unwrap();
         let v = |h: &History| match h.graph().node(n).unwrap().params.get("bottom_right") {
             Some(ParamValue::Vec2(v)) => *v,
             _ => panic!(),
         };
         assert!((v(&h)[0] - 1.001).abs() < 1e-6 && (v(&h)[1] - 1.002).abs() < 1e-6);
         // A click between the two: two bursts, two undo steps.
-        m.track_burst(false, true);
-        m.nudge(&mut h, n, pixel_step((1000, 500), true)).unwrap();
+        m.track_burst(false, false, true, ms(t0, 50));
+        m.nudge(&mut h, n, pixel_step((1000, 500), true), ms(t0, 100)).unwrap();
         assert!((v(&h)[0] - 1.0011).abs() < 1e-6);
         h.undo().unwrap();
         assert!((v(&h)[0] - 1.001).abs() < 1e-6);
     }
 
     #[test]
-    fn a_burst_of_arrows_is_one_undo_step() {
+    fn a_burst_of_close_arrows_is_one_undo_step() {
         let mut h = History::new(Graph::new());
         let n = add(&mut h, "texture.corner_pin");
         let br = |h: &History| match h.graph().node(n).unwrap().params.get("bottom_right") {
@@ -837,22 +867,26 @@ mod tests {
         let before = br(&h);
         let mut m = Mapping::default();
         m.selection = selected(&[2]);
+        let t0 = Instant::now();
         let step = pixel_step((1000, 500), false);
-        // Held arrow with its repeats, then a release and another tap with nothing in between.
-        for _ in 0..5 {
-            m.track_burst(true, false);
-            m.nudge(&mut h, n, step).unwrap();
+        // A held arrow: first press, a repeat delay longer than the gap (key still down), then repeats.
+        m.track_burst(true, true, false, t0);
+        m.nudge(&mut h, n, step, t0).unwrap();
+        m.track_burst(true, false, false, ms(t0, 400));
+        m.track_burst(true, false, false, ms(t0, 800));
+        for k in 0..4 {
+            m.nudge(&mut h, n, step, ms(t0, 850 + 30 * k)).unwrap();
         }
-        m.track_burst(false, false);
-        m.track_burst(true, false);
-        m.nudge(&mut h, n, step).unwrap();
+        // Released, then taps close together with nothing in between.
+        m.track_burst(false, false, false, ms(t0, 1000));
+        m.nudge(&mut h, n, step, ms(t0, 1300)).unwrap();
         // A key held while something else happens keeps the burst too.
-        m.track_burst(true, true);
-        m.nudge(&mut h, n, step).unwrap();
+        m.track_burst(true, false, true, ms(t0, 1400));
+        m.nudge(&mut h, n, step, ms(t0, 1500)).unwrap();
         assert!((br(&h)[0] - (before[0] + 0.007)).abs() < 1e-5);
         // Released, then another action: the burst is over, the next nudge is a new step.
-        m.track_burst(false, true);
-        m.nudge(&mut h, n, step).unwrap();
+        m.track_burst(false, false, true, ms(t0, 1600));
+        m.nudge(&mut h, n, step, ms(t0, 1700)).unwrap();
         h.undo().unwrap();
         assert!((br(&h)[0] - (before[0] + 0.007)).abs() < 1e-5);
         h.undo().unwrap();
@@ -864,17 +898,82 @@ mod tests {
     }
 
     #[test]
+    fn two_arrows_far_apart_are_two_undo_steps() {
+        let mut h = History::new(Graph::new());
+        let n = add(&mut h, "texture.corner_pin");
+        let br = |h: &History| match h.graph().node(n).unwrap().params.get("bottom_right") {
+            Some(ParamValue::Vec2(v)) => *v,
+            _ => panic!(),
+        };
+        let before = br(&h);
+        let mut m = Mapping::default();
+        m.selection = selected(&[2]);
+        let t0 = Instant::now();
+        let step = pixel_step((1000, 500), false);
+        let gap = NUDGE_BURST_GAP.as_millis() as u64;
+        // Two separate taps, nothing in between but a pause longer than the gap.
+        m.track_burst(true, true, false, t0);
+        m.nudge(&mut h, n, step, t0).unwrap();
+        m.track_burst(false, false, false, ms(t0, 100));
+        m.track_burst(true, true, false, ms(t0, gap + 200));
+        m.nudge(&mut h, n, step, ms(t0, gap + 200)).unwrap();
+        assert!((br(&h)[0] - (before[0] + 0.002)).abs() < 1e-5);
+        h.undo().unwrap();
+        assert!((br(&h)[0] - (before[0] + 0.001)).abs() < 1e-5);
+        h.undo().unwrap();
+        assert_eq!(br(&h), before);
+        assert!(h.graph().node(n).is_some());
+    }
+
+    #[test]
+    fn an_arrow_that_moves_nothing_writes_nothing() {
+        let mut h = History::new(Graph::new());
+        let n = add(&mut h, "texture.edge_blend");
+        let mut m = Mapping::default();
+        let t0 = Instant::now();
+        // No selection: no entry, no revision.
+        let revision = h.graph().revision();
+        m.nudge(&mut h, n, [0.01, 0.0], t0).unwrap();
+        assert_eq!(h.graph().revision(), revision);
+        assert!(m.nudge_burst.is_none());
+        // The left line pushed to its limit, then pushed further: the second press writes nothing.
+        m.selection = selected(&[0]);
+        m.nudge(&mut h, n, [-1.0, 0.0], ms(t0, 2000)).unwrap();
+        let revision = h.graph().revision();
+        let burst = m.nudge_burst.clone();
+        m.nudge(&mut h, n, [-1.0, 0.0], ms(t0, 4000)).unwrap();
+        assert_eq!(h.graph().revision(), revision);
+        assert_eq!(m.nudge_burst, burst);
+        // Only the node creation (and at most the first push) is in the history.
+        if burst.is_some() {
+            h.undo().unwrap();
+        }
+        h.undo().unwrap();
+        assert!(h.graph().node(n).is_none());
+        assert!(!h.can_undo());
+    }
+
+    #[test]
+    fn stop_hides_the_mire() {
+        let mut m = Mapping::default();
+        m.mire = true;
+        m.stop();
+        assert!(!m.mire);
+    }
+
+    #[test]
     fn a_burst_ends_on_another_edit_or_target() {
         let mut h = History::new(Graph::new());
         let a = add(&mut h, "texture.corner_pin");
         let b = add(&mut h, "texture.corner_pin");
         let mut m = Mapping::default();
         m.selection = selected(&[0]);
+        let t0 = Instant::now();
         let step = pixel_step((100, 100), false);
-        m.nudge(&mut h, a, step).unwrap();
+        m.nudge(&mut h, a, step, t0).unwrap();
         // Another node: its own key, even inside the same burst.
-        m.nudge(&mut h, b, step).unwrap();
-        m.nudge(&mut h, a, step).unwrap();
+        m.nudge(&mut h, b, step, ms(t0, 10)).unwrap();
+        m.nudge(&mut h, a, step, ms(t0, 20)).unwrap();
         let tl = |h: &History, n: NodeId| match h.graph().node(n).unwrap().params.get("top_left") {
             Some(ParamValue::Vec2(v)) => *v,
             _ => panic!(),
@@ -883,7 +982,7 @@ mod tests {
         assert!((tl(&h, a)[0] - 0.01).abs() < 1e-5);
         assert!((tl(&h, b)[0] - 0.01).abs() < 1e-5);
         // After an undo, the same burst key starts a new entry instead of merging into the one below.
-        m.nudge(&mut h, a, step).unwrap();
+        m.nudge(&mut h, a, step, ms(t0, 30)).unwrap();
         h.undo().unwrap();
         assert!((tl(&h, a)[0] - 0.01).abs() < 1e-5);
         assert!((tl(&h, b)[0] - 0.01).abs() < 1e-5);
