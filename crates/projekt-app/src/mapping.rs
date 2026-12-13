@@ -13,7 +13,7 @@ mod geometry;
 use std::collections::BTreeSet;
 
 use egui::{Color32, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Stroke, Ui, vec2};
-use projekt_graph::{Command, Graph, History, Node, NodeId, ParamValue};
+use projekt_graph::{Command, Graph, History, Node, NodeId, ParamValue, registry};
 
 use crate::sync;
 use geometry::{HANDLE_RADIUS, LINE_TOLERANCE, inside, mire_lines, nearest, nearest_segment, pixel_step, project_on_segment, to_normalized, to_screen, toggle};
@@ -117,6 +117,14 @@ fn int_of(n: &Node, id: &str, default: i32) -> i32 {
     }
 }
 
+/// Default list of a `Points` parameter of a node kind, read from the registry (empty if none).
+fn registry_points(kind: &str, id: &str) -> Vec<[f32; 2]> {
+    match registry().get(kind).and_then(|k| k.param(id)).map(|p| &p.default) {
+        Some(ParamValue::Points(v)) => v.clone(),
+        _ => Vec::new(),
+    }
+}
+
 impl Model {
     pub fn read(n: &Node) -> Option<Self> {
         match n.kind.as_str() {
@@ -128,14 +136,18 @@ impl Model {
                 let (cols, rows) = (int_of(n, "cols", 3).max(2) as usize, int_of(n, "rows", 3).max(2) as usize);
                 let points = match n.params.get("points") {
                     Some(ParamValue::Points(p)) if p.len() == cols * rows => p.clone(),
-                    _ => projekt_graph::regular_grid(cols, rows),
+                    _ => {
+                        // The registry default when it fits this grid size, else a regular grid of it.
+                        let default = registry_points(&n.kind, "points");
+                        if default.len() == cols * rows { default } else { projekt_graph::regular_grid(cols, rows) }
+                    }
                 };
                 Some(Self { shape: Shape::Grid { cols }, points })
             }
             "texture.mask_shape" => {
                 let points = match n.params.get("points") {
                     Some(ParamValue::Points(p)) => p.clone(),
-                    _ => vec![[0.25, 0.25], [0.75, 0.25], [0.75, 0.75], [0.25, 0.75]],
+                    _ => registry_points(&n.kind, "points"),
                 };
                 Some(Self { shape: Shape::Polygon, points })
             }

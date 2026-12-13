@@ -90,6 +90,8 @@ Mapping mode aligns the projection directly on the output window, with the mouse
 
 **Entering the mode**: press **M** in the output window, or click the **Mapping mode** button in the viewer panel when a node is selected (the output opens if it is closed). The mode applies to one output at a time.
 
+**In the performance view** (F10), mapping mode is unavailable: the output window keeps showing the image, but **M** does not open the mode, a mode already on closes, and the handles, the arrow keys and Ctrl+Z / Ctrl+Y change nothing while the view is active.
+
 **The target**: it is the last selected node if it is one of the alignment nodes upstream of the output (Corner Pin, Grid Warp, Drawn Mask, Edge Blend), otherwise the one nearest to the output. **Tab** moves to the next target. A banner at the top of the window shows the target.
 
 | Control | Effect |
@@ -117,13 +119,15 @@ A few details:
 
 For an image too wide for one projector, the assistant splits it over several projectors side by side, with a blend on each overlap.
 
-1. Right-click a node that produces a texture, then **Multi-projector assistant…**.
+1. Select a node that produces a texture, then open the **Projection** menu > **Multi-projector assistant…** (the entry is greyed out without a selected texture).
 2. Set:
    - **Number of projectors**: from 2 to 8;
    - **Layout**: horizontal or vertical;
    - **Overlap**: from 0 to 0.5 (0.15 by default), the part of a projector image shared with its neighbour;
    - the **screen** of each projector: one of the detected screens, or none.
 3. Click **Create**.
+
+In the performance view, the assistant neither opens nor applies.
 
 The assistant inserts, in a single undo step, a **Projectors** component. For each projector N, it creates a chain:
 
