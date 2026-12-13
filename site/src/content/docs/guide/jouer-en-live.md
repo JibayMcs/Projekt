@@ -3,6 +3,7 @@ title: Jouer en live
 description: Piloter un set depuis un contrôleur MIDI avec l'apprentissage, construire des panneaux de contrôle, jouer dans la vue de performance (F10), et dérouler un concert.
 sidebar:
   order: 25
+  hidden: true
 ---
 
 Un concert ne se fait pas dans l'éditeur. Vous construisez les réglages à l'avance (presets, cues, panneaux), vous branchez vos contrôleurs, puis vous jouez dans la **vue de performance**, qui montre la sortie et les commandes sans le graphe.

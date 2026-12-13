@@ -3,6 +3,7 @@ title: Playing live
 description: Drive a set from a MIDI controller with MIDI Learn, build control panels, play in the performance view (F10), and run through a concert.
 sidebar:
   order: 25
+  hidden: true
 ---
 
 A concert is not played in the editor. You build the settings beforehand (presets, cues, panels), connect your controllers, then play in the **performance view**, which shows the output and the controls without the graph.

@@ -60,6 +60,7 @@ export default defineConfig({
         // Their labels are the page titles, translated with the pages.
         group('Spectacle, pilotage et 3D', 'Shows, control and 3D', [
           'guide/presets-et-cues',
+          'guide/jouer-en-live',
           'guide/lumieres-dmx',
           'guide/manettes-et-reseau',
           'guide/ombres-environnement-projections-3d',
