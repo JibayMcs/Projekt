@@ -785,7 +785,7 @@ mod tests {
             assert!(viewer_frame(&ctx, &mut m, None), "focus moved after {key:?}");
         }
         // A widget focused on purpose (a text field) keeps the keyboard.
-        let id = egui::Id::new("field");
+        let id = egui::Id::unique("field");
         ctx.memory_mut(|mem| mem.request_focus(id));
         assert!(!m.viewer_keys(&ctx));
     }
