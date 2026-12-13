@@ -29,7 +29,7 @@
    "name": "Disque",
    "position": [
     0,
-    200
+    240
    ],
    "params": {
     "shape": {
@@ -70,7 +70,7 @@
    "name": "Blanc",
    "position": [
     300,
-    300
+    388
    ],
    "params": {
     "color": {
@@ -172,7 +172,7 @@
    ],
    "size": [
     1240,
-    520
+    700
    ],
    "color": [
     230,
@@ -188,7 +188,7 @@
    "text": "MIDI Learn : clic droit sur un réglage du Disque (taille, rotation...) > Apprendre MIDI, bougez un potard. Essayez aussi une composante de Position, et vérifiez que Position entière est grisée.",
    "position": [
     0,
-    470
+    650
    ],
    "size": [
     1160,

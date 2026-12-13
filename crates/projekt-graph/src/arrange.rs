@@ -19,27 +19,52 @@ pub const NODE_WIDTH: f32 = 200.0;
 const SWEEPS: usize = 8;
 
 /// Estimated size of a node, in graph units: header, port rows (stacked), body (image
-/// preview, curve, value), modulation badges. Deliberately generous estimate: it is used
-/// to space the nodes, not to draw them.
+/// preview, curve and its legend, value), modulation badges. Deliberately generous estimate:
+/// it is used to space the nodes, not to draw them, and it must never be below the height the
+/// editor draws (measured in `tests::estimate_covers_the_drawn_heights`).
 pub fn estimated_size(g: &Graph, id: NodeId) -> [f32; 2] {
-    let Some(n) = g.node(id) else { return [NODE_WIDTH, 80.0] };
+    let Some(n) = g.node(id) else { return [NODE_WIDTH, HEADER + ROW] };
     let inputs = g.inputs_of(id).len() as f32;
     let outputs = g.outputs_of(id);
     let body = if g.is_component(id) {
-        PREVIEW_HEIGHT + 24.0
+        PREVIEW_HEIGHT + 2.0 * ROW
     } else if outputs.iter().any(|p| p.type_ == PortType::Texture) || n.kind == "output.screen" {
-        PREVIEW_HEIGHT + 8.0
+        PREVIEW_HEIGHT + ROW
     } else if outputs.iter().any(|p| p.type_ == PortType::Channels) {
-        62.0
+        CURVE_HEIGHT + legend_lines(g, id) * LEGEND_LINE + ROW
     } else {
-        24.0
+        ROW
     };
-    let height = 40.0 + inputs * 24.0 + body + outputs.len() as f32 * 24.0 + n.bindings.len() as f32 * 30.0;
+    let height = HEADER + inputs * ROW + body + outputs.len() as f32 * ROW + n.bindings.len() as f32 * BADGE;
     [NODE_WIDTH, height]
 }
 
+/// Header band of a node and the margins of its card.
+const HEADER: f32 = 48.0;
+/// Height of a port row, and of a line of text under a preview (costs, summary).
+const ROW: f32 = 24.0;
 /// Height of an image preview (on screen: 94.5).
 const PREVIEW_HEIGHT: f32 = 96.0;
+/// Curves of a Channels node and one line of their legend (one column up to 4 channels, two
+/// beyond, at most 12 channels then a "more" line).
+const CURVE_HEIGHT: f32 = 48.0;
+const LEGEND_LINE: f32 = 20.0;
+const LEGEND_MAX: usize = 12;
+/// Modulation badge: its source may wrap on two lines.
+const BADGE: f32 = 44.0;
+
+/// Lines of the channels legend of a node: from its fixed channels, or the most it can show.
+fn legend_lines(g: &Graph, id: NodeId) -> f32 {
+    let count = g
+        .node(id)
+        .and_then(|n| crate::registry().get(&n.kind))
+        .map(|d| d.channels.len())
+        .filter(|c| *c > 0)
+        .unwrap_or(LEGEND_MAX + 1);
+    let shown = count.min(LEGEND_MAX);
+    let columns = if count <= 4 { 1 } else { 2 };
+    (shown.div_ceil(columns) + usize::from(count > LEGEND_MAX)) as f32
+}
 
 /// Command that arranges the nodes `nodes` (the selection), or all the nodes of the level
 /// `level` if `nodes` is `None`. Nodes that are not in `level` are ignored.
@@ -362,5 +387,40 @@ mod tests {
             }
         }
         assert!(found >= 5, "v3 projects not found in {dirs:?}");
+    }
+}
+
+#[cfg(test)]
+mod tests_estimate {
+    use super::*;
+
+    /// Heights drawn by the editor (graph units, measured with the GUI test bench on the
+    /// fixtures, costs shown): the estimate must cover each of them, otherwise arranged nodes
+    /// overlap on screen. Not covered: the temporary alert of an audio analysis that hears no
+    /// sound (a few lines of warning under its curves).
+    #[test]
+    fn estimate_covers_the_drawn_heights() {
+        let measured: [(&str, &str, f32); 13] = [
+            ("tests/fixtures/soleil.projekt", "Transport Ableton", 189.4),
+            ("tests/fixtures/soleil.projekt", "Caméra orbitale", 205.8),
+            ("tests/fixtures/soleil.projekt", "Source (Soleil ou repli)", 218.5),
+            ("tests/fixtures/soleil.projekt", "Couleurs du Soleil", 241.2),
+            ("tests/fixtures/soleil.projekt", "Soleil en relief 3D", 284.5),
+            ("tests/fixtures/soleil.projekt", "Datamosh (attaques de basses)", 262.8),
+            ("tests/fixtures/soleil.projekt", "Particules des zones brillantes", 262.8),
+            ("tests/fixtures/soleil.projekt", "Relief et lignes", 220.2),
+            ("tests/fixtures/soleil.projekt", "Sortie", 182.8),
+            ("tests/fixtures/pendules-ableton.projekt", "Orbites pendules", 348.8),
+            ("tests/fixtures/pendules-ableton.projekt", "Atténuation de la traînée", 262.8),
+            ("tests/fixtures/pendules-ableton.projekt", "Macros du slot 1", 205.8),
+            ("examples/v3/demo.projekt", "Ondes", 263.5),
+        ];
+        for (file, name, drawn) in measured {
+            let path = format!("{}/../../{file}", env!("CARGO_MANIFEST_DIR"));
+            let g = Graph::from_json(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let n = g.nodes().find(|n| n.name == name).unwrap_or_else(|| panic!("{name} not in {file}"));
+            let estimate = estimated_size(&g, n.id)[1];
+            assert!(estimate >= drawn, "{name}: estimated {estimate}, drawn {drawn}");
+        }
     }
 }

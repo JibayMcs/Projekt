@@ -348,6 +348,56 @@ pub fn name_type(t: PortType) -> &'static str {
 // Helpers of the "node-editor" zone (nodes, wires, comments, frames, previews of the editor), added by its own task: keep them inside this section so
 // that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
 
+// --- Node card ----------------------------------------------------------------------------------
+//
+// Values at scale 1 (graph units): egui-snarl multiplies them by the editor scale itself.
+
+/// Inner margin of a node card: L on the sides, so that a port label clears its pin (drawn on
+/// the card edge, half inside), S above and below.
+pub const NODE_MARGIN: Margin = margin_xy(SPACE_L, SPACE_S);
+/// Gap between the card edge and its coloured header band, the same on the top and the sides.
+pub const NODE_HEADER_INSET: f32 = SPACE_2XS;
+/// Margin of the header band around the title: the card margin minus the inset, so the title
+/// lines up with the port labels.
+pub const NODE_HEADER_MARGIN: Margin = margin_xy(SPACE_L - NODE_HEADER_INSET, SPACE_S - NODE_HEADER_INSET);
+/// Corner radius of a node card.
+pub const NODE_RADIUS: u8 = RADIUS_LARGE;
+/// Corner radius of the header band: concentric with the card corner.
+pub const NODE_HEADER_RADIUS: u8 = RADIUS_LARGE - NODE_HEADER_INSET as u8;
+/// Diameter of a port pin: half of it inside the card, so a port label sits [`SPACE_S`] from it.
+pub const NODE_PIN: f32 = SPACE_L;
+/// Outline of a selected node (or a node in error): strong, the selection must stay readable when
+/// the editor is zoomed out. The card margin shrinks by the difference with [`STROKE`], so the
+/// node content never moves when it is selected.
+pub const NODE_STROKE_SELECTED: f32 = STROKE_STRONG;
+/// Side of the resize grip of a node and of a comment (graph units), shown on hover only.
+pub const NODE_GRIP: f32 = SPACE_M;
+/// Shadow under a node card.
+pub const NODE_SHADOW: Shadow = Shadow { offset: [0, 4], blur: 10, spread: 0, color: Color32::from_black_alpha(120) };
+
+/// Lowest zoom of the framing done when a project or a component is opened: the node texts are
+/// at their normal size (the smallest one, [`TEXT_SMALL`], above [`TEXT_MIN`]). Lower, the text of
+/// the editor (drawn at its maximum zoom, then scaled down) loses strokes: "bottom" reads
+/// "battom". Below it the view shows the start of the graph rather than everything (F and Home
+/// still frame everything).
+pub const ZOOM_READABLE: f32 = 1.0;
+
+// --- Comments (notes and frames) ----------------------------------------------------------------
+
+/// Text of a note.
+pub const NOTE_TEXT: f32 = TEXT_BODY;
+/// Title of a frame (group of nodes): the heading of its group.
+pub const FRAME_TITLE: f32 = TEXT_HEADING;
+/// Inner margin of a note, and margin of a frame title in its band (graph units).
+pub const COMMENT_PADDING: f32 = SPACE_M;
+
+/// Readable text colour on a comment of colour `fill`: dark on a light colour, light on a dark one.
+pub fn text_on(fill: Color32) -> Color32 {
+    let [r, g, b, _] = fill.to_array();
+    let luminance = 0.2126 * r as f32 + 0.7152 * g as f32 + 0.0722 * b as f32;
+    if luminance > 140.0 { BACKGROUND_EDITOR } else { TEXT_HEADER }
+}
+
 // --- Formatage ----------------------------------------------------------------------------------
 
 /// Short, stable numeric value (mini curves, badges): at most 5 useful characters.
