@@ -74,7 +74,7 @@ La vue de performance remplace l'éditeur dans la fenêtre principale. Elle sert
 
 ### Les panneaux d'abord
 
-Les panneaux occupent toute la zone sous la barre, à droite de l'aperçu, et défilent si le panneau est plus haut que l'écran. Ils restent en mode jeu : faders, potards, pads et boutons répondent tout de suite, et vous ne pouvez ni les déplacer ni les redessiner pendant le set. Quand le projet a plusieurs panneaux, un bouton par panneau permet de choisir celui qui est affiché.
+Les panneaux occupent toute la zone sous la barre, à droite de l'aperçu. Le panneau tient en entier dans cette zone, sans défilement : la taille des cases suit la largeur et la hauteur disponibles, et une ligne qui ne contient que du texte (widget Texte) prend la hauteur d'une ligne de texte, pas celle d'une case. Ils restent en mode jeu : faders, potards, pads et boutons répondent tout de suite, et vous ne pouvez ni les déplacer ni les redessiner pendant le set. Quand le projet a plusieurs panneaux, un bouton par panneau permet de choisir celui qui est affiché.
 
 ### Quand le projet n'a pas de panneau
 
@@ -90,7 +90,7 @@ Un projet sans preset ni cue reçoit un texte qui explique comment ajouter des w
 Une seule barre, de gauche à droite :
 
 - le **cadenas**, qui rappelle le verrou (voir plus bas) ;
-- la **cue courante** et la **suivante**, avec une barre qui se remplit pendant le fondu ;
+- la **cue courante** et la **suivante** (« aucune » avant le premier GO ou en fin de liste), avec une barre de progression qui n'apparaît que pendant un fondu ;
 - les boutons **Retour** (cue précédente) et **GO** (cue suivante) ;
 - le bloc **Master** : **Noir (fondu)**, **Coupe**, et la **durée du fondu** (de 0 à 20 secondes, 2 par défaut) ;
 - la liste **Sortie**, seulement quand le projet a plusieurs sorties écran ;
@@ -99,6 +99,10 @@ Une seule barre, de gauche à droite :
 ### L'aperçu
 
 La colonne de gauche montre la sortie choisie : la liste **Sortie** de la barre, ou la seule sortie du projet. L'aperçu garde le format de la sortie et prend 30 % de la largeur par défaut. La poignée entre l'aperçu et les panneaux le rend plus large ou plus étroit, entre 15 % et 60 % de la largeur. Le bouton de la barre le replie complètement, et les panneaux prennent toute la largeur. Le noir voile l'aperçu comme il voile les sorties. Sans nœud **Sortie écran**, l'aperçu affiche « Aucun nœud Sortie écran à montrer ».
+
+### La liste des cues
+
+Sous l'aperçu, la colonne de gauche liste toutes les cues du projet, dans l'ordre : leur numéro, leur nom et la durée de leur fondu (« coupe » quand il n'y en a pas). La cue courante est surlignée, la suivante (celle que joue GO) est encadrée et marquée d'une flèche. La liste sert à se repérer : un clic sur une cue ne la joue pas, ce sont GO, Retour et les touches qui jouent les cues. Sans cue, la colonne le dit en une phrase et rappelle que les cues se créent dans l'éditeur (panneau **Presets et cues**).
 
 ### Entrer et sortir
 

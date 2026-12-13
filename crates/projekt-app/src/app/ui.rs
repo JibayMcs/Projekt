@@ -837,9 +837,11 @@ impl App {
         }
     }
 
-    /// Empty state of a project without nodes: starting gestures and examples.
+    /// Empty state of a project without nodes: starting gestures and examples. Never shown in the
+    /// performance view, which replaces the editor.
     pub(super) fn state_empty(&mut self, ctx: &egui::Context) {
         if self.tab != Tab::Editor
+            || self.performance.active
             || self.rect_editor.width() < 460.0
             || self.level().is_some()
         {

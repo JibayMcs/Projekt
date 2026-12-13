@@ -74,7 +74,7 @@ The performance view replaces the editor in the main window. It is for playing, 
 
 ### Panels first
 
-The panels fill the whole area below the bar, to the right of the preview, and scroll when a panel is taller than the screen. They stay in play mode: faders, knobs, pads and buttons respond at once, and you cannot move or redraw them during the set. When the project has several panels, one button per panel lets you choose which one is shown.
+The panels fill the whole area below the bar, to the right of the preview. The panel fits whole in that area, without scrolling: the size of the cells follows the available width and height, and a row that only holds text (Text widget) takes the height of one line of text, not of a cell. They stay in play mode: faders, knobs, pads and buttons respond at once, and you cannot move or redraw them during the set. When the project has several panels, one button per panel lets you choose which one is shown.
 
 ### When the project has no panel
 
@@ -90,7 +90,7 @@ A project with no preset and no cue gets a text explaining how to add widgets fr
 One thin bar, from left to right:
 
 - the **padlock**, which reminds you of the lock (see below);
-- the **current cue** and the **next** one, with a bar that fills during the fade;
+- the **current cue** and the **next** one ("none" before the first GO or at the end of the list), with a progress bar that only appears during a fade;
 - the **Back** (previous cue) and **GO** (next cue) buttons;
 - the **Master** block: **Black (fade)**, **Cut**, and the **fade time** (from 0 to 20 seconds, 2 by default);
 - the **Output** list, only when the project has several screen outputs;
@@ -99,6 +99,10 @@ One thin bar, from left to right:
 ### The preview
 
 The left column shows the chosen output: the **Output** list in the bar, or the only output of the project. The preview keeps the format of the output and takes 30% of the width by default. The handle between the preview and the panels makes it wider or narrower, between 15% and 60% of the width. The button in the bar collapses it completely, and the panels then take the full width. The black veils the preview as it veils the outputs. Without a **Screen output** node, the preview says "No Screen output node to show".
+
+### The cue list
+
+Below the preview, the left column lists all the cues of the project, in order: their number, their name and the duration of their fade ("cut" when there is none). The current cue is highlighted, the next one (the one GO plays) is framed and marked with an arrow. The list is there to find your way: clicking a cue does not play it, GO, Back and the keys play the cues. Without cues, the column says so in one sentence and reminds you that cues are created in the editor (**Presets and cues** panel).
 
 ### Entering and leaving
 
