@@ -139,12 +139,19 @@ pub fn caption(w: &Widget, r: &Resolved) -> String {
     }
 }
 
+/// Stable colour of a preset: a hue derived from its id (golden ratio steps, so neighbours
+/// differ), the same wherever the preset appears.
+pub fn preset_color(id: PresetId) -> Color32 {
+    let hue = (id.0 as f32 * 0.381_966).fract();
+    egui::ecolor::Hsva::new(hue, 0.55, 0.5, 1.0).into()
+}
+
 /// Colour of a widget: its own when fixed; a pad without one takes the stable colour of its
 /// preset (the same as everywhere else this preset appears).
 pub fn accent_of(w: &Widget, r: &Resolved) -> Color32 {
     match (w.color, r.preset_id) {
         (Some(c), _) => Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]),
-        (None, Some(id)) if w.kind == WidgetKind::PresetPad => crate::performance_view::pad_color(id),
+        (None, Some(id)) if w.kind == WidgetKind::PresetPad => preset_color(id),
         _ => ACCENT,
     }
 }
@@ -702,7 +709,8 @@ mod tests {
         assert_eq!(caption(&pad, &r), "Rose clair");
         pad.label = "  Intro ".into();
         assert_eq!(caption(&pad, &r), "Intro", "the label wins, the preset name is not added");
-        assert_eq!(accent_of(&pad, &r), crate::performance_view::pad_color(PresetId(5)));
+        assert_eq!(accent_of(&pad, &r), preset_color(PresetId(5)));
+        assert_ne!(preset_color(PresetId(1)), preset_color(PresetId(2)));
         pad.color = Some([1, 2, 3, 255]);
         assert_eq!(accent_of(&pad, &r), Color32::from_rgba_unmultiplied(1, 2, 3, 255));
     }
