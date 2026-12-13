@@ -2,6 +2,7 @@
 
 use projekt_i18n::t;
 
+use crate::panel::{PanelId, WidgetId};
 use crate::{CommentId, NodeId, PortType, PresetId};
 
 /// Reason why a command or a load is rejected.
@@ -51,6 +52,12 @@ pub enum GraphError {
     PresetExists(PresetId),
     InconsistentPreset(PresetId),
     InvalidFade(f32),
+    UnknownPanel(PanelId),
+    PanelExists(PanelId),
+    UnknownWidget(WidgetId),
+    WidgetExists(WidgetId),
+    /// Invalid widget or panel layout (the message says why).
+    InvalidWidget(String),
 }
 
 /// The message is the French text of the catalog (`error.graph.*`).
@@ -101,6 +108,11 @@ impl std::fmt::Display for GraphError {
             Self::PresetExists(v) => t!("error.graph.preset_exists", v = v.0),
             Self::InconsistentPreset(v) => t!("error.graph.inconsistent_preset", v = v.0),
             Self::InvalidFade(v) => t!("error.graph.invalid_fade", v = v, max = crate::Cue::FADE_MAX),
+            Self::UnknownPanel(v) => t!("error.graph.unknown_panel", v = v.0),
+            Self::PanelExists(v) => t!("error.graph.panel_exists", v = v.0),
+            Self::UnknownWidget(v) => t!("error.graph.unknown_widget", v = v.0),
+            Self::WidgetExists(v) => t!("error.graph.widget_exists", v = v.0),
+            Self::InvalidWidget(v) => t!("error.graph.invalid_widget", v = v),
         };
         f.write_str(&text)
     }

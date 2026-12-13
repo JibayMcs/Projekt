@@ -17,6 +17,7 @@ mod registry;
 pub mod arrange;
 pub mod hands;
 pub mod resolution;
+pub mod panel;
 pub mod show;
 mod types;
 
@@ -33,6 +34,7 @@ pub use error::GraphError;
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
 pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, MAX_NUMBERED_INPUTS};
+pub use panel::{MidiKind, MidiTrigger, Panel, PanelId, TargetStatus, Widget, WidgetId, WidgetKind, WidgetTarget};
 pub use show::{Cue, FadeCurve, Preset, PresetId, PresetValues, Show, interpolate};
 pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};
 pub use types::{ParamDef, ParamKind, PathKind, ParamValue, PortType, color_component_key, hash_param_map, hash_params, split_binding_key};

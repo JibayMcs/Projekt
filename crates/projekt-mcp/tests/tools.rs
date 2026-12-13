@@ -382,7 +382,7 @@ async fn lists_the_tools() {
         "describe_capabilities", "get_graph", "apply_commands", "arrange_nodes", "create_shader", "get_errors", "snapshot", "undo",
         "redo", "get_ableton", "get_channels", "save_project", "open_project", "describe_node", "set_params", "connect",
         "disconnect", "group_nodes", "ungroup", "expose_param", "list_examples", "open_example", "snapshot_at", "transport",
-        "create_scene_3d", "set_preview_mode", "get_performance",
+        "create_scene_3d", "set_preview_mode", "get_performance", "panels",
     ] {
         assert!(names.iter().any(|n| n == expected), "outil manquant : {expected} dans {names:?}");
     }
@@ -1429,4 +1429,52 @@ async fn describe_capabilities_lists_every_p2_node_and_apply_commands_creates_ea
     assert_eq!(j["applied"], true);
     assert_eq!(j["created_ids"].as_array().unwrap().len(), P2_NODES.len());
     assert_eq!(node_count(&graph(&b).await), P2_NODES.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn panels_tool_adds_updates_removes_and_reports_orphans() {
+    let b = bench(false).await;
+    let r = json_of(&call(&b, "apply_commands", json!({"commands": [
+        {"op": "add_node", "kind": "channels.counter", "ref": "c"}
+    ]})).await);
+    let node = r["created_ids"][0]["id"].as_u64().unwrap();
+    assert!(json_of(&call(&b, "panels", json!({"action": "list"})).await)["panels"].as_array().unwrap().is_empty());
+
+    let r = call(&b, "panels", json!({"action": "add_panel", "name": "Live", "columns": 4})).await;
+    assert!(!is_error(&r), "{r:?}");
+    let panel = json_of(&r)["panel"].as_u64().unwrap();
+    let widget = json!({"kind": "knob", "label": "Mod", "cell": [0, 0], "span": [2, 2],
+        "target": {"node": node, "param": "modulo"}});
+    let r = json_of(&call(&b, "panels", json!({"action": "add_widget", "panel": "Live", "widget": widget})).await);
+    assert_eq!(r["applied"], true);
+    let wid = r["widget_id"].as_u64().unwrap();
+    let listed = json_of(&call(&b, "panels", json!({"action": "list"})).await);
+    assert_eq!(listed["panels"][0]["widgets"][0]["target_status"], "present");
+
+    // Update replaces the widget.
+    let pad = json!({"kind": "cue_go", "label": "GO", "cell": [2, 0], "midi": {"channel": 1, "kind": "note", "number": 36}});
+    let r = call(&b, "panels", json!({"action": "update_widget", "panel": panel, "widget_id": wid, "widget": pad})).await;
+    assert!(!is_error(&r), "{r:?}");
+    let listed = json_of(&call(&b, "panels", json!({"action": "list"})).await);
+    assert_eq!(listed["panels"][0]["widgets"][0]["kind"], "cue_go");
+
+    // Invalid widgets are refused.
+    let bad = json!({"kind": "fader", "cell": [3, 0], "span": [2, 1]});
+    assert!(is_error(&call(&b, "panels", json!({"action": "add_widget", "panel": panel, "widget": bad})).await));
+    let bad = json!({"kind": "slider", "cell": [0, 0]});
+    assert!(is_error(&call(&b, "panels", json!({"action": "add_widget", "panel": panel, "widget": bad})).await));
+
+    // A removed node leaves an orphan widget.
+    let w2 = json!({"kind": "fader", "cell": [0, 1], "target": {"node": node, "param": "modulo"}});
+    call(&b, "panels", json!({"action": "add_widget", "panel": panel, "widget": w2})).await;
+    call(&b, "apply_commands", json!({"commands": [{"op": "remove_node", "node": node}]})).await;
+    let listed = json_of(&call(&b, "panels", json!({"action": "list"})).await);
+    assert_eq!(listed["panels"][0]["widgets"][1]["target_status"], "missing");
+
+    let r = call(&b, "panels", json!({"action": "remove_widget", "panel": panel, "widget_id": wid})).await;
+    assert!(!is_error(&r), "{r:?}");
+    let r = call(&b, "panels", json!({"action": "remove_panel", "panel": "Live"})).await;
+    assert!(!is_error(&r), "{r:?}");
+    assert!(json_of(&call(&b, "panels", json!({"action": "list"})).await)["panels"].as_array().unwrap().is_empty());
+    assert!(is_error(&call(&b, "panels", json!({"action": "remove_panel", "panel": 99})).await));
 }
