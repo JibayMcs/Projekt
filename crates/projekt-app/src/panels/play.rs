@@ -4,6 +4,9 @@
 //! returns what the user did as an [`Outcome`], which the window turns into commands. Nothing
 //! here writes to the graph.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueStatus;
@@ -202,6 +205,43 @@ pub fn fit_label(text: &str, width: f32, ideal: f32, min: f32, max_lines: usize,
     Fitted { truncated: cut != text, text: cut, size: min, lines: 1 }
 }
 
+/// Most fits kept by [`fit_label_cached`]; the cache is emptied when it is full.
+const FIT_CACHE_MAX: usize = 512;
+
+/// Key of a cached fit: the text and the sizes asked, the widths and heights as their bits.
+#[derive(Hash, PartialEq, Eq)]
+struct FitKey {
+    text: String,
+    width: u32,
+    height: u32,
+    ideal: u32,
+    min: u32,
+    max_lines: usize,
+}
+
+thread_local! {
+    static FIT_CACHE: RefCell<HashMap<FitKey, Fitted>> = RefCell::new(HashMap::new());
+}
+
+/// [`fit_label`] remembered by (text, width, height, sizes, lines): a caption is measured once and
+/// not again at each frame. `height`: height of the box the caller draws the text in (part of the
+/// key, as it decides how many lines the caller allows).
+pub fn fit_label_cached(text: &str, width: f32, height: f32, ideal: f32, min: f32, max_lines: usize, measure: &dyn Fn(&str, f32) -> f32) -> Fitted {
+    let key = FitKey { text: text.to_string(), width: width.to_bits(), height: height.to_bits(), ideal: ideal.to_bits(), min: min.to_bits(), max_lines };
+    FIT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(found) = cache.get(&key) {
+            return found.clone();
+        }
+        let fitted = fit_label(text, width, ideal, min, max_lines, measure);
+        if cache.len() >= FIT_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(key, fitted.clone());
+        fitted
+    })
+}
+
 /// Splits `text` in two lines, at the space that balances them best (one line when it has no
 /// space).
 fn wrap_two(text: &str, size: f32, measure: &dyn Fn(&str, f32) -> f32) -> Vec<String> {
@@ -349,7 +389,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         let width = (rect.width() - 12.0 - link_room - value_room).max(8.0);
         let ideal = header_size(size);
         let lines = if horizontal || rect.height() < 70.0 { 1 } else { 2 };
-        let f = fit_label(&caption, width, ideal, MIN_FONT, lines, &measure);
+        let f = fit_label_cached(&caption, width, rect.height(), ideal, MIN_FONT, lines, &measure);
         if f.truncated {
             tip = Some(caption.clone());
         }
@@ -560,7 +600,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             let tall = face.height() >= 64.0;
             let mut area = face.shrink2(vec2(2.0, 2.0));
             if tall {
-                let f = fit_label(&title, (area.width() - 4.0).max(8.0), size * 0.85, MIN_FONT, 1, &measure);
+                let f = fit_label_cached(&title, (area.width() - 4.0).max(8.0), area.height(), size * 0.85, MIN_FONT, 1, &measure);
                 p.text(area.center_top() + vec2(0.0, 2.0), Align2::CENTER_TOP, &f.text, FontId::proportional(f.size), ink.gamma_multiply(0.85));
                 area.min.y += f.size + 6.0;
             }
@@ -577,9 +617,10 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         WidgetKind::Label => {
             let shown = if w.label.is_empty() && d.mode == Mode::Display { t!("panels.default.label") } else { w.label.clone() };
             // The text takes the height of its own lines, centred in the cell without padding.
-            let f = fit_label(
+            let f = fit_label_cached(
                 &shown,
                 (rect.width() - 8.0).max(8.0),
+                rect.height(),
                 (rect.height() * 0.6).clamp(MIN_FONT, 28.0),
                 MIN_FONT,
                 if rect.height() >= 40.0 { 2 } else { 1 },
@@ -615,7 +656,7 @@ fn value_width(measure: &dyn Fn(&str, f32) -> f32, info: Option<&ParamInfo>, siz
 fn face_label(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, area: Rect, text: &str, size: f32, ink: Color32, tip: &mut Option<String>) {
     let ideal = (size * 1.1).clamp(12.0, 20.0);
     let lines = if area.height() >= MIN_FONT * 2.6 { 2 } else { 1 };
-    let f = fit_label(text, (area.width() - 4.0).max(8.0), ideal, MIN_FONT, lines, measure);
+    let f = fit_label_cached(text, (area.width() - 4.0).max(8.0), area.height(), ideal, MIN_FONT, lines, measure);
     if f.truncated {
         *tip = Some(text.to_string());
     }
@@ -733,6 +774,25 @@ mod tests {
         let f = fit_label("Supercalifragilisticexpialidocious", 50.0, 16.0, 10.0, 1, &measure);
         assert!(f.truncated && f.text.ends_with('…'));
         assert!(measure(&f.text, f.size) <= 50.0);
+    }
+
+    #[test]
+    fn a_label_is_measured_once_for_the_same_box() {
+        let calls = std::cell::Cell::new(0);
+        let counting = |text: &str, size: f32| {
+            calls.set(calls.get() + 1);
+            measure(text, size)
+        };
+        let first = fit_label_cached("Vitesse du fond", 70.0, 40.0, 16.0, 10.0, 2, &counting);
+        let measured = calls.get();
+        assert!(measured > 0);
+        let again = fit_label_cached("Vitesse du fond", 70.0, 40.0, 16.0, 10.0, 2, &counting);
+        assert_eq!(calls.get(), measured, "the second frame reads the cache");
+        assert_eq!(first, again);
+        assert_eq!(first, fit_label("Vitesse du fond", 70.0, 16.0, 10.0, 2, &measure));
+        // Another width is another key: measured again.
+        fit_label_cached("Vitesse du fond", 120.0, 40.0, 16.0, 10.0, 2, &counting);
+        assert!(calls.get() > measured);
     }
 
     #[test]

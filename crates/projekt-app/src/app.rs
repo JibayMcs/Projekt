@@ -3653,7 +3653,7 @@ impl App {
             match *a {
                 crate::performance_view::keys::Action::Toggle => self.performance.toggle(&mut self.panels),
                 other => {
-                    if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, self.remote.black) {
+                    if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, &mut self.panels, self.remote.black) {
                         self.report(e);
                     }
                 }
@@ -4128,6 +4128,8 @@ impl eframe::App for App {
         // UI.
         // The performance view shows nothing of the editor chrome (menu, update banner, tool bar,
         // status bar): its own thin bar is the only one, F10 and its exit button leave it.
+        // Hiding the update banner there is deliberate: no install prompt during a set; it shows
+        // again when the view is left.
         if !self.performance.active {
             egui::Panel::top("menu").show(ui, |ui| actions.extend(self.menu(ui)));
         }

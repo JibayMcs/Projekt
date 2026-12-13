@@ -21,22 +21,6 @@ const BACK_SPAN: [u32; 2] = [2, 2];
 const GO_SPAN: [u32; 2] = [COLUMNS - 2, 2];
 /// Size of the text shown when the project has neither presets nor cues, in cells.
 const HINT_SPAN: [u32; 2] = [COLUMNS, 3];
-/// Colours of the pads (medium saturation: white text stays readable).
-const PAD_COLORS: [[u8; 4]; 6] = [
-    [40, 138, 84, 255],
-    [196, 66, 118, 255],
-    [34, 140, 150, 255],
-    [112, 92, 204, 255],
-    [196, 112, 36, 255],
-    [190, 60, 60, 255],
-];
-
-/// Colour of the pad of a preset. It depends on the identifier of the preset, not on its place
-/// in the list: it stays the same when other presets are added or removed.
-pub fn pad_color(preset: PresetId) -> [u8; 4] {
-    PAD_COLORS[(preset.0 as usize) % PAD_COLORS.len()]
-}
-
 /// The game panel named `name`. `presets`: the pads, as (identifier, name), in project order.
 /// `cues`: number of cues of the project (Back and GO are added when there is at least one).
 /// `hint`: the text shown when there is neither a preset nor a cue.
@@ -44,9 +28,10 @@ pub fn build(name: &str, hint: &str, presets: &[(PresetId, &str)], cues: usize) 
     let mut panel = Panel::new(name, COLUMNS);
     for (i, (preset, label)) in presets.iter().enumerate() {
         let cell = [(i % PADS_PER_ROW) as u32 * PAD_SPAN[0], (i / PADS_PER_ROW) as u32 * PAD_SPAN[1]];
+        // No colour of its own: the pad takes the colour of its preset, as every pad does
+        // (`panels::play::preset_color`), so a preset looks the same here and in a hand-made pad.
         let mut pad = sized(WidgetKind::PresetPad, cell, PAD_SPAN);
         pad.label = (*label).to_string();
-        pad.color = Some(pad_color(*preset));
         pad.target = Some(WidgetTarget::Preset { preset: *preset });
         panel.widgets.push(pad);
     }
@@ -138,13 +123,10 @@ mod tests {
     }
 
     #[test]
-    fn the_colour_of_a_pad_follows_its_preset_not_its_place() {
+    fn the_pads_take_the_colour_of_their_preset_not_a_palette_of_their_own() {
         let all = ids(7);
-        let first = build("Jeu", "", &view(&all), 0);
-        let without_first = build("Jeu", "", &view(&all[1..]), 0);
-        assert_eq!(first.widgets[1].color, without_first.widgets[0].color, "preset 2 keeps its colour");
-        assert_eq!(pad_color(PresetId(1)), pad_color(PresetId(1 + PAD_COLORS.len() as u64)), "the palette cycles");
-        assert_ne!(pad_color(PresetId(1)), pad_color(PresetId(2)), "neighbours differ");
+        let panel = build("Jeu", "", &view(&all), 0);
+        assert!(panel.widgets.iter().all(|w| w.color.is_none()), "the colour comes from the preset (play::accent_of)");
     }
 
     #[test]

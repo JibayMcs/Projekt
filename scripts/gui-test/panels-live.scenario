@@ -1,5 +1,5 @@
 # Panels window: readable widget captions on a copy of the live test project (panel "Set").
-project scripts/gui-test/panels-live.projekt
+project tests/fixtures/perfview-live.projekt
 wait 4
 click 157 14
 wait 1
