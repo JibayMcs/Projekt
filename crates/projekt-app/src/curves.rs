@@ -214,7 +214,8 @@ fn fit_name(ui: &mut egui::Ui, name: &str, font: &egui::FontId, room: f32) -> St
     let mut chars: Vec<char> = name.chars().collect();
     while !chars.is_empty() {
         chars.pop();
-        let candidate: String = chars.iter().collect::<String>() + "…";
+        let mut candidate: String = chars.iter().collect();
+        candidate.push('…');
         if width(&candidate) <= room {
             return candidate;
         }
