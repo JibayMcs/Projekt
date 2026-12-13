@@ -40,4 +40,3 @@ Nouveautés du live à reprendre dans le changelog et dans la documentation util
 - Nouvelle page **Jouer en live** (FR et EN) : apprentissage MIDI, panneaux, vue de performance, déroulé d'un concert.
 - La page **Presets et cues** renvoie vers cette page.
 - Page **Projection** (FR et EN) réécrite en guide du vidéo-mapping : les quatre nœuds de calage, le mode mapping avec ses touches, l'assistant multi-projecteurs et les conseils de calage.
-- Pour la barre latérale, la page s'affiche dans le groupe « Bien démarrer ». La ranger dans le groupe « Spectacle, pilotage et 3D » demande d'ajouter `guide/jouer-en-live` dans `site/astro.config.mjs`.

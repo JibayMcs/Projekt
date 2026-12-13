@@ -1,0 +1,13 @@
+# Performance view (F10) on a project without control panel: the view proposes a game panel.
+# The runner keeps one capture per step: the view just after F10, then after the click on
+# "Créer un panneau de jeu". The click position is an estimate for 1600x900: check the capture.
+project scripts/gui-test/redesign-empty.projekt
+wait 4
+key F10
+wait 2
+move 900 600
+wait 1
+click 1040 200
+wait 2
+move 900 600
+wait 1

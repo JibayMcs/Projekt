@@ -216,7 +216,7 @@ impl PerformanceView {
     }
 
     /// Plays an action of the view (keyboard or buttons); the view toggle is the application's.
-    pub fn run(&mut self, action: Action, history: &mut History, cues: &mut CuePanel, black: f32) -> Result<(), String> {
+    pub fn run(&mut self, action: Action, history: &mut History, cues: &mut CuePanel, panels: &mut PanelsWindow, black: f32) -> Result<(), String> {
         match action {
             Action::Toggle => Ok(()),
             Action::Go => {
@@ -228,7 +228,10 @@ impl PerformanceView {
             Action::Pad(i) => {
                 let Some(id) = history.graph().show().presets().get(i).map(|p| p.id) else { return Ok(()) };
                 let (fade, curve) = values::pad_fade(history.graph().show().cues(), id);
-                cues.trigger(history, CueAction::Recall { preset: id, fade, curve }).map(|_| ())
+                cues.trigger(history, CueAction::Recall { preset: id, fade, curve })?;
+                // The pad of the panels lights up as it does on a click.
+                panels.light(id);
+                Ok(())
             }
             Action::Black => {
                 self.goal = Some(next_black_goal(black, self.goal));
@@ -262,7 +265,7 @@ impl PerformanceView {
         }
         ui.scope_builder(UiBuilder::new().max_rect(regions.panels), |ui| self.panels_area(ui, env, &mut out));
         for a in asked {
-            if let Err(e) = self.run(a, env.history, env.cues, *env.black) {
+            if let Err(e) = self.run(a, env.history, env.cues, env.panels, *env.black) {
                 out.errors.push(e);
             }
         }
@@ -470,7 +473,7 @@ fn no_panel(ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use projekt_graph::{Cue, FadeCurve};
+    use projekt_graph::{Cue, FadeCurve, ParamValue};
 
     #[test]
     fn go_walks_the_cue_list_and_stops_at_the_end() {
@@ -510,7 +513,7 @@ mod tests {
         let mut history = History::new(Graph::new());
         let mut cues = CuePanel::default();
         let mut black = 0.0;
-        view.run(Action::Black, &mut history, &mut cues, black).unwrap();
+        view.run(Action::Black, &mut history, &mut cues, &mut PanelsWindow::default(), black).unwrap();
         assert!(view.animating());
         let t0 = Instant::now();
         view.tick(t0, &mut black);
@@ -555,12 +558,33 @@ mod tests {
     fn a_pad_key_beyond_the_presets_does_nothing() {
         let mut h = history_with_presets(&["A", "B"]);
         let mut cues = CuePanel::default();
+        let mut panels = PanelsWindow::default();
         let mut view = PerformanceView::default();
         let revision = h.graph().revision();
-        view.run(Action::Pad(5), &mut h, &mut cues, 0.0).unwrap();
+        view.run(Action::Pad(5), &mut h, &mut cues, &mut panels, 0.0).unwrap();
         assert_eq!(h.graph().revision(), revision);
-        view.run(Action::Pad(1), &mut h, &mut cues, 0.0).unwrap();
-        assert!(cues.fading() || h.graph().revision() >= revision, "the second preset is recalled");
+        assert_eq!(panels.lit_for_test(), None, "no pad lit");
+    }
+
+    #[test]
+    fn a_pad_key_recalls_its_preset_and_lights_its_pad() {
+        let mut h = History::new(Graph::new());
+        let n = h.apply(Command::AddNode { kind: "channels.counter".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let set = |h: &mut History, value: i32| h.apply(Command::SetParam { node: n, param: "modulo".into(), value: ParamValue::Int(value) }).unwrap();
+        // Preset 1 (A) at modulo 0, preset 2 (B) at modulo 7, then the live value moves to 3.
+        h.apply(Command::CapturePreset { name: "A".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 7);
+        h.apply(Command::CapturePreset { name: "B".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 3);
+        let modulo = |h: &History| h.graph().node(n).and_then(|node| node.params.get("modulo").cloned());
+        assert_eq!(modulo(&h), Some(ParamValue::Int(3)));
+
+        let mut cues = CuePanel::default();
+        let mut panels = PanelsWindow::default();
+        let mut view = PerformanceView::default();
+        view.run(Action::Pad(1), &mut h, &mut cues, &mut panels, 0.0).unwrap();
+        assert_eq!(modulo(&h), Some(ParamValue::Int(7)), "key 2 recalls preset 2");
+        assert_eq!(panels.lit_for_test(), Some(PresetId(2)), "its pad lights up while it fades");
     }
 
     #[test]

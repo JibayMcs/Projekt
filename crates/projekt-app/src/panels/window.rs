@@ -250,6 +250,12 @@ impl PanelsWindow {
         self.lit.is_some()
     }
 
+    /// Lights the pad of `preset` while its fade runs (a click, a MIDI control, a key of the
+    /// performance view): the same pad whatever asked for the recall.
+    pub fn light(&mut self, preset: PresetId) {
+        self.lit = Some(preset);
+    }
+
     /// The panel shown: the selected one, else the first.
     fn current<'g>(&self, g: &'g Graph) -> Option<&'g Panel> {
         self.selected.and_then(|id| g.panel(id)).or_else(|| g.panels().first())
@@ -329,7 +335,7 @@ impl PanelsWindow {
             (WidgetKind::PresetPad, Some(WidgetTarget::Preset { preset })) => {
                 let (fade, curve) = values::pad_fade(history.graph().show().cues(), *preset);
                 cues.trigger(history, CueAction::Recall { preset: *preset, fade, curve })?;
-                self.lit = Some(*preset);
+                self.light(*preset);
             }
             (WidgetKind::CueGo, _) => {
                 cues.trigger(history, CueAction::Next)?;
@@ -498,6 +504,11 @@ impl PanelsWindow {
     #[cfg(test)]
     pub fn triggers_for_test(&mut self) -> &mut Triggers {
         &mut self.triggers
+    }
+
+    #[cfg(test)]
+    pub fn lit_for_test(&self) -> Option<PresetId> {
+        self.lit
     }
 
     /// Leaves the edit mode (the performance view locks it).
