@@ -7,7 +7,7 @@
 use egui::{Align2, Color32, FontId, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueStatus;
-use projekt_graph::{Graph, NodeId, ParamKind, ParamValue, TargetStatus, Widget, WidgetId, WidgetKind, WidgetTarget, registry};
+use projekt_graph::{Graph, NodeId, ParamKind, ParamValue, PresetId, TargetStatus, Widget, WidgetId, WidgetKind, WidgetTarget, registry};
 use projekt_i18n::t;
 
 use super::values;
@@ -43,12 +43,14 @@ pub struct Resolved {
     pub param: Option<ParamInfo>,
     /// Name of the preset of a pad.
     pub preset: Option<String>,
+    /// Id of the preset of a pad (for its stable colour).
+    pub preset_id: Option<PresetId>,
 }
 
 /// Reads the target of `w`.
 pub fn resolve(g: &Graph, engine: Option<&Engine>, w: &Widget) -> Resolved {
     let status = g.widget_target_status(w);
-    let mut r = Resolved { status, param: None, preset: None };
+    let mut r = Resolved { status, param: None, preset: None, preset_id: None };
     match (&w.target, status) {
         (Some(WidgetTarget::Param { node, param, component }), TargetStatus::Present) => {
             let Some(n) = g.node(*node) else { return r };
@@ -72,6 +74,7 @@ pub fn resolve(g: &Graph, engine: Option<&Engine>, w: &Widget) -> Resolved {
         }
         (Some(WidgetTarget::Preset { preset }), TargetStatus::Present) => {
             r.preset = g.show().preset(*preset).map(|p| p.name.clone());
+            r.preset_id = r.preset.is_some().then_some(*preset);
         }
         _ => {}
     }
@@ -122,22 +125,131 @@ pub fn why_not(u: Usability) -> Option<String> {
     }
 }
 
-/// Text shown on the widget: its label, else the name of what it drives.
+/// Name of a widget: its label when filled, else the name of what it drives (the preset, or the
+/// setting without the node name). Never both.
 pub fn caption(w: &Widget, r: &Resolved) -> String {
-    if !w.label.is_empty() {
-        return w.label.clone();
+    if !w.label.trim().is_empty() {
+        return w.label.trim().to_string();
     }
     match w.kind {
         WidgetKind::CueGo => t!("panels.default.go"),
         WidgetKind::CueBack => t!("panels.default.back"),
         WidgetKind::Label => String::new(),
-        _ => r.param.as_ref().map(|p| p.title.clone()).or_else(|| r.preset.clone()).unwrap_or_else(|| t!("panels.default.unbound")),
+        _ => r.preset.clone().or_else(|| r.param.as_ref().map(|p| p.title.clone())).unwrap_or_else(|| t!("panels.default.unbound")),
     }
 }
 
-/// Colour of a widget.
-pub fn accent_of(w: &Widget) -> Color32 {
-    w.color.map_or(ACCENT, |c| Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]))
+/// Stable colour of a preset: a hue derived from its id (golden ratio steps, so neighbours
+/// differ), the same wherever the preset appears.
+pub fn preset_color(id: PresetId) -> Color32 {
+    let hue = (id.0 as f32 * 0.381_966).fract();
+    egui::ecolor::Hsva::new(hue, 0.55, 0.5, 1.0).into()
+}
+
+/// Colour of a widget: its own when fixed; a pad without one takes the stable colour of its
+/// preset (the same as everywhere else this preset appears).
+pub fn accent_of(w: &Widget, r: &Resolved) -> Color32 {
+    match (w.color, r.preset_id) {
+        (Some(c), _) => Color32::from_rgba_unmultiplied(c[0], c[1], c[2], c[3]),
+        (None, Some(id)) if w.kind == WidgetKind::PresetPad => preset_color(id),
+        _ => ACCENT,
+    }
+}
+
+/// Smallest font size (points) a label is shrunk to before it wraps.
+pub const MIN_FONT: f32 = 9.5;
+
+/// A label fitted to a width.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Fitted {
+    /// Text, lines separated by `\n`.
+    pub text: String,
+    pub size: f32,
+    pub lines: usize,
+    /// Cut with an ellipsis (the full name goes to the hover text).
+    pub truncated: bool,
+}
+
+/// Fits `text` in `width`: shrinks from `ideal` down to `min` on one line, then wraps on up to
+/// `max_lines` lines (largest size that fits), and only as a last resort truncates. `measure`
+/// gives the width of a text at a font size.
+pub fn fit_label(text: &str, width: f32, ideal: f32, min: f32, max_lines: usize, measure: &dyn Fn(&str, f32) -> f32) -> Fitted {
+    let text = text.trim();
+    let min = min.min(ideal);
+    let one = |size: f32| Fitted { text: text.to_string(), size, lines: 1, truncated: false };
+    let full = measure(text, ideal);
+    if full <= width {
+        return one(ideal);
+    }
+    let shrunk = (ideal * width / full).floor().max(0.0);
+    if shrunk >= min {
+        return one(shrunk);
+    }
+    if max_lines >= 2 {
+        let lines = wrap_two(text, ideal, measure);
+        let mut size = ideal;
+        while size >= min {
+            if lines.iter().all(|l| measure(l, size) <= width) {
+                return Fitted { text: lines.join("\n"), size, lines: lines.len(), truncated: false };
+            }
+            size -= 0.5;
+        }
+        // Still too wide: truncate the longest line at the minimum size.
+        let cut: Vec<String> = lines.iter().map(|l| truncate_to(l, width, min, measure)).collect();
+        return Fitted { truncated: cut != lines, text: cut.join("\n"), size: min, lines: cut.len() };
+    }
+    let cut = truncate_to(text, width, min, measure);
+    Fitted { truncated: cut != text, text: cut, size: min, lines: 1 }
+}
+
+/// Splits `text` in two lines, at the space that balances them best (one line when it has no
+/// space).
+fn wrap_two(text: &str, size: f32, measure: &dyn Fn(&str, f32) -> f32) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let spaces: Vec<usize> = chars.iter().enumerate().filter(|(_, c)| c.is_whitespace()).map(|(i, _)| i).collect();
+    let split = |i: usize, skip: usize| (chars[..i].iter().collect::<String>(), chars[i + skip..].iter().collect::<String>());
+    let best = spaces.iter().map(|&i| split(i, 1)).min_by(|a, b| {
+        let wa = measure(&a.0, size).max(measure(&a.1, size));
+        let wb = measure(&b.0, size).max(measure(&b.1, size));
+        wa.total_cmp(&wb)
+    });
+    // A single word is never cut in the middle: it stays on one line (and may be truncated).
+    let (a, b) = best.unwrap_or_else(|| (text.to_string(), String::new()));
+    if b.is_empty() { vec![a] } else { vec![a, b] }
+}
+
+/// `text` cut with an ellipsis until it fits `width` at `size`.
+fn truncate_to(text: &str, width: f32, size: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
+    let n = text.chars().count();
+    (1..=n).rev().map(|k| theme::truncate(text, k)).find(|s| measure(s, size) <= width).unwrap_or_else(|| "\u{2026}".to_string())
+}
+
+/// Texts of a GO or back button.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CueTexts {
+    /// The cue the button leads to (or why there is none).
+    pub name: String,
+    /// "2 / 4" when a cue is current, "Ready" before the first one.
+    pub position: Option<String>,
+}
+
+/// What GO (next cue) or back (previous cue) shows, from the current cue and the names of the
+/// cues. Never a bare "-/4".
+pub fn cue_texts(go: bool, current: Option<usize>, names: &[String]) -> CueTexts {
+    if names.is_empty() {
+        return CueTexts { name: t!("panels.widget.cue_empty"), position: None };
+    }
+    let target = if go { Some(current.map_or(0, |c| c + 1)) } else { current.and_then(|c| c.checked_sub(1)) };
+    let name = match target.and_then(|i| names.get(i)) {
+        Some(n) => n.clone(),
+        None if go => t!("panels.widget.cue_end"),
+        None => t!("panels.widget.cue_start"),
+    };
+    let position = Some(match current {
+        Some(i) => t!("panels.widget.cue_position", n = i + 1, count = names.len()),
+        None => t!("panels.widget.cue_ready"),
+    });
+    CueTexts { name, position }
 }
 
 /// How a widget is drawn.
@@ -172,6 +284,8 @@ pub struct Draw<'a> {
     pub lit: bool,
     /// State of the cue list, for GO and back.
     pub cues: CueStatus,
+    /// Names of the cues (label, else preset), for GO and back.
+    pub cue_names: &'a [String],
     /// Shift held: fine adjustment.
     pub fine: bool,
 }
@@ -195,34 +309,60 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     let sense = if play { Sense::click_and_drag() } else { Sense::hover() };
     let id = egui::Id::unique(("panel-widget", w.id.0));
     let mut resp = ui.interact(rect, id, sense);
-    if d.mode == Mode::Play && let Some(text) = why_not(usable) {
+    if d.mode == Mode::Play
+        && let Some(text) = why_not(usable)
+    {
         resp = resp.on_hover_text(text);
     }
 
-    let accent = accent_of(w);
+    let accent = accent_of(w, r);
     let ok = usable == Usability::Ready || usable == Usability::Bound && d.mode == Mode::Play;
-    let dim = |c: Color32| if usable == Usability::Ready || w.kind == WidgetKind::Label { c } else { c.gamma_multiply(0.5) };
+    let dim = |c: Color32| {
+        if usable == Usability::Ready || w.kind == WidgetKind::Label { c } else { c.gamma_multiply(0.5) }
+    };
     let p = ui.painter_at(rect);
     let size = (rect.width().min(rect.height()) * 0.2).clamp(12.0, 22.0);
     let hovered = play && resp.hovered();
     if w.kind != WidgetKind::Label {
-        let bg = if d.lit { accent.gamma_multiply(0.35) } else if hovered { Color32::from_rgb(44, 46, 54) } else { theme::BACKGROUND_NODE };
+        let bg = if d.lit {
+            accent.gamma_multiply(0.35)
+        } else if hovered {
+            Color32::from_rgb(44, 46, 54)
+        } else {
+            theme::BACKGROUND_NODE
+        };
         p.rect_filled(rect, 8.0, dim(bg));
         let border = if d.lit { accent } else { theme::BORDER_NODE };
         p.rect_stroke(rect, 8.0, Stroke::new(if d.lit { 2.0 } else { 1.0 }, dim(border)), StrokeKind::Inside);
     }
     let caption = caption(w, r);
     let text_color = dim(theme::TEXT);
+    let measure = |text: &str, size: f32| p.layout_no_wrap(text.to_string(), FontId::proportional(size), Color32::WHITE).size().x;
+    let mut tip: Option<String> = None;
+    // Widgets that carry their name in a header (the others write it on their face).
+    let headed = matches!(w.kind, WidgetKind::Fader | WidgetKind::Knob | WidgetKind::Xy);
+    let horizontal = w.kind == WidgetKind::FaderHorizontal;
+    let link_room = if usable == Usability::Bound { size } else { 0.0 };
     let mut caption_height = 0.0;
-    if !caption.is_empty() && w.kind != WidgetKind::Label {
-        let shown = theme::truncate(&caption, ((rect.width() / (size * 0.55)) as usize).max(4));
-        p.text(rect.center_top() + vec2(0.0, 6.0), Align2::CENTER_TOP, shown, FontId::proportional(size * 0.8), dim(theme::TEXT_SOFT));
-        caption_height = size * 0.8 + 10.0;
+    if (headed || horizontal) && !caption.is_empty() {
+        let value_room = if horizontal { value_width(&measure, r.param.as_ref(), size) + 8.0 } else { 0.0 };
+        let width = (rect.width() - 12.0 - link_room - value_room).max(8.0);
+        let ideal = header_size(size);
+        let lines = if horizontal || rect.height() < 70.0 { 1 } else { 2 };
+        let f = fit_label(&caption, width, ideal, MIN_FONT, lines, &measure);
+        if f.truncated {
+            tip = Some(caption.clone());
+        }
+        let anchor = if horizontal { Align2::LEFT_TOP } else { Align2::CENTER_TOP };
+        let at = if horizontal { rect.left_top() + vec2(8.0, 6.0) } else { rect.center_top() + vec2(0.0, 6.0) };
+        p.text(at, anchor, &f.text, FontId::proportional(f.size), dim(theme::TEXT_SOFT));
+        caption_height = f.size * 1.2 * f.lines as f32 + 10.0;
     }
     if usable == Usability::Bound {
         p.text(rect.right_top() + vec2(-6.0, 4.0), Align2::RIGHT_TOP, egui_phosphor::regular::LINK, FontId::proportional(size * 0.8), theme::MODULATION);
     }
-    let value_row = size + 6.0;
+    // A horizontal fader writes its value on the row of its label, to the right.
+    let value_row = if horizontal { 0.0 } else { size + 6.0 };
     let body = Rect::from_min_max(rect.min + vec2(8.0, caption_height), rect.max - vec2(8.0, 6.0));
 
     let mut out = Outcome::None;
@@ -231,7 +371,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     match w.kind {
         WidgetKind::Fader | WidgetKind::FaderHorizontal => {
             let vertical = w.kind == WidgetKind::Fader;
-            let Some(info) = info else { return (draw_missing(&p, rect, usable, size), resp) };
+            let Some(info) = info else {
+                return (draw_missing(&p, rect, usable, size), resp);
+            };
             let (min, max) = info.range;
             let x = values::scalar(&info.shown, info.component).unwrap_or(min);
             let t = values::to_unit(x, min, max);
@@ -270,7 +412,13 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             p.rect_filled(filled, 4.0, dim(accent));
             p.rect_filled(thumb, 4.0, dim(theme::TEXT_HEADER));
             p.rect_stroke(thumb, 4.0, Stroke::new(2.0, dim(accent)), StrokeKind::Inside);
-            value_text(&p, rect, size, &fmt_value(info, new_t.map(|t| values::from_unit(t, min, max))), ok);
+            let text = fmt_value(info, new_t.map(|t| values::from_unit(t, min, max)));
+            if vertical {
+                value_text(&p, rect, size, &text, ok);
+            } else {
+                let color = if ok { theme::TEXT_HEADER } else { theme::TEXT_SOFT };
+                p.text(rect.right_top() + vec2(-8.0 - link_room, 6.0), Align2::RIGHT_TOP, text, FontId::monospace(size), color);
+            }
             if let Some(t) = new_t
                 && let Some(v) = values::with_scalar(&info.value, info.component, values::from_unit(t, min, max))
                 && v != info.value
@@ -279,7 +427,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             }
         }
         WidgetKind::Knob => {
-            let Some(info) = info else { return (draw_missing(&p, rect, usable, size), resp) };
+            let Some(info) = info else {
+                return (draw_missing(&p, rect, usable, size), resp);
+            };
             let (min, max) = info.range;
             let x = values::scalar(&info.shown, info.component).unwrap_or(min);
             let t = values::to_unit(x, min, max);
@@ -306,7 +456,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             }
         }
         WidgetKind::Xy => {
-            let Some(info) = info else { return (draw_missing(&p, rect, usable, size), resp) };
+            let Some(info) = info else {
+                return (draw_missing(&p, rect, usable, size), resp);
+            };
             let (min, max) = info.range;
             let v = values::xy(&info.shown).unwrap_or([min, min]);
             let t = [values::to_unit(v[0], min, max), values::to_unit(v[1], min, max)];
@@ -335,7 +487,9 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             }
         }
         WidgetKind::Button | WidgetKind::Toggle => {
-            let Some(info) = info else { return (draw_missing(&p, rect, usable, size), resp) };
+            let Some(info) = info else {
+                return (draw_missing(&p, rect, usable, size), resp);
+            };
             let on = values::scalar(&info.shown, info.component).is_some_and(|x| x >= 0.5);
             let pressed = play && resp.is_pointer_button_down_on();
             let toggle = w.kind == WidgetKind::Toggle;
@@ -343,11 +497,18 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             let face = Rect::from_min_max(body.min + vec2(0.0, 2.0), body.max - vec2(0.0, 2.0));
             p.rect_filled(face, 8.0, if lit { dim(accent) } else { theme::BACKGROUND_HOLLOW });
             p.rect_stroke(face, 8.0, Stroke::new(1.5, dim(accent)), StrokeKind::Inside);
-            let state = if on { t!("panels.widget.on") } else { t!("panels.widget.off") };
             let ink = if lit { Color32::BLACK } else { text_color };
-            p.text(face.center(), Align2::CENTER_CENTER, state, FontId::proportional(size * 1.1), ink);
+            // A toggle also spells its state when the face is tall enough; the colour says it anyway.
+            let state = (toggle && face.height() >= 46.0).then(|| if on { t!("panels.widget.on") } else { t!("panels.widget.off") });
+            let state_h = if state.is_some() { size * 0.85 + 2.0 } else { 0.0 };
+            let text_area = Rect::from_min_max(face.min, face.max - vec2(0.0, state_h));
+            face_label(&p, &measure, text_area, &caption, size, ink, &mut tip);
+            if let Some(state) = state {
+                p.text(face.center_bottom() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, state, FontId::proportional(size * 0.8), dim(ink).gamma_multiply(0.8));
+            }
             if toggle {
-                if play && resp.clicked()
+                if play
+                    && resp.clicked()
                     && let Some(v) = values::with_scalar(&info.value, info.component, if on { 0.0 } else { 1.0 })
                 {
                     out = Outcome::Set(v);
@@ -371,11 +532,14 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             if r.status == TargetStatus::Missing || w.target.is_none() {
                 return (draw_missing(&p, rect, usable, size), resp);
             }
-            let name = r.preset.clone().unwrap_or_default();
             let face = Rect::from_min_max(body.min + vec2(0.0, 2.0), body.max - vec2(0.0, 2.0));
-            p.rect_filled(face, 8.0, if d.lit { dim(accent) } else { accent.gamma_multiply(if play && resp.is_pointer_button_down_on() { 0.7 } else { 0.35 }) });
+            p.rect_filled(
+                face,
+                8.0,
+                if d.lit { dim(accent) } else { accent.gamma_multiply(if play && resp.is_pointer_button_down_on() { 0.7 } else { 0.35 }) },
+            );
             let ink = if d.lit { Color32::BLACK } else { text_color };
-            p.text(face.center(), Align2::CENTER_CENTER, theme::truncate(&name, ((face.width() / (size * 0.55)) as usize).max(4)), FontId::proportional(size * 1.1), ink);
+            face_label(&p, &measure, face, &caption, size, ink, &mut tip);
             if play && resp.clicked() {
                 out = Outcome::Fire;
             }
@@ -387,24 +551,75 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             let pressed = play && resp.is_pointer_button_down_on();
             p.rect_filled(face, 8.0, dim(if pressed { fill.gamma_multiply(0.7) } else { fill }));
             p.rect_stroke(face, 8.0, Stroke::new(1.5, dim(if go { fill } else { accent })), StrokeKind::Inside);
-            let status = match d.cues.current {
-                Some(i) => t!("panels.widget.cue_position", n = i + 1, count = d.cues.count),
-                None => t!("panels.widget.cue_none", count = d.cues.count),
-            };
+            let texts = cue_texts(go, d.cues.current, d.cue_names);
+            let ink = dim(if go { Color32::BLACK } else { text_color });
             let glyph = if go { egui_phosphor::regular::PLAY } else { egui_phosphor::regular::SKIP_BACK };
-            let ink = if go { Color32::BLACK } else { text_color };
-            p.text(face.center() - vec2(0.0, size * 0.4), Align2::CENTER_CENTER, glyph, FontId::proportional(size * 1.6), dim(ink));
-            p.text(face.center_bottom() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, status, FontId::proportional(size * 0.75), dim(ink));
+            // The title falls back to the bare glyph when the cell is too narrow for its words.
+            let title = format!("{glyph} {caption}");
+            let title = if measure(&title, MIN_FONT) <= face.width() - 10.0 { title } else { glyph.to_string() };
+            let tall = face.height() >= 64.0;
+            let mut area = face.shrink2(vec2(2.0, 2.0));
+            if tall {
+                let f = fit_label(&title, (area.width() - 4.0).max(8.0), size * 0.85, MIN_FONT, 1, &measure);
+                p.text(area.center_top() + vec2(0.0, 2.0), Align2::CENTER_TOP, &f.text, FontId::proportional(f.size), ink.gamma_multiply(0.85));
+                area.min.y += f.size + 6.0;
+            }
+            if let Some(position) = texts.position.as_ref().filter(|_| face.height() >= 50.0) {
+                p.text(area.center_bottom() - vec2(0.0, 2.0), Align2::CENTER_BOTTOM, position, FontId::proportional(size * 0.8), ink.gamma_multiply(0.85));
+                area.max.y -= size * 0.8 + 4.0;
+            }
+            let name = if tall { texts.name } else { format!("{glyph} {}", texts.name) };
+            face_label(&p, &measure, area, &name, size, ink, &mut tip);
             if play && resp.clicked() {
                 out = Outcome::Fire;
             }
         }
         WidgetKind::Label => {
             let shown = if w.label.is_empty() && d.mode == Mode::Display { t!("panels.default.label") } else { w.label.clone() };
-            p.text(rect.center(), Align2::CENTER_CENTER, shown, FontId::proportional(size * 1.4), accent);
+            // The text takes the height of its own lines, centred in the cell without padding.
+            let f = fit_label(
+                &shown,
+                (rect.width() - 8.0).max(8.0),
+                (rect.height() * 0.6).clamp(MIN_FONT, 28.0),
+                MIN_FONT,
+                if rect.height() >= 40.0 { 2 } else { 1 },
+                &measure,
+            );
+            if f.truncated {
+                tip = Some(shown.clone());
+            }
+            p.text(rect.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), accent);
         }
     }
+    if let Some(full) = tip {
+        resp = resp.on_hover_text(full);
+    }
     (out, resp)
+}
+
+/// Font size of the name above a fader, a knob or an XY pad.
+fn header_size(size: f32) -> f32 {
+    (size * 0.9).clamp(11.0, 16.0)
+}
+
+/// Width of the longest value a control shows (its range ends), to keep room for it.
+fn value_width(measure: &dyn Fn(&str, f32) -> f32, info: Option<&ParamInfo>, size: f32) -> f32 {
+    let Some(info) = info else { return 0.0 };
+    let (a, b) = info.range;
+    let w = |x: f32| measure(&theme::format_value(x), size);
+    w(a).max(w(b)).max(w(info.range.0 + (info.range.1 - info.range.0) * 0.333))
+}
+
+/// Writes a name centred on a face, fitted to it (shrunk, then on two lines); `tip` gets the
+/// full name when it had to be cut.
+fn face_label(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, area: Rect, text: &str, size: f32, ink: Color32, tip: &mut Option<String>) {
+    let ideal = (size * 1.1).clamp(12.0, 20.0);
+    let lines = if area.height() >= MIN_FONT * 2.6 { 2 } else { 1 };
+    let f = fit_label(text, (area.width() - 4.0).max(8.0), ideal, MIN_FONT, lines, measure);
+    if f.truncated {
+        *tip = Some(text.to_string());
+    }
+    p.text(area.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), ink);
 }
 
 /// Value at the bottom of a widget; `now` is the value being dragged, if any.
@@ -473,12 +688,77 @@ mod tests {
     #[test]
     fn the_caption_is_the_label_or_the_target() {
         let mut w = Widget::new(WidgetKind::Fader, [0, 0]);
-        let r = Resolved { status: TargetStatus::None, param: None, preset: None };
+        let r = Resolved { status: TargetStatus::None, param: None, preset: None, preset_id: None };
         assert_eq!(caption(&w, &r), t!("panels.default.unbound"));
         w.label = "Speed".into();
         assert_eq!(caption(&w, &r), "Speed");
         let pad = Widget::new(WidgetKind::PresetPad, [0, 0]);
-        let r = Resolved { status: TargetStatus::Present, param: None, preset: Some("Scene B".into()) };
+        let r = Resolved { status: TargetStatus::Present, param: None, preset: Some("Scene B".into()), preset_id: Some(PresetId(2)) };
         assert_eq!(caption(&pad, &r), "Scene B");
+    }
+
+    /// Width of a text: 6 points per character at size 10.
+    fn measure(text: &str, size: f32) -> f32 {
+        text.lines().map(|l| l.chars().count()).max().unwrap_or(0) as f32 * size * 0.6
+    }
+
+    #[test]
+    fn a_pad_has_one_name_and_a_stable_colour() {
+        let mut pad = Widget::new(WidgetKind::PresetPad, [0, 0]);
+        let r = Resolved { status: TargetStatus::Present, param: None, preset: Some("Rose clair".into()), preset_id: Some(PresetId(5)) };
+        assert_eq!(caption(&pad, &r), "Rose clair");
+        pad.label = "  Intro ".into();
+        assert_eq!(caption(&pad, &r), "Intro", "the label wins, the preset name is not added");
+        assert_eq!(accent_of(&pad, &r), preset_color(PresetId(5)));
+        assert_ne!(preset_color(PresetId(1)), preset_color(PresetId(2)));
+        pad.color = Some([1, 2, 3, 255]);
+        assert_eq!(accent_of(&pad, &r), Color32::from_rgba_unmultiplied(1, 2, 3, 255));
+    }
+
+    #[test]
+    fn a_label_shrinks_then_wraps_then_truncates() {
+        // Fits: ideal size.
+        let f = fit_label("Taille", 100.0, 16.0, 10.0, 2, &measure);
+        assert_eq!((f.size, f.lines, f.truncated), (16.0, 1, false));
+        // Slightly too wide: smaller, still one line, never below the minimum.
+        let f = fit_label("Taille fond", 100.0, 16.0, 10.0, 2, &measure);
+        assert!(f.size < 16.0 && f.size >= 10.0 && f.lines == 1, "{f:?}");
+        assert!(measure(&f.text, f.size) <= 100.0);
+        // Too wide even at the minimum: two lines.
+        let f = fit_label("Vitesse du fond", 70.0, 16.0, 10.0, 2, &measure);
+        assert_eq!(f.lines, 2, "{f:?}");
+        assert!(f.text.contains('\n') && !f.truncated);
+        assert!(f.text.lines().all(|l| measure(l, f.size) <= 70.0));
+        // Last resort: truncated, with an ellipsis, within the width.
+        let f = fit_label("Supercalifragilisticexpialidocious", 50.0, 16.0, 10.0, 1, &measure);
+        assert!(f.truncated && f.text.ends_with('…'));
+        assert!(measure(&f.text, f.size) <= 50.0);
+    }
+
+    #[test]
+    fn a_single_word_is_never_cut_in_the_middle() {
+        let f = fit_label("Ouverture", 40.0, 16.0, 10.0, 2, &measure);
+        assert_eq!(f.lines, 1, "{f:?}");
+        assert!(f.truncated && f.text.ends_with('…'));
+    }
+
+    #[test]
+    fn go_and_back_name_the_cue_they_lead_to() {
+        let names: Vec<String> = ["Intro", "Verse", "Drop", "End"].iter().map(|s| s.to_string()).collect();
+        let ready = t!("panels.widget.cue_ready");
+        let go = cue_texts(true, None, &names);
+        assert_eq!((go.name.as_str(), go.position.as_deref()), ("Intro", Some(ready.as_str())));
+        let go = cue_texts(true, Some(1), &names);
+        assert_eq!((go.name.as_str(), go.position.as_deref()), ("Drop", Some("2 / 4")));
+        let back = cue_texts(false, Some(1), &names);
+        assert_eq!(back.name, "Intro");
+        assert_eq!(cue_texts(false, Some(0), &names).name, t!("panels.widget.cue_start"));
+        assert_eq!(cue_texts(false, None, &names).name, t!("panels.widget.cue_start"));
+        assert_eq!(cue_texts(true, Some(3), &names).name, t!("panels.widget.cue_end"));
+        let empty = cue_texts(true, None, &[]);
+        assert_eq!((empty.name, empty.position), (t!("panels.widget.cue_empty"), None));
+        for text in [&go.position, &back.position].into_iter().flatten() {
+            assert!(!text.starts_with('-'), "never a bare -/4");
+        }
     }
 }
