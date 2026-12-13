@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use projekt_graph::{Binding, Command, History, NodeId, Origin, ParamKind, ParamValue, Preset, PresetId, registry};
+use projekt_graph::{Binding, Command, History, NodeId, Origin, PanelId, ParamKind, ParamValue, Preset, PresetId, registry};
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -107,6 +107,20 @@ pub enum McpCommand {
     MovePreset { preset: u64, index: usize },
     /// Replaces the whole cue list, in playing order.
     SetCues { cues: Vec<crate::presets::McpCue> },
+    /// Adds a control panel (a grid of `columns` columns) at the end of the list.
+    AddPanel { name: String, columns: u32 },
+    /// Removes a control panel with its widgets.
+    RemovePanel { panel: u64 },
+    /// Renames a control panel.
+    RenamePanel { panel: u64, name: String },
+    /// Adds a widget at the end of a panel.
+    AddWidget { panel: u64, widget: crate::panels::McpWidget },
+    /// Replaces a whole widget of a panel.
+    UpdateWidget { panel: u64, id: u64, widget: crate::panels::McpWidget },
+    /// Removes a widget from a panel.
+    RemoveWidget { panel: u64, id: u64 },
+    /// Moves a widget to another top-left cell `[column, row]` of its panel.
+    MoveWidget { panel: u64, id: u64, cell: [u32; 2] },
 }
 
 /// Node created by a batch.
@@ -189,6 +203,11 @@ fn param_value(v: &Value, kind: Option<ParamKind>) -> Result<ParamValue, String>
         ParamKind::Vec3 => numbers::<3>(v).map(ParamValue::Vec3).ok_or_else(wrong),
         ParamKind::Color => numbers::<4>(v).map(ParamValue::Color).ok_or_else(wrong),
         ParamKind::Text => v.as_str().map(|s| ParamValue::Text(s.to_string())).ok_or_else(wrong),
+        ParamKind::Points => v
+            .as_array()
+            .and_then(|a| a.iter().map(numbers::<2>).collect::<Option<Vec<_>>>())
+            .map(ParamValue::Points)
+            .ok_or_else(|| format!("expected a list of [x, y] pairs for a Points parameter: {v}")),
     }
 }
 
@@ -203,6 +222,7 @@ pub fn value_json(v: &ParamValue) -> Value {
         ParamValue::Vec3(a) => serde_json::json!(a),
         ParamValue::Color(a) => serde_json::json!(a),
         ParamValue::Text(t) => Value::String(t.clone()),
+        ParamValue::Points(p) => serde_json::json!(p),
     }
 }
 
@@ -338,6 +358,25 @@ fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
         McpCommand::SetCues { cues } => {
             vec![Command::SetCues { cues: cues.iter().map(|c| c.to_cue()).collect::<Result<_, _>>()? }]
         }
+        McpCommand::AddPanel { name, columns } => {
+            vec![Command::AddPanel { panel: projekt_graph::Panel::new(name.clone(), *columns) }]
+        }
+        McpCommand::RemovePanel { panel } => vec![Command::RemovePanel { id: PanelId(*panel) }],
+        McpCommand::RenamePanel { panel, name } => vec![Command::RenamePanel { id: PanelId(*panel), name: name.clone() }],
+        McpCommand::AddWidget { panel, widget } => {
+            vec![Command::AddWidget { panel: PanelId(*panel), widget: widget.to_widget()? }]
+        }
+        McpCommand::UpdateWidget { panel, id, widget } => {
+            let mut widget = widget.to_widget()?;
+            widget.id = crate::panels::widget_id(*id);
+            vec![Command::UpdateWidget { panel: PanelId(*panel), widget }]
+        }
+        McpCommand::RemoveWidget { panel, id } => {
+            vec![Command::RemoveWidget { panel: PanelId(*panel), id: crate::panels::widget_id(*id) }]
+        }
+        McpCommand::MoveWidget { panel, id, cell } => {
+            vec![Command::MoveWidget { panel: PanelId(*panel), id: crate::panels::widget_id(*id), cell: *cell }]
+        }
         McpCommand::ArrangeNodes { component, nodes } => {
             let level = component.as_ref().map(n).transpose()?;
             if let Some(c) = level
@@ -352,4 +391,25 @@ fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
             }
         }
     })
+}
+
+#[cfg(test)]
+mod points_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn points_are_read_and_written_as_pairs() {
+        let v = param_value(&json!([[0.0, 0.5], [1, 0.25]]), Some(ParamKind::Points)).unwrap();
+        assert_eq!(v, ParamValue::Points(vec![[0.0, 0.5], [1.0, 0.25]]));
+        assert_eq!(value_json(&v), json!([[0.0, 0.5], [1.0, 0.25]]));
+        assert_eq!(param_value(&json!([]), Some(ParamKind::Points)).unwrap(), ParamValue::Points(vec![]));
+    }
+
+    #[test]
+    fn malformed_points_are_refused() {
+        for bad in [json!([[0.0]]), json!([[0.0, 1.0, 2.0]]), json!([0.0, 1.0]), json!("x"), json!([["a", 1]])] {
+            assert!(param_value(&bad, Some(ParamKind::Points)).is_err(), "{bad}");
+        }
+    }
 }

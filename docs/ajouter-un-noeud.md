@@ -70,7 +70,7 @@ Ce qu'offre `NodeKindDef` :
   `.choices(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante, plage
   fixée de 0 au nombre de choix moins 1).
 
-Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire),
+Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire), `Points` (liste de points `[x, y]` normalisés, origine en haut à gauche ; `max_points` limite leur nombre),
 `Text`.
 
 `.structural()` est réservé aux nœuds qui organisent le graphe sans calcul (composant,

@@ -320,6 +320,35 @@ pub fn set(h: &mut History, node: NodeId, param: &str, value: ParamValue, gestur
     apply(h, Command::SetParam { node, param: param.into(), value }, Some(&key)).map(|_| ())
 }
 
+/// Sets a parameter of a node. Changing `cols` or `rows` of a `texture.grid_warp` also resamples
+/// its `points` to the new grid, in the same history entry (the alignment already done is kept).
+pub fn set_param(h: &mut History, node: NodeId, param: &str, value: ParamValue, gesture: u64) -> Result<(), String> {
+    let resampled = match (h.graph().node(node), &value) {
+        (Some(n), ParamValue::Int(new)) if n.kind == "texture.grid_warp" && (param == "cols" || param == "rows") => {
+            let size = |id: &str| match n.params.get(id) {
+                Some(ParamValue::Int(v)) => (*v).max(0) as usize,
+                _ => 3,
+            };
+            let (cols, rows) = (size("cols"), size("rows"));
+            let new = (*new).max(0) as usize;
+            let (new_cols, new_rows) = if param == "cols" { (new, rows) } else { (cols, new) };
+            let points = match n.params.get("points") {
+                Some(ParamValue::Points(p)) => p.clone(),
+                _ => projekt_graph::regular_grid(cols, rows),
+            };
+            Some(projekt_graph::resample_grid(&points, cols, rows, new_cols, new_rows))
+        }
+        _ => None,
+    };
+    let Some(points) = resampled else { return set(h, node, param, value, gesture) };
+    let key = format!("param:{}:{param}:{gesture}", node.0);
+    let batch = Command::Batch(vec![
+        Command::SetParam { node, param: param.into(), value },
+        Command::SetParam { node, param: "points".into(), value: ParamValue::Points(points) },
+    ]);
+    apply(h, batch, Some(&key)).map(|_| ())
+}
+
 /// Carries the moves made in the editor over to the graph: ONE batch per gesture (all nodes
 /// moved together form a single history entry). `group` is a selection the editor does not
 /// move itself (Ctrl+A): if one of its nodes moves, the others follow by the same offset.
@@ -414,6 +443,27 @@ mod tests {
 
     fn add(h: &mut History, kind: &str, x: f32) -> NodeId {
         apply(h, Command::AddNode { kind: kind.into(), position: [x, 0.0], name: None }, None).unwrap().unwrap()
+    }
+
+    #[test]
+    fn grid_warp_size_change_resamples_the_points_in_one_undo() {
+        let mut h = History::new(Graph::new());
+        let n = add(&mut h, "texture.grid_warp", 0.0);
+        let mut moved = projekt_graph::regular_grid(3, 3);
+        moved[4] = [0.7, 0.3];
+        set_param(&mut h, n, "points", ParamValue::Points(moved.clone()), 1).unwrap();
+        set_param(&mut h, n, "cols", ParamValue::Int(5), 2).unwrap();
+        let points = |h: &History| match h.graph().node(n).unwrap().params.get("points") {
+            Some(ParamValue::Points(p)) => p.clone(),
+            _ => panic!("points"),
+        };
+        let grown = points(&h);
+        assert_eq!(grown.len(), 15);
+        // The middle of the 5x3 grid is still the moved point.
+        assert!((grown[7][0] - 0.7).abs() < 1e-6 && (grown[7][1] - 0.3).abs() < 1e-6, "{:?}", grown[7]);
+        h.undo().unwrap();
+        assert_eq!(points(&h), moved);
+        assert!(matches!(h.graph().node(n).unwrap().params.get("cols"), None | Some(ParamValue::Int(3))));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use egui::{Color32, RichText};
 use projekt_engine::Engine;
 use projekt_graph::{Command, Graph, History, Binding, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
 
+use crate::midi_learn::MidiLearn;
 use crate::sync::apply;
 
 /// True if the parameter can be bound to a channel (numeric).
@@ -135,12 +136,63 @@ pub fn source_channel(g: &Graph, l: &Binding) -> String {
     format!("{}.{}", g.node(l.source).map_or("?", |n| n.name.as_str()), l.channel)
 }
 
+/// "MIDI..." label blinking while a setting waits for a control.
+fn waiting_label(ui: &mut egui::Ui) {
+    let alpha = crate::midi_learn::blink(ui.input(|i| i.time));
+    let color = crate::theme::MODULATION.gamma_multiply(alpha);
+    ui.label(RichText::new(projekt_i18n::t!("midi_learn.waiting")).strong().color(color));
+    ui.ctx().request_repaint();
+}
+
+/// True if "Learn MIDI" can bind the binding key `key` of a parameter of type `kind` to a
+/// single MIDI control: a scalar (float, integer) or one colour component (`c1.g`). A whole
+/// vector or colour cannot follow a single control: it is learnt component by component.
+pub fn is_learnable(kind: ParamKind, key: &str) -> bool {
+    match kind {
+        ParamKind::Float | ParamKind::Int => true,
+        ParamKind::Color => projekt_graph::split_binding_key(key).1.is_some(),
+        _ => false,
+    }
+}
+
+/// Right-click menu of a setting: "Learn MIDI" (disabled, with an explanation, when the setting
+/// cannot follow a single control) and, when it reads a MIDI node, "Forget MIDI".
+fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, p: &ParamDef, is_midi: bool) {
+    crate::theme::menu_padding(ui);
+    let key = p.id.as_str();
+    if !is_learnable(p.type_, key) {
+        ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("midi_learn.menu.learn")))
+            .on_disabled_hover_text(projekt_i18n::t!("midi_learn.menu.whole_vector"));
+    } else if ui.button(projekt_i18n::t!("midi_learn.menu.learn")).clicked() {
+        let ctx = ui.ctx().clone();
+        learn.arm(Some((n, key.to_string())), move || ctx.request_repaint());
+        ui.close();
+    }
+    if is_midi && ui.button(projekt_i18n::t!("midi_learn.menu.forget")).clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(forget_id(), (n.0, key.to_string())));
+        ui.close();
+    }
+}
+
+fn forget_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_midi_forget")
+}
+
+/// Setting the user asked to forget MIDI for this frame, if any (to unbind).
+pub fn take_forget(ctx: &egui::Context) -> Option<(NodeId, String)> {
+    ctx.data_mut(|d| d.remove_temp::<(u64, String)>(forget_id())).map(|(n, k)| (NodeId(n), k))
+}
+
 /// Binding row under a parameter's control. Returns any error message.
-pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64) -> Option<String> {
+pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
     let mut error = None;
     let existing = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).cloned();
+    let waiting = learn.is_waiting_for(n, &p.id);
+    if waiting && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        learn.cancel();
+    }
     let Some(mut l) = existing else {
-        ui.horizontal(|ui| {
+        let row = ui.horizontal(|ui| {
             ui.menu_button(projekt_i18n::t!("binding.title"), |ui| {
                 crate::theme::menu_padding(ui);
                 let sources = sources(h.graph(), n);
@@ -166,7 +218,11 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
                     });
                 }
             });
+            if waiting {
+                waiting_label(ui);
+            }
         });
+        row.response.context_menu(|ui| learn_menu(ui, learn, n, p, false));
         return error;
     };
 
@@ -174,10 +230,18 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
     let source_absent = g.node(l.source).is_none();
     let mut a_change = false;
     let mut unlink = false;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    let is_midi = crate::midi_learn::is_midi_binding(g, &l);
+    let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             crate::theme::icon_modulation(ui, crate::theme::MODULATION);
             ui.label(RichText::new(projekt_i18n::t!("binding.modulated")).strong().color(crate::theme::MODULATION));
+            if is_midi {
+                let text = crate::midi_learn::indicator(&l).map_or_else(|| "MIDI".to_string(), |t| format!("MIDI {t}"));
+                ui.label(RichText::new(text).small().color(crate::theme::MODULATION)).on_hover_text(projekt_i18n::t!("midi_learn.indicator_tooltip"));
+            }
+            if waiting {
+                waiting_label(ui);
+            }
             match bound_text(engine, n, &p.id) {
                 Some(t) => ui.monospace(t),
                 None => ui.weak(projekt_i18n::t!("binding.base_value")),
@@ -235,6 +299,7 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
             ui.colored_label(Color32::from_rgb(240, 190, 80), a);
         }
     });
+    frame.response.context_menu(|ui| learn_menu(ui, learn, n, p, is_midi));
     let cmd = if unlink {
         Some(Command::UnbindParam { node: n, param: p.id.clone() })
     } else if a_change {
@@ -273,6 +338,17 @@ mod tests {
 
     fn names(c: &[&str]) -> Vec<String> {
         c.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn learn_midi_is_offered_on_scalars_and_components_only() {
+        assert!(is_learnable(ParamKind::Float, "gain"));
+        assert!(is_learnable(ParamKind::Int, "count"));
+        assert!(is_learnable(ParamKind::Color, "c1.g"));
+        assert!(!is_learnable(ParamKind::Color, "c1"));
+        assert!(!is_learnable(ParamKind::Vec2, "center"));
+        assert!(!is_learnable(ParamKind::Vec3, "position"));
+        assert!(!is_learnable(ParamKind::Bool, "enabled"));
     }
 
     #[test]

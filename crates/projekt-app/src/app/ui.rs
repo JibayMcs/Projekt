@@ -264,6 +264,13 @@ impl App {
                 SourceTransport::Audio => self.transport_audio(ui, &mut actions),
             }
 
+            separator(ui);
+            // Performance view (F10): plays the set in place of the graph editor.
+            let tip = format!("{} (F10)", projekt_i18n::t!("perfview.toggle.tooltip"));
+            let button = egui::Button::new(RichText::new(egui_phosphor::regular::MONITOR_PLAY).size(16.0)).selected(self.performance.active);
+            if ui.add(button).on_hover_text(tip).clicked() {
+                self.performance.toggle(&mut self.panels);
+            }
             // Frame rate and load, on the right.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.indicator_load(ui));
         });
@@ -592,6 +599,19 @@ impl App {
 
     /// Drag and drop: node dragged from the library, files coming from the file manager.
     pub(super) fn handle_drops(&mut self, ctx: &egui::Context) {
+        // The performance view locks the graph: nothing dropped creates a node or opens a project.
+        if self.performance.active {
+            let files = ctx.input(|i| !i.raw.dropped_files.is_empty());
+            let node = egui::DragAndDrop::has_payload_of_type::<DragNode>(ctx) && ctx.input(|i| i.pointer.any_released());
+            if node {
+                egui::DragAndDrop::take_payload::<DragNode>(ctx);
+            }
+            self.pending_drop = None;
+            if files || node {
+                self.notify(Level::Warning, projekt_i18n::t!("perfview.locked.message"));
+            }
+            return;
+        }
         if let Some(p) = ctx
             .input(|i| i.pointer.latest_pos())
             .filter(|p| self.rect_editor.contains(*p))
@@ -720,6 +740,7 @@ impl App {
                 }
                 D::ToggleOutput(n) => actions.push(Act::ToggleOutput(n)),
                 D::FullscreenOutput(n) => actions.push(Act::FullscreenOutput(n)),
+                D::Projectors(n) => actions.push(Act::Projectors(n)),
                 D::PlayerPlayback(n) => {
                     let plays = self.channel_player(n, "playing") > 0.5;
                     actions.push(if plays {

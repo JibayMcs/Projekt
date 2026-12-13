@@ -221,8 +221,8 @@ impl Show {
     }
 }
 
-/// Value between `from` (mix 0) and `to` (mix 1): `Float`, `Vec2`, `Vec3` and `Color` move
-/// linearly; `Int`, `Bool` and `Text` switch at mid-fade (mix 0.5 and over gives `to`). Two
+/// Value between `from` (mix 0) and `to` (mix 1): `Float`, `Vec2`, `Vec3`, `Color` and `Points` of
+/// the same length move linearly (`Points` of different lengths switch at the end of the fade); `Int`, `Bool` and `Text` switch at mid-fade (mix 0.5 and over gives `to`). Two
 /// values of different kinds also switch at mid-fade.
 pub fn interpolate(from: &ParamValue, to: &ParamValue, mix: f32) -> ParamValue {
     let k = if mix.is_nan() { 1.0 } else { mix.clamp(0.0, 1.0) };
@@ -235,6 +235,17 @@ pub fn interpolate(from: &ParamValue, to: &ParamValue, mix: f32) -> ParamValue {
         (ParamValue::Vec2(a), ParamValue::Vec2(b)) => ParamValue::Vec2(each(a, b, lerp)),
         (ParamValue::Vec3(a), ParamValue::Vec3(b)) => ParamValue::Vec3(each(a, b, lerp)),
         (ParamValue::Color(a), ParamValue::Color(b)) => ParamValue::Color(each(a, b, lerp)),
+        (ParamValue::Points(a), ParamValue::Points(b)) if a.len() == b.len() => {
+            ParamValue::Points(a.iter().zip(b).map(|(a, b)| each(a, b, lerp)).collect())
+        }
+        // Lists of different lengths cannot be matched point to point: switch at the end.
+        (ParamValue::Points(_), ParamValue::Points(_)) => {
+            if k < 1.0 {
+                from.clone()
+            } else {
+                to.clone()
+            }
+        }
         _ => {
             if k < 0.5 {
                 from.clone()
@@ -522,6 +533,12 @@ mod tests {
         assert_eq!(interpolate(&Float(0.0), &Float(2.0), 0.25), Float(0.5));
         assert_eq!(interpolate(&Vec2([0.0, 4.0]), &Vec2([2.0, 0.0]), 0.5), Vec2([1.0, 2.0]));
         assert_eq!(interpolate(&Vec3([0.0; 3]), &Vec3([1.0; 3]), 1.0), Vec3([1.0; 3]));
+    let a = ParamValue::Points(vec![[0.0, 0.0], [1.0, 1.0]]);
+    let b = ParamValue::Points(vec![[1.0, 0.0], [1.0, 0.0]]);
+    assert_eq!(interpolate(&a, &b, 0.5), ParamValue::Points(vec![[0.5, 0.0], [1.0, 0.5]]));
+    let longer = ParamValue::Points(vec![[0.0; 2]; 3]);
+    assert_eq!(interpolate(&a, &longer, 0.9), a);
+    assert_eq!(interpolate(&a, &longer, 1.0), longer);
         assert_eq!(interpolate(&Color([0.0; 4]), &Color([1.0, 0.5, 0.0, 1.0]), 0.5), Color([0.5, 0.25, 0.0, 0.5]));
         // Discrete values switch at mid-fade.
         assert_eq!(interpolate(&Int(1), &Int(5), 0.49), Int(1));

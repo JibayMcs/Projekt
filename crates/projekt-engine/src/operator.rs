@@ -84,6 +84,12 @@ pub trait Operator {
         None
     }
 
+    /// Non-blocking warning of the node, read on every frame (a parameter that was repaired
+    /// to be usable, for example). It is shown next to the warnings of the bindings.
+    fn warning(&self) -> Option<String> {
+        None
+    }
+
     /// RMS level captured before gain, read after each evaluation: `Some` only when the node
     /// captures an open device (silence diagnostic, independent of `gain`). None by default.
     fn captured_level(&self) -> Option<f32> {
@@ -264,6 +270,14 @@ impl<'a> Params<'a> {
         match self.value(id) {
             ParamValue::Vec3(v) => v,
             _ => [0.0; 3],
+        }
+    }
+
+    /// List of points (normalized image coordinates), empty if the parameter is not a list.
+    pub fn points(&self, id: &str) -> Vec<[f32; 2]> {
+        match self.value(id) {
+            ParamValue::Points(v) => v,
+            _ => vec![],
         }
     }
 

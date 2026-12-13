@@ -171,7 +171,7 @@ pub struct ParamSetting {
     pub node: u64,
     /// Id of the parameter (see `describe_node`).
     pub param: String,
-    /// New value: number, boolean, text, or array of 2 / 3 / 4 numbers (vec2, vec3, color).
+    /// New value: number, boolean, text, or array of 2 / 3 / 4 numbers (vec2, vec3, color), or a list of [x, y] pairs for a points parameter (normalized image coordinates, origin top left).
     pub value: Value,
 }
 
@@ -318,6 +318,22 @@ pub struct RecallPresetParams {
     pub curve: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PanelsParams {
+    /// `list`, `add_panel`, `remove_panel`, `add_widget`, `update_widget` or `remove_widget`.
+    pub action: String,
+    /// Id or exact name of the panel (all actions but `list` and `add_panel`).
+    pub panel: Option<Value>,
+    /// Name of the new panel (action `add_panel`).
+    pub name: Option<String>,
+    /// Number of grid columns of the new panel, 1 to 32 (action `add_panel`, default 8).
+    pub columns: Option<u32>,
+    /// Id of the widget (actions `update_widget` and `remove_widget`, see `list`).
+    pub widget_id: Option<u64>,
+    /// The widget (actions `add_widget`, and `update_widget` where it replaces the whole widget).
+    pub widget: Option<crate::McpWidget>,
+}
+
 /// Change of one phrase of a subtitle file.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubtitleEditParams {
@@ -388,6 +404,20 @@ pub struct SceneParams {
     pub light: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectorsParams {
+    /// Id of the texture node to project (its first texture output is split).
+    pub source: u64,
+    /// Number of projectors, 2 to 8.
+    pub count: usize,
+    /// `horizontal` (default) or `vertical`.
+    pub orientation: Option<String>,
+    /// Overlap between neighbours, as a fraction of a projector image (default 0.15, at most 0.5).
+    pub overlap: Option<f32>,
+    /// Output screen of each projector (default: 1, 2, 3...; 0 means no chosen screen). Its length must equal `count`.
+    pub screens: Option<Vec<i32>>,
+}
+
 #[tool_router]
 impl Tools {
     #[tool(
@@ -405,7 +435,7 @@ impl Tools {
                 "remove_node": {"node": "id or ref"},
                 "connect": {"from": {"node": "id or ref", "port": "output"}, "to": {"node": "id or ref", "port": "input"}},
                 "disconnect": "same as connect",
-                "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color)"},
+                "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color), or [[x, y], ...] for a points parameter"},
                 "bind_modulation": {"node": "id or ref", "param": "id", "source": "id or ref of a Channels node", "channel": "name", "scale": 1.0, "offset": 0.0, "range": "optional [min, max]"},
                 "unbind_modulation": {"node": "id or ref", "param": "id"},
                 "move_node": {"node": "id or ref", "position": "[x, y]"},
@@ -999,6 +1029,74 @@ impl Tools {
     }
 
     #[tool(
+        name = "panels",
+        description = "Control panels: pages of widgets (faders, knobs, buttons, toggles, XY pads, preset pads, cue GO and back buttons, labels) laid out on a grid, to drive the project live without the node editor. Each change is one undoable step. Actions: {\"action\": \"list\"} (panels, widgets, and for each widget `target_status`: `present`, `none`, or `missing` when its node, parameter or preset was removed: the widget stays in place and can be rebound or removed); {\"action\": \"add_panel\", \"name\": \"Live\", \"columns\": 8}; {\"action\": \"remove_panel\", \"panel\": \"Live\"} (id or name); {\"action\": \"add_widget\", \"panel\": 1, \"widget\": {\"kind\": \"fader\", \"label\": \"Speed\", \"cell\": [0, 0], \"span\": [1, 3], \"target\": {\"node\": 4, \"param\": \"speed\"}}}; {\"action\": \"update_widget\", \"panel\": 1, \"widget_id\": 2, \"widget\": {...}} (the given widget REPLACES the whole widget: send every field you keep, as read from `list`); {\"action\": \"remove_widget\", \"panel\": 1, \"widget_id\": 2}. Widget kinds: fader, fader_horizontal, knob, button (momentary: 1 while held), toggle, xy (a Vec2 parameter), preset_pad (target {\"preset\": id}), cue_go, cue_back, label. Controls target {\"node\", \"param\", \"component\"?} (component 0 to 3 picks one value of a vector or color). `midi` {\"device\"?, \"channel\": 1 to 16, \"kind\": \"cc\" or \"note\", \"number\": 0 to 127} fires a pad or a GO from a controller. A widget must fit in the panel's columns (cell x + span width <= columns); widgets may overlap."
+    )]
+    async fn panels(&self, Parameters(p): Parameters<PanelsParams>) -> CallToolResult {
+        let graph = match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => e.graph,
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        if p.action == "list" {
+            return json_ok(crate::panels_json(&graph));
+        }
+        if p.action == "add_panel" {
+            let Some(name) = p.name else { return text_error("action `add_panel` expects `name`") };
+            let id = graph.next_panel_id();
+            let columns = p.columns.unwrap_or(8);
+            return match self.ask(Request::Apply(vec![McpCommand::AddPanel { name, columns }])).await {
+                Ok(Response::Apply(Ok(r))) => json_ok(json!({ "applied": true, "panel": id.0, "revision": r.revision })),
+                Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+                Ok(_) => unexpected(),
+                Err(m) => text_error(m),
+            };
+        }
+        let found = match &p.panel {
+            Some(Value::Number(n)) => n.as_u64().and_then(|id| graph.panel(projekt_graph::PanelId(id))),
+            Some(Value::String(name)) => graph.panels().iter().find(|x| x.name == *name),
+            _ => return text_error("this action expects `panel`, an id or a name (see action `list`)"),
+        };
+        let Some(panel) = found else { return text_error("panel not found (see action `list`)") };
+        let panel = panel.id.0;
+        let widget_id = p.widget_id;
+        let command = match p.action.as_str() {
+            "remove_panel" => McpCommand::RemovePanel { panel },
+            "add_widget" => match p.widget {
+                Some(widget) => McpCommand::AddWidget { panel, widget },
+                None => return text_error("action `add_widget` expects `widget`"),
+            },
+            "update_widget" => match (widget_id, p.widget) {
+                (Some(id), Some(widget)) => McpCommand::UpdateWidget { panel, id, widget },
+                _ => return text_error("action `update_widget` expects `widget_id` and `widget`"),
+            },
+            "remove_widget" => match widget_id {
+                Some(id) => McpCommand::RemoveWidget { panel, id },
+                None => return text_error("action `remove_widget` expects `widget_id`"),
+            },
+            other => {
+                return text_error(format!(
+                    "unknown action \"{other}\": list, add_panel, remove_panel, add_widget, update_widget or remove_widget"
+                ));
+            }
+        };
+        let new_widget = graph.next_widget_id();
+        let adds_widget = matches!(command, McpCommand::AddWidget { .. });
+        match self.ask(Request::Apply(vec![command])).await {
+            Ok(Response::Apply(Ok(r))) => {
+                let mut v = json!({ "applied": true, "revision": r.revision });
+                if adds_widget {
+                    v["widget_id"] = json!(new_widget.0);
+                }
+                json_ok(v)
+            }
+            Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
         name = "create_preset",
         description = "Captures the current parameter values of nodes as a new preset (a component brings all the nodes it contains), optionally adding a cue that recalls it at the end of the cue list. One undoable step. Example: {\"name\": \"Calme\", \"nodes\": [4, 7], \"cue_fade\": 3, \"cue_curve\": \"smooth\"}. Returns the id of the preset."
     )]
@@ -1030,7 +1128,7 @@ impl Tools {
 
     #[tool(
         name = "recall_preset",
-        description = "Plays the cue list or recalls a preset, with its fade: numbers, vectors and colors move from their current value to the preset's, integers, toggles and texts switch at mid-fade. The target values are written at once as one undoable step (undo also stops the fade). Actions: {\"action\": \"next\"} (GO), {\"action\": \"previous\"}, {\"action\": \"cue\", \"cue\": 2}, {\"action\": \"preset\", \"preset\": \"Calme\", \"fade\": 4, \"curve\": \"smooth\"} (a preset outside the cue list, by id or name)."
+        description = "Plays the cue list or recalls a preset, with its fade: numbers, vectors, colors and point lists of the same length move from their current value to the preset's, integers, toggles and texts switch at mid-fade (point lists of different lengths, at the end). The target values are written at once as one undoable step (undo also stops the fade). Actions: {\"action\": \"next\"} (GO), {\"action\": \"previous\"}, {\"action\": \"cue\", \"cue\": 2}, {\"action\": \"preset\", \"preset\": \"Calme\", \"fade\": 4, \"curve\": \"smooth\"} (a preset outside the cue list, by id or name)."
     )]
     async fn recall_preset(&self, Parameters(p): Parameters<RecallPresetParams>) -> CallToolResult {
         let request = match p.action.as_str() {
@@ -1069,6 +1167,35 @@ impl Tools {
             Ok(Response::Cue(Ok(v))) => json_ok(v),
             Ok(Response::Cue(Err(m))) => text_error(m),
             Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "projectors",
+        description = "Multi-projector assistant: from a texture node, builds in one go a \"Projectors\" component with, for each of `count` projectors (2 to 8) side by side with an overlap, a texture.crop (its slice of the big image), a texture.edge_blend (fade on the inner sides only), a texture.grid_warp (3x3, for alignment) and an output.screen on the chosen screen. A single batch, undone by one undo. Returns the component id and the id of each projector's nodes. Example: {\"source\": 3, \"count\": 2, \"overlap\": 0.15, \"screens\": [1, 2]}."
+    )]
+    async fn projectors(&self, Parameters(p): Parameters<ProjectorsParams>) -> CallToolResult {
+        match build_projectors(&p) {
+            Ok(commands) => match self.ask(Request::Apply(commands)).await {
+                Ok(Response::Apply(Ok(r))) => {
+                    let id = |name: &str| r.created_ids.iter().find(|c| c.ref_.as_deref() == Some(name)).map(|c| c.id);
+                    let chains: Vec<Value> = (0..p.count)
+                        .map(|i| {
+                            json!({
+                                "crop": id(&format!("crop{i}")),
+                                "edge_blend": id(&format!("blend{i}")),
+                                "grid_warp": id(&format!("warp{i}")),
+                                "output": id(&format!("screen{i}")),
+                            })
+                        })
+                        .collect();
+                    json_ok(json!({"applied": true, "component": id("component"), "projectors": chains, "revision": r.revision}))
+                }
+                Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+                Ok(_) => unexpected(),
+                Err(m) => text_error(m),
+            },
             Err(m) => text_error(m),
         }
     }
@@ -1290,6 +1417,56 @@ fn build_scene(p: &SceneParams) -> Result<Vec<McpCommand>, String> {
         cmds.push(connect(&transform, "output", &material, "geometry"));
         cmds.push(connect(&material, "output", "render", &format!("object{}", i + 1)));
     }
+    Ok(cmds)
+}
+
+/// Batch of commands of the multi-projector chain (see `projectors`): the nodes carry a `ref`
+/// (`crop{i}`, `blend{i}`, `warp{i}`, `screen{i}`, `component`).
+fn build_projectors(p: &ProjectorsParams) -> Result<Vec<McpCommand>, String> {
+    use projekt_graph::projectors::{DEFAULT_OVERLAP, Orientation, slices};
+    let orientation = match p.orientation.as_deref() {
+        None => Orientation::Horizontal,
+        Some(s) => Orientation::parse(s).ok_or_else(|| format!("unknown orientation: {s} (horizontal or vertical)"))?,
+    };
+    let tiles = slices(p.count, p.overlap.unwrap_or(DEFAULT_OVERLAP), orientation)?;
+    let screens = match &p.screens {
+        Some(s) if s.len() != p.count => return Err(format!("screens must list {} screens (got {})", p.count, s.len())),
+        Some(s) => s.clone(),
+        None => (1..=p.count as i32).collect(),
+    };
+    let source = McpNode::Id(p.source);
+    let link = |from: McpNode, to: &str| McpCommand::Connect {
+        from: McpPort { node: from, port: "output".into() },
+        to: McpPort { node: McpNode::Ref(to.into()), port: "input".into() },
+    };
+    let sides = |v: [f32; 4]| ["left", "right", "top", "bottom"].into_iter().zip(v).map(|(k, x)| (k, json!(x))).collect::<Vec<_>>();
+    let mut cmds = Vec::new();
+    let mut refs = Vec::new();
+    for (i, (tile, screen)) in tiles.iter().zip(&screens).enumerate() {
+        let n = i + 1;
+        let y = 200.0 * i as f32;
+        let (crop, blend, warp, out) = (format!("crop{i}"), format!("blend{i}"), format!("warp{i}"), format!("screen{i}"));
+        for (kind, r, x, name, params) in [
+            ("texture.crop", &crop, 0.0, projekt_i18n::t!("projectors.crop_name", n = n), sides(tile.crop)),
+            ("texture.edge_blend", &blend, 280.0, projekt_i18n::t!("projectors.blend_name", n = n), sides(tile.blend)),
+            ("texture.grid_warp", &warp, 560.0, projekt_i18n::t!("projectors.warp_name", n = n), vec![]),
+            ("output.screen", &out, 840.0, projekt_i18n::t!("projectors.screen_name", n = n), vec![("screen", json!(screen))]),
+        ] {
+            cmds.push(McpCommand::AddNode {
+                kind: kind.into(),
+                position: [x, y],
+                name: Some(name),
+                ref_: Some(r.clone()),
+                params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            });
+            refs.push(McpNode::Ref(r.clone()));
+        }
+        cmds.push(link(source.clone(), &crop));
+        cmds.push(link(McpNode::Ref(crop), &blend));
+        cmds.push(link(McpNode::Ref(blend), &warp));
+        cmds.push(link(McpNode::Ref(warp), &out));
+    }
+    cmds.push(McpCommand::Group { nodes: refs, name: Some(projekt_i18n::t!("projectors.component_name")), ref_: Some("component".into()) });
     Ok(cmds)
 }
 

@@ -17,6 +17,8 @@ mod registry;
 pub mod arrange;
 pub mod hands;
 pub mod resolution;
+pub mod panel;
+pub mod projectors;
 pub mod show;
 mod types;
 
@@ -33,9 +35,10 @@ pub use error::GraphError;
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
 pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, MAX_NUMBERED_INPUTS};
+pub use panel::{MidiKind, MidiTrigger, Panel, PanelId, TargetStatus, Widget, WidgetId, WidgetKind, WidgetTarget};
 pub use show::{Cue, FadeCurve, Preset, PresetId, PresetValues, Show, interpolate};
 pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};
-pub use types::{ParamDef, ParamKind, PathKind, ParamValue, PortType, color_component_key, hash_param_map, hash_params, split_binding_key};
+pub use types::{ParamDef, ParamKind, PathKind, ParamValue, PortType, color_component_key, hash_param_map, hash_params, regular_grid, resample_grid, split_binding_key};
 
 /// Re-exported for [`define_node!`]: crates that declare nodes do not depend on it.
 #[doc(hidden)]

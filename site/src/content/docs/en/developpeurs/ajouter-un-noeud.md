@@ -67,7 +67,7 @@ What `NodeKindDef` offers:
 - `.structural()`: reserved for nodes that organize the graph without computing anything
   (component, component input and output). They have no operator.
 
-Value types: `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (linear RGBA), `Text`.
+Value types: `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (linear RGBA), `Text`, `Points` (list of normalized `[x, y]` points, origin at the top left; `max_points` limits their count).
 
 ### Resolution and format: nothing to do
 

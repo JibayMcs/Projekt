@@ -118,6 +118,8 @@ enum Act {
     /// Screen of an output: 0 = the window's own, n = n-th detected screen.
     ChooseScreen(NodeId, i32),
     Redetect,
+    /// Opens the multi-projector assistant for a texture node.
+    Projectors(NodeId),
     Group,
     Ungroup,
     /// Arranges the selection, or the displayed level if nothing is selected (Ctrl+R).
@@ -153,6 +155,39 @@ enum Act {
     Library,
     /// Shows the project tree (Ctrl+E).
     TreeDisplayed,
+}
+
+impl Act {
+    /// True if the action edits the graph, or replaces the project: refused in the performance view.
+    fn changes_structure(&self) -> bool {
+        matches!(
+            self,
+            Act::New
+                | Act::Open
+                | Act::OpenRecent(_)
+                | Act::Undo
+                | Act::Redo
+                | Act::Group
+                | Act::Ungroup
+                | Act::Arrange
+                | Act::Import(_)
+                | Act::ImportFile
+                | Act::Resolution(_)
+                | Act::Cut
+                | Act::Paste
+                | Act::Duplicate
+                | Act::Wrap
+                | Act::AddComment(_)
+                | Act::AddNode(_)
+                | Act::Projectors(_)
+        )
+    }
+}
+
+/// The mapping mode writes the graph (handles, arrows, undo in the output window): it is off while
+/// the performance view locks the graph.
+fn mapping_allowed(performance_active: bool) -> bool {
+    !performance_active
 }
 
 const PROJECT_EXTENSION: &str = "projekt";
@@ -212,6 +247,8 @@ struct ComponentDialog {
 }
 
 pub struct App {
+    /// MIDI Learn service (right-click on a setting > "Learn MIDI").
+    midi_learn: crate::midi_learn::MidiLearn,
     rs: RenderState,
     config: Configuration,
     /// Edited document: the open project, or the file of the scene loaded by the Master.
@@ -253,6 +290,8 @@ pub struct App {
     subtitles: crate::subtitles_editor::Editors,
     /// Framing window of the 3D cameras (flight, orbit, viewpoints, keys).
     framing: crate::framing::Framing,
+    /// Mapping mode on an output window (handles over the image, never in the image).
+    mapping: crate::mapping::Mapping,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -304,6 +343,8 @@ pub struct App {
     outputs: BTreeMap<NodeId, WindowOutput>,
     screens: Vec<Screen>,
     component_dialog: Option<ComponentDialog>,
+    /// Multi-projector assistant dialog.
+    projectors: crate::projectors::ProjectorsDialog,
     /// Name being typed in the panel (node, text), applied on focus loss.
     renaming: Option<(NodeId, String)>,
     /// Frame everything as soon as the editor is displayed (at launch, after a level change).
@@ -386,6 +427,10 @@ pub struct App {
     rect_source_audio: Option<Rect>,
     /// Presets and cues: player and window.
     cues: crate::cues_panel::CuePanel,
+    /// Control panels: window, edit and play.
+    panels: crate::panels::PanelsWindow,
+    /// Performance view (F10): plays the set in place of the graph editor.
+    performance: crate::performance_view::PerformanceView,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
 }
@@ -466,8 +511,11 @@ impl App {
             .and_then(|v| PreviewMode::from_name(&v))
             .or_else(|| config.mode_preview().and_then(|v| PreviewMode::from_name(&v)))
             .unwrap_or_default();
+        let mut panels = crate::panels::PanelsWindow::default();
+        let performance = crate::performance_view::PerformanceView::restore(config.performance_view(), &mut panels);
         Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
+            midi_learn: Default::default(),
             rs,
             config,
             project,
@@ -510,6 +558,7 @@ impl App {
             code_windows: CodeWindows::default(),
             subtitles: Default::default(),
             framing: Default::default(),
+            mapping: Default::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -544,6 +593,7 @@ impl App {
             outputs: BTreeMap::new(),
             screens: screens::detect(),
             component_dialog: None,
+            projectors: Default::default(),
             renaming: None,
             frame_all: true,
             framing_auto: None,
@@ -558,6 +608,8 @@ impl App {
             window_ableton: false,
             window_performance: false,
             cues: Default::default(),
+            panels,
+            performance,
             show_costs: true,
             ableton_edit: None,
             ableton_browse: None,
@@ -883,6 +935,8 @@ impl App {
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
         self.cues.reset();
+        self.panels.reset();
+        self.performance.reset();
         self.previews.clear(&self.rs);
         // Another document: its revisions, node ids and pins have nothing to do with the last one's.
         self.content = (u64::MAX, 0);
@@ -1052,8 +1106,18 @@ impl App {
 
     /// Ableton indicator of the status bar; a click opens the slots and scenes window.
     fn indicator_ableton(&mut self, ui: &mut egui::Ui) {
+        let (text, color, hover) = self.ableton_state();
+        let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
+        let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
+        if response.clicked() {
+            self.window_ableton = !self.window_ableton;
+        }
+    }
+
+    /// State of Projekt Link (Ableton): text, colour and tooltip (status bar, performance view).
+    fn ableton_state(&self) -> (String, Color32, String) {
         let gray = Color32::GRAY;
-        let (text, color, hover) = match (&self.binding, self.engine.ableton()) {
+        match (&self.binding, self.engine.ableton()) {
             (None, _) => (
                 projekt_i18n::t!("ableton.status.unavailable"),
                 Color32::from_rgb(230, 120, 120),
@@ -1065,11 +1129,47 @@ impl App {
                 (master::summary_text(&r), color, projekt_i18n::t!("ableton.status.click_tooltip"))
             }
             (Some(_), None) => (projekt_i18n::t!("ableton.status.waiting_link"), gray, String::new()),
+        }
+    }
+
+    /// Draws the performance view in the central area and applies what it asks.
+    fn show_performance(&mut self, ui: &mut egui::Ui) {
+        let outputs: Vec<(NodeId, String)> = {
+            let g = self.project.history.graph();
+            self.nodes_output().into_iter().map(|n| (n, g.path(n).unwrap_or_default())).collect()
         };
-        let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
-        let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
-        if response.clicked() {
-            self.window_ableton = !self.window_ableton;
+        let gpu_ms = if self.engine.gpu_timing_available() { self.engine.gpu_frame().map(|d| d.as_secs_f32() * 1000.0) } else { None };
+        let (text, color, _) = self.ableton_state();
+        let info = crate::performance_view::Indicators { fps: self.fps, gpu_ms, ableton: (text, color) };
+        let previews = &self.previews;
+        let texture = |n: NodeId| previews.id(n);
+        let mut env = crate::performance_view::Env {
+            history: &mut self.project.history,
+            engine: &self.engine,
+            cues: &mut self.cues,
+            panels: &mut self.panels,
+            learn: &mut self.midi_learn,
+            gesture: self.gesture,
+            black: &mut self.remote.black,
+            outputs: &outputs,
+            texture: &texture,
+            info: &info,
+        };
+        let outcome = self.performance.show(ui, &mut env);
+        for e in outcome.errors {
+            self.report(e);
+        }
+        if outcome.leave {
+            self.performance.toggle(&mut self.panels);
+        }
+    }
+
+    /// Writes the state of the performance view to the preferences when it changed.
+    fn remember_performance(&mut self) {
+        if let Some(state) = self.performance.changed(&self.panels)
+            && let Err(e) = self.config.remember_performance_view(&state)
+        {
+            self.report(e);
         }
     }
 
@@ -1389,6 +1489,11 @@ impl App {
     // ---------------------------------------------------------------- actions
 
     fn run(&mut self, ctx: &egui::Context, act: Act) {
+        // The performance view's padlock: nothing that changes the graph (or replaces the project) runs.
+        if self.performance.active && act.changes_structure() {
+            self.notify(Level::Warning, projekt_i18n::t!("perfview.locked.message"));
+            return;
+        }
         match act {
             Act::New => self.request_replacement(Replacement::New),
             Act::OpenRecent(path) => self.request_replacement(Replacement::Open(path)),
@@ -1407,18 +1512,8 @@ impl App {
                 self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
             }
             Act::SaveUnder => self.ask_save_project(None),
-            Act::Undo => {
-                self.send_code(true);
-                if let Err(e) = self.project.history.undo() {
-                    self.report(e.to_string());
-                }
-            }
-            Act::Redo => {
-                self.send_code(true);
-                if let Err(e) = self.project.history.redo() {
-                    self.report(e.to_string());
-                }
-            }
+            Act::Undo => self.undo_now(),
+            Act::Redo => self.redo_now(),
             Act::ToggleOutput(n) => {
                 let f = self.outputs.entry(n).or_default();
                 f.open = !f.open;
@@ -1450,6 +1545,7 @@ impl App {
                 }
             }
             Act::Redetect => self.screens = screens::detect(),
+            Act::Projectors(n) => self.projectors.open(n, self.screens.len()),
             Act::Group => self.group_selection(),
             Act::Ungroup => self.ungroup(),
             Act::Arrange => self.arrange(),
@@ -1996,6 +2092,8 @@ impl App {
                     .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
                 ui.checkbox(&mut self.cues.open, projekt_i18n::t!("menu.view.cues_panel.label"))
                     .on_hover_text(projekt_i18n::t!("menu.view.cues_panel.tooltip"));
+                ui.checkbox(&mut self.panels.open, projekt_i18n::t!("menu.view.panels.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.panels.tooltip"));
                 ui.separator();
                 for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
                     if ui.button(t).clicked() {
@@ -2095,6 +2193,22 @@ impl App {
                 }
                 if ui.button(projekt_i18n::t!("menu.component.import")).clicked() {
                     actions.push(Act::ImportFile);
+                    ui.close();
+                }
+            });
+            ui.menu_button(projekt_i18n::t!("menu.projection.title"), |ui| {
+                theme::menu_padding(ui);
+                let g = self.project.history.graph();
+                let source = self.nodes_selected().into_iter().find(|n| {
+                    g.outputs_of(*n).iter().any(|p| p.type_ == PortType::Texture)
+                });
+                if ui
+                    .add_enabled(source.is_some(), egui::Button::new(projekt_i18n::t!("menu.projection.multi_projector")))
+                    .on_hover_text(projekt_i18n::t!("menu.projection.multi_projector_tooltip"))
+                    .clicked()
+                    && let Some(n) = source
+                {
+                    actions.push(Act::Projectors(n));
                     ui.close();
                 }
             });
@@ -2486,27 +2600,62 @@ impl App {
         self.fixed.filter(|f| g.node(*f).is_some()).or_else(|| self.selection.last().copied().filter(|n| g.node(*n).is_some()))
     }
 
-    fn viewer(&self, ui: &mut egui::Ui) {
-        let Some(n) = self.selection.last().copied() else {
+    fn viewer(&mut self, ui: &mut egui::Ui) {
+        // Mapping mode on the viewer: it shows the output being aligned, with its handles.
+        let mapped = self
+            .mapping
+            .active_output()
+            .filter(|o| mapping_allowed(self.performance.active) && self.mapping.shows_on(*o, crate::mapping::Surface::Viewer));
+        let Some(n) = mapped.or_else(|| self.selection.last().copied()) else {
+            ui.horizontal(|ui| self.viewer_mapping_button(ui));
             ui.centered_and_justified(|ui| ui.label(projekt_i18n::t!("panel.viewer.select_node")));
             return;
         };
         let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
-        ui.label(egui::RichText::new(name).strong());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(name).strong());
+            self.viewer_mapping_button(ui);
+        });
         if let Some(e) = self.engine.error(n) {
             ui.colored_label(Color32::from_rgb(255, 130, 130), e);
         }
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+        let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
+        let image = adjust(area, l as f32 / h as f32);
         match self.previews.id(n) {
             Some(t) => {
-                let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
-                let r = adjust(area, l as f32 / h as f32);
-                ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                ui.painter().image(t, image, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
                 ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, projekt_i18n::t!("panel.viewer.no_texture"), egui::FontId::proportional(14.0), Color32::GRAY);
             }
+        }
+        // Same handles and controls as on the output window, over the image (letterbox excluded).
+        // The keys belong to the mode only while no text field has the keyboard.
+        if mapped.is_some() {
+            let keyboard = !ui.ctx().egui_wants_keyboard_input() && !self.code_windows.typing() && !self.framing.captures_keyboard();
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+            let out = self.mapping.show(ui, area, image, (l, h), &mut self.project.history, keyboard);
+            for e in out.errors {
+                self.report(e);
+            }
+            if out.quit {
+                self.mapping.stop();
+            }
+        }
+    }
+
+    /// The viewer's button: puts the mapping handles on the viewer image, or leaves the mode.
+    fn viewer_mapping_button(&mut self, ui: &mut egui::Ui) {
+        let on = self.mapping.active_output().is_some_and(|o| self.mapping.shows_on(o, crate::mapping::Surface::Viewer));
+        let enabled = mapping_allowed(self.performance.active) && (on || !self.nodes_output().is_empty());
+        let clicked = ui
+            .add_enabled(enabled, egui::Button::selectable(on, projekt_i18n::t!("mapping.button")))
+            .on_hover_text(projekt_i18n::t!("mapping.button_tooltip"))
+            .clicked();
+        if clicked {
+            self.toggle_mapping_viewer();
         }
     }
 
@@ -2807,7 +2956,7 @@ impl App {
                     };
                     if let Some(mut new) = new {
                         relativize_value(p, &mut new, self.engine.project_folder());
-                        if let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture) {
+                        if let Err(e) = sync::set_param(&mut self.project.history, n, &p.id, new, self.gesture) {
                             errors.push(e);
                         }
                     }
@@ -2819,6 +2968,16 @@ impl App {
                         }
                         ui.add_space(4.0);
                     }
+                    // Right click on a setting: "Add to panel" (the binding row has its own menu).
+                    if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some() {
+                        let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
+                        if ui.rect_contains_pointer(rect)
+                            && ui.input(|i| i.pointer.secondary_clicked())
+                            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+                        {
+                            self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
+                        }
+                    }
                     if binding::is_bindable(p) {
                         if matches!(p.type_, projekt_graph::ParamKind::Color) && !node.bindings.contains_key(&p.id) {
                             // Colour: one binding per component (R, G, B, A). A binding on the whole colour
@@ -2828,13 +2987,13 @@ impl App {
                                 component.id = projekt_graph::color_component_key(&p.id, i);
                                 let e = ui.horizontal(|ui| {
                                     ui.label(letter);
-                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture)
+                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture, &mut self.midi_learn)
                                 });
                                 errors.extend(e.inner);
                                 drop_row(ui, n, &component.id, e.response.rect);
                             }
                         } else {
-                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture) {
+                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture, &mut self.midi_learn) {
                                 errors.push(e);
                             }
                             let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
@@ -3437,9 +3596,83 @@ impl App {
         }
     }
 
+    /// Flushes pending code edits, then undoes one revision (shared by the actions and the output window).
+    fn undo_now(&mut self) {
+        self.send_code(true);
+        if let Err(e) = self.project.history.undo() {
+            self.report(e.to_string());
+        }
+    }
+
+    /// Flushes pending code edits, then redoes one revision.
+    fn redo_now(&mut self) {
+        self.send_code(true);
+        if let Err(e) = self.project.history.redo() {
+            self.report(e.to_string());
+        }
+    }
+
+    /// Key M in the output window of `output`: enters the mapping mode with the handles on that
+    /// window (taking them from the viewer if they were there), or leaves it.
+    fn toggle_mapping(&mut self, output: NodeId) {
+        if !mapping_allowed(self.performance.active) {
+            return;
+        }
+        if self.mapping.shows_on(output, crate::mapping::Surface::Output) {
+            self.mapping.stop();
+            return;
+        }
+        self.mapping.start(self.project.history.graph(), output, &self.selection, crate::mapping::Surface::Output);
+    }
+
+    /// Viewer button: enters the mapping mode with the handles on the viewer image, or leaves it.
+    /// The output aligned: the one already in the mode, else the open output window, else the first output.
+    fn toggle_mapping_viewer(&mut self) {
+        if !mapping_allowed(self.performance.active) {
+            return;
+        }
+        let current = self.mapping.active_output();
+        if current.is_some_and(|o| self.mapping.shows_on(o, crate::mapping::Surface::Viewer)) {
+            self.mapping.stop();
+            return;
+        }
+        let nodes = self.nodes_output();
+        let Some(n) = current
+            .filter(|o| nodes.contains(o))
+            .or_else(|| nodes.iter().copied().find(|n| self.outputs.get(n).is_some_and(|f| f.open)))
+            .or_else(|| nodes.first().copied())
+        else {
+            return;
+        };
+        self.mapping.start(self.project.history.graph(), n, &self.selection, crate::mapping::Surface::Viewer);
+    }
+
+    /// Runs the actions of the performance view keys (F10, GO, Back, pads, black).
+    fn run_performance_keys(&mut self, actions: &[crate::performance_view::keys::Action]) {
+        for a in actions {
+            match *a {
+                crate::performance_view::keys::Action::Toggle => self.performance.toggle(&mut self.panels),
+                other => {
+                    if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, self.remote.black) {
+                        self.report(e);
+                    }
+                }
+            }
+        }
+    }
+
     /// One window per open output node, each fullscreen on the screen chosen
     /// by its `screen` parameter (index of winit's `available_monitors()`).
-    fn show_outputs(&mut self, ctx: &egui::Context) {
+    /// `main_keys`: the performance view actions already run from the main window this frame; the
+    /// keys pressed while an output window has the focus run the same actions, once.
+    fn show_outputs(&mut self, ctx: &egui::Context, main_keys: &[crate::performance_view::keys::Action]) {
+        let performance_active = self.performance.active;
+        let framing_keys = self.framing.captures_keyboard();
+        let mut output_keys = Vec::new();
+        // Entering the performance view ends a mapping in progress: the outputs are only shown there.
+        if !mapping_allowed(self.performance.active) {
+            self.mapping.stop();
+        }
         let black = self.remote.black;
         self.channel_input.begin_output();
         let nodes = self.nodes_output();
@@ -3456,14 +3689,32 @@ impl App {
                 builder.monitor = self.screen_of(n);
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
+            let (mut map_toggle, mut errors) = (false, Vec::new());
+            let (mut undo_asked, mut redo_asked) = (false, false);
+            let mapping_here = self.mapping.shows_on(n, crate::mapping::Surface::Output);
+            let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
                 let window = ui.max_rect();
+                // Performance view keys pressed while this window has the focus (F10, Space...).
+                if !framing_keys {
+                    let typing = ui.ctx().egui_wants_keyboard_input();
+                    output_keys.extend(crate::performance_view::keys::read(ui.ctx(), performance_active, typing));
+                }
                 ui.ctx().input(|i| {
                     close |= i.viewport().close_requested();
                     toggle |= i.key_pressed(Key::F11);
-                    quit |= f.fullscreen && i.key_pressed(Key::Escape);
+                    // Escape leaves the mapping mode first, not the fullscreen.
+                    quit |= f.fullscreen && !mapping_here && i.key_pressed(Key::Escape);
                     self.channel_input.observe_output(i, i.viewport().focused.unwrap_or(false), window);
                 });
+                // M enters or leaves the mapping mode; Ctrl+Z / Ctrl+Y work in this window while it is on.
+                map_toggle = ui.ctx().input_mut(|i| i.consume_key(Modifiers::NONE, Key::M));
+                if mapping_here {
+                    (redo_asked, undo_asked) = ui.ctx().input_mut(|i| {
+                        let r = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
+                        (r, !r && i.consume_key(Modifiers::COMMAND, Key::Z))
+                    });
+                }
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
                     let area = ui.max_rect();
                     ui.painter().rect_filled(area, 0.0, Color32::BLACK);
@@ -3475,17 +3726,39 @@ impl App {
                     if black > 0.0 {
                         ui.painter().rect_filled(area, 0.0, Color32::from_black_alpha((black * 255.0).round() as u8));
                     }
+                    // Mapping handles: painted by the interface only, never in the texture shared or exported.
+                    if mapping_here && !map_toggle {
+                        let out = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history, true);
+                        errors.extend(out.errors);
+                        map_toggle |= out.quit;
+                    }
                 });
             });
+            for e in errors {
+                self.report(e);
+            }
+            if redo_asked {
+                self.redo_now();
+            } else if undo_asked {
+                self.undo_now();
+            }
+            if map_toggle {
+                self.toggle_mapping(n);
+            }
             let f = self.outputs.entry(n).or_default();
             if close {
                 *f = WindowOutput::default();
+                if self.mapping.shows_on(n, crate::mapping::Surface::Output) {
+                    self.mapping.stop();
+                }
             } else if toggle {
                 f.fullscreen = !f.fullscreen;
             } else if quit {
                 f.fullscreen = false;
             }
         }
+        let output_keys = crate::performance_view::keys::from_outputs(main_keys, &output_keys);
+        self.run_performance_keys(&output_keys);
     }
 }
 
@@ -3580,6 +3853,23 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        // MIDI Learn: the control that moved binds the setting waiting for it; "Forget MIDI" unbinds.
+        // A control heard while the performance view is shown (learn armed before F10) is not bound.
+        if let Some((heard, Some(target))) = self.midi_learn.poll() {
+            let bound = if self.performance.learning_allowed() {
+                crate::midi_learn::finish(&mut self.project.history, &target, &heard)
+            } else {
+                Err(projekt_i18n::t!("midi_learn.locked").to_string())
+            };
+            if let Err(e) = bound {
+                self.report(e);
+            }
+        }
+        if let Some((node, param)) = binding::take_forget(&ctx)
+            && let Err(e) = sync::apply(&mut self.project.history, projekt_graph::Command::UnbindParam { node, param }, None)
+        {
+            self.report(e);
+        }
         // CPU time of the previous frame: interface, tessellation and painting, vsync wait excluded.
         if let Some(seconds) = frame.info().cpu_usage {
             self.frame_times.push(std::time::Duration::from_secs_f32(seconds.max(0.0)));
@@ -3610,7 +3900,9 @@ impl eframe::App for App {
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
         // Keyboard shortcuts.
-        self.subtitles.handle_undo_keys(&ctx);
+        if !self.performance.active {
+            self.subtitles.handle_undo_keys(&ctx);
+        }
         // The framing view has the keyboard: Ctrl slows the flight down, so Ctrl + a flight key
         // (Ctrl+Z, Ctrl+S, Ctrl+Q on AZERTY...) must not undo, save or quit.
         let framing_keys = self.framing.captures_keyboard();
@@ -3618,8 +3910,17 @@ impl eframe::App for App {
         if ctx.options(|o| o.quit_shortcuts != quit_shortcuts) {
             ctx.options_mut(|o| o.quit_shortcuts = quit_shortcuts);
         }
+        // Performance view keys: F10 switches everywhere, the others only in the view and never while
+        // typing. They are taken out of the input first, so Space is GO here and not the pause.
+        let performance_keys = if framing_keys { Vec::new() } else { crate::performance_view::keys::read(&ctx, self.performance.active, typing) };
+        self.run_performance_keys(&performance_keys);
+        self.performance.tick(now, &mut self.remote.black);
+        if self.performance.animating() {
+            ctx.request_repaint();
+        }
         let mut actions = if framing_keys { Vec::new() } else { self.shortcuts(&ctx, typing) };
-        if !typing {
+        // The performance view locks the graph: no deletion, paste or shortcut of the editor.
+        if !typing && !self.performance.active {
             let (delete_pressed, tab) = ctx.input_mut(|i| {
                 let s = i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace);
                 let on_editor = i.pointer.hover_pos().is_some_and(|p| self.rect_editor.contains(p));
@@ -3777,6 +4078,12 @@ impl eframe::App for App {
         for e in self.cues.frame(&mut self.project.history, &mut self.engine) {
             self.report(e);
         }
+        // MIDI triggers of the panels (pads, GO), fired whether the window is open or not.
+        let learning = self.midi_learn.is_waiting();
+        self.panels.monitor_midi(self.performance.active);
+        for e in self.panels.frame(&ctx, &mut self.project.history, &mut self.cues, learning, self.performance.learning_allowed()) {
+            self.report(e);
+        }
         if let Some(o) = self.framing.param_overrides(self.project.history.graph()) {
             self.engine.set_param_overrides(&o);
         }
@@ -3826,19 +4133,25 @@ impl eframe::App for App {
         }
         egui::Panel::top("tools").show(ui, |ui| actions.extend(self.bar_tools(ui)));
         egui::Panel::bottom("state").show(ui, |ui| self.bar_state(ui));
-        if self.mep.left_open {
+        if self.mep.left_open && !self.performance.active {
             let r = egui::Panel::left("tree")
                 .default_size(self.mep.left)
                 .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
                 .show(ui, |ui| actions.extend(self.panel_left(ui)));
             self.mep.left = r.response.rect.width();
         }
-        let r = egui::Panel::right("parameters")
-            .default_size(self.mep.right)
-            .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
-            .show(ui, |ui| self.panel_params(ui));
-        self.mep.right = r.response.rect.width();
+        if !self.performance.active {
+            let r = egui::Panel::right("parameters")
+                .default_size(self.mep.right)
+                .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
+                .show(ui, |ui| self.panel_params(ui));
+            self.mep.right = r.response.rect.width();
+        }
         egui::CentralPanel::default().show(ui, |ui| {
+            if self.performance.active {
+                self.show_performance(ui);
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.tab, Tab::Editor, projekt_i18n::t!("tabs.editor.label"))
                     .on_hover_text(projekt_i18n::t!("tabs.editor.tooltip"));
@@ -3855,7 +4168,11 @@ impl eframe::App for App {
                 Tab::Viewer => self.viewer(ui),
             }
         });
-        if self.tab == Tab::Editor {
+        // The mapping on the viewer ends once the viewer is no longer shown (another tab).
+        if self.tab != Tab::Viewer && self.mapping.active_output().is_some() && self.mapping.surface() == crate::mapping::Surface::Viewer {
+            self.mapping.stop();
+        }
+        if self.tab == Tab::Editor && !self.performance.active {
             let level = self.level();
             let errors =
                 comments::show(&ctx, self.rect_editor, self.transform, &mut self.project.history, &mut self.comments, self.gesture, level);
@@ -3873,19 +4190,36 @@ impl eframe::App for App {
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
-            if !dropped.is_empty() {
+            if !dropped.is_empty() && self.performance.active {
+                self.notify(Level::Warning, projekt_i18n::t!("perfview.locked.message"));
+            } else if !dropped.is_empty() {
                 let origin = self.point_drop(&ctx);
                 let on = ctx.input(|i| i.pointer.latest_pos()).filter(|p| self.rect_editor.contains(*p));
                 self.drop_files(dropped, origin, on);
             }
         }
         self.remember_layout(&ctx);
+        self.remember_performance();
         self.show_window_ableton(&ctx);
         self.show_window_performance(&ctx);
-        {
+        if !self.performance.active {
             let selection = self.nodes_selected();
             let level = self.level();
             for e in self.cues.window(&ctx, &mut self.project.history, &selection, level) {
+                self.report(e);
+            }
+        }
+        if !self.performance.active {
+            let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
+            let mut env = crate::panels::Env {
+                history: &mut self.project.history,
+                engine: &self.engine,
+                cues: &mut self.cues,
+                learn: &mut self.midi_learn,
+                gesture: self.gesture,
+                learn_allowed: self.performance.learning_allowed(),
+            };
+            for e in self.panels.show(&ctx, docked, &mut env) {
                 self.report(e);
             }
         }
@@ -3893,6 +4227,19 @@ impl eframe::App for App {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             if let Some(notice) = self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref()) {
                 self.notify(Level::Warning, notice);
+            }
+        }
+        if self.projectors.is_open() && !self.performance.active {
+            match self.projectors.ui(&ctx, self.project.history.graph(), &self.screens) {
+                Some(Ok(cmd)) => match apply(&mut self.project.history, cmd, None) {
+                    Ok(c) => {
+                        self.selection_manual = c.into_iter().collect();
+                        self.selection = self.selection_manual.clone();
+                    }
+                    Err(e) => self.report(e),
+                },
+                Some(Err(e)) => self.report(e),
+                None => {}
             }
         }
         self.search_tab(&ctx);
@@ -3908,17 +4255,21 @@ impl eframe::App for App {
         self.receive_scene_chosen();
         self.receive_file_choice();
         self.window_component(&ctx);
-        self.show_outputs(&ctx);
+        self.show_outputs(&ctx, &performance_keys);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
-        for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
-            self.report(e);
+        // The performance view locks the graph: these windows (which write it) are neither drawn nor
+        // processed, and come back, state intact, when the view is left.
+        if !self.performance.active {
+            for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
+                self.report(e);
+            }
+            let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
+            let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
+            for e in self.framing.show(&ctx, env) {
+                self.report(e);
+            }
+            self.show_subtitles(&ctx);
         }
-        let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
-        let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
-        for e in self.framing.show(&ctx, env) {
-            self.report(e);
-        }
-        self.show_subtitles(&ctx);
         self.toasts.show(&ctx);
 
         // Automatic save.
@@ -4180,6 +4531,44 @@ fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32
     .inner
 }
 
+/// List of points: count, collapsible table to edit each x / y, and a reset button. Returns the
+/// new list when something changed (a drag gives one change per frame, merged into a single
+/// undo step by the history). Graphical editing comes with the mapping mode.
+fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Option<(f32, f32)>) -> Option<ParamValue> {
+    let mut edited = points.to_vec();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(projekt_i18n::t!("param.points.count", n = points.len()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let reset = ui.add_enabled(*points != *default_points(p), egui::Button::new(projekt_i18n::t!("param.points.reset")));
+            if reset.on_hover_text(projekt_i18n::t!("param.points.reset_tooltip")).clicked() {
+                edited = default_points(p).to_vec();
+                changed = true;
+            }
+        });
+    });
+    egui::CollapsingHeader::new(projekt_i18n::t!("param.points.table")).id_salt(("points", &p.id)).show(ui, |ui| {
+        let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show_rows(ui, row_height, edited.len(), |ui, rows| {
+            for i in rows {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}", i + 1));
+                    changed |= fields_numeric(ui, &mut edited[i], range);
+                });
+            }
+        });
+    });
+    changed.then_some(ParamValue::Points(edited))
+}
+
+/// Default list of a `Points` parameter (empty for any other type).
+fn default_points(p: &ParamDef) -> &[[f32; 2]] {
+    match &p.default {
+        ParamValue::Points(v) => v,
+        _ => &[],
+    }
+}
+
 /// A path under the project folder is kept relative, so the project stays movable.
 fn relativize_value(p: &ParamDef, value: &mut ParamValue, project_folder: Option<&Path>) {
     if p.path.is_some()
@@ -4301,6 +4690,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
             let mut x = *v;
             ui.color_edit_button_rgba_unmultiplied(&mut x).changed().then_some(ParamValue::Color(x))
         }
+        ParamValue::Points(v) => field_points(ui, p, v, range),
         ParamValue::Text(t) => {
             let mut x = t.clone();
             if p.path.is_some() {
@@ -4458,8 +4848,44 @@ mod tests {
     use super::*;
     use projekt_graph::History;
 
+    #[test]
+    fn performance_view_locks_the_mapping_and_the_assistant() {
+        // Mapping mode and the projectors assistant write the graph: refused while performing.
+        assert!(!mapping_allowed(true));
+        assert!(mapping_allowed(false));
+        assert!(Act::Projectors(NodeId(0)).changes_structure());
+        assert!(Act::Undo.changes_structure());
+        assert!(!Act::Save.changes_structure());
+    }
+
     fn add_color(h: &mut History, x: f32) -> NodeId {
         h.apply(Command::AddNode { kind: "texture.color".into(), position: [x, 0.0], name: None }).unwrap().created.unwrap()
+    }
+
+    #[test]
+    fn the_performance_view_refuses_every_structural_action() {
+        let refused = [
+            Act::New,
+            Act::Undo,
+            Act::Redo,
+            Act::Group,
+            Act::Ungroup,
+            Act::Arrange,
+            Act::Cut,
+            Act::Paste,
+            Act::Duplicate,
+            Act::Wrap,
+            Act::AddNode("texture.color".into()),
+            Act::Resolution([1920, 1080]),
+            Act::Projectors(NodeId(1)),
+        ];
+        for (i, act) in refused.iter().enumerate() {
+            assert!(act.changes_structure(), "action {i} must be refused in the performance view");
+        }
+        let allowed = [Act::Save, Act::TogglePause, Act::Help, Act::Frame, Act::All];
+        for (i, act) in allowed.iter().enumerate() {
+            assert!(!act.changes_structure(), "action {i} must stay allowed in the performance view");
+        }
     }
 
     #[test]

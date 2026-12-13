@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::component::{KIND_COMPONENT, KIND_INPUT, KIND_OUTPUT, PARAM_TYPE, ExposedParam, is_port_kind};
+use crate::panel::{Panel, PanelId, Widget, WidgetId};
 use crate::show::{Cue, Preset, PresetId, Show};
 use crate::resolution::{LEGACY_RESOLUTION, DEFAULT_PROJECT_RESOLUTION, is_valid_resolution};
 use crate::types::{ParamKind, ParamValue, hash_params};
@@ -241,6 +242,25 @@ pub enum Command {
     /// Replaces the whole cue list (add, remove, reorder, edit a cue). Every cue must recall an
     /// existing preset.
     SetCues { cues: Vec<Cue> },
+    /// Adds a control panel at the end of the list (the ids of the given panel and of its
+    /// widgets are ignored and assigned).
+    AddPanel { panel: Panel },
+    /// Reinserts a panel (id kept, widgets included) at position `index`: inverse of
+    /// `RemovePanel` and canonical form of `AddPanel`.
+    RestorePanel { panel: Panel, index: usize },
+    /// Removes a panel with its widgets.
+    RemovePanel { id: PanelId },
+    RenamePanel { id: PanelId, name: String },
+    /// Adds a widget at the end of a panel (the id of the given widget is ignored).
+    AddWidget { panel: PanelId, widget: Widget },
+    /// Reinserts a widget (id kept) at position `index` of the panel: inverse of
+    /// `RemoveWidget` and canonical form of `AddWidget`.
+    RestoreWidget { panel: PanelId, widget: Widget, index: usize },
+    RemoveWidget { panel: PanelId, id: WidgetId },
+    /// Replaces a whole widget (same id): kind, label, size, color, target, MIDI trigger.
+    UpdateWidget { panel: PanelId, widget: Widget },
+    /// Moves a widget to another top-left cell of its panel.
+    MoveWidget { panel: PanelId, id: WidgetId, cell: [u32; 2] },
     /// Atomic batch: all or nothing.
     Batch(Vec<Command>),
 }
@@ -317,6 +337,13 @@ pub struct Graph {
     /// Presets and cue list (absent from old files and from projects without presets).
     #[serde(default, skip_serializing_if = "Show::is_empty")]
     pub(crate) show: Show,
+    /// Control panels (absent from old files and from projects without panels).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) panels: Vec<Panel>,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub(crate) next_panel: u64,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub(crate) next_widget: u64,
     #[serde(skip)]
     revision: u64,
     /// [`hash_params`] of the parameters of each node, so that the engine does not hash them
@@ -342,6 +369,8 @@ impl PartialEq for Graph {
             && self.next_comment == o.next_comment
             && self.ableton == o.ableton
             && self.show == o.show
+            // The panel and widget id counters are allocators: they never go back on undo.
+            && self.panels == o.panels
     }
 }
 
@@ -366,6 +395,9 @@ impl Graph {
             next_comment: 1,
             ableton: Ableton::default(),
             show: Show::default(),
+            panels: Vec::new(),
+            next_panel: 1,
+            next_widget: 1,
             revision: 0,
             params_hashes: BTreeMap::new(),
             expanded: std::sync::OnceLock::new(),
@@ -507,6 +539,7 @@ impl Graph {
             g.nodes.get_mut(&id).expect("node exists").bindings.insert(p, l);
         }
         g.show.validate()?;
+        g.validate_panels()?;
         g.params_hashes = g.nodes.iter().map(|(id, n)| (*id, hash_params(&n.params))).collect();
         Ok(g)
     }
@@ -861,6 +894,18 @@ impl Graph {
             | Command::UpdatePreset { .. }
             | Command::MovePreset { .. }
             | Command::SetCues { .. } => self.exec_show(cmd)?,
+            Command::AddPanel { .. }
+            | Command::RestorePanel { .. }
+            | Command::RemovePanel { .. }
+            | Command::RenamePanel { .. }
+            | Command::AddWidget { .. }
+            | Command::RestoreWidget { .. }
+            | Command::RemoveWidget { .. }
+            | Command::UpdateWidget { .. }
+            | Command::MoveWidget { .. } => {
+                let (forward, inverse) = self.exec_panel(cmd)?;
+                (forward, inverse, vec![])
+            }
             Command::Batch(cmds) => {
                 let (mut fw, mut inv, mut touched) = (vec![], vec![], vec![]);
                 for c in cmds {

@@ -410,6 +410,8 @@ pub enum Request {
     Frame(NodeId),
     ToggleOutput(NodeId),
     FullscreenOutput(NodeId),
+    /// Multi-projector assistant on a texture node.
+    Projectors(NodeId),
     PlayerPlayback(NodeId),
     PlayerStart(NodeId),
     /// Code button of a node header: opens the code window of the node.
@@ -1448,6 +1450,13 @@ impl SnarlViewer<NodeId> for View<'_> {
         );
         ui.separator();
         if a_texture {
+            item(
+                ui,
+                projekt_i18n::t!("node.menu.projectors.label"),
+                projekt_i18n::t!("node.menu.projectors.tooltip"),
+                self.requests,
+                vec![Request::Projectors(id)],
+            );
             let pinned = self.pinned.contains(&id);
             item(
                 ui,
