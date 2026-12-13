@@ -72,10 +72,25 @@ pub fn bind_command(node: NodeId, param: &str, source: NodeId, channel: &str) ->
 /// What a wire from a Channels output dropped on a row leads to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Plan {
-    /// A single channel: bound right away.
+    /// A single key and a single channel: bound right away.
     Bind(Command),
-    /// Several channels: the user picks one.
-    Choose { channels: Vec<String> },
+    /// Several binding keys (a colour: R, G, B, A or all) or several channels: the user picks
+    /// the key first, then the channel. `keys` holds the binding key and its label.
+    Choose { keys: Vec<(String, String)>, channels: Vec<String> },
+}
+
+/// Binding keys a wire dropped on the row of `p` can bind, with their label: for a colour not
+/// bound as a whole, each component (R, G, B, A) then the whole colour ("all"); otherwise the
+/// key of the row itself.
+pub fn drop_keys(bindings: &std::collections::BTreeMap<String, Binding>, p: &ParamDef, row_key: &str) -> Vec<(String, String)> {
+    let whole = row_key == p.id;
+    if matches!(p.type_, ParamKind::Color) && whole && !bindings.contains_key(&p.id) {
+        let mut keys: Vec<(String, String)> = keys(bindings, p).into_iter().map(|(k, l)| (k, l.unwrap_or_default().to_string())).collect();
+        keys.push((p.id.clone(), projekt_i18n::t!("binding.drop.all")));
+        keys
+    } else {
+        vec![(row_key.to_string(), String::new())]
+    }
 }
 
 /// Decides what dropping a wire from the Channels output of `source` (whose channels are
@@ -89,14 +104,14 @@ pub fn plan_drop(g: &Graph, source: NodeId, channels: &[String], row: &DropRow) 
         return Err(projekt_i18n::t!("binding.drop.other_level"));
     }
     let base = projekt_graph::split_binding_key(&row.param).0;
-    let bindable = registry().get(&target.kind).is_some_and(|k| k.params.iter().any(|p| p.id == base && is_bindable(p)));
-    if !bindable {
+    let Some(p) = registry().get(&target.kind).and_then(|k| k.params.iter().find(|p| p.id == base && is_bindable(p))) else {
         return Err(projekt_i18n::t!("binding.drop.not_bindable"));
-    }
-    match channels {
-        [] => Err(projekt_i18n::t!("binding.no_channel")),
-        [only] => Ok(Plan::Bind(bind_command(row.node, &row.param, source, only))),
-        _ => Ok(Plan::Choose { channels: channels.to_vec() }),
+    };
+    let keys = drop_keys(&target.bindings, p, &row.param);
+    match (keys.as_slice(), channels) {
+        (_, []) => Err(projekt_i18n::t!("binding.no_channel")),
+        ([(key, _)], [only]) => Ok(Plan::Bind(bind_command(row.node, key, source, only))),
+        _ => Ok(Plan::Choose { keys, channels: channels.to_vec() }),
     }
 }
 
@@ -491,7 +506,7 @@ mod tests {
         let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
         let param = bindable_param(&h, f);
         let plan = plan_drop(h.graph(), lfo, &names(&["a", "b"]), &row(f, &param)).unwrap();
-        assert_eq!(plan, Plan::Choose { channels: names(&["a", "b"]) });
+        assert_eq!(plan, Plan::Choose { keys: vec![(param, String::new())], channels: names(&["a", "b"]) });
     }
 
     #[test]
@@ -500,7 +515,26 @@ mod tests {
         let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.color"));
         let color = registry().get("texture.color").unwrap().params.iter().find(|p| p.type_ == ParamKind::Color).unwrap().id.clone();
         let key = projekt_graph::color_component_key(&color, 1);
-        assert!(plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &key)).is_ok());
+        let plan = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &key)).unwrap();
+        assert_eq!(plan, Plan::Bind(bind_command(f, &key, lfo, "out")));
+    }
+
+    #[test]
+    fn a_wire_dropped_on_a_colour_asks_for_the_component() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.color"));
+        let color = registry().get("texture.color").unwrap().params.iter().find(|p| p.type_ == ParamKind::Color).unwrap().id.clone();
+        let plan = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &color)).unwrap();
+        let Plan::Choose { keys, channels } = plan else { panic!("a colour asks for its component") };
+        let labels: Vec<&str> = keys.iter().map(|(_, l)| l.as_str()).collect();
+        assert_eq!(labels, ["R", "G", "B", "A", projekt_i18n::t!("binding.drop.all").as_str()]);
+        let expected: Vec<String> = (0..4).map(|i| projekt_graph::color_component_key(&color, i)).chain([color.clone()]).collect();
+        assert_eq!(keys.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), expected);
+        assert_eq!(channels, names(&["out"]));
+        // A colour already bound as a whole is bound again as a whole, without asking.
+        h.apply(bind_command(f, &color, lfo, "out")).unwrap();
+        let plan = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, &color)).unwrap();
+        assert_eq!(plan, Plan::Bind(bind_command(f, &color, lfo, "out")));
     }
 
     #[test]

@@ -9,6 +9,7 @@ Usage:
   python3 -I node.py POSITIONS - panel      name of the node shown in the parameters panel
   python3 -I node.py POSITIONS - level      name of the open component ("Projet" at the root)
   python3 -I node.py POSITIONS - up         center of the floating "Remonter" button
+  python3 -I node.py POSITIONS - ableton    center of the Ableton state of the tool bar
   python3 -I node.py POSITIONS - audio-source  center of the "Son à analyser" list of the panel
 
 Exit codes: 0 found and visible in the editor area, 2 usage,
@@ -68,6 +69,13 @@ def main(argv):
         b = state.get("up_button")
         if not b:
             print("Up button absent", file=sys.stderr)
+            return ABSENT
+        print(center_of(b, scale))
+        return 0
+    if mode == "ableton":
+        b = state.get("ableton_status")
+        if not b:
+            print("Ableton state absent from the tool bar", file=sys.stderr)
             return ABSENT
         print(center_of(b, scale))
         return 0

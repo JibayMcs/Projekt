@@ -6,7 +6,7 @@ click-text Vue | 1
 click-text Panneau Performance
 wait 1.5
 check-text Performance
-click-text en attente
+click-ableton
 wait 1.5
 check-text Slot 1
 key Escape

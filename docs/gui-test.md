@@ -82,6 +82,7 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `wait-node <nom>` | Attend (20 s au plus) que le nœud soit relevé dans l'éditeur |
 | `click-body <nom>` / `click-tree <nom>` | Clic dans le corps (aperçu) du nœud, ou sur sa ligne de l'arborescence |
 | `click-up` | Clic sur le bouton flottant « Remonter » |
+| `click-ableton` | Clic sur l'état Ableton de la barre d'outils, repéré par son rectangle (son texte suit l'état de Projekt Link : « en attente », « port occupé »...) |
 | `check-panel <nom>` / `check-level <nom>` | Échec si le panneau de paramètres ne montre pas ce nœud, ou si l'éditeur n'affiche pas ce composant (« Projet » pour la racine) |
 | `check-node <nom>` | Échec si le nœud est absent de l'éditeur ou hors de sa zone visible. Sinon, note sa position et sa largeur |
 
