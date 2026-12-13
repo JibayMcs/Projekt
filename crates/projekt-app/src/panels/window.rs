@@ -96,6 +96,8 @@ pub struct PanelsWindow {
     interaction: Option<Edit>,
     /// Momentary button held down, and the serial that groups its press and release.
     held: Option<WidgetId>,
+    /// The held button was drawn in Play mode this frame (else it is released at the next frame).
+    held_seen: bool,
     press_serial: u64,
     /// Preset whose pad lights up while it fades in.
     lit: Option<PresetId>,
@@ -114,6 +116,7 @@ impl Default for PanelsWindow {
             renaming: None,
             interaction: None,
             held: None,
+            held_seen: false,
             press_serial: 0,
             lit: None,
             triggers: Triggers::default(),
@@ -257,8 +260,12 @@ impl PanelsWindow {
     /// Once per frame, whether the window is shown or not: reads the MIDI controls, fires the pads
     /// that listen to them and teaches a widget the control it waits for. `learn_busy`: a setting
     /// is learning a control (the messages belong to it). Returns the errors to report.
-    pub fn frame(&mut self, ctx: &Context, history: &mut History, cues: &mut CuePanel, learn_busy: bool) -> Vec<String> {
+    pub fn frame(&mut self, ctx: &Context, history: &mut History, cues: &mut CuePanel, learn_busy: bool, learn_allowed: bool) -> Vec<String> {
         let mut errors = Vec::new();
+        if !learn_allowed {
+            self.triggers.cancel_learning();
+        }
+        self.release_unseen_held(history, &mut errors);
         let wake = {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
@@ -268,7 +275,9 @@ impl PanelsWindow {
         let now = std::time::Instant::now();
         if !learn_busy {
             for h in heard {
-                if let Some((panel, widget)) = self.triggers.learning.take() {
+                if learn_allowed
+                    && let Some((panel, widget)) = self.triggers.learning.take()
+                {
                     let updated = history.graph().panel(panel).and_then(|p| p.widget(widget)).cloned().map(|mut w| {
                         w.midi = Some(midi::trigger_from(&h));
                         w
@@ -293,6 +302,24 @@ impl PanelsWindow {
             self.lit = None;
         }
         errors
+    }
+
+    /// Releases a momentary button still held although it was not drawn in Play mode during the last
+    /// frame (panel changed, window closed, view or edit mode entered): its release was never seen.
+    fn release_unseen_held(&mut self, history: &mut History, errors: &mut Vec<String>) {
+        if std::mem::take(&mut self.held_seen) {
+            return;
+        }
+        let Some(id) = self.held.take() else { return };
+        let Some(w) = history.graph().panels().iter().find_map(|p| p.widget(id)).cloned() else { return };
+        let r = play::resolve(history.graph(), None, &w);
+        let Some(info) = r.param else { return };
+        if let Some(v) = values::with_scalar(&info.value, info.component, 0.0) {
+            let key = self.button_key(id);
+            if let Err(e) = sync::apply(history, Command::SetParam { node: info.node, param: info.param, value: v }, Some(&key)) {
+                errors.push(e);
+            }
+        }
     }
 
     /// Fires a pad, GO or back: the recall and the cue steps of the presets and cues window.
@@ -432,6 +459,7 @@ impl PanelsWindow {
     /// rename, delete or creation) and the grid, never the edit mode. Returns the errors.
     pub fn embedded(&mut self, ui: &mut Ui, env: &mut Env) -> Vec<String> {
         self.edit = false;
+        self.triggers.cancel_learning();
         self.interaction = None;
         self.selected_widget = None;
         self.renaming = None;
@@ -467,9 +495,15 @@ impl PanelsWindow {
         self.selected = Some(id);
     }
 
+    #[cfg(test)]
+    pub fn triggers_for_test(&mut self) -> &mut Triggers {
+        &mut self.triggers
+    }
+
     /// Leaves the edit mode (the performance view locks it).
     pub fn stop_editing(&mut self) {
         self.edit = false;
+        self.triggers.cancel_learning();
         self.interaction = None;
         self.selected_widget = None;
     }
@@ -753,6 +787,9 @@ impl PanelsWindow {
                     let mode = if self.edit { Mode::Display } else { Mode::Play };
                     let d = Draw { w, r, mode, lit, cues: status, fine };
                     let (outcome, resp) = play::draw(ui, rect, &d, &mut self.held);
+                    if !self.edit && self.held == Some(w.id) {
+                        self.held_seen = true;
+                    }
                     if self.edit {
                         self.edit_widget(ui, panel, w, rect, origin, size, acts);
                     } else {
@@ -1064,6 +1101,48 @@ mod tests {
         let c = new_widget(&panel, WidgetKind::Xy, None, String::new());
         assert_eq!(c.cell, [1, 2], "under the knob, beside the fader");
         assert!(grid::can_place(&panel.widgets, None, c.cell, c.span, panel.columns));
+    }
+
+    #[test]
+    fn a_trigger_learning_is_dropped_while_the_view_locks_the_learn() {
+        let mut h = History::new(Graph::new());
+        let mut window = PanelsWindow::default();
+        let mut cues = CuePanel::default();
+        window.triggers.learning = Some((PanelId(1), WidgetId(1)));
+        let ctx = Context::default();
+        window.frame(&ctx, &mut h, &mut cues, false, true);
+        assert!(window.triggers.learning.is_some(), "kept while the learn is allowed");
+        window.frame(&ctx, &mut h, &mut cues, false, false);
+        assert!(window.triggers.learning.is_none(), "dropped once the view locks the learn");
+        window.triggers.learning = Some((PanelId(1), WidgetId(1)));
+        window.stop_editing();
+        assert!(window.triggers.learning.is_none(), "entering the view cancels it");
+    }
+
+    #[test]
+    fn a_held_button_whose_panel_is_left_is_released() {
+        let mut h = History::new(Graph::new());
+        let n = add_node(&mut h, "channels.counter");
+        let mut w = Widget::new(WidgetKind::Button, [0, 0]);
+        w.target = Some(WidgetTarget::Param { node: n, param: "modulo".into(), component: None });
+        h.apply(Command::AddPanel { panel: Panel::new("P", 4) }).unwrap();
+        h.apply(Command::AddWidget { panel: PanelId(1), widget: w }).unwrap();
+        let id = h.graph().panel(PanelId(1)).unwrap().widgets[0].id;
+        h.apply(Command::SetParam { node: n, param: "modulo".into(), value: projekt_graph::ParamValue::Int(1) }).unwrap();
+
+        let mut window = PanelsWindow::default();
+        let mut cues = CuePanel::default();
+        let ctx = Context::default();
+        window.held = Some(id);
+        window.held_seen = true;
+        window.frame(&ctx, &mut h, &mut cues, false, true);
+        assert_eq!(window.held, Some(id), "still drawn: still held");
+        window.frame(&ctx, &mut h, &mut cues, false, true);
+        assert_eq!(window.held, None, "no longer drawn: released");
+        assert_eq!(h.graph().node(n).unwrap().params["modulo"], projekt_graph::ParamValue::Int(0), "the release is sent");
+        window.held = Some(id);
+        window.reset();
+        assert_eq!(window.held, None, "a reset forgets it");
     }
 
     #[test]

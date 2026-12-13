@@ -98,14 +98,16 @@ The **Master** block has two buttons: **Black (fade)**, which fades over the cho
 
 ### The lock
 
-While the performance view is shown, the graph and the panels are **locked** so that a click changes nothing during the set. The following are refused, with a message:
+While the performance view is shown, the **structure** of the graph and the editing tools are **locked**, but played values stay editable (panel widgets, pads, GO, black) as well as the screen choice of the outputs. The following are refused, with a message:
 
 - actions that change the structure of the graph: adding, deleting, cutting, pasting, duplicating, grouping, rearranging, changing the resolution, opening the multi-projector assistant;
 - the panels' **edit mode**: moving, resizing or deleting a widget. Panels stay in play mode;
 - **MIDI learn**: "Learn MIDI" and "Forget MIDI" do not appear in the widget menu, and a control heard while the view is shown is not learned;
-- the **mapping mode** and the **multi-projector assistant**.
+- the **mapping mode** and the **multi-projector assistant**;
+- **file drops** (no node is created, no project is opened);
+- the **Code**, **3D framing** and **Subtitles** windows: they are neither shown nor processed, and come back when the view is left, with no loss of state (subtitle undo and redo included).
 
-What stays allowed: playing the widgets (faders, buttons, XY, preset pads, cue GO), the black, the output and the cues. The padlock in the header reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
+What stays allowed: playing the widgets (faders, buttons, XY, preset pads, cue GO), which change parameter values (they enter the history), the black, the screen choice of the outputs and the cues. The padlock in the header reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
 
 ## A typical concert
 
