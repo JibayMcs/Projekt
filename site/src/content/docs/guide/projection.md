@@ -90,6 +90,8 @@ Le mode mapping cale la projection directement sur la fenêtre de sortie, à la 
 
 **Entrer dans le mode** : appuyez sur **M** dans la fenêtre de sortie, ou cliquez sur le bouton **Mode mapping** du panneau de visualisation quand un nœud est sélectionné (la sortie s'ouvre si elle est fermée). Le mode s'applique à une sortie à la fois.
 
+**En vue de performance** (F10), le mode mapping est indisponible : la fenêtre de sortie continue d'afficher l'image, mais **M** n'ouvre pas le mode, un mode déjà actif se ferme, et les poignées, les flèches, Ctrl+Z / Ctrl+Y ne modifient rien tant que la vue est active.
+
 **La cible** : c'est le dernier nœud sélectionné s'il fait partie des nœuds de calage en amont de la sortie (Coin 4 points, Grille de déformation, Masque dessiné, Fondu de bord), sinon le plus proche de la sortie. **Tab** passe à la cible suivante. Une bannière en haut de la fenêtre indique la cible.
 
 | Commande | Effet |
@@ -117,13 +119,15 @@ Quelques précisions :
 
 Pour une image trop large pour un seul projecteur, l'assistant la découpe sur plusieurs projecteurs côte à côte, avec un fondu sur chaque recouvrement.
 
-1. Faites un clic droit sur un nœud qui produit une texture, puis **Assistant multi-projecteurs…**.
+1. Sélectionnez un nœud qui produit une texture, puis ouvrez le menu **Projection** > **Assistant multi-projecteurs…** (l'entrée est grisée sans texture sélectionnée).
 2. Réglez :
    - **Nombre de projecteurs** : de 2 à 8 ;
    - **Disposition** : horizontale ou verticale ;
    - **Recouvrement** : de 0 à 0,5 (0,15 par défaut), la part d'une image de projecteur partagée avec son voisin ;
    - **Écran** de chaque projecteur : l'un des écrans détectés, ou aucun.
 3. Cliquez **Créer**.
+
+En vue de performance, l'assistant ne s'ouvre ni ne s'applique.
 
 L'assistant insère en une seule annulation un composant **Projecteurs**. Pour chaque projecteur N, il crée une chaîne :
 

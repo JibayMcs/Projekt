@@ -179,8 +179,15 @@ impl Act {
                 | Act::Wrap
                 | Act::AddComment(_)
                 | Act::AddNode(_)
+                | Act::Projectors(_)
         )
     }
+}
+
+/// The mapping mode writes the graph (handles, arrows, undo in the output window): it is off while
+/// the performance view locks the graph.
+fn mapping_allowed(performance_active: bool) -> bool {
+    !performance_active
 }
 
 const PROJECT_EXTENSION: &str = "projekt";
@@ -3575,6 +3582,9 @@ impl App {
     /// Enters or leaves the mapping mode. `output`: the window concerned (key M in a window);
     /// `None` (viewer button): the open output window, else the first output, which is opened.
     fn toggle_mapping(&mut self, output: Option<NodeId>) {
+        if !mapping_allowed(self.performance.active) {
+            return;
+        }
         if self.mapping.active_output().is_some() && output.is_none_or(|o| self.mapping.is_active(o)) {
             self.mapping.stop();
             return;
@@ -3588,6 +3598,10 @@ impl App {
     /// One window per open output node, each fullscreen on the screen chosen
     /// by its `screen` parameter (index of winit's `available_monitors()`).
     fn show_outputs(&mut self, ctx: &egui::Context) {
+        // Entering the performance view ends a mapping in progress: the outputs are only shown there.
+        if !mapping_allowed(self.performance.active) {
+            self.mapping.stop();
+        }
         let black = self.remote.black;
         self.channel_input.begin_output();
         let nodes = self.nodes_output();
@@ -4121,7 +4135,7 @@ impl eframe::App for App {
                 self.notify(Level::Warning, notice);
             }
         }
-        if self.projectors.is_open() {
+        if self.projectors.is_open() && !self.performance.active {
             match self.projectors.ui(&ctx, self.project.history.graph(), &self.screens) {
                 Some(Ok(cmd)) => match apply(&mut self.project.history, cmd, None) {
                     Ok(c) => {
@@ -4735,6 +4749,16 @@ fn choice_source_audio(
 mod tests {
     use super::*;
     use projekt_graph::History;
+
+    #[test]
+    fn performance_view_locks_the_mapping_and_the_assistant() {
+        // Mapping mode and the projectors assistant write the graph: refused while performing.
+        assert!(!mapping_allowed(true));
+        assert!(mapping_allowed(false));
+        assert!(Act::Projectors(NodeId(0)).changes_structure());
+        assert!(Act::Undo.changes_structure());
+        assert!(!Act::Save.changes_structure());
+    }
 
     fn add_color(h: &mut History, x: f32) -> NodeId {
         h.apply(Command::AddNode { kind: "texture.color".into(), position: [x, 0.0], name: None }).unwrap().created.unwrap()
