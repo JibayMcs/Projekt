@@ -1204,9 +1204,13 @@ impl App {
         }
         let mut open = true;
         let mut target = None;
-        egui::Window::new(projekt_i18n::t!("window.performance.title")).open(&mut open).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
-            target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps, &self.frame_times);
-        });
+        let shown = theme::Floating::new("performance", projekt_i18n::t!("window.performance.title"))
+            .place(theme::Place::Right)
+            .resizable(theme::WINDOW_WIDTH)
+            .show(ctx, |ui| {
+                target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps, &self.frame_times);
+            });
+        open &= !shown.closed;
         self.window_performance = open;
         if let Some(n) = target {
             self.selection = std::iter::once(n).collect();
@@ -1223,48 +1227,53 @@ impl App {
         let mut open = true;
         let (mut validate, mut reset, mut load, mut browse) = (false, false, None, None);
         let browsing = self.ableton_browse.is_some();
-        egui::Window::new("Ableton").open(&mut open).default_width(440.0).resizable(true).show(ctx, |ui| {
-            ui.strong(projekt_i18n::t!("ableton.window.slot_names"));
-            egui::Grid::new("slot_names").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                for s in 1..=SLOTS as u8 {
-                    ui.label(projekt_i18n::t!("ableton.window.slot_n", s = s));
-                    let mut name = edit.slot_names.get(&s).cloned().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut name).margin(crate::theme::FIELD_MARGIN).desired_width(280.0)).changed() {
-                        if name.trim().is_empty() {
-                            edit.slot_names.remove(&s);
-                        } else {
-                            edit.slot_names.insert(s, name);
+        let shown = theme::Floating::new("ableton", "Ableton").place(theme::Place::Right).width(theme::WINDOW_WIDTH_WIDE).show(ctx, |ui| {
+            // One form for slots and scenes: a shared label column, then the fields filling the
+            // width (the scene buttons at the right end). It scrolls above the fixed actions.
+            let slot_labels: Vec<String> = (1..=SLOTS as u8).map(|s| projekt_i18n::t!("ableton.window.slot_n", s = s)).collect();
+            let scene_labels: Vec<String> = (1..=edit.scenes.len()).map(|n| projekt_i18n::t!("ableton.window.scene_n", n = n as i32)).collect();
+            let label_w = theme::label_column_width(ui, slot_labels.iter().chain(&scene_labels).map(String::as_str));
+            let body = ui.available_height() - theme::window_actions_height(ui);
+            egui::ScrollArea::vertical().max_height(body).auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - theme::SCROLL_GUTTER);
+                theme::window_section(ui, &projekt_i18n::t!("ableton.window.slot_names"), true);
+                for (s, label) in (1..=SLOTS as u8).zip(&slot_labels) {
+                    ui.horizontal(|ui| {
+                        theme::form_label(ui, label, label_w);
+                        let mut name = edit.slot_names.get(&s).cloned().unwrap_or_default();
+                        if ui.add(egui::TextEdit::singleline(&mut name).margin(theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed() {
+                            if name.trim().is_empty() {
+                                edit.slot_names.remove(&s);
+                            } else {
+                                edit.slot_names.insert(s, name);
+                            }
                         }
-                    }
-                    ui.end_row();
+                    });
+                }
+                theme::window_section(ui, &projekt_i18n::t!("ableton.window.scenes"), false);
+                for (i, (path, label)) in edit.scenes.iter_mut().zip(&scene_labels).enumerate() {
+                    let n = i as i32 + 1;
+                    ui.horizontal(|ui| {
+                        theme::form_label(ui, label, label_w);
+                        theme::row_from_right(ui, |ui| {
+                            if ui.add_enabled(!path.trim().is_empty(), egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
+                                load = Some(n);
+                            }
+                            if ui.add_enabled(!browsing, egui::Button::new(projekt_i18n::t!("param.path.browse"))).clicked() {
+                                browse = Some(i);
+                            }
+                            ui.add(egui::TextEdit::singleline(path).margin(theme::FIELD_MARGIN).desired_width(ui.available_width()).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        });
+                    });
                 }
             });
-            ui.separator();
-            ui.strong(projekt_i18n::t!("ableton.window.scenes"));
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                egui::Grid::new("scenes").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for (i, path) in edit.scenes.iter_mut().enumerate() {
-                        let n = i as i32 + 1;
-                        ui.label(projekt_i18n::t!("ableton.window.scene_n", n = n));
-                        let loadable = !path.trim().is_empty();
-                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(220.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
-                        if ui.add_enabled(!browsing, egui::Button::new(projekt_i18n::t!("param.path.browse"))).clicked() {
-                            browse = Some(i);
-                        }
-                        if ui.add_enabled(loadable, egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
-                            load = Some(n);
-                        }
-                        ui.end_row();
-                    }
-                });
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                validate |= ui.button(projekt_i18n::t!("ableton.window.apply")).clicked();
+            theme::window_actions(ui, |ui| {
+                validate |= theme::button_primary(ui, true, &projekt_i18n::t!("ableton.window.apply")).clicked();
                 reset |= ui.button(projekt_i18n::t!("ableton.window.reset")).clicked();
-                ui.weak(projekt_i18n::t!("ableton.window.undoable"));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| theme::window_note(ui, &projekt_i18n::t!("ableton.window.undoable")));
             });
         });
+        open &= !shown.closed;
         if reset {
             edit = self.main().history.graph().ableton().clone();
         }
@@ -1303,18 +1312,15 @@ impl App {
             return;
         }
         let (mut save, mut discard, mut undo) = (false, false, false);
-        egui::Window::new(projekt_i18n::t!("dialog.unsaved.title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(projekt_i18n::t!("dialog.unsaved.message"));
-                ui.horizontal(|ui| {
-                    save = ui.button(projekt_i18n::t!("dialog.unsaved.save")).clicked();
-                    discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
-                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
-                });
+        let shown = theme::Floating::dialog("unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(projekt_i18n::t!("dialog.unsaved.message")).wrap());
+            theme::window_actions(ui, |ui| {
+                save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.unsaved.save")).clicked();
+                discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
             });
+        });
+        undo |= shown.closed;
         if save {
             match self.project.path.clone() {
                 Some(c) => {
@@ -1445,12 +1451,12 @@ impl App {
             self.maj.notes_open = false;
             return;
         };
-        let mut open = true;
-        egui::Window::new(projekt_i18n::t!("update.notes.title", version = m.version)).open(&mut open).default_width(460.0).show(ctx, |ui| {
+        let shown = theme::Floating::new("update-notes", projekt_i18n::t!("update.notes.title", version = m.version)).show(ctx, |ui| {
             if !m.date.is_empty() {
                 ui.label(RichText::new(&m.date).color(theme::TEXT_SOFT));
             }
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - theme::SCROLL_GUTTER);
                 let notes = m.notes_in(projekt_i18n::language());
                 if notes.trim().is_empty() {
                     ui.label(projekt_i18n::t!("update.notes.empty"));
@@ -1458,18 +1464,18 @@ impl App {
                 for line in notes.lines() {
                     let t = line.trim_end();
                     if let Some(title) = t.trim_start().strip_prefix('#') {
-                        ui.label(RichText::new(title.trim_start_matches('#').trim()).strong());
+                        theme::window_section(ui, title.trim_start_matches('#').trim(), false);
                     } else if let Some(item) = t.trim_start().strip_prefix("- ").or_else(|| t.trim_start().strip_prefix("* ")) {
-                        ui.label(format!("•  {item}"));
+                        ui.add(egui::Label::new(format!("•  {item}")).wrap());
                     } else if t.is_empty() {
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SPACE_XS);
                     } else {
-                        ui.label(t);
+                        ui.add(egui::Label::new(t).wrap());
                     }
                 }
             });
         });
-        self.maj.notes_open = open;
+        self.maj.notes_open = !shown.closed;
     }
 
     /// Project modified at install time: save first?
@@ -1478,18 +1484,15 @@ impl App {
             return;
         }
         let (mut save, mut without, mut undo) = (false, false, false);
-        egui::Window::new(projekt_i18n::t!("dialog.unsaved.title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(projekt_i18n::t!("dialog.update_unsaved.message"));
-                ui.horizontal(|ui| {
-                    save = ui.button(projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
-                    without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
-                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
-                });
+        let shown = theme::Floating::dialog("update-unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(projekt_i18n::t!("dialog.update_unsaved.message")).wrap());
+            theme::window_actions(ui, |ui| {
+                save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
+                without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
             });
+        });
+        undo |= shown.closed;
         if save {
             match self.project.path.clone() {
                 Some(c) => {
@@ -1996,6 +1999,10 @@ impl App {
 
     /// Previews toolbar: mode (remembered) and project animation pause.
     fn window_help(&mut self, ctx: &egui::Context) {
+        // First window of the frame: records the area the floating windows may cover (the full
+        // width, between the tabs row and the status bar), see `theme::Floating`.
+        let content = ctx.content_rect();
+        theme::set_work_area(ctx, Rect::from_x_y_ranges(content.x_range(), self.rect_editor.y_range()));
         if self.help && !help::window(ctx) {
             self.help = false;
         }
@@ -3545,29 +3552,20 @@ impl App {
         let mut undo = false;
         let mut browse = false;
         if let Some(d) = &mut self.dialog {
-            egui::Window::new(if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") })
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(projekt_i18n::t!("dialog.project.path_hint"));
-                    let r = ui.add(egui::TextEdit::singleline(&mut d.path).margin(crate::theme::FIELD_MARGIN).desired_width(480.0));
-                    r.request_focus();
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        validate = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked() {
-                            validate = true;
-                        }
-                        if file_dialogs::known_available() {
-                            browse |= ui.button(projekt_i18n::t!("param.path.browse")).clicked();
-                        }
-                        if ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                            undo = true;
-                        }
-                    });
+            let title = if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") };
+            // The path field keeps the focus: Escape in it cancels, like the cross.
+            let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+            let shown = theme::Floating::dialog("project-path", title).width(theme::WINDOW_WIDTH).show(ctx, |ui| {
+                ui.label(projekt_i18n::t!("dialog.project.path_hint"));
+                let field = theme::path_field(ui, &mut d.path, file_dialogs::known_available().then_some(&mut browse));
+                field.response.request_focus();
+                validate |= field.submitted;
+                theme::window_actions(ui, |ui| {
+                    validate |= theme::button_primary(ui, true, &if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked();
+                    undo |= ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
                 });
+            });
+            undo |= shown.closed || escape;
         }
         if browse {
             if let Some((path, open)) = self.dialog.as_ref().map(|d| (d.path.clone(), d.open)) {
@@ -3593,13 +3591,23 @@ impl App {
     /// actions of the former graph menu (paste, select all, arrange, notes, frames...).
     fn search_tab(&mut self, ctx: &egui::Context) {
         let mut add: Option<(String, Pos2)> = None;
-        let mut extra: Option<(Extra, Pos2)> = None;
+        let mut extra: Option<(CommentKind, Pos2)> = None;
         let mut close = false;
         if let Some((pos, text)) = &mut self.search_tab {
             let in_component = self.mirror.level().is_some();
-            let r = egui::Area::new(egui::Id::unique("search-tab")).order(egui::Order::Foreground).fixed_pos(*pos).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| (menu_search(ui, text, in_component), menu_extra(ui)))
-            });
+            // Kept inside the work area: near the bottom or the right edge, the popup moves up or
+            // left instead of running over the status bar.
+            let r = egui::Area::new(egui::Id::unique("search-tab"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(*pos)
+                .constrain_to(theme::work_area(ctx))
+                .show(ctx, |ui| {
+                    theme::frame_popup().show(ui, |ui| {
+                        // As wide as the search field: the list and the entries share its edges.
+                        ui.set_max_width(theme::SEARCH_POPUP_WIDTH);
+                        (menu_search(ui, text, in_component), menu_extra(ui))
+                    })
+                });
             let g = self.transform.inverse() * *pos;
             let (kind, picked) = r.inner.inner;
             if let Some(kind) = kind {
@@ -3613,10 +3621,7 @@ impl App {
             }
         }
         if let Some((e, g)) = extra {
-            match e {
-                Extra::Run(act) => self.run(ctx, act),
-                Extra::Comment(kind) => self.add_comment(kind, g),
-            }
+            self.add_comment(e, g);
             close = true;
         }
         if let Some((kind, pos)) = add {
@@ -3648,19 +3653,18 @@ impl App {
         let Some(d) = &mut self.component_dialog else { return };
         let (mut validate, mut undo, mut browse) = (false, false, false);
         let title = if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_title") } else { projekt_i18n::t!("dialog.component.import_title") };
-        egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        let shown = theme::Floating::dialog("component-path", title).width(theme::WINDOW_WIDTH).show(ctx, |ui| {
             ui.label(projekt_i18n::t!("dialog.component.path_hint"));
-            let r = ui.add(egui::TextEdit::singleline(&mut d.path).margin(crate::theme::FIELD_MARGIN).desired_width(480.0));
-            r.request_focus();
-            validate = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.horizontal(|ui| {
-                validate |= ui.button(if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
-                if file_dialogs::known_available() {
-                    browse = ui.button(projekt_i18n::t!("param.path.browse")).clicked();
-                }
-                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+            let field = theme::path_field(ui, &mut d.path, file_dialogs::known_available().then_some(&mut browse));
+            field.response.request_focus();
+            validate = field.submitted;
+            theme::window_actions(ui, |ui| {
+                validate |= theme::button_primary(ui, true, &if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
             });
         });
+        undo |= shown.closed || escape;
         if browse {
             let (path, save) = (d.path.clone(), d.exported.is_some());
             self.browse_field(FileChoice::ComponentField, &path, save);
@@ -4469,31 +4473,24 @@ pub fn adjust(area: Rect, ratio: f32) -> Rect {
 }
 
 fn menu_search(ui: &mut egui::Ui, text: &mut Search, in_component: bool) -> Option<String> {
-    ui.label(projekt_i18n::t!("editor.add_node"));
+    theme::popup_title(ui, &projekt_i18n::t!("editor.add_node"));
     view::menu_add(ui, text, true, in_component)
 }
 
-/// Pick of the search popup besides a node type: an action run as usual, or a note or frame
-/// added at the pointer.
-enum Extra {
-    Run(Act),
-    Comment(CommentKind),
-}
-
-/// Actions of the former graph menu, listed under the node types of the search popup.
-fn menu_extra(ui: &mut egui::Ui) -> Option<Extra> {
+/// What the search popup offers besides the node types: a note or a frame added at the pointer,
+/// like a node. The other graph actions (paste, select all, arrange, frame all) are in the Edit
+/// menu and have their shortcuts: they are not repeated here.
+fn menu_extra(ui: &mut egui::Ui) -> Option<CommentKind> {
     ui.separator();
+    // Menu entries, not framed buttons.
+    ui.visuals_mut().button_frame = false;
     let mut picked = None;
-    for (text, help, extra) in [
-        (projekt_i18n::t!("node.menu.paste.label"), projekt_i18n::t!("node.menu.paste.tooltip"), Extra::Run(Act::Paste)),
-        (projekt_i18n::t!("node.menu.select_all.label"), projekt_i18n::t!("node.menu.select_all.tooltip"), Extra::Run(Act::AllSelect)),
-        (projekt_i18n::t!("node.menu.arrange.label"), projekt_i18n::t!("node.menu.arrange.tooltip"), Extra::Run(Act::Arrange)),
-        (projekt_i18n::t!("node.menu.frame_all.label"), projekt_i18n::t!("node.menu.frame_all.tooltip"), Extra::Run(Act::All)),
-        (projekt_i18n::t!("node.menu.add_note.label"), projekt_i18n::t!("node.menu.add_note.tooltip"), Extra::Comment(CommentKind::Note)),
-        (projekt_i18n::t!("node.menu.add_frame.label"), projekt_i18n::t!("node.menu.add_frame.tooltip"), Extra::Comment(CommentKind::Frame)),
+    for (text, help, kind) in [
+        (projekt_i18n::t!("node.menu.add_note.label"), projekt_i18n::t!("node.menu.add_note.tooltip"), CommentKind::Note),
+        (projekt_i18n::t!("node.menu.add_frame.label"), projekt_i18n::t!("node.menu.add_frame.tooltip"), CommentKind::Frame),
     ] {
-        if ui.button(text).on_hover_text(help).clicked() {
-            picked = Some(extra);
+        if theme::menu_item(ui, &text, None, true).on_hover_text(help).clicked() {
+            picked = Some(kind);
         }
     }
     picked
