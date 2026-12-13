@@ -10,6 +10,7 @@ mod channels;
 mod commands;
 mod gpu_memory;
 mod history;
+mod panels;
 mod presets;
 mod server;
 mod simulation;
@@ -27,6 +28,7 @@ pub use catalog::{CATALOG_FORMAT, catalog_json, node_types};
 pub use channels::{ChannelValue, NodeChannels, channels_report, produces_channels};
 pub use commands::{BatchResult, CommandError, CreatedId, McpCommand, McpNode, McpPort, apply_commands, value_json};
 pub use gpu_memory::{MemoryEntry, gpu_memory_json, mb as memory_mb};
+pub use panels::{McpMidi, McpTarget, McpWidget, panels_json};
 pub use presets::{CueRequest, McpCue, curve_of, presets_json};
 pub use history::{REDO_REFUSED, UNDO_REFUSED, redo_from_mcp, undo_from_mcp};
 pub use simulation::{
