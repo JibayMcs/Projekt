@@ -66,15 +66,24 @@ pub fn default_target(targets: &[NodeId], selected: &[NodeId]) -> Option<NodeId>
 
 /// True if a node that moves the pixels sits between `target` and `output`.
 pub fn shifted_after(g: &Graph, output: NodeId, target: NodeId) -> bool {
-    fn walk(g: &Graph, n: NodeId, target: NodeId, seen: &mut BTreeSet<NodeId>) -> Option<bool> {
+    /// `Some(shifted)` if `target` is reachable from `n`: `shifted` is true if some path crosses a geometric node.
+    /// `path` holds the nodes of the current path only (cycle guard), so no branch hides another.
+    fn walk(g: &Graph, n: NodeId, target: NodeId, path: &mut BTreeSet<NodeId>) -> Option<bool> {
         if n == target {
             return Some(false);
         }
-        if !seen.insert(n) {
+        if !path.insert(n) {
             return None;
         }
         let own = g.node(n).is_some_and(|x| GEOMETRIC.contains(&x.kind.as_str()));
-        g.effective_inputs(n).into_values().find_map(|s| walk(g, s, target, seen).map(|later| later || (own && n != s)))
+        let mut result: Option<bool> = None;
+        for s in g.effective_inputs(n).into_values() {
+            if let Some(later) = walk(g, s, target, path) {
+                result = Some(result.unwrap_or(false) || later || own);
+            }
+        }
+        path.remove(&n);
+        result
     }
     // The output node itself is not a transform: start from its sources.
     g.effective_inputs(output).into_values().any(|s| walk(g, s, target, &mut BTreeSet::new()) == Some(true))
@@ -540,7 +549,11 @@ impl Mapping {
             ui.painter().rect_filled(r, 0.0, ACCENT.gamma_multiply(0.15));
             ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
         }
-        ui.ctx().request_repaint();
+        // Repaint only while something moves: a gesture, a hovered handle, a key or a change of target.
+        let keys = ui.input(|i| i.keys_down.len() > 0 || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+        if tab || mire || down || pressed || self.drag.is_some() || self.frame.is_some() || hover.is_some() || keys {
+            ui.ctx().request_repaint();
+        }
         out
     }
 
@@ -775,5 +788,24 @@ mod tests {
         // The corner pin is after the grid: the grid's alignment is shifted.
         assert!(shifted_after(h.graph(), out, a));
         assert!(!shifted_after(h.graph(), out, b));
+    }
+
+    #[test]
+    fn shifted_after_sees_every_path_of_a_diamond() {
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.grid_warp");
+        let pin = add(&mut h, "texture.corner_pin");
+        let mix = add(&mut h, "texture.composite");
+        let out = add(&mut h, "output.screen");
+        let link = |h: &mut History, from: NodeId, to: NodeId, p: &str| {
+            let c = Command::Connect { from: (from, "output".into()), to: (to, p.into()) };
+            sync::apply(h, c, None).unwrap();
+        };
+        // a reaches the composite directly (bottom) and through the corner pin (top).
+        link(&mut h, a, pin, "input");
+        link(&mut h, a, mix, "bottom");
+        link(&mut h, pin, mix, "top");
+        link(&mut h, mix, out, "input");
+        assert!(shifted_after(h.graph(), out, a));
     }
 }

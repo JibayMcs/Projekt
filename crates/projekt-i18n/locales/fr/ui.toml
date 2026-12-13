@@ -421,7 +421,7 @@ panels.midi.no_target = "Aucune cible : rien à apprendre."
 # Vue de performance (F10)
 perfview.title = "Performance"
 perfview.toggle.tooltip = "Vue de performance : jouer le set sans voir le graphe"
-perfview.lock.tooltip = "Verrouillé : rien ne modifie le graphe et les panneaux restent en mode Jeu"
+perfview.lock.tooltip = "Verrouillé : la structure du graphe ne peut pas être modifiée. Les réglages joués depuis les panneaux et le choix d'écran des sorties restent possibles"
 perfview.locked.message = "Vue de performance : action refusée, le graphe est verrouillé (F10 pour revenir à l'éditeur)"
 perfview.exit.tooltip = "Revenir à l'éditeur (F10)"
 perfview.fullscreen.enter = "Plein écran de la fenêtre"
