@@ -581,3 +581,9 @@ graph.component.default_name = "Composant"
 
 # Default title of a frame comment.
 graph.comment.frame_title = "Cadre"
+
+projectors.component_name = "Projecteurs"
+projectors.crop_name = "Découpe {n}"
+projectors.blend_name = "Fondu {n}"
+projectors.warp_name = "Calage {n}"
+projectors.screen_name = "Projecteur {n}"

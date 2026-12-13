@@ -582,3 +582,9 @@ graph.component.default_name = "Component"
 
 # Default title of a frame comment.
 graph.comment.frame_title = "Frame"
+
+projectors.component_name = "Projectors"
+projectors.crop_name = "Crop {n}"
+projectors.blend_name = "Blend {n}"
+projectors.warp_name = "Warp {n}"
+projectors.screen_name = "Projector {n}"

@@ -118,6 +118,8 @@ enum Act {
     /// Screen of an output: 0 = the window's own, n = n-th detected screen.
     ChooseScreen(NodeId, i32),
     Redetect,
+    /// Opens the multi-projector assistant for a texture node.
+    Projectors(NodeId),
     Group,
     Ungroup,
     /// Arranges the selection, or the displayed level if nothing is selected (Ctrl+R).
@@ -334,6 +336,8 @@ pub struct App {
     outputs: BTreeMap<NodeId, WindowOutput>,
     screens: Vec<Screen>,
     component_dialog: Option<ComponentDialog>,
+    /// Multi-projector assistant dialog.
+    projectors: crate::projectors::ProjectorsDialog,
     /// Name being typed in the panel (node, text), applied on focus loss.
     renaming: Option<(NodeId, String)>,
     /// Frame everything as soon as the editor is displayed (at launch, after a level change).
@@ -582,6 +586,7 @@ impl App {
             outputs: BTreeMap::new(),
             screens: screens::detect(),
             component_dialog: None,
+            projectors: Default::default(),
             renaming: None,
             frame_all: true,
             framing_auto: None,
@@ -1543,6 +1548,7 @@ impl App {
                 }
             }
             Act::Redetect => self.screens = screens::detect(),
+            Act::Projectors(n) => self.projectors.open(n, self.screens.len()),
             Act::Group => self.group_selection(),
             Act::Ungroup => self.ungroup(),
             Act::Arrange => self.arrange(),
@@ -2190,6 +2196,22 @@ impl App {
                 }
                 if ui.button(projekt_i18n::t!("menu.component.import")).clicked() {
                     actions.push(Act::ImportFile);
+                    ui.close();
+                }
+            });
+            ui.menu_button(projekt_i18n::t!("menu.projection.title"), |ui| {
+                theme::menu_padding(ui);
+                let g = self.project.history.graph();
+                let source = self.nodes_selected().into_iter().find(|n| {
+                    g.outputs_of(*n).iter().any(|p| p.type_ == PortType::Texture)
+                });
+                if ui
+                    .add_enabled(source.is_some(), egui::Button::new(projekt_i18n::t!("menu.projection.multi_projector")))
+                    .on_hover_text(projekt_i18n::t!("menu.projection.multi_projector_tooltip"))
+                    .clicked()
+                    && let Some(n) = source
+                {
+                    actions.push(Act::Projectors(n));
                     ui.close();
                 }
             });
@@ -4097,6 +4119,19 @@ impl eframe::App for App {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             if let Some(notice) = self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref()) {
                 self.notify(Level::Warning, notice);
+            }
+        }
+        if self.projectors.is_open() {
+            match self.projectors.ui(&ctx, self.project.history.graph(), &self.screens) {
+                Some(Ok(cmd)) => match apply(&mut self.project.history, cmd, None) {
+                    Ok(c) => {
+                        self.selection_manual = c.into_iter().collect();
+                        self.selection = self.selection_manual.clone();
+                    }
+                    Err(e) => self.report(e),
+                },
+                Some(Err(e)) => self.report(e),
+                None => {}
             }
         }
         self.search_tab(&ctx);

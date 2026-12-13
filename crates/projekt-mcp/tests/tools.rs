@@ -382,7 +382,7 @@ async fn lists_the_tools() {
         "describe_capabilities", "get_graph", "apply_commands", "arrange_nodes", "create_shader", "get_errors", "snapshot", "undo",
         "redo", "get_ableton", "get_channels", "save_project", "open_project", "describe_node", "set_params", "connect",
         "disconnect", "group_nodes", "ungroup", "expose_param", "list_examples", "open_example", "snapshot_at", "transport",
-        "create_scene_3d", "set_preview_mode", "get_performance", "panels",
+        "create_scene_3d", "projectors", "set_preview_mode", "get_performance", "panels",
     ] {
         assert!(names.iter().any(|n| n == expected), "outil manquant : {expected} dans {names:?}");
     }
@@ -1477,4 +1477,43 @@ async fn panels_tool_adds_updates_removes_and_reports_orphans() {
     assert!(!is_error(&r), "{r:?}");
     assert!(json_of(&call(&b, "panels", json!({"action": "list"})).await)["panels"].as_array().unwrap().is_empty());
     assert!(is_error(&call(&b, "panels", json!({"action": "remove_panel", "panel": 99})).await));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projectors_builds_the_chain_in_one_undoable_batch() {
+    let b = bench(false).await;
+    let src = json_of(&call(&b, "apply_commands", json!({"commands": [{"op": "add_node", "kind": "texture.color", "ref": "c"}]})).await);
+    let source = src["created_ids"][0]["id"].as_u64().unwrap();
+    let r = json_of(&call(&b, "projectors", json!({"source": source, "count": 2, "overlap": 0.2, "screens": [1, 2]})).await);
+    assert_eq!(r["applied"], true, "{r}");
+    let comp = r["component"].as_u64().unwrap();
+    let chains = r["projectors"].as_array().unwrap();
+    assert_eq!(chains.len(), 2);
+    // Source, component, its input port, then four nodes per projector.
+    let g = graph(&b).await;
+    assert!(node_count(&g) >= 1 + 1 + 8, "{g}");
+
+    let blend = json_of(&call(&b, "describe_node", json!({"node": chains[0]["edge_blend"]})).await);
+    let p = |d: &Value, id: &str| d["params"].as_array().unwrap().iter().find(|x| x["id"] == id).cloned().unwrap()["value"].as_f64().unwrap();
+    assert_eq!((p(&blend, "left"), p(&blend, "right")), (0.0, 0.2f32 as f64));
+    let crop = json_of(&call(&b, "describe_node", json!({"node": chains[1]["crop"]})).await);
+    assert!(p(&crop, "left") > 0.3 && p(&crop, "right") == 0.0);
+    let out = json_of(&call(&b, "describe_node", json!({"node": chains[1]["output"]})).await);
+    assert_eq!(p(&out, "screen"), 2.0);
+    assert!(comp != source);
+
+    // One undo removes everything.
+    let u = json_of(&call(&b, "undo", json!({})).await);
+    assert_eq!(u["done"], true, "{u}");
+    assert_eq!(node_count(&graph(&b).await), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projectors_refuses_bad_requests() {
+    let b = bench(false).await;
+    let r = call(&b, "projectors", json!({"source": 1, "count": 1})).await;
+    assert_eq!(r.is_error, Some(true));
+    let r = call(&b, "projectors", json!({"source": 1, "count": 3, "screens": [0]})).await;
+    assert_eq!(r.is_error, Some(true));
+    assert_eq!(node_count(&graph(&b).await), 0);
 }
