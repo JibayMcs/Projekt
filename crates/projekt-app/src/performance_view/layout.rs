@@ -1,70 +1,56 @@
-//! Pure layout of the performance view: where the blocks go and how big the preset pads are.
+//! Pure layout of the performance view: a preview column on the left, the control panels on the
+//! rest of the width.
+//!
+//! The preview comes first on the left because the panels of a live set are wide grids (pads,
+//! faders) that need the width, while a 16:9 preview stays readable in a third of it: on 1920x1080
+//! it is about 576 x 324 points, on 1600x900 about 480 x 270, and the panels keep two thirds of
+//! the width and the whole height. The column can be dragged wider or collapsed to give the panels
+//! everything.
 
 use egui::{Rect, pos2, vec2};
 
-/// Smallest and largest side of a pad (points). Below the smallest the grid scrolls.
-pub const PAD_MIN: f32 = 44.0;
-pub const PAD_MAX: f32 = 150.0;
+/// Default share of the width taken by the preview column.
+pub const PREVIEW_DEFAULT: f32 = 0.3;
+/// Limits of that share.
+pub const PREVIEW_MIN: f32 = 0.15;
+pub const PREVIEW_MAX: f32 = 0.6;
+/// Narrowest preview column (points): below it the preview is unreadable.
+const PREVIEW_MIN_WIDTH: f32 = 240.0;
 
-/// Grid of pads: `columns` x `rows` square cells of side `cell`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PadGrid {
-    pub columns: usize,
-    pub rows: usize,
-    pub cell: f32,
+/// A stored or dragged share brought back into its limits (NaN gives the default).
+pub fn clamp_fraction(f: f32) -> f32 {
+    if f.is_finite() { f.clamp(PREVIEW_MIN, PREVIEW_MAX) } else { PREVIEW_DEFAULT }
 }
 
-/// Side of the square cells when `count` pads are laid out in `columns` columns inside `width` x `height`.
-fn fit(count: usize, columns: usize, width: f32, height: f32, gap: f32) -> f32 {
-    let rows = count.div_ceil(columns);
-    let by_width = (width - gap * (columns - 1) as f32) / columns as f32;
-    let by_height = (height - gap * (rows - 1) as f32) / rows as f32;
-    by_width.min(by_height)
-}
-
-/// Grid of `count` pads in the room `width` x `height`: the column count that gives the biggest
-/// cells (the fewest columns on a tie), the cell clamped to [`PAD_MIN`]..=[`PAD_MAX`]. With too
-/// little room the cells stay at the minimum and the caller scrolls the rows.
-pub fn pad_grid(count: usize, width: f32, height: f32, gap: f32) -> PadGrid {
-    if count == 0 {
-        return PadGrid { columns: 0, rows: 0, cell: 0.0 };
-    }
-    let (mut best, mut best_cell) = (1, f32::MIN);
-    for columns in 1..=count {
-        let cell = fit(count, columns, width, height, gap);
-        if cell > best_cell + 0.01 {
-            (best, best_cell) = (columns, cell);
-        }
-    }
-    PadGrid { columns: best, rows: count.div_ceil(best), cell: best_cell.clamp(PAD_MIN, PAD_MAX) }
-}
-
-/// The blocks of the view.
+/// The areas of the view.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Regions {
-    /// Large preview of the chosen output.
-    pub preview: Rect,
-    /// Grid of preset pads.
-    pub pads: Rect,
-    /// Right column: cues, Master, control panels.
-    pub side: Rect,
+    /// Preview column; `None` when collapsed.
+    pub preview: Option<Rect>,
+    /// Drag handle between the preview and the panels; `None` when collapsed.
+    pub handle: Option<Rect>,
+    /// Control panels.
+    pub panels: Rect,
 }
 
-/// Width of the right column for a view `width` wide.
-pub fn side_width(width: f32) -> f32 {
-    (width * 0.32).clamp(280.0, 440.0).min(width * 0.5)
+/// Splits `area`: the preview column on the left (when `open`) of `fraction` of the width (at
+/// least [`PREVIEW_MIN_WIDTH`] when the area allows it, never more than [`PREVIEW_MAX`]), a handle
+/// of width `gap`, then the panels on the rest.
+pub fn split(area: Rect, gap: f32, open: bool, fraction: f32) -> Regions {
+    if !open {
+        return Regions { preview: None, handle: None, panels: area };
+    }
+    let max = (area.width() * PREVIEW_MAX).max(0.0);
+    let width = (area.width() * clamp_fraction(fraction)).max(PREVIEW_MIN_WIDTH.min(max)).min(max);
+    let preview = Rect::from_min_size(area.min, vec2(width, area.height()));
+    let handle = Rect::from_min_size(pos2(preview.max.x, area.min.y), vec2(gap, area.height()));
+    let panels = Rect::from_min_max(pos2((handle.max.x).min(area.max.x), area.min.y), area.max);
+    Regions { preview: Some(preview), handle: Some(handle), panels }
 }
 
-/// Splits `area`: the right column, then the preview over the pads on the left.
-pub fn regions(area: Rect, gap: f32) -> Regions {
-    let side_w = side_width(area.width());
-    let main_w = (area.width() - side_w - gap).max(0.0);
-    let main = Rect::from_min_size(area.min, vec2(main_w, area.height()));
-    let side = Rect::from_min_max(pos2(main.max.x + gap, area.min.y), area.max);
-    let preview_h = ((main.height() - gap) * 0.58).max(0.0);
-    let preview = Rect::from_min_size(main.min, vec2(main.width(), preview_h));
-    let pads = Rect::from_min_max(pos2(main.min.x, preview.max.y + gap), main.max);
-    Regions { preview, pads, side }
+/// Share of `area` that puts the handle's left edge at `x` (while dragging), within the limits.
+pub fn fraction_for(area: Rect, x: f32) -> f32 {
+    clamp_fraction((x - area.min.x) / area.width().max(1.0))
 }
 
 /// The biggest rectangle of aspect `ratio` (width / height) centred in `area`.
@@ -74,70 +60,65 @@ pub fn fit_rect(area: Rect, ratio: f32) -> Rect {
     Rect::from_center_size(area.center(), vec2(w, h))
 }
 
+/// Like [`fit_rect`] but stuck to the top of `area` (the preview column starts under the bar).
+pub fn fit_top(area: Rect, ratio: f32) -> Rect {
+    let fit = fit_rect(area, ratio);
+    Rect::from_min_size(pos2(fit.min.x, area.min.y), fit.size())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn no_pad_no_grid() {
-        assert_eq!(pad_grid(0, 500.0, 300.0, 6.0).columns, 0);
-    }
-
-    #[test]
-    fn a_single_pad_takes_the_room_up_to_the_maximum() {
-        let g = pad_grid(1, 400.0, 300.0, 6.0);
-        assert_eq!((g.columns, g.rows), (1, 1));
-        assert_eq!(g.cell, PAD_MAX);
-        assert_eq!(pad_grid(1, 100.0, 90.0, 6.0).cell, 90.0);
-    }
-
-    #[test]
-    fn nine_pads_in_a_square_make_three_by_three() {
-        let g = pad_grid(9, 330.0, 330.0, 6.0);
-        assert_eq!((g.columns, g.rows), (3, 3));
-        assert!(g.cell <= (330.0 - 12.0) / 3.0 + 0.01);
-    }
-
-    #[test]
-    fn a_wide_low_room_makes_a_single_row() {
-        let g = pad_grid(8, 800.0, 90.0, 6.0);
-        assert_eq!((g.columns, g.rows), (8, 1));
-    }
-
-    #[test]
-    fn a_tall_narrow_room_makes_a_single_column() {
-        let g = pad_grid(4, 70.0, 600.0, 6.0);
-        assert_eq!((g.columns, g.rows), (1, 4));
-    }
-
-    #[test]
-    fn the_grid_always_holds_every_pad_and_never_shrinks_below_the_minimum() {
-        for count in [1, 2, 5, 16, 64, 200] {
-            let g = pad_grid(count, 300.0, 120.0, 6.0);
-            assert!(g.columns * g.rows >= count, "{count} pads");
-            assert!(g.cell >= PAD_MIN && g.cell <= PAD_MAX);
-        }
-        // Far too many for the room: minimum cell, the caller scrolls.
-        assert_eq!(pad_grid(200, 300.0, 120.0, 6.0).cell, PAD_MIN);
+    fn area(w: f32, h: f32) -> Rect {
+        Rect::from_min_size(pos2(10.0, 20.0), vec2(w, h))
     }
 
     #[test]
     fn the_regions_tile_the_area_without_overlap() {
-        let area = Rect::from_min_size(pos2(10.0, 20.0), vec2(1200.0, 700.0));
-        let r = regions(area, 8.0);
-        assert!(r.side.min.x >= r.preview.max.x + 8.0 - 0.01);
-        assert!(r.pads.min.y >= r.preview.max.y + 8.0 - 0.01);
-        assert_eq!(r.preview.min, area.min);
-        assert_eq!(r.side.max, area.max);
-        assert_eq!(r.pads.max.y, area.max.y);
-        assert!(r.preview.height() > r.pads.height(), "the preview is the big block");
-        assert!((280.0..=440.0).contains(&r.side.width()));
+        let a = area(1920.0, 1000.0);
+        let r = split(a, 8.0, true, PREVIEW_DEFAULT);
+        let (preview, handle) = (r.preview.unwrap(), r.handle.unwrap());
+        assert_eq!(preview.min, a.min);
+        assert_eq!(handle.min.x, preview.max.x);
+        assert_eq!(r.panels.min.x, handle.max.x);
+        assert_eq!(r.panels.max, a.max);
+        assert!(r.panels.width() > 2.0 * preview.width() - 1.0, "the panels keep about two thirds");
+    }
+
+    #[test]
+    fn the_preview_stays_16_9_readable_on_common_screens() {
+        for (w, h) in [(1920.0, 1000.0), (1600.0, 840.0)] {
+            let r = split(area(w, h), 8.0, true, PREVIEW_DEFAULT);
+            let p = fit_top(r.preview.unwrap(), 16.0 / 9.0);
+            assert!(p.width() >= 400.0 && p.height() >= 225.0, "{w}x{h}: {p:?}");
+            assert!(r.panels.width() >= 1000.0, "the panels keep the width");
+        }
+    }
+
+    #[test]
+    fn a_collapsed_preview_gives_everything_to_the_panels() {
+        let a = area(1200.0, 700.0);
+        let r = split(a, 8.0, false, 0.3);
+        assert_eq!((r.preview, r.handle, r.panels), (None, None, a));
+    }
+
+    #[test]
+    fn the_share_is_kept_within_its_limits() {
+        assert_eq!(clamp_fraction(f32::NAN), PREVIEW_DEFAULT);
+        assert_eq!(clamp_fraction(0.0), PREVIEW_MIN);
+        assert_eq!(clamp_fraction(0.99), PREVIEW_MAX);
+        let a = area(1000.0, 500.0);
+        assert!((fraction_for(a, a.min.x + 400.0) - 0.4).abs() < 1e-6);
+        assert_eq!(fraction_for(a, a.min.x - 50.0), PREVIEW_MIN);
+        let wide = split(a, 8.0, true, 0.9).preview.unwrap();
+        assert!(wide.width() <= 600.0 + 0.01);
     }
 
     #[test]
     fn a_tiny_area_does_not_produce_negative_sizes() {
-        let r = regions(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 40.0)), 8.0);
-        for rect in [r.preview, r.pads, r.side] {
+        let r = split(area(200.0, 40.0), 8.0, true, 0.3);
+        for rect in [r.preview.unwrap(), r.handle.unwrap(), r.panels] {
             assert!(rect.width() >= 0.0 && rect.height() >= 0.0);
         }
     }
@@ -152,5 +133,7 @@ mod tests {
         let tall = fit_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 800.0)), 2.0);
         assert_eq!(tall.width(), 300.0);
         assert_eq!(fit_rect(area, f32::NAN).height(), 300.0, "a bad ratio falls back to 16:9");
+        let top = fit_top(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 800.0)), 2.0);
+        assert_eq!((top.min.y, top.width(), top.height()), (0.0, 300.0, 150.0));
     }
 }
