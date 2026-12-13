@@ -1,0 +1,12 @@
+# Node editor: a project with comments (notes and frames), framed, then a note added from the
+# Edit menu.
+project tests/fixtures/perfview-live.projekt
+wait 4
+move W/2 H/2
+key F
+wait 1
+key Home
+wait 1
+click-text Édition | 1
+click-text Ajouter une note
+wait 1

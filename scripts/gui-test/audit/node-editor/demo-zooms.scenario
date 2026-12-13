@@ -1,0 +1,12 @@
+# Node editor: demo project at its starting zoom, framed (F), at zoom 0.5 and 2 (reached within
+# 25 %, see zoom-to), then framed again (Home).
+project examples/v3/demo.projekt
+wait 3
+wait-node Mélange
+move W/2 H/2
+key F
+wait 1
+zoom-to 0.5 W/2 H/2
+zoom-to 2 W/2 H/2
+key Home
+wait 1

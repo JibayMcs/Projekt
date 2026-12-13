@@ -3,10 +3,12 @@
 #
 # Usage: sh scripts/gui-test.sh <scenario.scenario> [output folder]
 #
-# Runs Projekt under Xvfb (1600x900x24 screen, private X server: nothing is displayed on the
-# user's screen), on a temporary COPY of the scenario's project, then plays the scenario with
-# xdotool and saves a PNG capture after each step. The output folder also receives
-# report.txt (one line per step) and projekt.log.
+# Runs Projekt under Xvfb (PROJEKT_GUI_TEST_SCREEN, 1600x900 by default, 24 bits; private X
+# server: nothing is displayed on the user's screen), its window filling the whole test screen,
+# on a temporary COPY of the scenario's project, then plays the scenario with xdotool and saves a
+# PNG capture after each step, with the defects found by the application's detector at that
+# moment (NN-step.defects.json). The output folder also receives report.txt (one line per step,
+# detector summary included) and projekt.log.
 #
 # Safety: PROJEKT_MCP=0, and XDG_CONFIG_HOME / XDG_DATA_HOME / XDG_CACHE_HOME point to a
 # temporary folder. The autosave therefore writes into that folder and never into the user's
@@ -14,6 +16,15 @@
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+
+# Test screen size, also the size of the Projekt window.
+TEST_SCREEN=${PROJEKT_GUI_TEST_SCREEN:-1600x900}
+case "$TEST_SCREEN" in
+    [1-9]*x[1-9]*) ;;
+    *) echo "gui-test: PROJEKT_GUI_TEST_SCREEN must be WIDTHxHEIGHT (got $TEST_SCREEN)" >&2; exit 2 ;;
+esac
+W=${TEST_SCREEN%x*}
+H=${TEST_SCREEN#*x}
 
 # Relaunched under a private X server (xvfb-run): without it, the window would go to the current screen.
 if [ -z "${PROJEKT_GUI_TEST_XVFB:-}" ]; then
@@ -23,7 +34,7 @@ if [ -z "${PROJEKT_GUI_TEST_XVFB:-}" ]; then
             exit 2
         fi
     done
-    exec env PROJEKT_GUI_TEST_XVFB=1 xvfb-run -a -s "-screen 0 1600x900x24" sh "$root/scripts/gui-test.sh" "$@"
+    exec env PROJEKT_GUI_TEST_XVFB=1 xvfb-run -a -s "-screen 0 ${TEST_SCREEN}x24" sh "$root/scripts/gui-test.sh" "$@"
 fi
 
 if [ $# -lt 1 ] || [ ! -f "$1" ]; then
@@ -65,6 +76,10 @@ mkdir -p "$output" "$tmp/config" "$tmp/data" "$tmp/cache" || exit 2
 cp -R "$(dirname "$root/$project_rel")" "$tmp/project" || exit 2
 project="$tmp/project/$(basename "$project_rel")"
 positions="$tmp/positions.json"
+# Written by the detector next to the positions file (see gui_test::install_detector).
+texts="$tmp/positions.texts.json"
+defects="$tmp/positions.defects.json"
+DEFECTS=0
 report="$output/report.txt"
 : > "$report"
 
@@ -100,19 +115,27 @@ while [ -z "$win" ]; do
     sleep 0.5
 done
 xdotool windowmove "$win" 0 0 2>/dev/null
+# The window fills the whole test screen (no window manager to maximize it).
+xdotool windowsize "$win" "$W" "$H" 2>/dev/null
+sleep 0.5
 # Without a window manager, the keyboard focus does not follow the mouse: Ctrl+wheel and the
 # keys would then be sent elsewhere. The test window is therefore given the focus.
 xdotool windowfocus --sync "$win" 2>/dev/null
 eval "$(xdotool getwindowgeometry --shell "$win")"
 OX=${X:-0}
 OY=${Y:-0}
-log "window $win at ($OX,$OY); scenario $scenario; project $project_rel (copy)"
+log "window $win at ($OX,$OY), ${WIDTH:-?}x${HEIGHT:-?} on a ${TEST_SCREEN} screen; scenario $scenario; project $project_rel (copy)"
 
-# Waits for the editor to write its positions (first frame of the Editor tab).
+# Waits for the editor to write its positions (first frame of the Editor tab). A project that
+# opens on another view (performance view) only has its painted texts: enough to go on.
 i=0
 while [ ! -s "$positions" ]; do
     i=$((i + 1))
     if [ "$i" -gt $((DELAY * 2)) ]; then
+        if [ -s "$texts" ]; then
+            log "  no editor positions (the editor is not displayed): the node actions will fail"
+            break
+        fi
         echo "gui-test: no position recorded by the editor (see $output/projekt.log)" >&2
         exit 1
     fi
@@ -145,6 +168,51 @@ capture() {
     slug=$(printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | cut -c1-40)
     png=$(printf '%s/%02d-%s.png' "$output" "$STEP" "$slug")
     import -window root "$png" 2>/dev/null || log "capture failed: $png"
+    # Visible texts (to write scenarios: painted.py list) and defects of the frame shown by the
+    # capture (the detector rewrites these files when they change).
+    [ -s "$texts" ] && cp "$texts" "${png%.png}.texts.json"
+    if [ -s "$defects" ]; then
+        cp "$defects" "${png%.png}.defects.json"
+        python3 -I "$root/scripts/gui-test/painted.py" summary "${png%.png}.defects.json" > "$tmp/summary" 2>&1
+        n=$(sed -n 's/^detector: \([0-9]*\) defect.*/\1/p' "$tmp/summary")
+        DEFECTS=$((DEFECTS + ${n:-0}))
+        sed 's/^/  /' "$tmp/summary" | tee -a "$report"
+    fi
+}
+
+# Point of the scenario: "X Y", each a number or an arithmetic expression of W and H, the size
+# of the test screen (`W-60`, `H/2`, `W/2+100`), without spaces. Sets px, py (screen pixels).
+point() {
+    for v in "$1" "$2"; do
+        case "$v" in
+            ""|*[!0-9WH+*/\(\)-]*) fail "bad coordinate: $v"; px=0; py=0; return 1 ;;
+        esac
+    done
+    px=$(( $1 + OX ))
+    py=$(( $2 + OY ))
+}
+
+# Center of a visible text ("TEXT" or "TEXT | N" for the N-th from the top-left), waiting for it
+# up to the delay. Sets px, py (screen pixels); fails the step otherwise.
+text_point() {
+    wanted=${1% | *}
+    nth=""
+    case "$1" in *" | "*) nth=${1##* | } ;; esac
+    i=0
+    while :; do
+        if read_out=$(python3 -I "$root/scripts/gui-test/painted.py" find "$texts" "$wanted" $nth 2>"$tmp/error"); then
+            set -- $read_out
+            px=$(($1 + OX))
+            py=$(($2 + OY))
+            return 0
+        fi
+        i=$((i + 1))
+        if [ "$i" -gt $((DELAY * 2)) ]; then
+            fail "$(cat "$tmp/error")"
+            return 1
+        fi
+        sleep 0.5
+    done
 }
 
 next_step() {
@@ -226,27 +294,33 @@ play() {
             sleep "$arg" ;;
         move)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" ;;
+            point "$1" "$2" && xdotool mousemove "$px" "$py" ;;
         click)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1 ;;
+            point "$1" "$2" && xdotool mousemove "$px" "$py" click 1 ;;
         right-click)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 3 ;;
+            point "$1" "$2" && xdotool mousemove "$px" "$py" click 3 ;;
         shift-drag)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))"; sleep 0.3
+            point "$3" "$4" || return 0
+            x2=$px; y2=$py
+            point "$1" "$2" || return 0
+            xdotool mousemove "$px" "$py"; sleep 0.3
             xdotool keydown shift; sleep 0.2
             xdotool mousedown 1; sleep 0.2
-            xdotool mousemove "$(($3 + OX))" "$(($4 + OY))"; sleep 0.3
+            xdotool mousemove "$x2" "$y2"; sleep 0.3
             xdotool mouseup 1; sleep 0.2
             xdotool keyup shift ;;
         drag)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))"; sleep 0.3
+            point "$3" "$4" || return 0
+            x2=$px; y2=$py
+            point "$1" "$2" || return 0
+            xdotool mousemove "$px" "$py"; sleep 0.3
             xdotool mousedown 1; sleep 0.3
-            xdotool mousemove "$(( ($1 + $3) / 2 + OX))" "$(( ($2 + $4) / 2 + OY))"; sleep 0.3
-            xdotool mousemove "$(($3 + OX))" "$(($4 + OY))"; sleep 0.4
+            xdotool mousemove "$(( (px + x2) / 2 ))" "$(( (py + y2) / 2 ))"; sleep 0.3
+            xdotool mousemove "$x2" "$y2"; sleep 0.4
             xdotool mouseup 1 ;;
         drop)
             # File drop (paths relative to the repository root, separated by spaces) at the point
@@ -258,10 +332,11 @@ play() {
             mv "$positions.drop.tmp" "$positions.drop" ;;
         double-click)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click --repeat 2 --delay 120 1 ;;
+            point "$1" "$2" && xdotool mousemove "$px" "$py" click --repeat 2 --delay 120 1 ;;
         wheel)
             set -- $arg
-            xdotool mousemove "$(($1 + OX))" "$(($2 + OY))"
+            point "$1" "$2" || return 0
+            xdotool mousemove "$px" "$py"
             if [ "$3" -ge 0 ]; then
                 notch 4 "$3"
             else
@@ -269,6 +344,41 @@ play() {
             fi ;;
         key)
             xdotool key -- "$arg" ;;
+        type)
+            # Types the text as is (search fields).
+            xdotool type --delay 60 -- "$arg" ;;
+        scroll)
+            # Plain wheel (no Ctrl): scroll X Y N, N notches down (negative: up).
+            set -- $arg
+            point "$1" "$2" || return 0
+            xdotool mousemove "$px" "$py"
+            if [ "$3" -ge 0 ]; then
+                xdotool click --repeat "$3" 5
+            else
+                xdotool click --repeat "$((-$3))" 4
+            fi ;;
+        click-text|double-click-text|right-click-text|move-text)
+            # Center of a visible text, read from the detector's texts file (waits for it).
+            text_point "$arg" || return 0
+            case "$cmd" in
+                click-text) xdotool mousemove "$px" "$py" click 1 ;;
+                double-click-text) xdotool mousemove "$px" "$py" click --repeat 2 --delay 120 1 ;;
+                right-click-text) xdotool mousemove "$px" "$py" click 3 ;;
+                move-text) xdotool mousemove "$px" "$py" ;;
+            esac ;;
+        wait-text|check-text)
+            # wait-text waits for the text (up to the delay), check-text reads it a few times only.
+            [ "$cmd" = check-text ] && saved=$DELAY && DELAY=2
+            text_point "$arg" && log "  text \"$arg\" visible at ($px,$py)"
+            [ "$cmd" = check-text ] && DELAY=$saved
+            : ;;
+        check-no-text)
+            sleep 0.4
+            if python3 -I "$root/scripts/gui-test/painted.py" find "$texts" "$arg" >/dev/null 2>&1; then
+                fail "text still visible: \"$arg\""
+            else
+                log "  text \"$arg\" absent"
+            fi ;;
         check-node)
             if locate "$arg"; then
                 log "  node \"$arg\" visible at ($lx,$ly), width ${lw}px"
@@ -351,7 +461,8 @@ play() {
         zoom-to)
             # Syntax: zoom-to ZOOM X Y
             set -- $arg
-            zoom_to "$1" "$2" "$3" ;;
+            point "$2" "$3" || return 0
+            zoom_to "$1" "$((px - OX))" "$((py - OY))" ;;
         zoom-node)
             # Syntax: zoom-node NAME | FACTOR
             name=${arg% | *}
@@ -376,5 +487,5 @@ while IFS= read -r line || [ -n "$line" ]; do
     capture "$line"
 done < "$scenario"
 
-log "== done: $STEP steps, $FAILURES failure(s); captures in $output"
+log "== done: $STEP steps, $FAILURES failure(s), $DEFECTS detector defect(s) over all captures; captures in $output"
 [ "$FAILURES" -eq 0 ]

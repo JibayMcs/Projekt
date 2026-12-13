@@ -1,0 +1,11 @@
+# Panels: the Panneaux window (View menu) in play mode, then in edit mode (pencil button,
+# U+E3B4), on the live test project (copy of ~/projekt-tests/test-0.15-live.projekt).
+project scripts/gui-test/audit/fixtures/test-0.15-live.projekt
+wait 4
+click-text Vue | 1
+click-text Panneaux
+wait 1.5
+click-text U+E3B4
+wait 1.5
+click-text U+E3B4
+wait 1

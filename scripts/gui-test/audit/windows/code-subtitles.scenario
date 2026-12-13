@@ -1,0 +1,14 @@
+# Windows: the code window of the shader Ondes (</> button of its header, U+E1BC), then the
+# subtitles editor of the Sous-titres node (selected from the tree, the code window covers it; button "Éditer les phrases" of its panel).
+project scripts/gui-test/audit/fixtures/windows.projekt
+wait 4
+click-node Ondes
+check-panel Ondes
+click-text U+E1BC
+wait 1.5
+key ctrl+e
+wait 1
+click-tree Sous-titres
+check-panel Sous-titres
+click-text Éditer les phrases
+wait 1.5

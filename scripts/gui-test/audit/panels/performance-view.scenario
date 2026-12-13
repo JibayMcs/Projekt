@@ -1,0 +1,17 @@
+# Panels: the performance view (F10) with its panel, the first GO (cue Ouverture, a cut), then the
+# second GO (cue Montée, 4 s fade) captured right away: during the fade. Then back to the editor.
+# GO: the button of the top bar ("| 1"), not the GO pad of the panel.
+project tests/fixtures/perfview-live.projekt
+wait 4
+key F10
+wait 2
+move W/2 H/2
+wait 1
+click-text GO | 1
+wait 1
+check-text Montée
+click-text GO | 1
+wait 0.2
+wait 4
+key F10
+wait 1

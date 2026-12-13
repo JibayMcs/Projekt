@@ -1,0 +1,426 @@
+{
+ "version": 2,
+ "resolution": [
+  1920,
+  1080
+ ],
+ "next_id": 12,
+ "nodes": {
+  "1": {
+   "id": 1,
+   "kind": "texture.gradient",
+   "name": "Rayures",
+   "position": [
+    0,
+    0
+   ],
+   "params": {
+    "repeat": {
+     "Int": 12
+    },
+    "angle": {
+     "Float": 0.785
+    }
+   }
+  },
+  "2": {
+   "id": 2,
+   "kind": "texture.text",
+   "name": "Texte",
+   "position": [
+    0,
+    200
+   ],
+   "params": {
+    "text": {
+     "Text": "PROJEKT\nMAPPING"
+    },
+    "size": {
+     "Float": 0.2
+    },
+    "outline_width": {
+     "Float": 0.01
+    }
+   }
+  },
+  "3": {
+   "id": 3,
+   "kind": "texture.composite",
+   "name": "Image de test",
+   "position": [
+    300,
+    100
+   ],
+   "params": {}
+  },
+  "4": {
+   "id": 4,
+   "kind": "texture.corner_pin",
+   "name": "Coin 4 points",
+   "position": [
+    680,
+    0
+   ],
+   "params": {
+    "top_left": {
+     "Vec2": [
+      0.08,
+      0.05
+     ]
+    },
+    "top_right": {
+     "Vec2": [
+      0.94,
+      0.0
+     ]
+    },
+    "bottom_right": {
+     "Vec2": [
+      1.0,
+      1.0
+     ]
+    },
+    "bottom_left": {
+     "Vec2": [
+      0.0,
+      0.92
+     ]
+    }
+   }
+  },
+  "5": {
+   "id": 5,
+   "kind": "texture.grid_warp",
+   "name": "Grille",
+   "position": [
+    960,
+    0
+   ],
+   "params": {
+    "cols": {
+     "Int": 4
+    },
+    "rows": {
+     "Int": 4
+    },
+    "interpolation": {
+     "Int": 1
+    },
+    "show_grid": {
+     "Bool": true
+    }
+   }
+  },
+  "6": {
+   "id": 6,
+   "kind": "texture.mask_shape",
+   "name": "Masque",
+   "position": [
+    1240,
+    0
+   ],
+   "params": {
+    "feather": {
+     "Float": 0.02
+    },
+    "points": {
+     "Points": [
+      [
+       0.1,
+       0.1
+      ],
+      [
+       0.5,
+       0.04
+      ],
+      [
+       0.9,
+       0.1
+      ],
+      [
+       0.95,
+       0.9
+      ],
+      [
+       0.5,
+       0.97
+      ],
+      [
+       0.05,
+       0.9
+      ]
+     ]
+    }
+   }
+  },
+  "7": {
+   "id": 7,
+   "kind": "texture.edge_blend",
+   "name": "Fondu",
+   "position": [
+    1520,
+    0
+   ],
+   "params": {
+    "right": {
+     "Float": 0.2
+    },
+    "show_zones": {
+     "Bool": true
+    }
+   }
+  },
+  "8": {
+   "id": 8,
+   "kind": "output.screen",
+   "name": "Sortie 1",
+   "position": [
+    1800,
+    0
+   ],
+   "params": {}
+  },
+  "9": {
+   "id": 9,
+   "kind": "texture.mask_shape",
+   "name": "Masque seul",
+   "position": [
+    680,
+    620
+   ],
+   "params": {
+    "smooth": {
+     "Float": 1.0
+    },
+    "invert": {
+     "Bool": true
+    }
+   }
+  },
+  "10": {
+   "id": 10,
+   "kind": "output.screen",
+   "name": "Sortie 2 (masque seul)",
+   "position": [
+    960,
+    620
+   ],
+   "params": {
+    "screen": {
+     "Int": 0
+    }
+   }
+  },
+  "11": {
+   "id": 11,
+   "kind": "texture.noise",
+   "name": "Image large",
+   "position": [
+    1240,
+    620
+   ],
+   "params": {
+    "scale": {
+     "Float": 3.0
+    },
+    "speed": {
+     "Float": 0.15
+    },
+    "tex_resolution": {
+     "Int": 2
+    },
+    "tex_width": {
+     "Int": 3840
+    },
+    "tex_height": {
+     "Int": 1080
+    }
+   }
+  }
+ },
+ "links": [
+  {
+   "from": {
+    "node": 1,
+    "port": "output"
+   },
+   "to": {
+    "node": 3,
+    "port": "bottom"
+   }
+  },
+  {
+   "from": {
+    "node": 2,
+    "port": "output"
+   },
+   "to": {
+    "node": 3,
+    "port": "top"
+   }
+  },
+  {
+   "from": {
+    "node": 3,
+    "port": "output"
+   },
+   "to": {
+    "node": 4,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 4,
+    "port": "output"
+   },
+   "to": {
+    "node": 5,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 5,
+    "port": "output"
+   },
+   "to": {
+    "node": 6,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 6,
+    "port": "output"
+   },
+   "to": {
+    "node": 7,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 7,
+    "port": "output"
+   },
+   "to": {
+    "node": 8,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 9,
+    "port": "output"
+   },
+   "to": {
+    "node": 10,
+    "port": "input"
+   }
+  }
+ ],
+ "comments": {
+  "1": {
+   "id": 1,
+   "kind": "frame",
+   "title": "Image de test",
+   "text": "",
+   "position": [
+    -40,
+    -80
+   ],
+   "size": [
+    620,
+    560
+   ],
+   "color": [
+    230,
+    77,
+    179,
+    255
+   ]
+  },
+  "2": {
+   "id": 2,
+   "kind": "frame",
+   "title": "A - Chaîne de calage vers la Sortie 1",
+   "text": "",
+   "position": [
+    640,
+    -80
+   ],
+   "size": [
+    1520,
+    560
+   ],
+   "color": [
+    90,
+    150,
+    240,
+    255
+   ]
+  },
+  "3": {
+   "id": 3,
+   "kind": "note",
+   "title": "",
+   "text": "Ouvrez la Sortie 1 (plein écran sur le projecteur ou un 2e écran), puis M dans sa fenêtre.\nTab passe d'une cible à l'autre : Fondu, Masque, Grille, Coin 4 points.\nSur Coin 4 points et Grille, le bandeau doit avertir que des nœuds en aval décalent le calage.",
+   "position": [
+    680,
+    220
+   ],
+   "size": [
+    1440,
+    220
+   ],
+   "color": [
+    40,
+    40,
+    52,
+    255
+   ]
+  },
+  "4": {
+   "id": 4,
+   "kind": "frame",
+   "title": "B - Masque seul et Image large pour l'assistant",
+   "text": "",
+   "position": [
+    640,
+    540
+   ],
+   "size": [
+    1520,
+    420
+   ],
+   "color": [
+    80,
+    190,
+    120,
+    255
+   ]
+  },
+  "5": {
+   "id": 5,
+   "kind": "note",
+   "title": "",
+   "text": "Clic droit sur Image large > Assistant multi-projecteurs : 2 ou 3 projecteurs, recouvrement 0,15.\nUn seul Ctrl+Z doit tout défaire.",
+   "position": [
+    1240,
+    820
+   ],
+   "size": [
+    880,
+    120
+   ],
+   "color": [
+    40,
+    40,
+    52,
+    255
+   ]
+  }
+ },
+ "next_comment": 6
+}

@@ -15,11 +15,16 @@ Le second argument est le dossier de sortie (par défaut `target/gui-test/<nom d
 Il reçoit :
 
 - une capture par étape, `NN-<étape>.png` (`00-initial.png` avant la première action) ;
-- `report.txt` : une ligne par étape, avec les nœuds relevés et les échecs ;
+- à côté de chaque capture, `NN-<étape>.defects.json` (défauts relevés par le détecteur dans
+  l'image capturée, voir « Détecteur ») et `NN-<étape>.texts.json` (textes visibles : de quoi
+  écrire un scénario, `python3 -I scripts/gui-test/painted.py list <fichier>`) ;
+- `report.txt` : une ligne par étape, avec les nœuds relevés, les échecs et le résumé du
+  détecteur (nombre de défauts, puis une ligne par défaut) ;
 - `projekt.log` : la sortie de Projekt.
 
 Le script se termine par le code 0 si toutes les vérifications passent, 1 sinon, 2 si
-l'environnement ou le scénario est incorrect. Les captures sont prises même après un échec, pour
+l'environnement ou le scénario est incorrect. Les défauts du détecteur ne changent pas ce code
+(ils sont au rapport) : c'est `scripts/ui-audit.sh` qui les compte. Les captures sont prises même après un échec, pour
 diagnostiquer.
 
 ### Prérequis
@@ -30,8 +35,10 @@ diagnostiquer.
 
 ## Sécurité
 
-- Le script se relance lui-même sous `xvfb-run -a -s "-screen 0 1600x900x24"` : la fenêtre
-  s'ouvre sur un serveur X privé, jamais sur l'écran courant. `WAYLAND_DISPLAY` est retiré et
+- Le script se relance lui-même sous `xvfb-run -a -s "-screen 0 <L>x<H>x24"` (taille donnée par
+  `PROJEKT_GUI_TEST_SCREEN`, 1600x900 par défaut) : la fenêtre s'ouvre sur un serveur X privé,
+  jamais sur l'écran courant. La fenêtre de Projekt est placée en 0,0 et redimensionnée à la
+  taille de l'écran d'essai (`xdotool windowsize`) : elle le remplit entièrement. `WAYLAND_DISPLAY` est retiré et
   `WINIT_UNIX_BACKEND=x11` impose X11.
 - Le scénario travaille sur une **copie** du dossier du projet (dans un dossier temporaire). Le
   projet d'origine n'est jamais modifié.
@@ -53,7 +60,7 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | --- | --- |
 | `project <chemin>` | Projet ouvert (copié dans le dossier temporaire). Obligatoire, en premier |
 | `wait <secondes>` | Pause |
-| `move <x> <y>` | Déplace la souris (coordonnées dans la fenêtre, en pixels) |
+| `move <x> <y>` | Déplace la souris (coordonnées dans la fenêtre, en pixels ; voir « Coordonnées ») |
 | `click <x> <y>` / `double-click <x> <y>` | Clic gauche, simple ou double |
 | `click-node <nom>` / `double-click-node <nom>` | Idem, au centre de l'en-tête du nœud |
 | `shift-click-node <nom>` | Maj+clic au centre de l'en-tête du nœud : le sélectionne (un clic simple ne sélectionne pas, c'est Maj+clic ou Maj+glisser dans l'éditeur) |
@@ -65,12 +72,25 @@ Les noms de nœuds s'écrivent en clair, espaces et parenthèses compris.
 | `drag <x1> <y1> <x2> <y2>` | Glisser (bouton gauche) du point 1 au point 2, par exemple d'une ligne de la bibliothèque vers l'éditeur |
 | `drop <chemin...>` | Dépôt de fichiers (chemins relatifs à la racine du dépôt) au point où se trouve la souris : le serveur X privé ne sait pas simuler un glisser-déposer du gestionnaire de fichiers, l'application lit `<positions>.json.drop` (voir `Positions::drop_request`) |
 | `key <combinaison>` | Touche ou combinaison xdotool (`ctrl+a`, `Home`, `F`) |
+| `type <texte>` | Tape le texte tel quel (champ de recherche, recherche Tab) |
+| `scroll <x> <y> <n>` | Molette sans Ctrl à `x,y`, `n` crans vers le bas (négatif : vers le haut) : fait défiler un panneau |
+| `click-text <texte>` | Clic au centre d'un texte visible (fichier des textes du détecteur), attendu 20 s au plus. Correspondance exacte, sinon début du texte, sinon texte contenu ; parmi plusieurs, celui de la couche du dessus. `<texte> \| N` prend le N-ième en partant d'en haut à gauche (`\| 1` : la barre de menus plutôt qu'un nœud du même nom), `\| -1` le dernier (en bas à droite). `U+E3B4` désigne ce caractère (icône Phosphor d'un bouton) |
+| `double-click-text` / `right-click-text` / `move-text <texte>` | Idem : double-clic, clic droit, survol |
+| `wait-text <texte>` / `check-text <texte>` | Attend le texte (20 s au plus), ou le vérifie (2 s) : échec s'il n'est pas visible. Sert à prouver qu'un scénario a atteint son écran |
+| `check-no-text <texte>` | Échec si le texte est visible |
 | `click-audio-source` | Clic au centre de la liste « Son à analyser » du panneau (nœud `audio.analysis`), relevée par l'aide d'essai (attend 20 s au plus). Ouvre la liste, qui se capture |
 | `wait-node <nom>` | Attend (20 s au plus) que le nœud soit relevé dans l'éditeur |
 | `click-body <nom>` / `click-tree <nom>` | Clic dans le corps (aperçu) du nœud, ou sur sa ligne de l'arborescence |
 | `click-up` | Clic sur le bouton flottant « Remonter » |
 | `check-panel <nom>` / `check-level <nom>` | Échec si le panneau de paramètres ne montre pas ce nœud, ou si l'éditeur n'affiche pas ce composant (« Projet » pour la racine) |
 | `check-node <nom>` | Échec si le nœud est absent de l'éditeur ou hors de sa zone visible. Sinon, note sa position et sa largeur |
+
+### Coordonnées
+
+Une coordonnée est un nombre de pixels ou une expression arithmétique de `W` et `H`, la taille de
+l'écran d'essai, sans espace : `click W-60 H/2`, `move W/2 H-40`. Un même scénario reste ainsi
+valable à 1600x900 et à 1280x720. Mieux encore : viser un texte (`click-text`) ou un nœud
+(`click-node`) plutôt qu'une position.
 
 Le zoom de l'éditeur se fait à la molette avec Ctrl (sans Ctrl, la molette fait défiler la vue).
 Le script donne le focus clavier à la fenêtre d'essai, faute de gestionnaire de fenêtres.
@@ -80,6 +100,7 @@ Le script donne le focus clavier à la fenêtre d'essai, faute de gestionnaire d
 | Variable | Défaut | Rôle |
 | --- | --- | --- |
 | `PROJEKT_BIN` | `$CARGO_TARGET_DIR/release/projekt` | Binaire à lancer |
+| `PROJEKT_GUI_TEST_SCREEN` | `1600x900` | Taille de l'écran Xvfb (`LxH`), donc de la fenêtre de Projekt |
 | `PROJEKT_GUI_TEST_PAUSE` | `0.6` | Pause (s) après chaque action, avant la capture |
 | `PROJEKT_GUI_TEST_DELAY` | `20` | Délai (s) d'attente de la fenêtre, des positions et d'un nœud |
 
@@ -111,6 +132,42 @@ entiers des nœuds, cible de `click-body`), `tree` (lignes de l'arborescence, ci
 (rectangles du bouton « Remonter » et de la liste « Son à analyser »), tous au même format.
 
 Pour lister les nœuds relevés à la main : `python3 -I scripts/gui-test/node.py <fichier>`.
+
+### Détecteur de défauts d'affichage
+
+Avec les mêmes variables, `gui_test::install_detector` (appelé au lancement, dans `app::launch`)
+ajoute à egui un greffon (`egui::Plugin`) qui, à la fin de chaque image de la fenêtre principale,
+lit toutes les formes peintes sur toutes les couches (`Context::graphics`, ordre des couches de
+`Memory::layer_ids`, transformations de couche appliquées) et relève :
+
+| Type | Défaut |
+| --- | --- |
+| `clipped` | un texte dont la boîte d'encre dépasse son rectangle de découpe : texte rogné |
+| `overlap` | deux textes de la même couche dont les parties visibles se chevauchent de plus de 2 points sur les deux axes (deux lignes d'un même texte, ou un même texte peint deux fois au même endroit, ne comptent pas) |
+| `offscreen` | un texte, ou des rectangles peints (un défaut par couche : leur union), qui sortent de la fenêtre là où leur découpe atteint le bord de la fenêtre |
+
+Certains défauts sont **marqués** (`mark`) : probablement voulus, ils sont listés « check » au
+rapport, à regarder, sans compter comme défauts :
+
+- `scroll?` : texte coupé seulement en haut ou en bas, ce que fait une zone de défilement à ses
+  lignes à moitié visibles. Le détecteur ne sait pas distinguer une `ScrollArea` d'une découpe
+  fautive : il marque, il ne trie pas ;
+- `canvas` : texte coupé par le bord d'un canevas déplaçable (l'éditeur de nœuds : couche de fond
+  propre, ou couche transformée). Les chevauchements dans un canevas, eux, comptent ;
+- `elided` : texte raccourci par sa mise en page (« … »).
+
+Fichiers écrits à côté du fichier de positions `<nom>.json` (écriture atomique, seulement quand
+le contenu change) :
+
+- `<nom>.defects.json` : `{ "screen": rect, "defects": [ { "kind", "text", "other", "rect",
+  "clip", "layer", "mark" } ] }`, défauts de la dernière image ;
+- `<nom>.texts.json` : `{ "scale", "texts": [ { "text", "rect", "layer", "order" } ] }`, textes
+  visibles (partie visible de chaque ligne), réécrit au plus 5 fois par seconde. Cible des actions
+  `…-text`.
+
+Les fonctions de détection (`clip_cut`, `overlap`, `leaves`, `cut_by_window`, `detect`) sont
+pures et testées (`cargo test -p projekt-app --lib gui_test`). `scripts/gui-test/painted.py`
+lit ces fichiers (`find`, `list`, `summary`, `audit`).
 
 ## Scénarios fournis
 
@@ -166,10 +223,70 @@ montre le composant ouvert avec ses nœuds.
 
 - Le zoom se mesure sur la largeur de la barre de titre : la mesure est fiable pour comparer deux
   instants, pas pour une valeur de zoom absolue.
-- Les captures couvrent tout l'écran Xvfb (1600x900), la fenêtre de Projekt occupe 1400x860 en haut
-  à gauche.
+- Les captures couvrent tout l'écran Xvfb (1600x900 par défaut), que la fenêtre de Projekt remplit.
+- Le détecteur ne voit que la fenêtre principale : les fenêtres détachées (sortie projecteur,
+  panneaux détachés, code détaché) sont d'autres viewports, non inspectés. Il ne voit pas non plus
+  les défauts qui ne sont pas des textes (double bordure, mauvais alignement) : les captures se
+  regardent.
 - Le rendu passe par le GPU de la machine (Vulkan) si le pilote est disponible sous Xvfb, sinon
   par le logiciel. Les résultats de rendu peuvent différer d'une machine à l'autre.
+
+## Audit de l'interface
+
+`scripts/ui-audit.sh` joue tous les scénarios d'audit, zone par zone, à 1600x900 puis à 1280x720,
+et compte les défauts du détecteur. Règles et jetons : `docs/dev/ui-audit/CHARTE.md` ; état de
+départ : `docs/dev/ui-audit/ETAT-INITIAL.md`.
+
+```sh
+cargo build --release -p projekt-app
+sh scripts/ui-audit.sh                 # toutes les zones
+sh scripts/ui-audit.sh panels bars     # certaines zones
+```
+
+- Scénarios : `scripts/gui-test/audit/<zone>/*.scenario`, zones `panels`, `bars`, `node-editor`,
+  `params`, `windows`, `viewer`.
+- Captures : `target/ui-audit/<taille>/<zone>/<scénario>/` (mêmes fichiers que `gui-test.sh`, plus
+  `run.log` et `status`, le code de sortie). Les dossiers des zones auditées sont vidés avant.
+- Rapport : `target/ui-audit/report.txt` : un tableau par zone et taille (défauts, marqués,
+  scénarios en échec), puis une ligne par scénario (étapes, échecs de vérification, défauts
+  uniques sur toutes les étapes) et le détail de chaque défaut avec son étape.
+- Code de sortie : 0 si aucun scénario n'échoue et si le détecteur ne trouve aucun défaut non
+  marqué, 1 sinon, 2 si l'environnement ou les arguments sont faux.
+- `PROJEKT_UI_AUDIT_SIZES` (`"1600x900 1280x720"`) et `PROJEKT_UI_AUDIT_OUTPUT`
+  (`target/ui-audit`) remplacent les tailles et le dossier de sortie.
+
+Les projets des scénarios : `tests/fixtures/*.projekt`, `examples/v3/*.projekt`, et dans
+`scripts/gui-test/audit/fixtures/` des copies de `~/projekt-tests/test-0.15-live.projekt` et
+`test-0.15-mapping.projekt`, plus `windows.projekt` (la démo et un nœud Sous-titres sur
+`paroles.srt`).
+
+| Zone | Scénario | Écrans |
+| --- | --- | --- |
+| panels | `panels-window` | fenêtre Panneaux (menu Vue) en jeu puis en édition (crayon) |
+| panels | `performance-view` | vue de performance (F10) avec panneau, premier GO, pendant le fondu du second GO, retour |
+| panels | `performance-empty` | vue de performance d'un projet sans panneau, confirmation, panneau de jeu créé |
+| bars | `menus` | chaque menu ouvert, sous-menu Langue |
+| bars | `toolbar-transport` | barre d'outils : transport Ableton, puis Lecteur audio, modes d'aperçu, pause |
+| bars | `status-warnings` | barre d'état avec avertissements (nœud en erreur, Ableton en attente), panneau Performance |
+| node-editor | `demo-zooms` | démo au zoom de départ, après F, zoom 0,5 et 2, Accueil |
+| node-editor | `component-open` | soleil, composant ouvert depuis l'arborescence (fil d'Ariane, Remonter), retour |
+| node-editor | `comments` | projet avec cadre et notes, note ajoutée |
+| node-editor | `pendulums` | projet Ableton large, zoom sur un nœud à nombreux ports |
+| params | `families` | 3D, matériau, audio, canaux, sortie |
+| params | `texture-component` | texture modulée, transport Ableton, analyse audio (depuis l'arborescence), sélection multiple (Tout sélectionner) |
+| params | `component-multi` | composant, texture, sélection multiple |
+| params | `demo-shader` | textures de la démo, shader (paramètre de code) |
+| params | `library-tree-search` | recherche de la bibliothèque, arborescence, clic sur une ligne |
+| windows | `help-search` | aide (F1), recherche Tab avec une requête |
+| windows | `cues-export` | Presets et cues, export vidéo |
+| windows | `code-subtitles` | fenêtre de code d'un shader, éditeur de sous-titres |
+| windows | `projectors-confirm-toasts` | assistant multi-projecteurs, toasts, confirmation de modifications non enregistrées |
+| viewer | `viewer-modes` | visionneuse vide puis avec la sortie, chaque mode d'aperçu |
+| viewer | `mapping` | mode mapping sur la visionneuse, mire (G), surface suivante (Tab) |
+| viewer | `framing` | fenêtre Cadrage d'un rendu 3D |
+
+Chaque scénario vérifie qu'il atteint son écran (`check-panel`, `check-level`, `check-text`) ; les
+captures le montrent.
 
 ## Zoom net et fluide
 

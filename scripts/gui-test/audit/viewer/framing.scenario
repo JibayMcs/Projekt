@@ -1,0 +1,7 @@
+# Viewer: the 3D framing window (button "Cadrage" of the Rendu 3D panel).
+project tests/fixtures/scene-3d-audio.projekt
+wait 4
+click-node Rendu 3D
+check-panel Rendu 3D
+click-text Cadrage
+wait 2
