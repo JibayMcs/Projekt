@@ -128,6 +128,7 @@ impl Positions {
             "panel": state.panel,
             "level": state.level,
             "up_button": state.up.map(rect_json),
+            "ableton_status": state.ableton.map(rect_json),
             "audio_source": state.source_audio.map(rect_json),
         })
         .to_string();
@@ -149,6 +150,8 @@ pub struct State {
     pub frames: Vec<(NodeId, String, Rect)>,
     pub tree: Vec<(NodeId, String, Rect)>,
     pub up: Option<Rect>,
+    /// Ableton state of the tool bar (its text changes with the state of Projekt Link).
+    pub ableton: Option<Rect>,
     /// "Son à analyser" list of the panel (`audio.analysis` node), if it is displayed.
     pub source_audio: Option<Rect>,
 }
@@ -242,6 +245,28 @@ pub fn cut_by_window(rect: Rect, clip: Rect, screen: Rect) -> bool {
         || (rect.max.y > screen.max.y + TOLERANCE && clip.max.y >= screen.max.y - TOLERANCE)
 }
 
+/// Is a text cut by `clip` cut only where `clip` reaches the edge of the editor `canvas`? A note
+/// or a frame of the node editor is drawn in its own layer, its clip rectangle being its own box
+/// intersected with the canvas: past the canvas edge it is cut on purpose, like the nodes. A text
+/// cut by its own box inside the canvas is not.
+pub fn cut_by_canvas(cut: Cut, clip: Rect, canvas: Rect) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() <= TOLERANCE;
+    canvas.expand(TOLERANCE).contains_rect(clip)
+        && (!cut.left || near(clip.min.x, canvas.min.x))
+        && (!cut.right || near(clip.max.x, canvas.max.x))
+        && (!cut.top || near(clip.min.y, canvas.min.y))
+        && (!cut.bottom || near(clip.max.y, canvas.max.y))
+}
+
+/// Publishes the editor canvas rectangle of this pass, for the detector (see [`cut_by_canvas`]).
+pub fn publish_canvas(ctx: &egui::Context, canvas: Rect) {
+    ctx.data_mut(|d| d.insert_temp(canvas_id(), Some(canvas)));
+}
+
+fn canvas_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_gui_test_canvas")
+}
+
 /// One painted element, in window coordinates (points).
 #[derive(Clone, Debug)]
 pub struct Painted {
@@ -301,8 +326,9 @@ impl Defect {
     }
 }
 
-/// Defects of a frame: `items` in paint order, `screen` the window content rectangle.
-pub fn detect(items: &[Painted], screen: Rect) -> Vec<Defect> {
+/// Defects of a frame: `items` in paint order, `screen` the window content rectangle, `canvas`
+/// the node editor canvas when it is shown.
+pub fn detect(items: &[Painted], screen: Rect, canvas: Option<Rect>) -> Vec<Defect> {
     let mut defects = Vec::new();
     let defect = |kind, p: &Painted, mark| Defect {
         kind,
@@ -333,7 +359,7 @@ pub fn detect(items: &[Painted], screen: Rect) -> Vec<Defect> {
         }
         if p.text.is_some() {
             if let Some(cut) = clip_cut(p.rect, p.clip) {
-                let mark = if p.canvas {
+                let mark = if p.canvas || canvas.is_some_and(|c| cut_by_canvas(cut, p.clip, c)) {
                     Some("canvas")
                 } else if cut.vertical_only() {
                     Some("scroll?")
@@ -476,7 +502,9 @@ impl Detector {
         }
         let screen = ctx.content_rect();
         let items = painted(ctx);
-        let defects = detect(&items, screen);
+        // The canvas of this pass only: a view without the editor publishes none.
+        let canvas = ctx.data_mut(|d| d.remove_temp::<Option<Rect>>(canvas_id())).flatten();
+        let defects = detect(&items, screen, canvas);
         let text = json!({
             "screen": rect_json(screen),
             "defects": defects.iter().map(Defect::json).collect::<Vec<_>>(),
@@ -638,7 +666,7 @@ mod tests {
             Painted { text: None, group: 7, rect: r(1500.0, 500.0, 200.0, 100.0), clip: SCREEN, layer: "L2".into(), order: 2, canvas: false, elided: false },
             Painted { text: None, group: 8, rect: r(1550.0, 620.0, 200.0, 100.0), clip: SCREEN, layer: "L2".into(), order: 2, canvas: false, elided: false },
         ];
-        let d = detect(&items, SCREEN);
+        let d = detect(&items, SCREEN, None);
         let kinds: Vec<(&str, &str, Option<&str>)> = d.iter().map(|d| (d.kind, d.text.as_str(), d.mark)).collect();
         assert!(kinds.contains(&("clipped", "Rogné à droite", None)), "{kinds:?}");
         assert!(kinds.contains(&("clipped", "Ligne de défilement", Some("scroll?"))), "{kinds:?}");
@@ -660,23 +688,49 @@ mod tests {
             text("Ombre", 2, r(100.0, 10.0, 60.0, 14.0), SCREEN, 0),
             text("Ombre", 3, r(101.0, 11.0, 60.0, 14.0), SCREEN, 0),
         ];
-        assert!(detect(&items, SCREEN).is_empty());
+        assert!(detect(&items, SCREEN, None).is_empty());
     }
 
     #[test]
     fn canvas_cuts_are_marked_but_canvas_overlaps_count() {
         let mut p = text("Nœud", 1, r(-20.0, 10.0, 60.0, 14.0), r(0.0, 0.0, 800.0, 600.0), 0);
         p.canvas = true;
-        let d = detect(&[p], SCREEN);
+        let d = detect(&[p], SCREEN, None);
         assert_eq!(d.len(), 1);
         assert_eq!(d[0].mark, Some("canvas"));
         let mut a = text("entrée", 1, r(100.0, 100.0, 60.0, 12.0), SCREEN, 0);
         let mut b = text("GPU 0.2 ms", 2, r(120.0, 104.0, 60.0, 12.0), SCREEN, 0);
         a.canvas = true;
         b.canvas = true;
-        let d = detect(&[a, b], SCREEN);
+        let d = detect(&[a, b], SCREEN, None);
         assert_eq!(d.len(), 1);
         assert_eq!((d[0].kind, d[0].mark), ("overlap", None));
+    }
+
+    const CANVAS: Rect = Rect { min: egui::pos2(240.0, 150.0), max: egui::pos2(1290.0, 860.0) };
+
+    #[test]
+    fn a_note_cut_by_the_canvas_edge_is_marked_canvas() {
+        // A note across the right edge of the editor: its clip is its box cut by the canvas.
+        let note = text("Ouvrez la Sortie 1", 1, r(1038.0, 454.0, 520.0, 14.0), r(1030.0, 444.0, 259.5, 64.0), 3);
+        let d = detect(&[note], SCREEN, Some(CANVAS));
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].kind, d[0].mark), ("clipped", Some("canvas")));
+    }
+
+    #[test]
+    fn a_note_text_cut_by_its_own_box_stays_a_defect() {
+        // The same note well inside the canvas: its own box cuts the text, which is a defect.
+        let note = text("Ouvrez la Sortie 1", 1, r(538.0, 454.0, 520.0, 14.0), r(530.0, 444.0, 260.0, 64.0), 3);
+        let d = detect(&[note.clone()], SCREEN, Some(CANVAS));
+        assert_eq!(d.len(), 1);
+        assert_eq!((d[0].kind, d[0].mark), ("clipped", None));
+        // Its box reaching the canvas edge on one side does not excuse a cut on another side.
+        assert!(!cut_by_canvas(Cut { right: true, ..Cut::default() }, r(1030.0, 444.0, 200.0, 64.0), CANVAS));
+        assert!(!cut_by_canvas(Cut { bottom: true, ..Cut::default() }, r(1030.0, 444.0, 260.0, 64.0), CANVAS));
+        // Without an editor shown, nothing is excused.
+        let d = detect(&[note], SCREEN, None);
+        assert_eq!(d[0].mark, None);
     }
 
     #[test]

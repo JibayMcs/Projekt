@@ -421,8 +421,12 @@ play() {
             done
             set -- $read_out
             xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1 ;;
-        click-up)
-            if read_out=$(python3 -I "$root/scripts/gui-test/node.py" "$positions" - up 2>"$tmp/error"); then
+        click-up|click-ableton)
+            # Floating "Remonter" button, or Ableton state of the tool bar (its text follows the
+            # state of Projekt Link: "en attente", "port occupé"...).
+            mode=up
+            [ "$cmd" = click-ableton ] && mode=ableton
+            if read_out=$(python3 -I "$root/scripts/gui-test/node.py" "$positions" - "$mode" 2>"$tmp/error"); then
                 set -- $read_out
                 xdotool mousemove "$(($1 + OX))" "$(($2 + OY))" click 1
             else

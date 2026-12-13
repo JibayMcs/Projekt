@@ -431,6 +431,8 @@ pub struct App {
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
+    /// Ableton state of the tool bar, for the test scenarios (its text follows the state).
+    rect_ableton: Option<Rect>,
     /// "Audio source" list of the panel, captured for the test helper (`None` outside tests).
     rect_source_audio: Option<Rect>,
     /// Presets and cues: player and window.
@@ -556,6 +558,7 @@ impl App {
             file_choice: None,
             lines_tree: Vec::new(),
             rect_up: None,
+            rect_ableton: None,
             rect_source_audio: None,
             export_window: Default::default(),
             hover: None,
@@ -1117,42 +1120,57 @@ impl App {
     /// full state in the tooltip. A click opens the slots and scenes window. It is the only place
     /// of this state in the editor (the status bar does not repeat it).
     fn indicator_ableton(&mut self, ui: &mut egui::Ui) {
-        use projekt_i18n::t;
-        let (full, _, hover) = self.ableton_state();
-        let (short, color) = match (&self.binding, self.engine.ableton()) {
-            (None, _) if self.ports_occupied.contains(&"Link") => (t!("toolbar.ableton.port_busy"), theme::ERROR),
-            (None, _) => (t!("toolbar.ableton.unavailable"), theme::ERROR),
-            (Some(_), Some(snap)) => {
-                let r = master::summarize(snap, self.main().history.graph().ableton());
-                match (r.connected, r.bpm) {
-                    (false, _) => (t!("toolbar.ableton.waiting"), theme::TEXT_SOFT),
-                    (true, Some(bpm)) => (t!("toolbar.ableton.tempo", bpm = format!("{bpm:.0}")), theme::OK),
-                    (true, None) => (t!("toolbar.ableton.connected"), theme::OK),
-                }
-            }
-            (Some(_), None) => (t!("toolbar.ableton.waiting"), theme::TEXT_SOFT),
-        };
+        let (full, color, hover) = self.ableton_state();
+        let short = self.ableton_short();
         let tooltip = if hover.is_empty() { full } else { format!("{full}\n{hover}") };
-        if theme::bar_status(ui, color, short, self.window_ableton, &tooltip).clicked() {
+        let response = theme::bar_status(ui, color, short, self.window_ableton, &tooltip);
+        self.rect_ableton = self.gui_test.is_some().then_some(response.rect);
+        if response.clicked() {
             self.window_ableton = !self.window_ableton;
         }
     }
 
-    /// State of Projekt Link (Ableton): text, colour and tooltip (status bar, performance view).
-    fn ableton_state(&self) -> (String, Color32, String) {
-        let gray = Color32::GRAY;
+    /// Whether the Ableton reception is off because the Projekt Link port is taken.
+    fn link_port_busy(&self) -> bool {
+        self.binding.is_none() && self.ports_occupied.contains(&"Link")
+    }
+
+    /// One or two words for the Ableton state (tool bar).
+    fn ableton_short(&self) -> String {
+        use projekt_i18n::t;
         match (&self.binding, self.engine.ableton()) {
-            (None, _) => (
-                projekt_i18n::t!("ableton.status.unavailable"),
-                Color32::from_rgb(230, 120, 120),
-                self.binding_error.clone().unwrap_or_default(),
-            ),
+            (None, _) if self.link_port_busy() => t!("toolbar.ableton.port_busy"),
+            (None, _) => t!("toolbar.ableton.unavailable"),
             (Some(_), Some(snap)) => {
                 let r = master::summarize(snap, self.main().history.graph().ableton());
-                let color = if r.connected { Color32::from_rgb(140, 220, 140) } else { gray };
-                (master::summary_text(&r), color, projekt_i18n::t!("ableton.status.click_tooltip"))
+                match (r.connected, r.bpm) {
+                    (false, _) => t!("toolbar.ableton.waiting"),
+                    (true, Some(bpm)) => t!("toolbar.ableton.tempo", bpm = format!("{bpm:.0}")),
+                    (true, None) => t!("toolbar.ableton.connected"),
+                }
             }
-            (Some(_), None) => (projekt_i18n::t!("ableton.status.waiting_link"), gray, String::new()),
+            (Some(_), None) => t!("toolbar.ableton.waiting"),
+        }
+    }
+
+    /// State of Projekt Link (Ableton): text, colour and tooltip, shared by the tool bar and the
+    /// performance view so that one state has one colour (charter: `OK`, `ERROR`, `TEXT_SOFT`).
+    fn ableton_state(&self) -> (String, Color32, String) {
+        use projekt_i18n::t;
+        match (&self.binding, self.engine.ableton()) {
+            (None, _) => {
+                let mut text = t!("ableton.status.unavailable");
+                if self.link_port_busy() {
+                    text = format!("{text} ({})", t!("toolbar.ableton.port_busy"));
+                }
+                (text, theme::ERROR, self.binding_error.clone().unwrap_or_default())
+            }
+            (Some(_), Some(snap)) => {
+                let r = master::summarize(snap, self.main().history.graph().ableton());
+                let color = if r.connected { theme::OK } else { theme::TEXT_SOFT };
+                (master::summary_text(&r), color, t!("ableton.status.click_tooltip"))
+            }
+            (Some(_), None) => (t!("ableton.status.waiting_link"), theme::TEXT_SOFT, String::new()),
         }
     }
 
@@ -2573,8 +2591,10 @@ impl App {
                 frames,
                 tree: self.lines_tree.clone(),
                 up: self.rect_up,
+                ableton: self.rect_ableton,
                 source_audio: self.rect_source_audio,
             };
+            gui_test::publish_canvas(ui.ctx(), area_editor);
             if let Some(gui_test) = self.gui_test.as_mut()
                 && let Err(e) = gui_test.write_state(area_editor, ui.ctx().pixels_per_point(), self.transform.scaling, titles, &state)
             {
@@ -3052,14 +3072,10 @@ impl App {
                     {
                         self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
                     }
-                    // A Channels wire dropped on the row binds the setting (a colour: its red
-                    // component, the other ones through the link menu).
+                    // A Channels wire dropped on the row binds the setting (a colour: the drop
+                    // asks which component, or all of them).
                     if bindable {
-                        let key = match binding::keys(&node.bindings, p).first() {
-                            Some((key, _)) => key.clone(),
-                            None => p.id.clone(),
-                        };
-                        drop_row(ui, n, &key, rect);
+                        drop_row(ui, n, &p.id, rect);
                     }
                 }
                 });
@@ -3151,8 +3167,12 @@ impl App {
                                     self.report(e);
                                 }
                             }
-                            Ok(binding::Plan::Choose { channels }) => {
-                                self.channel_menu = Some(ChannelMenu { node: row.node, param: row.param.clone(), source: drag.node, channels, pos });
+                            Ok(binding::Plan::Choose { keys, channels }) => {
+                                let key = match keys.as_slice() {
+                                    [(key, _)] => Some(key.clone()),
+                                    _ => None,
+                                };
+                                self.channel_menu = Some(ChannelMenu { node: row.node, keys, key, source: drag.node, channels, pos });
                             }
                             Err(e) => self.report(e),
                         }
@@ -3161,13 +3181,27 @@ impl App {
             }
         }
         let Some(menu) = self.channel_menu.clone() else { return };
+        let mut key = menu.key.clone();
         let mut chosen = None;
         let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.weak(projekt_i18n::t!("binding.drop.choose"));
-                for c in &menu.channels {
-                    if ui.button(c).clicked() {
-                        chosen = Some(c.clone());
+                if key.is_none() {
+                    // First the component of a colour (R, G, B, A or all of them).
+                    ui.weak(projekt_i18n::t!("binding.drop.choose_component"));
+                    for (k, label) in &menu.keys {
+                        if ui.button(label).clicked() {
+                            key = Some(k.clone());
+                            if let [only] = menu.channels.as_slice() {
+                                chosen = Some(only.clone());
+                            }
+                        }
+                    }
+                } else {
+                    ui.weak(projekt_i18n::t!("binding.drop.choose"));
+                    for c in &menu.channels {
+                        if ui.button(c).clicked() {
+                            chosen = Some(c.clone());
+                        }
                     }
                 }
             });
@@ -3175,14 +3209,16 @@ impl App {
         let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let closing = chosen.is_some() || outside || escape;
-        if let Some(channel) = chosen {
-            let cmd = binding::bind_command(menu.node, &menu.param, menu.source, &channel);
+        if let (Some(channel), Some(key)) = (chosen, &key) {
+            let cmd = binding::bind_command(menu.node, key, menu.source, &channel);
             if let Err(e) = apply(&mut self.project.history, cmd, None) {
                 self.report(e);
             }
         }
         if closing {
             self.channel_menu = None;
+        } else if let Some(m) = &mut self.channel_menu {
+            m.key = key;
         }
     }
 
@@ -3591,7 +3627,7 @@ impl App {
                 ui.colored_label(theme::ERROR_TEXT, code_window::error_status(language));
             }
             None => {
-                ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
+                ui.colored_label(theme::OK, projekt_i18n::t!("panel.code.compiled"));
             }
         }
     }
@@ -4607,7 +4643,10 @@ fn group_of(kind: &str, p: &ParamDef) -> &'static str {
 #[derive(Clone)]
 struct ChannelMenu {
     node: NodeId,
-    param: String,
+    /// Binding keys offered (a colour: its components and the whole), with their label.
+    keys: Vec<(String, String)>,
+    /// Key chosen (given at once when there is only one).
+    key: Option<String>,
     source: NodeId,
     channels: Vec<String>,
     pos: egui::Pos2,
