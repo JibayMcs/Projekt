@@ -86,13 +86,15 @@ An edge with a blend width of 0 stays sharp.
 
 ## Mapping mode on the output
 
-Mapping mode aligns the projection directly on the output window, with the mouse and the keyboard, without going through the parameters.
+Mapping mode aligns the projection directly on the image, with the mouse and the keyboard, without going through the parameters. The handles are shown either on the output window or on the viewer of the main window.
 
-**Entering the mode**: press **M** in the output window, or click the **Mapping mode** button in the viewer panel when a node is selected (the output opens if it is closed). The mode applies to one output at a time.
+**Entering the mode**: press **M** in the output window (the handles are shown on that window), or click the **Mapping mode** button of the Viewer tab (the handles are shown on the viewer). The mode applies to one output at a time, on only one of these two surfaces: **M** in the output window brings the handles back there.
 
-**In the performance view** (F10), mapping mode is unavailable: the output window keeps showing the image, but **M** does not open the mode, a mode already on closes, and the handles, the arrow keys and Ctrl+Z / Ctrl+Y change nothing while the view is active.
+**On the viewer**, the mode shows the image of the output being aligned (the one already in the mode, otherwise the open output, otherwise the first one), with black bars if its format differs from the panel's. The handles, clicks and keys are the same as on the output window, without opening that window. The keys go to the mode only while no text field has the keyboard; a click outside the image (header, other panels) leaves the handles alone. The **Mapping mode** button leaves the mode.
 
-**The target**: it is the last selected node if it is one of the alignment nodes upstream of the output (Corner Pin, Grid Warp, Drawn Mask, Edge Blend), otherwise the one nearest to the output. **Tab** moves to the next target. A banner at the top of the window shows the target.
+**In the performance view** (F10), mapping mode is unavailable: the output window keeps showing the image, but neither **M** nor the viewer button opens the mode, a mode already on closes, and the handles, the arrow keys and Ctrl+Z / Ctrl+Y change nothing while the view is active.
+
+**The target**: it is the last selected node if it is one of the alignment nodes upstream of the output (Corner Pin, Grid Warp, Drawn Mask, Edge Blend), otherwise the one nearest to the output. **Tab** moves to the next target. A banner at the top of the window (or of the viewer) shows the target.
 
 | Control | Effect |
 |---|---|
@@ -104,14 +106,14 @@ Mapping mode aligns the projection directly on the output window, with the mouse
 | Double-click on a mask line | adds a point on that line |
 | Right-click on a mask point | removes that point (three points remain at minimum) |
 | **Delete** | removes the point under the pointer, otherwise the selection (mask) |
-| Arrow keys | moves the selection by one pixel of the output. With **Shift**, a tenth of a pixel |
+| Arrow keys | moves the selection by one pixel of the output. With **Shift**, a tenth of a pixel. A burst of arrows (key held down, or successive presses with nothing else in between) is a single undo step |
 | **G** | shows the test pattern (black background, white lines, frame) in place of the image |
-| **Ctrl+Z** / **Ctrl+Y** (or **Ctrl+Shift+Z**) | undo / redo, while the mode is active in this window |
-| **Escape** or **M** | leaves the mode. Escape leaves the mode before leaving fullscreen |
+| **Ctrl+Z** / **Ctrl+Y** (or **Ctrl+Shift+Z**) | undo / redo, while the mode is active in this window (in the main window, these shortcuts always work) |
+| **Escape** or **M** | leaves the mode. Escape leaves the mode before leaving fullscreen. On the viewer: **Escape** or the **Mapping mode** button |
 
 A few details:
 
-- The handles are drawn on the output window only. They do not go into the render: NDI, Spout and export do not see them.
+- The handles are drawn on the interface only (output window or viewer). They do not go into the render: NDI, Spout and export do not see them.
 - The test pattern changes nothing in the project: it only replaces the image on screen.
 - If a node that warps or moves the image (crop, mirror, transform, another alignment node) sits between the target and the output, the banner says so: the alignment will be shifted.
 

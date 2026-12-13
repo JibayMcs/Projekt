@@ -531,7 +531,7 @@ mapping.banner_none = "Mode mapping - aucun nœud de mapping en amont de cette s
 mapping.banner_mire = "Mire affichée"
 mapping.warning_after = "Un nœud qui déforme l'image se trouve après la cible : le calage sera décalé."
 mapping.button = "Mode mapping"
-mapping.button_tooltip = "Cale la projection directement sur la fenêtre de sortie (touche M dans cette fenêtre)."
+mapping.button_tooltip = "Cale la projection avec les poignées sur l'image de la visionneuse (touche M dans la fenêtre de sortie pour les y mettre)."
 
 menu.projection.title = "Projection"
 menu.projection.multi_projector = "Assistant multi-projecteurs…"

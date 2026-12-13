@@ -532,7 +532,7 @@ mapping.banner_none = "Mapping mode - no mapping node upstream of this output - 
 mapping.banner_mire = "Test pattern shown"
 mapping.warning_after = "A node that distorts the image comes after the target: the alignment will be shifted."
 mapping.button = "Mapping mode"
-mapping.button_tooltip = "Aligns the projection directly on the output window (M key in that window)."
+mapping.button_tooltip = "Aligns the projection with handles on the viewer image (M key in the output window puts them there)."
 
 menu.projection.title = "Projection"
 menu.projection.multi_projector = "Multi-projector assistant…"

@@ -86,13 +86,15 @@ Un bord sans fondu (largeur 0) reste net.
 
 ## Mode mapping sur la sortie
 
-Le mode mapping cale la projection directement sur la fenêtre de sortie, à la souris et au clavier, sans passer par les paramètres.
+Le mode mapping cale la projection directement sur l'image, à la souris et au clavier, sans passer par les paramètres. Les poignées s'affichent soit sur la fenêtre de sortie, soit sur la visionneuse de la fenêtre principale.
 
-**Entrer dans le mode** : appuyez sur **M** dans la fenêtre de sortie, ou cliquez sur le bouton **Mode mapping** du panneau de visualisation quand un nœud est sélectionné (la sortie s'ouvre si elle est fermée). Le mode s'applique à une sortie à la fois.
+**Entrer dans le mode** : appuyez sur **M** dans la fenêtre de sortie (les poignées s'affichent sur cette fenêtre), ou cliquez sur le bouton **Mode mapping** de l'onglet Visionneuse (les poignées s'affichent sur la visionneuse). Le mode s'applique à une sortie à la fois, sur une seule de ces deux surfaces : **M** dans la fenêtre de sortie y ramène les poignées.
 
-**En vue de performance** (F10), le mode mapping est indisponible : la fenêtre de sortie continue d'afficher l'image, mais **M** n'ouvre pas le mode, un mode déjà actif se ferme, et les poignées, les flèches, Ctrl+Z / Ctrl+Y ne modifient rien tant que la vue est active.
+**Sur la visionneuse**, le mode affiche l'image de la sortie calée (celle déjà en mode, sinon la sortie ouverte, sinon la première), avec ses bandes noires si son format diffère de celui du panneau. Les poignées, les clics et les touches sont les mêmes que sur la fenêtre de sortie, sans ouvrir cette fenêtre. Les touches ne vont au mode que si aucun champ de texte n'a le clavier ; un clic hors de l'image (en-tête, autres panneaux) ne touche pas aux poignées. Le bouton **Mode mapping** quitte le mode.
 
-**La cible** : c'est le dernier nœud sélectionné s'il fait partie des nœuds de calage en amont de la sortie (Coin 4 points, Grille de déformation, Masque dessiné, Fondu de bord), sinon le plus proche de la sortie. **Tab** passe à la cible suivante. Une bannière en haut de la fenêtre indique la cible.
+**En vue de performance** (F10), le mode mapping est indisponible : la fenêtre de sortie continue d'afficher l'image, mais **M** et le bouton de la visionneuse n'ouvrent pas le mode, un mode déjà actif se ferme, et les poignées, les flèches, Ctrl+Z / Ctrl+Y ne modifient rien tant que la vue est active.
+
+**La cible** : c'est le dernier nœud sélectionné s'il fait partie des nœuds de calage en amont de la sortie (Coin 4 points, Grille de déformation, Masque dessiné, Fondu de bord), sinon le plus proche de la sortie. **Tab** passe à la cible suivante. Une bannière en haut de la fenêtre (ou de la visionneuse) indique la cible.
 
 | Commande | Effet |
 |---|---|
@@ -104,14 +106,14 @@ Le mode mapping cale la projection directement sur la fenêtre de sortie, à la 
 | Double-clic sur le trait d'un masque | ajoute un point sur ce trait |
 | Clic droit sur un point d'un masque | retire ce point (trois points restent au minimum) |
 | **Suppr** | retire le point sous le pointeur, sinon la sélection (masque) |
-| Flèches | déplace la sélection d'un pixel de la sortie. Avec **Maj**, un dixième de pixel |
+| Flèches | déplace la sélection d'un pixel de la sortie. Avec **Maj**, un dixième de pixel. Une rafale de flèches (touche maintenue, ou appuis successifs sans autre action entre eux) est une seule annulation |
 | **G** | affiche la mire (fond noir, lignes blanches, cadre) à la place de l'image |
-| **Ctrl+Z** / **Ctrl+Y** (ou **Ctrl+Maj+Z**) | annule / refait, tant que le mode est actif dans cette fenêtre |
-| **Échap** ou **M** | quitte le mode. Échap quitte le mode avant de quitter le plein écran |
+| **Ctrl+Z** / **Ctrl+Y** (ou **Ctrl+Maj+Z**) | annule / refait, tant que le mode est actif dans cette fenêtre (dans la fenêtre principale, ces raccourcis marchent toujours) |
+| **Échap** ou **M** | quitte le mode. Échap quitte le mode avant de quitter le plein écran. Sur la visionneuse : **Échap** ou le bouton **Mode mapping** |
 
 Quelques précisions :
 
-- Les poignées ne s'affichent que sur la fenêtre de sortie. Elles ne vont pas dans le rendu : ni NDI, ni Spout, ni export ne les voient.
+- Les poignées ne s'affichent que sur l'interface (fenêtre de sortie ou visionneuse). Elles ne vont pas dans le rendu : ni NDI, ni Spout, ni export ne les voient.
 - La mire ne change rien au projet : elle remplace seulement l'image à l'écran.
 - Si un nœud qui déforme ou déplace l'image (recadrage, miroir, transformation, autre calage) se trouve entre la cible et la sortie, la bannière le signale : le calage sera décalé.
 
