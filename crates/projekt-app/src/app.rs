@@ -344,6 +344,8 @@ pub struct App {
     node_cache: view::NodeCache,
     transform: TSTransform,
     rect_editor: Rect,
+    /// Vertical range under the tabs row, recorded by the central panel every frame.
+    rect_work_y: Option<egui::Rangef>,
     /// Channel choice offered where a wire from a Channels output was dropped on a parameter row.
     channel_menu: Option<ChannelMenu>,
     outputs: BTreeMap<NodeId, WindowOutput>,
@@ -595,6 +597,7 @@ impl App {
             node_cache: view::NodeCache::default(),
             transform: TSTransform::IDENTITY,
             rect_editor: Rect::NOTHING,
+            rect_work_y: None,
             channel_menu: None,
             outputs: BTreeMap::new(),
             screens: screens::detect(),
@@ -1270,7 +1273,11 @@ impl App {
             theme::window_actions(ui, |ui| {
                 validate |= theme::button_primary(ui, true, &projekt_i18n::t!("ableton.window.apply")).clicked();
                 reset |= ui.button(projekt_i18n::t!("ableton.window.reset")).clicked();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| theme::window_note(ui, &projekt_i18n::t!("ableton.window.undoable")));
+                // On the row of the buttons: one line, cut with an ellipsis rather than wrapped (a second
+                // line would overflow the row height).
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("ableton.window.undoable")).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT)).truncate());
+                });
             });
         });
         open &= !shown.closed;
@@ -2002,7 +2009,13 @@ impl App {
         // First window of the frame: records the area the floating windows may cover (the full
         // width, between the tabs row and the status bar), see `theme::Floating`.
         let content = ctx.content_rect();
-        theme::set_work_area(ctx, Rect::from_x_y_ranges(content.x_range(), self.rect_editor.y_range()));
+        let y = if self.tab == Tab::Editor && !self.performance.active && self.rect_editor.is_positive() {
+            self.rect_editor.y_range()
+        } else {
+            // Another tab, or the performance view: the editor rectangle is stale.
+            self.rect_work_y.unwrap_or_else(|| content.y_range())
+        };
+        theme::set_work_area(ctx, Rect::from_x_y_ranges(content.x_range(), y));
         if self.help && !help::window(ctx) {
             self.help = false;
         }
@@ -2438,7 +2451,8 @@ impl App {
                 }
                 for (id, path) in found {
                     let (r, rect) = theme::list_row(ui, selection.contains(&id), egui::Sense::click());
-                    let x = tree_icon(ui, g, id, rect, 0, false);
+                    // No fold arrow in the results: a click anywhere on the line navigates.
+                    let x = tree_icon(ui, g, id, rect, 0, None);
                     if theme::list_text(ui, rect, x, &path, theme::TEXT) {
                         r.clone().on_hover_text(&path);
                     }
@@ -2864,7 +2878,7 @@ impl App {
                             .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structural))
                             .map(|x| (x.id, self.project.history.graph().path(x.id).unwrap_or_else(|| x.name.clone())))
                             .collect();
-                        if let Some(new) = picker_node(ui, p, &current, &list, &projekt_i18n::t!("param.input.default"))
+                        if let Some(new) = picker_node(ui, p, &current, &list, &projekt_i18n::t!("param.input.default"), count)
                             && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
                         {
                             errors.push(e);
@@ -2880,7 +2894,7 @@ impl App {
                         if list.is_empty() {
                             ui.weak(projekt_i18n::t!("node.component.replicator.template.missing"));
                         }
-                        if let Some(new) = picker_node(ui, p, &current, &list, &none)
+                        if let Some(new) = picker_node(ui, p, &current, &list, &none, count)
                             && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
                         {
                             errors.push(e);
@@ -2988,14 +3002,24 @@ impl App {
                         control_line(ui, true, &mut actions, |ui, _| crate::export_window::record_button(ui, &current, !bound))
                     } else if crate::share_input::has_list(&node.kind, &p.id) {
                         label_param(ui, &p.label, bound, ui.available_width());
-                        control_line(ui, true, &mut actions, |ui, _| crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound))
+                        let chosen = control_line(ui, true, &mut actions, |ui, width| crate::share_input::list_widget(ui, n, &node.kind, &current, !bound, width));
+                        let typed = field_line(ui, &actions, |ui, width| crate::share_input::field_widget(ui, &current, !bound, width));
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                        chosen.or(typed)
                     } else if crate::camera_input::has_list(&node.kind, &p.id) {
                         let device = match node.params.get("device") {
                             Some(ParamValue::Text(t)) => t.clone(),
                             _ => String::new(),
                         };
                         label_param(ui, &p.label, bound, ui.available_width());
-                        control_line(ui, true, &mut actions, |ui, _| crate::camera_input::list_widget(ui, n, p, &current, &device, !bound))
+                        let chosen = control_line(ui, true, &mut actions, |ui, width| crate::camera_input::list_widget(ui, n, p, &current, &device, !bound, width));
+                        let typed = if crate::camera_input::has_field(p) {
+                            field_line(ui, &actions, |ui, width| crate::camera_input::field_widget(ui, &current, !bound, width))
+                        } else {
+                            None
+                        };
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                        chosen.or(typed)
                     } else {
                         let mut request = false;
                         // Its own ids: the text being typed in a field never moves to another node.
@@ -3877,15 +3901,18 @@ fn g_add(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], level: Option
 }
 
 /// Paints the arrow column and the icon of a tree row at `depth` (a component: its arrow and its
-/// component icon; a node: the dot of its category), and returns where the text starts. Every
+/// component icon; a node: the dot of its category; `fold`: whether the arrow is painted, and
+/// open), and returns where the text starts. Every
 /// row of a depth puts its text on the same left edge.
-fn tree_icon(ui: &egui::Ui, g: &Graph, id: NodeId, rect: Rect, depth: usize, open: bool) -> f32 {
+fn tree_icon(ui: &egui::Ui, g: &Graph, id: NodeId, rect: Rect, depth: usize, fold: Option<bool>) -> f32 {
     let left = rect.left() + depth as f32 * theme::SPACE_XL;
     let arrow = egui::pos2(left + theme::SPACE_M, rect.center().y);
     let icon = egui::pos2(left + theme::SPACE_XL + theme::SPACE_M, rect.center().y);
     let p = ui.painter();
     if g.is_component(id) {
-        theme::paint_arrow(p, arrow, if open { 1.0 } else { 0.0 }, theme::TEXT_SOFT);
+        if let Some(open) = fold {
+            theme::paint_arrow(p, arrow, if open { 1.0 } else { 0.0 }, theme::TEXT_SOFT);
+        }
         let side = theme::SPACE_M + theme::SPACE_2XS;
         let r = Rect::from_center_size(icon, vec2(side, side));
         p.rect_stroke(r, egui::CornerRadius::same(theme::RADIUS_SMALL / 2), theme::stroke(theme::STROKE_ACCENT, theme::TEXT_SOFT), egui::StrokeKind::Inside);
@@ -3921,7 +3948,7 @@ fn line_tree(
         let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, g.ancestors(current).contains(&n.id) || open_here);
         let selected = if component { open_here } else { selection.contains(&n.id) };
         let (r, rect) = theme::list_row(ui, selected, egui::Sense::click());
-        let x = tree_icon(ui, g, n.id, rect, depth, state.is_open());
+        let x = tree_icon(ui, g, n.id, rect, depth, Some(state.is_open()));
         let color = if open_here { theme::ACCENT } else { theme::TEXT };
         let elided = theme::list_text(ui, rect, x, &n.name, color);
         let tip = if component { projekt_i18n::t!("menu.component.enter") } else { g.path(n.id).unwrap_or_default() };
@@ -4287,6 +4314,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if self.performance.active {
+                self.rect_work_y = Some(ui.max_rect().y_range());
                 self.show_performance(ui);
                 return;
             }
@@ -4303,6 +4331,7 @@ impl eframe::App for App {
                     });
                 }
             });
+            self.rect_work_y = Some(egui::Rangef::new(ui.min_rect().bottom() + ui.spacing().item_spacing.y, ui.max_rect().bottom()));
             match self.tab {
                 Tab::Editor => {
                     let t = Instant::now();
@@ -4527,7 +4556,7 @@ fn comment_size(kind: CommentKind) -> [f32; 2] {
 }
 
 /// Dropdown of nodes for an `Int` parameter that designates a node (0 = none).
-fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)], none: &str) -> Option<ParamValue> {
+fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)], none: &str, actions: usize) -> Option<ParamValue> {
     let current = match current {
         ParamValue::Int(v) => *v,
         _ => 0,
@@ -4539,7 +4568,7 @@ fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(
     };
     label_param(ui, &p.label, false, ui.available_width());
     let mut x = current;
-    egui::ComboBox::from_id_salt(("node", &p.id)).selected_text(name(current)).width(ui.available_width()).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(("node", &p.id)).selected_text(name(current)).width(ui.available_width() - theme::param_actions_width(actions)).show_ui(ui, |ui| {
         ui.selectable_value(&mut x, 0, name(0));
         for (id, n) in nodes {
             ui.selectable_value(&mut x, id.0 as i32, format!("{n} (#{})", id.0));
@@ -4669,7 +4698,9 @@ fn decimals(value: f32) -> usize {
     (MIN_DECIMALS..=MAX_DECIMALS)
         .find(|d| {
             let scaled = f64::from(value) * 10f64.powi(*d as i32);
-            (scaled - scaled.round()).abs() < 1e-3
+            // Tolerance: the precision of an f32 at this magnitude, never below 1e-3.
+            let tolerance = (scaled.abs() * f64::from(f32::EPSILON)).max(1e-3);
+            (scaled - scaled.round()).abs() < tolerance
         })
         .unwrap_or(MAX_DECIMALS)
 }
@@ -4821,6 +4852,36 @@ fn control_line<R>(ui: &mut egui::Ui, enabled: bool, actions: &mut Actions<'_>, 
     .inner
 }
 
+/// Second line of a setting (a field under its list): a control as wide as the one above, then
+/// empty slots in place of the actions, so that both right edges line up.
+fn field_line<R>(ui: &mut egui::Ui, actions: &Actions<'_>, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
+    let width = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        let r = ui
+            .allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(width);
+                control(ui, width)
+            })
+            .inner;
+        for _ in 0..actions.count {
+            theme::param_action_slot(ui);
+        }
+        r
+    })
+    .inner
+}
+
+/// Label line of a setting whose control has no line of its own (a table, a curve): the label,
+/// then the actions at the end of the line.
+fn label_line(ui: &mut egui::Ui, label: &str, modulated: bool, full: f32, actions: &mut Actions<'_>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        label_param(ui, label, modulated, (full - theme::PARAM_GAP).max(0.0));
+        actions.show(ui);
+    });
+}
+
 /// A setting on one line: its label, its value in the value column, then its actions; its
 /// status (binding) below.
 fn inline_line(
@@ -4944,13 +5005,17 @@ fn widget_param(
             inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| swatch(ui, &mut x)).then_some(ParamValue::Color(x))
         }
         ParamValue::Points(v) => {
-            label_param(ui, &p.label, modulated, full);
+            label_line(ui, &p.label, modulated, full, actions);
             status(ui);
             ui.add_enabled_ui(enabled, |ui| field_points(ui, p, v, range, full)).inner
         }
         ParamValue::Text(t) => {
             let mut x = t.clone();
-            label_param(ui, &p.label, modulated, full);
+            if p.path.is_none() && p.id == "keys" {
+                label_line(ui, &p.label, modulated, full, actions);
+            } else {
+                label_param(ui, &p.label, modulated, full);
+            }
             status(ui);
             if p.path.is_some() {
                 control_line(ui, enabled, actions, |ui, width| field_path(ui, p, &mut x, browse, width)).then_some(ParamValue::Text(x))
@@ -5126,9 +5191,54 @@ mod tests {
         assert_eq!(decimals(0.125), 3);
         assert_eq!(decimals(0.0625), 4);
         assert_eq!(decimals(1.0 / 3.0), MAX_DECIMALS);
+        // The precision of an f32 is not noise: 1000.1 stays at two decimals.
+        assert_eq!(decimals(1000.1), MIN_DECIMALS);
+        assert_eq!(decimals(250.5), MIN_DECIMALS);
+        assert_eq!(decimals(12345.6), MIN_DECIMALS);
         assert_eq!(unit_suffix(Some("°")), "°");
         assert_eq!(unit_suffix(Some("Hz")), " Hz");
         assert_eq!(unit_suffix(None), "");
+    }
+
+    /// Runs `body` in one frame of a panel 300 points wide.
+    fn in_panel<R>(body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 600.0))), ..Default::default() };
+        let mut body = Some(body);
+        let mut out = None;
+        let mut output = ctx.run_ui(input, |ui| out = body.take().map(|b| b(ui)));
+        output.textures_delta.clear();
+        out.unwrap()
+    }
+
+    #[test]
+    fn points_and_keys_settings_get_their_actions() {
+        for (id, value) in [("curve", ParamValue::Points(vec![[0.0, 0.0], [1.0, 1.0]])), ("keys", ParamValue::Text("[]".into()))] {
+            let mut p = ParamDef::new(id, value.clone());
+            p.label = "Réglage".into();
+            let mut drawn = 0;
+            let mut draw = |ui: &mut egui::Ui| {
+                drawn += 1;
+                theme::param_action_slot(ui);
+            };
+            let mut actions = Actions { count: 1, draw: &mut draw };
+            in_panel(|ui| widget_param(ui, &p, &value, true, &mut actions, &mut |_| {}, &mut false));
+            assert_eq!(drawn, 1, "{id}: the expose / hide action is drawn once");
+        }
+    }
+
+    #[test]
+    fn the_typing_field_under_a_list_ends_where_the_list_ends() {
+        let (list, field, panel) = in_panel(|ui| {
+            let mut draw = |ui: &mut egui::Ui| theme::param_action_slot(ui);
+            let mut actions = Actions { count: 2, draw: &mut draw };
+            let list = control_line(ui, true, &mut actions, |ui, width| ui.add_sized([width, theme::CONTROL_HEIGHT], egui::Button::new("liste")).rect);
+            let field = field_line(ui, &actions, |ui, width| ui.add_sized([width, theme::CONTROL_HEIGHT], egui::Button::new("champ")).rect);
+            (list, field, ui.max_rect())
+        });
+        assert!((list.right() - field.right()).abs() < 0.5, "{list:?} / {field:?}");
+        assert!(list.right() + theme::param_actions_width(2) <= panel.right() + 0.5, "the line stays in the panel");
+        assert!(field.top() >= list.bottom(), "the field is on its own line");
     }
 
     #[test]

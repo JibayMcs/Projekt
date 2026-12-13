@@ -43,11 +43,10 @@ pub fn format_entries(device: Option<&DeviceInfo>) -> Vec<(String, String)> {
 
 /// List of the `device` or `format` parameter of a camera node (`node_device`: value of its
 /// `device` parameter). Returns the value chosen on this frame, if any.
-pub fn list_widget(ui: &mut egui::Ui, node: NodeId, p: &ParamDef, current: &ParamValue, node_device: &str, enabled: bool) -> Option<ParamValue> {
+/// The label is drawn by the caller; `width` is the control width of the line.
+pub fn list_widget(ui: &mut egui::Ui, node: NodeId, p: &ParamDef, current: &ParamValue, node_device: &str, enabled: bool, width: f32) -> Option<ParamValue> {
     let devices = device_list();
     let current = text(current);
-    ui.label(&p.label);
-    let width = (ui.available_width() - 8.0).max(80.0);
     let mut chosen: Option<String> = None;
     ui.add_enabled_ui(enabled, |ui| {
         if p.id == "device" {
@@ -78,16 +77,24 @@ pub fn list_widget(ui: &mut egui::Ui, node: NodeId, p: &ParamDef, current: &Para
                     }
                 }
             });
-            // Any other request can be typed: nearest size and rate, see `FormatRequest`.
-            let mut typed = current.clone();
-            let field = ui.add(egui::TextEdit::singleline(&mut typed).margin(crate::theme::FIELD_MARGIN).desired_width(width).hint_text(projekt_i18n::t!("panel.params.camera.format_hint")));
-            if field.lost_focus() && typed != current {
-                chosen = Some(typed);
-            }
         }
     });
-    ui.add_space(4.0);
     chosen.filter(|c| *c != current).map(ParamValue::Text)
+}
+
+/// Field under the `format` list, on its own line: any other request can be typed (nearest size
+/// and rate, see `FormatRequest`). Only for the parameters with [`has_field`].
+pub fn field_widget(ui: &mut egui::Ui, current: &ParamValue, enabled: bool, width: f32) -> Option<ParamValue> {
+    let current = text(current);
+    let mut typed = current.clone();
+    let edit = egui::TextEdit::singleline(&mut typed).margin(crate::theme::FIELD_MARGIN).desired_width(width).hint_text(projekt_i18n::t!("panel.params.camera.format_hint"));
+    let field = ui.add_enabled(enabled, edit);
+    (field.lost_focus() && typed != current).then_some(ParamValue::Text(typed))
+}
+
+/// Whether the parameter has a typing field under its list.
+pub fn has_field(p: &ParamDef) -> bool {
+    p.id != "device"
 }
 
 #[cfg(test)]
