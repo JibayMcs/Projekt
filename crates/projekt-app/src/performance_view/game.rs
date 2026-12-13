@@ -43,6 +43,9 @@ pub fn build(name: &str, hint: &str, presets: &[(PresetId, &str)], cues: usize) 
     } else if presets.is_empty() {
         let mut text = sized(WidgetKind::Label, [0, 0], HINT_SPAN);
         text.label = hint.to_string();
+        // A help text, not a title: the discreet colour of secondary text.
+        let soft = crate::theme::TEXT_SOFT;
+        text.color = Some([soft.r(), soft.g(), soft.b(), soft.a()]);
         panel.widgets.push(text);
     }
     panel

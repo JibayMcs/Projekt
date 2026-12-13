@@ -187,6 +187,33 @@ pub const POPUP_SHADOW: Shadow = Shadow { offset: [0, 4], blur: 12, spread: 0, c
 // Helpers of the "panels" zone (panels window, widgets of panels, performance view), added by its own task: keep them inside this section so
 // that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
 
+/// Inner margin of a widget cell, on its four sides (the margin of [`frame_cell`]).
+pub const CELL_PADDING: f32 = SPACE_S;
+/// Thickness of the track of a fader, vertical or horizontal.
+pub const FADER_TRACK: f32 = SPACE_M;
+/// Handle of a fader: across the track, then along it (the same in both orientations).
+pub const FADER_HANDLE: [f32; 2] = [CONTROL_HEIGHT, SPACE_L];
+/// Font sizes a name written on the face of a pad, a button or GO may take, largest first.
+pub const FACE_TEXT: [f32; 3] = [TEXT_TITLE, TEXT_HEADING, TEXT_BODY];
+/// Font sizes of the header of a fader, a knob or an XY pad, largest first.
+pub const HEADER_TEXT: [f32; 2] = [TEXT_BODY, TEXT_SMALL];
+/// Size of the glyph of an icon-only toggle button of the panels (the size of [`icon_button`]).
+pub const PANEL_ICON: f32 = SPACE_XL;
+
+/// Surface of a panel grid (the panels window and the performance view): a recessed fill, no
+/// border, margin [`GUTTER`] so that the gap between a cell and the edge is the gap between cells.
+pub fn frame_panel_grid() -> egui::Frame {
+    egui::Frame::new().fill(BACKGROUND_HOLLOW).corner_radius(CornerRadius::same(RADIUS)).inner_margin(margin(GUTTER))
+}
+
+/// Paints the one surface of a widget cell (see [`frame_cell`]): its fill and its outline, drawn
+/// inside `rect`. A widget that is its own face (pad, button, GO) passes its face colours here
+/// and draws nothing else around its text.
+pub fn paint_cell(p: &egui::Painter, rect: egui::Rect, fill: Color32, outline: Stroke) {
+    p.rect_filled(rect, CornerRadius::same(RADIUS), fill);
+    p.rect_stroke(rect, CornerRadius::same(RADIUS), outline, egui::StrokeKind::Inside);
+}
+
 // --- Node categories ---------------------------------------------------------------------------
 
 /// Text of a catalog key, as `&'static str` (the catalog lives for the whole run). A missing
