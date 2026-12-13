@@ -2601,34 +2601,61 @@ impl App {
     }
 
     fn viewer(&mut self, ui: &mut egui::Ui) {
-        let Some(n) = self.selection.last().copied() else {
+        // Mapping mode on the viewer: it shows the output being aligned, with its handles.
+        let mapped = self
+            .mapping
+            .active_output()
+            .filter(|o| mapping_allowed(self.performance.active) && self.mapping.shows_on(*o, crate::mapping::Surface::Viewer));
+        let Some(n) = mapped.or_else(|| self.selection.last().copied()) else {
+            ui.horizontal(|ui| self.viewer_mapping_button(ui));
             ui.centered_and_justified(|ui| ui.label(projekt_i18n::t!("panel.viewer.select_node")));
             return;
         };
         let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
-        let mut mapping = false;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(name).strong());
-            let on = self.mapping.active_output().is_some();
-            mapping = ui.selectable_label(on, projekt_i18n::t!("mapping.button")).on_hover_text(projekt_i18n::t!("mapping.button_tooltip")).clicked();
+            self.viewer_mapping_button(ui);
         });
-        if mapping {
-            self.toggle_mapping(None);
-        }
         if let Some(e) = self.engine.error(n) {
             ui.colored_label(Color32::from_rgb(255, 130, 130), e);
         }
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, Color32::BLACK);
+        let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
+        let image = adjust(area, l as f32 / h as f32);
         match self.previews.id(n) {
             Some(t) => {
-                let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
-                let r = adjust(area, l as f32 / h as f32);
-                ui.painter().image(t, r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                ui.painter().image(t, image, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             }
             None => {
                 ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, projekt_i18n::t!("panel.viewer.no_texture"), egui::FontId::proportional(14.0), Color32::GRAY);
             }
+        }
+        // Same handles and controls as on the output window, over the image (letterbox excluded).
+        // The keys belong to the mode only while no text field has the keyboard.
+        if mapped.is_some() {
+            let keyboard = !ui.ctx().egui_wants_keyboard_input() && !self.code_windows.typing() && !self.framing.captures_keyboard();
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
+            let out = self.mapping.show(ui, area, image, (l, h), &mut self.project.history, keyboard);
+            for e in out.errors {
+                self.report(e);
+            }
+            if out.quit {
+                self.mapping.stop();
+            }
+        }
+    }
+
+    /// The viewer's button: puts the mapping handles on the viewer image, or leaves the mode.
+    fn viewer_mapping_button(&mut self, ui: &mut egui::Ui) {
+        let on = self.mapping.active_output().is_some_and(|o| self.mapping.shows_on(o, crate::mapping::Surface::Viewer));
+        let enabled = mapping_allowed(self.performance.active) && (on || !self.nodes_output().is_empty());
+        let clicked = ui
+            .add_enabled(enabled, egui::Button::selectable(on, projekt_i18n::t!("mapping.button")))
+            .on_hover_text(projekt_i18n::t!("mapping.button_tooltip"))
+            .clicked();
+        if clicked {
+            self.toggle_mapping_viewer();
         }
     }
 
@@ -3585,20 +3612,39 @@ impl App {
         }
     }
 
-    /// Enters or leaves the mapping mode. `output`: the window concerned (key M in a window);
-    /// `None` (viewer button): the open output window, else the first output, which is opened.
-    fn toggle_mapping(&mut self, output: Option<NodeId>) {
+    /// Key M in the output window of `output`: enters the mapping mode with the handles on that
+    /// window (taking them from the viewer if they were there), or leaves it.
+    fn toggle_mapping(&mut self, output: NodeId) {
         if !mapping_allowed(self.performance.active) {
             return;
         }
-        if self.mapping.active_output().is_some() && output.is_none_or(|o| self.mapping.is_active(o)) {
+        if self.mapping.shows_on(output, crate::mapping::Surface::Output) {
+            self.mapping.stop();
+            return;
+        }
+        self.mapping.start(self.project.history.graph(), output, &self.selection, crate::mapping::Surface::Output);
+    }
+
+    /// Viewer button: enters the mapping mode with the handles on the viewer image, or leaves it.
+    /// The output aligned: the one already in the mode, else the open output window, else the first output.
+    fn toggle_mapping_viewer(&mut self) {
+        if !mapping_allowed(self.performance.active) {
+            return;
+        }
+        let current = self.mapping.active_output();
+        if current.is_some_and(|o| self.mapping.shows_on(o, crate::mapping::Surface::Viewer)) {
             self.mapping.stop();
             return;
         }
         let nodes = self.nodes_output();
-        let Some(n) = output.or_else(|| nodes.iter().copied().find(|n| self.outputs.get(n).is_some_and(|f| f.open))).or_else(|| nodes.first().copied()) else { return };
-        self.outputs.entry(n).or_default().open = true;
-        self.mapping.start(self.project.history.graph(), n, &self.selection);
+        let Some(n) = current
+            .filter(|o| nodes.contains(o))
+            .or_else(|| nodes.iter().copied().find(|n| self.outputs.get(n).is_some_and(|f| f.open)))
+            .or_else(|| nodes.first().copied())
+        else {
+            return;
+        };
+        self.mapping.start(self.project.history.graph(), n, &self.selection, crate::mapping::Surface::Viewer);
     }
 
     /// One window per open output node, each fullscreen on the screen chosen
@@ -3626,7 +3672,7 @@ impl App {
             let (mut close, mut toggle, mut quit) = (false, false, false);
             let (mut map_toggle, mut errors) = (false, Vec::new());
             let (mut undo_asked, mut redo_asked) = (false, false);
-            let mapping_here = self.mapping.is_active(n);
+            let mapping_here = self.mapping.shows_on(n, crate::mapping::Surface::Output);
             let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
                 let window = ui.max_rect();
@@ -3658,7 +3704,7 @@ impl App {
                     }
                     // Mapping handles: painted by the interface only, never in the texture shared or exported.
                     if mapping_here && !map_toggle {
-                        let out = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history);
+                        let out = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history, true);
                         errors.extend(out.errors);
                         map_toggle |= out.quit;
                     }
@@ -3673,12 +3719,12 @@ impl App {
                 self.undo_now();
             }
             if map_toggle {
-                self.toggle_mapping(Some(n));
+                self.toggle_mapping(n);
             }
             let f = self.outputs.entry(n).or_default();
             if close {
                 *f = WindowOutput::default();
-                if self.mapping.is_active(n) {
+                if self.mapping.shows_on(n, crate::mapping::Surface::Output) {
                     self.mapping.stop();
                 }
             } else if toggle {

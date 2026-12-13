@@ -41,6 +41,7 @@ const BLEND: [&str; 4] = ["left", "right", "top", "bottom"];
 const MIN_POLYGON: usize = 3;
 const MAX_POLYGON: usize = 256;
 const ACCENT: Color32 = Color32::from_rgb(255, 170, 40);
+const ARROWS: [Key; 4] = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
 
 /// Nodes of mapping upstream of `output`, the nearest to the output first.
 pub fn targets(g: &Graph, output: NodeId) -> Vec<NodeId> {
@@ -280,10 +281,19 @@ struct Drag {
     moved: bool,
 }
 
-/// State of the mode (one output window at a time).
+/// Where the handles are shown and edited: the output window, or the image of the viewer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Surface {
+    #[default]
+    Output,
+    Viewer,
+}
+
+/// State of the mode (one output at a time, edited on one surface).
 #[derive(Default)]
 pub struct Mapping {
     output: Option<NodeId>,
+    surface: Surface,
     target: Option<NodeId>,
     /// Calibration pattern instead of the image.
     pub mire: bool,
@@ -293,6 +303,8 @@ pub struct Mapping {
     frame: Option<(Pos2, bool)>,
     /// Counter of gestures: shared by the writes of a drag, never reset (history keys stay unique).
     gesture: u64,
+    /// Burst of arrow keys in progress: its node and history key (one undo step for the burst).
+    nudge_burst: Option<(NodeId, String)>,
 }
 
 /// What a frame of the mode asks of the application.
@@ -311,10 +323,21 @@ impl Mapping {
         self.output
     }
 
-    /// Enters the mode on `output`. `selected`: the nodes selected in the editor.
-    pub fn start(&mut self, g: &Graph, output: NodeId, selected: &[NodeId]) {
+    /// The surface the handles are on (meaningful while the mode is active).
+    pub fn surface(&self) -> Surface {
+        self.surface
+    }
+
+    /// True when the handles of `output` are on `surface`.
+    pub fn shows_on(&self, output: NodeId, surface: Surface) -> bool {
+        self.is_active(output) && self.surface == surface
+    }
+
+    /// Enters the mode on `output`, its handles on `surface`. `selected`: the nodes selected in the editor.
+    pub fn start(&mut self, g: &Graph, output: NodeId, selected: &[NodeId], surface: Surface) {
         self.stop();
         self.output = Some(output);
+        self.surface = surface;
         self.target = default_target(&targets(g, output), selected);
     }
 
@@ -324,6 +347,7 @@ impl Mapping {
         self.selection.clear();
         self.drag = None;
         self.frame = None;
+        self.nudge_burst = None;
     }
 
     pub fn target(&self) -> Option<NodeId> {
@@ -346,6 +370,7 @@ impl Mapping {
         self.selection.clear();
         self.drag = None;
         self.frame = None;
+        self.nudge_burst = None;
     }
 
     fn next_key(&mut self, node: NodeId) -> String {
@@ -355,6 +380,7 @@ impl Mapping {
 
     /// Starts moving the selection from the pointer position `start` (normalized frame).
     fn begin_drag(&mut self, node: NodeId, base: Model, start: [f32; 2]) {
+        self.nudge_burst = None;
         let key = self.next_key(node);
         self.drag = Some(Drag { node, base, start, key, moved: false });
     }
@@ -372,12 +398,31 @@ impl Mapping {
         sync::apply(h, cmd, Some(&d.key)).map(|_| ())
     }
 
-    /// Moves the selection by `delta` (normalized frame) as a gesture of its own.
+    /// Moves the selection by `delta` (normalized frame). The nudges of one burst of arrow keys
+    /// share a history key, so the whole burst is a single undo step (see [`Mapping::track_burst`]).
     fn nudge(&mut self, h: &mut History, node: NodeId, delta: [f32; 2]) -> Result<(), String> {
         let Some(n) = h.graph().node(node).cloned() else { return Ok(()) };
         let Some(model) = Model::read(&n) else { return Ok(()) };
         let selection: BTreeSet<usize> = self.selection.iter().copied().filter(|i| *i < model.points.len()).collect();
-        sync::apply(h, model.moved(&selection, delta).command(&n), None).map(|_| ())
+        let key = match &self.nudge_burst {
+            Some((b, k)) if *b == node => k.clone(),
+            _ => {
+                self.gesture += 1;
+                let k = format!("nudge:{}:{}", node.0, self.gesture);
+                self.nudge_burst = Some((node, k.clone()));
+                k
+            }
+        };
+        sync::apply(h, model.moved(&selection, delta).command(&n), Some(&key)).map(|_| ())
+    }
+
+    /// Ends the burst of arrow keys once no arrow is held and something else happens (a click,
+    /// another key): held arrows with their repeats, and taps with nothing between them, stay one
+    /// burst. Any other edit of the history also closes the undo step on its own.
+    fn track_burst(&mut self, arrows_held: bool, other_action: bool) {
+        if !arrows_held && other_action {
+            self.nudge_burst = None;
+        }
     }
 
     /// Inserts a point of the outline of a mask in segment `seg`, at position `t` along it.
@@ -389,6 +434,7 @@ impl Mapping {
         let p = [pa[0] + (pb[0] - pa[0]) * t, pa[1] + (pb[1] - pa[1]) * t];
         let mut points = m.points.clone();
         points.insert(a + 1, p);
+        self.nudge_burst = None;
         self.selection = BTreeSet::from([a + 1]);
         sync::apply(h, Command::SetParam { node, param: "points".into(), value: ParamValue::Points(points) }, None).map(|_| ())
     }
@@ -402,15 +448,22 @@ impl Mapping {
             return Ok(());
         }
         self.selection.clear();
+        self.nudge_burst = None;
         sync::apply(h, Command::SetParam { node, param: "points".into(), value: ParamValue::Points(kept) }, None).map(|_| ())
     }
 
-    /// One frame of the mode on the output window: keys, pointer, drawing.
-    /// `area`: the whole window; `image`: the rectangle the image covers; `size`: pixels of the output.
-    pub fn show(&mut self, ui: &mut Ui, area: Rect, image: Rect, size: (u32, u32), h: &mut History) -> Outcome {
+    /// One frame of the mode on its surface (output window or viewer): keys, pointer, drawing.
+    /// `area`: the surface (whole window, or viewer panel); `image`: the rectangle the image covers
+    /// in it (letterbox excluded); `size`: pixels of the output. `keyboard`: the keys belong to the
+    /// mode (false while a text field of the interface has the keyboard).
+    pub fn show(&mut self, ui: &mut Ui, area: Rect, image: Rect, size: (u32, u32), h: &mut History, keyboard: bool) -> Outcome {
         let mut out = Outcome::default();
         let Some(output) = self.output else { return out };
-        let (tab, mire, escape) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.consume_key(Modifiers::NONE, Key::G), i.consume_key(Modifiers::NONE, Key::Escape)));
+        let (tab, mire, escape) = if keyboard {
+            ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.consume_key(Modifiers::NONE, Key::G), i.consume_key(Modifiers::NONE, Key::Escape)))
+        } else {
+            (false, false, false)
+        };
         if escape {
             out.quit = true;
             return out;
@@ -446,19 +499,29 @@ impl Mapping {
         self.selection.retain(|i| *i < model.points.len());
 
         let screen = model.screen(image);
+        // The pointer counts only over the surface, and not under another window or panel above it.
+        let over = ui.rect_contains_pointer(area);
         let (pos, pressed, down, double, secondary, shift, command, delete) = ui.input(|i| {
             (
                 i.pointer.hover_pos().or(i.pointer.latest_pos()),
-                i.pointer.button_pressed(PointerButton::Primary),
+                over && i.pointer.button_pressed(PointerButton::Primary),
                 i.pointer.button_down(PointerButton::Primary),
-                i.pointer.button_double_clicked(PointerButton::Primary),
-                i.pointer.button_clicked(PointerButton::Secondary),
+                over && i.pointer.button_double_clicked(PointerButton::Primary),
+                over && i.pointer.button_clicked(PointerButton::Secondary),
                 i.modifiers.shift,
                 i.modifiers.command,
-                i.key_pressed(Key::Delete),
+                keyboard && i.key_pressed(Key::Delete),
             )
         });
-        let hover = pos.and_then(|p| model.pick(image, &screen, p));
+        // A burst of arrows ends at the first other action once no arrow is held.
+        let (arrows_held, other_action) = ui.input(|i| {
+            let held = ARROWS.iter().any(|k| i.key_down(*k));
+            let other = i.pointer.any_pressed()
+                || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if !ARROWS.contains(key)));
+            (held, other)
+        });
+        self.track_burst(arrows_held, other_action);
+        let hover = if over || self.drag.is_some() { pos.and_then(|p| model.pick(image, &screen, p)) } else { None };
         let segments = model.segments();
         let on_segment = if hover.is_none() { pos.and_then(|p| nearest_segment(&screen, &segments, p, LINE_TOLERANCE)) } else { None };
 
@@ -528,7 +591,7 @@ impl Mapping {
             }
         }
         // Arrows: one output pixel, Shift ten times finer.
-        if !command && self.drag.is_none() {
+        if keyboard && !command && self.drag.is_none() {
             let step = pixel_step(size, shift);
             let dir = ui.input(|i| {
                 let k = |key| i.key_pressed(key) as i32 as f32;
@@ -543,7 +606,7 @@ impl Mapping {
 
         // Drawing, from the model as it is after this frame's edits.
         let model = h.graph().node(target).and_then(Model::read).unwrap_or(model);
-        self.draw(ui, image, &model, hover);
+        self.draw(ui, area, image, &model, hover);
         if let (Some((start, _)), Some(p)) = (self.frame, pos) {
             let r = Rect::from_two_pos(start, p);
             ui.painter().rect_filled(r, 0.0, ACCENT.gamma_multiply(0.15));
@@ -557,8 +620,8 @@ impl Mapping {
         out
     }
 
-    fn draw(&self, ui: &Ui, image: Rect, model: &Model, hover: Option<usize>) {
-        let p = ui.painter().with_clip_rect(ui.max_rect());
+    fn draw(&self, ui: &Ui, area: Rect, image: Rect, model: &Model, hover: Option<usize>) {
+        let p = ui.painter().with_clip_rect(area);
         let halo = Stroke::new(3.0, Color32::from_black_alpha(200));
         let line = Stroke::new(1.5, Color32::WHITE);
         let screen = model.screen(image);
@@ -755,10 +818,75 @@ mod tests {
             _ => panic!(),
         };
         assert!((v(&h)[0] - 1.001).abs() < 1e-6 && (v(&h)[1] - 1.002).abs() < 1e-6);
+        // A click between the two: two bursts, two undo steps.
+        m.track_burst(false, true);
         m.nudge(&mut h, n, pixel_step((1000, 500), true)).unwrap();
         assert!((v(&h)[0] - 1.0011).abs() < 1e-6);
         h.undo().unwrap();
         assert!((v(&h)[0] - 1.001).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_burst_of_arrows_is_one_undo_step() {
+        let mut h = History::new(Graph::new());
+        let n = add(&mut h, "texture.corner_pin");
+        let br = |h: &History| match h.graph().node(n).unwrap().params.get("bottom_right") {
+            Some(ParamValue::Vec2(v)) => *v,
+            _ => panic!(),
+        };
+        let before = br(&h);
+        let mut m = Mapping::default();
+        m.selection = selected(&[2]);
+        let step = pixel_step((1000, 500), false);
+        // Held arrow with its repeats, then a release and another tap with nothing in between.
+        for _ in 0..5 {
+            m.track_burst(true, false);
+            m.nudge(&mut h, n, step).unwrap();
+        }
+        m.track_burst(false, false);
+        m.track_burst(true, false);
+        m.nudge(&mut h, n, step).unwrap();
+        // A key held while something else happens keeps the burst too.
+        m.track_burst(true, true);
+        m.nudge(&mut h, n, step).unwrap();
+        assert!((br(&h)[0] - (before[0] + 0.007)).abs() < 1e-5);
+        // Released, then another action: the burst is over, the next nudge is a new step.
+        m.track_burst(false, true);
+        m.nudge(&mut h, n, step).unwrap();
+        h.undo().unwrap();
+        assert!((br(&h)[0] - (before[0] + 0.007)).abs() < 1e-5);
+        h.undo().unwrap();
+        assert_eq!(br(&h), before);
+        // The node creation is still there: the burst was a single entry.
+        assert!(h.graph().node(n).is_some());
+        h.undo().unwrap();
+        assert!(h.graph().node(n).is_none());
+    }
+
+    #[test]
+    fn a_burst_ends_on_another_edit_or_target() {
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.corner_pin");
+        let b = add(&mut h, "texture.corner_pin");
+        let mut m = Mapping::default();
+        m.selection = selected(&[0]);
+        let step = pixel_step((100, 100), false);
+        m.nudge(&mut h, a, step).unwrap();
+        // Another node: its own key, even inside the same burst.
+        m.nudge(&mut h, b, step).unwrap();
+        m.nudge(&mut h, a, step).unwrap();
+        let tl = |h: &History, n: NodeId| match h.graph().node(n).unwrap().params.get("top_left") {
+            Some(ParamValue::Vec2(v)) => *v,
+            _ => panic!(),
+        };
+        h.undo().unwrap();
+        assert!((tl(&h, a)[0] - 0.01).abs() < 1e-5);
+        assert!((tl(&h, b)[0] - 0.01).abs() < 1e-5);
+        // After an undo, the same burst key starts a new entry instead of merging into the one below.
+        m.nudge(&mut h, a, step).unwrap();
+        h.undo().unwrap();
+        assert!((tl(&h, a)[0] - 0.01).abs() < 1e-5);
+        assert!((tl(&h, b)[0] - 0.01).abs() < 1e-5);
     }
 
     #[test]
@@ -779,7 +907,7 @@ mod tests {
         assert_eq!(default_target(&t, &[a]), Some(a));
         assert_eq!(default_target(&t, &[out]), Some(b));
         let mut m = Mapping::default();
-        m.start(h.graph(), out, &[a]);
+        m.start(h.graph(), out, &[a], Surface::Output);
         assert_eq!(m.target(), Some(a));
         m.next_target(h.graph());
         assert_eq!(m.target(), Some(b));
