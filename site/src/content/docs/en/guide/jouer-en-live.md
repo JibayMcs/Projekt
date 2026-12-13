@@ -83,7 +83,7 @@ The view does not stay empty. It says in one sentence what a panel is, and offer
 - one large pad per preset, four per row, in project order;
 - on the row under the pads, **Back** and **GO**, when the project has at least one cue.
 
-A project with no preset and no cue gets a text explaining how to add widgets from the editor (F10). The game panel is created in a single undo step.
+A project with no preset and no cue gets a text explaining how to add widgets from the editor (F10). The game panel is created in a single undo step, after a confirmation (see The lock).
 
 ### The top bar
 
@@ -138,7 +138,7 @@ While the performance view is shown, the **structure** of the graph is **locked*
 
 The **Code**, **3D framing** and **Subtitles** windows are neither shown nor processed while the view is shown. They come back when the view is left, with no loss of state (subtitle undo and redo included).
 
-What stays allowed: playing the widgets (faders, buttons, XY, preset pads, the GO and Back of the cues), which change parameter values (they enter the history), the black, the cues, the screen choice of the outputs, the preview and full screen, and the **Create a game panel** button when the project has no panel. The padlock in the bar reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
+What stays allowed: playing the widgets (faders, buttons, XY, preset pads, the GO and Back of the cues), which change parameter values (they enter the history), the black, the cues, the screen choice of the outputs, the preview and full screen, and the **Create a game panel** button when the project has no panel. This is the only documented exception to the lock: it adds a panel, never a node or a link. Since Undo is refused in the view, the creation first asks for a confirmation; to remove the panel afterwards, go back to the editor (F10). The padlock in the bar reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
 
 ## A typical concert
 

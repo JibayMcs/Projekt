@@ -83,7 +83,7 @@ La vue ne reste pas vide. Elle dit en une phrase ce qu'est un panneau, et propos
 - un pad par preset, grand, quatre par ligne, dans l'ordre du projet ;
 - sur la ligne sous les pads, **Retour** et **GO**, quand le projet a au moins une cue.
 
-Un projet sans preset ni cue reçoit un texte qui explique comment ajouter des widgets depuis l'éditeur (F10). Le panneau de jeu se crée en une seule étape d'annulation.
+Un projet sans preset ni cue reçoit un texte qui explique comment ajouter des widgets depuis l'éditeur (F10). Le panneau de jeu se crée en une seule étape d'annulation, après une confirmation (voir Le verrou).
 
 ### La barre du haut
 
@@ -138,7 +138,7 @@ Quand la vue de performance est affichée, la **structure** du graphe est **verr
 
 Les fenêtres **Code**, **Cadrage 3D** et **Sous-titres** ne sont ni affichées ni traitées pendant la vue. Elles reviennent à la sortie de la vue, sans perte d'état (annuler et rétablir des sous-titres compris).
 
-Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO et Retour des cues), ce qui modifie des valeurs de paramètres (elles entrent dans l'historique), le noir, les cues, le choix d'écran des sorties, l'aperçu et le plein écran, ainsi que le bouton **Créer un panneau de jeu** quand le projet n'a pas de panneau. Le cadenas dans la barre le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
+Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO et Retour des cues), ce qui modifie des valeurs de paramètres (elles entrent dans l'historique), le noir, les cues, le choix d'écran des sorties, l'aperçu et le plein écran, ainsi que le bouton **Créer un panneau de jeu** quand le projet n'a pas de panneau. C'est la seule exception documentée au verrou : elle ajoute un panneau, jamais de nœud ni de lien. Comme Annuler est refusé dans la vue, la création demande d'abord une confirmation ; pour retirer le panneau ensuite, revenez à l'éditeur (F10). Le cadenas dans la barre le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
 
 ## Déroulé type d'un concert
 

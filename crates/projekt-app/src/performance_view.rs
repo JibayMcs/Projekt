@@ -33,7 +33,6 @@ use projekt_i18n::t;
 use crate::cues_panel::CuePanel;
 use crate::midi_learn::MidiLearn;
 use crate::panels::{PanelsWindow, values};
-use crate::sync;
 use crate::theme;
 use keys::Action;
 use store::Stored;
@@ -113,6 +112,8 @@ pub struct Outcome {
     pub errors: Vec<String>,
     /// Leave the view (the exit button).
     pub leave: bool,
+    /// The user confirmed the creation of the game panel (the app runs `Act::CreateGamePanel`).
+    pub create_game_panel: bool,
 }
 
 /// State of the performance view.
@@ -436,7 +437,7 @@ impl PerformanceView {
     /// The user's control panels (tabs when there are several) on the whole remaining area.
     fn panels_area(&mut self, ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
         if env.history.graph().panels().is_empty() {
-            no_panel(ui, env, out);
+            no_panel(ui, out);
             return;
         }
         // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
@@ -447,24 +448,40 @@ impl PerformanceView {
     }
 }
 
-/// No control panel yet: says in one sentence what a panel is and offers to create a game panel
-/// (presets and cues ready to play, one undo step).
-fn no_panel(ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
+/// The command that creates the game panel from the presets and cues of `graph`. It is one
+/// `Command::AddPanel`: a panel is added, never a node or a link.
+pub fn game_panel_command(graph: &Graph) -> Command {
+    let presets: Vec<(PresetId, &str)> = graph.show().presets().iter().map(|p| (p.id, p.name.as_str())).collect();
+    let hint = t!("panels.game.hint");
+    Command::AddPanel { panel: game::build(&t!("panels.game.name"), &hint, &presets, graph.show().cues().len()) }
+}
+
+/// No control panel yet: says in one sentence what a panel is and offers to create a game panel.
+/// The creation is the one documented exception to the lock (it adds a panel only). Undo is refused
+/// in this view, so the button first asks for a confirmation; the creation itself goes through the
+/// named `Act::CreateGamePanel`, which `App::run` lets through explicitly.
+fn no_panel(ui: &mut Ui, out: &mut Outcome) {
+    let ask = ui.scope_id().with("perfview-game-confirm");
+    let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
     ui.vertical_centered(|ui| {
         ui.add_space(24.0);
         ui.label(RichText::new(t!("panels.intro")).color(theme::TEXT_SOFT));
         ui.add_space(8.0);
-        let create = egui::Button::new(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.game.create"))).fill(theme::ACCENT.gamma_multiply(0.45));
-        if ui.add(create).clicked() {
-            let command = {
-                let g = env.history.graph();
-                let presets: Vec<(PresetId, &str)> = g.show().presets().iter().map(|p| (p.id, p.name.as_str())).collect();
-                let hint = t!("panels.game.hint");
-                let panel = game::build(&t!("panels.game.name"), &hint, &presets, g.show().cues().len());
-                Command::AddPanel { panel }
-            };
-            if let Err(e) = sync::apply(env.history, command, None) {
-                out.errors.push(e);
+        if asking {
+            ui.label(t!("panels.game.confirm"));
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(t!("panels.game.confirm.yes")).fill(theme::ACCENT.gamma_multiply(0.45))).clicked() {
+                    out.create_game_panel = true;
+                    ui.data_mut(|d| d.insert_temp(ask, false));
+                }
+                if ui.button(t!("panels.game.confirm.no")).clicked() {
+                    ui.data_mut(|d| d.insert_temp(ask, false));
+                }
+            });
+        } else {
+            let create = egui::Button::new(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.game.create"))).fill(theme::ACCENT.gamma_multiply(0.45));
+            if ui.add(create).clicked() {
+                ui.data_mut(|d| d.insert_temp(ask, true));
             }
         }
     });

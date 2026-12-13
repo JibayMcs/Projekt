@@ -349,11 +349,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     let sense = if play { Sense::click_and_drag() } else { Sense::hover() };
     let id = egui::Id::unique(("panel-widget", w.id.0));
     let mut resp = ui.interact(rect, id, sense);
-    if d.mode == Mode::Play
-        && let Some(text) = why_not(usable)
-    {
-        resp = resp.on_hover_text(text);
-    }
+    // One tooltip: the reason why the widget is unavailable, then the full label when it is cut.
+    let reason = if d.mode == Mode::Play { why_not(usable) } else { None };
 
     let accent = accent_of(w, r);
     let ok = usable == Usability::Ready || usable == Usability::Bound && d.mode == Mode::Play;
@@ -632,8 +629,13 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             p.text(rect.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), accent);
         }
     }
-    if let Some(full) = tip {
-        resp = resp.on_hover_text(full);
+    let hover = match (reason, tip) {
+        (Some(r), Some(full)) => Some(format!("{r}\n{full}")),
+        (Some(r), None) => Some(r.to_string()),
+        (None, full) => full,
+    };
+    if let Some(text) = hover {
+        resp = resp.on_hover_text(text);
     }
     (out, resp)
 }

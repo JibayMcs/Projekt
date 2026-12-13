@@ -155,6 +155,10 @@ enum Act {
     Library,
     /// Shows the project tree (Ctrl+E).
     TreeDisplayed,
+    /// Creates the game panel from the performance view (confirmed there). The one documented
+    /// exception to the lock: it adds a panel, never a node or a link, so it is not in
+    /// `changes_structure`.
+    CreateGamePanel,
 }
 
 impl Act {
@@ -1159,6 +1163,9 @@ impl App {
         for e in outcome.errors {
             self.report(e);
         }
+        if outcome.create_game_panel {
+            self.run(ui.ctx(), Act::CreateGamePanel);
+        }
         if outcome.leave {
             self.performance.toggle(&mut self.panels);
         }
@@ -1512,6 +1519,12 @@ impl App {
                 self.export_window.show_for(self.project.path.as_deref(), (r[0], r[1]));
             }
             Act::SaveUnder => self.ask_save_project(None),
+            Act::CreateGamePanel => {
+                let command = crate::performance_view::game_panel_command(self.project.history.graph());
+                if let Err(e) = sync::apply(&mut self.project.history, command, None) {
+                    self.report(e);
+                }
+            }
             Act::Undo => self.undo_now(),
             Act::Redo => self.redo_now(),
             Act::ToggleOutput(n) => {
@@ -4871,6 +4884,18 @@ mod tests {
     }
 
     #[test]
+    fn creating_the_game_panel_is_the_named_exception_to_the_lock() {
+        // The creation is allowed by name in the performance view, and it adds a panel only.
+        assert!(!Act::CreateGamePanel.changes_structure());
+        let mut h = History::new(projekt_graph::Graph::new());
+        let command = crate::performance_view::game_panel_command(h.graph());
+        assert!(matches!(command, Command::AddPanel { .. }));
+        h.apply(command).unwrap();
+        assert_eq!(h.graph().panels().len(), 1);
+        assert_eq!(h.graph().nodes().count(), 0);
+    }
+
+    #[test]
     fn the_performance_view_refuses_every_structural_action() {
         let refused = [
             Act::New,
@@ -4890,7 +4915,7 @@ mod tests {
         for (i, act) in refused.iter().enumerate() {
             assert!(act.changes_structure(), "action {i} must be refused in the performance view");
         }
-        let allowed = [Act::Save, Act::TogglePause, Act::Help, Act::Frame, Act::All];
+        let allowed = [Act::CreateGamePanel, Act::Save, Act::TogglePause, Act::Help, Act::Frame, Act::All];
         for (i, act) in allowed.iter().enumerate() {
             assert!(!act.changes_structure(), "action {i} must stay allowed in the performance view");
         }
