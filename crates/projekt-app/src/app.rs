@@ -255,6 +255,8 @@ pub struct App {
     subtitles: crate::subtitles_editor::Editors,
     /// Framing window of the 3D cameras (flight, orbit, viewpoints, keys).
     framing: crate::framing::Framing,
+    /// Mapping mode on an output window (handles over the image, never in the image).
+    mapping: crate::mapping::Mapping,
     /// Discreet notifications (errors, confirmations).
     toasts: Toasts,
     /// UI layout (panel widths, left tab), remembered.
@@ -515,6 +517,7 @@ impl App {
             code_windows: CodeWindows::default(),
             subtitles: Default::default(),
             framing: Default::default(),
+            mapping: Default::default(),
             toasts,
             mep,
             mep_saved: mep,
@@ -2495,13 +2498,21 @@ impl App {
         self.fixed.filter(|f| g.node(*f).is_some()).or_else(|| self.selection.last().copied().filter(|n| g.node(*n).is_some()))
     }
 
-    fn viewer(&self, ui: &mut egui::Ui) {
+    fn viewer(&mut self, ui: &mut egui::Ui) {
         let Some(n) = self.selection.last().copied() else {
             ui.centered_and_justified(|ui| ui.label(projekt_i18n::t!("panel.viewer.select_node")));
             return;
         };
         let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
-        ui.label(egui::RichText::new(name).strong());
+        let mut mapping = false;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(name).strong());
+            let on = self.mapping.active_output().is_some();
+            mapping = ui.selectable_label(on, projekt_i18n::t!("mapping.button")).on_hover_text(projekt_i18n::t!("mapping.button_tooltip")).clicked();
+        });
+        if mapping {
+            self.toggle_mapping(None);
+        }
         if let Some(e) = self.engine.error(n) {
             ui.colored_label(Color32::from_rgb(255, 130, 130), e);
         }
@@ -3456,6 +3467,19 @@ impl App {
         }
     }
 
+    /// Enters or leaves the mapping mode. `output`: the window concerned (key M in a window);
+    /// `None` (viewer button): the open output window, else the first output, which is opened.
+    fn toggle_mapping(&mut self, output: Option<NodeId>) {
+        if self.mapping.active_output().is_some() && output.is_none_or(|o| self.mapping.is_active(o)) {
+            self.mapping.stop();
+            return;
+        }
+        let nodes = self.nodes_output();
+        let Some(n) = output.or_else(|| nodes.iter().copied().find(|n| self.outputs.get(n).is_some_and(|f| f.open))).or_else(|| nodes.first().copied()) else { return };
+        self.outputs.entry(n).or_default().open = true;
+        self.mapping.start(self.project.history.graph(), n, &self.selection);
+    }
+
     /// One window per open output node, each fullscreen on the screen chosen
     /// by its `screen` parameter (index of winit's `available_monitors()`).
     fn show_outputs(&mut self, ctx: &egui::Context) {
@@ -3475,14 +3499,30 @@ impl App {
                 builder.monitor = self.screen_of(n);
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
+            let (mut map_toggle, mut errors) = (false, Vec::new());
+            let mapping_here = self.mapping.is_active(n);
+            let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
                 let window = ui.max_rect();
                 ui.ctx().input(|i| {
                     close |= i.viewport().close_requested();
                     toggle |= i.key_pressed(Key::F11);
-                    quit |= f.fullscreen && i.key_pressed(Key::Escape);
+                    // Escape leaves the mapping mode first, not the fullscreen.
+                    quit |= f.fullscreen && !mapping_here && i.key_pressed(Key::Escape);
                     self.channel_input.observe_output(i, i.viewport().focused.unwrap_or(false), window);
                 });
+                // M enters or leaves the mapping mode; Ctrl+Z / Ctrl+Y work in this window while it is on.
+                map_toggle = ui.ctx().input_mut(|i| i.consume_key(Modifiers::NONE, Key::M));
+                if mapping_here {
+                    let (redo, undo) = ui.ctx().input_mut(|i| {
+                        let r = i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y);
+                        (r, !r && i.consume_key(Modifiers::COMMAND, Key::Z))
+                    });
+                    let result = if redo { self.project.history.redo().map(|_| ()) } else if undo { self.project.history.undo().map(|_| ()) } else { Ok(()) };
+                    if let Err(e) = result {
+                        errors.push(e.to_string());
+                    }
+                }
                 egui::CentralPanel::default().frame(egui::Frame::NONE.fill(Color32::BLACK)).show(ui, |ui| {
                     let area = ui.max_rect();
                     ui.painter().rect_filled(area, 0.0, Color32::BLACK);
@@ -3494,8 +3534,20 @@ impl App {
                     if black > 0.0 {
                         ui.painter().rect_filled(area, 0.0, Color32::from_black_alpha((black * 255.0).round() as u8));
                     }
+                    // Mapping handles: painted by the interface only, never in the texture shared or exported.
+                    if mapping_here && !map_toggle {
+                        let out = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history);
+                        errors.extend(out.errors);
+                        map_toggle |= out.quit;
+                    }
                 });
             });
+            for e in errors {
+                self.report(e);
+            }
+            if map_toggle {
+                self.toggle_mapping(Some(n));
+            }
             let f = self.outputs.entry(n).or_default();
             if close {
                 *f = WindowOutput::default();
