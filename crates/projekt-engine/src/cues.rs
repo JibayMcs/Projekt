@@ -61,6 +61,8 @@ struct Track {
 
 #[derive(Debug, Clone)]
 struct Fade {
+    /// Preset the fade goes to.
+    preset: PresetId,
     tracks: Vec<Track>,
     /// Start of the fade, in seconds of the caller's clock.
     start: f64,
@@ -86,6 +88,12 @@ impl CuePlayer {
     /// True while a fade runs.
     pub fn fading(&self) -> bool {
         self.fade.is_some()
+    }
+
+    /// Preset the running fade goes to, whatever asked for it (a pad, a key, MIDI, GO, back);
+    /// `None` when no fade runs.
+    pub fn fading_preset(&self) -> Option<PresetId> {
+        self.fade.as_ref().map(|f| f.preset)
     }
 
     /// Status for the `channels.cue` nodes (see [`crate::Engine::set_cue_status`]).
@@ -142,7 +150,7 @@ impl CuePlayer {
             self.current = cue;
         }
         let fade = if fade.is_finite() { fade.max(0.0) } else { 0.0 };
-        self.fade = (fade > 0.0 && !tracks.is_empty()).then_some(Fade { tracks, start: now, duration: fade, curve });
+        self.fade = (fade > 0.0 && !tracks.is_empty()).then_some(Fade { preset, tracks, start: now, duration: fade, curve });
         self.progress = 0.0;
         self.overrides.clear();
         Ok(true)
@@ -272,5 +280,21 @@ mod tests {
         assert_eq!(h.graph().node(n).unwrap().params["modulo"], V::Int(8));
         let missing = CueAction::Recall { preset: PresetId(9), fade: 1.0, curve: FadeCurve::Linear };
         assert!(player.trigger(&mut h, missing, 0.0).is_err());
+    }
+
+    #[test]
+    fn the_fading_preset_is_the_target_of_the_running_fade() {
+        let (mut h, _) = scene();
+        let mut player = CuePlayer::default();
+        assert_eq!(player.fading_preset(), None);
+        // GO to cue 1 (preset B): B fades in.
+        player.trigger(&mut h, CueAction::Go(1), 0.0).unwrap();
+        assert_eq!(player.fading_preset(), Some(PresetId(2)));
+        // Back to cue 0 (preset A) during the fade: A takes over.
+        player.trigger(&mut h, CueAction::Previous, 1.0).unwrap();
+        assert_eq!(player.fading_preset(), Some(PresetId(1)));
+        // End of the fade: nothing fades any more.
+        player.tick(h.graph(), 10.0);
+        assert_eq!(player.fading_preset(), None);
     }
 }

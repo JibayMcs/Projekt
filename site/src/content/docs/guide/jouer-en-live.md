@@ -120,7 +120,7 @@ Quand la vue est affichée, les menus, la barre d'outils, la barre d'état et le
 
 Les raccourcis marchent aussi quand une fenêtre de sortie (sur le projecteur, par exemple) a le focus : la touche n'agit qu'une fois, comme dans la fenêtre principale. Ils ne jouent pas pendant que vous tapez dans un champ de texte. Une touche combinée avec Ctrl, Maj ou Alt n'est pas un raccourci de la vue.
 
-Un pad rappelle son preset avec le fondu de sa cue si le preset est dans la liste de cues, sinon avec un fondu d'une seconde. Le pad allumé est celui qui est en train de fondre.
+Un pad rappelle son preset avec le fondu de sa cue si le preset est dans la liste de cues, sinon avec un fondu d'une seconde. Le pad allumé est celui du preset en train de fondre, quel que soit ce qui a lancé le fondu (clic, touche 1 à 9, MIDI, GO ou Retour) ; il s'éteint à la fin du fondu.
 
 ### Le noir
 

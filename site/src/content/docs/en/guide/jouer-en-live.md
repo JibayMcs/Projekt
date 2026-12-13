@@ -120,7 +120,7 @@ While the view is shown, the menus, the toolbar, the status bar and the editor's
 
 The keys also work when an output window (on the projector, for instance) has the focus: the key acts once, as in the main window. They do nothing while you type in a text field. A key combined with Ctrl, Shift or Alt is not a shortcut of the view.
 
-A pad recalls its preset with the fade of its cue if the preset is in the cue list, otherwise with a one-second fade. The lit pad is the one fading in.
+A pad recalls its preset with the fade of its cue if the preset is in the cue list, otherwise with a one-second fade. The lit pad is the one of the preset fading in, whatever started the fade (a click, keys 1 to 9, MIDI, GO or Back); it goes dark when the fade ends.
 
 ### Black
 
