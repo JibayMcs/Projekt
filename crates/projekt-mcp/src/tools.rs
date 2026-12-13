@@ -318,6 +318,22 @@ pub struct RecallPresetParams {
     pub curve: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PanelsParams {
+    /// `list`, `add_panel`, `remove_panel`, `add_widget`, `update_widget` or `remove_widget`.
+    pub action: String,
+    /// Id or exact name of the panel (all actions but `list` and `add_panel`).
+    pub panel: Option<Value>,
+    /// Name of the new panel (action `add_panel`).
+    pub name: Option<String>,
+    /// Number of grid columns of the new panel, 1 to 32 (action `add_panel`, default 8).
+    pub columns: Option<u32>,
+    /// Id of the widget (actions `update_widget` and `remove_widget`, see `list`).
+    pub widget_id: Option<u64>,
+    /// The widget (actions `add_widget`, and `update_widget` where it replaces the whole widget).
+    pub widget: Option<crate::McpWidget>,
+}
+
 /// Change of one phrase of a subtitle file.
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SubtitleEditParams {
@@ -993,6 +1009,74 @@ impl Tools {
     async fn list_presets(&self) -> CallToolResult {
         match self.ask(Request::Graph).await {
             Ok(Response::Graph(e)) => json_ok(crate::presets_json(&e.graph)),
+            Ok(_) => unexpected(),
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
+        name = "panels",
+        description = "Control panels: pages of widgets (faders, knobs, buttons, toggles, XY pads, preset pads, cue GO and back buttons, labels) laid out on a grid, to drive the project live without the node editor. Each change is one undoable step. Actions: {\"action\": \"list\"} (panels, widgets, and for each widget `target_status`: `present`, `none`, or `missing` when its node, parameter or preset was removed: the widget stays in place and can be rebound or removed); {\"action\": \"add_panel\", \"name\": \"Live\", \"columns\": 8}; {\"action\": \"remove_panel\", \"panel\": \"Live\"} (id or name); {\"action\": \"add_widget\", \"panel\": 1, \"widget\": {\"kind\": \"fader\", \"label\": \"Speed\", \"cell\": [0, 0], \"span\": [1, 3], \"target\": {\"node\": 4, \"param\": \"speed\"}}}; {\"action\": \"update_widget\", \"panel\": 1, \"widget_id\": 2, \"widget\": {...}} (the given widget REPLACES the whole widget: send every field you keep, as read from `list`); {\"action\": \"remove_widget\", \"panel\": 1, \"widget_id\": 2}. Widget kinds: fader, fader_horizontal, knob, button (momentary: 1 while held), toggle, xy (a Vec2 parameter), preset_pad (target {\"preset\": id}), cue_go, cue_back, label. Controls target {\"node\", \"param\", \"component\"?} (component 0 to 3 picks one value of a vector or color). `midi` {\"device\"?, \"channel\": 1 to 16, \"kind\": \"cc\" or \"note\", \"number\": 0 to 127} fires a pad or a GO from a controller. A widget must fit in the panel's columns (cell x + span width <= columns); widgets may overlap."
+    )]
+    async fn panels(&self, Parameters(p): Parameters<PanelsParams>) -> CallToolResult {
+        let graph = match self.ask(Request::Graph).await {
+            Ok(Response::Graph(e)) => e.graph,
+            Ok(_) => return unexpected(),
+            Err(m) => return text_error(m),
+        };
+        if p.action == "list" {
+            return json_ok(crate::panels_json(&graph));
+        }
+        if p.action == "add_panel" {
+            let Some(name) = p.name else { return text_error("action `add_panel` expects `name`") };
+            let id = graph.next_panel_id();
+            let columns = p.columns.unwrap_or(8);
+            return match self.ask(Request::Apply(vec![McpCommand::AddPanel { name, columns }])).await {
+                Ok(Response::Apply(Ok(r))) => json_ok(json!({ "applied": true, "panel": id.0, "revision": r.revision })),
+                Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+                Ok(_) => unexpected(),
+                Err(m) => text_error(m),
+            };
+        }
+        let found = match &p.panel {
+            Some(Value::Number(n)) => n.as_u64().and_then(|id| graph.panel(projekt_graph::PanelId(id))),
+            Some(Value::String(name)) => graph.panels().iter().find(|x| x.name == *name),
+            _ => return text_error("this action expects `panel`, an id or a name (see action `list`)"),
+        };
+        let Some(panel) = found else { return text_error("panel not found (see action `list`)") };
+        let panel = panel.id.0;
+        let widget_id = p.widget_id;
+        let command = match p.action.as_str() {
+            "remove_panel" => McpCommand::RemovePanel { panel },
+            "add_widget" => match p.widget {
+                Some(widget) => McpCommand::AddWidget { panel, widget },
+                None => return text_error("action `add_widget` expects `widget`"),
+            },
+            "update_widget" => match (widget_id, p.widget) {
+                (Some(id), Some(widget)) => McpCommand::UpdateWidget { panel, id, widget },
+                _ => return text_error("action `update_widget` expects `widget_id` and `widget`"),
+            },
+            "remove_widget" => match widget_id {
+                Some(id) => McpCommand::RemoveWidget { panel, id },
+                None => return text_error("action `remove_widget` expects `widget_id`"),
+            },
+            other => {
+                return text_error(format!(
+                    "unknown action \"{other}\": list, add_panel, remove_panel, add_widget, update_widget or remove_widget"
+                ));
+            }
+        };
+        let new_widget = graph.next_widget_id();
+        let adds_widget = matches!(command, McpCommand::AddWidget { .. });
+        match self.ask(Request::Apply(vec![command])).await {
+            Ok(Response::Apply(Ok(r))) => {
+                let mut v = json!({ "applied": true, "revision": r.revision });
+                if adds_widget {
+                    v["widget_id"] = json!(new_widget.0);
+                }
+                json_ok(v)
+            }
+            Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
             Ok(_) => unexpected(),
             Err(m) => text_error(m),
         }
