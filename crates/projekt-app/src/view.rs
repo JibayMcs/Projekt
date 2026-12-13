@@ -363,7 +363,7 @@ pub struct Search {
 /// Enter). Returns the chosen node kind. Component inputs and outputs are only offered inside
 /// a component (`in_component`).
 pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_component: bool) -> Option<String> {
-    let r = ui.add(egui::TextEdit::singleline(&mut search.text).margin(crate::theme::FIELD_MARGIN).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(240.0));
+    let r = ui.add(egui::TextEdit::singleline(&mut search.text).margin(crate::theme::FIELD_MARGIN).hint_text(projekt_i18n::t!("editor.search.hint")).desired_width(theme::SEARCH_POPUP_WIDTH));
     if focus {
         r.request_focus();
     }
@@ -392,7 +392,7 @@ pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_componen
     let by_category = search.text.trim().is_empty();
     let mut choice = None;
     egui::ScrollArea::vertical()
-        .max_height(300.0)
+        .max_height(theme::SEARCH_LIST_HEIGHT)
         .show(ui, |ui| {
             let mut category_current = "";
             for (i, def) in found.iter().enumerate() {
@@ -407,24 +407,27 @@ pub fn menu_add(ui: &mut egui::Ui, search: &mut Search, focus: bool, in_componen
                     );
                 }
                 let chosen = i == search.index;
-                let rep = ui.horizontal(|ui| {
-                    let (badge, _) =
-                        ui.allocate_exact_size(vec2(8.0, 8.0), egui::Sense::hover());
-                    ui.painter().circle_filled(badge.center(), 3.5, color);
-                    let rep = ui.selectable_label(chosen, &def.label);
-                    if !by_category {
-                        ui.label(
-                            egui::RichText::new(&def.category)
-                                .small()
-                                .color(theme::TEXT_SOFT),
-                        );
-                    }
-                    rep
-                });
-                if chosen && keyboard {
-                    rep.inner.scroll_to_me(None);
+                // Full-width row, like the tree and the selection list: the chosen entry is
+                // highlighted across the whole popup, not only under its label.
+                let (rep, rect) = theme::list_row(ui, chosen, egui::Sense::click());
+                let dot = rect.left() + theme::SPACE_M + theme::LIST_DOT / 2.0;
+                ui.painter().circle_filled(egui::pos2(dot, rect.center().y), theme::LIST_DOT / 2.0, color);
+                // Category on the right (results of a query), the label takes the room left.
+                let mut text_rect = rect;
+                if !by_category {
+                    let galley = ui.painter().layout_no_wrap(def.category.clone(), egui::FontId::proportional(theme::TEXT_SMALL), theme::TEXT_SOFT);
+                    let x = rect.right() - theme::SPACE_M - galley.size().x;
+                    ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT_SOFT);
+                    // `list_text` stops SPACE_M before the right edge: the label ends SPACE_S
+                    // before the category.
+                    text_rect.max.x = x - theme::SPACE_S + theme::SPACE_M;
                 }
-                if rep.inner.clicked() {
+                let x = rect.left() + theme::SPACE_M + theme::LIST_DOT + theme::SPACE_S;
+                let rep = if theme::list_text(ui, text_rect, x, &def.label, theme::TEXT) { rep.on_hover_text(&def.label) } else { rep };
+                if chosen && keyboard {
+                    rep.scroll_to_me(None);
+                }
+                if rep.clicked() {
                     choice = Some(def.id.clone());
                 }
             }
