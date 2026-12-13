@@ -24,7 +24,13 @@ To cancel the wait, press **Escape**. **Forget MIDI** (same menu) removes the li
 
 What happens in the graph: Projekt creates a **MIDI In** node (`channels.midi_in`) named "MIDI: (your device name)", next to the setting. A second control from the same device reuses that node. Another device gets its own. A single undo (Ctrl+Z) reverts the learning.
 
-The setting keeps its range: a fader going from 0 to 1 still goes from 0 to 1 on your control. Settings that cannot be tied to a single control (an XY pad, a boolean, a vector component) have the **Learn MIDI** entry disabled, with an explanation on hover.
+The setting keeps its range: a fader going from 0 to 1 still goes from 0 to 1 on your control. Only plain numeric settings (number, integer) and the components of a colour can be learned:
+
+- a **colour** is learned component by component: each of its R, G, B and A rows has its own **Learn MIDI** entry;
+- a **whole vector** (XY position, 3D vector, or a colour bound as a block in an older project) cannot follow a single control: the **Learn MIDI** entry is disabled, with an explanation on hover. Bind it to a channel with the **Bind to a channel** menu;
+- a **boolean** (checkbox) has no **Learn MIDI** entry: it is not bound to a channel. To drive it during a show, put a button or a toggle in a control panel.
+
+In a control panel, a widget tied to a setting that cannot be learned (XY pad, boolean, vector component) also shows the **Learn MIDI** entry disabled, with an explanation on hover.
 
 ## Control panels
 
@@ -88,7 +94,7 @@ At the top right: the exit button, window fullscreen, and the indicators (the **
 | **B** | fade to black, or back to the image |
 | **F10** | back to the editor |
 
-The keys do nothing while you type in a text field. A key combined with Ctrl or Shift is not a shortcut of the view.
+The keys also work when an output window (on the projector, for instance) has the focus: the key acts once, as in the main window. The keys do nothing while you type in a text field. A key combined with Ctrl or Shift is not a shortcut of the view.
 
 A pad recalls its preset with the fade of its cue if it has one, otherwise with a one-second fade. The lit pad is the one fading in.
 

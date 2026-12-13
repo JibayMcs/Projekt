@@ -144,10 +144,26 @@ fn waiting_label(ui: &mut egui::Ui) {
     ui.ctx().request_repaint();
 }
 
-/// Right-click menu of a setting: "Learn MIDI" and, when it reads a MIDI node, "Forget MIDI".
-fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, key: &str, is_midi: bool) {
+/// True if "Learn MIDI" can bind the binding key `key` of a parameter of type `kind` to a
+/// single MIDI control: a scalar (float, integer) or one colour component (`c1.g`). A whole
+/// vector or colour cannot follow a single control: it is learnt component by component.
+pub fn is_learnable(kind: ParamKind, key: &str) -> bool {
+    match kind {
+        ParamKind::Float | ParamKind::Int => true,
+        ParamKind::Color => projekt_graph::split_binding_key(key).1.is_some(),
+        _ => false,
+    }
+}
+
+/// Right-click menu of a setting: "Learn MIDI" (disabled, with an explanation, when the setting
+/// cannot follow a single control) and, when it reads a MIDI node, "Forget MIDI".
+fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, p: &ParamDef, is_midi: bool) {
     crate::theme::menu_padding(ui);
-    if ui.button(projekt_i18n::t!("midi_learn.menu.learn")).clicked() {
+    let key = p.id.as_str();
+    if !is_learnable(p.type_, key) {
+        ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("midi_learn.menu.learn")))
+            .on_disabled_hover_text(projekt_i18n::t!("midi_learn.menu.whole_vector"));
+    } else if ui.button(projekt_i18n::t!("midi_learn.menu.learn")).clicked() {
         let ctx = ui.ctx().clone();
         learn.arm(Some((n, key.to_string())), move || ctx.request_repaint());
         ui.close();
@@ -206,7 +222,7 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
                 waiting_label(ui);
             }
         });
-        row.response.context_menu(|ui| learn_menu(ui, learn, n, &p.id, false));
+        row.response.context_menu(|ui| learn_menu(ui, learn, n, p, false));
         return error;
     };
 
@@ -283,7 +299,7 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
             ui.colored_label(Color32::from_rgb(240, 190, 80), a);
         }
     });
-    frame.response.context_menu(|ui| learn_menu(ui, learn, n, &p.id, is_midi));
+    frame.response.context_menu(|ui| learn_menu(ui, learn, n, p, is_midi));
     let cmd = if unlink {
         Some(Command::UnbindParam { node: n, param: p.id.clone() })
     } else if a_change {
@@ -322,6 +338,17 @@ mod tests {
 
     fn names(c: &[&str]) -> Vec<String> {
         c.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn learn_midi_is_offered_on_scalars_and_components_only() {
+        assert!(is_learnable(ParamKind::Float, "gain"));
+        assert!(is_learnable(ParamKind::Int, "count"));
+        assert!(is_learnable(ParamKind::Color, "c1.g"));
+        assert!(!is_learnable(ParamKind::Color, "c1"));
+        assert!(!is_learnable(ParamKind::Vec2, "center"));
+        assert!(!is_learnable(ParamKind::Vec3, "position"));
+        assert!(!is_learnable(ParamKind::Bool, "enabled"));
     }
 
     #[test]

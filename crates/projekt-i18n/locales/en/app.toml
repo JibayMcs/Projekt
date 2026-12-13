@@ -521,6 +521,7 @@ framing.gizmo.roll = "Drag left or right: tilt the horizon (roll)"
 
 midi_learn.menu.learn = "Learn MIDI"
 midi_learn.menu.forget = "Forget MIDI"
+midi_learn.menu.whole_vector = "A whole vector or colour cannot follow a single MIDI control: learn a colour component by component (R, G, B, A rows); a vector is bound to a channel with the \"Bind to a channel\" menu"
 midi_learn.waiting = "MIDI: waiting..."
 midi_learn.locked = "MIDI learn refused: the performance view is shown (F10 to go back to the editor)"
 midi_learn.node_name = "MIDI: {device}"
