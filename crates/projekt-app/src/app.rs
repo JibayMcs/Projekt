@@ -2810,7 +2810,7 @@ impl App {
                     };
                     if let Some(mut new) = new {
                         relativize_value(p, &mut new, self.engine.project_folder());
-                        if let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture) {
+                        if let Err(e) = sync::set_param(&mut self.project.history, n, &p.id, new, self.gesture) {
                             errors.push(e);
                         }
                     }
