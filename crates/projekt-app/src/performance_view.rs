@@ -1,17 +1,23 @@
-//! The performance view: plays a set without showing the graph.
+//! The performance view: plays a set from the user's own control panels.
 //!
-//! It replaces the graph editor in the main window (the output windows keep running) and gathers
-//! what a live show needs on one screen: a large preview of the chosen output, a grid of preset
-//! pads, the cue column (current, next, fade progress, GO and Back), the Master black and the
-//! control panels in play mode. It reuses the existing bricks: the cue player and the presets of
-//! `cues_panel`, the panels of `panels`, the black of `master::Remote`. Nothing here edits the
-//! structure of the graph; the application also refuses the structural actions while the view is
-//! shown (see `App::run`), and the panels never leave play mode here (the padlock in the header).
+//! It replaces the graph editor in the main window (the output windows keep running; the
+//! application hides the menu, the tool bar and the status bar while it is shown, F10 and the exit
+//! button of the bar leave it). It draws one thin bar (padlock, current and next cue with the fade
+//! progress, GO and Back, Master black and cut with the duration, output choice, one group of
+//! indicators, preview toggle, full screen, exit) and, below, the control panels on the whole
+//! width next to a resizable, collapsible preview of the chosen output. Presets and cues are played
+//! by the widgets of the panels and by the bar; the keys 1 to 9 recall the presets in the order of
+//! the project. It reuses the existing bricks: the cue player of `cues_panel`, the panels of
+//! `panels`, the black of `master::Remote`. Nothing here edits the structure of the graph; the
+//! application also refuses the structural actions while the view is shown (see `App::run`), and
+//! the panels never leave play mode here.
 //!
 //! - [`keys`]: keyboard routing, key to [`keys::Action`] (pure, tested);
-//! - [`layout`]: the blocks and the size of the pad grid (pure, tested);
+//! - [`layout`]: the preview column and the panels area (pure, tested);
+//! - [`game`]: the game panel built from the presets and cues (pure, tested);
 //! - [`store`]: what is remembered between launches (the preferences, see its documentation).
 
+pub mod game;
 pub mod keys;
 pub mod layout;
 pub mod store;
@@ -21,7 +27,7 @@ use std::time::{Duration, Instant};
 use egui::{Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueAction;
-use projekt_graph::{Graph, History, NodeId, PresetId};
+use projekt_graph::{Command, Graph, History, NodeId, PresetId};
 use projekt_i18n::t;
 
 use crate::cues_panel::CuePanel;
@@ -75,13 +81,6 @@ pub fn next_black_goal(current: f32, fading_to: Option<f32>) -> f32 {
     if fading_to.unwrap_or(current) >= 0.5 { 0.0 } else { 1.0 }
 }
 
-/// Colour of the pad of a preset: a hue derived from its id (golden ratio steps, so neighbours
-/// differ), dark enough to keep the white label readable.
-pub fn pad_color(id: PresetId) -> Color32 {
-    let hue = (id.0 as f32 * 0.381_966).fract();
-    egui::ecolor::Hsva::new(hue, 0.55, 0.5, 1.0).into()
-}
-
 /// Facts shown by the indicators of the header.
 pub struct Indicators {
     pub fps: f32,
@@ -113,6 +112,8 @@ pub struct Outcome {
     pub errors: Vec<String>,
     /// Leave the view (the exit button).
     pub leave: bool,
+    /// The user confirmed the creation of the game panel (the app runs `Act::CreateGamePanel`).
+    pub create_game_panel: bool,
 }
 
 /// State of the performance view.
@@ -121,8 +122,10 @@ pub struct PerformanceView {
     pub active: bool,
     /// Output shown in the preview (the first one when it is gone or unset).
     pub output: Option<NodeId>,
-    /// Preset of the pad pressed last: it is the one fading in (a GO clears it).
-    recalled: Option<PresetId>,
+    /// The preview column is shown.
+    pub preview_open: bool,
+    /// Share of the width taken by the preview column.
+    pub preview_fraction: f32,
     /// Seconds of the fade to black.
     pub fade: f32,
     /// Goal of the fade to black in progress.
@@ -134,7 +137,7 @@ pub struct PerformanceView {
 
 impl Default for PerformanceView {
     fn default() -> Self {
-        Self { active: false, output: None, recalled: None, fade: FADE_DEFAULT, goal: None, last_tick: None, saved: Stored::default() }
+        Self { active: false, output: None, preview_open: true, preview_fraction: layout::PREVIEW_DEFAULT, fade: FADE_DEFAULT, goal: None, last_tick: None, saved: Stored::default() }
     }
 }
 
@@ -148,6 +151,8 @@ impl PerformanceView {
             active: stored.active,
             output: stored.output.map(NodeId),
             fade: stored.fade.map_or(FADE_DEFAULT, |f| f.clamp(0.0, FADE_MAX)),
+            preview_open: stored.preview_open.unwrap_or(true),
+            preview_fraction: stored.preview_width.map_or(layout::PREVIEW_DEFAULT, layout::clamp_fraction),
             saved: stored,
             ..Self::default()
         }
@@ -155,7 +160,14 @@ impl PerformanceView {
 
     /// The state to remember now.
     pub fn stored(&self, panels: &PanelsWindow) -> Stored {
-        Stored { active: self.active, output: self.output.map(|n| n.0), panel: panels.selected_panel().map(|p| p.0), fade: Some(self.fade) }
+        Stored {
+            active: self.active,
+            output: self.output.map(|n| n.0),
+            panel: panels.selected_panel().map(|p| p.0),
+            fade: Some(self.fade),
+            preview_open: Some(self.preview_open),
+            preview_width: Some(self.preview_fraction),
+        }
     }
 
     /// Returns the state to write when it changed since the last call.
@@ -169,7 +181,6 @@ impl PerformanceView {
 
     /// Forgets what belongs to the open project (another one is loaded).
     pub fn reset(&mut self) {
-        self.recalled = None;
         self.goal = None;
         self.last_tick = None;
     }
@@ -206,23 +217,23 @@ impl PerformanceView {
     }
 
     /// Plays an action of the view (keyboard or buttons); the view toggle is the application's.
+    /// The pad lit in the panels follows the preset fading in (see [`CuePlayer::fading_preset`]),
+    /// whatever started the fade: nothing to light here.
+    ///
+    /// [`CuePlayer::fading_preset`]: projekt_engine::cues::CuePlayer::fading_preset
     pub fn run(&mut self, action: Action, history: &mut History, cues: &mut CuePanel, black: f32) -> Result<(), String> {
         match action {
             Action::Toggle => Ok(()),
             Action::Go => {
-                self.recalled = None;
                 cues.trigger(history, CueAction::Next).map(|_| ())
             }
             Action::Back => {
-                self.recalled = None;
                 cues.trigger(history, CueAction::Previous).map(|_| ())
             }
             Action::Pad(i) => {
                 let Some(id) = history.graph().show().presets().get(i).map(|p| p.id) else { return Ok(()) };
                 let (fade, curve) = values::pad_fade(history.graph().show().cues(), id);
-                cues.trigger(history, CueAction::Recall { preset: id, fade, curve })?;
-                self.recalled = Some(id);
-                Ok(())
+                cues.trigger(history, CueAction::Recall { preset: id, fade, curve }).map(|_| ())
             }
             Action::Black => {
                 self.goal = Some(next_black_goal(black, self.goal));
@@ -239,30 +250,24 @@ impl PerformanceView {
         *black = if *black >= 0.5 { 0.0 } else { 1.0 };
     }
 
-    /// The preset whose pad is lit: the one fading in.
-    fn lit(&self, g: &Graph, cues: &CuePanel) -> Option<PresetId> {
-        if !cues.player.fading() {
-            return None;
-        }
-        self.recalled.or_else(|| cues.player.current().and_then(|i| g.show().cues().get(i)).map(|c| c.preset))
-    }
-
     /// Draws the view in `ui` (the whole central area) and plays what is asked.
+    ///
+    /// One thin bar on top, then the user's control panels on the whole remaining width, next to a
+    /// resizable, collapsible preview of the chosen output (see [`layout::split`]).
     pub fn show(&mut self, ui: &mut Ui, env: &mut Env) -> Outcome {
         let mut out = Outcome::default();
         let mut asked: Vec<Action> = Vec::new();
-        self.header(ui, env, &mut out);
+        self.bar(ui, env, &mut asked, &mut out);
         ui.add_space(GAP * 0.5);
-        let regions = layout::regions(ui.available_rect_before_wrap(), GAP);
-        ui.scope_builder(UiBuilder::new().max_rect(regions.preview), |ui| self.preview(ui, env));
-        ui.scope_builder(UiBuilder::new().max_rect(regions.pads), |ui| self.pads(ui, env, &mut asked));
-        ui.scope_builder(UiBuilder::new().max_rect(regions.side), |ui| {
-            self.cues_block(ui, env, &mut asked);
-            ui.add_space(GAP);
-            self.master_block(ui, env, &mut asked);
-            ui.add_space(GAP);
-            self.panels_block(ui, env, &mut out);
-        });
+        let area = ui.available_rect_before_wrap();
+        let regions = layout::split(area, GAP, self.preview_open, self.preview_fraction);
+        if let (Some(preview), Some(handle)) = (regions.preview, regions.handle) {
+            let image = self.preview(ui, preview, env);
+            let list = Rect::from_min_max(pos2(preview.min.x, (image.max.y + GAP).min(preview.max.y)), preview.max);
+            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| cue_list(ui, env));
+            self.splitter(ui, handle, area);
+        }
+        ui.scope_builder(UiBuilder::new().max_rect(regions.panels), |ui| self.panels_area(ui, env, &mut out));
         for a in asked {
             if let Err(e) = self.run(a, env.history, env.cues, *env.black) {
                 out.errors.push(e);
@@ -274,21 +279,21 @@ impl PerformanceView {
         out
     }
 
-    fn header(&mut self, ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
+    /// The single thin bar: padlock, cues with GO and Back, Master black, output, indicators,
+    /// then (right) the preview toggle, the full screen and the exit.
+    fn bar(&mut self, ui: &mut Ui, env: &mut Env, asked: &mut Vec<Action>, out: &mut Outcome) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("perfview.title")).strong().color(theme::TEXT_HEADER));
-            ui.label(RichText::new(egui_phosphor::regular::LOCK).color(theme::OK).size(16.0)).on_hover_text(t!("perfview.lock.tooltip"));
+            ui.label(RichText::new(egui_phosphor::regular::LOCK).color(theme::OK).size(16.0))
+                .on_hover_text(format!("{}\n{}", t!("perfview.lock.tooltip"), t!("perfview.keys_hint")));
             ui.separator();
-            ui.label(RichText::new(t!("perfview.output.label")).color(theme::TEXT_SOFT));
-            let shown = self.shown_output(env.outputs);
-            let text = env.outputs.iter().find(|(n, _)| Some(*n) == shown).map_or_else(|| t!("perfview.output.none"), |(_, p)| p.clone());
-            egui::ComboBox::from_id_salt("perfview-output").selected_text(text).width(180.0).show_ui(ui, |ui| {
-                for (n, path) in env.outputs {
-                    if ui.selectable_label(Some(*n) == shown, path).clicked() {
-                        self.output = Some(*n);
-                    }
-                }
-            });
+            self.cues_bar(ui, env, asked);
+            ui.separator();
+            self.master_bar(ui, env, asked);
+            // The choice only matters with several outputs: the bar stays thin otherwise.
+            if env.outputs.len() > 1 {
+                ui.separator();
+                self.output_choice(ui, env);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if theme::icon_button(ui, egui_phosphor::regular::X, &t!("perfview.exit.tooltip")).clicked() {
                     out.leave = true;
@@ -302,10 +307,73 @@ impl PerformanceView {
                 if theme::icon_button(ui, icon, &tip).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen));
                 }
+                let (icon, tip) = if self.preview_open {
+                    (egui_phosphor::regular::SIDEBAR_SIMPLE, t!("perfview.preview.hide"))
+                } else {
+                    (egui_phosphor::regular::MONITOR_PLAY, t!("perfview.preview.show"))
+                };
+                if theme::icon_button(ui, icon, &tip).clicked() {
+                    self.preview_open = !self.preview_open;
+                }
                 ui.separator();
                 self.indicators(ui, env);
             });
         });
+    }
+
+    /// Current and next cue, progress of the fade, Back and GO.
+    fn cues_bar(&self, ui: &mut Ui, env: &Env, asked: &mut Vec<Action>) {
+        let g = env.history.graph();
+        let status = env.cues.player.status(g);
+        let next = next_cue_index(status.current, status.count);
+        let name = |i: Option<usize>| i.and_then(|i| cue_title(g, i)).map_or_else(|| t!("perfview.cues.none"), |s| theme::truncate(&s, 16));
+        ui.label(RichText::new(t!("perfview.cues.current")).color(theme::TEXT_SOFT));
+        ui.label(RichText::new(name(status.current)).strong().color(theme::TEXT_HEADER));
+        // The progress of the fade, only while a fade runs.
+        if status.fading {
+            let (rect, _) = ui.allocate_exact_size(vec2(70.0, 8.0), Sense::hover());
+            ui.painter().rect_filled(rect, CornerRadius::same(4), theme::BACKGROUND_HOLLOW);
+            let filled = Rect::from_min_size(rect.min, vec2(rect.width() * status.progress.clamp(0.0, 1.0), rect.height()));
+            ui.painter().rect_filled(filled, CornerRadius::same(4), theme::ACCENT);
+        }
+        ui.label(RichText::new(t!("perfview.cues.next")).color(theme::TEXT_SOFT));
+        ui.label(name(next));
+        let back = egui::Button::new(format!("{} {}", egui_phosphor::regular::SKIP_BACK, t!("perfview.cues.back")));
+        if ui.add_enabled(previous_cue_index(status.current).is_some(), back).clicked() {
+            asked.push(Action::Back);
+        }
+        let go = egui::Button::new(RichText::new(format!("{} {}", egui_phosphor::regular::PLAY, t!("perfview.cues.go"))).strong()).fill(theme::ACCENT.gamma_multiply(0.45));
+        if ui.add_enabled(next.is_some(), go).clicked() {
+            asked.push(Action::Go);
+        }
+    }
+
+    /// Master black (fade and cut) and the duration of the fade.
+    fn master_bar(&mut self, ui: &mut Ui, env: &mut Env, asked: &mut Vec<Action>) {
+        let black = *env.black >= 0.5;
+        let fade = egui::Button::new(t!("perfview.master.fade.label")).selected(black);
+        if ui.add(fade).on_hover_text(t!("perfview.master.fade.tooltip")).clicked() {
+            asked.push(Action::Black);
+        }
+        let cut = egui::Button::new(t!("perfview.master.cut.label")).selected(black && self.goal.is_none());
+        if ui.add(cut).on_hover_text(t!("perfview.master.cut.tooltip")).clicked() {
+            self.cut(env.black);
+        }
+        ui.add(egui::DragValue::new(&mut self.fade).range(0.0..=FADE_MAX).speed(0.1).fixed_decimals(1).suffix(" s")).on_hover_text(t!("perfview.master.time"));
+    }
+
+    /// Choice of the output shown in the preview.
+    fn output_choice(&mut self, ui: &mut Ui, env: &Env) {
+        let shown = self.shown_output(env.outputs);
+        let text = env.outputs.iter().find(|(n, _)| Some(*n) == shown).map_or_else(|| t!("perfview.output.none"), |(_, p)| p.clone());
+        let combo = egui::ComboBox::from_id_salt("perfview-output").selected_text(text).width(150.0).show_ui(ui, |ui| {
+            for (n, path) in env.outputs {
+                if ui.selectable_label(Some(*n) == shown, path).clicked() {
+                    self.output = Some(*n);
+                }
+            }
+        });
+        combo.response.on_hover_text(t!("perfview.output.label"));
     }
 
     /// Output shown: the chosen one if it still exists, else the first.
@@ -313,7 +381,7 @@ impl PerformanceView {
         self.output.filter(|n| outputs.iter().any(|(o, _)| o == n)).or_else(|| outputs.first().map(|(n, _)| *n))
     }
 
-    /// Frame rate, GPU cost, Ableton and MIDI (right to left).
+    /// The only group of indicators: frame rate, GPU cost, Ableton and MIDI (right to left).
     fn indicators(&self, ui: &mut Ui, env: &Env) {
         let heard = env.panels.midi_heard_at().filter(|t| t.elapsed() < MIDI_LIGHT);
         let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
@@ -337,168 +405,170 @@ impl PerformanceView {
         ui.label(RichText::new(t!("perfview.fps.value", fps = format!("{:.0}", env.engine.output_frame_rate()))).monospace()).on_hover_text(t!("perfview.fps.tooltip", ui = format!("{:.0}", env.info.fps)));
     }
 
-    fn preview(&self, ui: &mut Ui, env: &Env) {
-        let area = ui.max_rect();
+    /// Drag handle between the preview and the panels: resizes the preview.
+    fn splitter(&mut self, ui: &mut Ui, handle: Rect, area: Rect) {
+        let resp = ui.interact(handle, ui.scope_id().with("perfview-splitter"), Sense::drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        if let (true, Some(p)) = (resp.dragged(), resp.interact_pointer_pos()) {
+            self.preview_fraction = layout::fraction_for(area, p.x);
+        }
+        let color = if resp.hovered() || resp.dragged() { theme::ACCENT } else { theme::BORDER };
+        ui.painter().rect_filled(Rect::from_center_size(handle.center(), vec2(2.0, handle.height())), 1.0, color);
+    }
+
+    /// Draws the preview at the top of `area`; returns the rectangle of the image.
+    fn preview(&self, ui: &Ui, area: Rect, env: &Env) -> Rect {
         let p = ui.painter_at(area);
-        p.rect_filled(area, CornerRadius::same(8), Color32::BLACK);
         let shown = self.shown_output(env.outputs);
         match shown.and_then(|n| (env.texture)(n).map(|t| (n, t))) {
             Some((n, texture)) => {
                 let (w, h) = env.engine.size(n).unwrap_or(env.engine.resolution());
-                let rect = layout::fit_rect(area.shrink(2.0), w as f32 / h.max(1) as f32);
+                let rect = layout::fit_top(area, w as f32 / h.max(1) as f32);
+                p.rect_filled(rect, CornerRadius::same(8), Color32::BLACK);
                 p.image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 // The Master black veils the preview as it veils the output windows.
                 if *env.black > 0.0 {
                     p.rect_filled(rect, 0.0, Color32::from_black_alpha((*env.black * 255.0).round() as u8));
                 }
+                p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+                rect
             }
             None => {
-                p.text(area.center(), Align2::CENTER_CENTER, t!("perfview.preview.empty"), FontId::proportional(15.0), theme::TEXT_SOFT);
+                let rect = layout::fit_top(area, 16.0 / 9.0);
+                p.rect_filled(rect, CornerRadius::same(8), Color32::BLACK);
+                p.text(rect.center(), Align2::CENTER_CENTER, t!("perfview.preview.empty"), FontId::proportional(15.0), theme::TEXT_SOFT);
+                p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+                rect
             }
         }
-        p.rect_stroke(area, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
     }
 
-    fn pads(&self, ui: &mut Ui, env: &Env, asked: &mut Vec<Action>) {
-        let area = ui.max_rect();
-        let g = env.history.graph();
-        let presets: Vec<(PresetId, String)> = g.show().presets().iter().map(|p| (p.id, p.name.clone())).collect();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(t!("perfview.pads.title")).strong());
-            ui.weak(t!("perfview.keys_hint"));
-        });
-        if presets.is_empty() {
-            ui.add_space(8.0);
-            ui.weak(t!("perfview.pads.empty"));
+    /// The user's control panels (tabs when there are several) on the whole remaining area.
+    fn panels_area(&mut self, ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
+        if env.history.graph().panels().is_empty() {
+            no_panel(ui, out);
             return;
         }
-        let lit = self.lit(g, env.cues);
-        let status = env.cues.player.status(g);
-        let room = ui.available_size();
-        let grid = layout::pad_grid(presets.len(), room.x, room.y, GAP * 0.75);
-        let gap = GAP * 0.75;
-        egui::ScrollArea::vertical().id_salt("perfview-pads").max_height(room.y).auto_shrink([false, false]).show(ui, |ui| {
-            let total = vec2(
-                grid.columns as f32 * (grid.cell + gap) - gap,
-                grid.rows as f32 * (grid.cell + gap) - gap,
-            );
-            let (origin, _) = ui.allocate_exact_size(total.min(vec2(area.width(), f32::MAX)), Sense::hover());
-            for (i, (id, name)) in presets.iter().enumerate() {
-                let (col, row) = (i % grid.columns, i / grid.columns);
-                let rect = Rect::from_min_size(origin.min + vec2(col as f32 * (grid.cell + gap), row as f32 * (grid.cell + gap)), vec2(grid.cell, grid.cell));
-                let resp = ui.interact(rect, ui.scope_id().with(("pad", id.0)), Sense::click());
-                let is_lit = lit == Some(*id);
-                draw_pad(ui, rect, i, name, pad_color(*id), is_lit, resp.hovered(), status.progress);
-                if resp.clicked() {
-                    asked.push(Action::Pad(i));
-                }
-            }
-        });
-    }
-
-    fn cues_block(&self, ui: &mut Ui, env: &Env, asked: &mut Vec<Action>) {
-        let g = env.history.graph();
-        let status = env.cues.player.status(g);
-        block(ui, |ui| {
-            ui.label(RichText::new(t!("perfview.cues.title")).strong());
-            let line = |ui: &mut Ui, label: String, value: Option<String>, big: bool| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(label).color(theme::TEXT_SOFT));
-                    let text = value.unwrap_or_else(|| t!("perfview.cues.none"));
-                    ui.label(if big { RichText::new(text).size(20.0).strong().color(theme::TEXT_HEADER) } else { RichText::new(text) });
-                });
-            };
-            line(ui, t!("perfview.cues.current"), status.current.and_then(|i| cue_title(g, i)), true);
-            let next = next_cue_index(status.current, status.count);
-            line(ui, t!("perfview.cues.next"), next.and_then(|i| cue_title(g, i)), false);
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(5), theme::BACKGROUND_HOLLOW);
-            let filled = Rect::from_min_size(rect.min, vec2(rect.width() * status.progress.clamp(0.0, 1.0), rect.height()));
-            ui.painter().rect_filled(filled, CornerRadius::same(5), if status.fading { theme::ACCENT } else { theme::OK });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                let back = ui.add_enabled(previous_cue_index(status.current).is_some(), egui::Button::new(RichText::new(format!("{} {}", egui_phosphor::regular::SKIP_BACK, t!("perfview.cues.back"))).size(16.0)).min_size(vec2(width, 40.0)));
-                if back.clicked() {
-                    asked.push(Action::Back);
-                }
-                let go = ui.add_enabled(next.is_some(), egui::Button::new(RichText::new(format!("{} {}", egui_phosphor::regular::PLAY, t!("perfview.cues.go"))).size(18.0).strong()).fill(theme::ACCENT.gamma_multiply(0.45)).min_size(vec2(width, 40.0)));
-                if go.clicked() {
-                    asked.push(Action::Go);
-                }
-            });
-        });
-    }
-
-    fn master_block(&mut self, ui: &mut Ui, env: &mut Env, asked: &mut Vec<Action>) {
-        block(ui, |ui| {
-            ui.label(RichText::new(t!("perfview.master.title")).strong());
-            ui.horizontal(|ui| {
-                let black = *env.black >= 0.5;
-                let width = (ui.available_width() - ui.spacing().item_spacing.x) / 2.0;
-                let fade = egui::Button::new(RichText::new(t!("perfview.master.fade.label")).size(15.0)).selected(black).min_size(vec2(width, 34.0));
-                if ui.add(fade).on_hover_text(t!("perfview.master.fade.tooltip")).clicked() {
-                    asked.push(Action::Black);
-                }
-                let cut = egui::Button::new(RichText::new(t!("perfview.master.cut.label")).size(15.0)).selected(black && self.goal.is_none()).min_size(vec2(width, 34.0));
-                if ui.add(cut).on_hover_text(t!("perfview.master.cut.tooltip")).clicked() {
-                    self.cut(env.black);
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(t!("perfview.master.time")).color(theme::TEXT_SOFT));
-                ui.add(egui::Slider::new(&mut self.fade, 0.0..=FADE_MAX).suffix(" s").step_by(0.1));
-            });
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(3), theme::BACKGROUND_HOLLOW);
-            ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rect.width() * env.black.clamp(0.0, 1.0), rect.height())), CornerRadius::same(3), theme::WARNING);
-        });
-    }
-
-    fn panels_block(&mut self, ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
-        block(ui, |ui| {
-            ui.label(RichText::new(t!("perfview.panels.title")).strong());
-            // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
-            let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture, learn_allowed: false };
-            out.errors.extend(env.panels.embedded(ui, &mut panel_env));
-        });
+        // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
+        // The panel fits whole in the area (see `PanelsWindow::embedded`): no scrolling.
+        let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture, learn_allowed: false };
+        out.errors.extend(env.panels.embedded(ui, &mut panel_env));
     }
 }
 
-/// A rounded block of the side column.
-fn block(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    egui::Frame::new().fill(theme::BACKGROUND_PANEL).stroke(Stroke::new(1.0, theme::BORDER)).corner_radius(CornerRadius::same(8)).inner_margin(8.0).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        content(ui);
+/// Place of a cue of the list relative to the cue player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CueMark {
+    Current,
+    /// The one GO plays.
+    Next,
+    Other,
+}
+
+/// Mark of the cue at `index` when the player is at `current` in a list of `count` cues.
+pub fn cue_mark(index: usize, current: Option<usize>, count: usize) -> CueMark {
+    if current == Some(index) {
+        CueMark::Current
+    } else if next_cue_index(current, count) == Some(index) {
+        CueMark::Next
+    } else {
+        CueMark::Other
+    }
+}
+
+/// Fade of a cue as shown in the list: its duration in seconds, or "cut" without fade.
+pub fn fade_text(seconds: f32) -> String {
+    if seconds > 0.0 { t!("perfview.cues.fade", s = format!("{seconds:.1}")) } else { t!("perfview.cues.cut") }
+}
+
+/// The cue list under the preview: every cue with its name and fade, the current one highlighted,
+/// the next one (the one GO plays) marked. Display only: GO, Back and the keys play the cues.
+fn cue_list(ui: &mut Ui, env: &Env) {
+    let g = env.history.graph();
+    let status = env.cues.player.status(g);
+    ui.label(RichText::new(t!("perfview.cues.list")).strong().color(theme::TEXT_SOFT));
+    if status.count == 0 {
+        ui.label(RichText::new(t!("perfview.cues.empty")).color(theme::TEXT_SOFT));
+        return;
+    }
+    egui::ScrollArea::vertical().id_salt("perfview-cue-list").auto_shrink([false, false]).show(ui, |ui| {
+        for (i, cue) in g.show().cues().iter().enumerate() {
+            let mark = cue_mark(i, status.current, status.count);
+            let fill = if mark == CueMark::Current { theme::ACCENT.gamma_multiply(0.35) } else { Color32::TRANSPARENT };
+            let stroke = if mark == CueMark::Next { Stroke::new(1.0, theme::ACCENT) } else { Stroke::NONE };
+            let row = egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let glyph = match mark {
+                        CueMark::Current => egui_phosphor::regular::PLAY,
+                        CueMark::Next => egui_phosphor::regular::CARET_RIGHT,
+                        CueMark::Other => "",
+                    };
+                    // The mark in a slot of its own: the numbers stay aligned.
+                    ui.add_sized(vec2(14.0, 16.0), egui::Label::new(RichText::new(glyph).color(theme::ACCENT)));
+                    ui.label(RichText::new((i + 1).to_string()).color(theme::TEXT_SOFT));
+                    let title = cue_title(g, i).unwrap_or_default();
+                    let text = RichText::new(theme::truncate(&title, 28));
+                    ui.label(if mark == CueMark::Current { text.strong().color(theme::TEXT_HEADER) } else { text });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(fade_text(cue.fade)).color(theme::TEXT_SOFT));
+                    });
+                });
+            });
+            let tip = match mark {
+                CueMark::Current => Some(t!("perfview.cues.current_tooltip")),
+                CueMark::Next => Some(t!("perfview.cues.next_tooltip")),
+                CueMark::Other => None,
+            };
+            if let Some(tip) = tip {
+                row.response.on_hover_text(tip);
+            }
+        }
     });
 }
 
-/// Paints a pad: colour, number (keys 1 to 9), name, and while its preset fades in a lit border and
-/// the progress of the fade along the bottom.
-#[allow(clippy::too_many_arguments)]
-fn draw_pad(ui: &Ui, rect: Rect, index: usize, name: &str, color: Color32, lit: bool, hovered: bool, progress: f32) {
-    let p = ui.painter();
-    let fill = if hovered { color.gamma_multiply(1.25) } else { color };
-    p.rect_filled(rect, CornerRadius::same(8), fill);
-    if lit {
-        let bar = Rect::from_min_size(pos2(rect.min.x, rect.max.y - 6.0), vec2(rect.width() * progress.clamp(0.0, 1.0), 6.0));
-        p.rect_filled(bar, CornerRadius::same(3), Color32::WHITE.gamma_multiply(0.85));
-        p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(2.5, theme::TEXT_HEADER), StrokeKind::Inside);
-    } else {
-        p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER_NODE), StrokeKind::Inside);
-    }
-    if index < 9 {
-        p.text(rect.min + vec2(7.0, 5.0), Align2::LEFT_TOP, (index + 1).to_string(), FontId::monospace(12.0), Color32::WHITE.gamma_multiply(0.7));
-    }
-    let chars = ((rect.width() / 8.0) as usize).max(4);
-    let size = (rect.width() * 0.16).clamp(12.0, 20.0);
-    p.text(rect.center() + vec2(0.0, 4.0), Align2::CENTER_CENTER, theme::truncate(name, chars), FontId::proportional(size), Color32::WHITE);
+/// The command that creates the game panel from the presets and cues of `graph`. It is one
+/// `Command::AddPanel`: a panel is added, never a node or a link.
+pub fn game_panel_command(graph: &Graph) -> Command {
+    let presets: Vec<(PresetId, &str)> = graph.show().presets().iter().map(|p| (p.id, p.name.as_str())).collect();
+    let hint = t!("panels.game.hint");
+    Command::AddPanel { panel: game::build(&t!("panels.game.name"), &hint, &presets, graph.show().cues().len()) }
+}
+
+/// No control panel yet: says in one sentence what a panel is and offers to create a game panel.
+/// The creation is the one documented exception to the lock (it adds a panel only). Undo is refused
+/// in this view, so the button first asks for a confirmation; the creation itself goes through the
+/// named `Act::CreateGamePanel`, which `App::run` lets through explicitly.
+fn no_panel(ui: &mut Ui, out: &mut Outcome) {
+    let ask = ui.scope_id().with("perfview-game-confirm");
+    let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
+    ui.vertical_centered(|ui| {
+        ui.add_space(24.0);
+        ui.label(RichText::new(t!("panels.intro")).color(theme::TEXT_SOFT));
+        ui.add_space(8.0);
+        if asking {
+            ui.label(t!("panels.game.confirm.question"));
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(t!("panels.game.confirm.yes")).fill(theme::ACCENT.gamma_multiply(0.45))).clicked() {
+                    out.create_game_panel = true;
+                    ui.data_mut(|d| d.insert_temp(ask, false));
+                }
+                if ui.button(t!("panels.game.confirm.no")).clicked() {
+                    ui.data_mut(|d| d.insert_temp(ask, false));
+                }
+            });
+        } else {
+            let create = egui::Button::new(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.game.create"))).fill(theme::ACCENT.gamma_multiply(0.45));
+            if ui.add(create).clicked() {
+                ui.data_mut(|d| d.insert_temp(ask, true));
+            }
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use projekt_graph::{Command, Cue, FadeCurve};
+    use projekt_graph::{Cue, FadeCurve, ParamValue};
 
     #[test]
     fn go_walks_the_cue_list_and_stops_at_the_end() {
@@ -559,12 +629,6 @@ mod tests {
         assert!(!shown.learning_allowed(), "no MIDI learn in the performance view");
     }
 
-    #[test]
-    fn pads_have_distinct_stable_colours() {
-        assert_eq!(pad_color(PresetId(3)), pad_color(PresetId(3)));
-        assert_ne!(pad_color(PresetId(1)), pad_color(PresetId(2)));
-    }
-
     fn history_with_presets(names: &[&str]) -> History {
         let mut h = History::new(Graph::new());
         let n = h.apply(Command::AddNode { kind: "channels.counter".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
@@ -586,16 +650,85 @@ mod tests {
     }
 
     #[test]
-    fn a_pad_key_beyond_the_presets_does_nothing_and_a_pad_lights_while_it_fades() {
+    fn the_cue_list_marks_the_current_and_the_next_cue() {
+        assert_eq!(cue_mark(0, None, 3), CueMark::Next, "before any GO, the first cue is next");
+        assert_eq!(cue_mark(1, None, 3), CueMark::Other);
+        assert_eq!(cue_mark(1, Some(1), 3), CueMark::Current);
+        assert_eq!(cue_mark(2, Some(1), 3), CueMark::Next);
+        assert_eq!(cue_mark(0, Some(1), 3), CueMark::Other);
+        assert_eq!(cue_mark(2, Some(2), 3), CueMark::Current, "at the end, no next cue");
+        assert!(fade_text(2.5).contains("2.5"));
+        assert_ne!(fade_text(0.0), fade_text(0.5));
+    }
+
+    #[test]
+    fn a_pad_key_beyond_the_presets_does_nothing() {
         let mut h = history_with_presets(&["A", "B"]);
         let mut cues = CuePanel::default();
         let mut view = PerformanceView::default();
         let revision = h.graph().revision();
         view.run(Action::Pad(5), &mut h, &mut cues, 0.0).unwrap();
         assert_eq!(h.graph().revision(), revision);
-        assert_eq!(view.lit(h.graph(), &cues), None);
+        assert_eq!(cues.player.fading_preset(), None, "no pad lit");
+    }
+
+    #[test]
+    fn a_pad_key_recalls_its_preset_and_lights_its_pad() {
+        let mut h = History::new(Graph::new());
+        let n = h.apply(Command::AddNode { kind: "channels.counter".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let set = |h: &mut History, value: i32| h.apply(Command::SetParam { node: n, param: "modulo".into(), value: ParamValue::Int(value) }).unwrap();
+        // Preset 1 (A) at modulo 0, preset 2 (B) at modulo 7, then the live value moves to 3.
+        h.apply(Command::CapturePreset { name: "A".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 7);
+        h.apply(Command::CapturePreset { name: "B".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 3);
+        let modulo = |h: &History| h.graph().node(n).and_then(|node| node.params.get("modulo").cloned());
+        assert_eq!(modulo(&h), Some(ParamValue::Int(3)));
+
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
         view.run(Action::Pad(1), &mut h, &mut cues, 0.0).unwrap();
-        assert_eq!(view.recalled, Some(PresetId(2)));
+        assert_eq!(modulo(&h), Some(ParamValue::Int(7)), "key 2 recalls preset 2");
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "its pad lights up while it fades");
+    }
+
+    /// Two presets A (modulo 0) and B (modulo 7), the cue list B then A with fades, the live value
+    /// at 3.
+    fn history_with_cues() -> History {
+        let mut h = History::new(Graph::new());
+        let n = h.apply(Command::AddNode { kind: "channels.counter".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let set = |h: &mut History, value: i32| h.apply(Command::SetParam { node: n, param: "modulo".into(), value: ParamValue::Int(value) }).unwrap();
+        h.apply(Command::CapturePreset { name: "A".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 7);
+        h.apply(Command::CapturePreset { name: "B".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 3);
+        let cues = vec![Cue::new(PresetId(2), 5.0, FadeCurve::Linear), Cue::new(PresetId(1), 5.0, FadeCurve::Linear)];
+        h.apply(Command::SetCues { cues }).unwrap();
+        h
+    }
+
+    #[test]
+    fn go_lights_the_pad_of_the_preset_it_fades_to() {
+        let mut h = history_with_cues();
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
+        view.run(Action::Go, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "GO to the first cue lights the pad of B");
+        view.run(Action::Go, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(1)), "the next GO lights the pad of A");
+        view.run(Action::Back, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "back lights the pad of B again");
+    }
+
+    #[test]
+    fn a_go_after_a_recall_lights_the_pad_of_the_go() {
+        let mut h = history_with_cues();
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
+        view.run(Action::Pad(0), &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(1)), "key 1 lights the pad of A");
+        view.run(Action::Go, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "the GO to B takes the light from A");
     }
 
     #[test]
@@ -609,10 +742,12 @@ mod tests {
         assert!(view.active);
         assert!(panels.triggers_for_test().learning.is_none(), "entering the view cancels a pad's learning");
         assert_eq!(view.changed(&panels).map(|s| s.active), Some(true));
-        let restored = PerformanceView::restore(Stored { active: true, output: Some(4), panel: Some(2), fade: Some(99.0) }, &mut panels);
+        let restored = PerformanceView::restore(Stored { active: true, output: Some(4), panel: Some(2), fade: Some(99.0), preview_open: Some(false), preview_width: Some(0.4) }, &mut panels);
         assert!(restored.active);
         assert_eq!(restored.output, Some(NodeId(4)));
         assert_eq!(restored.fade, FADE_MAX);
+        assert!(!restored.preview_open);
+        assert_eq!(restored.preview_fraction, 0.4);
         assert_eq!(panels.selected_panel(), Some(projekt_graph::PanelId(2)));
     }
 
@@ -626,5 +761,27 @@ mod tests {
         view.output = Some(NodeId(9));
         assert_eq!(view.shown_output(&outputs), Some(NodeId(1)));
         assert_eq!(view.shown_output(&[]), None);
+    }
+
+    #[test]
+    fn each_pad_of_the_game_panel_sits_in_its_cell_and_lights_with_its_key() {
+        let mut h = history_with_cues();
+        h.apply(game_panel_command(h.graph())).unwrap();
+        let presets: Vec<PresetId> = h.graph().show().presets().iter().map(|p| p.id).collect();
+        let panel = h.graph().panels()[0].clone();
+        let pads: Vec<_> = panel.widgets.iter().filter(|w| w.kind == projekt_graph::WidgetKind::PresetPad).collect();
+        assert_eq!(pads.len(), presets.len(), "one pad per preset");
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
+        for (i, (pad, preset)) in pads.iter().zip(&presets).enumerate() {
+            assert_eq!(pad.target, Some(projekt_graph::WidgetTarget::Preset { preset: *preset }), "pad {i} plays preset {i}");
+            assert_eq!(pad.cell, [(i as u32 % 4) * 2, (i as u32 / 4) * 2], "pad {i} in project order");
+            // Key i+1 recalls the preset of pad i: that pad is the one lit.
+            view.run(Action::Pad(i), &mut h, &mut cues, 0.0).unwrap();
+            assert_eq!(cues.player.fading_preset(), Some(*preset), "key {} lights pad {i}", i + 1);
+        }
+        let row = presets.len().div_ceil(4) as u32 * 2;
+        let tail: Vec<_> = panel.widgets.iter().skip(pads.len()).map(|w| (w.kind, w.cell)).collect();
+        assert_eq!(tail, vec![(projekt_graph::WidgetKind::CueBack, [0, row]), (projekt_graph::WidgetKind::CueGo, [2, row])], "back and GO under the pads");
     }
 }

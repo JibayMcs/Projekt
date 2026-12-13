@@ -1,0 +1,9 @@
+# Performance view (F10): one thin bar, the panels next to the preview, no editor chrome.
+project tests/fixtures/perfview-live.projekt
+wait 4
+key F10
+wait 2
+move 900 600
+wait 1
+key F10
+wait 1

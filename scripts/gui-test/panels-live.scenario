@@ -1,0 +1,15 @@
+# Panels window: readable widget captions on a copy of the live test project (panel "Set").
+project tests/fixtures/perfview-live.projekt
+wait 4
+click 157 14
+wait 1
+click 194 227
+wait 2
+move 800 800
+wait 1
+drag 500 384 500 90
+wait 1
+drag 888 566 888 880
+wait 2
+move 1250 600
+wait 1

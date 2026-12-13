@@ -48,7 +48,7 @@ pub fn describe(trigger: &MidiTrigger) -> String {
         MidiKind::Cc => format!("CC {}", trigger.number),
         MidiKind::Note => format!("Note {}", trigger.number),
     };
-    if trigger.channel == 1 { what } else { format!("{what} / {}", trigger.channel) }
+    if trigger.channel == 1 { what } else { format!("{what} (ch. {})", trigger.channel) }
 }
 
 /// Widgets (panel, widget) whose trigger matches `heard`, in panel order.
@@ -163,7 +163,7 @@ mod tests {
         let t = trigger_from(&h);
         assert_eq!(t, trigger(Some("Launchpad"), 3, MidiKind::Cc, 21));
         assert!(matches(&t, &h));
-        assert_eq!(describe(&t), "CC 21 / 3");
+        assert_eq!(describe(&t), "CC 21 (ch. 3)");
         assert_eq!(describe(&trigger(None, 1, MidiKind::Note, 60)), "Note 60");
     }
 

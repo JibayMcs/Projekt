@@ -16,6 +16,10 @@ pub struct Stored {
     pub panel: Option<u64>,
     /// Seconds of the fade to black.
     pub fade: Option<f32>,
+    /// The preview column is shown.
+    pub preview_open: Option<bool>,
+    /// Share of the width taken by the preview column.
+    pub preview_width: Option<f32>,
 }
 
 impl Stored {
@@ -29,6 +33,12 @@ impl Stored {
         }
         if let Some(f) = self.fade {
             text.push_str(&format!("fade={f}\n"));
+        }
+        if let Some(o) = self.preview_open {
+            text.push_str(&format!("preview_open={o}\n"));
+        }
+        if let Some(w) = self.preview_width {
+            text.push_str(&format!("preview_width={w}\n"));
         }
         text
     }
@@ -44,6 +54,8 @@ impl Stored {
                 "output" => s.output = value.parse().ok(),
                 "panel" => s.panel = value.parse().ok(),
                 "fade" => s.fade = value.parse::<f32>().ok().filter(|f| f.is_finite()),
+                "preview_open" => s.preview_open = value.parse().ok(),
+                "preview_width" => s.preview_width = value.parse::<f32>().ok().filter(|f| f.is_finite()),
                 _ => {}
             }
         }
@@ -57,7 +69,7 @@ mod tests {
 
     #[test]
     fn the_state_survives_a_round_trip() {
-        let s = Stored { active: true, output: Some(7), panel: Some(2), fade: Some(1.5) };
+        let s = Stored { active: true, output: Some(7), panel: Some(2), fade: Some(1.5), preview_open: Some(false), preview_width: Some(0.4) };
         assert_eq!(Stored::from_text(&s.to_text()), s);
         let empty = Stored::default();
         assert_eq!(Stored::from_text(&empty.to_text()), empty);
@@ -66,7 +78,7 @@ mod tests {
     #[test]
     fn garbage_is_ignored() {
         let s = Stored::from_text("active=maybe\noutput=abc\nfade=nan\nnonsense\nother=1\npanel=3");
-        assert_eq!(s, Stored { active: false, output: None, panel: Some(3), fade: None });
+        assert_eq!(s, Stored { active: false, output: None, panel: Some(3), fade: None, preview_open: None, preview_width: None });
         assert_eq!(Stored::from_text(""), Stored::default());
     }
 }
