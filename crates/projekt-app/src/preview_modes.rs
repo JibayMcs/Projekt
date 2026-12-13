@@ -197,6 +197,13 @@ pub fn needs(s: &Situation) -> Needs {
     Needs { continuous, animated }
 }
 
+/// True when the image of `node`, shown by the viewer, is no longer computed: the "Frozen" mode
+/// leaves out the selection, only the outputs and the pinned previews go on (see [`needs`]). The
+/// viewer says so, otherwise a still image would look like a stopped project.
+pub fn viewer_frozen(mode: PreviewMode, node: NodeId, outputs: &[NodeId], pinned: &BTreeSet<NodeId>) -> bool {
+    mode == PreviewMode::Frozen && !outputs.contains(&node) && !pinned.contains(&node)
+}
+
 /// Fingerprint of what the images of `graph` depend on: nodes, parameters, bindings, links and
 /// resolution. Moving, resizing or renaming a node, or editing a comment, leaves it unchanged.
 pub fn content_key(graph: &Graph) -> u64 {
@@ -338,6 +345,19 @@ mod tests {
         let b = needs(&d.situation(PreviewMode::All));
         assert_eq!(b.continuous, set(&[1, 2, 3, 4, 5, 6]));
         assert_eq!(b.animated, set(&[3, 4, 5]));
+    }
+
+    #[test]
+    fn the_viewer_is_frozen_only_in_frozen_mode_off_the_outputs_and_pinned() {
+        let outputs = [id(1)];
+        for m in PreviewMode::ALL {
+            assert_eq!(viewer_frozen(m, id(5), &outputs, &set(&[])), m == PreviewMode::Frozen, "{m:?}");
+        }
+        assert!(!viewer_frozen(PreviewMode::Frozen, id(1), &outputs, &set(&[])), "an output is always rendered");
+        assert!(!viewer_frozen(PreviewMode::Frozen, id(5), &outputs, &set(&[5])), "a pinned preview goes on");
+        let d = Data::standard(&[]);
+        let b = needs(&d.situation(PreviewMode::Frozen));
+        assert!(!b.continuous.contains(&id(5)) && !b.animated.contains(&id(5)), "consistent with needs");
     }
 
     #[test]

@@ -7,16 +7,18 @@ use egui::{Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense,
 use projekt_graph::camera::CameraSettings;
 
 use super::camera::{self, ELEVATION_LIMIT, Vec3};
+use crate::theme;
 
 /// Radius of the axes ball (points).
-const BALL_RADIUS: f32 = 42.0;
+const BALL_RADIUS: f32 = theme::GIZMO_BALL / 2.0;
 /// Side of a button (points).
-const BUTTON: f32 = 38.0;
-const GAP: f32 = 6.0;
+const BUTTON: f32 = theme::GIZMO_BUTTON;
+/// Gap between the ball and the buttons, and between two buttons.
+const GAP: f32 = theme::SPACE_S;
 /// Margin from the corner of the view.
-const MARGIN: f32 = 10.0;
+const MARGIN: f32 = theme::SPACE_M;
 /// Radius of the end of an axis (points): the click target.
-const AXIS_END: f32 = 9.0;
+const AXIS_END: f32 = theme::SPACE_M + theme::STROKE;
 /// Degrees per point of the ball and of the look button.
 const DEGREES_PER_POINT: f32 = 0.4;
 /// Degrees of roll per point of the roll button.
@@ -26,7 +28,7 @@ const POINTS_PER_NOTCH: f32 = 40.0;
 
 /// Rectangle of the gizmo in `view`: the ball, then the four buttons in a 2 x 2 grid.
 pub fn rect(view: Rect) -> Rect {
-    let width = 2.0 * BALL_RADIUS;
+    let width = (2.0 * BALL_RADIUS).max(2.0 * BUTTON + GAP);
     let height = 2.0 * BALL_RADIUS + GAP + 2.0 * BUTTON + GAP;
     Rect::from_min_size(pos2(view.max.x - MARGIN - width, view.min.y + MARGIN), vec2(width, height))
 }
@@ -87,9 +89,9 @@ fn grab_cursor(ui: &Ui, r: &Response) {
 pub fn show(ui: &mut Ui, area: Rect, s: &CameraSettings, view_height: f32) -> Outcome {
     let mut out = Outcome::default();
     let mut current = *s;
-    let painter = ui.painter_at(area.expand(2.0));
+    let painter = ui.painter_at(area.expand(theme::STROKE_STRONG));
     let fill = Color32::from_black_alpha(130);
-    let stroke = Stroke::new(1.0, Color32::from_white_alpha(60));
+    let stroke = Stroke::new(theme::STROKE, Color32::from_white_alpha(60));
 
     // Ball: drag to orbit, click an axis end to look along it.
     let centre = pos2(area.center().x, area.min.y + BALL_RADIUS);
@@ -105,14 +107,20 @@ pub fn show(ui: &mut Ui, area: Rect, s: &CameraSettings, view_height: f32) -> Ou
         let colour = if depth > 0.0 { colour.gamma_multiply(0.55) } else { colour };
         let positive = !label.starts_with('-');
         if positive {
-            painter.line_segment([centre, end], Stroke::new(2.0, colour));
+            painter.line_segment([centre, end], Stroke::new(theme::STROKE_STRONG, colour));
         }
-        let radius = if hovered_axis == Some(k) { AXIS_END + 2.0 } else if positive { AXIS_END } else { AXIS_END - 3.0 };
+        let radius = if hovered_axis == Some(k) {
+            AXIS_END + theme::STROKE_STRONG
+        } else if positive {
+            AXIS_END
+        } else {
+            AXIS_END - theme::STROKE_STRONG - theme::STROKE
+        };
         if positive {
             painter.circle_filled(end, radius, colour);
-            painter.text(end, Align2::CENTER_CENTER, label, FontId::proportional(11.0), Color32::BLACK);
+            painter.text(end, Align2::CENTER_CENTER, label, FontId::proportional(theme::TEXT_MIN), Color32::BLACK);
         } else {
-            painter.circle(end, radius, colour.gamma_multiply(0.35), Stroke::new(1.5, colour));
+            painter.circle(end, radius, colour.gamma_multiply(0.35), Stroke::new(theme::STROKE_ACCENT, colour));
         }
     }
     let ball = ball.on_hover_text(projekt_i18n::t!("framing.gizmo.orbit"));
@@ -146,8 +154,8 @@ pub fn show(ui: &mut Ui, area: Rect, s: &CameraSettings, view_height: f32) -> Ou
         let r = Rect::from_min_size(pos2(left + col * (BUTTON + GAP), top + row * (BUTTON + GAP)), Vec2::splat(BUTTON));
         let response = ui.interact(r, Id::unique("framing_gizmo_button").with(k), Sense::drag());
         let highlighted = response.hovered() || response.dragged();
-        painter.rect(r, 8.0, if highlighted { Color32::from_black_alpha(190) } else { fill }, stroke, egui::StrokeKind::Inside);
-        painter.text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(20.0), if highlighted { Color32::WHITE } else { Color32::from_white_alpha(200) });
+        painter.rect(r, theme::RADIUS_LARGE, if highlighted { Color32::from_black_alpha(190) } else { fill }, stroke, egui::StrokeKind::Inside);
+        painter.text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(theme::GIZMO_ICON), if highlighted { Color32::WHITE } else { Color32::from_white_alpha(200) });
         let response = response.on_hover_text(tip);
         grab_cursor(ui, &response);
         if response.dragged() {

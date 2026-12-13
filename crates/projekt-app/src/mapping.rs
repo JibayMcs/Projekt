@@ -15,10 +15,10 @@ mod geometry;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, FontId, Key, Modifiers, PointerButton, Pos2, Rect, Stroke, Ui, vec2};
+use egui::{Color32, Key, Modifiers, PointerButton, Pos2, Rect, RichText, Stroke, Ui, vec2};
 use projekt_graph::{Command, Graph, History, Node, NodeId, ParamValue, registry};
 
-use crate::sync;
+use crate::{sync, theme};
 use geometry::{HANDLE_RADIUS, LINE_TOLERANCE, inside, mire_lines, nearest, nearest_segment, pixel_step, project_on_segment, to_normalized, to_screen, toggle};
 
 /// Kinds of node the mode can align.
@@ -43,7 +43,6 @@ const QUAD: [&str; 4] = ["top_left", "top_right", "bottom_right", "bottom_left"]
 const BLEND: [&str; 4] = ["left", "right", "top", "bottom"];
 const MIN_POLYGON: usize = 3;
 const MAX_POLYGON: usize = 256;
-const ACCENT: Color32 = Color32::from_rgb(255, 170, 40);
 const ARROWS: [Key; 4] = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
 /// Longest pause between two arrow presses of one burst (one undo step); a longer one starts a new step.
 pub const NUDGE_BURST_GAP: Duration = Duration::from_millis(600);
@@ -311,6 +310,8 @@ pub struct Mapping {
     /// Burst of arrow keys in progress: its node, history key (one undo step for the burst) and the
     /// last time an arrow moved or was held.
     nudge_burst: Option<(NodeId, String, Instant)>,
+    /// The keys belonged to the mode on the previous frame of the viewer (see [`Mapping::viewer_keys`]).
+    keys_owned: bool,
 }
 
 /// What a frame of the mode asks of the application.
@@ -355,6 +356,51 @@ impl Mapping {
         self.drag = None;
         self.frame = None;
         self.nudge_burst = None;
+        self.keys_owned = false;
+    }
+
+    /// Keyboard of the mode on the viewer, to call before [`Mapping::show`]. When no widget has
+    /// the focus, egui gives it on Tab to the first widget of the frame (the menu bar) and moves it
+    /// on an arrow key: the mode would lose its keys after the first Tab. While the keys belonged
+    /// to the mode on the previous frame, a focus taken by one of these keys is given back and the
+    /// pending move cancelled. Returns whether the keys belong to the mode (no widget focused).
+    pub fn viewer_keys(&mut self, ctx: &egui::Context) -> bool {
+        let navigation = ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. }
+                    if (*key == Key::Tab || ARROWS.contains(key)) && !modifiers.ctrl && !modifiers.alt && !modifiers.command)
+            })
+        });
+        if self.keys_owned && navigation {
+            ctx.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+                m.move_focus(egui::FocusDirection::None);
+            });
+        }
+        self.keys_owned = ctx.memory(|m| m.focused().is_none());
+        self.keys_owned
+    }
+
+    /// Bar of the mode above the viewer image: the target, the test pattern state, the keys and the
+    /// warning of a node that shifts the alignment. Wrapped to the width of the viewer.
+    pub fn viewer_bar(&self, ui: &mut Ui, g: &Graph) {
+        let Some(output) = self.output else { return };
+        let name = self.target.and_then(|t| g.node(t)).map(|n| n.name.clone());
+        ui.horizontal_wrapped(|ui| {
+            match &name {
+                Some(n) => ui.label(RichText::new(projekt_i18n::t!("mapping.target", target = n)).strong()),
+                None => ui.label(RichText::new(projekt_i18n::t!("mapping.no_target")).color(theme::WARNING)),
+            };
+            if self.mire {
+                theme::state_tag(ui, &projekt_i18n::t!("mapping.banner_mire"), theme::ACCENT, &projekt_i18n::t!("mapping.mire_tooltip"));
+            }
+            ui.label(RichText::new(projekt_i18n::t!("mapping.keys")).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
+        });
+        if self.target.is_some_and(|t| shifted_after(g, output, t)) {
+            ui.add(egui::Label::new(RichText::new(projekt_i18n::t!("mapping.warning_after")).color(theme::WARNING)).wrap());
+        }
     }
 
     pub fn target(&self) -> Option<NodeId> {
@@ -507,11 +553,14 @@ impl Mapping {
             let p = ui.painter();
             p.rect_filled(image, 0.0, Color32::BLACK);
             for [a, b] in mire_lines(image) {
-                p.line_segment([a, b], Stroke::new(1.0, Color32::WHITE));
+                p.line_segment([a, b], Stroke::new(theme::STROKE, Color32::WHITE));
             }
-            p.rect_stroke(image, 0.0, Stroke::new(3.0, Color32::WHITE), egui::StrokeKind::Inside);
+            p.rect_stroke(image, 0.0, Stroke::new(theme::MIRE_OUTLINE, Color32::WHITE), egui::StrokeKind::Inside);
         }
-        self.banner(ui, area, h.graph(), name.as_deref());
+        // On the viewer, the same information is in the bar above the image (`viewer_bar`).
+        if self.surface == Surface::Output {
+            self.banner(ui, area, h.graph(), name.as_deref());
+        }
         let (Some(target), Some(model)) = (self.target, model) else { return out };
         if let Some(d) = &self.drag
             && d.node != target
@@ -633,11 +682,11 @@ impl Mapping {
         self.draw(ui, area, image, &model, hover);
         if let (Some((start, _)), Some(p)) = (self.frame, pos) {
             let r = Rect::from_two_pos(start, p);
-            ui.painter().rect_filled(r, 0.0, ACCENT.gamma_multiply(0.15));
-            ui.painter().rect_stroke(r, 0.0, Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(r, 0.0, theme::ACCENT.gamma_multiply(0.15));
+            ui.painter().rect_stroke(r, 0.0, Stroke::new(theme::STROKE, theme::ACCENT), egui::StrokeKind::Inside);
         }
         // Repaint only while something moves: a gesture, a hovered handle, a key or a change of target.
-        let keys = ui.input(|i| i.keys_down.len() > 0 || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
+        let keys = ui.input(|i| !i.keys_down.is_empty() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
         if tab || mire || down || pressed || self.drag.is_some() || self.frame.is_some() || hover.is_some() || keys {
             ui.ctx().request_repaint();
         }
@@ -646,15 +695,15 @@ impl Mapping {
 
     fn draw(&self, ui: &Ui, area: Rect, image: Rect, model: &Model, hover: Option<usize>) {
         let p = ui.painter().with_clip_rect(area);
-        let halo = Stroke::new(3.0, Color32::from_black_alpha(200));
-        let line = Stroke::new(1.5, Color32::WHITE);
+        let halo = Stroke::new(theme::STROKE_ACCENT + theme::HANDLE_HALO, Color32::from_black_alpha(200));
+        let line = Stroke::new(theme::STROKE_ACCENT, Color32::WHITE);
         let screen = model.screen(image);
         if model.shape == Shape::Blend {
             for i in 0..4 {
                 let [a, b] = model.blend_line(image, i);
                 let lit = self.selection.contains(&i) || hover == Some(i);
                 p.line_segment([a, b], halo);
-                p.line_segment([a, b], Stroke::new(if lit { 2.5 } else { 1.5 }, if lit { ACCENT } else { Color32::WHITE }));
+                p.line_segment([a, b], if lit { Stroke::new(theme::STROKE_STRONG, theme::ACCENT) } else { line });
             }
         } else {
             for (a, b) in model.segments() {
@@ -664,39 +713,32 @@ impl Mapping {
         }
         for (i, q) in screen.iter().enumerate() {
             let (selected, lit) = (self.selection.contains(&i), hover == Some(i));
-            let r = if lit { 6.0 } else { 5.0 };
-            p.circle_filled(*q, r + 1.5, Color32::from_black_alpha(220));
-            p.circle_filled(*q, r, if selected { ACCENT } else { Color32::WHITE });
+            let r = if lit { theme::HANDLE_RADIUS + theme::STROKE_STRONG } else { theme::HANDLE_RADIUS };
+            p.circle_filled(*q, r + theme::HANDLE_HALO, Color32::from_black_alpha(220));
+            p.circle_filled(*q, r, if selected { theme::ACCENT } else { Color32::WHITE });
             if lit && !selected {
-                p.circle_stroke(*q, r + 3.0, Stroke::new(1.0, ACCENT));
+                p.circle_stroke(*q, r + theme::HANDLE_RING_GAP, Stroke::new(theme::STROKE_ACCENT, theme::ACCENT));
             }
         }
     }
 
+    /// Help of the mode over the output window (the viewer has its bar instead): the target and
+    /// the keys, the test pattern state, the warning of a node that shifts the alignment. Wrapped to
+    /// the width of the window, in the top left corner.
     fn banner(&self, ui: &Ui, area: Rect, g: &Graph, name: Option<&str>) {
-        let mut text = match name {
+        let text = match name {
             Some(n) => projekt_i18n::t!("mapping.banner", target = n),
             None => projekt_i18n::t!("mapping.banner_none"),
         };
+        let mut lines = vec![(text, theme::TEXT)];
         if self.mire {
-            text.push_str(&format!("  |  {}", projekt_i18n::t!("mapping.banner_mire")));
+            lines.push((projekt_i18n::t!("mapping.banner_mire"), theme::ACCENT));
         }
-        let shifted = self.output.zip(self.target).is_some_and(|(o, t)| shifted_after(g, o, t));
-        let p = ui.painter();
-        let at = area.min + vec2(10.0, 10.0);
-        let font = FontId::proportional(13.0);
-        let galley = p.layout_no_wrap(text, font.clone(), Color32::WHITE);
-        let mut box_ = Rect::from_min_size(at, galley.size() + vec2(16.0, 8.0));
-        let warn = shifted.then(|| p.layout_no_wrap(projekt_i18n::t!("mapping.warning_after"), font, Color32::from_rgb(255, 200, 120)));
-        if let Some(w) = &warn {
-            box_.max.x = box_.max.x.max(at.x + w.size().x + 16.0);
-            box_.max.y += w.size().y + 2.0;
+        if self.output.zip(self.target).is_some_and(|(o, t)| shifted_after(g, o, t)) {
+            lines.push((projekt_i18n::t!("mapping.warning_after"), theme::WARNING));
         }
-        p.rect_filled(box_, 4.0, Color32::from_black_alpha(170));
-        p.galley(box_.min + vec2(8.0, 4.0), galley.clone(), Color32::WHITE);
-        if let Some(w) = warn {
-            p.galley(box_.min + vec2(8.0, 4.0 + galley.size().y + 2.0), w, Color32::WHITE);
-        }
+        let at = area.min + vec2(theme::SPACE_L, theme::SPACE_L);
+        theme::paint_overlay(ui.painter(), at, area.width() - 2.0 * theme::SPACE_L, &lines);
     }
 }
 
@@ -718,6 +760,34 @@ mod tests {
 
     fn selected(ids: &[usize]) -> BTreeSet<usize> {
         ids.iter().copied().collect()
+    }
+
+    /// One frame with a button before the viewer (the menu bar), then the keyboard of the mode.
+    fn viewer_frame(ctx: &egui::Context, m: &mut Mapping, key: Option<Key>) -> bool {
+        let event = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+        let input = egui::RawInput { events: event.into_iter().collect(), ..Default::default() };
+        let mut owned = false;
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = ui.button("menu");
+            owned = m.viewer_keys(ui.ctx());
+        });
+        output.textures_delta.clear();
+        owned
+    }
+
+    #[test]
+    fn tab_and_arrows_stay_with_the_mode_on_the_viewer() {
+        let ctx = egui::Context::default();
+        let mut m = Mapping::default();
+        assert!(viewer_frame(&ctx, &mut m, None));
+        for key in [Key::Tab, Key::ArrowRight, Key::Tab, Key::ArrowDown, Key::Tab] {
+            assert!(viewer_frame(&ctx, &mut m, Some(key)), "{key:?} gave the focus to the menu");
+            assert!(viewer_frame(&ctx, &mut m, None), "focus moved after {key:?}");
+        }
+        // A widget focused on purpose (a text field) keeps the keyboard.
+        let id = egui::Id::unique("field");
+        ctx.memory_mut(|mem| mem.request_focus(id));
+        assert!(!m.viewer_keys(&ctx));
     }
 
     #[test]

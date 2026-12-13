@@ -1211,6 +1211,126 @@ fn visual() -> Visuals {
 //
 // Helpers of the "viewer" zone (viewer, preview modes, mapping, 3D framing), added by its own task: keep them inside this section so
 // that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
+//
+// An image (viewer, framing view) is always shown at its aspect ratio, centred, over neutral
+// bands ([`LETTERBOX`]) that are never the black of the image itself: where the image ends stays
+// visible. The mapping handles and the 3D gizmo are drawn with the tokens below.
+
+/// Bands around an image shown at its aspect ratio: neutral, darker than the panels.
+pub const LETTERBOX: Color32 = BACKGROUND_HOLLOW;
+/// Room between the edge of the viewer and its image: the mapping handles sitting on the image
+/// edges (hovered radius and its ring) stay whole inside the viewer.
+pub const VIEWER_INSET: f32 = SPACE_L;
+/// Radius of a mapping handle; hovered, it grows by [`STROKE_STRONG`].
+pub const HANDLE_RADIUS: f32 = SPACE_XS + STROKE;
+/// Dark ring around a mapping handle and halo under its lines: readable over any image.
+pub const HANDLE_HALO: f32 = STROKE_STRONG;
+/// Gap between a hovered handle and its accent ring.
+pub const HANDLE_RING_GAP: f32 = SPACE_2XS + STROKE;
+/// Outline of the mapping test pattern.
+pub const MIRE_OUTLINE: f32 = STROKE_STRONG + STROKE;
+/// Overlay band over an image (mapping help on the output window, flight state of the framing
+/// view): translucent black so that the image stays visible under it.
+pub const OVERLAY: Color32 = Color32::from_black_alpha(180);
+/// Gizmo of the framing view: diameter of the orbit ball and side of its buttons.
+pub const GIZMO_BALL: f32 = SPACE_2XL * 3.5;
+pub const GIZMO_BUTTON: f32 = CONTROL_HEIGHT + SPACE_L;
+/// Icons of the gizmo buttons: the title size, readable over the image.
+pub const GIZMO_ICON: f32 = TEXT_TITLE;
+/// Width of the side column of the framing window (viewpoints, keys).
+pub const FRAMING_SIDE_WIDTH: f32 = SPACE_2XL * 11.0;
+/// Default size of the framing window, bounded by the work area.
+pub const FRAMING_SIZE: egui::Vec2 = egui::vec2(SPACE_2XL * 42.0, SPACE_2XL * 27.0);
+/// Smallest size of the framing window.
+pub const FRAMING_MIN_SIZE: egui::Vec2 = egui::vec2(SPACE_2XL * 24.0, SPACE_2XL * 16.0);
+
+/// Paints `texture` at the aspect ratio `ratio` (width / height) centred in `area` inset by
+/// `inset`, over the neutral bands that fill `area`; the image rectangle itself is black under the
+/// texture (a transparent image reads as on the output). Without a texture, `empty` is written in
+/// the middle. Returns the rectangle the image covers.
+pub fn paint_image_fit(p: &egui::Painter, area: egui::Rect, inset: f32, ratio: f32, texture: Option<egui::TextureId>, empty: &str) -> egui::Rect {
+    let image = fit_ratio(area.shrink(inset), ratio);
+    p.rect_filled(area, CornerRadius::same(RADIUS_SMALL), LETTERBOX);
+    match texture {
+        Some(t) => {
+            p.rect_filled(image, 0.0, Color32::BLACK);
+            p.image(t, image, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        }
+        None => {
+            p.text(area.center(), egui::Align2::CENTER_CENTER, empty, FontId::proportional(TEXT_BODY), TEXT_SOFT);
+        }
+    }
+    image
+}
+
+/// Largest rectangle of aspect ratio `ratio` (width / height) centred in `area`: the image is
+/// never stretched. A degenerate area or ratio gives `area`.
+pub fn fit_ratio(area: egui::Rect, ratio: f32) -> egui::Rect {
+    if area.width() <= 0.0 || area.height() <= 0.0 || !ratio.is_finite() || ratio <= 0.0 {
+        return area;
+    }
+    let size = if area.width() / area.height() > ratio {
+        egui::vec2(area.height() * ratio, area.height())
+    } else {
+        egui::vec2(area.width(), area.width() / ratio)
+    };
+    egui::Rect::from_center_size(area.center(), size)
+}
+
+#[cfg(test)]
+mod viewer_tests {
+    use super::*;
+
+    #[test]
+    fn an_image_is_never_stretched() {
+        let area = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 400.0));
+        let wide = fit_ratio(area, 16.0 / 9.0);
+        assert!((wide.width() / wide.height() - 16.0 / 9.0).abs() < 1e-4 && wide.width() == 400.0);
+        assert_eq!(wide.center(), area.center());
+        let tall = fit_ratio(area, 0.5);
+        assert!((tall.width() / tall.height() - 0.5).abs() < 1e-4 && tall.height() == 400.0);
+        assert_eq!(fit_ratio(area, 0.0), area);
+        assert_eq!(fit_ratio(area, f32::NAN), area);
+    }
+
+    #[test]
+    fn handles_fit_in_the_viewer_inset() {
+        // The hovered handle, its dark ring and its accent ring stay inside the bands.
+        assert!(HANDLE_RADIUS + STROKE_STRONG + HANDLE_RING_GAP + STROKE_ACCENT <= VIEWER_INSET);
+    }
+}
+
+/// Overlay text block over an image: lines wrapped to `width`, on an [`OVERLAY`] band with the
+/// menu margin, its top left corner at `at`. Each line comes with its colour. Returns the band.
+pub fn paint_overlay(p: &egui::Painter, at: egui::Pos2, width: f32, lines: &[(String, Color32)]) -> egui::Rect {
+    let font = FontId::proportional(TEXT_BODY);
+    let inner = (width - 2.0 * SPACE_M).max(SPACE_2XL);
+    let galleys: Vec<_> = lines.iter().map(|(t, c)| p.layout(t.clone(), font.clone(), *c, inner)).collect();
+    let w = galleys.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let h = galleys.iter().map(|g| g.size().y).sum::<f32>() + SPACE_2XS * galleys.len().saturating_sub(1) as f32;
+    let band = egui::Rect::from_min_size(at, egui::vec2(w + 2.0 * SPACE_M, h + 2.0 * SPACE_XS));
+    p.rect_filled(band, CornerRadius::same(RADIUS_SMALL), OVERLAY);
+    let mut y = band.min.y + SPACE_XS;
+    for g in galleys {
+        let height = g.size().y;
+        p.galley(egui::pos2(band.min.x + SPACE_M, y), g, TEXT);
+        y += height + SPACE_2XS;
+    }
+    band
+}
+
+/// A state shown as a small accent tag (mapping test pattern on, frozen image): the accent text
+/// on the selection fill, one control high, so that it reads as a state and not as a button.
+pub fn state_tag(ui: &mut egui::Ui, text: &str, color: Color32, tooltip: &str) -> egui::Response {
+    let label = egui::RichText::new(text).size(TEXT_SMALL).color(color);
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.18))
+        .corner_radius(CornerRadius::same(RADIUS_SMALL))
+        .inner_margin(margin_xy(SPACE_S, SPACE_2XS))
+        .show(ui, |ui| ui.add(egui::Label::new(label).selectable(false)))
+        .inner
+        .on_hover_text(tooltip)
+}
 
 #[cfg(test)]
 mod tests {
