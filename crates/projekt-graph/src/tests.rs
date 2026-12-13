@@ -795,3 +795,56 @@ fn a_path_kind_accepts_by_extension_or_folder() {
     assert!(PathKind::Folder.accepts(Path::new("/a/b"), true));
     assert!(!PathKind::Folder.accepts(Path::new("/a/b.mp4"), false));
 }
+
+/// Test-only kind with a `Points` parameter (no built-in node uses the type yet). Texts are
+/// set directly: the catalog does not know it.
+mod points_kind {
+    use crate::*;
+
+    fn definition() -> NodeKindDef {
+        // Borrows the texts of an existing kind, so the catalog sees no unknown key.
+        let mut def = NodeKindDef::new("value.lfo", "value");
+        def.id = "test.points".into();
+        def.label = "Test points".into();
+        let mut p = ParamDef::new("pts", ParamValue::Points(regular_grid(2, 2))).range(0.0, 1.0).max_points(4);
+        p.label = "Points".into();
+        def.with_param(p)
+    }
+    define_node!(definition);
+}
+
+fn points(v: &[[f32; 2]]) -> ParamValue {
+    ParamValue::Points(v.to_vec())
+}
+
+#[test]
+fn points_param_is_validated_and_saved() {
+    let mut g = Graph::new();
+    let n = add(&mut g, "test.points");
+    let set_pts = |v: ParamValue| Command::SetParam { node: n, param: "pts".into(), value: v };
+    g.apply(set_pts(points(&[[0.1, 0.2], [0.3, 0.4], [0.5, 0.6]]))).unwrap();
+    assert!(matches!(g.apply(set_pts(points(&[[0.0; 2]; 5]))), Err(GraphError::TooManyPoints(_))));
+    assert!(matches!(g.apply(set_pts(points(&[[f32::NAN, 0.0]]))), Err(GraphError::NotFinite)));
+    assert!(matches!(g.apply(set_pts(points(&[[2.0, 0.0]]))), Err(GraphError::OutOfRange(_))));
+    assert!(matches!(g.apply(set_pts(ParamValue::Float(1.0))), Err(GraphError::WrongValueType(_))));
+    // Not bindable to a channel.
+    let lfo = add(&mut g, "value.lfo");
+    assert!(matches!(g.apply(bind_param(n, "pts", lfo, "value")), Err(GraphError::ParamNotBindable(_))));
+    // The file reloads identically.
+    let back = Graph::from_json(&g.to_json()).unwrap();
+    assert_eq!(back, g);
+}
+
+#[test]
+fn points_set_param_is_undoable_and_redoable() {
+    let mut h = History::new(Graph::new());
+    let n = h.apply(Command::AddNode { kind: "test.points".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+    let before = h.graph().clone();
+    let value = points(&[[0.25, 0.75], [0.5, 0.5]]);
+    h.apply(Command::SetParam { node: n, param: "pts".into(), value: value.clone() }).unwrap();
+    assert_eq!(h.graph().node(n).unwrap().params["pts"], value);
+    h.undo().unwrap();
+    assert_eq!(*h.graph(), before);
+    h.redo().unwrap();
+    assert_eq!(h.graph().node(n).unwrap().params["pts"], value);
+}

@@ -171,7 +171,7 @@ pub struct ParamSetting {
     pub node: u64,
     /// Id of the parameter (see `describe_node`).
     pub param: String,
-    /// New value: number, boolean, text, or array of 2 / 3 / 4 numbers (vec2, vec3, color).
+    /// New value: number, boolean, text, or array of 2 / 3 / 4 numbers (vec2, vec3, color), or a list of [x, y] pairs for a points parameter (normalized image coordinates, origin top left).
     pub value: Value,
 }
 
@@ -405,7 +405,7 @@ impl Tools {
                 "remove_node": {"node": "id or ref"},
                 "connect": {"from": {"node": "id or ref", "port": "output"}, "to": {"node": "id or ref", "port": "input"}},
                 "disconnect": "same as connect",
-                "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color)"},
+                "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color), or [[x, y], ...] for a points parameter"},
                 "bind_modulation": {"node": "id or ref", "param": "id", "source": "id or ref of a Channels node", "channel": "name", "scale": 1.0, "offset": 0.0, "range": "optional [min, max]"},
                 "unbind_modulation": {"node": "id or ref", "param": "id"},
                 "move_node": {"node": "id or ref", "position": "[x, y]"},
@@ -1030,7 +1030,7 @@ impl Tools {
 
     #[tool(
         name = "recall_preset",
-        description = "Plays the cue list or recalls a preset, with its fade: numbers, vectors and colors move from their current value to the preset's, integers, toggles and texts switch at mid-fade. The target values are written at once as one undoable step (undo also stops the fade). Actions: {\"action\": \"next\"} (GO), {\"action\": \"previous\"}, {\"action\": \"cue\", \"cue\": 2}, {\"action\": \"preset\", \"preset\": \"Calme\", \"fade\": 4, \"curve\": \"smooth\"} (a preset outside the cue list, by id or name)."
+        description = "Plays the cue list or recalls a preset, with its fade: numbers, vectors, colors and point lists of the same length move from their current value to the preset's, integers, toggles and texts switch at mid-fade (point lists of different lengths, at the end). The target values are written at once as one undoable step (undo also stops the fade). Actions: {\"action\": \"next\"} (GO), {\"action\": \"previous\"}, {\"action\": \"cue\", \"cue\": 2}, {\"action\": \"preset\", \"preset\": \"Calme\", \"fade\": 4, \"curve\": \"smooth\"} (a preset outside the cue list, by id or name)."
     )]
     async fn recall_preset(&self, Parameters(p): Parameters<RecallPresetParams>) -> CallToolResult {
         let request = match p.action.as_str() {

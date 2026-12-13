@@ -66,7 +66,7 @@ Ce qu'offre `NodeKindDef` :
 - `.structural()` : réservé aux nœuds qui organisent le graphe sans calcul (composant, entrée et
   sortie de composant). Ils n'ont pas d'opérateur.
 
-Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire), `Text`.
+Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire), `Text`, `Points` (liste de points `[x, y]` normalisés, origine en haut à gauche ; `max_points` limite leur nombre).
 
 ### Résolution et format : rien à faire
 

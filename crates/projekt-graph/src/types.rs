@@ -26,6 +26,8 @@ pub enum ParamValue {
     Vec3([f32; 3]),
     Color([f32; 4]),
     Text(String),
+    /// List of 2D points in normalized image coordinates (origin at the top left, like uv).
+    Points(Vec<[f32; 2]>),
 }
 
 /// Kind of a parameter value (without the value itself).
@@ -38,6 +40,7 @@ pub enum ParamKind {
     Vec3,
     Color,
     Text,
+    Points,
 }
 
 impl ParamValue {
@@ -50,6 +53,7 @@ impl ParamValue {
             Self::Vec3(_) => ParamKind::Vec3,
             Self::Color(_) => ParamKind::Color,
             Self::Text(_) => ParamKind::Text,
+            Self::Points(_) => ParamKind::Points,
         }
     }
 
@@ -71,6 +75,12 @@ impl ParamValue {
             Self::Vec3(v) => floats(v, state),
             Self::Color(v) => floats(v, state),
             Self::Text(v) => v.hash(state),
+            Self::Points(v) => {
+                v.len().hash(state);
+                for p in v {
+                    floats(p, state);
+                }
+            }
         }
     }
 
@@ -87,6 +97,7 @@ impl ParamValue {
             Self::Vec2(v) => v.to_vec(),
             Self::Vec3(v) => v.to_vec(),
             Self::Color(v) => v.to_vec(),
+            Self::Points(v) => v.iter().flatten().copied().collect(),
             Self::Bool(_) | Self::Text(_) => vec![],
         }
     }
@@ -147,6 +158,9 @@ pub struct ParamDef {
     pub min: Option<f32>,
     pub max: Option<f32>,
     pub unit: Option<String>,
+    /// For a `Points` parameter: maximum number of points.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_points: Option<usize>,
     /// Labels of the values of a choice `Int` parameter (value 0, 1, 2...): the UI then
     /// shows a drop-down list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -171,6 +185,7 @@ impl ParamDef {
             min: None,
             max: None,
             unit: None,
+            max_points: None,
             choices: vec![],
             path: None,
             hidden: false,
@@ -235,6 +250,12 @@ impl ParamDef {
         self
     }
 
+    /// Maximum number of points of a `Points` parameter.
+    pub fn max_points(mut self, n: usize) -> Self {
+        self.max_points = Some(n);
+        self
+    }
+
     pub fn unit(mut self, unit: &str) -> Self {
         self.unit = Some(unit.into());
         self
@@ -244,6 +265,11 @@ impl ParamDef {
     pub fn validate(&self, value: &ParamValue) -> Result<(), GraphError> {
         if value.kind() != self.type_ {
             return Err(GraphError::WrongValueType(self.id.clone()));
+        }
+        if let (ParamValue::Points(p), Some(max)) = (value, self.max_points)
+            && p.len() > max
+        {
+            return Err(GraphError::TooManyPoints(self.id.clone()));
         }
         for c in value.components() {
             if !c.is_finite() {
@@ -273,5 +299,103 @@ pub fn split_binding_key(key: &str) -> (&str, Option<usize>) {
         Some((param, "b")) => (param, Some(2)),
         Some((param, "a")) => (param, Some(3)),
         _ => (key, None),
+    }
+}
+
+/// Regular grid of `cols` x `rows` points spanning the unit square, row by row (row 0 at the
+/// top), with `x = i / (cols - 1)` and `y = j / (rows - 1)`. A single column or row sits at 0.5.
+pub fn regular_grid(cols: usize, rows: usize) -> Vec<[f32; 2]> {
+    let at = |i: usize, n: usize| if n <= 1 { 0.5 } else { i as f32 / (n - 1) as f32 };
+    (0..rows).flat_map(|j| (0..cols).map(move |i| [at(i, cols), at(j, rows)])).collect()
+}
+
+/// Resamples a grid of points (row by row, `old_cols` x `old_rows`) to `new_cols` x `new_rows`
+/// by bilinear interpolation, so the deformed surface keeps its shape. A grid whose size does
+/// not match `points.len()` (or an empty one) gives a regular grid.
+pub fn resample_grid(points: &[[f32; 2]], old_cols: usize, old_rows: usize, new_cols: usize, new_rows: usize) -> Vec<[f32; 2]> {
+    if old_cols == 0 || old_rows == 0 || points.len() != old_cols * old_rows {
+        return regular_grid(new_cols, new_rows);
+    }
+    let at = |i: usize, j: usize| points[j * old_cols + i];
+    // Position of a new index in the old grid, as (lower index, fraction).
+    let src = |i: usize, new_n: usize, old_n: usize| {
+        if new_n <= 1 || old_n <= 1 {
+            return (0, 0.0);
+        }
+        let t = i as f32 / (new_n - 1) as f32 * (old_n - 1) as f32;
+        let lo = (t.floor() as usize).min(old_n - 2);
+        (lo, t - lo as f32)
+    };
+    let mut out = Vec::with_capacity(new_cols * new_rows);
+    for j in 0..new_rows {
+        let (j0, fy) = src(j, new_rows, old_rows);
+        let j1 = (j0 + 1).min(old_rows - 1);
+        for i in 0..new_cols {
+            let (i0, fx) = src(i, new_cols, old_cols);
+            let i1 = (i0 + 1).min(old_cols - 1);
+            let mix = |a: [f32; 2], b: [f32; 2], t: f32| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            let top = mix(at(i0, j0), at(i1, j0), fx);
+            let bottom = mix(at(i0, j1), at(i1, j1), fx);
+            out.push(mix(top, bottom, fy));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod points_tests {
+    use super::*;
+
+    #[test]
+    fn regular_grid_spans_the_unit_square() {
+        let g = regular_grid(3, 2);
+        assert_eq!(g, vec![[0.0, 0.0], [0.5, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]]);
+        assert_eq!(regular_grid(1, 1), vec![[0.5, 0.5]]);
+        assert!(regular_grid(0, 3).is_empty());
+    }
+
+    #[test]
+    fn resample_keeps_a_regular_grid_regular() {
+        let g = resample_grid(&regular_grid(2, 2), 2, 2, 5, 3);
+        assert_eq!(g.len(), 15);
+        for (a, b) in g.iter().zip(regular_grid(5, 3)) {
+            assert!((a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn resample_follows_a_moved_point() {
+        let mut g = regular_grid(3, 3);
+        g[4] = [0.7, 0.3];
+        let same = resample_grid(&g, 3, 3, 3, 3);
+        assert_eq!(same, g);
+        // The middle of a 5x5 grid is still the moved point; the corners do not move.
+        let finer = resample_grid(&g, 3, 3, 5, 5);
+        assert_eq!(finer[12], [0.7, 0.3]);
+        assert_eq!(finer[0], [0.0, 0.0]);
+        assert_eq!(finer[24], [1.0, 1.0]);
+    }
+
+    #[test]
+    fn resample_of_an_inconsistent_grid_is_regular() {
+        assert_eq!(resample_grid(&[[0.0, 0.0]], 2, 2, 2, 2), regular_grid(2, 2));
+        assert_eq!(resample_grid(&[], 0, 0, 2, 1), regular_grid(2, 1));
+    }
+
+    #[test]
+    fn validate_points() {
+        let def = ParamDef::new("p", ParamValue::Points(vec![])).range(0.0, 1.0).max_points(2);
+        assert!(def.validate(&ParamValue::Points(vec![[0.0, 1.0], [0.5, 0.5]])).is_ok());
+        assert!(matches!(def.validate(&ParamValue::Points(vec![[0.0; 2]; 3])), Err(GraphError::TooManyPoints(_))));
+        assert!(matches!(def.validate(&ParamValue::Points(vec![[f32::NAN, 0.0]])), Err(GraphError::NotFinite)));
+        assert!(matches!(def.validate(&ParamValue::Points(vec![[0.0, 2.0]])), Err(GraphError::OutOfRange(_))));
+    }
+
+    #[test]
+    fn points_round_trip_through_json() {
+        let v = ParamValue::Points(vec![[0.0, 0.25], [1.0, 0.5]]);
+        let json = serde_json::to_string(&v).unwrap();
+        assert_eq!(json, r#"{"Points":[[0.0,0.25],[1.0,0.5]]}"#);
+        assert_eq!(serde_json::from_str::<ParamValue>(&json).unwrap(), v);
     }
 }

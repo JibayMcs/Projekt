@@ -267,6 +267,14 @@ impl<'a> Params<'a> {
         }
     }
 
+    /// List of points (normalized image coordinates), empty if the parameter is not a list.
+    pub fn points(&self, id: &str) -> Vec<[f32; 2]> {
+        match self.value(id) {
+            ParamValue::Points(v) => v,
+            _ => vec![],
+        }
+    }
+
     /// Linear RGBA color, opaque black if the parameter is not a color.
     pub fn color(&self, id: &str) -> [f32; 4] {
         match self.value(id) {
