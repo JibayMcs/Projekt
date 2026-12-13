@@ -44,6 +44,7 @@ pub mod language;
 pub mod update;
 pub mod layout;
 pub mod preview_modes;
+pub mod panels;
 pub mod performance;
 pub mod clipboard;
 pub mod project;

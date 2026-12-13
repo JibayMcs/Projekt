@@ -388,6 +388,8 @@ pub struct App {
     rect_source_audio: Option<Rect>,
     /// Presets and cues: player and window.
     cues: crate::cues_panel::CuePanel,
+    /// Control panels: window, edit and play.
+    panels: crate::panels::PanelsWindow,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
 }
@@ -561,6 +563,7 @@ impl App {
             window_ableton: false,
             window_performance: false,
             cues: Default::default(),
+            panels: Default::default(),
             show_costs: true,
             ableton_edit: None,
             ableton_browse: None,
@@ -886,6 +889,7 @@ impl App {
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
         self.cues.reset();
+        self.panels.reset();
         self.previews.clear(&self.rs);
         // Another document: its revisions, node ids and pins have nothing to do with the last one's.
         self.content = (u64::MAX, 0);
@@ -1999,6 +2003,8 @@ impl App {
                     .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
                 ui.checkbox(&mut self.cues.open, projekt_i18n::t!("menu.view.cues_panel.label"))
                     .on_hover_text(projekt_i18n::t!("menu.view.cues_panel.tooltip"));
+                ui.checkbox(&mut self.panels.open, projekt_i18n::t!("menu.view.panels.label"))
+                    .on_hover_text(projekt_i18n::t!("menu.view.panels.tooltip"));
                 ui.separator();
                 for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
                     if ui.button(t).clicked() {
@@ -2821,6 +2827,16 @@ impl App {
                             self.subtitles.open(n, &env);
                         }
                         ui.add_space(4.0);
+                    }
+                    // Right click on a setting: "Add to panel" (the binding row has its own menu).
+                    if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some() {
+                        let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
+                        if ui.rect_contains_pointer(rect)
+                            && ui.input(|i| i.pointer.secondary_clicked())
+                            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+                        {
+                            self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
+                        }
                     }
                     if binding::is_bindable(p) {
                         if matches!(p.type_, projekt_graph::ParamKind::Color) && !node.bindings.contains_key(&p.id) {
@@ -3791,6 +3807,11 @@ impl eframe::App for App {
         for e in self.cues.frame(&mut self.project.history, &mut self.engine) {
             self.report(e);
         }
+        // MIDI triggers of the panels (pads, GO), fired whether the window is open or not.
+        let learning = self.midi_learn.is_waiting();
+        for e in self.panels.frame(&ctx, &mut self.project.history, &mut self.cues, learning) {
+            self.report(e);
+        }
         if let Some(o) = self.framing.param_overrides(self.project.history.graph()) {
             self.engine.set_param_overrides(&o);
         }
@@ -3900,6 +3921,13 @@ impl eframe::App for App {
             let selection = self.nodes_selected();
             let level = self.level();
             for e in self.cues.window(&ctx, &mut self.project.history, &selection, level) {
+                self.report(e);
+            }
+        }
+        {
+            let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
+            let mut env = crate::panels::Env { history: &mut self.project.history, engine: &self.engine, cues: &mut self.cues, learn: &mut self.midi_learn, gesture: self.gesture };
+            for e in self.panels.show(&ctx, docked, &mut env) {
                 self.report(e);
             }
         }
