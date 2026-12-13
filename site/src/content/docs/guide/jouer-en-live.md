@@ -6,7 +6,7 @@ sidebar:
   hidden: true
 ---
 
-Un concert ne se fait pas dans l'éditeur. Vous construisez les réglages à l'avance (presets, cues, panneaux), vous branchez vos contrôleurs, puis vous jouez dans la **vue de performance**, qui montre la sortie et les commandes sans le graphe.
+Un concert ne se fait pas dans l'éditeur. Vous construisez les réglages à l'avance (presets, cues, panneaux), vous branchez vos contrôleurs, puis vous jouez dans la **vue de performance**, qui met les panneaux de contrôle au premier plan, avec une barre en haut et l'aperçu de la sortie à côté, sans le graphe.
 
 Cette page suit l'ordre d'un spectacle : d'abord le pilotage MIDI, ensuite les panneaux, puis la vue de performance, et pour finir un déroulé type.
 
@@ -62,7 +62,7 @@ Quittez le mode édition avec le bouton de la fenêtre. Le panneau passe alors e
 Un pad de preset et les boutons GO et Cue précédent n'ont pas de réglage : leur déclencheur est propre au widget.
 
 1. En mode jeu, faites un clic droit sur le pad, puis **Apprendre MIDI**.
-2. Appuyez sur la touche de votre contrôleur. Le menu du widget affiche le message retenu (« Note 36 », ou « CC 21 / 3 » si le canal n'est pas le 1).
+2. Appuyez sur la touche de votre contrôleur. Le menu du widget affiche le message retenu (« Note 36 », ou « CC 21 (ch. 3) » si le canal n'est pas le 1).
 3. Chaque message de ce contrôle déclenche le pad. Un message répété en rafale n'en déclenche qu'un toutes les 250 ms environ, ce qui évite qu'un potard qui tourne fasse défiler la liste.
 4. **Oublier MIDI** retire le déclencheur.
 
@@ -70,51 +70,75 @@ Le déclencheur est lié à l'appareil qui l'a envoyé : deux contrôleurs peuve
 
 ## La vue de performance
 
-La vue de performance remplace l'éditeur dans la fenêtre principale. Elle montre :
+La vue de performance remplace l'éditeur dans la fenêtre principale. Elle sert à jouer, pas à construire : les panneaux de contrôle passent en premier, une barre en haut, et l'aperçu de la sortie à gauche.
 
-- un **aperçu** de la sortie choisie (la liste **Sortie**, en haut à gauche) ;
-- la **grille des presets**, un pad par preset, numérotés de 1 à 9 pour les neuf premiers ;
-- la colonne des **cues** : le cue courant, le suivant, la barre d'avancement du fondu, et les boutons **GO** et **Retour** ;
-- le bloc **Master** : le noir, avec sa durée de fondu ;
-- le **panneau de contrôle** sélectionné, en mode jeu.
+### Les panneaux d'abord
 
-En haut, à droite : le bouton de sortie, le plein écran de la fenêtre, et les indicateurs (la lumière **MIDI** s'allume à chaque message reçu, puis la cadence de la sortie et le coût GPU).
+Les panneaux occupent toute la zone sous la barre, à droite de l'aperçu, et défilent si le panneau est plus haut que l'écran. Ils restent en mode jeu : faders, potards, pads et boutons répondent tout de suite, et vous ne pouvez ni les déplacer ni les redessiner pendant le set. Quand le projet a plusieurs panneaux, un bouton par panneau permet de choisir celui qui est affiché.
+
+### Quand le projet n'a pas de panneau
+
+La vue ne reste pas vide. Elle dit en une phrase ce qu'est un panneau, et propose **Créer un panneau de jeu**. Ce panneau, nommé « Jeu », contient :
+
+- un pad par preset, grand, quatre par ligne, dans l'ordre du projet ;
+- sur la ligne sous les pads, **Retour** et **GO**, quand le projet a au moins une cue.
+
+Un projet sans preset ni cue reçoit un texte qui explique comment ajouter des widgets depuis l'éditeur (F10). Le panneau de jeu se crée en une seule étape d'annulation.
+
+### La barre du haut
+
+Une seule barre, de gauche à droite :
+
+- le **cadenas**, qui rappelle le verrou (voir plus bas) ;
+- la **cue courante** et la **suivante**, avec une barre qui se remplit pendant le fondu ;
+- les boutons **Retour** (cue précédente) et **GO** (cue suivante) ;
+- le bloc **Master** : **Noir (fondu)**, **Coupe**, et la **durée du fondu** (de 0 à 20 secondes, 2 par défaut) ;
+- la liste **Sortie**, seulement quand le projet a plusieurs sorties écran ;
+- à droite : le bouton de sortie (croix), le plein écran de la fenêtre, le bouton qui replie l'aperçu, puis les indicateurs : la lumière **MIDI** (elle s'allume à chaque message reçu), l'état de la liaison **Ableton** (Projekt Link), le coût GPU d'une image, et la cadence de la sortie en i/s.
+
+### L'aperçu
+
+La colonne de gauche montre la sortie choisie : la liste **Sortie** de la barre, ou la seule sortie du projet. L'aperçu garde le format de la sortie et prend 30 % de la largeur par défaut. La poignée entre l'aperçu et les panneaux le rend plus large ou plus étroit, entre 15 % et 60 % de la largeur. Le bouton de la barre le replie complètement, et les panneaux prennent toute la largeur. Le noir voile l'aperçu comme il voile les sorties. Sans nœud **Sortie écran**, l'aperçu affiche « Aucun nœud Sortie écran à montrer ».
 
 ### Entrer et sortir
 
 - **F10** bascule entre l'éditeur et la vue de performance. Ça marche même en tapant dans un champ.
-- Le bouton du moniteur, dans la barre d'outils, fait la même chose.
+- Le bouton du moniteur, dans la barre d'outils de l'éditeur, fait la même chose.
+- Dans la vue, **F10** ou la croix de la barre revient à l'éditeur.
+
+Quand la vue est affichée, les menus, la barre d'outils, la barre d'état et les panneaux latéraux de l'éditeur sont masqués.
 
 ### Les raccourcis
 
 | Touche | Effet |
 |---|---|
-| **Espace** | GO : cue suivant |
-| **Retour arrière** | cue précédent |
-| **1** à **9** | déclenche le pad de preset correspondant (dans l'ordre de la grille) |
+| **Espace** | GO : cue suivante |
+| **Retour arrière** | cue précédente |
+| **1** à **9** | rappelle le preset 1 à 9, dans l'ordre du projet |
 | **B** | fondu vers le noir, ou retour à l'image |
 | **F10** | retour à l'éditeur |
 
-Les raccourcis marchent aussi quand c'est une fenêtre de sortie (sur le projecteur, par exemple) qui a le focus : la touche agit une seule fois, comme dans la fenêtre principale. Les raccourcis ne jouent pas pendant que vous tapez dans un champ de texte. Une touche combinée avec Ctrl ou Maj n'est pas un raccourci de la vue.
+Les raccourcis marchent aussi quand une fenêtre de sortie (sur le projecteur, par exemple) a le focus : la touche n'agit qu'une fois, comme dans la fenêtre principale. Ils ne jouent pas pendant que vous tapez dans un champ de texte. Une touche combinée avec Ctrl, Maj ou Alt n'est pas un raccourci de la vue.
 
-Un pad rappelle son preset avec le fondu de son cue s'il en a un, sinon avec un fondu d'une seconde. Le pad allumé est celui qui est en train de fondre.
+Un pad rappelle son preset avec le fondu de sa cue si le preset est dans la liste de cues, sinon avec un fondu d'une seconde. Le pad allumé est celui qui est en train de fondre.
 
 ### Le noir
 
-Le bloc **Master** a deux boutons : **Noir (fondu)**, qui fond en la durée réglée (de 0 à 20 secondes, 2 par défaut), et **Coupe**, qui passe au noir ou revient à l'image tout de suite. La touche **B** fait le fondu. Le noir voile aussi les sorties, pas seulement l'aperçu.
+Le bloc **Master** a deux boutons : **Noir (fondu)**, qui fond en la durée réglée, et **Coupe**, qui passe au noir ou revient à l'image tout de suite. La touche **B** fait le même fondu que le bouton **Noir (fondu)**. Le noir voile aussi les sorties, pas seulement l'aperçu.
 
 ### Le verrou
 
-Quand la vue de performance est affichée, la **structure** du graphe et les outils d'édition sont **verrouillés**, mais les valeurs jouées restent modifiables (widgets des panneaux, pads, GO, noir) ainsi que le choix d'écran des sorties. Sont refusés, avec un message :
+Quand la vue de performance est affichée, la **structure** du graphe est **verrouillée**, mais les valeurs jouées restent modifiables (widgets des panneaux, pads, GO, noir) ainsi que le choix d'écran des sorties. Sont refusés, avec un message :
 
-- les actions qui changent la structure du graphe (ajouter, supprimer, couper, coller, dupliquer, grouper, réorganiser, changer la résolution, ouvrir l'assistant multi-projecteurs) ;
-- le **mode Édition** des panneaux : déplacer, redimensionner ou supprimer un widget. Les panneaux restent en mode jeu ;
-- l'**apprentissage MIDI** : « Apprendre MIDI » et « Oublier MIDI » n'apparaissent pas dans le menu des widgets, et un contrôle entendu pendant la vue n'est pas appris ;
-- le **mode mapping** et l'**assistant multi-projecteurs** ;
-- le **dépôt de fichiers** (aucun nœud n'est créé, aucun projet ne s'ouvre) ;
-- les fenêtres **Code**, **Cadrage 3D** et **Sous-titres** : elles ne sont ni affichées ni traitées, et réapparaissent à la sortie de la vue, sans perte d'état (annuler et rétablir des sous-titres compris).
+- les actions qui changent la structure du graphe : nouveau projet, ouvrir, annuler et rétablir, grouper, dégrouper, arranger, importer, couper, coller, dupliquer, encapsuler, ajouter un commentaire, ajouter un nœud, changer la résolution, ouvrir l'assistant multi-projecteurs ;
+- le **dépôt de fichiers** dans la fenêtre (aucun nœud n'est créé, aucun projet ne s'ouvre) ;
+- le **mode mapping** : il s'arrête si un mapping était en cours ;
+- le **mode Édition** des panneaux : les panneaux restent en mode jeu ;
+- l'**apprentissage MIDI** : « Apprendre MIDI » et « Oublier MIDI » n'apparaissent pas dans le menu des widgets, et un contrôle entendu pendant la vue n'est pas appris.
 
-Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO des cues), ce qui modifie des valeurs de paramètres (elles entrent dans l'historique), le noir, le choix d'écran des sorties et les cues. Le cadenas dans l'en-tête le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
+Les fenêtres **Code**, **Cadrage 3D** et **Sous-titres** ne sont ni affichées ni traitées pendant la vue. Elles reviennent à la sortie de la vue, sans perte d'état (annuler et rétablir des sous-titres compris).
+
+Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO et Retour des cues), ce qui modifie des valeurs de paramètres (elles entrent dans l'historique), le noir, les cues, le choix d'écran des sorties, l'aperçu et le plein écran, ainsi que le bouton **Créer un panneau de jeu** quand le projet n'a pas de panneau. Le cadenas dans la barre le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
 
 ## Déroulé type d'un concert
 
@@ -122,15 +146,15 @@ Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO des
 
 1. Construisez la scène : les nœuds, les sorties (voir [Sortie et performance](../sortie-performance/)).
 2. Capturez vos presets dans **Presets et cues**, puis faites la liste des cues avec **+ Cue**.
-3. Construisez un panneau avec les widgets dont vous avez besoin, et les pads de presets.
+3. Construisez vos panneaux avec les widgets dont vous avez besoin, et les pads de presets. Si le projet n'a pas de panneau, la vue propose le panneau de jeu.
 4. Branchez le contrôleur, et apprenez les contrôles : les pads, GO, les faders utiles.
 5. Enregistrez le projet.
 
 **Le jour J, sur place.**
 
 1. Branchez le projecteur, puis réglez la **Sortie écran** sur son écran et passez-la en plein écran (**F11**).
-2. Vérifiez que la cadence reste régulière dans la barre d'outils, et le coût GPU dans la vue de performance.
-3. Ouvrez la vue de performance (**F10**), et choisissez la sortie à montrer dans l'aperçu.
+2. Ouvrez la vue de performance (**F10**). Vérifiez dans la barre que la cadence (i/s) reste régulière, et surveillez le coût GPU.
+3. Si le projet a plusieurs sorties, choisissez dans la liste **Sortie** celle à montrer dans l'aperçu.
 4. Testez quelques pads et GO, puis revenez au noir (**B**) pour vérifier le fondu.
 
 **Pendant le set.**
@@ -138,7 +162,7 @@ Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO des
 - Avancez avec **Espace** ou avec le GO de votre contrôleur. Reculez avec **Retour arrière** si besoin.
 - Déclenchez un état précis avec les pads (touches **1** à **9**, ou votre contrôleur).
 - Utilisez **B** pour les coupures et les silences, et **Coupe** pour une coupure franche.
-- Ne modifiez ni le graphe ni l'apprentissage MIDI pendant le set : ils sont verrouillés. Les réglages se jouent directement dans le panneau, en mode jeu.
+- Ne modifiez ni le graphe ni l'apprentissage MIDI pendant le set : ils sont verrouillés. Les réglages se jouent directement dans les panneaux, en mode jeu.
 
 **Après le set.** Revenez à l'éditeur avec **F10** et enregistrez le projet.
 

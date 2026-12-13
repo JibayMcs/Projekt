@@ -6,7 +6,7 @@ sidebar:
   hidden: true
 ---
 
-A concert is not played in the editor. You build the settings beforehand (presets, cues, panels), connect your controllers, then play in the **performance view**, which shows the output and the controls without the graph.
+A concert is not played in the editor. You build the settings beforehand (presets, cues, panels), connect your controllers, then play in the **performance view**, which puts the control panels first, with a bar on top and the output preview beside them, without the graph.
 
 This page follows the order of a show: first MIDI control, then panels, then the performance view, and finally a typical run-through.
 
@@ -62,7 +62,7 @@ Leave edit mode with the button in the window. The panel then runs in play mode:
 A preset pad, GO and Previous cue have no setting: their trigger belongs to the widget itself.
 
 1. In play mode, right-click the pad, then **Learn MIDI**.
-2. Press the key on your controller. The widget menu shows the message kept ("Note 36", or "CC 21 / 3" when the channel is not 1).
+2. Press the key on your controller. The widget menu shows the message kept ("Note 36", or "CC 21 (ch. 3)" when the channel is not 1).
 3. Each message from that control fires the pad. A burst of messages (a turning knob) fires only once every 250 ms or so, so that a knob does not scroll the list.
 4. **Forget MIDI** removes the trigger.
 
@@ -70,20 +70,43 @@ The trigger is tied to the device that sent it: two controllers can send the sam
 
 ## The performance view
 
-The performance view replaces the editor in the main window. It shows:
+The performance view replaces the editor in the main window. It is for playing, not building: the control panels come first, with a bar on top and the output preview on the left.
 
-- a **preview** of the chosen output (the **Output** list, top left);
-- the **preset grid**, one pad per preset, numbered 1 to 9 for the first nine;
-- the **cue column**: the current cue, the next one, the fade progress bar, and the **GO** and **Back** buttons;
-- the **Master** block: the black, with its fade time;
-- the **control panel** selected, in play mode.
+### Panels first
 
-At the top right: the exit button, window fullscreen, and the indicators (the **MIDI** light flashes on each message received, then the output rate and the GPU cost).
+The panels fill the whole area below the bar, to the right of the preview, and scroll when a panel is taller than the screen. They stay in play mode: faders, knobs, pads and buttons respond at once, and you cannot move or redraw them during the set. When the project has several panels, one button per panel lets you choose which one is shown.
+
+### When the project has no panel
+
+The view does not stay empty. It says in one sentence what a panel is, and offers **Create a game panel**. This panel, named "Play", contains:
+
+- one large pad per preset, four per row, in project order;
+- on the row under the pads, **Back** and **GO**, when the project has at least one cue.
+
+A project with no preset and no cue gets a text explaining how to add widgets from the editor (F10). The game panel is created in a single undo step.
+
+### The top bar
+
+One thin bar, from left to right:
+
+- the **padlock**, which reminds you of the lock (see below);
+- the **current cue** and the **next** one, with a bar that fills during the fade;
+- the **Back** (previous cue) and **GO** (next cue) buttons;
+- the **Master** block: **Black (fade)**, **Cut**, and the **fade time** (from 0 to 20 seconds, 2 by default);
+- the **Output** list, only when the project has several screen outputs;
+- on the right: the exit button (cross), window fullscreen, the button that collapses the preview, then the indicators: the **MIDI** light (it lights up on each message received), the state of the **Ableton** link (Projekt Link), the GPU cost of a frame, and the output frame rate in fps.
+
+### The preview
+
+The left column shows the chosen output: the **Output** list in the bar, or the only output of the project. The preview keeps the format of the output and takes 30% of the width by default. The handle between the preview and the panels makes it wider or narrower, between 15% and 60% of the width. The button in the bar collapses it completely, and the panels then take the full width. The black veils the preview as it veils the outputs. Without a **Screen output** node, the preview says "No Screen output node to show".
 
 ### Entering and leaving
 
 - **F10** switches between the editor and the performance view. It works even while typing in a field.
-- The monitor button in the toolbar does the same.
+- The monitor button in the editor's toolbar does the same.
+- In the view, **F10** or the cross in the bar goes back to the editor.
+
+While the view is shown, the menus, the toolbar, the status bar and the editor's side panels are hidden.
 
 ### Keys
 
@@ -91,30 +114,31 @@ At the top right: the exit button, window fullscreen, and the indicators (the **
 |---|---|
 | **Space** | GO: next cue |
 | **Backspace** | previous cue |
-| **1** to **9** | fires the preset pad at that position (in grid order) |
+| **1** to **9** | recalls preset 1 to 9, in project order |
 | **B** | fade to black, or back to the image |
 | **F10** | back to the editor |
 
-The keys also work when an output window (on the projector, for instance) has the focus: the key acts once, as in the main window. The keys do nothing while you type in a text field. A key combined with Ctrl or Shift is not a shortcut of the view.
+The keys also work when an output window (on the projector, for instance) has the focus: the key acts once, as in the main window. They do nothing while you type in a text field. A key combined with Ctrl, Shift or Alt is not a shortcut of the view.
 
-A pad recalls its preset with the fade of its cue if it has one, otherwise with a one-second fade. The lit pad is the one fading in.
+A pad recalls its preset with the fade of its cue if the preset is in the cue list, otherwise with a one-second fade. The lit pad is the one fading in.
 
 ### Black
 
-The **Master** block has two buttons: **Black (fade)**, which fades over the chosen time (from 0 to 20 seconds, 2 by default), and **Cut**, which goes to black or back to the image immediately. The **B** key fades too. The black also veils the outputs, not only the preview.
+The **Master** block has two buttons: **Black (fade)**, which fades over the chosen time, and **Cut**, which goes to black or back to the image immediately. The **B** key does the same fade as **Black (fade)**. The black also veils the outputs, not only the preview.
 
 ### The lock
 
-While the performance view is shown, the **structure** of the graph and the editing tools are **locked**, but played values stay editable (panel widgets, pads, GO, black) as well as the screen choice of the outputs. The following are refused, with a message:
+While the performance view is shown, the **structure** of the graph is **locked**, but played values stay editable (panel widgets, pads, GO, black) as well as the screen choice of the outputs. The following are refused, with a message:
 
-- actions that change the structure of the graph: adding, deleting, cutting, pasting, duplicating, grouping, rearranging, changing the resolution, opening the multi-projector assistant;
-- the panels' **edit mode**: moving, resizing or deleting a widget. Panels stay in play mode;
-- **MIDI learn**: "Learn MIDI" and "Forget MIDI" do not appear in the widget menu, and a control heard while the view is shown is not learned;
-- the **mapping mode** and the **multi-projector assistant**;
-- **file drops** (no node is created, no project is opened);
-- the **Code**, **3D framing** and **Subtitles** windows: they are neither shown nor processed, and come back when the view is left, with no loss of state (subtitle undo and redo included).
+- actions that change the structure of the graph: new project, open, undo and redo, group, ungroup, arrange, import, cut, paste, duplicate, wrap, add a comment, add a node, change the resolution, open the multi-projector assistant;
+- **file drops** on the window (no node is created, no project is opened);
+- the **mapping mode**: it stops if a mapping was in progress;
+- the panels' **edit mode**: panels stay in play mode;
+- **MIDI learn**: "Learn MIDI" and "Forget MIDI" do not appear in the widget menu, and a control heard while the view is shown is not learned.
 
-What stays allowed: playing the widgets (faders, buttons, XY, preset pads, cue GO), which change parameter values (they enter the history), the black, the screen choice of the outputs and the cues. The padlock in the header reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
+The **Code**, **3D framing** and **Subtitles** windows are neither shown nor processed while the view is shown. They come back when the view is left, with no loss of state (subtitle undo and redo included).
+
+What stays allowed: playing the widgets (faders, buttons, XY, preset pads, the GO and Back of the cues), which change parameter values (they enter the history), the black, the cues, the screen choice of the outputs, the preview and full screen, and the **Create a game panel** button when the project has no panel. The padlock in the bar reminds you of this. To change the graph, the mapping or MIDI learn, go back to the editor with F10.
 
 ## A typical concert
 
@@ -122,15 +146,15 @@ What stays allowed: playing the widgets (faders, buttons, XY, preset pads, cue G
 
 1. Build the scene: the nodes, the outputs (see [Output and performance](../sortie-performance/)).
 2. Capture your presets in **Presets and cues**, then build the cue list with **+ Cue**.
-3. Build a panel with the widgets you need, and the preset pads.
+3. Build your panels with the widgets you need, and the preset pads. If the project has no panel, the view offers the game panel.
 4. Connect the controller and learn the controls: the pads, GO, the useful faders.
 5. Save the project.
 
 **On the day, on site.**
 
 1. Connect the projector, then set the **Screen Output** node to its screen and go fullscreen (**F11**).
-2. Check that the rate stays steady in the toolbar, and the GPU cost in the performance view.
-3. Open the performance view (**F10**), and choose the output to show in the preview.
+2. Open the performance view (**F10**). Check in the bar that the frame rate (fps) stays steady, and watch the GPU cost.
+3. If the project has several outputs, choose the one to show in the **Output** list.
 4. Try a few pads and GO, then go back to black (**B**) to check the fade.
 
 **During the set.**
@@ -138,7 +162,7 @@ What stays allowed: playing the widgets (faders, buttons, XY, preset pads, cue G
 - Move forward with **Space** or with the GO of your controller. Go back with **Backspace** if needed.
 - Trigger a precise state with the pads (keys **1** to **9**, or your controller).
 - Use **B** for cuts and silences, and **Cut** for a hard cut.
-- Do not change the graph or MIDI learn during the set: they are locked. Settings are played directly in the panel, in play mode.
+- Do not change the graph or MIDI learn during the set: they are locked. Settings are played directly in the panels, in play mode.
 
 **After the set.** Go back to the editor with **F10** and save the project.
 
