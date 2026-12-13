@@ -144,21 +144,23 @@ fn visible_points(series: &Series, columns: f32) -> Vec<(f32, f32)> {
 pub fn draw(ui: &mut egui::Ui, size: Vec2, series: &[(String, Series)], now: f32, scale: f32) {
     let (area, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let p = ui.painter_at(area.expand(scale));
-    p.rect_filled(area, 3.0 * scale, theme::BACKGROUND_HOLLOW);
+    p.rect_filled(area, theme::RADIUS_SMALL as f32 * scale, theme::BACKGROUND_HOLLOW);
     let (min, max) = bounds(series);
     let to_screen = |t: f32, v: f32| -> Pos2 {
         let x = area.right() - (now - t) / WINDOW * area.width();
-        let y = area.bottom() - 3.0 * scale - (v - min) / (max - min) * (area.height() - 6.0 * scale);
+        // A margin above and below so that the extremes are not drawn on the edges.
+        let margin = theme::SPACE_XS * scale;
+        let y = area.bottom() - margin - (v - min) / (max - min) * (area.height() - 2.0 * margin);
         pos2(x, y)
     };
     // Reference lines: zero (if within the range) and four very discreet graduations.
     for i in 1..4 {
         let y = area.top() + area.height() * i as f32 / 4.0;
-        p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(scale * 0.6, theme::GRID));
+        p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(theme::STROKE * scale, theme::GRID));
     }
     if min < 0.0 && max > 0.0 {
         let y = to_screen(now, 0.0).y;
-        p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(scale, Color32::from_gray(70)));
+        p.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(theme::STROKE * scale, Color32::from_gray(70)));
     }
     // Width of the plot in physical pixels, zoom of the node layer included.
     let zoom = ui.ctx().layer_transform_to_global(ui.layer_id()).map_or(1.0, |t| t.scaling);
@@ -166,7 +168,7 @@ pub fn draw(ui: &mut egui::Ui, size: Vec2, series: &[(String, Series)], now: f32
     for (i, (_, s)) in series.iter().enumerate() {
         let points: Vec<Pos2> = visible_points(s, columns).into_iter().map(|(t, v)| to_screen(t, v)).collect();
         if points.len() >= 2 {
-            p.add(egui::Shape::line(points, Stroke::new(1.6 * scale, COLORS[i % COLORS.len()])));
+            p.add(egui::Shape::line(points, Stroke::new(theme::STROKE_ACCENT * scale, COLORS[i % COLORS.len()])));
         }
     }
     // No outline: the plot is a recessed surface, the node card around it is the only frame.
@@ -175,7 +177,7 @@ pub fn draw(ui: &mut egui::Ui, size: Vec2, series: &[(String, Series)], now: f32
     let displayed = series.len().min(LEGEND_MAX);
     let columns = if series.len() <= 4 { 1 } else { 2 };
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let height = ui.fonts_mut(|f| f.row_height(&font)) + 2.0 * scale;
+    let height = ui.fonts_mut(|f| f.row_height(&font)) + theme::SPACE_2XS * scale;
     let gap = theme::SPACE_S * scale;
     let width_cell = (size.x - gap * (columns - 1) as f32) / columns as f32;
     let lines = displayed.div_ceil(columns);

@@ -287,7 +287,7 @@ pub fn title_section(ui: &mut egui::Ui, text: &str) {
             .strong()
             .color(TEXT_SOFT),
     );
-    ui.add_space(1.0);
+    ui.add_space(SPACE_2XS);
 }
 
 /// Size of an icon: that of the current text (follows the editor zoom).
@@ -545,6 +545,10 @@ pub const NOTE_TEXT: f32 = TEXT_BODY;
 pub const FRAME_TITLE: f32 = TEXT_HEADING;
 /// Inner margin of a note, and margin of a frame title in its band (graph units).
 pub const COMMENT_PADDING: f32 = SPACE_M;
+/// Side of a colour swatch in the edit window of a note or a frame.
+pub const COMMENT_SWATCH: f32 = SPACE_XL + SPACE_XS;
+/// Rows of the text field of a note in its edit window.
+pub const COMMENT_TEXT_ROWS: usize = 5;
 
 /// Readable text colour on a comment of colour `fill`: dark on a light colour, light on a dark one.
 pub fn text_on(fill: Color32) -> Color32 {
@@ -808,6 +812,8 @@ pub const FIELD_NUMBER_WIDTH: f32 = SPACE_2XL * 3.0;
 pub const DIALOG_FIELD_WIDTH: f32 = SPACE_2XL * 10.0;
 /// Width of the node search popup (Tab): that of its search field (`view::menu_add`).
 pub const SEARCH_POPUP_WIDTH: f32 = SPACE_2XL * 10.0;
+/// Greatest height of the node list of the search popup (Tab), before it scrolls.
+pub const SEARCH_LIST_HEIGHT: f32 = LIST_ROW * 12.0;
 /// Width of a drop-down list in a form row (fade curve, size presets).
 pub const FIELD_CHOICE_WIDTH: f32 = SPACE_2XL * 5.0;
 /// Height of the compile errors list under a code editor.

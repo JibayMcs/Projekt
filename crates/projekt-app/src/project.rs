@@ -57,14 +57,17 @@ impl Project {
         Ok(())
     }
 
-    /// Modified since the last save? Compared on content (nodes and links): undoing back to
-    /// the saved state makes a project unmodified. The revision is only a shortcut
-    /// (same revision, same content).
+    /// Modified since the last save? Compared on content (nodes, links, notes and frames,
+    /// control panels, presets and cues): undoing back to the saved state makes a project
+    /// unmodified. The revision is only a shortcut (same revision, same content).
     pub fn modified(&self) -> bool {
         let g = self.history.graph();
         g.revision() != self.revision_saved
             && !(g.nodes().eq(self.saved.nodes())
                 && g.links().eq(self.saved.links())
+                && g.comments().eq(self.saved.comments())
+                && g.panels() == self.saved.panels()
+                && g.show() == self.saved.show()
                 && g.resolution() == self.saved.resolution()
                 && g.ableton() == self.saved.ableton())
     }
@@ -521,5 +524,39 @@ mod tests {
         assert!(current.modified(), "the edit is in the scene");
         assert!(!main.as_ref().unwrap().modified(), "not in the main project");
         assert_eq!(current.path, Some(folder.join("scenes/intro.projekt")), "saving writes the scene");
+    }
+
+    #[test]
+    fn added_note_makes_the_project_modified() {
+        use projekt_graph::{Comment, CommentKind};
+        let mut p = Project::empty();
+        assert!(!p.modified());
+        p.history.apply(Command::AddComment { comment: Comment::new(CommentKind::Note, [0.0, 0.0], [200.0, 80.0]) }).unwrap();
+        assert!(p.modified(), "a note added must ask before being discarded");
+        p.history.undo().unwrap();
+        assert!(!p.modified(), "undoing back to the saved state");
+    }
+
+    #[test]
+    fn edited_frame_makes_the_project_modified() {
+        use projekt_graph::{Comment, CommentKind};
+        let d = temp_folder("frame");
+        let path = d.join("a.projekt");
+        let mut p = Project::empty();
+        p.history.apply(Command::AddComment { comment: Comment::new(CommentKind::Frame, [0.0, 0.0], [400.0, 300.0]) }).unwrap();
+        p.save_under(&path).unwrap();
+        assert!(!p.modified());
+        let mut c = p.history.graph().comments().next().unwrap().clone();
+        c.title = "Intro".into();
+        p.history.apply(Command::UpdateComment { comment: c }).unwrap();
+        assert!(p.modified(), "a renamed frame");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn added_panel_makes_the_project_modified() {
+        let mut p = Project::empty();
+        p.history.apply(Command::AddPanel { panel: projekt_graph::Panel::new("Live", 4) }).unwrap();
+        assert!(p.modified(), "a control panel added");
     }
 }

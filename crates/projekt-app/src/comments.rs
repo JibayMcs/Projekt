@@ -2,7 +2,7 @@
 //! and editing. Each change is a `Command` applied by the `History`; a moved frame
 //! takes along, in the same batch, the nodes it groups.
 
-use egui::{Align2, Color32, FontId, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind, emath::TSTransform, pos2, vec2};
+use egui::{Color32, FontId, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind, emath::TSTransform, pos2, vec2};
 use projekt_graph::{Command, CommentId, Comment, CommentKind, History, NodeId};
 
 use crate::sync::{self, apply};
@@ -231,24 +231,25 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
     let Some(e) = &mut state.edit else { return vec![] };
     let (mut apply_, mut undo, mut delete) = (false, false, false);
     let title = if e.kind == CommentKind::Note { projekt_i18n::t!("comments.edit.note_title") } else { projekt_i18n::t!("comments.edit.frame_title") };
-    egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+    let shown = theme::Floating::dialog(("comment-edit", e.id.0), title).show(ctx, |ui| {
         if e.kind == CommentKind::Frame {
             ui.label(projekt_i18n::t!("comments.edit.frame_name"));
-            let r = ui.add(egui::TextEdit::singleline(&mut e.title).margin(crate::theme::FIELD_MARGIN).desired_width(320.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut e.title).margin(theme::FIELD_MARGIN).desired_width(ui.available_width()));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 apply_ = true;
             }
         } else {
             ui.label(projekt_i18n::t!("comments.edit.note_text"));
-            ui.add(egui::TextEdit::multiline(&mut e.text).desired_width(320.0).desired_rows(5));
+            ui.add(egui::TextEdit::multiline(&mut e.text).margin(theme::FIELD_MARGIN).desired_width(ui.available_width()).desired_rows(theme::COMMENT_TEXT_ROWS));
         }
+        ui.add_space(theme::SPACE_S);
         ui.label(projekt_i18n::t!("comments.edit.color"));
         ui.horizontal(|ui| {
             for c in PALETTE {
-                let (r, rep) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
-                ui.painter().rect_filled(r, 3.0, color(c, 255));
+                let (r, rep) = ui.allocate_exact_size(vec2(theme::COMMENT_SWATCH, theme::COMMENT_SWATCH), Sense::click());
+                ui.painter().rect_filled(r, theme::RADIUS_SMALL, color(c, 255));
                 if e.color == c {
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(2.0, Color32::WHITE), StrokeKind::Outside);
+                    ui.painter().rect_stroke(r, theme::RADIUS_SMALL, theme::stroke(theme::STROKE_STRONG, theme::TEXT_HEADER), StrokeKind::Outside);
                 }
                 if rep.clicked() {
                     e.color = c;
@@ -259,12 +260,14 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
                 e.color = c.to_srgba_unmultiplied();
             }
         });
-        ui.horizontal(|ui| {
-            apply_ |= ui.button(projekt_i18n::t!("comments.edit.apply")).clicked();
-            undo = ui.button(projekt_i18n::t!("comments.edit.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        // Validation rightmost, then cancel, the destructive action leftmost.
+        theme::window_actions(ui, |ui| {
+            apply_ |= theme::button_primary(ui, true, &projekt_i18n::t!("comments.edit.apply")).clicked();
+            undo = ui.button(projekt_i18n::t!("comments.edit.cancel")).clicked();
             delete = ui.button(projekt_i18n::t!("comments.edit.delete")).clicked();
         });
     });
+    undo |= shown.closed;
     let mut errors = vec![];
     let Some(e) = state.edit.as_ref() else { return errors };
     let id = e.id;

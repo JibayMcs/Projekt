@@ -3636,8 +3636,8 @@ impl App {
         }
     }
 
-    /// Node search opened by Tab or Shift+A, at the pointer position. Below the node types, the
-    /// actions of the former graph menu (paste, select all, arrange, notes, frames...).
+    /// Node search opened by Tab or Shift+A, at the pointer position. Below the node types, a
+    /// note or a frame to add at the pointer (see `menu_extra`).
     fn search_tab(&mut self, ctx: &egui::Context) {
         let mut add: Option<(String, Pos2)> = None;
         let mut extra: Option<(CommentKind, Pos2)> = None;
@@ -3916,7 +3916,7 @@ fn tree_icon(ui: &egui::Ui, g: &Graph, id: NodeId, rect: Rect, depth: usize, fol
         let side = theme::SPACE_M + theme::SPACE_2XS;
         let r = Rect::from_center_size(icon, vec2(side, side));
         p.rect_stroke(r, egui::CornerRadius::same(theme::RADIUS_SMALL / 2), theme::stroke(theme::STROKE_ACCENT, theme::TEXT_SOFT), egui::StrokeKind::Inside);
-        p.rect_filled(r.shrink(theme::SPACE_XS - theme::STROKE), egui::CornerRadius::same(1), theme::TEXT_SOFT);
+        p.rect_filled(r.shrink(theme::SPACE_XS - theme::STROKE), egui::CornerRadius::same(theme::RADIUS_SMALL / 4), theme::TEXT_SOFT);
     } else if let Some(def) = g.node(id).and_then(|n| registry().get(&n.kind)) {
         p.circle_filled(icon, theme::LIST_DOT / 2.0, theme::color_category(theme::category(&def.id, &def.category)));
     }
