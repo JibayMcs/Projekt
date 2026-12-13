@@ -292,6 +292,22 @@ pub fn cue_texts(go: bool, current: Option<usize>, names: &[String]) -> CueTexts
     CueTexts { name, position }
 }
 
+/// Title of a GO or back button: its glyph and the widget's own name, fitted to `area` as
+/// [`face_label`] would; the bare glyph only when the name does not fit even at the smallest size.
+pub fn cue_button_title(glyph: &str, caption: &str, area: Rect, size: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
+    let title = format!("{glyph} {caption}");
+    let (width, ideal, lines) = face_fit(area, size);
+    if fit_label_cached(&title, width, area.height(), ideal, MIN_FONT, lines, measure).truncated { glyph.to_string() } else { title }
+}
+
+/// Legend kept on a widget whose target is gone or not chosen, next to the warning: its caption,
+/// for the widgets that write it on their face (the others keep it in their header).
+pub fn missing_legend(w: &Widget, r: &Resolved) -> Option<String> {
+    let on_face = matches!(w.kind, WidgetKind::Button | WidgetKind::Toggle | WidgetKind::PresetPad);
+    let legend = caption(w, r);
+    (on_face && !legend.is_empty()).then_some(legend)
+}
+
 /// How a widget is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -348,7 +364,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     let play = d.mode == Mode::Play && usable == Usability::Ready;
     let sense = if play { Sense::click_and_drag() } else { Sense::hover() };
     let id = egui::Id::unique(("panel-widget", w.id.0));
-    let mut resp = ui.interact(rect, id, sense);
+    let resp = ui.interact(rect, id, sense);
     // One tooltip: the reason why the widget is unavailable, then the full label when it is cut.
     let reason = if d.mode == Mode::Play { why_not(usable) } else { None };
 
@@ -402,6 +418,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     let value_row = if horizontal { 0.0 } else { size + 6.0 };
     let body = Rect::from_min_max(rect.min + vec2(8.0, caption_height), rect.max - vec2(8.0, 6.0));
 
+    let legend = missing_legend(w, r);
     let mut out = Outcome::None;
     let info = r.param.as_ref();
     let fine = d.fine;
@@ -409,7 +426,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         WidgetKind::Fader | WidgetKind::FaderHorizontal => {
             let vertical = w.kind == WidgetKind::Fader;
             let Some(info) = info else {
-                return (draw_missing(&p, rect, usable, size), resp);
+                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
             };
             let (min, max) = info.range;
             let x = values::scalar(&info.shown, info.component).unwrap_or(min);
@@ -465,7 +482,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         }
         WidgetKind::Knob => {
             let Some(info) = info else {
-                return (draw_missing(&p, rect, usable, size), resp);
+                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
             };
             let (min, max) = info.range;
             let x = values::scalar(&info.shown, info.component).unwrap_or(min);
@@ -494,7 +511,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         }
         WidgetKind::Xy => {
             let Some(info) = info else {
-                return (draw_missing(&p, rect, usable, size), resp);
+                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
             };
             let (min, max) = info.range;
             let v = values::xy(&info.shown).unwrap_or([min, min]);
@@ -525,7 +542,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         }
         WidgetKind::Button | WidgetKind::Toggle => {
             let Some(info) = info else {
-                return (draw_missing(&p, rect, usable, size), resp);
+                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
             };
             let on = values::scalar(&info.shown, info.component).is_some_and(|x| x >= 0.5);
             let pressed = play && resp.is_pointer_button_down_on();
@@ -567,7 +584,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
         }
         WidgetKind::PresetPad => {
             if r.status == TargetStatus::Missing || w.target.is_none() {
-                return (draw_missing(&p, rect, usable, size), resp);
+                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
             }
             let face = Rect::from_min_max(body.min + vec2(0.0, 2.0), body.max - vec2(0.0, 2.0));
             p.rect_filled(
@@ -591,22 +608,24 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             let texts = cue_texts(go, d.cues.current, d.cue_names);
             let ink = dim(if go { Color32::BLACK } else { text_color });
             let glyph = if go { egui_phosphor::regular::PLAY } else { egui_phosphor::regular::SKIP_BACK };
-            // The title falls back to the bare glyph when the cell is too narrow for its words.
-            let title = format!("{glyph} {caption}");
-            let title = if measure(&title, MIN_FONT) <= face.width() - 10.0 { title } else { glyph.to_string() };
-            let tall = face.height() >= 64.0;
+            // The widget's own name first; below it, smaller, the cue it leads to, then the
+            // position in the list, each only when the face is tall enough for it.
             let mut area = face.shrink2(vec2(2.0, 2.0));
-            if tall {
-                let f = fit_label_cached(&title, (area.width() - 4.0).max(8.0), area.height(), size * 0.85, MIN_FONT, 1, &measure);
-                p.text(area.center_top() + vec2(0.0, 2.0), Align2::CENTER_TOP, &f.text, FontId::proportional(f.size), ink.gamma_multiply(0.85));
-                area.min.y += f.size + 6.0;
+            let small = (size * 0.75).max(MIN_FONT);
+            if let Some(position) = texts.position.as_ref().filter(|_| area.height() >= 64.0) {
+                p.text(area.center_bottom() - vec2(0.0, 2.0), Align2::CENTER_BOTTOM, position, FontId::proportional(small), ink.gamma_multiply(0.75));
+                area.max.y -= small * 1.2 + 2.0;
             }
-            if let Some(position) = texts.position.as_ref().filter(|_| face.height() >= 50.0) {
-                p.text(area.center_bottom() - vec2(0.0, 2.0), Align2::CENTER_BOTTOM, position, FontId::proportional(size * 0.8), ink.gamma_multiply(0.85));
-                area.max.y -= size * 0.8 + 4.0;
+            if area.height() >= 40.0 {
+                let f = fit_label_cached(&texts.name, (area.width() - 4.0).max(8.0), area.height(), small, MIN_FONT, 1, &measure);
+                if f.truncated {
+                    tip = Some(texts.name.clone());
+                }
+                p.text(area.center_bottom() - vec2(0.0, 2.0), Align2::CENTER_BOTTOM, &f.text, FontId::proportional(f.size), ink.gamma_multiply(0.85));
+                area.max.y -= f.size * 1.2 + 2.0;
             }
-            let name = if tall { texts.name } else { format!("{glyph} {}", texts.name) };
-            face_label(&p, &measure, area, &name, size, ink, &mut tip);
+            let title = cue_button_title(glyph, &caption, area, size, &measure);
+            face_label(&p, &measure, area, &title, size, ink, &mut tip);
             if play && resp.clicked() {
                 out = Outcome::Fire;
             }
@@ -629,9 +648,14 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
             p.text(rect.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), accent);
         }
     }
+    finish(out, resp, reason, tip)
+}
+
+/// Adds the hover text of a widget (why it cannot be played, then its full name when it is cut).
+fn finish(out: Outcome, mut resp: Response, reason: Option<String>, tip: Option<String>) -> (Outcome, Response) {
     let hover = match (reason, tip) {
         (Some(r), Some(full)) => Some(format!("{r}\n{full}")),
-        (Some(r), None) => Some(r.to_string()),
+        (Some(r), None) => Some(r),
         (None, full) => full,
     };
     if let Some(text) = hover {
@@ -656,13 +680,19 @@ fn value_width(measure: &dyn Fn(&str, f32) -> f32, info: Option<&ParamInfo>, siz
 /// Writes a name centred on a face, fitted to it (shrunk, then on two lines); `tip` gets the
 /// full name when it had to be cut.
 fn face_label(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, area: Rect, text: &str, size: f32, ink: Color32, tip: &mut Option<String>) {
-    let ideal = (size * 1.1).clamp(12.0, 20.0);
-    let lines = if area.height() >= MIN_FONT * 2.6 { 2 } else { 1 };
-    let f = fit_label_cached(text, (area.width() - 4.0).max(8.0), area.height(), ideal, MIN_FONT, lines, measure);
+    let (width, ideal, lines) = face_fit(area, size);
+    let f = fit_label_cached(text, width, area.height(), ideal, MIN_FONT, lines, measure);
     if f.truncated {
         *tip = Some(text.to_string());
     }
     p.text(area.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), ink);
+}
+
+/// Width, ideal font size and most lines of a name written on a face (see [`face_label`]).
+fn face_fit(area: Rect, size: f32) -> (f32, f32, usize) {
+    let ideal = (size * 1.1).clamp(12.0, 20.0);
+    let lines = if area.height() >= MIN_FONT * 2.6 { 2 } else { 1 };
+    ((area.width() - 4.0).max(8.0), ideal, lines)
 }
 
 /// Value at the bottom of a widget; `now` is the value being dragged, if any.
@@ -681,10 +711,21 @@ fn fmt_value(info: &ParamInfo, dragged: Option<f32>) -> String {
     }
 }
 
-/// An orphan or unbound widget: dimmed, with a warning sign.
-fn draw_missing(p: &egui::Painter, rect: Rect, usable: Usability, size: f32) -> Outcome {
+/// An orphan or unbound widget: dimmed, with a warning sign, and its legend under it when it
+/// writes its name on its face (see [`missing_legend`]).
+fn draw_missing(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, rect: Rect, usable: Usability, size: f32, legend: Option<&str>, tip: &mut Option<String>) -> Outcome {
     let glyph = if usable == Usability::Missing { egui_phosphor::regular::WARNING } else { egui_phosphor::regular::LINK_BREAK };
-    p.text(rect.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(size * 1.8), theme::WARNING.gamma_multiply(0.7));
+    let warning = FontId::proportional(size * 1.8);
+    let color = theme::WARNING.gamma_multiply(0.7);
+    let Some(legend) = legend.filter(|_| rect.height() >= size * 1.8 + MIN_FONT * 1.4 + 8.0) else {
+        p.text(rect.center(), Align2::CENTER_CENTER, glyph, warning, color);
+        return Outcome::None;
+    };
+    let face = rect.shrink2(vec2(6.0, 4.0));
+    let split = face.top() + face.height() * 0.45;
+    p.text(pos2(face.center().x, split), Align2::CENTER_BOTTOM, glyph, warning, color);
+    let area = Rect::from_min_max(pos2(face.left(), split + 2.0), face.max);
+    face_label(p, measure, area, legend, size * 0.85, theme::TEXT_SOFT, tip);
     Outcome::None
 }
 
@@ -822,5 +863,35 @@ mod tests {
         for text in [&go.position, &back.position].into_iter().flatten() {
             assert!(!text.starts_with('-'), "never a bare -/4");
         }
+    }
+
+    #[test]
+    fn a_widget_whose_target_is_gone_keeps_its_legend() {
+        let gone = Resolved { status: TargetStatus::Missing, param: None, preset: None, preset_id: None };
+        for kind in [WidgetKind::Button, WidgetKind::Toggle, WidgetKind::PresetPad] {
+            let mut w = Widget::new(kind, [0, 0]);
+            w.label = "Strobe".into();
+            assert_eq!(missing_legend(&w, &gone).as_deref(), Some("Strobe"), "{kind:?}");
+            w.label.clear();
+            assert_eq!(missing_legend(&w, &gone), Some(t!("panels.default.unbound")), "{kind:?} without a label says it has no target");
+        }
+        // A fader keeps its name in its header: nothing more on its face.
+        let mut fader = Widget::new(WidgetKind::Fader, [0, 0]);
+        fader.label = "Speed".into();
+        assert_eq!(missing_legend(&fader, &gone), None);
+    }
+
+    #[test]
+    fn go_and_back_show_their_own_label_first() {
+        let glyph = egui_phosphor::regular::SKIP_BACK;
+        // Room enough: the glyph and the widget's label.
+        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(160.0, 40.0));
+        assert_eq!(cue_button_title(glyph, "RETOUR", wide, 16.0, &measure), format!("{glyph} RETOUR"));
+        // A long label wraps rather than giving way.
+        let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(70.0, 60.0));
+        assert_eq!(cue_button_title(glyph, "Retour au debut", tall, 16.0, &measure), format!("{glyph} Retour au debut"));
+        // Nothing fits: the bare glyph.
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(30.0, 20.0));
+        assert_eq!(cue_button_title(glyph, "RETOUR", narrow, 16.0, &measure), glyph);
     }
 }

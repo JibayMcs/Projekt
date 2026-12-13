@@ -217,7 +217,11 @@ impl PerformanceView {
     }
 
     /// Plays an action of the view (keyboard or buttons); the view toggle is the application's.
-    pub fn run(&mut self, action: Action, history: &mut History, cues: &mut CuePanel, panels: &mut PanelsWindow, black: f32) -> Result<(), String> {
+    /// The pad lit in the panels follows the preset fading in (see [`CuePlayer::fading_preset`]),
+    /// whatever started the fade: nothing to light here.
+    ///
+    /// [`CuePlayer::fading_preset`]: projekt_engine::cues::CuePlayer::fading_preset
+    pub fn run(&mut self, action: Action, history: &mut History, cues: &mut CuePanel, black: f32) -> Result<(), String> {
         match action {
             Action::Toggle => Ok(()),
             Action::Go => {
@@ -229,10 +233,7 @@ impl PerformanceView {
             Action::Pad(i) => {
                 let Some(id) = history.graph().show().presets().get(i).map(|p| p.id) else { return Ok(()) };
                 let (fade, curve) = values::pad_fade(history.graph().show().cues(), id);
-                cues.trigger(history, CueAction::Recall { preset: id, fade, curve })?;
-                // The pad of the panels lights up as it does on a click.
-                panels.light(id);
-                Ok(())
+                cues.trigger(history, CueAction::Recall { preset: id, fade, curve }).map(|_| ())
             }
             Action::Black => {
                 self.goal = Some(next_black_goal(black, self.goal));
@@ -266,7 +267,7 @@ impl PerformanceView {
         }
         ui.scope_builder(UiBuilder::new().max_rect(regions.panels), |ui| self.panels_area(ui, env, &mut out));
         for a in asked {
-            if let Err(e) = self.run(a, env.history, env.cues, env.panels, *env.black) {
+            if let Err(e) = self.run(a, env.history, env.cues, *env.black) {
                 out.errors.push(e);
             }
         }
@@ -530,7 +531,7 @@ mod tests {
         let mut history = History::new(Graph::new());
         let mut cues = CuePanel::default();
         let mut black = 0.0;
-        view.run(Action::Black, &mut history, &mut cues, &mut PanelsWindow::default(), black).unwrap();
+        view.run(Action::Black, &mut history, &mut cues, black).unwrap();
         assert!(view.animating());
         let t0 = Instant::now();
         view.tick(t0, &mut black);
@@ -575,12 +576,11 @@ mod tests {
     fn a_pad_key_beyond_the_presets_does_nothing() {
         let mut h = history_with_presets(&["A", "B"]);
         let mut cues = CuePanel::default();
-        let mut panels = PanelsWindow::default();
         let mut view = PerformanceView::default();
         let revision = h.graph().revision();
-        view.run(Action::Pad(5), &mut h, &mut cues, &mut panels, 0.0).unwrap();
+        view.run(Action::Pad(5), &mut h, &mut cues, 0.0).unwrap();
         assert_eq!(h.graph().revision(), revision);
-        assert_eq!(panels.lit_for_test(), None, "no pad lit");
+        assert_eq!(cues.player.fading_preset(), None, "no pad lit");
     }
 
     #[test]
@@ -597,11 +597,49 @@ mod tests {
         assert_eq!(modulo(&h), Some(ParamValue::Int(3)));
 
         let mut cues = CuePanel::default();
-        let mut panels = PanelsWindow::default();
         let mut view = PerformanceView::default();
-        view.run(Action::Pad(1), &mut h, &mut cues, &mut panels, 0.0).unwrap();
+        view.run(Action::Pad(1), &mut h, &mut cues, 0.0).unwrap();
         assert_eq!(modulo(&h), Some(ParamValue::Int(7)), "key 2 recalls preset 2");
-        assert_eq!(panels.lit_for_test(), Some(PresetId(2)), "its pad lights up while it fades");
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "its pad lights up while it fades");
+    }
+
+    /// Two presets A (modulo 0) and B (modulo 7), the cue list B then A with fades, the live value
+    /// at 3.
+    fn history_with_cues() -> History {
+        let mut h = History::new(Graph::new());
+        let n = h.apply(Command::AddNode { kind: "channels.counter".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let set = |h: &mut History, value: i32| h.apply(Command::SetParam { node: n, param: "modulo".into(), value: ParamValue::Int(value) }).unwrap();
+        h.apply(Command::CapturePreset { name: "A".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 7);
+        h.apply(Command::CapturePreset { name: "B".into(), nodes: vec![n] }).unwrap();
+        set(&mut h, 3);
+        let cues = vec![Cue::new(PresetId(2), 5.0, FadeCurve::Linear), Cue::new(PresetId(1), 5.0, FadeCurve::Linear)];
+        h.apply(Command::SetCues { cues }).unwrap();
+        h
+    }
+
+    #[test]
+    fn go_lights_the_pad_of_the_preset_it_fades_to() {
+        let mut h = history_with_cues();
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
+        view.run(Action::Go, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "GO to the first cue lights the pad of B");
+        view.run(Action::Go, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(1)), "the next GO lights the pad of A");
+        view.run(Action::Back, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "back lights the pad of B again");
+    }
+
+    #[test]
+    fn a_go_after_a_recall_lights_the_pad_of_the_go() {
+        let mut h = history_with_cues();
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
+        view.run(Action::Pad(0), &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(1)), "key 1 lights the pad of A");
+        view.run(Action::Go, &mut h, &mut cues, 0.0).unwrap();
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(2)), "the GO to B takes the light from A");
     }
 
     #[test]
@@ -634,5 +672,27 @@ mod tests {
         view.output = Some(NodeId(9));
         assert_eq!(view.shown_output(&outputs), Some(NodeId(1)));
         assert_eq!(view.shown_output(&[]), None);
+    }
+
+    #[test]
+    fn each_pad_of_the_game_panel_sits_in_its_cell_and_lights_with_its_key() {
+        let mut h = history_with_cues();
+        h.apply(game_panel_command(h.graph())).unwrap();
+        let presets: Vec<PresetId> = h.graph().show().presets().iter().map(|p| p.id).collect();
+        let panel = h.graph().panels()[0].clone();
+        let pads: Vec<_> = panel.widgets.iter().filter(|w| w.kind == projekt_graph::WidgetKind::PresetPad).collect();
+        assert_eq!(pads.len(), presets.len(), "one pad per preset");
+        let mut cues = CuePanel::default();
+        let mut view = PerformanceView::default();
+        for (i, (pad, preset)) in pads.iter().zip(&presets).enumerate() {
+            assert_eq!(pad.target, Some(projekt_graph::WidgetTarget::Preset { preset: *preset }), "pad {i} plays preset {i}");
+            assert_eq!(pad.cell, [(i as u32 % 4) * 2, (i as u32 / 4) * 2], "pad {i} in project order");
+            // Key i+1 recalls the preset of pad i: that pad is the one lit.
+            view.run(Action::Pad(i), &mut h, &mut cues, 0.0).unwrap();
+            assert_eq!(cues.player.fading_preset(), Some(*preset), "key {} lights pad {i}", i + 1);
+        }
+        let row = presets.len().div_ceil(4) as u32 * 2;
+        let tail: Vec<_> = panel.widgets.iter().skip(pads.len()).map(|w| (w.kind, w.cell)).collect();
+        assert_eq!(tail, vec![(projekt_graph::WidgetKind::CueBack, [0, row]), (projekt_graph::WidgetKind::CueGo, [2, row])], "back and GO under the pads");
     }
 }

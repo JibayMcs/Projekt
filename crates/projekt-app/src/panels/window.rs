@@ -9,7 +9,7 @@
 use egui::{Align, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportCommand, ViewportId, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueAction;
-use projekt_graph::{Command, Graph, History, MidiTrigger, NodeId, Panel, PanelId, ParamKind, PresetId, Widget, WidgetId, WidgetKind, WidgetTarget, registry};
+use projekt_graph::{Command, Graph, History, MidiTrigger, NodeId, Panel, PanelId, ParamKind, Widget, WidgetId, WidgetKind, WidgetTarget, registry};
 use projekt_i18n::t;
 
 use super::midi::{self, Triggers};
@@ -99,8 +99,6 @@ pub struct PanelsWindow {
     /// The held button was drawn in Play mode this frame (else it is released at the next frame).
     held_seen: bool,
     press_serial: u64,
-    /// Preset whose pad lights up while it fades in.
-    lit: Option<PresetId>,
     triggers: Triggers,
     add_request: Option<AddRequest>,
 }
@@ -118,7 +116,6 @@ impl Default for PanelsWindow {
             held: None,
             held_seen: false,
             press_serial: 0,
-            lit: None,
             triggers: Triggers::default(),
             add_request: None,
         }
@@ -245,17 +242,6 @@ impl PanelsWindow {
         self.add_request = Some(AddRequest { node, param, pos, frame: ctx.cumulative_frame_nr() });
     }
 
-    /// True while a pad is lit (a fade runs): keep drawing frames.
-    pub fn animating(&self) -> bool {
-        self.lit.is_some()
-    }
-
-    /// Lights the pad of `preset` while its fade runs (a click, a MIDI control, a key of the
-    /// performance view): the same pad whatever asked for the recall.
-    pub fn light(&mut self, preset: PresetId) {
-        self.lit = Some(preset);
-    }
-
     /// The panel shown: the selected one, else the first.
     fn current<'g>(&self, g: &'g Graph) -> Option<&'g Panel> {
         self.selected.and_then(|id| g.panel(id)).or_else(|| g.panels().first())
@@ -304,9 +290,6 @@ impl PanelsWindow {
                 }
             }
         }
-        if !cues.player.fading() {
-            self.lit = None;
-        }
         errors
     }
 
@@ -335,7 +318,6 @@ impl PanelsWindow {
             (WidgetKind::PresetPad, Some(WidgetTarget::Preset { preset })) => {
                 let (fade, curve) = values::pad_fade(history.graph().show().cues(), *preset);
                 cues.trigger(history, CueAction::Recall { preset: *preset, fade, curve })?;
-                self.light(*preset);
             }
             (WidgetKind::CueGo, _) => {
                 cues.trigger(history, CueAction::Next)?;
@@ -504,11 +486,6 @@ impl PanelsWindow {
     #[cfg(test)]
     pub fn triggers_for_test(&mut self) -> &mut Triggers {
         &mut self.triggers
-    }
-
-    #[cfg(test)]
-    pub fn lit_for_test(&self) -> Option<PresetId> {
-        self.lit
     }
 
     /// Leaves the edit mode (the performance view locks it).
@@ -777,6 +754,7 @@ impl PanelsWindow {
         let rows = (grid::rows_used(&panel.widgets) + extra).max(if self.edit { 4 } else { 2 });
         let fine = ui.input(|i| i.modifiers.shift);
         let status = env.cues.player.status(g);
+        let fading = env.cues.player.fading_preset();
         let cue_names: Vec<String> = (0..g.show().cues().len()).filter_map(|i| crate::performance_view::cue_title(g, i)).collect();
         let resolved: Vec<Resolved> = panel.widgets.iter().map(|w| play::resolve(g, Some(env.engine), w)).collect();
         let max_height = if self.edit { (ui.available_height() - 170.0).max(160.0) } else { ui.available_height() };
@@ -795,7 +773,8 @@ impl PanelsWindow {
                 }
                 for (w, r) in panel.widgets.iter().zip(&resolved) {
                     let rect = cell_rect(origin, w.cell, w.span, size);
-                    let lit = matches!((&w.target, self.lit), (Some(WidgetTarget::Preset { preset }), Some(l)) if *preset == l);
+                    // The pad lit is the one of the preset fading in, whatever asked for it.
+                    let lit = matches!((&w.target, fading), (Some(WidgetTarget::Preset { preset }), Some(l)) if *preset == l);
                     let mode = if self.edit { Mode::Display } else { Mode::Play };
                     let d = Draw { w, r, mode, lit, cues: status, cue_names: &cue_names, fine };
                     let (outcome, resp) = play::draw(ui, rect, &d, &mut self.held);
@@ -821,7 +800,7 @@ impl PanelsWindow {
                 }
             });
         });
-        if self.lit.is_some() || self.triggers.learning.is_some() || env.learn.is_waiting() {
+        if fading.is_some() || self.triggers.learning.is_some() || env.learn.is_waiting() {
             ui.ctx().request_repaint();
         }
     }
@@ -1093,7 +1072,7 @@ fn grid_width(size: f32, columns: u32) -> f32 {
 mod tests {
     use super::*;
     use egui::pos2;
-    use projekt_graph::ParamValue;
+    use projekt_graph::{ParamValue, PresetId};
 
     fn add_node(h: &mut History, kind: &str) -> NodeId {
         h.apply(Command::AddNode { kind: kind.into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap()
@@ -1225,7 +1204,7 @@ mod tests {
         let mut cues = CuePanel::default();
         window.fire(&mut h, &mut cues, PanelId(1), WidgetId(1)).unwrap();
         assert_eq!(h.graph().node(n).unwrap().params["modulo"], ParamValue::Int(8), "the preset is recalled");
-        assert_eq!(window.lit, Some(PresetId(1)));
+        assert_eq!(cues.player.fading_preset(), Some(PresetId(1)), "its pad lights up");
         assert!(cues.player.fading(), "with the fade of its cue");
         h.undo().unwrap();
         assert_eq!(h.graph().node(n).unwrap().params["modulo"], ParamValue::Int(2), "one undo step");
@@ -1246,8 +1225,9 @@ mod tests {
         h.apply(Command::AddPanel { panel: Panel::new("P", 4) }).unwrap();
         h.apply(Command::AddWidget { panel: PanelId(1), widget: pad }).unwrap();
         let mut window = PanelsWindow::default();
-        assert!(window.fire(&mut h, &mut CuePanel::default(), PanelId(1), WidgetId(1)).is_err());
-        assert_eq!(window.lit, None);
+        let mut cues = CuePanel::default();
+        assert!(window.fire(&mut h, &mut cues, PanelId(1), WidgetId(1)).is_err());
+        assert_eq!(cues.player.fading_preset(), None);
     }
 
     #[test]

@@ -3666,7 +3666,7 @@ impl App {
             match *a {
                 crate::performance_view::keys::Action::Toggle => self.performance.toggle(&mut self.panels),
                 other => {
-                    if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, &mut self.panels, self.remote.black) {
+                    if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, self.remote.black) {
                         self.report(e);
                     }
                 }
