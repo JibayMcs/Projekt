@@ -1,6 +1,6 @@
 //! Keyboard routing of the performance view: a key becomes an [`Action`], or nothing.
 //!
-//! [`route`] is pure (tested); [`read`] takes the key presses out of the egui input so the editor
+//! [`route`] and [`from_outputs`] are pure (tested); [`read`] takes the key presses out of the egui input so the editor
 //! shortcuts (Space = pause, Backspace = delete...) do not also see them.
 
 use egui::{Context, Event, Key, Modifiers};
@@ -91,6 +91,25 @@ pub fn read(ctx: &Context, active: bool, typing: bool) -> Vec<Action> {
     })
 }
 
+/// Actions read in the output windows this frame that still have to run, `main` being the ones
+/// already run from the main window. An output window that has the focus gets the key presses the
+/// main window does not see; when both see the same press (the same action in both lists), it runs
+/// only once. Each action of `main` cancels one equal action of `outputs`.
+pub fn from_outputs(main: &[Action], outputs: &[Action]) -> Vec<Action> {
+    let mut seen = main.to_vec();
+    outputs
+        .iter()
+        .copied()
+        .filter(|a| match seen.iter().position(|m| m == a) {
+            Some(i) => {
+                seen.swap_remove(i);
+                false
+            }
+            None => true,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,6 +162,23 @@ mod tests {
         assert_eq!(route(Key::B, Modifiers::COMMAND, true, false), None);
         assert_eq!(route(Key::Space, Modifiers::SHIFT, true, false), None);
         assert_eq!(route(Key::F10, Modifiers::ALT, true, false), None);
+    }
+
+    #[test]
+    fn a_key_seen_only_by_an_output_window_runs() {
+        assert_eq!(from_outputs(&[], &[Action::Go, Action::Pad(2)]), vec![Action::Go, Action::Pad(2)]);
+    }
+
+    #[test]
+    fn a_key_seen_by_both_windows_runs_once() {
+        assert_eq!(from_outputs(&[Action::Toggle], &[Action::Toggle]), vec![]);
+        assert_eq!(from_outputs(&[Action::Black, Action::Go], &[Action::Go]), vec![]);
+    }
+
+    #[test]
+    fn each_main_press_cancels_one_output_press_only() {
+        assert_eq!(from_outputs(&[Action::Go], &[Action::Go, Action::Go]), vec![Action::Go]);
+        assert_eq!(from_outputs(&[Action::Go], &[Action::Back]), vec![Action::Back]);
     }
 
     #[test]

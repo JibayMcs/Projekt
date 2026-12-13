@@ -3647,9 +3647,28 @@ impl App {
         self.mapping.start(self.project.history.graph(), n, &self.selection, crate::mapping::Surface::Viewer);
     }
 
+    /// Runs the actions of the performance view keys (F10, GO, Back, pads, black).
+    fn run_performance_keys(&mut self, actions: &[crate::performance_view::keys::Action]) {
+        for a in actions {
+            match *a {
+                crate::performance_view::keys::Action::Toggle => self.performance.toggle(&mut self.panels),
+                other => {
+                    if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, self.remote.black) {
+                        self.report(e);
+                    }
+                }
+            }
+        }
+    }
+
     /// One window per open output node, each fullscreen on the screen chosen
     /// by its `screen` parameter (index of winit's `available_monitors()`).
-    fn show_outputs(&mut self, ctx: &egui::Context) {
+    /// `main_keys`: the performance view actions already run from the main window this frame; the
+    /// keys pressed while an output window has the focus run the same actions, once.
+    fn show_outputs(&mut self, ctx: &egui::Context, main_keys: &[crate::performance_view::keys::Action]) {
+        let performance_active = self.performance.active;
+        let framing_keys = self.framing.captures_keyboard();
+        let mut output_keys = Vec::new();
         // Entering the performance view ends a mapping in progress: the outputs are only shown there.
         if !mapping_allowed(self.performance.active) {
             self.mapping.stop();
@@ -3676,6 +3695,11 @@ impl App {
             let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
                 let window = ui.max_rect();
+                // Performance view keys pressed while this window has the focus (F10, Space...).
+                if !framing_keys {
+                    let typing = ui.ctx().egui_wants_keyboard_input();
+                    output_keys.extend(crate::performance_view::keys::read(ui.ctx(), performance_active, typing));
+                }
                 ui.ctx().input(|i| {
                     close |= i.viewport().close_requested();
                     toggle |= i.key_pressed(Key::F11);
@@ -3733,6 +3757,8 @@ impl App {
                 f.fullscreen = false;
             }
         }
+        let output_keys = crate::performance_view::keys::from_outputs(main_keys, &output_keys);
+        self.run_performance_keys(&output_keys);
     }
 }
 
@@ -3886,18 +3912,8 @@ impl eframe::App for App {
         }
         // Performance view keys: F10 switches everywhere, the others only in the view and never while
         // typing. They are taken out of the input first, so Space is GO here and not the pause.
-        if !framing_keys {
-            for a in crate::performance_view::keys::read(&ctx, self.performance.active, typing) {
-                match a {
-                    crate::performance_view::keys::Action::Toggle => self.performance.toggle(&mut self.panels),
-                    other => {
-                        if let Err(e) = self.performance.run(other, &mut self.project.history, &mut self.cues, self.remote.black) {
-                            self.report(e);
-                        }
-                    }
-                }
-            }
-        }
+        let performance_keys = if framing_keys { Vec::new() } else { crate::performance_view::keys::read(&ctx, self.performance.active, typing) };
+        self.run_performance_keys(&performance_keys);
         self.performance.tick(now, &mut self.remote.black);
         if self.performance.animating() {
             ctx.request_repaint();
@@ -4235,7 +4251,7 @@ impl eframe::App for App {
         self.receive_scene_chosen();
         self.receive_file_choice();
         self.window_component(&ctx);
-        self.show_outputs(&ctx);
+        self.show_outputs(&ctx, &performance_keys);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
         // The performance view locks the graph: these windows (which write it) are neither drawn nor
         // processed, and come back, state intact, when the view is left.

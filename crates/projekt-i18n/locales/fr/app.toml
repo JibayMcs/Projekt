@@ -520,6 +520,7 @@ framing.gizmo.roll = "Glisser à gauche ou à droite : incliner l'horizon (rouli
 
 midi_learn.menu.learn = "Apprendre MIDI"
 midi_learn.menu.forget = "Oublier MIDI"
+midi_learn.menu.whole_vector = "Un vecteur ou une couleur entière ne peut pas suivre un seul contrôle MIDI : une couleur s'apprend composante par composante (lignes R, G, B, A) ; un vecteur se lie à un canal par le menu « Lier à un canal »"
 midi_learn.waiting = "MIDI : en attente..."
 midi_learn.locked = "Apprentissage MIDI refusé : la vue de performance est affichée (F10 pour revenir à l'éditeur)"
 midi_learn.node_name = "MIDI : {device}"

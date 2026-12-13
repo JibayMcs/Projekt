@@ -24,7 +24,13 @@ Pour annuler l'attente, appuyez sur **Échap**. **Oublier MIDI** (même menu) re
 
 Ce qui se passe dans le graphe : Projekt crée un nœud **Entrée MIDI** (`channels.midi_in`) nommé « MIDI : (nom de votre appareil) », à côté du réglage. Un second contrôle du même appareil réutilise ce nœud. Un autre appareil reçoit le sien. Une seule annulation (Ctrl+Z) défait l'apprentissage.
 
-Le réglage garde sa plage : un fader qui va de 0 à 1 reste de 0 à 1 sur votre contrôle. Les réglages qui ne peuvent pas être liés à un seul contrôle (un pad XY, un booléen, une composante de vecteur) ont l'entrée **Apprendre MIDI** désactivée, avec l'explication au survol.
+Le réglage garde sa plage : un fader qui va de 0 à 1 reste de 0 à 1 sur votre contrôle. Seuls les réglages numériques simples (nombre, entier) et les composantes d'une couleur s'apprennent :
+
+- une **couleur** s'apprend composante par composante : chacune de ses lignes R, G, B et A a sa propre entrée **Apprendre MIDI** ;
+- un **vecteur entier** (position XY, vecteur 3D, ou couleur liée d'un bloc dans un ancien projet) ne peut pas suivre un seul contrôle : l'entrée **Apprendre MIDI** est désactivée, avec l'explication au survol. Liez-le à un canal par le menu **Lier à un canal** ;
+- un **booléen** (case à cocher) n'a pas d'entrée **Apprendre MIDI** : il ne se lie pas à un canal. Pour le piloter en concert, posez un bouton ou un interrupteur dans un panneau de contrôle.
+
+Dans un panneau de contrôle, un widget relié à un réglage qui ne s'apprend pas (pad XY, booléen, composante de vecteur) montre lui aussi l'entrée **Apprendre MIDI** désactivée, avec l'explication au survol.
 
 ## Panneaux de contrôle
 
@@ -88,7 +94,7 @@ En haut, à droite : le bouton de sortie, le plein écran de la fenêtre, et les
 | **B** | fondu vers le noir, ou retour à l'image |
 | **F10** | retour à l'éditeur |
 
-Les raccourcis ne jouent pas pendant que vous tapez dans un champ de texte. Une touche combinée avec Ctrl ou Maj n'est pas un raccourci de la vue.
+Les raccourcis marchent aussi quand c'est une fenêtre de sortie (sur le projecteur, par exemple) qui a le focus : la touche agit une seule fois, comme dans la fenêtre principale. Les raccourcis ne jouent pas pendant que vous tapez dans un champ de texte. Une touche combinée avec Ctrl ou Maj n'est pas un raccourci de la vue.
 
 Un pad rappelle son preset avec le fondu de son cue s'il en a un, sinon avec un fondu d'une seconde. Le pad allumé est celui qui est en train de fondre.
 
