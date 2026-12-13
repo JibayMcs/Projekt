@@ -404,6 +404,20 @@ pub struct SceneParams {
     pub light: Option<bool>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectorsParams {
+    /// Id of the texture node to project (its first texture output is split).
+    pub source: u64,
+    /// Number of projectors, 2 to 8.
+    pub count: usize,
+    /// `horizontal` (default) or `vertical`.
+    pub orientation: Option<String>,
+    /// Overlap between neighbours, as a fraction of a projector image (default 0.15, at most 0.5).
+    pub overlap: Option<f32>,
+    /// Output screen of each projector (default: 1, 2, 3...; 0 means no chosen screen). Its length must equal `count`.
+    pub screens: Option<Vec<i32>>,
+}
+
 #[tool_router]
 impl Tools {
     #[tool(
@@ -1158,6 +1172,35 @@ impl Tools {
     }
 
     #[tool(
+        name = "projectors",
+        description = "Multi-projector assistant: from a texture node, builds in one go a \"Projectors\" component with, for each of `count` projectors (2 to 8) side by side with an overlap, a texture.crop (its slice of the big image), a texture.edge_blend (fade on the inner sides only), a texture.grid_warp (3x3, for alignment) and an output.screen on the chosen screen. A single batch, undone by one undo. Returns the component id and the id of each projector's nodes. Example: {\"source\": 3, \"count\": 2, \"overlap\": 0.15, \"screens\": [1, 2]}."
+    )]
+    async fn projectors(&self, Parameters(p): Parameters<ProjectorsParams>) -> CallToolResult {
+        match build_projectors(&p) {
+            Ok(commands) => match self.ask(Request::Apply(commands)).await {
+                Ok(Response::Apply(Ok(r))) => {
+                    let id = |name: &str| r.created_ids.iter().find(|c| c.ref_.as_deref() == Some(name)).map(|c| c.id);
+                    let chains: Vec<Value> = (0..p.count)
+                        .map(|i| {
+                            json!({
+                                "crop": id(&format!("crop{i}")),
+                                "edge_blend": id(&format!("blend{i}")),
+                                "grid_warp": id(&format!("warp{i}")),
+                                "output": id(&format!("screen{i}")),
+                            })
+                        })
+                        .collect();
+                    json_ok(json!({"applied": true, "component": id("component"), "projectors": chains, "revision": r.revision}))
+                }
+                Ok(Response::Apply(Err(e))) => json_error(json!({ "applied": false, "errors": e })),
+                Ok(_) => unexpected(),
+                Err(m) => text_error(m),
+            },
+            Err(m) => text_error(m),
+        }
+    }
+
+    #[tool(
         name = "create_scene_3d",
         description = "Creates a typical 3D scene in one go: a 3D render connected to the output, a 3D camera, a directional light (unless `light: false`), and for each object a shape, a Transform (position) and a Material (color, roughness, emission) plugged into the render. A single batch, undone by one undo. Returns the created ids. Example: {\"objects\": [{\"shape\": \"sphere\", \"color\": [1, 0.6, 0.2], \"emission\": 2}, {\"shape\": \"cube\", \"position\": [2.5, 0, 0]}], \"camera\": {\"azimuth\": 40, \"elevation\": 15, \"distance\": 6}}."
     )]
@@ -1374,6 +1417,56 @@ fn build_scene(p: &SceneParams) -> Result<Vec<McpCommand>, String> {
         cmds.push(connect(&transform, "output", &material, "geometry"));
         cmds.push(connect(&material, "output", "render", &format!("object{}", i + 1)));
     }
+    Ok(cmds)
+}
+
+/// Batch of commands of the multi-projector chain (see `projectors`): the nodes carry a `ref`
+/// (`crop{i}`, `blend{i}`, `warp{i}`, `screen{i}`, `component`).
+fn build_projectors(p: &ProjectorsParams) -> Result<Vec<McpCommand>, String> {
+    use projekt_graph::projectors::{DEFAULT_OVERLAP, Orientation, slices};
+    let orientation = match p.orientation.as_deref() {
+        None => Orientation::Horizontal,
+        Some(s) => Orientation::parse(s).ok_or_else(|| format!("unknown orientation: {s} (horizontal or vertical)"))?,
+    };
+    let tiles = slices(p.count, p.overlap.unwrap_or(DEFAULT_OVERLAP), orientation)?;
+    let screens = match &p.screens {
+        Some(s) if s.len() != p.count => return Err(format!("screens must list {} screens (got {})", p.count, s.len())),
+        Some(s) => s.clone(),
+        None => (1..=p.count as i32).collect(),
+    };
+    let source = McpNode::Id(p.source);
+    let link = |from: McpNode, to: &str| McpCommand::Connect {
+        from: McpPort { node: from, port: "output".into() },
+        to: McpPort { node: McpNode::Ref(to.into()), port: "input".into() },
+    };
+    let sides = |v: [f32; 4]| ["left", "right", "top", "bottom"].into_iter().zip(v).map(|(k, x)| (k, json!(x))).collect::<Vec<_>>();
+    let mut cmds = Vec::new();
+    let mut refs = Vec::new();
+    for (i, (tile, screen)) in tiles.iter().zip(&screens).enumerate() {
+        let n = i + 1;
+        let y = 200.0 * i as f32;
+        let (crop, blend, warp, out) = (format!("crop{i}"), format!("blend{i}"), format!("warp{i}"), format!("screen{i}"));
+        for (kind, r, x, name, params) in [
+            ("texture.crop", &crop, 0.0, projekt_i18n::t!("projectors.crop_name", n = n), sides(tile.crop)),
+            ("texture.edge_blend", &blend, 280.0, projekt_i18n::t!("projectors.blend_name", n = n), sides(tile.blend)),
+            ("texture.grid_warp", &warp, 560.0, projekt_i18n::t!("projectors.warp_name", n = n), vec![]),
+            ("output.screen", &out, 840.0, projekt_i18n::t!("projectors.screen_name", n = n), vec![("screen", json!(screen))]),
+        ] {
+            cmds.push(McpCommand::AddNode {
+                kind: kind.into(),
+                position: [x, y],
+                name: Some(name),
+                ref_: Some(r.clone()),
+                params: params.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            });
+            refs.push(McpNode::Ref(r.clone()));
+        }
+        cmds.push(link(source.clone(), &crop));
+        cmds.push(link(McpNode::Ref(crop), &blend));
+        cmds.push(link(McpNode::Ref(blend), &warp));
+        cmds.push(link(McpNode::Ref(warp), &out));
+    }
+    cmds.push(McpCommand::Group { nodes: refs, name: Some(projekt_i18n::t!("projectors.component_name")), ref_: Some("component".into()) });
     Ok(cmds)
 }
 

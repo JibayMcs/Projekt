@@ -727,6 +727,7 @@ impl App {
                 }
                 D::ToggleOutput(n) => actions.push(Act::ToggleOutput(n)),
                 D::FullscreenOutput(n) => actions.push(Act::FullscreenOutput(n)),
+                D::Projectors(n) => actions.push(Act::Projectors(n)),
                 D::PlayerPlayback(n) => {
                     let plays = self.channel_player(n, "playing") > 0.5;
                     actions.push(if plays {
