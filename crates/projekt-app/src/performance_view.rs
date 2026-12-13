@@ -604,8 +604,10 @@ mod tests {
         let mut view = PerformanceView::default();
         assert!(view.changed(&panels).is_some(), "the first state is new");
         assert!(view.changed(&panels).is_none());
+        panels.triggers_for_test().learning = Some((projekt_graph::PanelId(1), projekt_graph::WidgetId(1)));
         view.toggle(&mut panels);
         assert!(view.active);
+        assert!(panels.triggers_for_test().learning.is_none(), "entering the view cancels a pad's learning");
         assert_eq!(view.changed(&panels).map(|s| s.active), Some(true));
         let restored = PerformanceView::restore(Stored { active: true, output: Some(4), panel: Some(2), fade: Some(99.0) }, &mut panels);
         assert!(restored.active);

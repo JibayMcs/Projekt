@@ -3817,7 +3817,9 @@ impl eframe::App for App {
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
         // Keyboard shortcuts.
-        self.subtitles.handle_undo_keys(&ctx);
+        if !self.performance.active {
+            self.subtitles.handle_undo_keys(&ctx);
+        }
         // The framing view has the keyboard: Ctrl slows the flight down, so Ctrl + a flight key
         // (Ctrl+Z, Ctrl+S, Ctrl+Q on AZERTY...) must not undo, save or quit.
         let framing_keys = self.framing.captures_keyboard();
@@ -4006,7 +4008,7 @@ impl eframe::App for App {
         // MIDI triggers of the panels (pads, GO), fired whether the window is open or not.
         let learning = self.midi_learn.is_waiting();
         self.panels.monitor_midi(self.performance.active);
-        for e in self.panels.frame(&ctx, &mut self.project.history, &mut self.cues, learning) {
+        for e in self.panels.frame(&ctx, &mut self.project.history, &mut self.cues, learning, self.performance.learning_allowed()) {
             self.report(e);
         }
         if let Some(o) = self.framing.param_overrides(self.project.history.graph()) {
@@ -4111,7 +4113,9 @@ impl eframe::App for App {
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
-            if !dropped.is_empty() {
+            if !dropped.is_empty() && self.performance.active {
+                self.notify(Level::Warning, projekt_i18n::t!("perfview.locked.message"));
+            } else if !dropped.is_empty() {
                 let origin = self.point_drop(&ctx);
                 let on = ctx.input(|i| i.pointer.latest_pos()).filter(|p| self.rect_editor.contains(*p));
                 self.drop_files(dropped, origin, on);
@@ -4176,15 +4180,19 @@ impl eframe::App for App {
         self.window_component(&ctx);
         self.show_outputs(&ctx);
         let docked = (self.tab == Tab::Editor).then_some(self.rect_editor);
-        for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
-            self.report(e);
+        // The performance view locks the graph: these windows (which write it) are neither drawn nor
+        // processed, and come back, state intact, when the view is left.
+        if !self.performance.active {
+            for e in self.code_windows.show(&ctx, &mut self.project.history, &self.engine, docked, Instant::now()) {
+                self.report(e);
+            }
+            let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
+            let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
+            for e in self.framing.show(&ctx, env) {
+                self.report(e);
+            }
+            self.show_subtitles(&ctx);
         }
-        let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
-        let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
-        for e in self.framing.show(&ctx, env) {
-            self.report(e);
-        }
-        self.show_subtitles(&ctx);
         self.toasts.show(&ctx);
 
         // Automatic save.

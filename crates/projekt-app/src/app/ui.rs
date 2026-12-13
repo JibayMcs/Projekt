@@ -599,6 +599,19 @@ impl App {
 
     /// Drag and drop: node dragged from the library, files coming from the file manager.
     pub(super) fn handle_drops(&mut self, ctx: &egui::Context) {
+        // The performance view locks the graph: nothing dropped creates a node or opens a project.
+        if self.performance.active {
+            let files = ctx.input(|i| !i.raw.dropped_files.is_empty());
+            let node = egui::DragAndDrop::has_payload_of_type::<DragNode>(ctx) && ctx.input(|i| i.pointer.any_released());
+            if node {
+                egui::DragAndDrop::take_payload::<DragNode>(ctx);
+            }
+            self.pending_drop = None;
+            if files || node {
+                self.notify(Level::Warning, projekt_i18n::t!("perfview.locked.message"));
+            }
+            return;
+        }
         if let Some(p) = ctx
             .input(|i| i.pointer.latest_pos())
             .filter(|p| self.rect_editor.contains(*p))

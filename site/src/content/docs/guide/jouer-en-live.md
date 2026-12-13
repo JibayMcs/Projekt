@@ -98,14 +98,16 @@ Le bloc **Master** a deux boutons : **Noir (fondu)**, qui fond en la durée rég
 
 ### Le verrou
 
-Quand la vue de performance est affichée, le graphe et les panneaux sont **verrouillés** pour qu'un clic ne change rien pendant le set. Sont refusés, avec un message :
+Quand la vue de performance est affichée, la **structure** du graphe et les outils d'édition sont **verrouillés**, mais les valeurs jouées restent modifiables (widgets des panneaux, pads, GO, noir) ainsi que le choix d'écran des sorties. Sont refusés, avec un message :
 
 - les actions qui changent la structure du graphe (ajouter, supprimer, couper, coller, dupliquer, grouper, réorganiser, changer la résolution, ouvrir l'assistant multi-projecteurs) ;
 - le **mode Édition** des panneaux : déplacer, redimensionner ou supprimer un widget. Les panneaux restent en mode jeu ;
 - l'**apprentissage MIDI** : « Apprendre MIDI » et « Oublier MIDI » n'apparaissent pas dans le menu des widgets, et un contrôle entendu pendant la vue n'est pas appris ;
-- le **mode mapping** et l'**assistant multi-projecteurs**.
+- le **mode mapping** et l'**assistant multi-projecteurs** ;
+- le **dépôt de fichiers** (aucun nœud n'est créé, aucun projet ne s'ouvre) ;
+- les fenêtres **Code**, **Cadrage 3D** et **Sous-titres** : elles ne sont ni affichées ni traitées, et réapparaissent à la sortie de la vue, sans perte d'état (annuler et rétablir des sous-titres compris).
 
-Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO des cues), le noir, la sortie et les cues. Le cadenas dans l'en-tête le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
+Restent permis : jouer les widgets (faders, boutons, XY, pads de presets, GO des cues), ce qui modifie des valeurs de paramètres (elles entrent dans l'historique), le noir, le choix d'écran des sorties et les cues. Le cadenas dans l'en-tête le rappelle. Pour modifier le graphe, le mapping ou l'apprentissage MIDI, revenez à l'éditeur avec F10.
 
 ## Déroulé type d'un concert
 
