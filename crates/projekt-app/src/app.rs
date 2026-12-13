@@ -4126,13 +4126,19 @@ impl eframe::App for App {
         self.ms_editor = 0.0;
 
         // UI.
-        egui::Panel::top("menu").show(ui, |ui| actions.extend(self.menu(ui)));
-        self.probe_update(&ctx);
-        if self.maj.banner || self.maj.installing() {
-            egui::Panel::top("update").show(ui, |ui| self.banner_update(ui));
+        // The performance view shows nothing of the editor chrome (menu, update banner, tool bar,
+        // status bar): its own thin bar is the only one, F10 and its exit button leave it.
+        if !self.performance.active {
+            egui::Panel::top("menu").show(ui, |ui| actions.extend(self.menu(ui)));
         }
-        egui::Panel::top("tools").show(ui, |ui| actions.extend(self.bar_tools(ui)));
-        egui::Panel::bottom("state").show(ui, |ui| self.bar_state(ui));
+        self.probe_update(&ctx);
+        if !self.performance.active {
+            if self.maj.banner || self.maj.installing() {
+                egui::Panel::top("update").show(ui, |ui| self.banner_update(ui));
+            }
+            egui::Panel::top("tools").show(ui, |ui| actions.extend(self.bar_tools(ui)));
+            egui::Panel::bottom("state").show(ui, |ui| self.bar_state(ui));
+        }
         if self.mep.left_open && !self.performance.active {
             let r = egui::Panel::left("tree")
                 .default_size(self.mep.left)
