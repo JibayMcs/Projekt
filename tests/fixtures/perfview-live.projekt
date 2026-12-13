@@ -1,0 +1,570 @@
+{
+ "version": 2,
+ "resolution": [
+  1920,
+  1080
+ ],
+ "next_id": 7,
+ "nodes": {
+  "1": {
+   "id": 1,
+   "kind": "texture.noise",
+   "name": "Fond",
+   "position": [
+    0,
+    0
+   ],
+   "params": {
+    "scale": {
+     "Float": 3.0
+    },
+    "speed": {
+     "Float": 0.2
+    }
+   }
+  },
+  "2": {
+   "id": 2,
+   "kind": "texture.shape",
+   "name": "Disque",
+   "position": [
+    0,
+    200
+   ],
+   "params": {
+    "shape": {
+     "Int": 0
+    },
+    "size": {
+     "Vec2": [
+      0.35,
+      0.35
+     ]
+    },
+    "fill_color": {
+     "Color": [
+      0.9,
+      0.3,
+      0.7,
+      1.0
+     ]
+    },
+    "softness": {
+     "Float": 0.05
+    }
+   }
+  },
+  "3": {
+   "id": 3,
+   "kind": "texture.composite",
+   "name": "Disque sur fond",
+   "position": [
+    300,
+    100
+   ],
+   "params": {}
+  },
+  "4": {
+   "id": 4,
+   "kind": "texture.color",
+   "name": "Blanc",
+   "position": [
+    300,
+    300
+   ],
+   "params": {
+    "color": {
+     "Color": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ]
+    }
+   }
+  },
+  "5": {
+   "id": 5,
+   "kind": "texture.composite",
+   "name": "Flash",
+   "position": [
+    600,
+    100
+   ],
+   "params": {
+    "opacity": {
+     "Float": 0.0
+    }
+   }
+  },
+  "6": {
+   "id": 6,
+   "kind": "output.screen",
+   "name": "Sortie",
+   "position": [
+    900,
+    100
+   ],
+   "params": {}
+  }
+ },
+ "links": [
+  {
+   "from": {
+    "node": 1,
+    "port": "output"
+   },
+   "to": {
+    "node": 3,
+    "port": "bottom"
+   }
+  },
+  {
+   "from": {
+    "node": 2,
+    "port": "output"
+   },
+   "to": {
+    "node": 3,
+    "port": "top"
+   }
+  },
+  {
+   "from": {
+    "node": 3,
+    "port": "output"
+   },
+   "to": {
+    "node": 5,
+    "port": "bottom"
+   }
+  },
+  {
+   "from": {
+    "node": 4,
+    "port": "output"
+   },
+   "to": {
+    "node": 5,
+    "port": "top"
+   }
+  },
+  {
+   "from": {
+    "node": 5,
+    "port": "output"
+   },
+   "to": {
+    "node": 6,
+    "port": "input"
+   }
+  }
+ ],
+ "comments": {
+  "1": {
+   "id": 1,
+   "kind": "frame",
+   "title": "Scène",
+   "text": "",
+   "position": [
+    -40,
+    -80
+   ],
+   "size": [
+    1240,
+    520
+   ],
+   "color": [
+    230,
+    77,
+    179,
+    255
+   ]
+  },
+  "2": {
+   "id": 2,
+   "kind": "note",
+   "title": "",
+   "text": "MIDI Learn : clic droit sur un réglage du Disque (taille, rotation...) > Apprendre MIDI, bougez un potard. Essayez aussi une composante de Position, et vérifiez que Position entière est grisée.",
+   "position": [
+    0,
+    470
+   ],
+   "size": [
+    1160,
+    120
+   ],
+   "color": [
+    40,
+    40,
+    52,
+    255
+   ]
+  }
+ },
+ "next_comment": 3,
+ "show": {
+  "presets": [
+   {
+    "id": 1,
+    "name": "Rose calme",
+    "values": {
+     "2": {
+      "size": {
+       "Vec2": [
+        0.3,
+        0.3
+       ]
+      },
+      "fill_color": {
+       "Color": [
+        0.9,
+        0.3,
+        0.7,
+        1.0
+       ]
+      },
+      "position": {
+       "Vec2": [
+        0.5,
+        0.5
+       ]
+      }
+     },
+     "1": {
+      "speed": {
+       "Float": 0.1
+      }
+     }
+    }
+   },
+   {
+    "id": 2,
+    "name": "Bleu large",
+    "values": {
+     "2": {
+      "size": {
+       "Vec2": [
+        0.7,
+        0.7
+       ]
+      },
+      "fill_color": {
+       "Color": [
+        0.2,
+        0.5,
+        1.0,
+        1.0
+       ]
+      },
+      "position": {
+       "Vec2": [
+        0.35,
+        0.45
+       ]
+      }
+     },
+     "1": {
+      "speed": {
+       "Float": 0.5
+      }
+     }
+    }
+   },
+   {
+    "id": 3,
+    "name": "Vert petit",
+    "values": {
+     "2": {
+      "size": {
+       "Vec2": [
+        0.15,
+        0.15
+       ]
+      },
+      "fill_color": {
+       "Color": [
+        0.3,
+        0.9,
+        0.5,
+        1.0
+       ]
+      },
+      "position": {
+       "Vec2": [
+        0.7,
+        0.6
+       ]
+      }
+     },
+     "1": {
+      "speed": {
+       "Float": 1.5
+      }
+     }
+    }
+   }
+  ],
+  "cues": [
+   {
+    "preset": 1,
+    "fade": 0.0,
+    "curve": "linear",
+    "label": "Ouverture"
+   },
+   {
+    "preset": 2,
+    "fade": 4.0,
+    "curve": "smooth",
+    "label": "Montée"
+   },
+   {
+    "preset": 3,
+    "fade": 2.0,
+    "curve": "ease_in",
+    "label": "Chute"
+   },
+   {
+    "preset": 1,
+    "fade": 6.0,
+    "curve": "smooth",
+    "label": "Retour"
+   }
+  ],
+  "next_preset": 4
+ },
+ "panels": [
+  {
+   "id": 1,
+   "name": "Set",
+   "columns": 8,
+   "widgets": [
+    {
+     "id": 1,
+     "kind": "label",
+     "label": "Projekt 0.15 : panneau de test",
+     "cell": [
+      0,
+      0
+     ],
+     "span": [
+      8,
+      1
+     ]
+    },
+    {
+     "id": 2,
+     "kind": "fader",
+     "label": "Taille X",
+     "cell": [
+      0,
+      1
+     ],
+     "span": [
+      1,
+      3
+     ],
+     "target": {
+      "type": "param",
+      "node": 2,
+      "param": "size",
+      "component": 0
+     }
+    },
+    {
+     "id": 3,
+     "kind": "knob",
+     "label": "Rotation",
+     "cell": [
+      1,
+      1
+     ],
+     "span": [
+      2,
+      2
+     ],
+     "target": {
+      "type": "param",
+      "node": 2,
+      "param": "rotation"
+     }
+    },
+    {
+     "id": 4,
+     "kind": "xy",
+     "label": "Position",
+     "cell": [
+      3,
+      1
+     ],
+     "span": [
+      3,
+      3
+     ],
+     "target": {
+      "type": "param",
+      "node": 2,
+      "param": "position"
+     }
+    },
+    {
+     "id": 5,
+     "kind": "toggle",
+     "label": "Plein",
+     "cell": [
+      6,
+      1
+     ],
+     "span": [
+      2,
+      1
+     ],
+     "target": {
+      "type": "param",
+      "node": 2,
+      "param": "fill"
+     }
+    },
+    {
+     "id": 6,
+     "kind": "button",
+     "label": "FLASH",
+     "cell": [
+      6,
+      2
+     ],
+     "span": [
+      2,
+      2
+     ],
+     "target": {
+      "type": "param",
+      "node": 5,
+      "param": "opacity"
+     },
+     "color": [
+      255,
+      255,
+      255,
+      255
+     ]
+    },
+    {
+     "id": 7,
+     "kind": "fader_horizontal",
+     "label": "Vitesse fond",
+     "cell": [
+      0,
+      4
+     ],
+     "span": [
+      6,
+      1
+     ],
+     "target": {
+      "type": "param",
+      "node": 1,
+      "param": "speed"
+     }
+    },
+    {
+     "id": 8,
+     "kind": "preset_pad",
+     "label": "Rose",
+     "cell": [
+      0,
+      5
+     ],
+     "span": [
+      2,
+      2
+     ],
+     "target": {
+      "type": "preset",
+      "preset": 1
+     },
+     "color": [
+      230,
+      77,
+      179,
+      255
+     ]
+    },
+    {
+     "id": 9,
+     "kind": "preset_pad",
+     "label": "Bleu",
+     "cell": [
+      2,
+      5
+     ],
+     "span": [
+      2,
+      2
+     ],
+     "target": {
+      "type": "preset",
+      "preset": 2
+     },
+     "color": [
+      51,
+      128,
+      255,
+      255
+     ]
+    },
+    {
+     "id": 10,
+     "kind": "preset_pad",
+     "label": "Vert",
+     "cell": [
+      4,
+      5
+     ],
+     "span": [
+      2,
+      2
+     ],
+     "target": {
+      "type": "preset",
+      "preset": 3
+     },
+     "color": [
+      77,
+      230,
+      128,
+      255
+     ]
+    },
+    {
+     "id": 11,
+     "kind": "cue_back",
+     "label": "RETOUR",
+     "cell": [
+      6,
+      5
+     ],
+     "span": [
+      1,
+      2
+     ]
+    },
+    {
+     "id": 12,
+     "kind": "cue_go",
+     "label": "GO",
+     "cell": [
+      7,
+      5
+     ],
+     "span": [
+      1,
+      2
+     ]
+    }
+   ]
+  }
+ ],
+ "next_panel": 2,
+ "next_widget": 13
+}
