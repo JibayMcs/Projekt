@@ -560,6 +560,174 @@ pub fn menu_padding(ui: &mut egui::Ui) {
     ui.style_mut().spacing.button_padding.x = ITEM_PADDING_X;
 }
 
+// --- Parameters panel: the form grid --------------------------------------------------------------
+//
+// Every setting of the parameters panel is laid out on the same grid: a label line, then a control
+// line made of the control (slider, list, swatch, fields) and the value column, then the action
+// column at the far right (link to a channel, expose on the component). A setting without a slider
+// puts its label and its value on one line. The value column and the action column have a fixed
+// width, so values and actions line up from one setting to the next and from one node to another.
+
+/// Width of the value column of the parameters panel (the numeric field next to a slider, or alone).
+pub const PARAM_VALUE_WIDTH: f32 = SPACE_2XL * 4.0;
+/// Side of a square action button of a setting (link to a channel, expose).
+pub const PARAM_ACTION: f32 = CONTROL_HEIGHT;
+/// Gap between the control, the value column and the actions of a setting line.
+pub const PARAM_GAP: f32 = SPACE_XS;
+/// Gap between two settings of the panel (below each setting).
+pub const PARAM_ROW_GAP: f32 = SPACE_S;
+/// Height of a row of the library and of the tree.
+pub const LIST_ROW: f32 = CONTROL_HEIGHT;
+/// Diameter of the category dot of a library row or a tree row.
+pub const LIST_DOT: f32 = SPACE_S;
+/// Width of the colour stripe of a category header of the library.
+pub const LIST_STRIPE: f32 = SPACE_XS;
+/// Height of the fade drawn at the edge of a list that scrolls further.
+pub const SCROLL_FADE: f32 = SPACE_XL;
+/// Height of the curve of the keyframes editor.
+pub const KEYFRAMES_HEIGHT: f32 = SPACE_2XL * 5.0;
+
+/// Width of the action column of a panel whose settings carry `actions` buttons each.
+pub fn param_actions_width(actions: usize) -> f32 {
+    if actions == 0 { 0.0 } else { actions as f32 * PARAM_ACTION + actions as f32 * PARAM_GAP }
+}
+
+/// Square icon button of a setting, [`PARAM_ACTION`] wide and high. `active`: the action is on
+/// (a bound setting, an exposed one), drawn like a selected control in `color`.
+pub fn param_action(ui: &mut egui::Ui, glyph: &str, active: bool, color: Color32, tooltip: &str) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2((PARAM_ACTION - ICON_SIZE) / 2.0, 0.0);
+        let text = egui::RichText::new(glyph).size(ICON_SIZE).color(if active { color } else { TEXT_SOFT });
+        let mut button = egui::Button::new(text).min_size(egui::vec2(PARAM_ACTION, PARAM_ACTION));
+        if active {
+            button = button.fill(color.gamma_multiply(0.18)).stroke(stroke(STROKE, color.gamma_multiply(0.7)));
+        }
+        ui.add_sized([PARAM_ACTION, PARAM_ACTION], button).on_hover_text(tooltip)
+    })
+    .inner
+}
+
+/// Empty slot of the action column: keeps the controls of a setting without that action aligned.
+pub fn param_action_slot(ui: &mut egui::Ui) {
+    ui.allocate_exact_size(egui::vec2(PARAM_ACTION, PARAM_ACTION), egui::Sense::hover());
+}
+
+/// Collapsible section of a panel: the section title style ([`title_section`]) with its arrow, the
+/// body below NOT indented, so that the arrow, the title and the content share the left edge of
+/// the panel. Returns the body's result when open.
+pub fn section<R>(ui: &mut egui::Ui, id: egui::Id, title: &str, default_open: bool, body: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    ui.add_space(SPACE_XS);
+    let header = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = SPACE_XS;
+        let text = egui::RichText::new(title.to_uppercase()).size(TEXT_SECTION).strong().color(TEXT_SOFT);
+        let label = ui.add(egui::Label::new(text).sense(egui::Sense::click()).selectable(false));
+        // The arrow, drawn after the title so that the title keeps the left edge.
+        let (arrow, arrow_response) = ui.allocate_exact_size(egui::vec2(SPACE_M, SPACE_M), egui::Sense::click());
+        paint_arrow(ui.painter(), arrow.center(), state.openness(ui.ctx()), TEXT_SOFT);
+        label.clicked() || arrow_response.clicked()
+    });
+    if header.inner {
+        state.toggle(ui);
+    }
+    ui.add_space(SPACE_2XS);
+    let r = state.show_body_unindented(ui, body);
+    r.map(|r| r.inner)
+}
+
+/// Collapse arrow, drawn (no symbol font): pointing right when closed, down when open (`openness`
+/// between 0 and 1 animates it).
+pub fn paint_arrow(p: &egui::Painter, center: egui::Pos2, openness: f32, color: Color32) {
+    let r = SPACE_XS;
+    let rotation = egui::emath::Rot2::from_angle(std::f32::consts::FRAC_PI_2 * openness);
+    let points = [egui::vec2(-r * 0.6, -r), egui::vec2(-r * 0.6, r), egui::vec2(r * 0.8, 0.0)].map(|v| center + rotation * v).to_vec();
+    p.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+}
+
+/// Header card of the parameters panel: the selected node, on one card surface (no category
+/// outline: the category is the dot of the first line).
+pub fn frame_param_header() -> egui::Frame {
+    frame_card()
+}
+
+/// Error or warning box of the parameters panel: a tinted card of the state colour.
+pub fn frame_diagnostic(color: Color32) -> egui::Frame {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.16))
+        .stroke(stroke(STROKE, color.gamma_multiply(0.8)))
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(margin(SPACE_M))
+}
+
+/// Body of the popup that edits a binding: the popup surface, wide enough for its fields.
+pub const BINDING_POPUP_WIDTH: f32 = SPACE_2XL * 11.0;
+
+/// Vertical list that scrolls (library, tree, parameters): auto-shrink off, a scroll bar that
+/// takes its own gutter (it never covers the values or the counters), and a fade at the top or
+/// at the bottom when more content lies beyond, so a row cut by the edge reads as "more below".
+pub fn scroll_list<R>(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        ui.spacing_mut().scroll.bar_inner_margin = SPACE_XS;
+        let out = egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, add);
+        let view = out.inner_rect;
+        let hidden_above = out.state.clamped_offset().y > 0.5;
+        let hidden_below = out.state.clamped_offset().y + view.height() < out.content_size.y - 0.5;
+        let painter = ui.painter_at(view);
+        let fade = |top: bool| {
+            let band = if top {
+                egui::Rect::from_min_size(view.min, egui::vec2(view.width(), SCROLL_FADE))
+            } else {
+                egui::Rect::from_min_size(egui::pos2(view.left(), view.bottom() - SCROLL_FADE), egui::vec2(view.width(), SCROLL_FADE))
+            };
+            let (edge, inner) = (BACKGROUND_PANEL, BACKGROUND_PANEL.gamma_multiply(0.0));
+            let (c_top, c_bottom) = if top { (edge, inner) } else { (inner, edge) };
+            let mut mesh = egui::Mesh::default();
+            mesh.colored_vertex(band.left_top(), c_top);
+            mesh.colored_vertex(band.right_top(), c_top);
+            mesh.colored_vertex(band.left_bottom(), c_bottom);
+            mesh.colored_vertex(band.right_bottom(), c_bottom);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(1, 2, 3);
+            painter.add(egui::Shape::mesh(mesh));
+        };
+        if hidden_above {
+            fade(true);
+        }
+        if hidden_below {
+            fade(false);
+        }
+        out.inner
+    })
+    .inner
+}
+
+/// Selectable row of a list (library, tree): full width, [`LIST_ROW`] high, with the hover and
+/// selected states of the global style. The caller paints the content in the returned rect.
+pub fn list_row(ui: &mut egui::Ui, selected: bool, sense: egui::Sense) -> (egui::Response, egui::Rect) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), LIST_ROW), sense);
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&response, selected);
+        if selected || response.hovered() || response.has_focus() {
+            ui.painter().rect(rect, CornerRadius::same(RADIUS_SMALL), visuals.weak_bg_fill, visuals.bg_stroke, egui::StrokeKind::Inside);
+        }
+    }
+    (response, rect)
+}
+
+/// Text of a list row, from `x` to the right edge of the row (shortened with "…" if needed).
+/// Returns true when it had to be shortened.
+pub fn list_text(ui: &egui::Ui, rect: egui::Rect, x: f32, text: &str, color: Color32) -> bool {
+    let width = (rect.right() - x - SPACE_M).max(0.0);
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), FontId::proportional(TEXT_BODY), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let elided = galley.elided;
+    let pos = egui::pos2(x, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(pos, galley, color);
+    elided
+}
+
 // --- zone: windows ---
 //
 // Helpers of the "windows" zone (help, cues, export, code, subtitles, projectors, screens, journal), added by its own task: keep them inside this section so

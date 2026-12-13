@@ -1,6 +1,9 @@
 # Parameters panel: the texture nodes of the demo, Bruit then the shader Ondes (code parameter).
 project examples/v3/demo.projekt
 wait 3
+# Frame the whole graph: at 1280x720 some nodes start hidden under the parameters panel.
+key f
+wait 1
 click-node Bruit
 check-panel Bruit
 click-node Ondes

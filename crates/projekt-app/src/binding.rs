@@ -1,8 +1,9 @@
-//! Binding of a numeric parameter to a channel, in the parameters panel: "Lier"
-//! button, choice of the Channels node and of the channel, scale, offset, range, unbind. Everything goes
+//! Binding of a numeric parameter to a channel, in the parameters panel: the link button at the
+//! end of a setting line, its menu (choice of the Channels node and of the channel, scale,
+//! offset, range, unbind, MIDI learn) and the bound state shown under the label. Everything goes
 //! through `BindParam` / `UnbindParam` applied to the history.
 
-use egui::{Color32, RichText};
+use egui::RichText;
 use projekt_engine::Engine;
 use projekt_graph::{Command, Graph, History, Binding, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
 
@@ -155,12 +156,12 @@ pub fn is_learnable(kind: ParamKind, key: &str) -> bool {
     }
 }
 
-/// Right-click menu of a setting: "Learn MIDI" (disabled, with an explanation, when the setting
-/// cannot follow a single control) and, when it reads a MIDI node, "Forget MIDI".
-fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, p: &ParamDef, is_midi: bool) {
+/// MIDI items of a setting (its right-click menu, the end of its link menu): "Learn MIDI"
+/// (disabled, with an explanation, when the setting cannot follow a single control) and, when
+/// it reads a MIDI node, "Forget MIDI".
+fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, key: &str, kind: ParamKind, is_midi: bool) {
     crate::theme::menu_padding(ui);
-    let key = p.id.as_str();
-    if !is_learnable(p.type_, key) {
+    if !is_learnable(kind, key) {
         ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("midi_learn.menu.learn")))
             .on_disabled_hover_text(projekt_i18n::t!("midi_learn.menu.whole_vector"));
     } else if ui.button(projekt_i18n::t!("midi_learn.menu.learn")).clicked() {
@@ -183,104 +184,211 @@ pub fn take_forget(ctx: &egui::Context) -> Option<(NodeId, String)> {
     ctx.data_mut(|d| d.remove_temp::<(u64, String)>(forget_id())).map(|(n, k)| (NodeId(n), k))
 }
 
-/// Binding row under a parameter's control. Returns any error message.
-pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
+/// Binding keys a setting can carry: the parameter itself, or, for a colour that is not bound as
+/// a whole (older projects), one key per component (R, G, B, A) with its letter.
+pub fn keys(bindings: &std::collections::BTreeMap<String, Binding>, p: &ParamDef) -> Vec<(String, Option<&'static str>)> {
+    if matches!(p.type_, ParamKind::Color) && !bindings.contains_key(&p.id) {
+        ["R", "G", "B", "A"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, letter)| (projekt_graph::color_component_key(&p.id, i), Some(letter)))
+            .collect()
+    } else {
+        vec![(p.id.clone(), None)]
+    }
+}
+
+/// Bound state of a setting, as lines for its label: one per binding ("R <- LFO.value" for a
+/// colour component, with its MIDI control when it reads one). Empty when the setting is free.
+pub fn status_lines(g: &Graph, n: NodeId, p: &ParamDef) -> Vec<String> {
+    let Some(node) = g.node(n) else { return Vec::new() };
+    keys(&node.bindings, p)
+        .into_iter()
+        .filter_map(|(key, letter)| {
+            let l = node.bindings.get(&key)?;
+            let mut text = format!("<- {}", source_channel(g, l));
+            if let Some(letter) = letter {
+                text = format!("{letter} {text}");
+            }
+            if crate::midi_learn::is_midi_binding(g, l) {
+                let midi = crate::midi_learn::indicator(l).map_or_else(|| "MIDI".to_string(), |t| format!("MIDI {t}"));
+                text = format!("{text}  {midi}");
+            }
+            Some(text)
+        })
+        .collect()
+}
+
+/// True while "Learn MIDI" waits for a control for one of the keys of `p`.
+pub fn waiting(learn: &MidiLearn, bindings: &std::collections::BTreeMap<String, Binding>, n: NodeId, p: &ParamDef) -> bool {
+    keys(bindings, p).iter().any(|(key, _)| learn.is_waiting_for(n, key))
+}
+
+/// Draws the bound state of a setting under its label (see [`status_lines`]): small text in the
+/// modulation colour, shortened with "…" if the panel is narrow (whole on hover), and the
+/// blinking "MIDI..." while the setting waits for a control.
+pub fn draw_status(ui: &mut egui::Ui, lines: &[String], waiting: bool) {
+    for line in lines {
+        let label = ui.add(egui::Label::new(RichText::new(line).small().color(crate::theme::MODULATION)).truncate());
+        if line.contains("MIDI") {
+            label.on_hover_text(format!("{line}\n{}", projekt_i18n::t!("midi_learn.indicator_tooltip")));
+        }
+    }
+    if waiting {
+        waiting_label(ui);
+    }
+}
+
+/// Link action of a setting: the square button at the end of its control line. Unbound, it
+/// opens the menu of the Channels nodes and their channels (and "Learn MIDI"); bound, it is lit in
+/// the modulation colour and opens the binding settings (source, channel, scale, offset, clamp,
+/// unbind). A colour offers its four components. Returns any error message.
+pub fn action(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
+    let node = h.graph().node(n)?;
+    let keys = keys(&node.bindings, p);
+    let bound: Vec<String> = keys.iter().filter(|(k, _)| node.bindings.contains_key(k)).map(|(k, _)| k.clone()).collect();
+    let tooltip = if bound.is_empty() {
+        projekt_i18n::t!("binding.action.link")
+    } else {
+        let g = h.graph();
+        let sources: Vec<String> = bound.iter().filter_map(|k| node.bindings.get(k)).map(|l| source_channel(g, l)).collect();
+        projekt_i18n::t!("binding.action.bound", source = sources.join(", "))
+    };
+    let glyph = if bound.is_empty() { egui_phosphor::regular::LINK_SIMPLE } else { egui_phosphor::regular::LINK };
+    let response = crate::theme::param_action(ui, glyph, !bound.is_empty(), crate::theme::MODULATION, &tooltip);
     let mut error = None;
-    let existing = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).cloned();
-    let waiting = learn.is_waiting_for(n, &p.id);
-    if waiting && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+    let single = keys.len() == 1;
+    egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::theme::menu_padding(ui);
+        ui.set_min_width(crate::theme::BINDING_POPUP_WIDTH);
+        if single {
+            let (key, _) = &keys[0];
+            error = key_menu(ui, h, engine, n, p, key, gesture, learn);
+        } else {
+            for (key, letter) in &keys {
+                let label = match h.graph().node(n).and_then(|x| x.bindings.get(key)) {
+                    Some(l) => format!("{} <- {}", letter.unwrap_or_default(), source_channel(h.graph(), l)),
+                    None => letter.unwrap_or_default().to_string(),
+                };
+                ui.menu_button(label, |ui| {
+                    crate::theme::menu_padding(ui);
+                    ui.set_min_width(crate::theme::BINDING_POPUP_WIDTH);
+                    if let Some(e) = key_menu(ui, h, engine, n, p, key, gesture, learn) {
+                        error = Some(e);
+                    }
+                });
+            }
+        }
+    });
+    if single {
+        let is_midi = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).is_some_and(|l| crate::midi_learn::is_midi_binding(h.graph(), l));
+        // Its own popup id: the link menu above shares the response, and a context menu closes
+        // the popup of its id on every left click.
+        egui::Popup::context_menu(&response).id(response.id.with("learn-midi")).show(|ui| learn_menu(ui, learn, n, &p.id, p.type_, is_midi));
+    }
+    error
+}
+
+/// Menu of one binding key: the sources to bind it, or the settings of its binding; then the
+/// MIDI items.
+#[allow(clippy::too_many_arguments)]
+fn key_menu(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, key: &str, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
+    let mut error = None;
+    if learn.is_waiting_for(n, key) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         learn.cancel();
     }
-    let Some(mut l) = existing else {
-        let row = ui.horizontal(|ui| {
-            ui.menu_button(projekt_i18n::t!("binding.title"), |ui| {
-                crate::theme::menu_padding(ui);
-                let sources = sources(h.graph(), n);
-                if sources.is_empty() {
-                    ui.weak(projekt_i18n::t!("binding.no_channels_node"));
-                }
-                for (src, name) in sources {
-                    ui.menu_button(&name, |ui| {
-                        crate::theme::menu_padding(ui);
-                        let channels: Vec<String> = engine.channels(src).iter().map(|(c, _)| c.clone()).collect();
-                        if channels.is_empty() {
-                            ui.weak(projekt_i18n::t!("binding.no_channel"));
-                        }
-                        for c in channels {
-                            if ui.button(&c).clicked() {
-                                let cmd = Command::BindParam { node: n, param: p.id.clone(), binding: Binding::new(src, &c) };
-                                if let Err(e) = apply(h, cmd, None) {
-                                    error = Some(e);
-                                }
-                                ui.close();
-                            }
-                        }
-                    });
-                }
-            });
-            if waiting {
-                waiting_label(ui);
+    let existing = h.graph().node(n).and_then(|x| x.bindings.get(key)).cloned();
+    let is_midi = existing.as_ref().is_some_and(|l| crate::midi_learn::is_midi_binding(h.graph(), l));
+    match existing {
+        None => {
+            // A node never drives its own setting (see `plan_drop`).
+            let sources: Vec<(NodeId, String)> = sources(h.graph(), n).into_iter().filter(|(id, _)| *id != n).collect();
+            if sources.is_empty() {
+                ui.weak(projekt_i18n::t!("binding.no_channels_node"));
             }
-        });
-        row.response.context_menu(|ui| learn_menu(ui, learn, n, p, false));
-        return error;
-    };
+            for (src, name) in sources {
+                ui.menu_button(&name, |ui| {
+                    crate::theme::menu_padding(ui);
+                    let channels: Vec<String> = engine.channels(src).iter().map(|(c, _)| c.clone()).collect();
+                    if channels.is_empty() {
+                        ui.weak(projekt_i18n::t!("binding.no_channel"));
+                    }
+                    for c in channels {
+                        if ui.button(&c).clicked() {
+                            if let Err(e) = apply(h, bind_command(n, key, src, &c), None) {
+                                error = Some(e);
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        }
+        Some(l) => error = editor(ui, h, engine, n, p, key, l, gesture),
+    }
+    ui.separator();
+    learn_menu(ui, learn, n, key, p.type_, is_midi);
+    error
+}
 
+/// Settings of the binding `l` of `key`: its current value, source node and channel, scale and
+/// offset, clamp, and the unbind button.
+#[allow(clippy::too_many_arguments)]
+fn editor(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, key: &str, mut l: Binding, gesture: u64) -> Option<String> {
     let g = h.graph();
     let source_absent = g.node(l.source).is_none();
     let mut a_change = false;
     let mut unlink = false;
-    let is_midi = crate::midi_learn::is_midi_binding(g, &l);
-    let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            crate::theme::icon_modulation(ui, crate::theme::MODULATION);
-            ui.label(RichText::new(projekt_i18n::t!("binding.modulated")).strong().color(crate::theme::MODULATION));
-            if is_midi {
-                let text = crate::midi_learn::indicator(&l).map_or_else(|| "MIDI".to_string(), |t| format!("MIDI {t}"));
-                ui.label(RichText::new(text).small().color(crate::theme::MODULATION)).on_hover_text(projekt_i18n::t!("midi_learn.indicator_tooltip"));
-            }
-            if waiting {
-                waiting_label(ui);
-            }
-            match bound_text(engine, n, &p.id) {
+    crate::theme::menu_indented(ui, |ui| {
+        crate::theme::icon_modulation(ui, crate::theme::MODULATION);
+        ui.label(RichText::new(projekt_i18n::t!("binding.modulated")).strong().color(crate::theme::MODULATION));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(crate::theme::ITEM_PADDING_X);
+            match bound_text(engine, n, key) {
                 Some(t) => ui.monospace(t),
                 None => ui.weak(projekt_i18n::t!("binding.base_value")),
-            };
-            if ui.small_button(projekt_i18n::t!("binding.unlink")).clicked() {
-                unlink = true;
             }
         });
-        // Source node and channel.
-        let sources = sources(g, n);
-        let name_source = |id: NodeId| g.node(id).map_or_else(|| "?".to_string(), |x| x.name.clone());
-        ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt(("liaison-source", n.0, &p.id))
-                .selected_text(name_source(l.source))
-                .show_ui(ui, |ui| {
-                    for (id, name) in &sources {
-                        if ui.selectable_label(*id == l.source, name).clicked() && *id != l.source {
-                            l.source = *id;
-                            a_change = true;
-                        }
-                    }
-                });
-            let channels: Vec<String> = engine.channels(l.source).iter().map(|(c, _)| c.clone()).collect();
-            egui::ComboBox::from_id_salt(("liaison-canal", n.0, &p.id)).selected_text(l.channel.clone()).show_ui(ui, |ui| {
-                for c in &channels {
-                    if ui.selectable_label(*c == l.channel, c).clicked() && *c != l.channel {
-                        l.channel = c.clone();
-                        a_change = true;
-                    }
-                }
+    });
+    let sources = sources(g, n);
+    let name_source = g.node(l.source).map_or_else(|| "?".to_string(), |x| x.name.clone());
+    ui.menu_button(projekt_i18n::t!("binding.source", name = name_source), |ui| {
+        crate::theme::menu_padding(ui);
+        for (id, name) in &sources {
+            if ui.selectable_label(*id == l.source, name).clicked() && *id != l.source {
+                l.source = *id;
+                a_change = true;
+            }
+        }
+    });
+    let channels: Vec<String> = engine.channels(l.source).iter().map(|(c, _)| c.clone()).collect();
+    ui.menu_button(projekt_i18n::t!("binding.channel", channel = l.channel.clone()), |ui| {
+        crate::theme::menu_padding(ui);
+        if channels.is_empty() {
+            ui.weak(projekt_i18n::t!("binding.no_channel"));
+        }
+        for c in &channels {
+            if ui.selectable_label(*c == l.channel, c).clicked() && *c != l.channel {
+                l.channel = c.clone();
+                a_change = true;
+            }
+        }
+    });
+    // The fields of the popup are drawn with the panel's look (the menu style hides their frame);
+    // the menu entries around keep the menu look.
+    ui.scope(|ui| {
+        ui.style_mut().visuals = ui.ctx().global_style().visuals.clone();
+        crate::theme::menu_indented(ui, |ui| {
+            egui::Grid::new(("binding-grid", n.0, key)).num_columns(2).spacing([crate::theme::SPACE_M, crate::theme::SPACE_S]).show(ui, |ui| {
+                ui.label(projekt_i18n::t!("binding.scale"));
+                a_change |= ui.add_sized([crate::theme::PARAM_VALUE_WIDTH, crate::theme::CONTROL_HEIGHT], egui::DragValue::new(&mut l.scale).speed(0.01)).changed();
+                ui.end_row();
+                ui.label(projekt_i18n::t!("binding.offset"));
+                a_change |= ui.add_sized([crate::theme::PARAM_VALUE_WIDTH, crate::theme::CONTROL_HEIGHT], egui::DragValue::new(&mut l.offset).speed(0.01)).changed();
+                ui.end_row();
             });
         });
-        ui.horizontal(|ui| {
-            ui.label(projekt_i18n::t!("binding.scale"));
-            a_change |= ui.add(egui::DragValue::new(&mut l.scale).speed(0.01)).changed();
-            ui.label(projekt_i18n::t!("binding.offset"));
-            a_change |= ui.add(egui::DragValue::new(&mut l.offset).speed(0.01)).changed();
-        });
-        ui.horizontal(|ui| {
+        crate::theme::menu_indented(ui, |ui| {
             let mut bounded = l.range.is_some();
             if ui.checkbox(&mut bounded, projekt_i18n::t!("binding.clamp")).changed() {
                 l.range = bounded.then(|| [p.min.unwrap_or(0.0), p.max.unwrap_or(1.0)]);
@@ -292,30 +400,30 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
                 a_change |= ui.add(egui::DragValue::new(&mut pl[1]).speed(0.01)).changed();
             }
         });
-        if source_absent {
-            ui.colored_label(Color32::from_rgb(255, 130, 130), projekt_i18n::t!("binding.source_not_found"));
-        }
-        if let Some(a) = engine.warning(n) {
-            ui.colored_label(Color32::from_rgb(240, 190, 80), a);
-        }
     });
-    frame.response.context_menu(|ui| learn_menu(ui, learn, n, p, is_midi));
+    if source_absent {
+        crate::theme::menu_note(ui, &projekt_i18n::t!("binding.source_not_found"));
+    }
+    if let Some(a) = engine.warning(n) {
+        crate::theme::menu_indented(ui, |ui| ui.add(egui::Label::new(RichText::new(a).color(crate::theme::WARNING)).wrap()));
+    }
+    ui.separator();
+    let unbind = format!("{} {}", egui_phosphor::regular::LINK_BREAK, projekt_i18n::t!("binding.unlink"));
+    if ui.button(unbind).clicked() {
+        unlink = true;
+        ui.close();
+    }
     let cmd = if unlink {
-        Some(Command::UnbindParam { node: n, param: p.id.clone() })
+        Some(Command::UnbindParam { node: n, param: key.to_string() })
     } else if a_change {
-        Some(Command::BindParam { node: n, param: p.id.clone(), binding: l })
+        Some(Command::BindParam { node: n, param: key.to_string(), binding: l })
     } else {
         None
     };
-    if let Some(cmd) = cmd {
-        // A continuous gesture (DragValue) forms a single history entry.
-        let key = format!("binding:{}:{}:{gesture}", n.0, p.id);
-        let key = (!unlink).then_some(key.as_str());
-        if let Err(e) = apply(h, cmd, key) {
-            error = Some(e);
-        }
-    }
-    error
+    let cmd = cmd?;
+    // A continuous gesture (DragValue) forms a single history entry.
+    let gesture_key = format!("binding:{}:{key}:{gesture}", n.0);
+    apply(h, cmd, (!unlink).then_some(gesture_key.as_str())).err()
 }
 
 #[cfg(test)]

@@ -58,15 +58,21 @@ pub fn search<'a>(request: &str, defs: impl Iterator<Item = &'a NodeKindDef>) ->
     if q.is_empty() {
         return defs.collect();
     }
-    let mut v: Vec<(i32, &NodeKindDef)> = defs
+    let mut v: Vec<(i32, bool, &NodeKindDef)> = defs
         .filter_map(|d| {
-            let words = keywords(&d.id);
-            let n = [note(&q, &d.label).map(|n| n * 3), note(&q, &d.id).map(|n| n * 2), words.and_then(|w| note(&q, &w)), note(&q, &d.category)];
-            n.into_iter().flatten().max().map(|n| (n, d))
+            let words = keywords(&d.id).unwrap_or_default();
+            let whole = [d.label.as_str(), d.id.as_str(), words.as_str(), d.category.as_str()].iter().any(|t| fold(t).contains(&q));
+            let n = [note(&q, &d.label).map(|n| n * 3), note(&q, &d.id).map(|n| n * 2), note(&q, &words), note(&q, &d.category)];
+            n.into_iter().flatten().max().map(|n| (n, whole, d))
         })
         .collect();
     v.sort_by_key(|a| std::cmp::Reverse(a.0));
-    v.into_iter().map(|(_, d)| d).collect()
+    // As soon as the request is found as a whole somewhere, the scattered matches are noise
+    // ("ableton" would also list "Tempo" or "Script"): only the whole matches are kept.
+    if v.iter().any(|(_, whole, _)| *whole) {
+        v.retain(|(_, whole, _)| *whole);
+    }
+    v.into_iter().map(|(_, _, d)| d).collect()
 }
 
 /// Estimated width of a node and estimated height of its ports row, in the graph

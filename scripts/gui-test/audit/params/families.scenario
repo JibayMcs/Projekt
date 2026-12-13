@@ -3,6 +3,9 @@
 # check-panel proves the panel shows the clicked node.
 project tests/fixtures/scene-3d-audio.projekt
 wait 4
+# Frame the whole graph: at 1280x720 some nodes start hidden under the parameters panel.
+key f
+wait 1
 click-node Anneau
 check-panel Anneau
 click-node Rendu 3D
