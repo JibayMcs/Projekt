@@ -2,6 +2,9 @@
 # multiple selection (Edit > Select all).
 project examples/v3/multi-projecteurs.projekt
 wait 4
+# Frame the whole graph: at 1280x720 some nodes start hidden under the parameters panel.
+key f
+wait 1
 click-node Projecteurs
 check-panel Projecteurs
 click-node Image large

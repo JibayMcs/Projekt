@@ -2395,11 +2395,12 @@ impl App {
     /// open component is in accent color.
     fn tree(&mut self, ui: &mut egui::Ui) {
         ui.add(
-            egui::TextEdit::singleline(&mut self.search_tree).margin(crate::theme::FIELD_MARGIN)
+            egui::TextEdit::singleline(&mut self.search_tree)
+                .margin(theme::FIELD_MARGIN)
                 .hint_text(projekt_i18n::t!("editor.search.hint"))
                 .desired_width(f32::INFINITY),
         );
-        ui.separator();
+        ui.add_space(theme::SPACE_XS);
         let current = self.level();
         let selection = self.selection.clone();
         let g = self.project.history.graph();
@@ -2408,9 +2409,12 @@ impl App {
         let mut root = false;
         let mut lines: Vec<(NodeId, String, Rect)> = Vec::new();
         let gui_test = self.gui_test.is_some();
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+        theme::scroll_list(ui, "tree", |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if filter.is_empty() {
-                let r = ui.selectable_label(current.is_none(), egui::RichText::new(projekt_i18n::t!("panel.tree.project")).strong());
+                let (r, rect) = theme::list_row(ui, current.is_none(), egui::Sense::click());
+                let color = if current.is_none() { theme::ACCENT } else { theme::TEXT };
+                theme::list_text(ui, rect, rect.left() + theme::SPACE_XS, &projekt_i18n::t!("panel.tree.project"), color);
                 if r.clicked() {
                     root = true;
                 }
@@ -2423,10 +2427,14 @@ impl App {
                     .collect();
                 found.sort_by(|a, b| a.1.cmp(&b.1));
                 if found.is_empty() {
-                    ui.weak(projekt_i18n::t!("panel.tree.no_result"));
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.tree.no_result")).color(theme::TEXT_SOFT)).wrap());
                 }
                 for (id, path) in found {
-                    let r = ui.selectable_label(selection.contains(&id), path.clone());
+                    let (r, rect) = theme::list_row(ui, selection.contains(&id), egui::Sense::click());
+                    let x = tree_icon(ui, g, id, rect, 0, false);
+                    if theme::list_text(ui, rect, x, &path, theme::TEXT) {
+                        r.clone().on_hover_text(&path);
+                    }
                     if gui_test && let Some(n) = g.node(id) {
                         lines.push((id, n.name.clone(), r.rect));
                     }
@@ -2435,6 +2443,7 @@ impl App {
                     }
                 }
             }
+            ui.add_space(theme::SPACE_M);
         });
         self.lines_tree = lines;
         if root {
@@ -2693,6 +2702,7 @@ impl App {
         self.rect_source_audio = None;
         binding::begin_rows(ui.ctx());
         ui.heading(projekt_i18n::t!("panel.params.title"));
+        ui.add_space(theme::SPACE_XS);
         if self.fixed.is_some_and(|f| self.project.history.graph().node(f).is_none()) {
             self.fixed = None;
         }
@@ -2704,7 +2714,7 @@ impl App {
             }
         }
         let Some(n) = self.panel_node() else {
-            ui.label(projekt_i18n::t!("panel.params.no_selection"));
+            ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.params.no_selection")).color(theme::TEXT_SOFT)).wrap());
             return;
         };
         let Some(node) = self.project.history.graph().node(n).cloned() else { return };
@@ -2713,43 +2723,7 @@ impl App {
             self.audio_devices = projekt_audio::devices_by_kind();
             self.devices_maj = Some(Instant::now());
         }
-        let category = theme::category(&def.id, &def.category);
-        let color = theme::color_category(category);
-        egui::Frame::new()
-            .fill(color.gamma_multiply(0.22))
-            .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.7)))
-            .corner_radius(egui::CornerRadius::same(7))
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (badge, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().rect_filled(badge, 3.0, color);
-                    ui.label(egui::RichText::new(category).strong().color(theme::TEXT));
-                    ui.label(egui::RichText::new(format!("{} ({})", def.label, def.id)).small().color(theme::TEXT_SOFT));
-                });
-                self.field_name(ui, n, &node.name);
-                let mut pinned = self.fixed == Some(n);
-                let help = projekt_i18n::t!("panel.params.pin.tooltip");
-                if ui.toggle_value(&mut pinned, projekt_i18n::t!("panel.params.pin.label")).on_hover_text(help).changed() {
-                    self.fixed = pinned.then_some(n);
-                }
-                if let Some(path) = self.project.history.graph().path(n).filter(|c| c.contains('/')) {
-                    ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.node_path", path = path)).small().color(theme::TEXT_SOFT));
-                }
-            });
-        ui.add_space(4.0);
-        if self.produces_texture(n) {
-            let mut pinned = self.pinned.contains(&n);
-            let help = projekt_i18n::t!("panel.params.live_preview.tooltip");
-            if ui.checkbox(&mut pinned, projekt_i18n::t!("panel.params.live_preview.label")).on_hover_text(help).changed() {
-                if pinned {
-                    self.pinned.insert(n);
-                } else {
-                    self.pinned.remove(&n);
-                }
-            }
-            ui.add_space(4.0);
-        }
+        self.param_header(ui, n, &node, def);
         crate::framing::open_button(ui, &mut self.framing, &node.kind, n);
         if node.kind == projekt_graph::component::KIND_COMPONENT {
             self.panel_component(ui, n);
@@ -2759,38 +2733,11 @@ impl App {
             diagnostic(ui, &projekt_i18n::t!("panel.params.error"), e, theme::ERROR, theme::ERROR_TEXT);
         }
         if let Some(i) = self.engine.info(n) {
-            ui.weak(i);
+            ui.add(egui::Label::new(egui::RichText::new(i).color(theme::TEXT_SOFT)).wrap());
         }
         if let Some(a) = self.engine.warning(n) {
             diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), a, theme::WARNING, theme::WARNING);
         }
-        // Modulations: parameters bound to a channel, summarized at the top of the panel.
-        if !node.bindings.is_empty() {
-            let g = self.project.history.graph();
-            egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.modulations", count = node.bindings.len())).strong().color(theme::MODULATION))
-                .id_salt(("modulations", n.0))
-                .default_open(true)
-                .show(ui, |ui| {
-                    for (param, l) in &node.bindings {
-                        let (base, component) = projekt_graph::split_binding_key(param);
-                        let mut label = def.param(base).map_or(base, |p| p.label.as_str()).to_string();
-                        if let Some(i) = component {
-                            label = format!("{label} ({})", ["R", "G", "B", "A"][i]);
-                        }
-                        ui.horizontal(|ui| {
-                            theme::icon_modulation(ui, theme::MODULATION);
-                            ui.label(egui::RichText::new(label).strong());
-                            ui.label(egui::RichText::new(format!("<- {}", binding::source_channel(g, l))).color(theme::MODULATION));
-                            if let Some(t) = binding::bound_text(&self.engine, n, param) {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.monospace(t);
-                                });
-                            }
-                        });
-                    }
-                });
-        }
-        ui.separator();
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
         let mut exposures: Vec<Command> = Vec::new();
@@ -2801,7 +2748,12 @@ impl App {
             .and_then(|c| self.project.history.graph().node(c))
             .map(|c| c.exposed.iter().filter(|(_, e)| e.node == n).map(|(name, e)| (e.param.clone(), name.clone())).collect())
             .unwrap_or_default();
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        // The action column: the link to a channel when the node has a bindable setting, and
+        // the exposure when it sits in a component. Every setting reserves it, so that the value
+        // column lines up.
+        let link_column = def.params.iter().any(|p| !p.hidden && binding::is_bindable(p));
+        let count = usize::from(link_column) + usize::from(parent.is_some());
+        theme::scroll_list(ui, ("params", n.0), |ui| {
             let fixed = node.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
             for group in GROUPS {
@@ -2815,20 +2767,12 @@ impl App {
                 if params.is_empty() {
                     continue;
                 }
-                egui::CollapsingHeader::new(egui::RichText::new(group_title(group)).strong())
-                    .id_salt(("group", n.0, group))
-                    .default_open(group != "resolution")
-                    .show(ui, |ui| {
+                theme::section(ui, ui.make_persistent_id(("group", n.0, group)), &group_title(group), group != "resolution", |ui| {
                 for p in params {
-                    // Width and height are only used with a fixed resolution.
-                    if !fixed && (p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT) {
-                        continue;
-                    }
-                    if p.id == resolution::PARAM_RESOLUTION {
-                        ui.separator();
-                        if let Some((l, h)) = self.engine.size(n) {
-                            ui.weak(projekt_i18n::t!("panel.params.texture_size", width = l, height = h));
-                        }
+                    if p.id == resolution::PARAM_RESOLUTION
+                        && let Some((l, h)) = self.engine.size(n)
+                    {
+                        ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.texture_size", width = l, height = h)).color(theme::TEXT_SOFT));
                     }
                     let row_top = ui.cursor().min.y;
                     let current = node.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
@@ -2854,22 +2798,29 @@ impl App {
                         continue;
                     }
                     if node.kind == "output.screen" && p.id == "screen" {
-                        ui.label(&p.label);
-                        if let Some(i) = choice_screen(ui, ("screen-panel", n.0), &self.screens, self.screen_of(n)) {
+                        label_param(ui, &p.label, false, ui.available_width());
+                        let screens = &self.screens;
+                        let screen = self.screen_of(n);
+                        let chosen = ui
+                            .scope(|ui| {
+                                // The list spans the control width, like the other lists.
+                                ui.spacing_mut().combo_width = ui.available_width() - theme::param_actions_width(count);
+                                choice_screen(ui, ("screen-panel", n.0), screens, screen)
+                            })
+                            .inner;
+                        if let Some(i) = chosen {
                             output_actions.push(Act::ChooseScreen(n, i));
                         }
                         let f = self.outputs.get(&n).copied().unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            let mut open = f.open;
-                            if ui.checkbox(&mut open, projekt_i18n::t!("panel.params.output_window")).changed() {
-                                output_actions.push(Act::ToggleOutput(n));
-                            }
-                            let mut full = f.fullscreen;
-                            if ui.checkbox(&mut full, projekt_i18n::t!("panel.params.fullscreen")).changed() {
-                                output_actions.push(Act::FullscreenOutput(n));
-                            }
-                        });
-                        ui.add_space(4.0);
+                        let mut open = f.open;
+                        if ui.checkbox(&mut open, projekt_i18n::t!("panel.params.output_window")).changed() {
+                            output_actions.push(Act::ToggleOutput(n));
+                        }
+                        let mut full = f.fullscreen;
+                        if ui.checkbox(&mut full, projekt_i18n::t!("panel.params.fullscreen")).changed() {
+                            output_actions.push(Act::FullscreenOutput(n));
+                        }
+                        ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
                     if node.kind == "texture.feedback" && p.id == "target" {
@@ -2902,38 +2853,76 @@ impl App {
                         {
                             errors.push(e);
                         }
-                        ui.weak(projekt_i18n::t!("node.component.replicator.template.hint"));
-                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("node.component.replicator.template.hint")).small().color(theme::TEXT_SOFT)).wrap());
+                        ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
                     let bound = binding::is_bound(&node.bindings, &p.id);
-                let module = node.bindings.get(&p.id).map(|l| binding::source_channel(self.project.history.graph(), l));
-                    let new = if node.kind == "audio.analysis" && p.id == "device" {
+                    let status_lines = binding::status_lines(self.project.history.graph(), n, p);
+                    let waiting = binding::waiting(&self.midi_learn, &node.bindings, n, p);
+                    let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &status_lines, waiting);
+                    let bindable = binding::is_bindable(p);
+                    let exposed = exposes.get(&p.id).cloned();
+                    let audio_source = node.kind == "audio.analysis" && p.id == "device";
+                    let ableton = if audio_source {
+                        crate::audio_diagnostics::ableton_slots(self.engine.ableton(), self.main().history.graph().ableton())
+                    } else {
+                        Vec::new()
+                    };
+                    let (history, engine, learn, gesture) = (&mut self.project.history, &self.engine, &mut self.midi_learn, self.gesture);
+                    let mut draw_actions = |ui: &mut egui::Ui| {
+                        if link_column {
+                            if bindable {
+                                if let Some(e) = binding::action(ui, history, engine, n, p, gesture, learn) {
+                                    errors.push(e);
+                                }
+                            } else {
+                                theme::param_action_slot(ui);
+                            }
+                        }
+                        if let Some(c) = parent {
+                            match &exposed {
+                                Some(name) => {
+                                    let tip = projekt_i18n::t!("panel.params.exposed.hide_tooltip", name = name);
+                                    if theme::param_action(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, true, theme::ACCENT, &tip).clicked() {
+                                        exposures.push(Command::HideParam { component: c, name: name.clone() });
+                                    }
+                                }
+                                None => {
+                                    let tip = projekt_i18n::t!("panel.params.exposed.expose");
+                                    if theme::param_action(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, false, theme::ACCENT, &tip).clicked() {
+                                        let name = format!("{} {}", node.name, p.label);
+                                        exposures.push(Command::ExposeParam { component: c, node: n, param: p.id.clone(), name: Some(name) });
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    let mut actions = Actions { count, draw: &mut draw_actions };
+                    let new = if audio_source {
                         let current = match &current {
                             ParamValue::Text(t) => t.clone(),
                             _ => String::new(),
                         };
-                        ui.label(projekt_i18n::t!("panel.params.audio.analyzed_sound"));
-                        let ableton = crate::audio_diagnostics::ableton_slots(self.engine.ableton(), self.main().history.graph().ableton());
+                        label_param(ui, &projekt_i18n::t!("panel.params.audio.analyzed_sound"), false, ui.available_width());
                         let slot = match node.params.get("slot") {
                             Some(ParamValue::Int(v)) => (*v).clamp(1, SLOTS as i32) as u8,
                             _ => 1,
                         };
                         let mode = SourceMode { file, link: link.then_some(slot) };
-                        let (choice, rect) = ui
-                            .add_enabled_ui(!bound, |ui| choice_source_audio(ui, n, &current, mode, &self.audio_devices, &ableton))
-                            .inner;
+                        let devices = &self.audio_devices;
+                        let (choice, rect) = control_line(ui, !bound, &mut actions, |ui, width| choice_source_audio(ui, n, &current, mode, devices, &ableton, width));
                         self.rect_source_audio = self.gui_test.is_some().then_some(rect);
                         ui.add(egui::Label::new(egui::RichText::new(help_source_audio()).small().color(theme::TEXT_SOFT)).wrap());
                         if !file && let Some(level) = self.engine.channels(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
-                            crate::audio_diagnostics::level_meter(ui, ui.available_width(), level, 8.0);
+                            crate::audio_diagnostics::level_meter(ui, ui.available_width(), level, theme::SPACE_M);
                             if self.silences.alert(n, Instant::now()) {
                                 let detected = crate::audio_diagnostics::ableton_detected(self.engine.ableton());
                                 let message = crate::audio_diagnostics::message_alert(&current, detected);
                                 diagnostic(ui, &projekt_i18n::t!("panel.params.audio.no_sound"), &message, theme::WARNING, theme::WARNING);
                             }
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(theme::PARAM_ROW_GAP);
                         let mut set_source = |history: &mut _, source: i32| {
                             if let Err(e) = sync::set(history, n, "source", ParamValue::Int(source), self.gesture) {
                                 errors.push(e);
@@ -2964,21 +2953,21 @@ impl App {
                             }
                         }
                     } else if crate::export_window::has_button(&node.kind, &p.id) {
-                        crate::export_window::record_button(ui, &current, !bound)
+                        control_line(ui, true, &mut actions, |ui, _| crate::export_window::record_button(ui, &current, !bound))
                     } else if crate::share_input::has_list(&node.kind, &p.id) {
-                        crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound)
+                        label_param(ui, &p.label, bound, ui.available_width());
+                        control_line(ui, true, &mut actions, |ui, _| crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound))
                     } else if crate::camera_input::has_list(&node.kind, &p.id) {
                         let device = match node.params.get("device") {
                             Some(ParamValue::Text(t)) => t.clone(),
                             _ => String::new(),
                         };
-                        crate::camera_input::list_widget(ui, n, p, &current, &device, !bound)
+                        label_param(ui, &p.label, bound, ui.available_width());
+                        control_line(ui, true, &mut actions, |ui, _| crate::camera_input::list_widget(ui, n, p, &current, &device, !bound))
                     } else {
                         let mut request = false;
                         // Its own ids: the text being typed in a field never moves to another node.
-                        let r = ui
-                            .push_id((n.0, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner)
-                            .inner;
+                        let r = ui.push_id((n.0, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
                         if request && let Some(kind) = &p.path {
                             browse = Some((p.id.clone(), kind.clone()));
                         }
@@ -2996,59 +2985,30 @@ impl App {
                             let env = self.subtitles_env(n);
                             self.subtitles.open(n, &env);
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(theme::PARAM_ROW_GAP);
                     }
-                    // Right click on a setting: "Add to panel" (the binding row has its own menu).
-                    if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some() {
-                        let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
-                        if ui.rect_contains_pointer(rect)
-                            && ui.input(|i| i.pointer.secondary_clicked())
-                            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
-                        {
-                            self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
-                        }
+                    let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
+                    // Right click on a setting: "Add to panel" (the link button has its own menu).
+                    if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some()
+                        && ui.rect_contains_pointer(rect)
+                        && ui.input(|i| i.pointer.secondary_clicked())
+                        && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+                    {
+                        self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
                     }
-                    if binding::is_bindable(p) {
-                        if matches!(p.type_, projekt_graph::ParamKind::Color) && !node.bindings.contains_key(&p.id) {
-                            // Colour: one binding per component (R, G, B, A). A binding on the whole colour
-                            // (older projects) keeps its single row, below, to be unlinked.
-                            for (i, letter) in ["R", "G", "B", "A"].into_iter().enumerate() {
-                                let mut component = p.clone();
-                                component.id = projekt_graph::color_component_key(&p.id, i);
-                                let e = ui.horizontal(|ui| {
-                                    ui.label(letter);
-                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture, &mut self.midi_learn)
-                                });
-                                errors.extend(e.inner);
-                                drop_row(ui, n, &component.id, e.response.rect);
-                            }
-                        } else {
-                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture, &mut self.midi_learn) {
-                                errors.push(e);
-                            }
-                            let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
-                            drop_row(ui, n, &p.id, rect);
-                        }
-                    }
-                    if let Some(c) = parent {
-                        match exposes.get(&p.id) {
-                            Some(name) => {
-                                if ui.small_button(projekt_i18n::t!("panel.params.exposed.hide_tooltip", name = name)).clicked() {
-                                    exposures.push(Command::HideParam { component: c, name: name.clone() });
-                                }
-                            }
-                            None => {
-                                if ui.small_button(projekt_i18n::t!("panel.params.exposed.expose")).clicked() {
-                                    let name = format!("{} {}", node.name, p.label);
-                                    exposures.push(Command::ExposeParam { component: c, node: n, param: p.id.clone(), name: Some(name) });
-                                }
-                            }
-                        }
-                        ui.add_space(4.0);
+                    // A Channels wire dropped on the row binds the setting (a colour: its red
+                    // component, the other ones through the link menu).
+                    if bindable {
+                        let key = match binding::keys(&node.bindings, p).first() {
+                            Some((key, _)) => key.clone(),
+                            None => p.id.clone(),
+                        };
+                        drop_row(ui, n, &key, rect);
                     }
                 }
-                    });
+                });
             }
+            ui.add_space(theme::SPACE_M);
         });
         if let Some((param, kind)) = browse {
             self.launch_browse(vec![n], &param, kind);
@@ -3065,6 +3025,56 @@ impl App {
         for a in output_actions {
             self.run(&ctx, a);
         }
+    }
+
+    /// Header of the parameters panel: one card with the category (dot, name, node type), the
+    /// pin button, the editable name, the path inside a component and the live preview switch.
+    fn param_header(&mut self, ui: &mut egui::Ui, n: NodeId, node: &projekt_graph::Node, def: &projekt_graph::NodeKindDef) {
+        let category = theme::category(&def.id, &def.category);
+        let color = theme::color_category(category);
+        theme::frame_param_header().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::SPACE_S;
+                let (badge, _) = ui.allocate_exact_size(vec2(theme::SPACE_M, theme::SPACE_M), egui::Sense::hover());
+                ui.painter().rect_filled(badge, egui::CornerRadius::same(theme::RADIUS_SMALL / 2), color);
+                ui.label(egui::RichText::new(category).strong().color(theme::TEXT));
+                let pin_width = theme::PARAM_ACTION + theme::SPACE_S;
+                // The node type; its identifier on hover (for the MCP and the scripts).
+                // (Not repeated when it is the category itself, "Component".)
+                ui.allocate_ui_with_layout(vec2((ui.available_width() - pin_width).max(0.0), theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if def.label != category {
+                        ui.add(egui::Label::new(egui::RichText::new(&def.label).small().color(theme::TEXT_SOFT)).truncate()).on_hover_text(&def.id);
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let pinned = self.fixed == Some(n);
+                    let glyph = if pinned { egui_phosphor::regular::PUSH_PIN_SLASH } else { egui_phosphor::regular::PUSH_PIN };
+                    let help = if pinned { projekt_i18n::t!("panel.params.pin.unpin") } else { projekt_i18n::t!("panel.params.pin.tooltip") };
+                    if theme::param_action(ui, glyph, pinned, theme::ACCENT, &help).clicked() {
+                        self.fixed = (!pinned).then_some(n);
+                    }
+                });
+            });
+            ui.add_space(theme::SPACE_XS);
+            self.field_name(ui, n, &node.name);
+            if let Some(path) = self.project.history.graph().path(n).filter(|c| c.contains('/')) {
+                ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.params.node_path", path = path)).small().color(theme::TEXT_SOFT)).wrap());
+            }
+            if self.produces_texture(n) {
+                ui.add_space(theme::SPACE_XS);
+                let mut pinned = self.pinned.contains(&n);
+                let help = projekt_i18n::t!("panel.params.live_preview.tooltip");
+                if ui.checkbox(&mut pinned, projekt_i18n::t!("panel.params.live_preview.label")).on_hover_text(help).changed() {
+                    if pinned {
+                        self.pinned.insert(n);
+                    } else {
+                        self.pinned.remove(&n);
+                    }
+                }
+            }
+        });
+        ui.add_space(theme::SPACE_S);
     }
 
     /// A wire dragged from a Channels output and released over a bindable row of the parameters
@@ -3247,8 +3257,8 @@ impl App {
         edit.scenes[i] = relative;
     }
 
-    /// Multiple selection: common parameters (same id and same type) are
-    /// editable together; a change applies to all the nodes.
+    /// Multiple selection: the selected nodes (a click keeps only that one), then the common
+    /// parameters (same id and same type), editable together; a change applies to all the nodes.
     fn panel_multiple(&mut self, ui: &mut egui::Ui, ids: &[NodeId]) {
         ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.multi.title", count = ids.len())).strong());
         let g = self.project.history.graph();
@@ -3260,7 +3270,7 @@ impl App {
         let common: Vec<&ParamDef> = defs[0]
             .params
             .iter()
-            .filter(|p| p.id != "code" && !defs[0].structural)
+            .filter(|p| p.id != "code" && !p.hidden && !defs[0].structural)
             .filter(|p| {
                 defs.iter().all(|d| {
                     d.param(&p.id)
@@ -3268,24 +3278,34 @@ impl App {
                 })
             })
             .collect();
-        ui.separator();
-        if common.is_empty() {
-            ui.label(projekt_i18n::t!("panel.params.multi.none"));
-            return;
-        }
         let mut changes: Vec<(String, ParamValue)> = Vec::new();
         let mut browse: Option<(String, PathKind)> = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.common")).strong()).id_salt("common").default_open(true).show(ui, |ui| {
-                for p in common {
+        let mut only: Option<NodeId> = None;
+        theme::scroll_list(ui, "multiple", |ui| {
+            theme::section(ui, ui.make_persistent_id("multi-common"), &projekt_i18n::t!("panel.params.multi.common"), true, |ui| {
+                if common.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.none")).color(theme::TEXT_SOFT)).wrap());
+                }
+                for p in &common {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
                     let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
+                    let mut notes: Vec<String> = Vec::new();
+                    if bound {
+                        notes.push(projekt_i18n::t!("panel.params.multi.bound"));
+                    }
+                    if different {
+                        notes.push(projekt_i18n::t!("panel.params.multi.differs"));
+                    }
+                    let mut status = |ui: &mut egui::Ui| {
+                        for note in &notes {
+                            ui.add(egui::Label::new(egui::RichText::new(note).small().color(theme::TEXT_SOFT)).wrap());
+                        }
+                    };
                     let mut request = false;
-                    let new = ui
-                        .push_id((ids, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut request)).inner)
-                        .inner;
+                    let mut actions = Actions { count: 0, draw: &mut no_action };
+                    let new = ui.push_id((ids, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
                     // The dialog offers what the first node accepts.
                     if request && let Some(kind) = &p.path {
                         browse = Some((p.id.clone(), kind.clone()));
@@ -3294,11 +3314,21 @@ impl App {
                         relativize_value(p, &mut v, self.engine.project_folder());
                         changes.push((p.id.clone(), v));
                     }
-                    if different {
-                        ui.weak(projekt_i18n::t!("panel.params.multi.differs"));
+                }
+            });
+            theme::section(ui, ui.make_persistent_id("multi-nodes"), &projekt_i18n::t!("panel.params.multi.nodes"), true, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for node in &nodes {
+                    let color = registry().get(&node.kind).map_or(theme::TEXT_SOFT, |d| theme::color_category(theme::category(&d.id, &d.category)));
+                    let (r, rect) = theme::list_row(ui, false, egui::Sense::click());
+                    ui.painter().circle_filled(egui::pos2(rect.left() + theme::SPACE_M, rect.center().y), theme::LIST_DOT / 2.0, color);
+                    theme::list_text(ui, rect, rect.left() + theme::SPACE_XL + theme::SPACE_XS, &node.name, theme::TEXT);
+                    if r.on_hover_text(projekt_i18n::t!("panel.params.multi.only")).clicked() {
+                        only = Some(node.id);
                     }
                 }
             });
+            ui.add_space(theme::SPACE_M);
         });
         let mut errors = Vec::new();
         for (param, v) in changes {
@@ -3314,6 +3344,10 @@ impl App {
         if let Some((param, kind)) = browse {
             self.launch_browse(ids.to_vec(), &param, kind);
         }
+        if let Some(n) = only {
+            self.selection_manual = vec![n];
+            self.selection = vec![n];
+        }
     }
 
     /// Node name, editable (renamed on focus loss, one history entry).
@@ -3322,7 +3356,7 @@ impl App {
             Some((id, t)) if *id == n => t.clone(),
             _ => current.to_string(),
         };
-        let r = ui.add(egui::TextEdit::singleline(&mut text).margin(crate::theme::FIELD_MARGIN).font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
+        let r = ui.add(egui::TextEdit::singleline(&mut text).margin(theme::FIELD_MARGIN).font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
         if r.changed() {
             self.renaming = Some((n, text.clone()));
         }
@@ -3340,6 +3374,7 @@ impl App {
     fn panel_component(&mut self, ui: &mut egui::Ui, c: NodeId) {
         let mut actions = vec![];
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(theme::SPACE_XS, theme::SPACE_XS);
             if ui.button(projekt_i18n::t!("panel.component.enter")).clicked() {
                 actions.push(Act::Level(Some(c)));
             }
@@ -3353,25 +3388,32 @@ impl App {
                 actions.push(Act::ExportComponent(c));
             }
         });
-        ui.separator();
-        ui.label(egui::RichText::new(projekt_i18n::t!("panel.component.exposed.label")).strong());
         let exposes = self.project.history.graph().exposed_params(c);
-        if exposes.is_empty() {
-            ui.weak(projekt_i18n::t!("panel.component.exposed.none"));
-        }
         let mut errors = vec![];
         let mut hide = vec![];
         let mut browse: Option<(NodeId, String, PathKind)> = None;
-        egui::ScrollArea::vertical().id_salt("exposes").max_height(ui.available_height() - 120.0).show(ui, |ui| {
-            for (name, node, pd) in &exposes {
-                let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
-                let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
-                let bound = binding::is_bound(&inner_node.bindings, &pd.id);
-                let mut displayed = pd.clone();
-                displayed.label = name.clone();
-                ui.push_id((node.0, &pd.id), |ui| {
+        theme::scroll_list(ui, ("component", c.0), |ui| {
+            theme::section(ui, ui.make_persistent_id(("exposed", c.0)), &projekt_i18n::t!("panel.component.exposed.label"), true, |ui| {
+                if exposes.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.component.exposed.none")).color(theme::TEXT_SOFT)).wrap());
+                }
+                for (name, node, pd) in &exposes {
+                    let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
+                    let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
+                    let bound = binding::is_bound(&inner_node.bindings, &pd.id);
+                    let lines = binding::status_lines(self.project.history.graph(), *node, pd);
+                    let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &lines, false);
+                    let mut displayed = pd.clone();
+                    displayed.label = name.clone();
+                    let mut hide_this = false;
+                    let mut draw = |ui: &mut egui::Ui| {
+                        let tip = projekt_i18n::t!("panel.component.hide");
+                        hide_this |= theme::param_action(ui, egui_phosphor::regular::EYE_SLASH, false, theme::ACCENT, &tip).clicked();
+                    };
+                    let mut row_actions = Actions { count: 1, draw: &mut draw };
                     let mut request = false;
-                    if let Some(mut v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, &displayed, &current, bound.then_some("canal"), &mut request)).inner {
+                    let new = ui.push_id((node.0, &pd.id), |ui| widget_param(ui, &displayed, &current, !bound, &mut row_actions, &mut status, &mut request)).inner;
+                    if let Some(mut v) = new {
                         relativize_value(pd, &mut v, self.engine.project_folder());
                         if let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture) {
                             errors.push(e);
@@ -3380,12 +3422,25 @@ impl App {
                     if request && let Some(kind) = &pd.path {
                         browse = Some((*node, pd.id.clone(), kind.clone()));
                     }
-                    if ui.small_button(projekt_i18n::t!("panel.component.hide")).clicked() {
+                    if hide_this {
                         hide.push(name.clone());
                     }
-                });
-                ui.add_space(4.0);
-            }
+                }
+            });
+            let g = self.project.history.graph();
+            let ports = |v: Vec<projekt_graph::PortDef>| {
+                if v.is_empty() {
+                    projekt_i18n::t!("panel.component.no_port")
+                } else {
+                    v.iter().map(|p| format!("{} ({})", p.name, theme::name_type(p.type_))).collect::<Vec<_>>().join(", ")
+                }
+            };
+            let (inputs, outputs) = (ports(g.inputs_of(c)), ports(g.outputs_of(c)));
+            theme::section(ui, ui.make_persistent_id(("ports", c.0)), &projekt_i18n::t!("panel.component.ports"), true, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.component.inputs", ports = inputs)).color(theme::TEXT_SOFT)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.component.outputs", ports = outputs)).color(theme::TEXT_SOFT)).wrap());
+            });
+            ui.add_space(theme::SPACE_M);
         });
         if let Some((node, param, kind)) = browse {
             self.launch_browse(vec![node], &param, kind);
@@ -3395,11 +3450,6 @@ impl App {
                 errors.push(e);
             }
         }
-        ui.separator();
-        let g = self.project.history.graph();
-        let ports = |v: Vec<projekt_graph::PortDef>| v.iter().map(|p| format!("{} ({:?})", p.name, p.type_)).collect::<Vec<_>>().join(", ");
-        ui.weak(projekt_i18n::t!("panel.component.inputs", ports = ports(g.inputs_of(c))));
-        ui.weak(projekt_i18n::t!("panel.component.outputs", ports = ports(g.outputs_of(c))));
         for e in errors {
             self.report(e);
         }
@@ -3797,9 +3847,29 @@ fn g_add(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], level: Option
     g.add_command(kind, position, level).map_err(|e| e.to_string())
 }
 
-/// Screens list (0: the window's own); returns the chosen value of the `screen` parameter.
-/// Tree rows under `parent`: a component is a collapsible header (open if it
-/// contains the displayed level), a plain node a selectable row.
+/// Paints the arrow column and the icon of a tree row at `depth` (a component: its arrow and its
+/// component icon; a node: the dot of its category), and returns where the text starts. Every
+/// row of a depth puts its text on the same left edge.
+fn tree_icon(ui: &egui::Ui, g: &Graph, id: NodeId, rect: Rect, depth: usize, open: bool) -> f32 {
+    let left = rect.left() + depth as f32 * theme::SPACE_XL;
+    let arrow = egui::pos2(left + theme::SPACE_M, rect.center().y);
+    let icon = egui::pos2(left + theme::SPACE_XL + theme::SPACE_M, rect.center().y);
+    let p = ui.painter();
+    if g.is_component(id) {
+        theme::paint_arrow(p, arrow, if open { 1.0 } else { 0.0 }, theme::TEXT_SOFT);
+        let side = theme::SPACE_M + theme::SPACE_2XS;
+        let r = Rect::from_center_size(icon, vec2(side, side));
+        p.rect_stroke(r, egui::CornerRadius::same(theme::RADIUS_SMALL / 2), theme::stroke(theme::STROKE_ACCENT, theme::TEXT_SOFT), egui::StrokeKind::Inside);
+        p.rect_filled(r.shrink(theme::SPACE_XS - theme::STROKE), egui::CornerRadius::same(1), theme::TEXT_SOFT);
+    } else if let Some(def) = g.node(id).and_then(|n| registry().get(&n.kind)) {
+        p.circle_filled(icon, theme::LIST_DOT / 2.0, theme::color_category(theme::category(&def.id, &def.category)));
+    }
+    left + theme::SPACE_XL + theme::SPACE_XL + theme::SPACE_XS
+}
+
+/// Tree rows under `parent`: a component is a foldable row (open if it contains the displayed
+/// level; its arrow folds it, its name enters it), a plain node a selectable row. Rows take the
+/// whole width; the depth moves the arrow, the icon and the text together.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::only_used_in_recursion)]
 fn line_tree(
@@ -3816,41 +3886,40 @@ fn line_tree(
     let mut children: Vec<&projekt_graph::Node> = g.children(parent).filter(|n| !projekt_graph::component::is_port_kind(&n.kind)).collect();
     children.sort_by_key(|a| (!g.is_component(a.id), a.name.to_lowercase()));
     for n in children {
-        if g.is_component(n.id) {
-            let open_here = current == Some(n.id);
-            let contains = g.ancestors(current).contains(&n.id);
-            let id = ui.make_persistent_id(("tree", n.id.0));
-            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, contains || open_here);
-            let r = ui.horizontal(|ui| {
-                state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
-                theme::icon_component(ui, if open_here { theme::ACCENT } else { theme::TEXT_SOFT });
-                let text = if open_here { egui::RichText::new(&n.name).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.name) };
-                ui.selectable_label(open_here, text).on_hover_text(projekt_i18n::t!("menu.component.enter"))
-            });
-            if gui_test {
-                lines.push((n.id, n.name.clone(), r.inner.rect));
-            }
-            if r.inner.clicked() {
+        let component = g.is_component(n.id);
+        let open_here = current == Some(n.id);
+        let id = ui.make_persistent_id(("tree", n.id.0));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, g.ancestors(current).contains(&n.id) || open_here);
+        let selected = if component { open_here } else { selection.contains(&n.id) };
+        let (r, rect) = theme::list_row(ui, selected, egui::Sense::click());
+        let x = tree_icon(ui, g, n.id, rect, depth, state.is_open());
+        let color = if open_here { theme::ACCENT } else { theme::TEXT };
+        let elided = theme::list_text(ui, rect, x, &n.name, color);
+        let tip = if component { projekt_i18n::t!("menu.component.enter") } else { g.path(n.id).unwrap_or_default() };
+        let r = if elided { r.on_hover_text(format!("{}\n{tip}", n.name)) } else { r.on_hover_text(tip) };
+        if gui_test {
+            lines.push((n.id, n.name.clone(), r.rect));
+        }
+        if r.clicked() {
+            // A click on the arrow column folds the component; elsewhere it enters it (or goes to
+            // the node).
+            let on_arrow = component && r.interact_pointer_pos().is_some_and(|p| p.x < rect.left() + (depth + 1) as f32 * theme::SPACE_XL);
+            if on_arrow {
+                state.toggle(ui);
+            } else {
                 *go = Some(n.id);
             }
-            state.show_body_indented(&r.response, ui, |ui| {
+        }
+        if component {
+            state.store(ui.ctx());
+            if state.is_open() {
                 line_tree(ui, g, Some(n.id), current, selection, depth + 1, go, lines, gui_test);
-            });
-        } else {
-            let r = ui.horizontal(|ui| {
-                ui.add_space(ui.spacing().indent);
-                ui.selectable_label(selection.contains(&n.id), &n.name).on_hover_text(g.path(n.id).unwrap_or_default())
-            });
-            if gui_test {
-                lines.push((n.id, n.name.clone(), r.inner.rect));
-            }
-            if r.inner.clicked() {
-                *go = Some(n.id);
             }
         }
     }
 }
 
+/// Screens list (0: the window's own); returns the chosen value of the `screen` parameter.
 fn choice_screen(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, screens: &[Screen], current: Option<usize>) -> Option<i32> {
     let text = |e: Option<usize>| match e.and_then(|i| screens.get(i)) {
         Some(x) => x.label(),
@@ -4173,6 +4242,7 @@ impl eframe::App for App {
         }
         if self.mep.left_open && !self.performance.active {
             let r = egui::Panel::left("tree")
+                .frame(theme::frame_side_panel())
                 .default_size(self.mep.left)
                 .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
                 .show(ui, |ui| actions.extend(self.panel_left(ui)));
@@ -4180,6 +4250,7 @@ impl eframe::App for App {
         }
         if !self.performance.active {
             let r = egui::Panel::right("parameters")
+                .frame(theme::frame_side_panel())
                 .default_size(self.mep.right)
                 .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
                 .show(ui, |ui| self.panel_params(ui));
@@ -4444,27 +4515,29 @@ fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(
         Some((id, name)) => format!("{name} (#{})", id.0),
         None => projekt_i18n::t!("param.input.missing", id = v),
     };
-    ui.label(&p.label);
+    label_param(ui, &p.label, false, ui.available_width());
     let mut x = current;
-    egui::ComboBox::from_id_salt(("node", &p.id)).selected_text(name(current)).width(ui.available_width() - 70.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(("node", &p.id)).selected_text(name(current)).width(ui.available_width()).show_ui(ui, |ui| {
         ui.selectable_value(&mut x, 0, name(0));
         for (id, n) in nodes {
             ui.selectable_value(&mut x, id.0 as i32, format!("{n} (#{})", id.0));
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(theme::PARAM_ROW_GAP);
     (x != current).then_some(ParamValue::Int(x))
 }
 
-/// Collapsible groups of the parameters panel, in display order.
-const GROUPS: [&str; 3] = ["params", "resolution", "code"];
+/// Collapsible groups of the parameters panel, in display order: the code of a shader or a script
+/// first (its button would otherwise sit under all the settings), then the settings, then the
+/// resolution.
+const GROUPS: [&str; 3] = ["code", "params", "resolution"];
 
 /// Displayed title of a parameter group (see [`GROUPS`]).
 fn group_title(group: &str) -> String {
     match group {
         "resolution" => projekt_i18n::t!("panel.params.resolution"),
         "code" => projekt_i18n::t!("panel.params.code"),
-        _ => projekt_i18n::t!("panel.params.title"),
+        _ => projekt_i18n::t!("panel.params.group.settings"),
     }
 }
 
@@ -4501,10 +4574,10 @@ fn drop_row(ui: &egui::Ui, node: NodeId, param: &str, rect: Rect) {
         let over = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| rect.contains(p));
         let color = theme::MODULATION;
         ui.painter().rect(
-            rect.expand(2.0),
-            3.0,
+            rect.expand(theme::SPACE_2XS),
+            egui::CornerRadius::same(theme::RADIUS_SMALL),
             color.gamma_multiply(if over { 0.30 } else { 0.10 }),
-            egui::Stroke::new(if over { 2.0 } else { 1.0 }, color.gamma_multiply(if over { 1.0 } else { 0.5 })),
+            theme::stroke(if over { theme::STROKE_STRONG } else { theme::STROKE }, color.gamma_multiply(if over { 1.0 } else { 0.5 })),
             egui::StrokeKind::Outside,
         );
     }
@@ -4513,33 +4586,49 @@ fn drop_row(ui: &egui::Ui, node: NodeId, param: &str, rect: Rect) {
 
 /// Error or warning box of the panel: colored title and wrapped message.
 fn diagnostic(ui: &mut egui::Ui, title: &str, message: &str, color: Color32, text: Color32) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.16))
-        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.8)))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(title).strong().color(text));
-            ui.add(egui::Label::new(egui::RichText::new(message).monospace().color(text)).wrap());
-        });
+    theme::frame_diagnostic(color).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(egui::RichText::new(title).strong().color(text));
+        ui.add(egui::Label::new(egui::RichText::new(message).monospace().color(text)).wrap());
+    });
+    ui.add_space(theme::SPACE_S);
 }
 
-/// Label of a parameter. If it is modulated (bound to a channel), the modulation icon and the source
-/// are shown on the same line, in green.
-fn label_param(ui: &mut egui::Ui, label: &str, module: Option<&str>) {
-    match module {
-        Some(source) => {
-            ui.horizontal(|ui| {
-                theme::icon_modulation(ui, theme::MODULATION);
-                ui.label(egui::RichText::new(label).color(theme::MODULATION).strong());
-                ui.label(egui::RichText::new(format!("<- {source}")).small().color(theme::MODULATION));
-            });
-        }
-        None => {
-            ui.label(egui::RichText::new(label).color(theme::TEXT));
+/// Actions drawn at the end of a setting line, in the action column of the panel: `count`
+/// buttons or empty slots (every setting of a panel has the same count, so that the value
+/// column lines up), drawn by `draw`.
+struct Actions<'a> {
+    count: usize,
+    draw: &'a mut dyn FnMut(&mut egui::Ui),
+}
+
+impl Actions<'_> {
+    fn width(&self) -> f32 {
+        theme::param_actions_width(self.count)
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) {
+        if self.count > 0 {
+            (self.draw)(ui);
         }
     }
+}
+
+/// A setting without actions (multiple selection).
+fn no_action(_: &mut egui::Ui) {}
+
+/// Label of a setting: body text, wrapped within `width`, in the modulation colour (with its
+/// icon) when the setting is driven by a channel.
+fn label_param(ui: &mut egui::Ui, label: &str, modulated: bool, width: f32) {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(width);
+        ui.spacing_mut().item_spacing.x = theme::SPACE_S;
+        if modulated {
+            theme::icon_modulation(ui, theme::MODULATION);
+        }
+        let color = if modulated { theme::MODULATION } else { theme::TEXT };
+        ui.add(egui::Label::new(egui::RichText::new(label).color(color)).wrap());
+    });
 }
 
 /// Value change per point dragged in a numeric field, from the range of the parameter: fine
@@ -4551,26 +4640,49 @@ fn drag_speed(range: Option<(f32, f32)>) -> f64 {
     }
 }
 
+/// Decimals shown by the numeric field of a parameter: two for every parameter (fields of the
+/// panel read alike, and a field does not change look when its value becomes whole), more only
+/// when the value itself needs them (a typed 0.125 stays 0.125).
+fn decimals(value: f32) -> usize {
+    (MIN_DECIMALS..=MAX_DECIMALS)
+        .find(|d| {
+            let scaled = f64::from(value) * 10f64.powi(*d as i32);
+            (scaled - scaled.round()).abs() < 1e-3
+        })
+        .unwrap_or(MAX_DECIMALS)
+}
+
+/// Fewest and most decimals a numeric field of the panel shows.
+const MIN_DECIMALS: usize = 2;
+const MAX_DECIMALS: usize = 4;
+
+/// Suffix of a value: the unit after a space, glued for a degree sign.
+fn unit_suffix(unit: Option<&str>) -> String {
+    match unit {
+        Some("°") => "°".to_string(),
+        Some(u) => format!(" {u}"),
+        None => String::new(),
+    }
+}
+
 /// Precise numeric field of a parameter: typed with the keyboard or dragged (Shift: 10 times
-/// finer), with at least 3 decimals when the value is not a whole number.
+/// finer), with the decimals of [`decimals`].
 fn drag_float(value: &mut f32, range: Option<(f32, f32)>) -> egui::DragValue<'_> {
-    let decimals = if value.fract() == 0.0 { 0 } else { 3 };
-    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(decimals).max_decimals(6);
+    let d = decimals(*value);
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d);
     match range {
         Some((a, b)) => field.range(a..=b),
         None => field,
     }
 }
 
-/// Numeric fields of equal width across the line (Vec2, Vec3).
-fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>) -> bool {
+/// Numeric fields of equal width across `width` (Vec2, Vec3, points).
+fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>, width: f32) -> bool {
     let n = values.len() as f32;
-    let width = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(40.0);
-    ui.horizontal(|ui| {
-        values
-            .iter_mut()
-            .map(|c| ui.add_sized([width, ui.spacing().interact_size.y], drag_float(c, range)).changed())
-            .fold(false, |a, b| a | b)
+    let field = ((width - theme::PARAM_GAP * (n - 1.0)) / n).max(theme::SPACE_2XL);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        values.iter_mut().map(|c| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(c, range)).changed()).fold(false, |a, b| a | b)
     })
     .inner
 }
@@ -4578,10 +4690,10 @@ fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32
 /// List of points: count, collapsible table to edit each x / y, and a reset button. Returns the
 /// new list when something changed (a drag gives one change per frame, merged into a single
 /// undo step by the history). Graphical editing comes with the mapping mode.
-fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Option<(f32, f32)>) -> Option<ParamValue> {
+fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Option<(f32, f32)>, width: f32) -> Option<ParamValue> {
     let mut edited = points.to_vec();
     let mut changed = false;
-    ui.horizontal(|ui| {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.label(projekt_i18n::t!("param.points.count", n = points.len()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let reset = ui.add_enabled(*points != *default_points(p), egui::Button::new(projekt_i18n::t!("param.points.reset")));
@@ -4591,13 +4703,15 @@ fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Opt
             }
         });
     });
-    egui::CollapsingHeader::new(projekt_i18n::t!("param.points.table")).id_salt(("points", &p.id)).show(ui, |ui| {
-        let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-        egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show_rows(ui, row_height, edited.len(), |ui, rows| {
+    theme::section(ui, ui.make_persistent_id(("points", &p.id)), &projekt_i18n::t!("param.points.table"), false, |ui| {
+        let row_height = theme::CONTROL_HEIGHT + ui.spacing().item_spacing.y;
+        let number = theme::SPACE_2XL;
+        egui::ScrollArea::vertical().max_height(row_height * 8.0).auto_shrink([false, true]).show_rows(ui, row_height, edited.len(), |ui, rows| {
             for i in rows {
                 ui.horizontal(|ui| {
-                    ui.label(format!("{}", i + 1));
-                    changed |= fields_numeric(ui, &mut edited[i], range);
+                    ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+                    ui.add_sized([number, theme::CONTROL_HEIGHT], egui::Label::new(egui::RichText::new(format!("{}", i + 1)).color(theme::TEXT_SOFT)));
+                    changed |= fields_numeric(ui, &mut edited[i], range, width - number - theme::PARAM_GAP);
                 });
             }
         });
@@ -4625,70 +4739,129 @@ fn relativize_value(p: &ParamDef, value: &mut ParamValue, project_folder: Option
 
 /// Field of a file or folder path, with its "Browse..." button; a font also has a button to go
 /// back to the built-in one (empty path). The field stays editable (typing, copy and paste).
-fn field_path(ui: &mut egui::Ui, p: &ParamDef, text: &mut String, browse: &mut bool) -> bool {
+fn field_path(ui: &mut egui::Ui, p: &ParamDef, text: &mut String, browse: &mut bool, width: f32) -> bool {
     let font = p.id == "font";
     let hint = match &p.path {
         Some(PathKind::Folder) => projekt_i18n::t!("file.dialog.choose_folder"),
         _ => projekt_i18n::t!("file.dialog.choose"),
     };
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(hint).clicked() {
-                *browse = true;
-            }
-            let mut reset = false;
-            if font {
-                let button = egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE);
-                reset = ui.add_enabled(!text.is_empty(), button).on_hover_text(projekt_i18n::t!("param.path.builtin_font_tooltip")).clicked();
-            }
-            let mut field = egui::TextEdit::singleline(text).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY);
-            if font {
-                field = field.hint_text(projekt_i18n::t!("param.path.builtin_font"));
-            }
-            let changed = ui.add(field).changed();
-            if reset {
-                text.clear();
-            }
-            changed || reset
-        })
-        .inner
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(hint).clicked() {
+            *browse = true;
+        }
+        let mut reset = false;
+        if font {
+            let button = egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE);
+            reset = ui.add_enabled(!text.is_empty(), button).on_hover_text(projekt_i18n::t!("param.path.builtin_font_tooltip")).clicked();
+        }
+        let mut field = egui::TextEdit::singleline(text).margin(theme::FIELD_MARGIN).desired_width(f32::INFINITY);
+        if font {
+            field = field.hint_text(projekt_i18n::t!("param.path.builtin_font"));
+        }
+        let changed = ui.add(field).changed();
+        if reset {
+            text.clear();
+        }
+        changed || reset
     })
     .inner
 }
 
-/// Control of a parameter (label above, slider or field across the panel width).
-/// `module`: channel source if the parameter is modulated.
-/// `browse` becomes true if the user asks for the "Browse..." dialog (paths).
-fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: Option<&str>, browse: &mut bool) -> Option<ParamValue> {
-    let suffix = p.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
+/// Colour swatch of a parameter, the width of the value column, outlined so that a black or an
+/// empty colour stays visible on the panel.
+fn swatch(ui: &mut egui::Ui, value: &mut [f32; 4]) -> bool {
+    let r = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size = vec2(theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT);
+            ui.color_edit_button_rgba_unmultiplied(value)
+        })
+        .inner;
+    ui.painter().rect_stroke(r.rect, egui::CornerRadius::same(theme::RADIUS_SMALL), theme::stroke(theme::STROKE, theme::BORDER_NODE), egui::StrokeKind::Inside);
+    r.changed()
+}
+
+/// Line of a setting: a control `control_width` wide, then the actions, both centred on the line.
+fn control_line<R>(ui: &mut egui::Ui, enabled: bool, actions: &mut Actions<'_>, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
+    let width = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        let r = ui
+            .allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(width);
+                ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+                ui.add_enabled_ui(enabled, |ui| control(ui, width)).inner
+            })
+            .inner;
+        actions.show(ui);
+        r
+    })
+    .inner
+}
+
+/// A setting on one line: its label, its value in the value column, then its actions; its
+/// status (binding) below.
+fn inline_line(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+    full: f32,
+    actions: &mut Actions<'_>,
+    status: &mut dyn FnMut(&mut egui::Ui),
+    value: &mut dyn FnMut(&mut egui::Ui) -> bool,
+) -> bool {
+    let changed = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            label_param(ui, label, !enabled, full - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP);
+            let changed = ui.add_enabled_ui(enabled, |ui| value(ui)).inner;
+            actions.show(ui);
+            changed
+        })
+        .inner;
+    status(ui);
+    changed
+}
+
+/// Control of a parameter on the form grid of the panel (see `theme::PARAM_VALUE_WIDTH`):
+/// - slider settings (a number with a range): the label line, then the slider and the value
+///   column, then the actions;
+/// - a number without range, a colour: the label and the value (or the swatch) on one line;
+/// - a check box: one line; a list, fields, a path: the label line, then the control across the
+///   control width.
+///
+/// `enabled`: false when a channel drives the setting (its own value is then not edited).
+/// `status`: drawn under the label line (the binding of the setting). `browse` becomes true if
+/// the user asks for the "Browse..." dialog (paths).
+fn widget_param(
+    ui: &mut egui::Ui,
+    p: &ParamDef,
+    current: &ParamValue,
+    enabled: bool,
+    actions: &mut Actions<'_>,
+    status: &mut dyn FnMut(&mut egui::Ui),
+    browse: &mut bool,
+) -> Option<ParamValue> {
+    let suffix = unit_suffix(p.unit.as_deref());
     let range = p.min.zip(p.max);
-    if !matches!(current, ParamValue::Bool(_)) {
-        label_param(ui, &p.label, module);
-    }
-    // Wide slider: the remaining space minus the value field.
-    // The reserve follows the suffix length ("bpm", "s"): a field wider than expected
-    // would make the panel grow on every frame.
-    let width = (ui.available_width() - 90.0 - 7.0 * suffix.chars().count() as f32).max(80.0);
+    let modulated = !enabled;
+    let full = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
     let result = match current {
         ParamValue::Float(v) => {
             let mut x = *v;
             let changed = match range {
-                // Slider for the coarse setting, precise field on its right.
+                // Slider for the coarse setting, precise field in the value column.
                 Some((a, b)) => {
-                    let field_width = 72.0 + 7.0 * suffix.chars().count() as f32;
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let size = [field_width, ui.spacing().interact_size.y];
-                            let field = ui.add_sized(size, drag_float(&mut x, range).suffix(suffix)).changed();
-                            ui.spacing_mut().slider_width = ui.available_width().max(60.0);
-                            let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
-                            field || slider
-                        })
-                        .inner
+                    label_param(ui, &p.label, modulated, full);
+                    status(ui);
+                    control_line(ui, enabled, actions, |ui, width| {
+                        ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
+                        let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
+                        let field = ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, range).suffix(suffix.as_str())).changed();
+                        field || slider
                     })
-                    .inner
                 }
-                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], drag_float(&mut x, None).suffix(suffix)).changed(),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, None).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Float(x))
         }
@@ -4696,60 +4869,91 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
             let mut x = *v;
             let text = |i: i32| p.choices.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
             let mut change = false;
-            egui::ComboBox::from_id_salt(("choice", &p.id)).selected_text(text(x)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-                for (i, label) in p.choices.iter().enumerate() {
-                    change |= ui.selectable_value(&mut x, i as i32, label).changed();
-                }
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            control_line(ui, enabled, actions, |ui, width| {
+                egui::ComboBox::from_id_salt(("choice", &p.id)).selected_text(text(x)).width(width).show_ui(ui, |ui| {
+                    for (i, label) in p.choices.iter().enumerate() {
+                        change |= ui.selectable_value(&mut x, i as i32, label).changed();
+                    }
+                });
             });
             change.then_some(ParamValue::Int(x))
         }
         ParamValue::Int(v) => {
             let mut x = *v;
-            let r = match range {
+            let changed = match range {
                 Some((a, b)) => {
-                    ui.spacing_mut().slider_width = width;
-                    ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).suffix(suffix))
+                    label_param(ui, &p.label, modulated, full);
+                    status(ui);
+                    control_line(ui, enabled, actions, |ui, width| {
+                        ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
+                        let slider = ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).show_value(false)).changed();
+                        let field = ui
+                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).suffix(suffix.as_str()))
+                            .changed();
+                        field || slider
+                    })
                 }
-                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).suffix(suffix)),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).suffix(suffix.as_str())).changed()),
             };
-            r.changed().then_some(ParamValue::Int(x))
+            changed.then_some(ParamValue::Int(x))
         }
         ParamValue::Bool(v) => {
             let mut x = *v;
-            let text = match module {
-                Some(source) => format!("{}  (<- {source})", p.label),
-                None => p.label.clone(),
-            };
-            ui.checkbox(&mut x, text).changed().then_some(ParamValue::Bool(x))
+            let changed = control_line(ui, enabled, actions, |ui, _| ui.checkbox(&mut x, &p.label).changed());
+            status(ui);
+            changed.then_some(ParamValue::Bool(x))
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec2(x))
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec3(x))
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Color(v) => {
             let mut x = *v;
-            ui.color_edit_button_rgba_unmultiplied(&mut x).changed().then_some(ParamValue::Color(x))
+            inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| swatch(ui, &mut x)).then_some(ParamValue::Color(x))
         }
-        ParamValue::Points(v) => field_points(ui, p, v, range),
+        ParamValue::Points(v) => {
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            ui.add_enabled_ui(enabled, |ui| field_points(ui, p, v, range, full)).inner
+        }
         ParamValue::Text(t) => {
             let mut x = t.clone();
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
             if p.path.is_some() {
-                field_path(ui, p, &mut x, browse).then_some(ParamValue::Text(x))
+                control_line(ui, enabled, actions, |ui, width| field_path(ui, p, &mut x, browse, width)).then_some(ParamValue::Text(x))
             } else if p.id == "keys" {
                 // Keys of `channels.keyframes`: JSON text and its small curve editor.
-                let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
-                change |= crate::keyframes_editor::show(ui, &mut x);
+                let change = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        ui.set_max_width(full);
+                        let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
+                        change |= crate::keyframes_editor::show(ui, &mut x);
+                        change
+                    })
+                    .inner;
                 change.then_some(ParamValue::Text(x))
             } else {
-                ui.add(egui::TextEdit::singleline(&mut x).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
+                control_line(ui, enabled, actions, |ui, _| {
+                    // An infinite desired width fills the control; a finite one would be widened by
+                    // the field margins and make the panel grow on every frame.
+                    ui.add(egui::TextEdit::singleline(&mut x).margin(theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed()
+                })
+                .then_some(ParamValue::Text(x))
             }
         }
     };
-    ui.add_space(4.0);
+    ui.add_space(theme::PARAM_ROW_GAP);
     result
 }
 
@@ -4823,6 +5027,7 @@ fn choice_source_audio(
     mode: SourceMode,
     list: &[(String, DeviceKind)],
     ableton: &[(u8, String)],
+    width: f32,
 ) -> (Option<ChoiceAudio>, Rect) {
     let file = mode.file;
     let input_default = projekt_i18n::t!("param.audio.device.default_input");
@@ -4843,7 +5048,6 @@ fn choice_source_audio(
     // List entry that designates the value (old name included): the only one selected.
     let designated = input.as_deref().filter(|_| mode.device());
     let (outputs, inputs) = groups_source(list);
-    let width = (ui.available_width() - 8.0).max(80.0);
     let mut chosen = None;
     let list_displayed = egui::ComboBox::from_id_salt(("device", node.0)).selected_text(text).width(width).show_ui(ui, |ui| {
         ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.source.output")).strong());
@@ -4891,6 +5095,25 @@ fn choice_source_audio(
 mod tests {
     use super::*;
     use projekt_graph::History;
+
+    #[test]
+    fn numeric_fields_show_two_decimals_and_more_only_when_needed() {
+        assert_eq!(decimals(1.0), 2);
+        assert_eq!(decimals(180.0), 2);
+        assert_eq!(decimals(0.6), 2);
+        assert_eq!(decimals(0.125), 3);
+        assert_eq!(decimals(0.0625), 4);
+        assert_eq!(decimals(1.0 / 3.0), MAX_DECIMALS);
+        assert_eq!(unit_suffix(Some("°")), "°");
+        assert_eq!(unit_suffix(Some("Hz")), " Hz");
+        assert_eq!(unit_suffix(None), "");
+    }
+
+    #[test]
+    fn the_action_column_is_as_wide_as_its_buttons() {
+        assert_eq!(theme::param_actions_width(0), 0.0);
+        assert_eq!(theme::param_actions_width(2), 2.0 * (theme::PARAM_ACTION + theme::PARAM_GAP));
+    }
 
     #[test]
     fn performance_view_locks_the_mapping_and_the_assistant() {

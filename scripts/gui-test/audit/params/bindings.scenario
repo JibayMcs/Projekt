@@ -1,0 +1,32 @@
+# Parameters panel on params.projekt: a colour with two bound components (status under the
+# label, link button lit, its menu of components), an LFO (link menu of an unbound setting), the
+# keyframes curve editor, a component with exposed settings, then a node inside the component
+# (expose button, a bound setting).
+project scripts/gui-test/audit/params/params.projekt
+wait 4
+key f
+wait 1
+click-node Teinte modulée
+check-panel Teinte modulée
+check-text R <- LFO lent.value
+click-text U+E2E2
+wait 1
+move-text R <- LFO lent.value | -1
+wait 1
+key Escape
+key Escape
+click-node LFO lent
+check-panel LFO lent
+click-text U+E2E6 | 1
+wait 1
+key Escape
+click-node Courbe d'intensité
+check-panel Courbe d'intensité
+click-node Bloc bruit
+check-panel Bloc bruit
+double-click-node Bloc bruit
+wait 2
+key f
+wait 1
+click-node Bruit interne
+check-panel Bruit interne
