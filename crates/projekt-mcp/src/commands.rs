@@ -189,6 +189,11 @@ fn param_value(v: &Value, kind: Option<ParamKind>) -> Result<ParamValue, String>
         ParamKind::Vec3 => numbers::<3>(v).map(ParamValue::Vec3).ok_or_else(wrong),
         ParamKind::Color => numbers::<4>(v).map(ParamValue::Color).ok_or_else(wrong),
         ParamKind::Text => v.as_str().map(|s| ParamValue::Text(s.to_string())).ok_or_else(wrong),
+        ParamKind::Points => v
+            .as_array()
+            .and_then(|a| a.iter().map(numbers::<2>).collect::<Option<Vec<_>>>())
+            .map(ParamValue::Points)
+            .ok_or_else(|| format!("expected a list of [x, y] pairs for a Points parameter: {v}")),
     }
 }
 
@@ -203,6 +208,7 @@ pub fn value_json(v: &ParamValue) -> Value {
         ParamValue::Vec3(a) => serde_json::json!(a),
         ParamValue::Color(a) => serde_json::json!(a),
         ParamValue::Text(t) => Value::String(t.clone()),
+        ParamValue::Points(p) => serde_json::json!(p),
     }
 }
 
@@ -352,4 +358,25 @@ fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
             }
         }
     })
+}
+
+#[cfg(test)]
+mod points_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn points_are_read_and_written_as_pairs() {
+        let v = param_value(&json!([[0.0, 0.5], [1, 0.25]]), Some(ParamKind::Points)).unwrap();
+        assert_eq!(v, ParamValue::Points(vec![[0.0, 0.5], [1.0, 0.25]]));
+        assert_eq!(value_json(&v), json!([[0.0, 0.5], [1.0, 0.25]]));
+        assert_eq!(param_value(&json!([]), Some(ParamKind::Points)).unwrap(), ParamValue::Points(vec![]));
+    }
+
+    #[test]
+    fn malformed_points_are_refused() {
+        for bad in [json!([[0.0]]), json!([[0.0, 1.0, 2.0]]), json!([0.0, 1.0]), json!("x"), json!([["a", 1]])] {
+            assert!(param_value(&bad, Some(ParamKind::Points)).is_err(), "{bad}");
+        }
+    }
 }

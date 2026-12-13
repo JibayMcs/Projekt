@@ -4180,6 +4180,44 @@ fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32
     .inner
 }
 
+/// List of points: count, collapsible table to edit each x / y, and a reset button. Returns the
+/// new list when something changed (a drag gives one change per frame, merged into a single
+/// undo step by the history). Graphical editing comes with the mapping mode.
+fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Option<(f32, f32)>) -> Option<ParamValue> {
+    let mut edited = points.to_vec();
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label(projekt_i18n::t!("param.points.count", n = points.len()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let reset = ui.add_enabled(*points != *default_points(p), egui::Button::new(projekt_i18n::t!("param.points.reset")));
+            if reset.on_hover_text(projekt_i18n::t!("param.points.reset_tooltip")).clicked() {
+                edited = default_points(p).to_vec();
+                changed = true;
+            }
+        });
+    });
+    egui::CollapsingHeader::new(projekt_i18n::t!("param.points.table")).id_salt(("points", &p.id)).show(ui, |ui| {
+        let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show_rows(ui, row_height, edited.len(), |ui, rows| {
+            for i in rows {
+                ui.horizontal(|ui| {
+                    ui.label(format!("{}", i + 1));
+                    changed |= fields_numeric(ui, &mut edited[i], range);
+                });
+            }
+        });
+    });
+    changed.then_some(ParamValue::Points(edited))
+}
+
+/// Default list of a `Points` parameter (empty for any other type).
+fn default_points(p: &ParamDef) -> &[[f32; 2]] {
+    match &p.default {
+        ParamValue::Points(v) => v,
+        _ => &[],
+    }
+}
+
 /// A path under the project folder is kept relative, so the project stays movable.
 fn relativize_value(p: &ParamDef, value: &mut ParamValue, project_folder: Option<&Path>) {
     if p.path.is_some()
@@ -4301,6 +4339,7 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
             let mut x = *v;
             ui.color_edit_button_rgba_unmultiplied(&mut x).changed().then_some(ParamValue::Color(x))
         }
+        ParamValue::Points(v) => field_points(ui, p, v, range),
         ParamValue::Text(t) => {
             let mut x = t.clone();
             if p.path.is_some() {
