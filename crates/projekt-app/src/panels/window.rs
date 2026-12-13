@@ -766,6 +766,7 @@ impl PanelsWindow {
         let rows = (grid::rows_used(&panel.widgets) + extra).max(if self.edit { 4 } else { 2 });
         let fine = ui.input(|i| i.modifiers.shift);
         let status = env.cues.player.status(g);
+        let cue_names: Vec<String> = (0..g.show().cues().len()).filter_map(|i| crate::performance_view::cue_title(g, i)).collect();
         let resolved: Vec<Resolved> = panel.widgets.iter().map(|w| play::resolve(g, Some(env.engine), w)).collect();
         let max_height = if self.edit { (ui.available_height() - 170.0).max(160.0) } else { ui.available_height() };
         egui::Frame::new().fill(play::BACKGROUND).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
@@ -785,7 +786,7 @@ impl PanelsWindow {
                     let rect = cell_rect(origin, w.cell, w.span, size);
                     let lit = matches!((&w.target, self.lit), (Some(WidgetTarget::Preset { preset }), Some(l)) if *preset == l);
                     let mode = if self.edit { Mode::Display } else { Mode::Play };
-                    let d = Draw { w, r, mode, lit, cues: status, fine };
+                    let d = Draw { w, r, mode, lit, cues: status, cue_names: &cue_names, fine };
                     let (outcome, resp) = play::draw(ui, rect, &d, &mut self.held);
                     if !self.edit && self.held == Some(w.id) {
                         self.held_seen = true;
