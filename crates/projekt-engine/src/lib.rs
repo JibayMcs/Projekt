@@ -61,6 +61,14 @@ mod operators {
     include!(concat!(env!("OUT_DIR"), "/operators.rs"));
 }
 
+/// Warnings of the bindings and of the operator itself, on one line.
+fn merge_warnings(bindings: Option<String>, own: Option<String>) -> Option<String> {
+    match (bindings, own) {
+        (Some(b), Some(o)) => Some(format!("{b} ; {o}")),
+        (b, o) => b.or(o),
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -1057,7 +1065,8 @@ impl Engine {
                 op.external_signature(&params, self.project_folder.as_deref()).hash(&mut h);
             }
             let signature = h.finish();
-            state.warning = warning;
+            let binding_warning = warning.clone();
+            state.warning = merge_warnings(warning, state.operator.as_ref().and_then(|op| op.warning()));
             state.revision = graph.revision();
             state.resolved = resolved.clone();
             // Out of GPU memory and nothing changed since: the node stays in error, no retry.
@@ -1194,6 +1203,7 @@ impl Engine {
                     Err(message) => state.error = Some(message),
                 }
                 state.info = op.info();
+                state.warning = merge_warnings(binding_warning, op.warning());
                 state.captured_level = op.captured_level();
                 state.extras = op.secondary_textures().into_iter().collect();
             } else {
