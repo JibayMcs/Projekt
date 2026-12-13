@@ -37,8 +37,13 @@ use crate::theme;
 use keys::Action;
 use store::Stored;
 
-/// Gap between the blocks (points).
-const GAP: f32 = 8.0;
+/// Gap between the blocks (points): the gutter of the panel grid, so the preview, the panels and
+/// the cells are spaced alike.
+const GAP: f32 = theme::GUTTER;
+/// Longest cue name written in the bar (characters); the full name is in its tooltip.
+const BAR_NAME: usize = 16;
+/// Widest card of the screen shown when the project has no panel (points).
+const CARD_WIDTH: f32 = 520.0;
 /// A MIDI message lights the indicator for this long.
 const MIDI_LIGHT: Duration = Duration::from_millis(250);
 /// Default and limits of the fade to black (seconds).
@@ -258,13 +263,18 @@ impl PerformanceView {
         let mut out = Outcome::default();
         let mut asked: Vec<Action> = Vec::new();
         self.bar(ui, env, &mut asked, &mut out);
-        ui.add_space(GAP * 0.5);
+        ui.add_space(GAP);
         let area = ui.available_rect_before_wrap();
         let regions = layout::split(area, GAP, self.preview_open, self.preview_fraction);
         if let (Some(preview), Some(handle)) = (regions.preview, regions.handle) {
-            let image = self.preview(ui, preview, env);
-            let list = Rect::from_min_max(pos2(preview.min.x, (image.max.y + GAP).min(preview.max.y)), preview.max);
-            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| cue_list(ui, env));
+            ui.scope_builder(UiBuilder::new().max_rect(preview), |ui| {
+                section(ui, &t!("perfview.preview.title"));
+                let image = Rect::from_min_max(ui.cursor().min, preview.max);
+                let image = self.preview(ui, image, env);
+                ui.advance_cursor_after_rect(image);
+                ui.add_space(GAP);
+                cue_list(ui, env);
+            });
             self.splitter(ui, handle, area);
         }
         ui.scope_builder(UiBuilder::new().max_rect(regions.panels), |ui| self.panels_area(ui, env, &mut out));
@@ -283,7 +293,8 @@ impl PerformanceView {
     /// then (right) the preview toggle, the full screen and the exit.
     fn bar(&mut self, ui: &mut Ui, env: &mut Env, asked: &mut Vec<Action>, out: &mut Outcome) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new(egui_phosphor::regular::LOCK).color(theme::OK).size(16.0))
+            ui.set_min_height(theme::CONTROL_HEIGHT);
+            ui.label(RichText::new(egui_phosphor::regular::LOCK).color(theme::OK).size(theme::TEXT_HEADING))
                 .on_hover_text(format!("{}\n{}", t!("perfview.lock.tooltip"), t!("perfview.keys_hint")));
             ui.separator();
             self.cues_bar(ui, env, asked);
@@ -321,23 +332,36 @@ impl PerformanceView {
         });
     }
 
-    /// Current and next cue, progress of the fade, Back and GO.
+    /// Current and next cue (the progress of the fade under the current one), Back and GO.
     fn cues_bar(&self, ui: &mut Ui, env: &Env, asked: &mut Vec<Action>) {
         let g = env.history.graph();
         let status = env.cues.player.status(g);
         let next = next_cue_index(status.current, status.count);
-        let name = |i: Option<usize>| i.and_then(|i| cue_title(g, i)).map_or_else(|| t!("perfview.cues.none"), |s| theme::truncate(&s, 16));
-        ui.label(RichText::new(t!("perfview.cues.current")).color(theme::TEXT_SOFT));
-        ui.label(RichText::new(name(status.current)).strong().color(theme::TEXT_HEADER));
-        // The progress of the fade, only while a fade runs.
+        let name = |i: Option<usize>| i.and_then(|i| cue_title(g, i)).unwrap_or_else(|| t!("perfview.cues.none"));
+        // A label and its value sit closer than two groups.
+        let pair = |ui: &mut Ui, label: String, value: String, strong: bool| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::SPACE_XS;
+                ui.label(RichText::new(label).color(theme::TEXT_SOFT));
+                let short = theme::truncate(&value, BAR_NAME);
+                let text = if strong { RichText::new(&short).strong().color(theme::TEXT_HEADER) } else { RichText::new(&short) };
+                let r = ui.label(text);
+                if short != value {
+                    r.on_hover_text(value);
+                }
+            })
+            .response
+        };
+        let current = pair(ui, t!("perfview.cues.current"), name(status.current), true);
+        // The progress of the fade, only while a fade runs: a line under the current cue, so the
+        // bar does not change width.
         if status.fading {
-            let (rect, _) = ui.allocate_exact_size(vec2(70.0, 8.0), Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(4), theme::BACKGROUND_HOLLOW);
-            let filled = Rect::from_min_size(rect.min, vec2(rect.width() * status.progress.clamp(0.0, 1.0), rect.height()));
-            ui.painter().rect_filled(filled, CornerRadius::same(4), theme::ACCENT);
+            let line = Rect::from_min_size(pos2(current.rect.left(), current.rect.bottom() + theme::SPACE_2XS), vec2(current.rect.width(), theme::SPACE_2XS));
+            ui.painter().rect_filled(line, CornerRadius::ZERO, theme::BACKGROUND_HOLLOW);
+            let filled = Rect::from_min_size(line.min, vec2(line.width() * status.progress.clamp(0.0, 1.0), line.height()));
+            ui.painter().rect_filled(filled, CornerRadius::ZERO, theme::ACCENT);
         }
-        ui.label(RichText::new(t!("perfview.cues.next")).color(theme::TEXT_SOFT));
-        ui.label(name(next));
+        pair(ui, t!("perfview.cues.next"), name(next), false);
         let back = egui::Button::new(format!("{} {}", egui_phosphor::regular::SKIP_BACK, t!("perfview.cues.back")));
         if ui.add_enabled(previous_cue_index(status.current).is_some(), back).clicked() {
             asked.push(Action::Back);
@@ -384,17 +408,16 @@ impl PerformanceView {
     /// The only group of indicators: frame rate, GPU cost, Ableton and MIDI (right to left).
     fn indicators(&self, ui: &mut Ui, env: &Env) {
         let heard = env.panels.midi_heard_at().filter(|t| t.elapsed() < MIDI_LIGHT);
-        let (rect, resp) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
         let color = if heard.is_some() { theme::OK } else { theme::BORDER_NODE };
-        ui.painter().circle_filled(rect.center(), 5.0, color);
-        resp.on_hover_text(t!("perfview.midi.tooltip"));
-        ui.label(RichText::new(t!("perfview.midi.label")).color(theme::TEXT_SOFT));
+        indicator(ui, color, &t!("perfview.midi.label"), &t!("perfview.midi.tooltip"));
         if let Some(t) = heard {
             ui.ctx().request_repaint_after(MIDI_LIGHT.saturating_sub(t.elapsed()));
         }
         ui.separator();
+        // Ableton: a light of the colour of its state and a short name; the state in words is in
+        // the tooltip, so the bar fits a 1280 point wide window.
         let (text, color) = &env.info.ableton;
-        ui.label(RichText::new(text).color(*color)).on_hover_text(t!("perfview.ableton.tooltip"));
+        indicator(ui, *color, &t!("perfview.ableton.label"), &format!("{text}\n{}", t!("perfview.ableton.tooltip")));
         ui.separator();
         let gpu = match env.info.gpu_ms {
             Some(ms) => RichText::new(t!("perfview.gpu.value", ms = format!("{ms:.1}"))).color(crate::performance::color_part(crate::performance::part_budget(ms))),
@@ -412,7 +435,7 @@ impl PerformanceView {
             self.preview_fraction = layout::fraction_for(area, p.x);
         }
         let color = if resp.hovered() || resp.dragged() { theme::ACCENT } else { theme::BORDER };
-        ui.painter().rect_filled(Rect::from_center_size(handle.center(), vec2(2.0, handle.height())), 1.0, color);
+        ui.painter().rect_filled(Rect::from_center_size(handle.center(), vec2(theme::STROKE_STRONG, handle.height())), CornerRadius::ZERO, color);
     }
 
     /// Draws the preview at the top of `area`; returns the rectangle of the image.
@@ -423,20 +446,20 @@ impl PerformanceView {
             Some((n, texture)) => {
                 let (w, h) = env.engine.size(n).unwrap_or(env.engine.resolution());
                 let rect = layout::fit_top(area, w as f32 / h.max(1) as f32);
-                p.rect_filled(rect, CornerRadius::same(8), Color32::BLACK);
+                p.rect_filled(rect, CornerRadius::same(theme::RADIUS), Color32::BLACK);
                 p.image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
                 // The Master black veils the preview as it veils the output windows.
                 if *env.black > 0.0 {
                     p.rect_filled(rect, 0.0, Color32::from_black_alpha((*env.black * 255.0).round() as u8));
                 }
-                p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+                p.rect_stroke(rect, CornerRadius::same(theme::RADIUS), Stroke::new(theme::STROKE, theme::BORDER), StrokeKind::Inside);
                 rect
             }
             None => {
                 let rect = layout::fit_top(area, 16.0 / 9.0);
-                p.rect_filled(rect, CornerRadius::same(8), Color32::BLACK);
-                p.text(rect.center(), Align2::CENTER_CENTER, t!("perfview.preview.empty"), FontId::proportional(15.0), theme::TEXT_SOFT);
-                p.rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+                p.rect_filled(rect, CornerRadius::same(theme::RADIUS), Color32::BLACK);
+                p.text(rect.center(), Align2::CENTER_CENTER, t!("perfview.preview.empty"), FontId::proportional(theme::TEXT_BODY), theme::TEXT_SOFT);
+                p.rect_stroke(rect, CornerRadius::same(theme::RADIUS), Stroke::new(theme::STROKE, theme::BORDER), StrokeKind::Inside);
                 rect
             }
         }
@@ -450,6 +473,11 @@ impl PerformanceView {
         }
         // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
         // The panel fits whole in the area (see `PanelsWindow::embedded`): no scrolling.
+        // The panel's name as the title of the column, level with the preview's title (several
+        // panels: the tabs of `embedded` choose between them instead).
+        if env.history.graph().panels().len() == 1 {
+            section(ui, &env.history.graph().panels()[0].name);
+        }
         let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture, learn_allowed: false };
         out.errors.extend(env.panels.embedded(ui, &mut panel_env));
     }
@@ -480,22 +508,41 @@ pub fn fade_text(seconds: f32) -> String {
     if seconds > 0.0 { t!("perfview.cues.fade", s = format!("{seconds:.1}")) } else { t!("perfview.cues.cut") }
 }
 
+/// Title of a column of the view (the preview, the cues, the panel): the section title of the
+/// chart, without the space above it, so that the columns start level with each other.
+fn section(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text.to_uppercase()).size(theme::TEXT_SECTION).strong().color(theme::TEXT_SOFT));
+}
+
+/// One indicator of the bar: a light of `color`, then its name; `tooltip` on both.
+fn indicator(ui: &mut Ui, color: Color32, name: &str, tooltip: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::SPACE_XS;
+        let (rect, _) = ui.allocate_exact_size(vec2(theme::SPACE_M, theme::SPACE_M), Sense::hover());
+        ui.painter().circle_filled(rect.center(), theme::SPACE_XS, color);
+        ui.label(RichText::new(name).color(theme::TEXT_SOFT));
+    })
+    .response
+    .on_hover_text(tooltip);
+}
+
 /// The cue list under the preview: every cue with its name and fade, the current one highlighted,
-/// the next one (the one GO plays) marked. Display only: GO, Back and the keys play the cues.
+/// the next one (the one GO plays) marked by its arrow only. Display only: GO, Back and the keys
+/// play the cues.
 fn cue_list(ui: &mut Ui, env: &Env) {
     let g = env.history.graph();
     let status = env.cues.player.status(g);
-    ui.label(RichText::new(t!("perfview.cues.list")).strong().color(theme::TEXT_SOFT));
+    section(ui, &t!("perfview.cues.list"));
     if status.count == 0 {
         ui.label(RichText::new(t!("perfview.cues.empty")).color(theme::TEXT_SOFT));
         return;
     }
     egui::ScrollArea::vertical().id_salt("perfview-cue-list").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = theme::SPACE_2XS;
         for (i, cue) in g.show().cues().iter().enumerate() {
             let mark = cue_mark(i, status.current, status.count);
             let fill = if mark == CueMark::Current { theme::ACCENT.gamma_multiply(0.35) } else { Color32::TRANSPARENT };
-            let stroke = if mark == CueMark::Next { Stroke::new(1.0, theme::ACCENT) } else { Stroke::NONE };
-            let row = egui::Frame::new().fill(fill).stroke(stroke).corner_radius(4.0).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
+            let row = egui::Frame::new().fill(fill).corner_radius(theme::RADIUS_SMALL).inner_margin(theme::margin_xy(theme::SPACE_S, theme::SPACE_2XS)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let glyph = match mark {
@@ -504,13 +551,17 @@ fn cue_list(ui: &mut Ui, env: &Env) {
                         CueMark::Other => "",
                     };
                     // The mark in a slot of its own: the numbers stay aligned.
-                    ui.add_sized(vec2(14.0, 16.0), egui::Label::new(RichText::new(glyph).color(theme::ACCENT)));
+                    ui.add_sized(vec2(theme::TEXT_BODY, theme::TEXT_BODY * crate::panels::play::LINE), egui::Label::new(RichText::new(glyph).color(theme::ACCENT)));
                     ui.label(RichText::new((i + 1).to_string()).color(theme::TEXT_SOFT));
                     let title = cue_title(g, i).unwrap_or_default();
-                    let text = RichText::new(theme::truncate(&title, 28));
-                    ui.label(if mark == CueMark::Current { text.strong().color(theme::TEXT_HEADER) } else { text });
+                    let text = RichText::new(&title);
+                    let text = if mark == CueMark::Current { text.strong().color(theme::TEXT_HEADER) } else { text };
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(RichText::new(fade_text(cue.fade)).color(theme::TEXT_SOFT));
+                        // The name takes the rest of the row, cut with "…" (full name on hover).
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.add(egui::Label::new(text).truncate());
+                        });
                     });
                 });
             });
@@ -541,27 +592,40 @@ pub fn game_panel_command(graph: &Graph) -> Command {
 fn no_panel(ui: &mut Ui, out: &mut Outcome) {
     let ask = ui.scope_id().with("perfview-game-confirm");
     let asking = ui.data(|d| d.get_temp::<bool>(ask)).unwrap_or(false);
-    ui.vertical_centered(|ui| {
-        ui.add_space(24.0);
-        ui.label(RichText::new(t!("panels.intro")).color(theme::TEXT_SOFT));
-        ui.add_space(8.0);
-        if asking {
-            ui.label(t!("panels.game.confirm.question"));
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::new(t!("panels.game.confirm.yes")).fill(theme::ACCENT.gamma_multiply(0.45))).clicked() {
-                    out.create_game_panel = true;
-                    ui.data_mut(|d| d.insert_temp(ask, false));
-                }
-                if ui.button(t!("panels.game.confirm.no")).clicked() {
-                    ui.data_mut(|d| d.insert_temp(ask, false));
+    // One card, centred at the top of the panels area: what a panel is, then the action (and its
+    // confirmation), the buttons at the right of the card as in a dialog.
+    // The column has its title, as the preview's, so that the card starts level with the image.
+    section(ui, &t!("panels.window.title"));
+    let area = ui.available_rect_before_wrap();
+    let width = area.width().min(CARD_WIDTH);
+    let card = Rect::from_min_size(pos2(area.center().x - width / 2.0, area.top()), vec2(width, 0.0));
+    ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(card.min, pos2(card.max.x, area.max.y))), |ui| {
+        theme::frame_card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(t!("panels.intro"));
+            ui.add_space(theme::SPACE_M);
+            if asking {
+                ui.label(RichText::new(t!("panels.game.confirm.question")).color(theme::TEXT_SOFT));
+                ui.add_space(theme::SPACE_M);
+            }
+            let row = vec2(ui.available_width(), theme::CONTROL_HEIGHT);
+            ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                if asking {
+                    if ui.add(egui::Button::new(t!("panels.game.confirm.yes")).fill(theme::ACCENT.gamma_multiply(0.45))).clicked() {
+                        out.create_game_panel = true;
+                        ui.data_mut(|d| d.insert_temp(ask, false));
+                    }
+                    if ui.button(t!("panels.game.confirm.no")).clicked() {
+                        ui.data_mut(|d| d.insert_temp(ask, false));
+                    }
+                } else {
+                    let create = egui::Button::new(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.game.create"))).fill(theme::ACCENT.gamma_multiply(0.45));
+                    if ui.add(create).clicked() {
+                        ui.data_mut(|d| d.insert_temp(ask, true));
+                    }
                 }
             });
-        } else {
-            let create = egui::Button::new(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.game.create"))).fill(theme::ACCENT.gamma_multiply(0.45));
-            if ui.add(create).clicked() {
-                ui.data_mut(|d| d.insert_temp(ask, true));
-            }
-        }
+        });
     });
 }
 

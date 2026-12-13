@@ -6,7 +6,7 @@
 //! graph is never borrowed while it changes. Every change is a graph command (undoable); the
 //! gestures on a control are grouped by the history key of the parameter, one undo per gesture.
 
-use egui::{Align, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
+use egui::{Align, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueAction;
 use projekt_graph::{Command, Graph, History, MidiTrigger, NodeId, Panel, PanelId, ParamKind, Widget, WidgetId, WidgetKind, WidgetTarget, registry};
@@ -22,17 +22,21 @@ use crate::theme;
 
 /// Size of a detached window (points).
 const DETACHED_SIZE: [f32; 2] = [900.0, 640.0];
+/// Share of the editor area a docked window opens at (each side).
+const DOCKED_SHARE: f32 = 0.8;
 /// Columns of the panels the "+" menu offers.
 const COLUMN_CHOICES: [u32; 5] = [4, 6, 8, 12, 16];
-/// Gap between the cells (points).
-const GAP: f32 = 6.0;
+/// Gap between the cells, and between a cell and the edge of the grid (points).
+const GAP: f32 = theme::GUTTER;
 /// Size limits of a cell (points): large enough to be read and played from a distance.
 const CELL_MIN: f32 = 28.0;
 const CELL_MAX: f32 = 150.0;
 /// Empty rows kept under the widgets to drop new ones on (edit mode).
 const SPARE_ROWS: u32 = 3;
+/// Height kept under the grid for the properties of the selected widget (edit mode).
+const PROPERTIES_ROOM: f32 = 170.0;
 /// Side of the resize handle of a widget in edit mode (points).
-const HANDLE: f32 = 16.0;
+const HANDLE: f32 = theme::SPACE_XL;
 
 /// What the window needs from the application.
 pub struct Env<'a> {
@@ -126,21 +130,28 @@ fn viewport_id() -> ViewportId {
     ViewportId::from_hash_of("projekt-panels")
 }
 
-/// Rectangle of the cells `cell` / `span` of a grid whose top left corner is `origin`.
-fn cell_rect(origin: Pos2, cell: [u32; 2], span: [u32; 2], size: f32) -> Rect {
-    let pitch = size + GAP;
-    let min = origin + vec2(cell[0] as f32 * pitch, cell[1] as f32 * pitch);
-    Rect::from_min_size(min, vec2(span[0] as f32 * pitch - GAP, span[1] as f32 * pitch - GAP))
+/// Rectangle of the cells `cell` / `span` of a grid whose top left corner is `origin`, the cells
+/// being `size` (width, height) points.
+fn cell_rect(origin: Pos2, cell: [u32; 2], span: [u32; 2], size: Vec2) -> Rect {
+    let pitch = size + vec2(GAP, GAP);
+    let min = origin + vec2(cell[0] as f32 * pitch.x, cell[1] as f32 * pitch.y);
+    Rect::from_min_size(min, vec2(span[0] as f32 * pitch.x - GAP, span[1] as f32 * pitch.y - GAP))
 }
 
-/// Size of a cell for a grid of `columns` columns in `width` points.
-fn cell_size(width: f32, columns: u32) -> f32 {
-    ((width - GAP * columns.saturating_sub(1) as f32) / columns.max(1) as f32).clamp(CELL_MIN, CELL_MAX)
+/// Width of a cell for a grid of `columns` columns filling `width` points: the grid takes the
+/// whole width (no empty column on the right), never narrower than [`CELL_MIN`].
+fn cell_width(width: f32, columns: u32) -> f32 {
+    ((width - GAP * columns.saturating_sub(1) as f32) / columns.max(1) as f32).max(CELL_MIN)
 }
 
-/// Height of a row that holds only text (labels) in a panel fitted to its area (points): the
-/// height of one line of text, not of a cell.
-const TEXT_ROW: f32 = 30.0;
+/// Height of a row of a grid that scrolls (edit mode): square cells, within the limits.
+fn row_height(cell_width: f32) -> f32 {
+    cell_width.clamp(CELL_MIN, CELL_MAX)
+}
+
+/// Height of a row that holds only text (labels) in a panel fitted to its area (points): one line
+/// of heading, not a cell.
+const TEXT_ROW: f32 = theme::TEXT_HEADING * play::LINE + theme::SPACE_M;
 
 /// For each of the `rows` first rows: true when at least one widget covers it and all the widgets
 /// covering it are texts (labels). Such a row takes [`TEXT_ROW`] in a fitted panel.
@@ -153,19 +164,19 @@ fn text_rows(widgets: &[Widget], rows: u32) -> Vec<bool> {
         .collect()
 }
 
-/// Size of a cell for a panel that must fit whole in `width` x `height` points without scrolling
-/// (the performance view): the smaller of the size the width allows and the size the height allows,
-/// the text rows taking [`TEXT_ROW`]. Within [`CELL_MIN`] and [`CELL_MAX`].
-fn fit_cell_size(width: f32, height: f32, columns: u32, text: &[bool]) -> f32 {
-    let by_width = (width - GAP * columns.saturating_sub(1) as f32) / columns.max(1) as f32;
+/// Size (width, height) of a cell for a panel that must fit whole in `width` x `height` points
+/// without scrolling (play mode): the columns take the whole width, the rows share the height, the
+/// text rows taking [`TEXT_ROW`]. A cell is never taller than wide nor smaller than [`CELL_MIN`].
+fn fit_cell_size(width: f32, height: f32, columns: u32, text: &[bool]) -> Vec2 {
+    let w = cell_width(width, columns);
     let texts = text.iter().filter(|t| **t).count() as f32;
     let cells = text.len() as f32 - texts;
     let by_height = if cells > 0.0 { (height + GAP - texts * (TEXT_ROW + GAP)) / cells - GAP } else { f32::INFINITY };
-    by_width.min(by_height).clamp(CELL_MIN, CELL_MAX)
+    vec2(w, by_height.min(w).max(CELL_MIN))
 }
 
 /// Top of each row (from 0) and, last, the bottom of the grid plus one gap: a text row takes
-/// [`TEXT_ROW`], the others `size`.
+/// [`TEXT_ROW`], the others `size` (the height of a cell).
 fn row_tops(text: &[bool], size: f32) -> Vec<f32> {
     let mut tops = Vec::with_capacity(text.len() + 1);
     let mut y = 0.0;
@@ -178,7 +189,7 @@ fn row_tops(text: &[bool], size: f32) -> Vec<f32> {
 }
 
 /// Like [`cell_rect`] with rows of their own heights (see [`row_tops`]).
-fn span_rect(origin: Pos2, cell: [u32; 2], span: [u32; 2], size: f32, tops: &[f32]) -> Rect {
+fn span_rect(origin: Pos2, cell: [u32; 2], span: [u32; 2], size: Vec2, tops: &[f32]) -> Rect {
     let x = cell_rect(origin, cell, span, size);
     let last = tops.len().saturating_sub(1);
     let top = tops[(cell[1] as usize).min(last)];
@@ -407,11 +418,17 @@ impl PanelsWindow {
         } else {
             let bounds = area.unwrap_or_else(|| ctx.content_rect());
             let mut open = true;
+            // Large enough for a panel to be played: most of the editor, at most the detached size.
+            let size = vec2((bounds.width() * DOCKED_SHARE).min(DETACHED_SIZE[0]), (bounds.height() * DOCKED_SHARE).min(DETACHED_SIZE[1]));
             egui::Window::new(title)
                 .id(Id::unique("panels-window"))
+                // Above the editor's own layers (frames and notes of the graph are painted on the
+                // middle layers too), so that nothing of the graph shows through the window.
+                .order(egui::Order::Foreground)
                 .open(&mut open)
                 .resizable(true)
-                .default_size([620.0, 460.0])
+                .default_size(size)
+                .default_pos(bounds.center() - size / 2.0)
                 .constrain_to(bounds)
                 .show(ctx, |ui| {
                     let (asked, e) = self.contents(ui, env, false);
@@ -450,7 +467,7 @@ impl PanelsWindow {
                 } else if theme::icon_button(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, &t!("panels.window.detach")).clicked() {
                     step = Step::Detach;
                 }
-                let pencil = egui::Button::new(RichText::new(egui_phosphor::regular::PENCIL_SIMPLE).size(16.0)).selected(self.edit);
+                let pencil = egui::Button::new(RichText::new(egui_phosphor::regular::PENCIL_SIMPLE).size(theme::PANEL_ICON)).selected(self.edit);
                 if ui.add(pencil).on_hover_text(if self.edit { t!("panels.edit.stop") } else { t!("panels.edit.start") }).clicked() {
                     self.edit = !self.edit;
                     self.interaction = None;
@@ -462,7 +479,7 @@ impl PanelsWindow {
         let panel = self.current(env.history.graph()).cloned();
         match panel {
             None => {
-                ui.add_space(16.0);
+                ui.add_space(theme::SPACE_XL);
                 ui.vertical_centered(|ui| {
                     ui.label(t!("panels.empty"));
                     self.new_panel_menu(ui, &mut acts, env.history.graph());
@@ -473,7 +490,7 @@ impl PanelsWindow {
                     self.edit_bar(ui, env.history.graph(), &panel, &mut acts);
                 }
                 let learn_allowed = env.learn_allowed;
-                self.grid(ui, env, &panel, learn_allowed, false, &mut acts);
+                self.grid(ui, env, &panel, learn_allowed, &mut acts);
                 if self.edit
                     && let Some(w) = self.selected_widget.and_then(|id| panel.widget(id))
                 {
@@ -505,16 +522,19 @@ impl PanelsWindow {
         }
         let g = env.history.graph();
         let current = self.current(g).map(|p| p.id);
-        ui.horizontal_wrapped(|ui| {
-            for p in g.panels() {
-                if ui.selectable_label(current == Some(p.id), &p.name).clicked() {
-                    acts.push(Act::SelectPanel(p.id));
+        // Tabs only to choose between panels: a single panel needs no tab above it.
+        if g.panels().len() > 1 {
+            ui.horizontal_wrapped(|ui| {
+                for p in g.panels() {
+                    if ui.selectable_label(current == Some(p.id), &p.name).clicked() {
+                        acts.push(Act::SelectPanel(p.id));
+                    }
                 }
-            }
-        });
+            });
+        }
         if let Some(panel) = self.current(g).cloned() {
             // Play mode in the performance view: no MIDI learn entry in the menus.
-            self.grid(ui, env, &panel, false, true, &mut acts);
+            self.grid(ui, env, &panel, false, &mut acts);
         } else {
             ui.weak(t!("panels.empty"));
         }
@@ -651,7 +671,8 @@ impl PanelsWindow {
 
     /// Edit toolbar: the "Add a widget" menu and the tools of the current panel.
     fn edit_bar(&mut self, ui: &mut Ui, g: &Graph, panel: &Panel, acts: &mut Vec<Act>) {
-        ui.horizontal(|ui| {
+        // Wrapped: the hint goes under the menu in a narrow window rather than past its edge.
+        ui.horizontal_wrapped(|ui| {
             ui.menu_button(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.add.title")), |ui| {
                 theme::menu_padding(ui);
                 for kind in ADD_KINDS {
@@ -795,40 +816,59 @@ impl PanelsWindow {
 
     // --- Grid --------------------------------------------------------------------------------
 
-    fn grid(&mut self, ui: &mut Ui, env: &mut Env, panel: &Panel, learn_allowed: bool, fit: bool, acts: &mut Vec<Act>) {
+    fn grid(&mut self, ui: &mut Ui, env: &mut Env, panel: &Panel, learn_allowed: bool, acts: &mut Vec<Act>) {
         let g = env.history.graph();
-        // `fit` (the performance view, play mode): the whole panel fits in the area, no spare row,
-        // the cells follow the smaller of the width and the height, a text row takes one line.
-        let fit = fit && !self.edit;
-        let rows = if fit {
-            grid::rows_used(&panel.widgets).max(1)
-        } else {
-            let extra = if self.edit { SPARE_ROWS } else { 1 };
-            (grid::rows_used(&panel.widgets) + extra).max(if self.edit { 4 } else { 2 })
-        };
+        // Play mode: the whole panel fits in the area, no spare row, the columns take the width and
+        // the rows the height, a text row takes one line. Edit mode: square cells and spare rows
+        // to drop new widgets on, the grid scrolls.
+        let fit = !self.edit;
+        let rows = if fit { grid::rows_used(&panel.widgets).max(1) } else { (grid::rows_used(&panel.widgets) + SPARE_ROWS).max(4) };
         let text = if fit { text_rows(&panel.widgets, rows) } else { vec![false; rows as usize] };
+        // Inside the surface of the grid: its margin is one gutter on each side.
+        // Edit mode keeps room under the grid for the properties of the selected widget; the grid
+        // takes exactly the rest (it never shrinks the window frame after frame).
+        let selected = self.selected_widget.is_some_and(|id| panel.widget(id).is_some());
+        let max_height = if self.edit && selected { (ui.available_height() - PROPERTIES_ROOM).max(PROPERTIES_ROOM) } else { ui.available_height() };
+        let width = ui.available_width() - 2.0 * GAP;
         let size = if fit {
-            fit_cell_size(ui.available_width() - 8.0, ui.available_height() - 8.0, panel.columns, &text)
+            fit_cell_size(width, max_height - 2.0 * GAP, panel.columns, &text)
         } else {
-            cell_size(ui.available_width() - 8.0, panel.columns)
+            let w = cell_width(width - ui.spacing().scroll.bar_width - ui.spacing().scroll.bar_inner_margin, panel.columns);
+            vec2(w, row_height(w))
         };
-        let tops = row_tops(&text, size);
+        let tops = row_tops(&text, size.y);
         let fine = ui.input(|i| i.modifiers.shift);
         let status = env.cues.player.status(g);
         let fading = env.cues.player.fading_preset();
         let cue_names: Vec<String> = (0..g.show().cues().len()).filter_map(|i| crate::performance_view::cue_title(g, i)).collect();
         let resolved: Vec<Resolved> = panel.widgets.iter().map(|w| play::resolve(g, Some(env.engine), w)).collect();
-        let max_height = if self.edit { (ui.available_height() - 170.0).max(160.0) } else { ui.available_height() };
-        egui::Frame::new().fill(play::BACKGROUND).corner_radius(8.0).inner_margin(4.0).show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt(("panel-grid", panel.id.0)).max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
-                let total = vec2(grid_width(size, panel.columns), tops.last().copied().unwrap_or(0.0) - GAP);
+        // The sizes of the names, agreed on by the whole panel (same role, same size).
+        let sizes = {
+            let p = ui.painter();
+            let measure = |text: &str, size: f32| p.layout_no_wrap(text.to_string(), egui::FontId::proportional(size), egui::Color32::WHITE).size().x;
+            let origin = Pos2::ZERO;
+            play::panel_text(panel.widgets.iter().zip(&resolved).filter_map(|(w, r)| {
+                let rect = span_rect(origin, w.cell, w.span, size, &tops);
+                if play::is_face(w.kind) {
+                    Some((w.kind, play::face_size(w, r, rect, status, &cue_names, &measure)))
+                } else if play::is_headed(w.kind) {
+                    Some((w.kind, play::header_size(w, r, rect, &measure)))
+                } else {
+                    None
+                }
+            }))
+        };
+        theme::frame_panel_grid().show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(("panel-grid", panel.id.0)).max_height(max_height - 2.0 * GAP).auto_shrink([false, fit]).show(ui, |ui| {
+                let total = vec2(grid_width(size.x, panel.columns), tops.last().copied().unwrap_or(0.0) - GAP);
                 let (area, _) = ui.allocate_exact_size(total, Sense::hover());
                 let origin = area.min;
                 let p = ui.painter_at(area);
                 if self.edit {
+                    // The free cells only: a guide never shows through a widget.
                     for y in 0..rows {
-                        for x in 0..panel.columns {
-                            p.rect_stroke(cell_rect(origin, [x, y], [1, 1], size), 4.0, Stroke::new(1.0, theme::GRID), StrokeKind::Inside);
+                        for x in (0..panel.columns).filter(|x| !grid::collides(&panel.widgets, None, [*x, y], [1, 1])) {
+                            p.rect_stroke(cell_rect(origin, [x, y], [1, 1], size), theme::RADIUS_SMALL, Stroke::new(theme::STROKE, theme::GRID), StrokeKind::Inside);
                         }
                     }
                 }
@@ -837,13 +877,13 @@ impl PanelsWindow {
                     // The pad lit is the one of the preset fading in, whatever asked for it.
                     let lit = matches!((&w.target, fading), (Some(WidgetTarget::Preset { preset }), Some(l)) if *preset == l);
                     let mode = if self.edit { Mode::Display } else { Mode::Play };
-                    let d = Draw { w, r, mode, lit, cues: status, cue_names: &cue_names, fine };
+                    let d = Draw { w, r, mode, lit, cues: status, cue_names: &cue_names, fine, text: sizes };
                     let (outcome, resp) = play::draw(ui, rect, &d, &mut self.held);
                     if !self.edit && self.held == Some(w.id) {
                         self.held_seen = true;
                     }
                     if self.edit {
-                        self.edit_widget(ui, panel, w, rect, origin, size, acts);
+                        self.edit_widget(ui, panel, w, rect, size, acts);
                     } else {
                         self.waiting_overlay(ui, &p, rect, w, r, env.learn);
                         self.widget_menu(&resp, panel, w, r, g, learn_allowed, acts);
@@ -856,8 +896,8 @@ impl PanelsWindow {
                     let ok = grid::can_place(&panel.widgets, Some(i.widget), i.cell, i.span, panel.columns);
                     let ghost = cell_rect(origin, i.cell, i.span, size);
                     let color = if ok { theme::OK } else { theme::ERROR };
-                    p.rect_filled(ghost, 8.0, color.gamma_multiply(0.18));
-                    p.rect_stroke(ghost, 8.0, Stroke::new(2.0, color), StrokeKind::Inside);
+                    p.rect_filled(ghost, theme::RADIUS, color.gamma_multiply(0.18));
+                    p.rect_stroke(ghost, theme::RADIUS, Stroke::new(theme::STROKE_STRONG, color), StrokeKind::Inside);
                 }
             });
         });
@@ -901,8 +941,8 @@ impl PanelsWindow {
         };
         if waiting {
             let alpha = crate::midi_learn::blink(ui.input(|i| i.time));
-            p.rect_stroke(rect, 8.0, Stroke::new(3.0, theme::MODULATION.gamma_multiply(alpha)), StrokeKind::Inside);
-            p.text(rect.center_top() + vec2(0.0, 4.0), egui::Align2::CENTER_TOP, t!("midi_learn.waiting"), egui::FontId::proportional(13.0), theme::MODULATION.gamma_multiply(alpha));
+            p.rect_stroke(rect, theme::RADIUS, Stroke::new(theme::STROKE_STRONG, theme::MODULATION.gamma_multiply(alpha)), StrokeKind::Inside);
+            p.text(rect.center_top() + vec2(0.0, theme::CELL_PADDING), egui::Align2::CENTER_TOP, t!("midi_learn.waiting"), egui::FontId::proportional(theme::TEXT_BODY), theme::MODULATION.gamma_multiply(alpha));
         }
     }
 
@@ -954,18 +994,18 @@ impl PanelsWindow {
 
     /// Edit mode: select, move and resize a widget with the mouse, delete it from its menu.
     #[allow(clippy::too_many_arguments)]
-    fn edit_widget(&mut self, ui: &mut Ui, panel: &Panel, w: &Widget, rect: Rect, origin: Pos2, size: f32, acts: &mut Vec<Act>) {
-        let pitch = [size + GAP, size + GAP];
+    fn edit_widget(&mut self, ui: &mut Ui, panel: &Panel, w: &Widget, rect: Rect, size: Vec2, acts: &mut Vec<Act>) {
+        let pitch = [size.x + GAP, size.y + GAP];
         let id = Id::unique(("panel-edit", w.id.0));
         let body = ui.interact(rect, id, Sense::click_and_drag());
         let handle_rect = Rect::from_min_size(rect.right_bottom() - vec2(HANDLE, HANDLE), vec2(HANDLE, HANDLE));
         let handle = ui.interact(handle_rect, id.with("resize"), Sense::drag());
+        // The selection replaces the outline of the cell (drawn over it), it does not add a second one.
         if self.selected_widget == Some(w.id) {
-            ui.painter().rect_stroke(rect.expand(2.0), 9.0, Stroke::new(2.0, play::ACCENT), StrokeKind::Outside);
+            ui.painter().rect_stroke(rect, theme::RADIUS, Stroke::new(theme::STROKE_STRONG, theme::ACCENT), StrokeKind::Inside);
         }
         let grip = ui.painter_at(handle_rect);
-        grip.rect_filled(handle_rect.shrink(3.0), 3.0, play::ACCENT.gamma_multiply(if handle.hovered() || handle.dragged() { 1.0 } else { 0.6 }));
-        let _ = origin;
+        grip.rect_filled(handle_rect.shrink(theme::SPACE_XS), theme::RADIUS_SMALL, play::ACCENT.gamma_multiply(if handle.hovered() || handle.dragged() { 1.0 } else { 0.6 }));
         if body.clicked() || body.drag_started() || handle.drag_started() {
             self.selected_widget = Some(w.id);
         }
@@ -1042,7 +1082,7 @@ impl PanelsWindow {
                 }
             });
         });
-        egui::Grid::new("panel-properties").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+        egui::Grid::new("panel-properties").num_columns(2).spacing([theme::SPACE_M, theme::SPACE_S]).show(ui, |ui| {
             ui.label(t!("panels.props.label"));
             ui.add(egui::TextEdit::singleline(&mut edited.label).hint_text(play::caption(&Widget { label: String::new(), ..w.clone() }, &r)).desired_width(220.0));
             ui.end_row();
@@ -1124,9 +1164,9 @@ fn drives_scalar(kind: WidgetKind) -> bool {
     matches!(kind, WidgetKind::Fader | WidgetKind::FaderHorizontal | WidgetKind::Knob | WidgetKind::Button | WidgetKind::Toggle)
 }
 
-/// Width of the grid for cells of `size`.
-fn grid_width(size: f32, columns: u32) -> f32 {
-    columns as f32 * (size + GAP) - GAP
+/// Width of the grid for cells `width` points wide.
+fn grid_width(width: f32, columns: u32) -> f32 {
+    columns as f32 * (width + GAP) - GAP
 }
 
 #[cfg(test)]
@@ -1291,12 +1331,14 @@ mod tests {
     }
 
     #[test]
-    fn the_cell_size_fits_the_width_within_limits() {
-        assert!((cell_size(8.0 * 50.0 + 7.0 * GAP, 8) - 50.0).abs() < 1e-3);
-        assert_eq!(cell_size(10_000.0, 4), CELL_MAX);
-        assert_eq!(cell_size(10.0, 8), CELL_MIN);
-        let r = cell_rect(pos2(0.0, 0.0), [1, 2], [2, 1], 50.0);
-        assert_eq!((r.min, r.size()), (pos2(56.0, 112.0), vec2(106.0, 50.0)));
+    fn the_cells_fill_the_width_with_equal_gutters() {
+        assert!((cell_width(8.0 * 50.0 + 7.0 * GAP, 8) - 50.0).abs() < 1e-3);
+        assert!((grid_width(cell_width(1000.0, 8), 8) - 1000.0).abs() < 1e-3, "no empty column on the right");
+        assert_eq!(cell_width(10.0, 8), CELL_MIN);
+        assert_eq!(row_height(10_000.0), CELL_MAX);
+        let r = cell_rect(pos2(0.0, 0.0), [1, 2], [2, 1], vec2(50.0, 40.0));
+        assert_eq!((r.min, r.size()), (pos2(50.0 + GAP, 2.0 * (40.0 + GAP)), vec2(100.0 + GAP, 40.0)));
+        assert_eq!(GAP, theme::GUTTER);
     }
 
     #[test]
@@ -1321,21 +1363,23 @@ mod tests {
         assert_eq!(text, vec![true, false, false, false, false, false, false], "only the title row is text");
         let (width, height) = (970.0, 790.0);
         let size = fit_cell_size(width, height, 8, &text);
-        let tops = row_tops(&text, size);
-        assert!(grid_width(size, 8) <= width + 1e-3, "fits the width");
+        let tops = row_tops(&text, size.y);
+        assert!((grid_width(size.x, 8) - width).abs() < 1e-3, "fills the width");
         assert!(tops[rows as usize] - GAP <= height + 1e-3, "fits the height: {tops:?}");
-        assert!(size >= 100.0, "the cells stay big: {size}");
+        assert!(size.y >= 100.0 && size.y <= size.x, "the cells stay big, never taller than wide: {size:?}");
         let title = span_rect(pos2(0.0, 0.0), [0, 0], [8, 1], size, &tops);
         assert_eq!(title.height(), TEXT_ROW, "the title takes one line, not a cell");
         let pad = span_rect(pos2(0.0, 0.0), [0, 5], [2, 2], size, &tops);
-        assert!(pad.max.y <= height + 1e-3 && (pad.height() - (2.0 * size + GAP)).abs() < 1e-3);
-        // A wide, low area: the height decides; without text rows the rows are uniform.
+        assert!(pad.max.y <= height + 1e-3 && (pad.height() - (2.0 * size.y + GAP)).abs() < 1e-3);
+        // A wide, low area: the height decides the rows; without text rows the rows are uniform.
         let low = fit_cell_size(2000.0, 400.0, 8, &[false; 4]);
-        assert!((4.0 * (low + GAP) - GAP - 400.0).abs() < 1e-3);
-        assert_eq!(row_tops(&[false; 2], 50.0), vec![0.0, 56.0, 112.0]);
-        assert_eq!(span_rect(pos2(0.0, 0.0), [1, 2], [2, 1], 50.0, &row_tops(&[false; 3], 50.0)), cell_rect(pos2(0.0, 0.0), [1, 2], [2, 1], 50.0));
-        assert_eq!(fit_cell_size(10_000.0, 10_000.0, 4, &[false]), CELL_MAX);
-        assert_eq!(fit_cell_size(10.0, 10.0, 8, &[false; 9]), CELL_MIN);
+        assert!((4.0 * (low.y + GAP) - GAP - 400.0).abs() < 1e-3);
+        assert_eq!(row_tops(&[false; 2], 50.0), vec![0.0, 50.0 + GAP, 2.0 * (50.0 + GAP)]);
+        let square = vec2(50.0, 50.0);
+        assert_eq!(span_rect(pos2(0.0, 0.0), [1, 2], [2, 1], square, &row_tops(&[false; 3], 50.0)), cell_rect(pos2(0.0, 0.0), [1, 2], [2, 1], square));
+        let tall = fit_cell_size(400.0, 10_000.0, 4, &[false]);
+        assert_eq!(tall.y, tall.x, "a high area does not stretch the cells");
+        assert_eq!(fit_cell_size(10.0, 10.0, 8, &[false; 9]), vec2(CELL_MIN, CELL_MIN));
     }
 
     #[test]
