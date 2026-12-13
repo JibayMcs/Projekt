@@ -37,6 +37,7 @@ pub mod gui_test;
 pub mod gpu;
 pub mod binding;
 pub mod master;
+pub mod midi_learn;
 pub mod mcp;
 pub mod journal;
 pub mod language;

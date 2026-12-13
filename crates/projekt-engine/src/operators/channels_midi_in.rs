@@ -2,7 +2,9 @@
 //!
 //! Channels: `cc_<n>` (controller n, 0..1, published once received), `note` (last note, 0..127),
 //! `velocity` (0..1), `gate` (1 while a note is held), `pitch_bend` (0..1, 0.5 at rest),
-//! `mod_wheel` (controller 1, 0..1) and `learned` (value of the learned controller).
+//! `mod_wheel` (controller 1, 0..1) and `learned` (value of the learned controller). The
+//! channels `cc<n>` (controller n, 0..1) and `note<n>` (velocity of note n, 0..1, 0 once it is
+//! released) are published for every control seen: they are what MIDI Learn binds settings to.
 //!
 //! Messages are received on the thread of midir and applied to a shared [`State`]; the render
 //! thread reads it with `try_lock` (it never waits). The device is chosen by name in the
@@ -18,38 +20,12 @@ use std::time::{Duration, Instant};
 
 use midir::{Ignore, MidiInput, MidiInputConnection};
 
+use crate::midi_input::{Event, input_devices, parse, pick_device};
+
 use crate::{Context, OpResult, Operator, operator};
 
 /// Delay between two attempts to find a missing device (and two checks that it is still there).
 const RETRY: Duration = Duration::from_secs(2);
-
-/// A decoded MIDI message that matters to the node.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Event {
-    NoteOn { channel: u8, note: u8, velocity: u8 },
-    NoteOff { channel: u8, note: u8 },
-    ControlChange { channel: u8, controller: u8, value: u8 },
-    /// 14-bit value, 0..16383 (8192 at rest).
-    PitchBend { channel: u8, value: u16 },
-}
-
-/// Decodes a raw MIDI message (channel 0..15). Unused messages (clock, sysex, aftertouch...)
-/// and truncated ones give `None`. A note on with velocity 0 is a note off.
-pub fn parse(bytes: &[u8]) -> Option<Event> {
-    let status = *bytes.first()?;
-    let channel = status & 0x0F;
-    let data = |i: usize| bytes.get(i).copied().filter(|b| *b < 0x80);
-    match status & 0xF0 {
-        0x80 => Some(Event::NoteOff { channel, note: data(1)? }),
-        0x90 => {
-            let (note, velocity) = (data(1)?, data(2)?);
-            Some(if velocity == 0 { Event::NoteOff { channel, note } } else { Event::NoteOn { channel, note, velocity } })
-        }
-        0xB0 => Some(Event::ControlChange { channel, controller: data(1)?, value: data(2)? }),
-        0xE0 => Some(Event::PitchBend { channel, value: u16::from(data(1)?) | (u16::from(data(2)?) << 7) }),
-        _ => None,
-    }
-}
 
 /// What the device said, as the channels need it.
 #[derive(Debug, Clone)]
@@ -60,6 +36,8 @@ pub struct State {
     /// Controller memorized by the learning of this session.
     pub learned: Option<u8>,
     cc: [Option<f32>; 128],
+    /// Velocity (0..1) of every note seen, 0 once released.
+    notes: [Option<f32>; 128],
     note: u8,
     velocity: f32,
     held: Vec<u8>,
@@ -68,7 +46,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { channel: 0, learn: false, learned: None, cc: [None; 128], note: 0, velocity: 0.0, held: Vec::new(), pitch_bend: 0.5 }
+        Self { channel: 0, learn: false, learned: None, cc: [None; 128], notes: [None; 128], note: 0, velocity: 0.0, held: Vec::new(), pitch_bend: 0.5 }
     }
 }
 
@@ -86,9 +64,11 @@ impl State {
                 self.held.push(note);
                 self.note = note;
                 self.velocity = f32::from(velocity) / 127.0;
+                self.notes[usize::from(note)] = Some(self.velocity);
             }
             Event::NoteOff { note, .. } => {
                 self.held.retain(|n| *n != note);
+                self.notes[usize::from(note)] = Some(0.0);
                 if let Some(last) = self.held.last() {
                     self.note = *last;
                 }
@@ -124,27 +104,16 @@ impl State {
         for (n, v) in self.cc.iter().enumerate() {
             if let Some(v) = v {
                 out.push((format!("cc_{n}"), *v));
+                out.push((format!("cc{n}"), *v));
+            }
+        }
+        for (n, v) in self.notes.iter().enumerate() {
+            if let Some(v) = v {
+                out.push((format!("note{n}"), *v));
             }
         }
         out
     }
-}
-
-/// Names of the available MIDI input devices (empty if MIDI cannot be initialized).
-pub fn input_devices() -> Vec<String> {
-    let Ok(input) = MidiInput::new("projekt-list") else { return Vec::new() };
-    input.ports().iter().filter_map(|p| input.port_name(p).ok()).collect()
-}
-
-/// Index in `names` of the device asked for: exact name, else name starting with `wanted`,
-/// else (empty `wanted`) the first one. ALSA names carry a client number suffix, hence the
-/// prefix match.
-pub fn pick_device(names: &[String], wanted: &str) -> Option<usize> {
-    let wanted = wanted.trim();
-    if wanted.is_empty() {
-        return if names.is_empty() { None } else { Some(0) };
-    }
-    names.iter().position(|n| n == wanted).or_else(|| names.iter().position(|n| n.starts_with(wanted)))
 }
 
 struct Connection {
@@ -266,6 +235,7 @@ operator!("channels.midi_in", MidiIn);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::midi_input::Control;
 
     fn value(channels: &[(String, f32)], name: &str) -> Option<f32> {
         channels.iter().find(|(n, _)| n == name).map(|(_, v)| *v)
@@ -310,6 +280,22 @@ mod tests {
         assert_eq!(value(&s.channels(-1), "gate"), Some(1.0));
         s.apply(parse(&[0x80, 60, 0]).unwrap());
         assert_eq!(value(&s.channels(-1), "gate"), Some(0.0));
+    }
+
+    #[test]
+    fn publishes_a_channel_per_control_seen() {
+        let mut s = State::default();
+        s.apply(parse(&[0xB0, 21, 127]).unwrap());
+        s.apply(parse(&[0x90, 60, 127]).unwrap());
+        let c = s.channels(-1);
+        assert_eq!(value(&c, "cc21"), Some(1.0));
+        assert_eq!(value(&c, "cc_21"), Some(1.0));
+        assert_eq!(value(&c, "note60"), Some(1.0));
+        assert_eq!(value(&c, "note61"), None);
+        s.apply(parse(&[0x80, 60, 0]).unwrap());
+        assert_eq!(value(&s.channels(-1), "note60"), Some(0.0));
+        assert_eq!(Control::Cc(21).channel_name(), "cc21");
+        assert_eq!(Control::Note(60).channel_name(), "note60");
     }
 
     #[test]

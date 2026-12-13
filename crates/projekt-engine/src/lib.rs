@@ -75,6 +75,8 @@ use std::time::{Duration, Instant};
 use projekt_graph::{TextureFormat, Graph, GraphError, NodeId, ParamValue, TextureOutput, registry};
 
 /// Ableton state of the frame (Projekt Link): a frozen copy, see [`Engine::set_ableton`].
+pub mod midi_input;
+pub use midi_input::{Control as MidiControl, Heard as MidiHeard, Listener as MidiListener, input_devices as midi_input_devices, listen as midi_listen};
 pub use projekt_link::{LinkSnapshot, LinkState};
 
 /// Keyboard and mouse state of the frame, see [`Engine::set_input`].

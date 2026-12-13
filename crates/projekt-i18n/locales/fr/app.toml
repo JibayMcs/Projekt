@@ -517,3 +517,10 @@ framing.gizmo.look = "Glisser : regarder autour de la caméra (pan à gauche et 
 framing.gizmo.pan = "Glisser : déplacer la caméra et sa cible dans le plan de l'écran"
 framing.gizmo.zoom = "Glisser vers le haut : se rapprocher de la cible ; vers le bas : s'en éloigner"
 framing.gizmo.roll = "Glisser à gauche ou à droite : incliner l'horizon (roulis)"
+
+midi_learn.menu.learn = "Apprendre MIDI"
+midi_learn.menu.forget = "Oublier MIDI"
+midi_learn.waiting = "MIDI : en attente..."
+midi_learn.node_name = "MIDI : {device}"
+midi_learn.indicator_tooltip = "Piloté par un contrôle MIDI"
+midi_learn.error.gone = "Le réglage n'existe plus."

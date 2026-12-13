@@ -6,6 +6,7 @@ use egui::{Color32, RichText};
 use projekt_engine::Engine;
 use projekt_graph::{Command, Graph, History, Binding, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
 
+use crate::midi_learn::MidiLearn;
 use crate::sync::apply;
 
 /// True if the parameter can be bound to a channel (numeric).
@@ -135,12 +136,47 @@ pub fn source_channel(g: &Graph, l: &Binding) -> String {
     format!("{}.{}", g.node(l.source).map_or("?", |n| n.name.as_str()), l.channel)
 }
 
+/// "MIDI..." label blinking while a setting waits for a control.
+fn waiting_label(ui: &mut egui::Ui) {
+    let alpha = crate::midi_learn::blink(ui.input(|i| i.time));
+    let color = crate::theme::MODULATION.gamma_multiply(alpha);
+    ui.label(RichText::new(projekt_i18n::t!("midi_learn.waiting")).strong().color(color));
+    ui.ctx().request_repaint();
+}
+
+/// Right-click menu of a setting: "Learn MIDI" and, when it reads a MIDI node, "Forget MIDI".
+fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, key: &str, is_midi: bool) {
+    crate::theme::menu_padding(ui);
+    if ui.button(projekt_i18n::t!("midi_learn.menu.learn")).clicked() {
+        let ctx = ui.ctx().clone();
+        learn.arm(Some((n, key.to_string())), move || ctx.request_repaint());
+        ui.close();
+    }
+    if is_midi && ui.button(projekt_i18n::t!("midi_learn.menu.forget")).clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(forget_id(), (n.0, key.to_string())));
+        ui.close();
+    }
+}
+
+fn forget_id() -> egui::Id {
+    egui::Id::NULL.with("projekt_midi_forget")
+}
+
+/// Setting the user asked to forget MIDI for this frame, if any (to unbind).
+pub fn take_forget(ctx: &egui::Context) -> Option<(NodeId, String)> {
+    ctx.data_mut(|d| d.remove_temp::<(u64, String)>(forget_id())).map(|(n, k)| (NodeId(n), k))
+}
+
 /// Binding row under a parameter's control. Returns any error message.
-pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64) -> Option<String> {
+pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
     let mut error = None;
     let existing = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).cloned();
+    let waiting = learn.is_waiting_for(n, &p.id);
+    if waiting && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+        learn.cancel();
+    }
     let Some(mut l) = existing else {
-        ui.horizontal(|ui| {
+        let row = ui.horizontal(|ui| {
             ui.menu_button(projekt_i18n::t!("binding.title"), |ui| {
                 crate::theme::menu_padding(ui);
                 let sources = sources(h.graph(), n);
@@ -166,7 +202,11 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
                     });
                 }
             });
+            if waiting {
+                waiting_label(ui);
+            }
         });
+        row.response.context_menu(|ui| learn_menu(ui, learn, n, &p.id, false));
         return error;
     };
 
@@ -174,10 +214,18 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
     let source_absent = g.node(l.source).is_none();
     let mut a_change = false;
     let mut unlink = false;
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+    let is_midi = crate::midi_learn::is_midi_binding(g, &l);
+    let frame = egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.horizontal(|ui| {
             crate::theme::icon_modulation(ui, crate::theme::MODULATION);
             ui.label(RichText::new(projekt_i18n::t!("binding.modulated")).strong().color(crate::theme::MODULATION));
+            if is_midi {
+                let text = crate::midi_learn::indicator(&l).map_or_else(|| "MIDI".to_string(), |t| format!("MIDI {t}"));
+                ui.label(RichText::new(text).small().color(crate::theme::MODULATION)).on_hover_text(projekt_i18n::t!("midi_learn.indicator_tooltip"));
+            }
+            if waiting {
+                waiting_label(ui);
+            }
             match bound_text(engine, n, &p.id) {
                 Some(t) => ui.monospace(t),
                 None => ui.weak(projekt_i18n::t!("binding.base_value")),
@@ -235,6 +283,7 @@ pub fn line(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &
             ui.colored_label(Color32::from_rgb(240, 190, 80), a);
         }
     });
+    frame.response.context_menu(|ui| learn_menu(ui, learn, n, &p.id, is_midi));
     let cmd = if unlink {
         Some(Command::UnbindParam { node: n, param: p.id.clone() })
     } else if a_change {

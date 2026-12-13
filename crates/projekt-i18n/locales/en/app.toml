@@ -518,3 +518,10 @@ framing.gizmo.look = "Drag: look around from the camera (pan left and right, til
 framing.gizmo.pan = "Drag: move the camera and its target in the screen plane"
 framing.gizmo.zoom = "Drag up: move closer to the target; drag down: move away"
 framing.gizmo.roll = "Drag left or right: tilt the horizon (roll)"
+
+midi_learn.menu.learn = "Learn MIDI"
+midi_learn.menu.forget = "Forget MIDI"
+midi_learn.waiting = "MIDI: waiting..."
+midi_learn.node_name = "MIDI: {device}"
+midi_learn.indicator_tooltip = "Driven by a MIDI control"
+midi_learn.error.gone = "The setting no longer exists."
