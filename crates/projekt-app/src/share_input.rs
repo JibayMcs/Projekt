@@ -4,7 +4,7 @@
 //! source has now stays selected, marked "(indisponible)": the node reconnects when it comes back.
 
 use projekt_engine::share::{ndi, spout, v4l2};
-use projekt_graph::{NodeId, ParamDef, ParamValue};
+use projekt_graph::{NodeId, ParamValue};
 
 /// Kinds whose evaluation never shows on screen but must run every frame (they send images out,
 /// or record them: `output.file`), or messages (`channels.midi_out`, `ableton.control`, `output.dmx`,
@@ -47,14 +47,10 @@ pub fn label(current: &str, entries: &[(String, String)]) -> String {
 }
 
 /// List widget of the parameter. Returns the value chosen on this frame, if any.
-pub fn list_widget(ui: &mut egui::Ui, node: NodeId, kind: &str, p: &ParamDef, current: &ParamValue, enabled: bool) -> Option<ParamValue> {
-    let current = match current {
-        ParamValue::Text(t) => t.clone(),
-        _ => String::new(),
-    };
+/// The label is drawn by the caller; `width` is the control width of the line.
+pub fn list_widget(ui: &mut egui::Ui, node: NodeId, kind: &str, current: &ParamValue, enabled: bool, width: f32) -> Option<ParamValue> {
+    let current = text(current);
     let entries = entries(kind);
-    ui.label(&p.label);
-    let width = (ui.available_width() - 8.0).max(80.0);
     let mut chosen: Option<String> = None;
     ui.add_enabled_ui(enabled, |ui| {
         egui::ComboBox::from_id_salt(("share_source", node.0)).selected_text(label(&current, &entries)).width(width).show_ui(ui, |ui| {
@@ -70,15 +66,25 @@ pub fn list_widget(ui: &mut egui::Ui, node: NodeId, kind: &str, p: &ParamDef, cu
                 ui.add_enabled(false, egui::Label::new(projekt_i18n::t!("panel.params.share.no_source")));
             }
         });
-        // Any other name can be typed (a source of another network, a device path).
-        let mut typed = current.clone();
-        let field = ui.add(egui::TextEdit::singleline(&mut typed).margin(crate::theme::FIELD_MARGIN).desired_width(width));
-        if field.lost_focus() && typed != current {
-            chosen = Some(typed);
-        }
     });
-    ui.add_space(4.0);
     chosen.filter(|c| *c != current).map(ParamValue::Text)
+}
+
+/// Text value of a parameter (empty when it is not text).
+fn text(value: &ParamValue) -> String {
+    match value {
+        ParamValue::Text(t) => t.clone(),
+        _ => String::new(),
+    }
+}
+
+/// Field under the list, on its own line: any other name can be typed (a source of another
+/// network, a device path). Returns the value typed once the field loses focus.
+pub fn field_widget(ui: &mut egui::Ui, current: &ParamValue, enabled: bool, width: f32) -> Option<ParamValue> {
+    let current = text(current);
+    let mut typed = current.clone();
+    let field = ui.add_enabled(enabled, egui::TextEdit::singleline(&mut typed).margin(crate::theme::FIELD_MARGIN).desired_width(width));
+    (field.lost_focus() && typed != current).then_some(ParamValue::Text(typed))
 }
 
 #[cfg(test)]
