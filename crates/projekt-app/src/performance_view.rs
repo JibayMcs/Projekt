@@ -14,8 +14,10 @@
 //!
 //! - [`keys`]: keyboard routing, key to [`keys::Action`] (pure, tested);
 //! - [`layout`]: the preview column and the panels area (pure, tested);
+//! - [`game`]: the game panel built from the presets and cues (pure, tested);
 //! - [`store`]: what is remembered between launches (the preferences, see its documentation).
 
+pub mod game;
 pub mod keys;
 pub mod layout;
 pub mod store;
@@ -25,12 +27,13 @@ use std::time::{Duration, Instant};
 use egui::{Align, Align2, Color32, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use projekt_engine::Engine;
 use projekt_engine::cues::CueAction;
-use projekt_graph::{Graph, History, NodeId};
+use projekt_graph::{Command, Graph, History, NodeId, PresetId};
 use projekt_i18n::t;
 
 use crate::cues_panel::CuePanel;
 use crate::midi_learn::MidiLearn;
 use crate::panels::{PanelsWindow, values};
+use crate::sync;
 use crate::theme;
 use keys::Action;
 use store::Stored;
@@ -429,6 +432,10 @@ impl PerformanceView {
 
     /// The user's control panels (tabs when there are several) on the whole remaining area.
     fn panels_area(&mut self, ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
+        if env.history.graph().panels().is_empty() {
+            no_panel(ui, env, out);
+            return;
+        }
         // Play mode only: the panels never learn a control here (see `PanelsWindow::embedded`).
         let mut panel_env = crate::panels::Env { history: &mut *env.history, engine: env.engine, cues: &mut *env.cues, learn: &mut *env.learn, gesture: env.gesture, learn_allowed: false };
         egui::ScrollArea::vertical().id_salt("perfview-panels").auto_shrink([false, false]).show(ui, |ui| {
@@ -437,10 +444,33 @@ impl PerformanceView {
     }
 }
 
+/// No control panel yet: says in one sentence what a panel is and offers to create a game panel
+/// (presets and cues ready to play, one undo step).
+fn no_panel(ui: &mut Ui, env: &mut Env, out: &mut Outcome) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(24.0);
+        ui.label(RichText::new(t!("panels.intro")).color(theme::TEXT_SOFT));
+        ui.add_space(8.0);
+        let create = egui::Button::new(format!("{} {}", egui_phosphor::regular::PLUS, t!("panels.game.create"))).fill(theme::ACCENT.gamma_multiply(0.45));
+        if ui.add(create).clicked() {
+            let command = {
+                let g = env.history.graph();
+                let presets: Vec<(PresetId, &str)> = g.show().presets().iter().map(|p| (p.id, p.name.as_str())).collect();
+                let hint = t!("panels.game.hint");
+                let panel = game::build(&t!("panels.game.name"), &hint, &presets, g.show().cues().len());
+                Command::AddPanel { panel }
+            };
+            if let Err(e) = sync::apply(env.history, command, None) {
+                out.errors.push(e);
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use projekt_graph::{Command, Cue, FadeCurve, PresetId};
+    use projekt_graph::{Cue, FadeCurve};
 
     #[test]
     fn go_walks_the_cue_list_and_stops_at_the_end() {
