@@ -25,6 +25,8 @@ Sur chaque preset : double-clic pour le renommer, **Rappeler** (hors de la liste
 
 Presets et cues sont enregistrés dans le fichier `.projekt`.
 
+Pour piloter ces cues depuis un contrôleur et jouer le set dans la vue de performance (F10), voir [Jouer en live](../jouer-en-live/).
+
 ## Ce que fait le fondu
 
 | Réglage | Pendant le fondu |

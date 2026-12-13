@@ -25,6 +25,8 @@ On each preset: double-click to rename it, **Recall** (outside the list), **Reca
 
 Presets and cues are saved in the `.projekt` file.
 
+To drive these cues from a controller and play the set in the performance view (F10), see [Playing live](../jouer-en-live/).
+
 ## What the fade does
 
 | Setting | During the fade |
