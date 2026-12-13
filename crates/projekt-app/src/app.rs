@@ -212,6 +212,8 @@ struct ComponentDialog {
 }
 
 pub struct App {
+    /// MIDI Learn service (right-click on a setting > "Learn MIDI").
+    midi_learn: crate::midi_learn::MidiLearn,
     rs: RenderState,
     config: Configuration,
     /// Edited document: the open project, or the file of the scene loaded by the Master.
@@ -468,6 +470,7 @@ impl App {
             .unwrap_or_default();
         Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
+            midi_learn: Default::default(),
             rs,
             config,
             project,
@@ -2828,13 +2831,13 @@ impl App {
                                 component.id = projekt_graph::color_component_key(&p.id, i);
                                 let e = ui.horizontal(|ui| {
                                     ui.label(letter);
-                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture)
+                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture, &mut self.midi_learn)
                                 });
                                 errors.extend(e.inner);
                                 drop_row(ui, n, &component.id, e.response.rect);
                             }
                         } else {
-                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture) {
+                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture, &mut self.midi_learn) {
                                 errors.push(e);
                             }
                             let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
@@ -3580,6 +3583,17 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        // MIDI Learn: the control that moved binds the setting waiting for it; "Forget MIDI" unbinds.
+        if let Some((heard, Some(target))) = self.midi_learn.poll()
+            && let Err(e) = crate::midi_learn::finish(&mut self.project.history, &target, &heard)
+        {
+            self.report(e);
+        }
+        if let Some((node, param)) = binding::take_forget(&ctx)
+            && let Err(e) = sync::apply(&mut self.project.history, projekt_graph::Command::UnbindParam { node, param }, None)
+        {
+            self.report(e);
+        }
         // CPU time of the previous frame: interface, tessellation and painting, vsync wait excluded.
         if let Some(seconds) = frame.info().cpu_usage {
             self.frame_times.push(std::time::Duration::from_secs_f32(seconds.max(0.0)));
