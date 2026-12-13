@@ -1,0 +1,10 @@
+# Windows: Presets et cues (View menu) on a project with presets and cues, then the video export
+# window (File menu).
+project tests/fixtures/perfview-live.projekt
+wait 4
+click-text Vue | 1
+click-text Presets et cues
+wait 1.5
+click-text Fichier | 1
+click-text Exporter la vidéo
+wait 1.5

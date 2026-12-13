@@ -1,0 +1,17 @@
+# Parameters panel: one node of each family in turn on scene-3d-audio: 3D (Anneau, Rendu 3D,
+# Matière chaude), audio (Lecteur audio), channels (Caméra orbitale) and output (Sortie).
+# check-panel proves the panel shows the clicked node.
+project tests/fixtures/scene-3d-audio.projekt
+wait 4
+click-node Anneau
+check-panel Anneau
+click-node Rendu 3D
+check-panel Rendu 3D
+click-node Lecteur audio
+check-panel Lecteur audio
+click-node Caméra orbitale
+check-panel Caméra orbitale
+click-node Matière chaude
+check-panel Matière chaude
+click-node Sortie
+check-panel Sortie

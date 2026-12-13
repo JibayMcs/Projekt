@@ -1,0 +1,14 @@
+# Bars: the tool bar with the Ableton transport, then the audio player transport (its controls
+# replace the Ableton state), then the preview modes and the pause.
+project tests/fixtures/scene-3d-audio.projekt
+wait 3
+click-text Ableton | 1
+wait 1
+click-text Lecteur audio | 1
+wait 1.5
+click-text Tous en temps réel
+click-text Figés
+click-text Au survol
+key space
+wait 1
+key space

@@ -1,0 +1,28 @@
+# Bars: each menu of the menu bar open in turn (Fichier ... Sortie), then closed with Escape.
+# "| 1": the first text from the top-left, the menu bar (a node can bear the same name).
+project examples/v3/demo.projekt
+wait 3
+click-text Fichier | 1
+wait 0.5
+key Escape
+click-text Édition | 1
+wait 0.5
+key Escape
+click-text Vue | 1
+wait 0.5
+key Escape
+click-text Aide | 1
+wait 0.5
+move-text Langue
+wait 1
+key Escape
+key Escape
+click-text Composant | 1
+wait 0.5
+key Escape
+click-text Projection | 1
+wait 0.5
+key Escape
+click-text Sortie | 1
+wait 0.5
+key Escape

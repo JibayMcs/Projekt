@@ -1,0 +1,19 @@
+# Left panel: the library (categories folded and open), its search, then the tree of a project
+# with components (Ctrl+E) and a click on a tree row.
+project tests/fixtures/soleil.projekt
+wait 4
+click-text Rechercher un nœud
+type flou
+wait 1
+key ctrl+a
+key BackSpace
+type ableton
+wait 1
+key Escape
+click W/2 H-60
+key ctrl+e
+wait 1
+click-tree Source (Soleil ou repli)
+wait 1
+key ctrl+b
+wait 1

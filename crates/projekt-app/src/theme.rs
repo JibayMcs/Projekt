@@ -41,6 +41,152 @@ pub const OK: Color32 = Color32::from_rgb(110, 214, 140);
 /// Parameter bound to a channel (modulation): the color of the Channels ports.
 pub const MODULATION: Color32 = Color32::from_rgb(86, 204, 124);
 
+// --- Tokens: spacing, radii, strokes, text sizes ---------------------------------------------
+//
+// The only numbers the interface may use for its layout. A zone that needs a gap, a margin, a
+// radius, a border width or a font size takes it from here (docs/dev/ui-audit/CHARTE.md); a new
+// value is added here first, with its role, never written inline.
+
+/// Spacing scale (points). 2XS: hairline gaps (icon to text inside a control); XS: between the
+/// items of a compact group; S: between the rows of a form; M: default gap and inner margin;
+/// L: margin of windows and cards; XL: indent and gap between sections; 2XL: between blocks.
+pub const SPACE_2XS: f32 = 2.0;
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_S: f32 = 6.0;
+pub const SPACE_M: f32 = 8.0;
+pub const SPACE_L: f32 = 12.0;
+pub const SPACE_XL: f32 = 16.0;
+pub const SPACE_2XL: f32 = 24.0;
+
+/// Gutter of a grid of cells (pads, widgets of a panel, thumbnails): the same gap between cells
+/// and around them.
+pub const GUTTER: f32 = SPACE_M;
+
+/// Height of a control (button, field, combo box, slider): every interactive row lines up on it.
+pub const CONTROL_HEIGHT: f32 = 24.0;
+
+/// Corner radius of controls and recessed fields.
+pub const RADIUS_SMALL: u8 = 4;
+/// Corner radius of cards, cells, menus and popups.
+pub const RADIUS: u8 = 6;
+/// Corner radius of windows.
+pub const RADIUS_LARGE: u8 = 8;
+
+/// Border width of frames, separators and controls at rest.
+pub const STROKE: f32 = 1.0;
+/// Border width of an emphasized element: hover, focus, selection, active state.
+pub const STROKE_ACCENT: f32 = 1.5;
+/// Border width of a pressed control or of a current item that must read from afar (performance).
+pub const STROKE_STRONG: f32 = 2.0;
+
+/// Text sizes (points). SMALL: captions, units, secondary values; BODY: labels, buttons, fields;
+/// SECTION: section titles of a panel (upper case, see [`title_section`]); HEADING: window and
+/// panel headings; TITLE: titles of large screens (performance view, home); MONO: code, values.
+pub const TEXT_SMALL: f32 = 12.5;
+pub const TEXT_BODY: f32 = 13.5;
+pub const TEXT_SECTION: f32 = 11.5;
+pub const TEXT_HEADING: f32 = 17.0;
+pub const TEXT_TITLE: f32 = 22.0;
+pub const TEXT_MONO: f32 = 12.5;
+/// Smallest readable text size: no text of the interface is painted smaller (outside the node
+/// editor zoom, which scales everything).
+pub const TEXT_MIN: f32 = 11.0;
+
+/// Margin of `v` points on every side (egui margins are whole points).
+pub const fn margin(v: f32) -> Margin {
+    Margin::same(v as i8)
+}
+
+/// Margin of `x` points left and right, `y` above and below.
+pub const fn margin_xy(x: f32, y: f32) -> Margin {
+    Margin::symmetric(x as i8, y as i8)
+}
+
+/// Stroke of the given width and color.
+pub fn stroke(width: f32, color: Color32) -> Stroke {
+    Stroke::new(width, color)
+}
+
+// --- Surfaces: one frame per role ---------------------------------------------------------------
+//
+// One surface per element (CHARTE.md, rule 1): an element sits on exactly ONE of these frames.
+// A widget placed in a cell does not draw its own frame; a card inside a side panel has no
+// border of its own unless it is a distinct, selectable object.
+
+/// Background of a recessed field (curves, previews, value boxes, sunken lists).
+pub const BACKGROUND_CARD: Color32 = Color32::from_rgb(31, 33, 39);
+
+/// Side panel (parameters, library, tree): panel fill, margin M, no border (the panel separator
+/// is drawn by egui).
+pub fn frame_side_panel() -> egui::Frame {
+    egui::Frame::new().fill(BACKGROUND_PANEL).inner_margin(margin(SPACE_M))
+}
+
+/// Top, tool and status bars: panel fill, margin M horizontally and XS vertically.
+pub fn frame_bar() -> egui::Frame {
+    egui::Frame::new().fill(BACKGROUND_PANEL).inner_margin(margin_xy(SPACE_M, SPACE_XS))
+}
+
+/// Card: a distinct object inside a panel (a cue, a panel of the list, a group of settings).
+pub fn frame_card() -> egui::Frame {
+    egui::Frame::new()
+        .fill(BACKGROUND_CARD)
+        .stroke(stroke(STROKE, BORDER))
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(margin(SPACE_M))
+}
+
+/// Floating window (help, cues, export...): the egui window style, from the tokens.
+pub fn frame_window() -> egui::Frame {
+    egui::Frame::new()
+        .fill(BACKGROUND_PANEL)
+        .stroke(stroke(STROKE, BORDER))
+        .corner_radius(CornerRadius::same(RADIUS_LARGE))
+        .inner_margin(margin(SPACE_L))
+        .shadow(WINDOW_SHADOW)
+}
+
+/// Menu, popup, tooltip-like list: smaller radius and margin than a window.
+pub fn frame_popup() -> egui::Frame {
+    egui::Frame::new()
+        .fill(BACKGROUND_PANEL)
+        .stroke(stroke(STROKE, BORDER))
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(margin(SPACE_M))
+        .shadow(POPUP_SHADOW)
+}
+
+/// Recessed field: a value box, a curve, a preview, a sunken list. No border: the hollow fill is
+/// the surface.
+pub fn frame_hollow() -> egui::Frame {
+    egui::Frame::new()
+        .fill(BACKGROUND_HOLLOW)
+        .corner_radius(CornerRadius::same(RADIUS_SMALL))
+        .inner_margin(FIELD_MARGIN)
+}
+
+/// Cell of a widget grid (a pad, a fader, a knob of a panel): THE surface of the widget. The
+/// widget drawn inside paints its content (value, fill, caption) but no second outline.
+/// `active`: the cell is on / selected (accent border).
+pub fn frame_cell(active: bool) -> egui::Frame {
+    let border = if active { stroke(STROKE_ACCENT, ACCENT) } else { stroke(STROKE, BORDER_NODE) };
+    egui::Frame::new()
+        .fill(BACKGROUND_NODE)
+        .stroke(border)
+        .corner_radius(CornerRadius::same(RADIUS))
+        .inner_margin(margin(SPACE_S))
+}
+
+/// Shadow of floating windows.
+pub const WINDOW_SHADOW: Shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
+/// Shadow of menus and popups.
+pub const POPUP_SHADOW: Shadow = Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(100) };
+
+// --- zone: panels ---
+//
+// Helpers of the "panels" zone (panels window, widgets of panels, performance view), added by its own task: keep them inside this section so
+// that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
+
 // --- Node categories ---------------------------------------------------------------------------
 
 /// Text of a catalog key, as `&'static str` (the catalog lives for the whole run). A missing
@@ -107,10 +253,10 @@ pub fn color_category(category: &str) -> Color32 {
 
 /// Section title of a panel: discreet small caps, rule below.
 pub fn title_section(ui: &mut egui::Ui, text: &str) {
-    ui.add_space(6.0);
+    ui.add_space(SPACE_S);
     ui.label(
         egui::RichText::new(text.to_uppercase())
-            .size(11.5)
+            .size(TEXT_SECTION)
             .strong()
             .color(TEXT_SOFT),
     );
@@ -145,6 +291,11 @@ pub fn icon_modulation(ui: &mut egui::Ui, color: Color32) {
     ui.painter().add(egui::Shape::line(points, Stroke::new((t / 7.0).max(1.2), color)));
 }
 
+// --- zone: bars ---
+//
+// Helpers of the "bars" zone (menu bar, tool bar, status bar, indicators, banners, toasts), added by its own task: keep them inside this section so
+// that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
+
 // --- Port types --------------------------------------------------------------------------------
 
 pub fn color_port(t: PortType) -> Color32 {
@@ -164,6 +315,11 @@ pub fn name_type(t: PortType) -> &'static str {
         PortType::Value => label_of("theme.port_type.value"),
     }
 }
+
+// --- zone: node-editor ---
+//
+// Helpers of the "node-editor" zone (nodes, wires, comments, frames, previews of the editor), added by its own task: keep them inside this section so
+// that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
 
 // --- Formatage ----------------------------------------------------------------------------------
 
@@ -199,15 +355,21 @@ pub fn truncate(text: &str, max: usize) -> String {
     }
 }
 
+// --- zone: params ---
+//
+// Helpers of the "params" zone (parameters panel, library, tree, bindings, curves, search), added by its own task: keep them inside this section so
+// that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
+
 // --- Inner margins -----------------------------------------------------------------------------
 
 /// Horizontal inner margin of menu items, popup entries and selectable rows (pixels): the hover
 /// highlight must not touch the text.
-pub const ITEM_PADDING_X: f32 = 8.0;
+pub const ITEM_PADDING_X: f32 = SPACE_M;
 
 /// Inner margin of single-line text fields (pixels), on every side. Used with `TextEdit::margin`
-/// so that the text never sticks to the border, whatever the enclosing menu style.
-pub const FIELD_MARGIN: Margin = Margin::symmetric(8, 3);
+/// so that the text never sticks to the border, whatever the enclosing menu style. Vertically,
+/// 3 points: a body line plus twice this margin is [`CONTROL_HEIGHT`].
+pub const FIELD_MARGIN: Margin = margin_xy(SPACE_M, 3.0);
 
 /// Restores a comfortable horizontal padding in a menu or popup. egui's menu style sets
 /// `button_padding.x` to 2 px, which glues the hover highlight to the text. Call it first in the
@@ -216,33 +378,47 @@ pub fn menu_padding(ui: &mut egui::Ui) {
     ui.style_mut().spacing.button_padding.x = ITEM_PADDING_X;
 }
 
+// --- zone: windows ---
+//
+// Helpers of the "windows" zone (help, cues, export, code, subtitles, projectors, screens, journal), added by its own task: keep them inside this section so
+// that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
+
 // --- Applying to the egui context --------------------------------------------------------------
 
 /// Applies the theme: visuals, icon font, minimum readable font sizes, spacing.
 pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals(visual());
     ctx.set_fonts(fonts());
-    ctx.all_styles_mut(|s| {
-        s.text_styles = [
-            (TextStyle::Small, FontId::new(12.5, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(13.5, FontFamily::Proportional)),
-            (TextStyle::Heading, FontId::new(17.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
-        ]
-        .into();
-        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        s.spacing.button_padding = egui::vec2(9.0, 3.0);
-        s.spacing.interact_size.y = 24.0;
-        s.spacing.indent = 16.0;
-        s.spacing.menu_spacing = 2.0;
-        s.interaction.tooltip_delay = 0.35;
-        s.spacing.slider_width = 160.0;
-        s.spacing.slider_rail_height = 6.0;
-        s.spacing.combo_width = 140.0;
-        s.spacing.menu_margin = Margin::same(8);
-        s.spacing.window_margin = Margin::same(10);
-    });
+    ctx.all_styles_mut(style);
+}
+
+/// The global egui style, from the tokens: text styles, spacing, controls, menus and windows.
+/// Every `Ui` starts from it; a zone only overrides it locally, with tokens.
+pub fn style(s: &mut egui::Style) {
+    s.text_styles = [
+        (TextStyle::Small, FontId::new(TEXT_SMALL, FontFamily::Proportional)),
+        (TextStyle::Body, FontId::new(TEXT_BODY, FontFamily::Proportional)),
+        (TextStyle::Button, FontId::new(TEXT_BODY, FontFamily::Proportional)),
+        (TextStyle::Heading, FontId::new(TEXT_HEADING, FontFamily::Proportional)),
+        (TextStyle::Monospace, FontId::new(TEXT_MONO, FontFamily::Monospace)),
+    ]
+    .into();
+    let sp = &mut s.spacing;
+    sp.item_spacing = egui::vec2(SPACE_M, SPACE_S);
+    // Vertical padding: the text height plus 2 x 2XS stays within CONTROL_HEIGHT, so every
+    // control has the same height.
+    sp.button_padding = egui::vec2(SPACE_M, SPACE_2XS);
+    sp.interact_size.y = CONTROL_HEIGHT;
+    sp.indent = SPACE_XL;
+    sp.icon_spacing = SPACE_XS;
+    sp.menu_spacing = SPACE_2XS;
+    sp.menu_margin = margin(SPACE_M);
+    sp.window_margin = margin(SPACE_L);
+    sp.slider_width = 160.0;
+    sp.slider_rail_height = SPACE_S;
+    sp.combo_width = 140.0;
+    sp.scroll.bar_inner_margin = SPACE_XS;
+    s.interaction.tooltip_delay = 0.35;
 }
 
 /// Font definitions: egui's defaults and the Phosphor icon font, also used as a fallback
@@ -274,46 +450,51 @@ fn visual() -> Visuals {
     v.panel_fill = BACKGROUND_PANEL;
     v.window_fill = BACKGROUND_PANEL;
     v.extreme_bg_color = BACKGROUND_HOLLOW;
-    v.faint_bg_color = Color32::from_rgb(31, 33, 39);
+    v.faint_bg_color = BACKGROUND_CARD;
     v.code_bg_color = BACKGROUND_HOLLOW;
-    v.window_stroke = Stroke::new(1.0, BORDER);
-    v.window_corner_radius = CornerRadius::same(8);
-    v.menu_corner_radius = CornerRadius::same(6);
-    v.window_shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
-    v.popup_shadow = Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(100) };
+    v.window_stroke = Stroke::new(STROKE, BORDER);
+    v.window_corner_radius = CornerRadius::same(RADIUS_LARGE);
+    v.menu_corner_radius = CornerRadius::same(RADIUS);
+    v.window_shadow = WINDOW_SHADOW;
+    v.popup_shadow = POPUP_SHADOW;
     v.hyperlink_color = ACCENT;
     v.warn_fg_color = WARNING;
     v.error_fg_color = ERROR_TEXT;
     v.selection.bg_fill = Color32::from_rgba_unmultiplied(96, 156, 245, 70);
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
+    v.selection.stroke = Stroke::new(STROKE, ACCENT);
 
-    let radius = CornerRadius::same(5);
+    let radius = CornerRadius::same(RADIUS_SMALL);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = BACKGROUND_PANEL;
     w.noninteractive.weak_bg_fill = BACKGROUND_PANEL;
-    w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
-    w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.noninteractive.bg_stroke = Stroke::new(STROKE, BORDER);
+    w.noninteractive.fg_stroke = Stroke::new(STROKE, TEXT);
     w.noninteractive.corner_radius = radius;
     w.inactive.bg_fill = Color32::from_rgb(46, 49, 58);
     w.inactive.weak_bg_fill = Color32::from_rgb(42, 45, 53);
-    w.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(58, 62, 72));
-    w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    w.inactive.bg_stroke = Stroke::new(STROKE, Color32::from_rgb(58, 62, 72));
+    w.inactive.fg_stroke = Stroke::new(STROKE, TEXT);
     w.inactive.corner_radius = radius;
     w.hovered.bg_fill = Color32::from_rgb(58, 63, 76);
     w.hovered.weak_bg_fill = Color32::from_rgb(52, 57, 69);
-    w.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
-    w.hovered.fg_stroke = Stroke::new(1.5, Color32::WHITE);
+    w.hovered.bg_stroke = Stroke::new(STROKE, ACCENT);
+    w.hovered.fg_stroke = Stroke::new(STROKE_ACCENT, Color32::WHITE);
     w.hovered.corner_radius = radius;
     w.active.bg_fill = Color32::from_rgb(66, 94, 150);
     w.active.weak_bg_fill = Color32::from_rgb(60, 84, 134);
-    w.active.bg_stroke = Stroke::new(1.0, ACCENT);
-    w.active.fg_stroke = Stroke::new(2.0, Color32::WHITE);
+    w.active.bg_stroke = Stroke::new(STROKE, ACCENT);
+    w.active.fg_stroke = Stroke::new(STROKE_STRONG, Color32::WHITE);
     w.active.corner_radius = radius;
     w.open.bg_fill = Color32::from_rgb(46, 49, 58);
     w.open.weak_bg_fill = Color32::from_rgb(46, 49, 58);
     w.open.corner_radius = radius;
     v
 }
+
+// --- zone: viewer ---
+//
+// Helpers of the "viewer" zone (viewer, preview modes, mapping, 3D framing), added by its own task: keep them inside this section so
+// that zones edited in parallel never touch the same lines. See docs/dev/ui-audit/CHARTE.md.
 
 #[cfg(test)]
 mod tests {
@@ -353,5 +534,47 @@ mod tests {
     fn a_too_long_name_is_truncated_with_an_ellipsis() {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("abcdefgh", 5), "abcd…");
+    }
+
+    #[test]
+    fn the_spacing_scale_grows() {
+        let scale = [SPACE_2XS, SPACE_XS, SPACE_S, SPACE_M, SPACE_L, SPACE_XL, SPACE_2XL];
+        assert!(scale.windows(2).all(|w| w[0] < w[1]), "{scale:?}");
+        // Margins are whole points: every step must convert exactly.
+        assert!(scale.iter().all(|v| v.fract() == 0.0));
+        assert!(RADIUS_SMALL < RADIUS && RADIUS < RADIUS_LARGE);
+        assert!(STROKE < STROKE_ACCENT && STROKE_ACCENT < STROKE_STRONG);
+    }
+
+    #[test]
+    fn the_text_hierarchy_is_readable_and_ordered() {
+        for size in [TEXT_SMALL, TEXT_BODY, TEXT_SECTION, TEXT_HEADING, TEXT_TITLE, TEXT_MONO] {
+            assert!(size >= TEXT_MIN, "{size} is below the minimum readable size");
+        }
+        assert!(TEXT_SMALL < TEXT_BODY && TEXT_BODY < TEXT_HEADING && TEXT_HEADING < TEXT_TITLE);
+    }
+
+    #[test]
+    fn the_global_style_comes_from_the_tokens() {
+        let mut s = egui::Style::default();
+        style(&mut s);
+        assert_eq!(s.spacing.item_spacing, egui::vec2(SPACE_M, SPACE_S));
+        assert_eq!(s.spacing.interact_size.y, CONTROL_HEIGHT);
+        assert_eq!(s.spacing.window_margin, margin(SPACE_L));
+        assert_eq!(s.spacing.menu_margin, margin(SPACE_M));
+        assert_eq!(s.text_styles[&TextStyle::Body].size, TEXT_BODY);
+        assert_eq!(s.text_styles[&TextStyle::Heading].size, TEXT_HEADING);
+        // A button of body text fits the control height: all controls line up.
+        assert!(TEXT_BODY * 1.3 + 2.0 * s.spacing.button_padding.y <= CONTROL_HEIGHT);
+    }
+
+    #[test]
+    fn surfaces_use_the_tokens() {
+        assert_eq!(frame_card().corner_radius, CornerRadius::same(RADIUS));
+        assert_eq!(frame_window().inner_margin, margin(SPACE_L));
+        assert_eq!(frame_hollow().stroke, Stroke::NONE, "a recessed field has no border");
+        assert_eq!(frame_cell(false).stroke.width, STROKE);
+        assert_eq!(frame_cell(true).stroke, Stroke::new(STROKE_ACCENT, ACCENT));
+        assert_eq!(frame_side_panel().fill, BACKGROUND_PANEL);
     }
 }

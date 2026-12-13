@@ -1,0 +1,11 @@
+# Parameters panel: a component (Projecteurs, its exposed parameters), a texture node, then a
+# multiple selection (Edit > Select all).
+project examples/v3/multi-projecteurs.projekt
+wait 4
+click-node Projecteurs
+check-panel Projecteurs
+click-node Image large
+check-panel Image large
+click-text Édition | 1
+click-text Tout sélectionner
+wait 1

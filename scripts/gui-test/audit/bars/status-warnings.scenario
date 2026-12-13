@@ -1,0 +1,8 @@
+# Bars: the status bar with warnings: a node in error (missing video of soleil.projekt), the
+# Ableton link waiting, the GPU cost; then the performance panel opened from the status bar.
+project tests/fixtures/soleil.projekt
+wait 5
+move W/2 H/2
+wait 1
+click-text GPU | -1
+wait 1.5

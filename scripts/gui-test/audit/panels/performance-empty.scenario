@@ -1,0 +1,10 @@
+# Panels: the performance view of a project without panel: it proposes a game panel; the
+# confirmation, then the created game panel.
+project scripts/gui-test/redesign-empty.projekt
+wait 4
+key F10
+wait 2
+click-text Créer un panneau de jeu
+wait 1.5
+click-text Créer
+wait 2

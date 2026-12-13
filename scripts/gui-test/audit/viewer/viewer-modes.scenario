@@ -1,0 +1,13 @@
+# Viewer: the Visionneuse tab with no node, with the selected output, then each preview mode.
+project tests/fixtures/scene-3d-audio.projekt
+wait 4
+click-text Visionneuse
+wait 1
+click-text Éditeur
+click-node Rendu 3D
+click-text Visionneuse
+wait 1.5
+click-text Sortie seule
+click-text Figés
+click-text Tous en temps réel
+click-text Au survol
