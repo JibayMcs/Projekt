@@ -1,7 +1,10 @@
-# Viewer: mapping mode on the viewer (button "Mode mapping"), the test pattern (G), the next
-# surface (Tab), on the mapping test project (copy of ~/projekt-tests/test-0.15-mapping.projekt).
+# Viewer: mapping mode on the viewer (button "Mode mapping"), the test pattern (G), every target
+# in turn (Tab: Masque, Grille, Coin 4 points, back to Fondu), then leaving the mode (Escape), on
+# the mapping test project (copy of ~/projekt-tests/test-0.15-mapping.projekt).
 project scripts/gui-test/audit/fixtures/test-0.15-mapping.projekt
 wait 4
+key Home
+wait 1
 click-node Sortie 1
 click-text Visionneuse
 wait 1
@@ -10,6 +13,14 @@ wait 1.5
 key g
 wait 1
 key Tab
+wait 1
+key g
+wait 1
+key Tab
+wait 1
+key Tab
+wait 1
+move W/2 H/2
 wait 1
 key Escape
 wait 1

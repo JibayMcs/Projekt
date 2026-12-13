@@ -2652,35 +2652,60 @@ impl App {
             .mapping
             .active_output()
             .filter(|o| mapping_allowed(self.performance.active) && self.mapping.shows_on(*o, crate::mapping::Surface::Viewer));
-        let Some(n) = mapped.or_else(|| self.selection.last().copied()) else {
-            ui.horizontal(|ui| self.viewer_mapping_button(ui));
-            ui.centered_and_justified(|ui| ui.label(projekt_i18n::t!("panel.viewer.select_node")));
+        let shown = mapped.or_else(|| self.selection.last().copied());
+        let g = self.project.history.graph();
+        // What the header says of the shown node. Its name only when the parameters panel shows
+        // another node (otherwise the panel already names it), the size of its image, and the
+        // states that a still image would hide: frozen by the preview mode, output window closed.
+        let (l, h) = shown.and_then(|n| self.engine.size(n)).unwrap_or(self.engine.resolution());
+        let other = shown.filter(|n| self.panel_node() != Some(*n));
+        let name = other.and_then(|n| g.node(n)).map(|x| x.name.clone());
+        let texture = shown.and_then(|n| self.previews.id(n));
+        let frozen = shown.is_some_and(|n| crate::preview_modes::viewer_frozen(self.settings.mode, n, &self.nodes_output(), &self.pinned));
+        let closed = shown.is_some_and(|n| g.node(n).is_some_and(|x| x.kind == "output.screen") && !self.outputs.get(&n).is_some_and(|f| f.open));
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme::CONTROL_HEIGHT);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.viewer_mapping_button(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if let Some(name) = name {
+                        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                    }
+                    if shown.is_some() && texture.is_some() {
+                        let size = projekt_i18n::t!("panel.viewer.size", width = l, height = h);
+                        ui.add(egui::Label::new(RichText::new(size).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT)).truncate())
+                            .on_hover_text(projekt_i18n::t!("panel.viewer.size_tooltip"));
+                    }
+                    if frozen {
+                        theme::state_tag(ui, &projekt_i18n::t!("panel.viewer.frozen"), theme::WARNING, &projekt_i18n::t!("panel.viewer.frozen_tooltip"));
+                    }
+                    if closed {
+                        theme::state_tag(ui, &projekt_i18n::t!("panel.viewer.output_closed"), theme::TEXT_SOFT, &projekt_i18n::t!("panel.viewer.output_closed_tooltip"));
+                    }
+                });
+            });
+        });
+        let Some(n) = shown else {
+            ui.centered_and_justified(|ui| ui.label(RichText::new(projekt_i18n::t!("panel.viewer.select_node")).color(theme::TEXT_SOFT)));
             return;
         };
-        let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(name).strong());
-            self.viewer_mapping_button(ui);
-        });
-        if let Some(e) = self.engine.error(n) {
-            ui.colored_label(Color32::from_rgb(255, 130, 130), e);
-        }
-        let area = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(area, 0.0, Color32::BLACK);
-        let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
-        let image = adjust(area, l as f32 / h as f32);
-        match self.previews.id(n) {
-            Some(t) => {
-                ui.painter().image(t, image, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            }
-            None => {
-                ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, projekt_i18n::t!("panel.viewer.no_texture"), egui::FontId::proportional(14.0), Color32::GRAY);
-            }
-        }
-        // Same handles and controls as on the output window, over the image (letterbox excluded).
-        // The keys belong to the mode only while no text field has the keyboard.
         if mapped.is_some() {
-            let keyboard = !ui.ctx().egui_wants_keyboard_input() && !self.code_windows.typing() && !self.framing.captures_keyboard();
+            self.mapping.viewer_bar(ui, self.project.history.graph());
+        }
+        // The error of the node, when the parameters panel (which shows it) is on another node.
+        if other.is_some()
+            && let Some(e) = self.engine.error(n)
+        {
+            ui.add(egui::Label::new(RichText::new(e).color(theme::ERROR_TEXT)).wrap());
+        }
+        // The image at its aspect ratio, inset in neutral bands: the mapping handles on its edges stay whole.
+        let area = ui.available_rect_before_wrap();
+        let image = theme::paint_image_fit(ui.painter(), area, theme::VIEWER_INSET, l as f32 / h as f32, texture, &projekt_i18n::t!("panel.viewer.no_texture"));
+        // Same handles and controls as on the output window, over the image (letterbox excluded).
+        // The keys belong to the mode only while no widget has the keyboard.
+        if mapped.is_some() {
+            let keys = self.mapping.viewer_keys(ui.ctx());
+            let keyboard = keys && !self.code_windows.typing() && !self.framing.captures_keyboard();
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
             let out = self.mapping.show(ui, area, image, (l, h), &mut self.project.history, keyboard);
             for e in out.errors {

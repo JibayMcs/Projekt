@@ -1,13 +1,23 @@
-# Viewer: the Visionneuse tab with no node, with the selected output, then each preview mode.
+# Viewer: the Visionneuse tab with no node, with the selected node, then each preview mode.
+# Home frames the whole graph first, so that the node is visible at 1280x720 too.
+# The preview selector is segmented at 1600x900 and folds into a combo box at 1280x720: each
+# choice is clicked twice, the first click opens the combo box (or does nothing on the segmented
+# control, the choice being already selected), the second picks the next choice.
 project tests/fixtures/scene-3d-audio.projekt
 wait 4
 click-text Visionneuse
 wait 1
 click-text Éditeur
+key Home
+wait 1
 click-node Rendu 3D
 click-text Visionneuse
 wait 1.5
+click-text Au survol
+click-text Sortie seule
 click-text Sortie seule
 click-text Figés
+click-text Figés
+click-text Tous en temps réel
 click-text Tous en temps réel
 click-text Au survol
