@@ -1,0 +1,10 @@
+# Viewer: the 3D framing window (button "Cadrage" of the Rendu 3D panel). Home frames the graph
+# so that the node is visible at 1280x720 too.
+project tests/fixtures/scene-3d-audio.projekt
+wait 4
+key Home
+wait 1
+click-node Rendu 3D
+check-panel Rendu 3D
+click-text Cadrage
+wait 2

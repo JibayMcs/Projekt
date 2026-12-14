@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "resolution": [1280, 720],
+  "next_id": 7,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "value.lfo",
+      "name": "LFO lent",
+      "position": [0, 0],
+      "params": {}
+    },
+    "2": {
+      "id": 2,
+      "kind": "texture.color",
+      "name": "Teinte modulée",
+      "position": [260, 0],
+      "params": { "color": { "Color": [0.9, 0.4, 0.1, 1.0] } },
+      "bindings": {
+        "color.r": { "source": 1, "channel": "value", "scale": 1.0, "offset": 0.0 },
+        "color.b": { "source": 1, "channel": "value", "scale": 0.5, "offset": 0.25, "range": [0.0, 1.0] }
+      }
+    },
+    "3": {
+      "id": 3,
+      "kind": "channels.keyframes",
+      "name": "Courbe d'intensité",
+      "position": [0, 360],
+      "params": {}
+    },
+    "4": {
+      "id": 4,
+      "kind": "component",
+      "name": "Bloc bruit",
+      "position": [560, 0],
+      "params": {},
+      "exposed": {
+        "Échelle du bruit": { "node": 5, "param": "scale" },
+        "Graine du bruit": { "node": 5, "param": "seed" }
+      }
+    },
+    "5": {
+      "id": 5,
+      "kind": "texture.noise",
+      "name": "Bruit interne",
+      "position": [0, 0],
+      "params": {},
+      "parent": 4,
+      "bindings": {
+        "speed": { "source": 6, "channel": "value", "scale": 2.0, "offset": 0.0 }
+      }
+    },
+    "6": {
+      "id": 6,
+      "kind": "value.lfo",
+      "name": "LFO interne",
+      "position": [-260, 0],
+      "params": {},
+      "parent": 4
+    }
+  },
+  "links": []
+}

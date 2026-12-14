@@ -1,0 +1,14 @@
+# Windows: the tool windows kept open beside the editor: Performance (View menu) and Ableton
+# (status of Projekt Link in the tool bar), then Escape closes the one on top.
+project examples/v3/demo.projekt
+wait 3
+click-text Vue | 1
+click-text Panneau Performance
+wait 1.5
+check-text Performance
+click-ableton
+wait 1.5
+check-text Slot 1
+key Escape
+wait 0.5
+check-no-text Slot 1

@@ -1,0 +1,16 @@
+# Node editor: a dense project (soleil), then the component "Source (Soleil ou repli)" opened from
+# its row of the tree (Ctrl+E; breadcrumb, Remonter button), framed, then back to the project.
+project tests/fixtures/soleil.projekt
+wait 4
+wait-node Source (Soleil ou repli)
+key ctrl+e
+wait 1
+click-tree Source (Soleil ou repli)
+wait 1.5
+check-level Source (Soleil ou repli)
+move W/2 H/2
+key F
+wait 1
+click-up
+wait 1
+check-level Projet

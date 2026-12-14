@@ -2,10 +2,11 @@
 //! and editing. Each change is a `Command` applied by the `History`; a moved frame
 //! takes along, in the same batch, the nodes it groups.
 
-use egui::{Align2, Color32, FontId, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind, emath::TSTransform, pos2, vec2};
+use egui::{Color32, FontId, Id, LayerId, Order, Rect, Sense, Stroke, StrokeKind, emath::TSTransform, pos2, vec2};
 use projekt_graph::{Command, CommentId, Comment, CommentKind, History, NodeId};
 
 use crate::sync::{self, apply};
+use crate::theme;
 
 /// Comment being edited (changed here, applied in one go by "Appliquer").
 pub struct CommentEdit {
@@ -39,8 +40,6 @@ const PALETTE: [[u8; 4]; 7] = [
     [160, 160, 170, 255],
 ];
 
-const HEIGHT_TITLE: f32 = 24.0;
-const HANDLE: f32 = 16.0;
 
 fn color(c: [u8; 4], alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c[0], c[1], c[2], ((c[3] as u16 * alpha as u16) / 255) as u8)
@@ -71,34 +70,67 @@ pub fn show(
     let scale = to_global.scaling;
     let mut actions: Vec<Action> = vec![];
     let comments: Vec<Comment> = h.graph().comments().filter(|c| c.parent == level).cloned().collect();
+    let pointer = ctx.pointer_hover_pos();
     for c in &comments {
-        let r = to_global * Rect::from_min_size(pos2(c.position[0], c.position[1]), vec2(c.size[0], c.size[1]));
+        let note = c.kind == CommentKind::Note;
+        let mut r = to_global * Rect::from_min_size(pos2(c.position[0], c.position[1]), vec2(c.size[0], c.size[1]));
+        let padding = theme::COMMENT_PADDING * scale;
+        let radius = theme::RADIUS as f32 * scale;
+        // A note hugs its text: its width is the user's, its height that of the wrapped text.
+        let gallery = note.then(|| {
+            let text = if c.text.is_empty() { projekt_i18n::t!("comments.note.empty") } else { c.text.clone() };
+            let fill = color(c.color, 255);
+            let font = FontId::proportional(theme::NOTE_TEXT * scale);
+            ctx.fonts_mut(|f| f.layout(text, font, theme::text_on(fill), (r.width() - 2.0 * padding).max(1.0)))
+        });
+        if let Some(g) = &gallery {
+            r.set_height(g.size().y + 2.0 * padding);
+        }
         if !r.intersects(area) {
             continue;
         }
-        let font = FontId::proportional((13.0 * scale).clamp(5.0, 48.0));
-        let note = c.kind == CommentKind::Note;
         let id = Id::NULL.with(("comment", c.id.0));
+        let title_font = FontId::proportional(theme::FRAME_TITLE * scale);
+        let band = ctx.fonts_mut(|f| f.row_height(&title_font)) + 2.0 * padding;
         if !note {
-            // Frame background (translucent: the nodes stay readable underneath).
-            let p = ctx.layer_painter(LayerId::new(Order::Middle, id.with("background"))).with_clip_rect(area);
-            p.rect(r, 6.0 * scale, color(c.color, 28), Stroke::new(1.5, color(c.color, 170)), StrokeKind::Inside);
+            // Frame: one translucent surface and one outline, BEHIND the nodes. The editor paints
+            // its background on the background layer and its nodes on a sublayer drawn right
+            // above it: painted on the background layer, the frame sits between the two, so it
+            // never tints the nodes nor their previews.
+            let p = ctx.layer_painter(LayerId::background()).with_clip_rect(area);
+            p.rect(r, radius, color(c.color, 28), Stroke::new(theme::STROKE_ACCENT, color(c.color, 170)), StrokeKind::Inside);
         }
-        // Interactive area: title strip of a frame, or the whole note.
-        let top = if note { r.height() } else { (HEIGHT_TITLE * scale).min(r.height()) };
+        // Interactive area: title band of a frame, or the whole note.
+        let top = if note { r.height() } else { band.min(r.height()) };
         let response = egui::Area::new(id).order(Order::Middle).fixed_pos(r.min).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(area);
             let (rect, rep) = ui.allocate_exact_size(vec2(r.width(), top), Sense::click_and_drag());
             let p = ui.painter();
-            if note {
-                p.rect(rect, 4.0 * scale, color(c.color, 215), Stroke::new(1.0, Color32::from_black_alpha(120)), StrokeKind::Inside);
-                let margin = 6.0 * scale;
-                let text = if c.text.is_empty() { projekt_i18n::t!("comments.note.empty") } else { c.text.clone() };
-                let gallery = p.layout(text, font.clone(), Color32::from_gray(25), (rect.width() - 2.0 * margin).max(10.0));
-                p.with_clip_rect(rect.shrink(1.0)).galley(rect.min + vec2(margin, margin), gallery, Color32::from_gray(25));
+            if let Some(g) = gallery {
+                // Note: an opaque sticky, one fill and one outline.
+                p.rect(rect, radius, color(c.color, 255), Stroke::new(theme::STROKE, Color32::from_black_alpha(90)), StrokeKind::Inside);
+                p.with_clip_rect(rect.intersect(area)).galley(rect.min + vec2(padding, padding), g, theme::TEXT_HEADER);
             } else {
-                p.rect_filled(rect, 6.0 * scale, color(c.color, 110));
-                p.text(rect.left_center() + vec2(8.0 * scale, 0.0), Align2::LEFT_CENTER, &c.title, font.clone(), Color32::WHITE);
+                // Title band: the top of the frame, its lower corners square (it continues the frame).
+                let corners = egui::CornerRadius { nw: radius as u8, ne: radius as u8, sw: 0, se: 0 };
+                p.rect_filled(rect, corners, color(c.color, 110));
+                let title = p.layout_no_wrap(c.title.clone(), title_font.clone(), theme::text_on(color(c.color, 255)));
+                let room = (rect.width() - 2.0 * padding).max(0.0);
+                let clip = Rect::from_min_size(rect.min + vec2(padding, 0.0), vec2(room, rect.height())).intersect(area);
+                let at = pos2(rect.left() + padding, rect.center().y - title.size().y / 2.0);
+                let whole = title.size().x <= room;
+                if whole {
+                    p.with_clip_rect(clip).galley(at, title, Color32::WHITE);
+                } else {
+                    // Title longer than the frame: shortened with an ellipsis, whole in a tooltip.
+                    let mut job = egui::text::LayoutJob::simple_singleline(c.title.clone(), title_font.clone(), theme::text_on(color(c.color, 255)));
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(room);
+                    let short = p.layout_job(job);
+                    p.with_clip_rect(clip).galley(at, short, Color32::WHITE);
+                }
+                if !whole {
+                    return rep.on_hover_text(c.title.clone());
+                }
             }
             rep
         });
@@ -126,14 +158,18 @@ pub fn show(
                 ui.close();
             }
         });
-        // Resize handle, at the bottom right.
-        let size = (HANDLE * scale).clamp(8.0, 40.0);
+        // Resize handle, at the bottom right: the grip is drawn only while the comment is hovered.
+        let size = theme::NODE_GRIP * 2.0 * scale;
+        let hovered = pointer.is_some_and(|p| r.contains(p) && area.contains(p));
         let handle = egui::Area::new(id.with("handle")).order(Order::Middle).fixed_pos(r.max - vec2(size, size)).constrain(false).show(ctx, |ui| {
             ui.set_clip_rect(area);
             let (rect, rep) = ui.allocate_exact_size(vec2(size, size), Sense::drag());
-            let t = rect.shrink(3.0);
-            ui.painter().line_segment([t.right_top(), t.left_bottom()], Stroke::new(1.5, color(c.color, 220)));
-            ui.painter().line_segment([t.right_center() + vec2(0.0, 2.0), t.center_bottom()], Stroke::new(1.5, color(c.color, 220)));
+            if hovered || rep.dragged() {
+                let t = rect.shrink(size * 0.25);
+                let stroke = Stroke::new(theme::STROKE_ACCENT, if note { theme::text_on(color(c.color, 255)) } else { color(c.color, 220) });
+                ui.painter().line_segment([t.right_top(), t.left_bottom()], stroke);
+                ui.painter().line_segment([t.right_center(), t.center_bottom()], stroke);
+            }
             rep.on_hover_cursor(egui::CursorIcon::ResizeNwSe)
         });
         if handle.inner.dragged() {
@@ -168,7 +204,9 @@ pub fn show(
             }
             Action::Resize(id, d) => match h.graph().comment(id).cloned() {
                 Some(mut c) => {
-                    c.size = [(c.size[0] + d[0]).max(80.0), (c.size[1] + d[1]).max(40.0)];
+                    // A note's height follows its text: only its width is resized.
+                    let dy = if c.kind == CommentKind::Note { 0.0 } else { d[1] };
+                    c.size = [(c.size[0] + d[0]).max(80.0), (c.size[1] + dy).max(40.0)];
                     apply(h, Command::UpdateComment { comment: c }, Some(&format!("size:{}:{gesture}", id.0)))
                 }
                 None => Ok(None),
@@ -193,24 +231,25 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
     let Some(e) = &mut state.edit else { return vec![] };
     let (mut apply_, mut undo, mut delete) = (false, false, false);
     let title = if e.kind == CommentKind::Note { projekt_i18n::t!("comments.edit.note_title") } else { projekt_i18n::t!("comments.edit.frame_title") };
-    egui::Window::new(title).collapsible(false).resizable(false).anchor(Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+    let shown = theme::Floating::dialog(("comment-edit", e.id.0), title).show(ctx, |ui| {
         if e.kind == CommentKind::Frame {
             ui.label(projekt_i18n::t!("comments.edit.frame_name"));
-            let r = ui.add(egui::TextEdit::singleline(&mut e.title).margin(crate::theme::FIELD_MARGIN).desired_width(320.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut e.title).margin(theme::FIELD_MARGIN).desired_width(ui.available_width()));
             if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 apply_ = true;
             }
         } else {
             ui.label(projekt_i18n::t!("comments.edit.note_text"));
-            ui.add(egui::TextEdit::multiline(&mut e.text).desired_width(320.0).desired_rows(5));
+            ui.add(egui::TextEdit::multiline(&mut e.text).margin(theme::FIELD_MARGIN).desired_width(ui.available_width()).desired_rows(theme::COMMENT_TEXT_ROWS));
         }
+        ui.add_space(theme::SPACE_S);
         ui.label(projekt_i18n::t!("comments.edit.color"));
         ui.horizontal(|ui| {
             for c in PALETTE {
-                let (r, rep) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::click());
-                ui.painter().rect_filled(r, 3.0, color(c, 255));
+                let (r, rep) = ui.allocate_exact_size(vec2(theme::COMMENT_SWATCH, theme::COMMENT_SWATCH), Sense::click());
+                ui.painter().rect_filled(r, theme::RADIUS_SMALL, color(c, 255));
                 if e.color == c {
-                    ui.painter().rect_stroke(r, 3.0, Stroke::new(2.0, Color32::WHITE), StrokeKind::Outside);
+                    ui.painter().rect_stroke(r, theme::RADIUS_SMALL, theme::stroke(theme::STROKE_STRONG, theme::TEXT_HEADER), StrokeKind::Outside);
                 }
                 if rep.clicked() {
                     e.color = c;
@@ -221,12 +260,14 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
                 e.color = c.to_srgba_unmultiplied();
             }
         });
-        ui.horizontal(|ui| {
-            apply_ |= ui.button(projekt_i18n::t!("comments.edit.apply")).clicked();
-            undo = ui.button(projekt_i18n::t!("comments.edit.cancel")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape));
+        // Validation rightmost, then cancel, the destructive action leftmost.
+        theme::window_actions(ui, |ui| {
+            apply_ |= theme::button_primary(ui, true, &projekt_i18n::t!("comments.edit.apply")).clicked();
+            undo = ui.button(projekt_i18n::t!("comments.edit.cancel")).clicked();
             delete = ui.button(projekt_i18n::t!("comments.edit.delete")).clicked();
         });
     });
+    undo |= shown.closed;
     let mut errors = vec![];
     let Some(e) = state.edit.as_ref() else { return errors };
     let id = e.id;

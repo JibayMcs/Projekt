@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 use egui::{Pos2, Rect, pos2};
 
-/// Pick distance of a handle (screen points).
-pub const HANDLE_RADIUS: f32 = 10.0;
+/// Pick distance of a handle (screen points): twice its drawn radius.
+pub const HANDLE_RADIUS: f32 = 2.0 * crate::theme::HANDLE_RADIUS;
 /// Pick distance of a line (screen points).
-pub const LINE_TOLERANCE: f32 = 6.0;
+pub const LINE_TOLERANCE: f32 = crate::theme::SPACE_S;
 
 /// Screen position of a point of the normalized frame (0,0 top left of the image, 1,1 bottom
 /// right). `image` is the rectangle the image really covers (letterboxing excluded).

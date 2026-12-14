@@ -75,6 +75,8 @@ pub fn launch(path: Option<PathBuf>, mcp: bool, without_update: bool) -> Result<
             // The interface device: uncaptured GPU errors are logged, never fatal (see projekt_engine::gpu_errors).
             projekt_engine::gpu_errors::install_error_handler(&rs.device);
             crate::theme::apply(&cc.egui_ctx);
+            // Visual bench only (`PROJEKT_GUI_TEST=1`): clipped, overlapping and out-of-window elements.
+            crate::gui_test::install_detector(&cc.egui_ctx);
             Ok(Box::new(App::new(rs, path, mcp, without_update, cc.egui_ctx.clone())))
         }),
     )
@@ -342,6 +344,8 @@ pub struct App {
     node_cache: view::NodeCache,
     transform: TSTransform,
     rect_editor: Rect,
+    /// Vertical range under the tabs row, recorded by the central panel every frame.
+    rect_work_y: Option<egui::Rangef>,
     /// Channel choice offered where a wire from a Channels output was dropped on a parameter row.
     channel_menu: Option<ChannelMenu>,
     outputs: BTreeMap<NodeId, WindowOutput>,
@@ -427,6 +431,8 @@ pub struct App {
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
+    /// Ableton state of the tool bar, for the test scenarios (its text follows the state).
+    rect_ableton: Option<Rect>,
     /// "Audio source" list of the panel, captured for the test helper (`None` outside tests).
     rect_source_audio: Option<Rect>,
     /// Presets and cues: player and window.
@@ -552,6 +558,7 @@ impl App {
             file_choice: None,
             lines_tree: Vec::new(),
             rect_up: None,
+            rect_ableton: None,
             rect_source_audio: None,
             export_window: Default::default(),
             hover: None,
@@ -593,6 +600,7 @@ impl App {
             node_cache: view::NodeCache::default(),
             transform: TSTransform::IDENTITY,
             rect_editor: Rect::NOTHING,
+            rect_work_y: None,
             channel_menu: None,
             outputs: BTreeMap::new(),
             screens: screens::detect(),
@@ -661,7 +669,7 @@ impl App {
             let automatic = (Preference::Auto, projekt_i18n::t!("menu.help.language.auto"));
             let languages = projekt_i18n::LANGUAGES.iter().map(|l| (Preference::Language(l.code), l.native_name.to_string()));
             for (preference, name) in std::iter::once(automatic).chain(languages) {
-                if ui.radio(self.language_preference == preference, name).clicked() {
+                if theme::menu_radio(ui, self.language_preference == preference, &name).clicked() {
                     self.choose_language(preference);
                     ui.close();
                 }
@@ -1108,31 +1116,61 @@ impl App {
         self.frame_all = true;
     }
 
-    /// Ableton indicator of the status bar; a click opens the slots and scenes window.
+    /// Ableton state in the tool bar, after the transport source: a dot and one or two words, the
+    /// full state in the tooltip. A click opens the slots and scenes window. It is the only place
+    /// of this state in the editor (the status bar does not repeat it).
     fn indicator_ableton(&mut self, ui: &mut egui::Ui) {
-        let (text, color, hover) = self.ableton_state();
-        let response = ui.selectable_label(self.window_ableton, egui::RichText::new(text).color(color));
-        let response = if hover.is_empty() { response } else { response.on_hover_text(hover) };
+        let (full, color, hover) = self.ableton_state();
+        let short = self.ableton_short();
+        let tooltip = if hover.is_empty() { full } else { format!("{full}\n{hover}") };
+        let response = theme::bar_status(ui, color, short, self.window_ableton, &tooltip);
+        self.rect_ableton = self.gui_test.is_some().then_some(response.rect);
         if response.clicked() {
             self.window_ableton = !self.window_ableton;
         }
     }
 
-    /// State of Projekt Link (Ableton): text, colour and tooltip (status bar, performance view).
-    fn ableton_state(&self) -> (String, Color32, String) {
-        let gray = Color32::GRAY;
+    /// Whether the Ableton reception is off because the Projekt Link port is taken.
+    fn link_port_busy(&self) -> bool {
+        self.binding.is_none() && self.ports_occupied.contains(&"Link")
+    }
+
+    /// One or two words for the Ableton state (tool bar).
+    fn ableton_short(&self) -> String {
+        use projekt_i18n::t;
         match (&self.binding, self.engine.ableton()) {
-            (None, _) => (
-                projekt_i18n::t!("ableton.status.unavailable"),
-                Color32::from_rgb(230, 120, 120),
-                self.binding_error.clone().unwrap_or_default(),
-            ),
+            (None, _) if self.link_port_busy() => t!("toolbar.ableton.port_busy"),
+            (None, _) => t!("toolbar.ableton.unavailable"),
             (Some(_), Some(snap)) => {
                 let r = master::summarize(snap, self.main().history.graph().ableton());
-                let color = if r.connected { Color32::from_rgb(140, 220, 140) } else { gray };
-                (master::summary_text(&r), color, projekt_i18n::t!("ableton.status.click_tooltip"))
+                match (r.connected, r.bpm) {
+                    (false, _) => t!("toolbar.ableton.waiting"),
+                    (true, Some(bpm)) => t!("toolbar.ableton.tempo", bpm = format!("{bpm:.0}")),
+                    (true, None) => t!("toolbar.ableton.connected"),
+                }
             }
-            (Some(_), None) => (projekt_i18n::t!("ableton.status.waiting_link"), gray, String::new()),
+            (Some(_), None) => t!("toolbar.ableton.waiting"),
+        }
+    }
+
+    /// State of Projekt Link (Ableton): text, colour and tooltip, shared by the tool bar and the
+    /// performance view so that one state has one colour (charter: `OK`, `ERROR`, `TEXT_SOFT`).
+    fn ableton_state(&self) -> (String, Color32, String) {
+        use projekt_i18n::t;
+        match (&self.binding, self.engine.ableton()) {
+            (None, _) => {
+                let mut text = t!("ableton.status.unavailable");
+                if self.link_port_busy() {
+                    text = format!("{text} ({})", t!("toolbar.ableton.port_busy"));
+                }
+                (text, theme::ERROR, self.binding_error.clone().unwrap_or_default())
+            }
+            (Some(_), Some(snap)) => {
+                let r = master::summarize(snap, self.main().history.graph().ableton());
+                let color = if r.connected { theme::OK } else { theme::TEXT_SOFT };
+                (master::summary_text(&r), color, t!("ableton.status.click_tooltip"))
+            }
+            (Some(_), None) => (t!("ableton.status.waiting_link"), theme::TEXT_SOFT, String::new()),
         }
     }
 
@@ -1187,9 +1225,13 @@ impl App {
         }
         let mut open = true;
         let mut target = None;
-        egui::Window::new(projekt_i18n::t!("window.performance.title")).open(&mut open).default_width(380.0).default_height(360.0).resizable(true).show(ctx, |ui| {
-            target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps, &self.frame_times);
-        });
+        let shown = theme::Floating::new("performance", projekt_i18n::t!("window.performance.title"))
+            .place(theme::Place::Right)
+            .resizable(theme::WINDOW_WIDTH)
+            .show(ctx, |ui| {
+                target = crate::performance::panel(ui, self.project.history.graph(), &self.engine, self.fps, &self.frame_times);
+            });
+        open &= !shown.closed;
         self.window_performance = open;
         if let Some(n) = target {
             self.selection = std::iter::once(n).collect();
@@ -1206,48 +1248,57 @@ impl App {
         let mut open = true;
         let (mut validate, mut reset, mut load, mut browse) = (false, false, None, None);
         let browsing = self.ableton_browse.is_some();
-        egui::Window::new("Ableton").open(&mut open).default_width(440.0).resizable(true).show(ctx, |ui| {
-            ui.strong(projekt_i18n::t!("ableton.window.slot_names"));
-            egui::Grid::new("slot_names").num_columns(2).spacing([12.0, 4.0]).show(ui, |ui| {
-                for s in 1..=SLOTS as u8 {
-                    ui.label(projekt_i18n::t!("ableton.window.slot_n", s = s));
-                    let mut name = edit.slot_names.get(&s).cloned().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut name).margin(crate::theme::FIELD_MARGIN).desired_width(280.0)).changed() {
-                        if name.trim().is_empty() {
-                            edit.slot_names.remove(&s);
-                        } else {
-                            edit.slot_names.insert(s, name);
+        let shown = theme::Floating::new("ableton", "Ableton").place(theme::Place::Right).width(theme::WINDOW_WIDTH_WIDE).show(ctx, |ui| {
+            // One form for slots and scenes: a shared label column, then the fields filling the
+            // width (the scene buttons at the right end). It scrolls above the fixed actions.
+            let slot_labels: Vec<String> = (1..=SLOTS as u8).map(|s| projekt_i18n::t!("ableton.window.slot_n", s = s)).collect();
+            let scene_labels: Vec<String> = (1..=edit.scenes.len()).map(|n| projekt_i18n::t!("ableton.window.scene_n", n = n as i32)).collect();
+            let label_w = theme::label_column_width(ui, slot_labels.iter().chain(&scene_labels).map(String::as_str));
+            let body = ui.available_height() - theme::window_actions_height(ui);
+            egui::ScrollArea::vertical().max_height(body).auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - theme::SCROLL_GUTTER);
+                theme::window_section(ui, &projekt_i18n::t!("ableton.window.slot_names"), true);
+                for (s, label) in (1..=SLOTS as u8).zip(&slot_labels) {
+                    ui.horizontal(|ui| {
+                        theme::form_label(ui, label, label_w);
+                        let mut name = edit.slot_names.get(&s).cloned().unwrap_or_default();
+                        if ui.add(egui::TextEdit::singleline(&mut name).margin(theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed() {
+                            if name.trim().is_empty() {
+                                edit.slot_names.remove(&s);
+                            } else {
+                                edit.slot_names.insert(s, name);
+                            }
                         }
-                    }
-                    ui.end_row();
+                    });
+                }
+                theme::window_section(ui, &projekt_i18n::t!("ableton.window.scenes"), false);
+                for (i, (path, label)) in edit.scenes.iter_mut().zip(&scene_labels).enumerate() {
+                    let n = i as i32 + 1;
+                    ui.horizontal(|ui| {
+                        theme::form_label(ui, label, label_w);
+                        theme::row_from_right(ui, |ui| {
+                            if ui.add_enabled(!path.trim().is_empty(), egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
+                                load = Some(n);
+                            }
+                            if ui.add_enabled(!browsing, egui::Button::new(projekt_i18n::t!("param.path.browse"))).clicked() {
+                                browse = Some(i);
+                            }
+                            ui.add(egui::TextEdit::singleline(path).margin(theme::FIELD_MARGIN).desired_width(ui.available_width()).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
+                        });
+                    });
                 }
             });
-            ui.separator();
-            ui.strong(projekt_i18n::t!("ableton.window.scenes"));
-            egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                egui::Grid::new("scenes").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
-                    for (i, path) in edit.scenes.iter_mut().enumerate() {
-                        let n = i as i32 + 1;
-                        ui.label(projekt_i18n::t!("ableton.window.scene_n", n = n));
-                        let loadable = !path.trim().is_empty();
-                        ui.add(egui::TextEdit::singleline(path).margin(crate::theme::FIELD_MARGIN).desired_width(220.0).hint_text(projekt_i18n::t!("ableton.window.scene_hint")));
-                        if ui.add_enabled(!browsing, egui::Button::new(projekt_i18n::t!("param.path.browse"))).clicked() {
-                            browse = Some(i);
-                        }
-                        if ui.add_enabled(loadable, egui::Button::new(projekt_i18n::t!("ableton.window.load"))).clicked() {
-                            load = Some(n);
-                        }
-                        ui.end_row();
-                    }
+            theme::window_actions(ui, |ui| {
+                validate |= theme::button_primary(ui, true, &projekt_i18n::t!("ableton.window.apply")).clicked();
+                reset |= ui.button(projekt_i18n::t!("ableton.window.reset")).clicked();
+                // On the row of the buttons: one line, cut with an ellipsis rather than wrapped (a second
+                // line would overflow the row height).
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("ableton.window.undoable")).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT)).truncate());
                 });
             });
-            ui.separator();
-            ui.horizontal(|ui| {
-                validate |= ui.button(projekt_i18n::t!("ableton.window.apply")).clicked();
-                reset |= ui.button(projekt_i18n::t!("ableton.window.reset")).clicked();
-                ui.weak(projekt_i18n::t!("ableton.window.undoable"));
-            });
         });
+        open &= !shown.closed;
         if reset {
             edit = self.main().history.graph().ableton().clone();
         }
@@ -1286,18 +1337,15 @@ impl App {
             return;
         }
         let (mut save, mut discard, mut undo) = (false, false, false);
-        egui::Window::new(projekt_i18n::t!("dialog.unsaved.title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(projekt_i18n::t!("dialog.unsaved.message"));
-                ui.horizontal(|ui| {
-                    save = ui.button(projekt_i18n::t!("dialog.unsaved.save")).clicked();
-                    discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
-                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
-                });
+        let shown = theme::Floating::dialog("unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(projekt_i18n::t!("dialog.unsaved.message")).wrap());
+            theme::window_actions(ui, |ui| {
+                save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.unsaved.save")).clicked();
+                discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
             });
+        });
+        undo |= shown.closed;
         if save {
             match self.project.path.clone() {
                 Some(c) => {
@@ -1381,12 +1429,14 @@ impl App {
         let version = self.maj.available.as_ref().map(|m| m.version.clone()).unwrap_or_default();
         let can_install = self.maj.install_possible();
         ui.horizontal(|ui| {
+            theme::bar_spacing(ui);
             if let Some(p) = self.maj.progress() {
                 ui.spinner();
                 ui.label(projekt_i18n::t!("update.toast.progress", version = version, step = p.step().label()));
                 if p.step() == crate::update::Step::Download {
-                    ui.add(egui::ProgressBar::new(p.fraction()).desired_width(220.0).show_percentage());
-                    ui.label(RichText::new(format!("{:.1} Mo", p.bytes_received() as f64 / 1_048_576.0)).color(theme::TEXT_SOFT));
+                    ui.add(egui::ProgressBar::new(p.fraction()).desired_width(theme::BANNER_PROGRESS_WIDTH).show_percentage());
+                    let size = format!("{:.1}", p.bytes_received() as f64 / 1_048_576.0);
+                    ui.label(RichText::new(projekt_i18n::t!("update.banner.megabytes", size = size)).small().color(theme::TEXT_SOFT));
                 }
                 return;
             }
@@ -1426,12 +1476,12 @@ impl App {
             self.maj.notes_open = false;
             return;
         };
-        let mut open = true;
-        egui::Window::new(projekt_i18n::t!("update.notes.title", version = m.version)).open(&mut open).default_width(460.0).show(ctx, |ui| {
+        let shown = theme::Floating::new("update-notes", projekt_i18n::t!("update.notes.title", version = m.version)).show(ctx, |ui| {
             if !m.date.is_empty() {
                 ui.label(RichText::new(&m.date).color(theme::TEXT_SOFT));
             }
-            egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_width(ui.available_width() - theme::SCROLL_GUTTER);
                 let notes = m.notes_in(projekt_i18n::language());
                 if notes.trim().is_empty() {
                     ui.label(projekt_i18n::t!("update.notes.empty"));
@@ -1439,18 +1489,18 @@ impl App {
                 for line in notes.lines() {
                     let t = line.trim_end();
                     if let Some(title) = t.trim_start().strip_prefix('#') {
-                        ui.label(RichText::new(title.trim_start_matches('#').trim()).strong());
+                        theme::window_section(ui, title.trim_start_matches('#').trim(), false);
                     } else if let Some(item) = t.trim_start().strip_prefix("- ").or_else(|| t.trim_start().strip_prefix("* ")) {
-                        ui.label(format!("•  {item}"));
+                        ui.add(egui::Label::new(format!("•  {item}")).wrap());
                     } else if t.is_empty() {
-                        ui.add_space(4.0);
+                        ui.add_space(theme::SPACE_XS);
                     } else {
-                        ui.label(t);
+                        ui.add(egui::Label::new(t).wrap());
                     }
                 }
             });
         });
-        self.maj.notes_open = open;
+        self.maj.notes_open = !shown.closed;
     }
 
     /// Project modified at install time: save first?
@@ -1459,18 +1509,15 @@ impl App {
             return;
         }
         let (mut save, mut without, mut undo) = (false, false, false);
-        egui::Window::new(projekt_i18n::t!("dialog.unsaved.title"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(projekt_i18n::t!("dialog.update_unsaved.message"));
-                ui.horizontal(|ui| {
-                    save = ui.button(projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
-                    without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
-                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
-                });
+        let shown = theme::Floating::dialog("update-unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(projekt_i18n::t!("dialog.update_unsaved.message")).wrap());
+            theme::window_actions(ui, |ui| {
+                save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
+                without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
             });
+        });
+        undo |= shown.closed;
         if save {
             match self.project.path.clone() {
                 Some(c) => {
@@ -1938,6 +1985,12 @@ impl App {
 
     /// Frames the selection (or everything if `selection` is false or nothing is selected).
     fn frame(&mut self, selection: bool) {
+        self.frame_view(selection, false);
+    }
+
+    /// Like [`Self::frame`]; `readable` (opening a project or a component) keeps the node texts
+    /// readable rather than fitting everything (see [`view::framing`]).
+    fn frame_view(&mut self, selection: bool, readable: bool) {
         let g = self.project.history.graph();
         let level = self.level();
         let ids: Vec<NodeId> = match (selection, self.nodes_selected()) {
@@ -1966,14 +2019,21 @@ impl App {
             }
             return;
         };
-        let (w, h) = ((max[0] - min[0]).max(1.0), (max[1] - min[1]).max(1.0));
-        let scale = (area.width() * 0.9 / w).min(area.height() * 0.9 / h).clamp(view::ZOOM_MIN, 1.5);
-        let center = vec2((min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0);
-        self.target_view = Some(TSTransform::new(area.center().to_vec2() - center * scale, scale));
+        self.target_view = Some(view::framing(area, min, max, readable));
     }
 
     /// Previews toolbar: mode (remembered) and project animation pause.
     fn window_help(&mut self, ctx: &egui::Context) {
+        // First window of the frame: records the area the floating windows may cover (the full
+        // width, between the tabs row and the status bar), see `theme::Floating`.
+        let content = ctx.content_rect();
+        let y = if self.tab == Tab::Editor && !self.performance.active && self.rect_editor.is_positive() {
+            self.rect_editor.y_range()
+        } else {
+            // Another tab, or the performance view: the editor rectangle is stale.
+            self.rect_work_y.unwrap_or_else(|| content.y_range())
+        };
+        theme::set_work_area(ctx, Rect::from_x_y_ranges(content.x_range(), y));
         if self.help && !help::window(ctx) {
             self.help = false;
         }
@@ -1999,23 +2059,27 @@ impl App {
     // ------------------------------------------------------------------ views
 
     fn menu(&mut self, ui: &mut egui::Ui) -> Vec<Act> {
+        use projekt_i18n::t;
         let mut actions = vec![];
+        // Entry with its shortcut in the right column: pushes `act` and closes the menu.
+        let entry = |ui: &mut egui::Ui, actions: &mut Vec<Act>, text: String, shortcut: Option<&str>, enabled: bool, act: Act| {
+            if theme::menu_item(ui, &text, shortcut, enabled).clicked() {
+                actions.push(act);
+                ui.close();
+            }
+        };
         egui::MenuBar::new().ui(ui, |ui| {
             theme::menu_padding(ui);
-            ui.menu_button(projekt_i18n::t!("menu.file.title"), |ui| {
+            ui.menu_button(t!("menu.file.title"), |ui| {
                 theme::menu_padding(ui);
-                for (t, a) in [(projekt_i18n::t!("menu.file.new"), Act::New), (projekt_i18n::t!("menu.file.open"), Act::Open)] {
-                    if ui.button(t).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
-                ui.menu_button(projekt_i18n::t!("menu.file.recent.title"), |ui| {
+                entry(ui, &mut actions, t!("menu.file.new"), Some(&t!("menu.shortcut.new")), true, Act::New);
+                entry(ui, &mut actions, t!("menu.file.open"), Some(&t!("menu.shortcut.open")), true, Act::Open);
+                ui.menu_button(t!("menu.file.recent.title"), |ui| {
                     theme::menu_padding(ui);
                     ui.set_min_width(recent::MENU_WIDTH);
                     let entries = self.recent.entries().to_vec();
                     if entries.is_empty() {
-                        ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("menu.file.recent.empty")));
+                        theme::menu_note(ui, &t!("menu.file.recent.empty"));
                     }
                     for path in &entries {
                         let width = ui.available_width();
@@ -2031,114 +2095,82 @@ impl App {
                     }
                     if !entries.is_empty() {
                         ui.separator();
-                        if ui.button(projekt_i18n::t!("menu.file.recent.clear")).clicked() {
+                        if ui.button(t!("menu.file.recent.clear")).clicked() {
                             actions.push(Act::ClearRecent);
                             ui.close();
                         }
                     }
                 });
-                for (t, a) in [(projekt_i18n::t!("menu.file.save"), Act::Save), (projekt_i18n::t!("menu.file.save_as"), Act::SaveUnder)] {
-                    if ui.button(t).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
                 ui.separator();
-                if ui.button(projekt_i18n::t!("export.menu.item")).on_hover_text(projekt_i18n::t!("export.menu.tooltip")).clicked() {
+                entry(ui, &mut actions, t!("menu.file.save"), Some(&t!("menu.shortcut.save")), true, Act::Save);
+                entry(ui, &mut actions, t!("menu.file.save_as"), None, true, Act::SaveUnder);
+                ui.separator();
+                if ui.button(t!("export.menu.item")).on_hover_text(t!("export.menu.tooltip")).clicked() {
                     actions.push(Act::ExportVideo);
                     ui.close();
                 }
             });
-            ui.menu_button(projekt_i18n::t!("menu.edit.title"), |ui| {
+            ui.menu_button(t!("menu.edit.title"), |ui| {
                 theme::menu_padding(ui);
-                if ui.add_enabled(self.project.history.can_undo(), egui::Button::new(projekt_i18n::t!("menu.edit.undo"))).clicked() {
-                    actions.push(Act::Undo);
-                    ui.close();
-                }
-                if ui.add_enabled(self.project.history.can_redo(), egui::Button::new(projekt_i18n::t!("menu.edit.redo"))).clicked() {
-                    actions.push(Act::Redo);
-                    ui.close();
-                }
+                let (undo, redo) = (self.project.history.can_undo(), self.project.history.can_redo());
+                entry(ui, &mut actions, t!("menu.edit.undo"), Some(&t!("menu.shortcut.undo")), undo, Act::Undo);
+                entry(ui, &mut actions, t!("menu.edit.redo"), Some(&t!("menu.shortcut.redo")), redo, Act::Redo);
                 ui.separator();
                 let has_selection = !self.selection.is_empty();
-                for (t, a, active) in [
-                    (projekt_i18n::t!("menu.edit.copy"), Act::Copy, has_selection),
-                    (projekt_i18n::t!("menu.edit.cut"), Act::Cut, has_selection),
-                    (projekt_i18n::t!("menu.edit.paste"), Act::Paste, true),
-                    (projekt_i18n::t!("menu.edit.duplicate"), Act::Duplicate, has_selection),
-                    (projekt_i18n::t!("menu.edit.select_all"), Act::AllSelect, true),
-                    (projekt_i18n::t!("menu.edit.arrange"), Act::Arrange, true),
-                    (projekt_i18n::t!("menu.edit.frame_selection"), Act::Wrap, has_selection),
-                    (projekt_i18n::t!("menu.edit.add_note"), Act::AddComment(CommentKind::Note), true),
-                    (projekt_i18n::t!("menu.edit.add_frame"), Act::AddComment(CommentKind::Frame), true),
-                ] {
-                    if ui.add_enabled(active, egui::Button::new(t)).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
-            });
-            ui.menu_button(projekt_i18n::t!("menu.view.title"), |ui| {
-                theme::menu_padding(ui);
-                ui.checkbox(&mut self.mep.left_open, projekt_i18n::t!("menu.view.left_panel.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.left_panel.tooltip"));
-                for (t, a, help) in [
-                    (
-                        projekt_i18n::t!("menu.view.library.label"),
-                        Act::Library,
-                        projekt_i18n::t!("menu.view.library.tooltip"),
-                    ),
-                    (
-                        projekt_i18n::t!("menu.view.tree.label"),
-                        Act::TreeDisplayed,
-                        projekt_i18n::t!("menu.view.tree.tooltip"),
-                    ),
-                ] {
-                    if ui.button(t).on_hover_text(help).clicked() {
-                        actions.push(a);
-                        ui.close();
-                    }
-                }
-                ui.checkbox(&mut self.show_costs, projekt_i18n::t!("menu.view.gpu_cost.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.gpu_cost.tooltip"));
-                ui.checkbox(&mut self.window_performance, projekt_i18n::t!("menu.view.performance_panel.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.performance_panel.tooltip"));
-                ui.checkbox(&mut self.cues.open, projekt_i18n::t!("menu.view.cues_panel.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.cues_panel.tooltip"));
-                ui.checkbox(&mut self.panels.open, projekt_i18n::t!("menu.view.panels.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.view.panels.tooltip"));
+                entry(ui, &mut actions, t!("menu.edit.copy_item"), Some(&t!("menu.shortcut.copy")), has_selection, Act::Copy);
+                entry(ui, &mut actions, t!("menu.edit.cut_item"), Some(&t!("menu.shortcut.cut")), has_selection, Act::Cut);
+                entry(ui, &mut actions, t!("menu.edit.paste"), Some(&t!("menu.shortcut.paste")), true, Act::Paste);
+                entry(ui, &mut actions, t!("menu.edit.duplicate"), Some(&t!("menu.shortcut.duplicate")), has_selection, Act::Duplicate);
                 ui.separator();
-                for (t, a) in [(projekt_i18n::t!("menu.view.frame_selection"), Act::Frame), (projekt_i18n::t!("menu.view.frame_all"), Act::All)] {
-                    if ui.button(t).clicked() {
-                        actions.push(a);
+                entry(ui, &mut actions, t!("menu.edit.select_all"), Some(&t!("menu.shortcut.select_all")), true, Act::AllSelect);
+                entry(ui, &mut actions, t!("menu.edit.arrange"), Some(&t!("menu.shortcut.arrange")), true, Act::Arrange);
+                ui.separator();
+                entry(ui, &mut actions, t!("menu.edit.frame_selection"), None, has_selection, Act::Wrap);
+                entry(ui, &mut actions, t!("menu.edit.add_note"), None, true, Act::AddComment(CommentKind::Note));
+                entry(ui, &mut actions, t!("menu.edit.add_frame"), None, true, Act::AddComment(CommentKind::Frame));
+            });
+            ui.menu_button(t!("menu.view.title"), |ui| {
+                theme::menu_padding(ui);
+                // Actions first, then the panels and windows shown or hidden, then the framing.
+                for (text, shortcut, act, help) in [
+                    (t!("menu.view.library.label"), t!("menu.shortcut.library"), Act::Library, t!("menu.view.library.tooltip")),
+                    (t!("menu.view.tree.label"), t!("menu.shortcut.tree"), Act::TreeDisplayed, t!("menu.view.tree.tooltip")),
+                ] {
+                    if theme::menu_item(ui, &text, Some(&shortcut), true).on_hover_text(help).clicked() {
+                        actions.push(act);
                         ui.close();
                     }
                 }
+                ui.separator();
+                theme::menu_checkbox(ui, &mut self.mep.left_open, &t!("menu.view.left_panel.label")).on_hover_text(t!("menu.view.left_panel.tooltip"));
+                theme::menu_checkbox(ui, &mut self.show_costs, &t!("menu.view.gpu_cost.label")).on_hover_text(t!("menu.view.gpu_cost.tooltip"));
+                theme::menu_checkbox(ui, &mut self.window_performance, &t!("menu.view.performance_panel.label"))
+                    .on_hover_text(t!("menu.view.performance_panel.tooltip"));
+                theme::menu_checkbox(ui, &mut self.cues.open, &t!("menu.view.cues_panel.label")).on_hover_text(t!("menu.view.cues_panel.tooltip"));
+                theme::menu_checkbox(ui, &mut self.panels.open, &t!("menu.view.panels.label")).on_hover_text(t!("menu.view.panels.tooltip"));
+                ui.separator();
+                entry(ui, &mut actions, t!("menu.view.frame_selection"), Some(&t!("menu.shortcut.frame_selection")), true, Act::Frame);
+                entry(ui, &mut actions, t!("menu.view.frame_all"), Some(&t!("menu.shortcut.frame_all")), true, Act::All);
             });
-            ui.menu_button(projekt_i18n::t!("menu.help.title"), |ui| {
+            ui.menu_button(t!("menu.help.title"), |ui| {
                 theme::menu_padding(ui);
-                if ui
-                    .button(projekt_i18n::t!("menu.help.shortcuts.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.shortcuts.tooltip"))
+                if theme::menu_item(ui, &t!("menu.help.shortcuts.label"), Some(&t!("menu.shortcut.help")), true)
+                    .on_hover_text(t!("menu.help.shortcuts.tooltip"))
                     .clicked()
                 {
                     actions.push(Act::Help);
                     ui.close();
                 }
                 ui.separator();
-                if ui
-                    .button(projekt_i18n::t!("menu.help.open_journal.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.open_journal.tooltip"))
-                    .clicked()
-                {
+                if ui.button(t!("menu.help.open_journal.label")).on_hover_text(t!("menu.help.open_journal.tooltip")).clicked() {
                     if let Err(e) = crate::journal::open_folder() {
-                        self.report(projekt_i18n::t!("toast.journal.open_failed", error = e));
+                        self.report(t!("toast.journal.open_failed", error = e));
                     }
                     ui.close();
                 }
                 if ui
-                    .button(projekt_i18n::t!("menu.help.copy_audio_diagnostic.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.copy_audio_diagnostic.tooltip"))
+                    .button(t!("menu.help.copy_audio_diagnostic.label"))
+                    .on_hover_text(t!("menu.help.copy_audio_diagnostic.tooltip"))
                     .clicked()
                 {
                     self.request_audio_diagnostic(ui.ctx());
@@ -2146,57 +2178,53 @@ impl App {
                 }
                 ui.separator();
                 if ui
-                    .add_enabled(!self.maj.check_in_progress() && !self.maj.installing(), egui::Button::new(projekt_i18n::t!("menu.help.check_updates.label")))
-                    .on_hover_text(projekt_i18n::t!("menu.help.check_updates.tooltip"))
+                    .add_enabled(!self.maj.check_in_progress() && !self.maj.installing(), egui::Button::new(t!("menu.help.check_updates.label")))
+                    .on_hover_text(t!("menu.help.check_updates.tooltip"))
                     .clicked()
                 {
                     actions.push(Act::SearchUpdate);
                     ui.close();
                 }
                 let mut verify = self.maj.prefs.verify;
-                if ui
-                    .checkbox(&mut verify, projekt_i18n::t!("menu.help.auto_check.label"))
-                    .on_hover_text(projekt_i18n::t!("menu.help.auto_check.tooltip"))
+                if theme::menu_checkbox(ui, &mut verify, &t!("menu.help.auto_check.label"))
+                    .on_hover_text(t!("menu.help.auto_check.tooltip"))
                     .changed()
                     && let Err(e) = self.maj.set_check(verify)
                 {
                     self.report(e);
                 }
                 ui.separator();
+                // The version is at the right of the status bar, not repeated here.
                 self.menu_language(ui);
-                ui.separator();
-                ui.label(RichText::new(format!("Projekt {}", crate::version())).color(theme::TEXT_SOFT));
             });
-            ui.menu_button(projekt_i18n::t!("menu.component.title"), |ui| {
+            ui.menu_button(t!("menu.component.title"), |ui| {
                 theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let selection = self.nodes_selected();
                 let component = selection.iter().copied().find(|n| g.is_component(*n));
-                let inputs: [(String, Option<Act>); 5] = [
-                    (projekt_i18n::t!("menu.component.group"), (!selection.is_empty()).then_some(Act::Group)),
-                    (projekt_i18n::t!("menu.component.ungroup"), component.map(|_| Act::Ungroup)),
-                    (projekt_i18n::t!("menu.component.enter"), component.map(|c| Act::Level(Some(c)))),
-                    (projekt_i18n::t!("menu.component.save_to_library"), component.map(Act::SaveComponent)),
-                    (projekt_i18n::t!("menu.component.export"), component.map(Act::ExportComponent)),
-                ];
-                for (t, a) in inputs {
-                    let active = a.is_some();
-                    if ui.add_enabled(active, egui::Button::new(t)).clicked()
-                        && let Some(a) = a
+                let parent = self.level().map(|c| g.parent_of(c));
+                entry(ui, &mut actions, t!("menu.component.group"), Some(&t!("menu.shortcut.group")), !selection.is_empty(), Act::Group);
+                for (text, shortcut, act) in [
+                    (t!("menu.component.ungroup"), Some(t!("menu.shortcut.ungroup")), component.map(|_| Act::Ungroup)),
+                    (t!("menu.component.enter"), None, component.map(|c| Act::Level(Some(c)))),
+                    (t!("menu.component.save_to_library"), None, component.map(Act::SaveComponent)),
+                    (t!("menu.component.export"), None, component.map(Act::ExportComponent)),
+                ] {
+                    if theme::menu_item(ui, &text, shortcut.as_deref(), act.is_some()).clicked()
+                        && let Some(a) = act
                     {
                         actions.push(a);
                         ui.close();
                     }
                 }
-                if self.level().is_some() && ui.button(projekt_i18n::t!("menu.component.go_up")).clicked() {
-                    actions.push(Act::Level(self.level().and_then(|c| self.project.history.graph().parent_of(c))));
-                    ui.close();
+                if let Some(parent) = parent {
+                    entry(ui, &mut actions, t!("menu.component.go_up"), None, true, Act::Level(parent));
                 }
                 ui.separator();
-                ui.label(projekt_i18n::t!("menu.component.library"));
+                theme::menu_section(ui, &t!("menu.component.library"));
                 let list = library::list(&self.config.components());
                 if list.is_empty() {
-                    ui.weak(projekt_i18n::t!("menu.component.library_empty"));
+                    theme::menu_note(ui, &t!("menu.component.library_empty"));
                 }
                 for e in list {
                     if ui.button(&e.name).on_hover_text(e.path.display().to_string()).clicked() {
@@ -2204,20 +2232,19 @@ impl App {
                         ui.close();
                     }
                 }
-                if ui.button(projekt_i18n::t!("menu.component.import")).clicked() {
-                    actions.push(Act::ImportFile);
-                    ui.close();
-                }
+                ui.separator();
+                entry(ui, &mut actions, t!("menu.component.import"), None, true, Act::ImportFile);
             });
-            ui.menu_button(projekt_i18n::t!("menu.projection.title"), |ui| {
+            ui.menu_button(t!("menu.projection.title"), |ui| {
                 theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let source = self.nodes_selected().into_iter().find(|n| {
                     g.outputs_of(*n).iter().any(|p| p.type_ == PortType::Texture)
                 });
                 if ui
-                    .add_enabled(source.is_some(), egui::Button::new(projekt_i18n::t!("menu.projection.multi_projector")))
-                    .on_hover_text(projekt_i18n::t!("menu.projection.multi_projector_tooltip"))
+                    .add_enabled(source.is_some(), egui::Button::new(t!("menu.projection.multi_projector")))
+                    .on_hover_text(t!("menu.projection.multi_projector_tooltip"))
+                    .on_disabled_hover_text(t!("menu.projection.multi_projector_tooltip"))
                     .clicked()
                     && let Some(n) = source
                 {
@@ -2225,24 +2252,24 @@ impl App {
                     ui.close();
                 }
             });
-            ui.menu_button(projekt_i18n::t!("menu.output.title"), |ui| {
+            ui.menu_button(t!("menu.output.title"), |ui| {
                 theme::menu_padding(ui);
                 let g = self.project.history.graph();
                 let outputs = self.nodes_output();
-                ui.label(projekt_i18n::t!("menu.output.windows.tooltip"));
+                theme::menu_section(ui, &t!("menu.output.windows.title"));
                 if outputs.is_empty() {
-                    ui.weak(projekt_i18n::t!("menu.output.no_screen_node"));
+                    theme::menu_note(ui, &t!("menu.output.no_screen_node"));
                 }
                 for n in &outputs {
                     let f = self.outputs.get(n).copied().unwrap_or_default();
-                    ui.horizontal(|ui| {
+                    theme::menu_indented(ui, |ui| {
                         let mut open = f.open;
                         let name = g.path(*n).unwrap_or_default();
-                        if ui.checkbox(&mut open, name).changed() {
+                        if ui.checkbox(&mut open, name).on_hover_text(t!("menu.output.windows.tooltip")).changed() {
                             actions.push(Act::ToggleOutput(*n));
                         }
                         let mut full = f.fullscreen;
-                        if ui.checkbox(&mut full, projekt_i18n::t!("menu.output.fullscreen")).changed() {
+                        if ui.checkbox(&mut full, t!("menu.output.fullscreen")).changed() {
                             actions.push(Act::FullscreenOutput(*n));
                         }
                         if let Some(i) = choice_screen(ui, ("screen-menu", n.0), &self.screens, self.screen_of(*n)) {
@@ -2251,26 +2278,22 @@ impl App {
                     });
                 }
                 if !outputs.is_empty() {
-                    if ui.button(projekt_i18n::t!("menu.output.open_all")).clicked() {
-                        actions.push(Act::OpenOutputs);
-                    }
-                    if ui.button(projekt_i18n::t!("menu.output.fullscreen_shortcut")).clicked() {
-                        actions.push(Act::Fullscreen);
-                    }
+                    entry(ui, &mut actions, t!("menu.output.open_all"), None, true, Act::OpenOutputs);
+                    entry(ui, &mut actions, t!("menu.output.fullscreen_shortcut"), Some(&t!("menu.shortcut.fullscreen")), true, Act::Fullscreen);
                 }
                 ui.separator();
-                ui.label(projekt_i18n::t!("menu.output.detected_screens"));
+                theme::menu_section(ui, &t!("menu.output.detected_screens"));
                 for e in &self.screens {
-                    ui.weak(e.label());
+                    theme::menu_note(ui, &e.label());
                 }
-                if ui.button(projekt_i18n::t!("menu.output.detect_screens")).clicked() {
+                if ui.button(t!("menu.output.detect_screens")).clicked() {
                     actions.push(Act::Redetect);
                 }
                 ui.separator();
+                theme::menu_section(ui, &t!("menu.output.resolution.title"));
                 let current = g.resolution();
-                ui.label(projekt_i18n::t!("menu.output.project_resolution", width = current[0], height = current[1]));
                 for r in RESOLUTIONS {
-                    if ui.radio(current == r, format!("{}x{}", r[0], r[1])).clicked() && current != r {
+                    if theme::menu_radio(ui, current == r, &format!("{}x{}", r[0], r[1])).clicked() && current != r {
                         actions.push(Act::Resolution(r));
                     }
                 }
@@ -2279,59 +2302,91 @@ impl App {
         actions
     }
 
+    /// Status bar: what the project is (revision, nodes, links), how the rendering goes (GPU time,
+    /// output frame rate, nodes in error), what this instance cannot do (ports held by another
+    /// instance), the graphics adapter, and the version on the right. The Ableton state and the
+    /// transport are in the tool bar only: one place per information.
     fn bar_state(&mut self, ui: &mut egui::Ui) {
+        use projekt_i18n::t;
+        let ports = self.ports_shown_in_status();
         ui.horizontal(|ui| {
-            let g = self.project.history.graph();
-            let tip = |r: egui::Response, t: &str| {
-                r.on_hover_text(t);
-            };
-            tip(
-                ui.label(RichText::new(projekt_i18n::t!("status.revision.label")).color(theme::TEXT_SOFT)),
-                &projekt_i18n::t!("status.revision.tooltip"),
-            );
-            tip(
-                ui.label(RichText::new(format!("{}", g.revision())).monospace()),
-                &projekt_i18n::t!("status.revision.tooltip_short"),
-            );
-            ui.separator();
-            tip(
-                ui.label(projekt_i18n::t!("status.nodes.label", count = g.nodes().count())),
-                &projekt_i18n::t!("status.nodes.tooltip"),
-            );
-            tip(
-                ui.label(
-                    RichText::new(projekt_i18n::t!("status.links.label", count = g.links().count())).color(theme::TEXT_SOFT),
-                ),
-                &projekt_i18n::t!("status.links.tooltip"),
-            );
-            ui.separator();
-            tip(
-                ui.label(RichText::new(&self.adapter).color(theme::TEXT_SOFT)),
-                &projekt_i18n::t!("status.gpu.tooltip"),
-            );
-            ui.separator();
-            self.indicator_gpu(ui);
-            ui.separator();
-            if self.source_effective() == SourceTransport::Audio {
-                tip(
-                    ui.label(RichText::new(projekt_i18n::t!("status.transport.audio_player.label")).color(theme::TEXT_SOFT)),
-                    &projekt_i18n::t!("status.transport.audio_player.tooltip"),
-                );
-            } else {
-                self.indicator_ableton(ui);
-            }
-            if !self.ports_occupied.is_empty() {
-                ui.separator();
-                let text = projekt_i18n::t!("status.port.busy.label", ports = self.ports_occupied.join(", "));
-                tip(
-                    ui.label(RichText::new(text).color(theme::WARNING)),
-                    &projekt_i18n::t!("status.port.busy.tooltip"),
-                );
-            }
+            theme::bar_spacing(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                theme::bar_spacing(ui);
                 self.indicator_version(ui);
+                theme::bar_separator(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    theme::bar_spacing(ui);
+                    let g = self.project.history.graph();
+                    let soft = |text: String| RichText::new(text).small().color(theme::TEXT_SOFT);
+                    let revision = format!("{} {}", t!("status.revision.label"), g.revision());
+                    ui.label(soft(revision)).on_hover_text(t!("status.revision.tooltip"));
+                    theme::bar_separator(ui);
+                    let counts = format!(
+                        "{} · {}",
+                        t!("status.nodes.label", count = g.nodes().count()),
+                        t!("status.links.label", count = g.links().count())
+                    );
+                    let help = format!("{}\n{}", t!("status.nodes.tooltip"), t!("status.links.tooltip"));
+                    ui.label(soft(counts)).on_hover_text(help);
+                    theme::bar_separator(ui);
+                    self.indicator_gpu(ui);
+                    self.indicator_errors(ui);
+                    if !ports.is_empty() {
+                        theme::bar_separator(ui);
+                        let text = t!("status.port.busy.label", ports = ports.join(", "));
+                        ui.label(RichText::new(text).small().color(theme::WARNING)).on_hover_text(t!("status.port.busy.tooltip"));
+                    }
+                    theme::bar_separator(ui);
+                    // Last: the least useful, shortened first when the bar is narrow.
+                    let adapter = format!("{}\n{}", self.adapter, t!("status.gpu.tooltip"));
+                    ui.add(egui::Label::new(soft(self.adapter.clone())).truncate()).on_hover_text(adapter);
+                });
             });
         });
+        // Notifications stack in the bottom right corner of the editor, a gutter inside it: above
+        // this bar and left of the parameters panel, never over them. Other tabs: the same place,
+        // from the panel widths. The startup warnings of the busy ports are withdrawn: the bar
+        // shows them for as long as they hold.
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let corner = if self.tab == Tab::Editor && self.rect_editor.is_positive() {
+            self.rect_editor.right_bottom()
+        } else {
+            pos2(screen.right() - self.mep.right - theme::SPACE_M, ui.max_rect().top() - theme::SPACE_M)
+        };
+        let insets = vec2(screen.right() - corner.x, screen.bottom() - corner.y) + vec2(theme::SPACE_M, theme::SPACE_M);
+        self.toasts.set_insets(ctx.cumulative_frame_nr(), insets);
+        if !self.ports_occupied.is_empty() {
+            let link = self.binding_error.clone().filter(|_| self.ports_occupied.contains(&"Link"));
+            let mcp = mcp::prefix_other_instance();
+            self.toasts.withdraw(|text| Some(text) == link.as_deref() || text.starts_with(&mcp));
+        }
+    }
+
+    /// Ports held by another instance that the status bar lists. The Link port is left to the
+    /// Ableton indicator of the tool bar when the transport is Ableton: it shows it there.
+    fn ports_shown_in_status(&self) -> Vec<&'static str> {
+        let ableton_shown = self.source_effective() == SourceTransport::Ableton;
+        self.ports_occupied.iter().copied().filter(|p| !(ableton_shown && *p == "Link")).collect()
+    }
+
+    /// Nodes in error, in the status bar: their count, a click goes to the first one. Nothing
+    /// when every node evaluates.
+    fn indicator_errors(&mut self, ui: &mut egui::Ui) {
+        let g = self.project.history.graph();
+        let errors: Vec<(NodeId, String)> = g.nodes().filter(|n| self.engine.error(n.id).is_some()).map(|n| (n.id, n.name.clone())).collect();
+        let Some((first, name)) = errors.first().cloned() else { return };
+        theme::bar_separator(ui);
+        let text = if errors.len() == 1 {
+            projekt_i18n::t!("status.errors.one")
+        } else {
+            projekt_i18n::t!("status.errors.many", count = errors.len())
+        };
+        let text = RichText::new(text).small().color(theme::ERROR_TEXT);
+        if theme::bar_status(ui, theme::ERROR, text, false, &projekt_i18n::t!("status.errors.tooltip", name = name)).clicked() {
+            self.go_at_node(first);
+        }
     }
 
     /// Version of the application, at the right of the status bar. A click does what
@@ -2341,7 +2396,7 @@ impl App {
         let latest = self.maj.available.as_ref().map(|m| m.version.clone());
         let ind = crate::update::indicator::indicator(crate::version(), latest.as_deref(), busy);
         let color = if ind.accent { theme::ACCENT } else { theme::TEXT_SOFT };
-        let button = egui::Button::new(RichText::new(ind.text.as_str()).color(color)).frame(false);
+        let button = egui::Button::new(RichText::new(ind.text.as_str()).small().color(color)).frame(false);
         if ui.add_enabled(ind.clickable, button).on_hover_text(ind.tooltip.as_str()).clicked() {
             self.search_update();
         }
@@ -2350,25 +2405,25 @@ impl App {
         }
     }
 
-    /// GPU time per frame and real output frame rate (distinct from the UI's).
+    /// GPU time per frame and real output frame rate (distinct from the UI's), in mono: the
+    /// values change every frame and must not make the bar jitter. A click shows or hides the
+    /// performance panel.
     fn indicator_gpu(&mut self, ui: &mut egui::Ui) {
         let output = self.engine.output_frame_rate();
-        let response = match (self.engine.gpu_timing_available(), self.engine.gpu_frame()) {
+        let (text, color) = match (self.engine.gpu_timing_available(), self.engine.gpu_frame()) {
             (true, Some(d)) => {
                 let ms = d.as_secs_f32() * 1000.0;
                 // Current frame entirely reused (pause, static scene): old value.
                 let old = if self.engine.gpu_frame_current() { String::new() } else { projekt_i18n::t!("status.gpu.last_measure") };
-                ui.label(
-                    RichText::new(projekt_i18n::t!("status.gpu.measure", ms = format!("{ms:5.2}"), old = old, output = format!("{output:3.0}")))
-                        .monospace()
-                        .color(crate::performance::color_part(crate::performance::part_budget(ms))),
-                )
+                let text = projekt_i18n::t!("status.gpu.measure", ms = format!("{ms:5.2}"), old = old, output = format!("{output:3.0}"));
+                (text, crate::performance::color_part(crate::performance::part_budget(ms)))
             }
-            (true, None) => ui.label(RichText::new(projekt_i18n::t!("status.gpu.measuring")).monospace().color(theme::TEXT_SOFT)),
-            (false, _) => ui.label(RichText::new(projekt_i18n::t!("status.gpu.unavailable", output = format!("{output:3.0}"))).monospace().color(theme::TEXT_SOFT)),
+            (true, None) => (projekt_i18n::t!("status.gpu.measuring"), theme::TEXT_SOFT),
+            (false, _) => (projekt_i18n::t!("status.gpu.unavailable", output = format!("{output:3.0}")), theme::TEXT_SOFT),
         };
-        let response = response.on_hover_text(projekt_i18n::t!("status.gpu.tooltip_long", fps = format!("{:.0}", self.fps), mode = self.engine.gpu_timing_mode()));
-        if response.interact(egui::Sense::click()).clicked() {
+        let response = ui.selectable_label(self.window_performance, RichText::new(text).monospace().color(color));
+        let tip = projekt_i18n::t!("status.gpu.tooltip_long", fps = format!("{:.0}", self.fps), mode = self.engine.gpu_timing_mode());
+        if response.on_hover_text(tip).clicked() {
             self.window_performance = !self.window_performance;
         }
     }
@@ -2378,11 +2433,12 @@ impl App {
     /// open component is in accent color.
     fn tree(&mut self, ui: &mut egui::Ui) {
         ui.add(
-            egui::TextEdit::singleline(&mut self.search_tree).margin(crate::theme::FIELD_MARGIN)
+            egui::TextEdit::singleline(&mut self.search_tree)
+                .margin(theme::FIELD_MARGIN)
                 .hint_text(projekt_i18n::t!("editor.search.hint"))
                 .desired_width(f32::INFINITY),
         );
-        ui.separator();
+        ui.add_space(theme::SPACE_XS);
         let current = self.level();
         let selection = self.selection.clone();
         let g = self.project.history.graph();
@@ -2391,9 +2447,12 @@ impl App {
         let mut root = false;
         let mut lines: Vec<(NodeId, String, Rect)> = Vec::new();
         let gui_test = self.gui_test.is_some();
-        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+        theme::scroll_list(ui, "tree", |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             if filter.is_empty() {
-                let r = ui.selectable_label(current.is_none(), egui::RichText::new(projekt_i18n::t!("panel.tree.project")).strong());
+                let (r, rect) = theme::list_row(ui, current.is_none(), egui::Sense::click());
+                let color = if current.is_none() { theme::ACCENT } else { theme::TEXT };
+                theme::list_text(ui, rect, rect.left() + theme::SPACE_XS, &projekt_i18n::t!("panel.tree.project"), color);
                 if r.clicked() {
                     root = true;
                 }
@@ -2406,10 +2465,15 @@ impl App {
                     .collect();
                 found.sort_by(|a, b| a.1.cmp(&b.1));
                 if found.is_empty() {
-                    ui.weak(projekt_i18n::t!("panel.tree.no_result"));
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.tree.no_result")).color(theme::TEXT_SOFT)).wrap());
                 }
                 for (id, path) in found {
-                    let r = ui.selectable_label(selection.contains(&id), path.clone());
+                    let (r, rect) = theme::list_row(ui, selection.contains(&id), egui::Sense::click());
+                    // No fold arrow in the results: a click anywhere on the line navigates.
+                    let x = tree_icon(ui, g, id, rect, 0, None);
+                    if theme::list_text(ui, rect, x, &path, theme::TEXT) {
+                        r.clone().on_hover_text(&path);
+                    }
                     if gui_test && let Some(n) = g.node(id) {
                         lines.push((id, n.name.clone(), r.rect));
                     }
@@ -2418,6 +2482,7 @@ impl App {
                     }
                 }
             }
+            ui.add_space(theme::SPACE_M);
         });
         self.lines_tree = lines;
         if root {
@@ -2441,9 +2506,9 @@ impl App {
         let name = self.level().and_then(|c| self.project.history.graph().node(c)).map(|n| n.name.clone()).unwrap_or_default();
         let r = egui::Area::new(egui::Id::unique("up-button"))
             .order(egui::Order::Foreground)
-            .fixed_pos(self.rect_editor.left_top() + vec2(12.0, 12.0))
+            .fixed_pos(self.rect_editor.left_top() + vec2(theme::SPACE_L, theme::SPACE_L))
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style())
+                theme::frame_popup()
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             theme::icon_component(ui, theme::ACCENT);
@@ -2476,7 +2541,7 @@ impl App {
         if self.frame_all && self.rect_editor.width() > 10.0 {
             self.frame_all = false;
             let focus = self.focus_after.take().is_some();
-            self.frame(focus);
+            self.frame_view(focus, !focus);
             if let (Some(incoming), Some(target)) = (self.transition.take(), self.target_view) {
                 let start = view::zoom_around(target, self.rect_editor.center(), if incoming { 0.4 } else { 2.4 });
                 self.animation_view.start(start, target);
@@ -2526,8 +2591,10 @@ impl App {
                 frames,
                 tree: self.lines_tree.clone(),
                 up: self.rect_up,
+                ableton: self.rect_ableton,
                 source_audio: self.rect_source_audio,
             };
+            gui_test::publish_canvas(ui.ctx(), area_editor);
             if let Some(gui_test) = self.gui_test.as_mut()
                 && let Err(e) = gui_test.write_state(area_editor, ui.ctx().pixels_per_point(), self.transform.scaling, titles, &state)
             {
@@ -2552,7 +2619,7 @@ impl App {
                 self.framing_auto = None;
             } else {
                 if area != self.rect_editor {
-                    self.frame(false);
+                    self.frame_view(false, true);
                 }
                 self.framing_auto = Some((self.rect_editor, remains - 1));
                 ui.ctx().request_repaint();
@@ -2619,35 +2686,60 @@ impl App {
             .mapping
             .active_output()
             .filter(|o| mapping_allowed(self.performance.active) && self.mapping.shows_on(*o, crate::mapping::Surface::Viewer));
-        let Some(n) = mapped.or_else(|| self.selection.last().copied()) else {
-            ui.horizontal(|ui| self.viewer_mapping_button(ui));
-            ui.centered_and_justified(|ui| ui.label(projekt_i18n::t!("panel.viewer.select_node")));
+        let shown = mapped.or_else(|| self.selection.last().copied());
+        let g = self.project.history.graph();
+        // What the header says of the shown node. Its name only when the parameters panel shows
+        // another node (otherwise the panel already names it), the size of its image, and the
+        // states that a still image would hide: frozen by the preview mode, output window closed.
+        let (l, h) = shown.and_then(|n| self.engine.size(n)).unwrap_or(self.engine.resolution());
+        let other = shown.filter(|n| self.panel_node() != Some(*n));
+        let name = other.and_then(|n| g.node(n)).map(|x| x.name.clone());
+        let texture = shown.and_then(|n| self.previews.id(n));
+        let frozen = shown.is_some_and(|n| crate::preview_modes::viewer_frozen(self.settings.mode, n, &self.nodes_output(), &self.pinned));
+        let closed = shown.is_some_and(|n| g.node(n).is_some_and(|x| x.kind == "output.screen") && !self.outputs.get(&n).is_some_and(|f| f.open));
+        ui.horizontal(|ui| {
+            ui.set_min_height(theme::CONTROL_HEIGHT);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.viewer_mapping_button(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if let Some(name) = name {
+                        ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                    }
+                    if shown.is_some() && texture.is_some() {
+                        let size = projekt_i18n::t!("panel.viewer.size", width = l, height = h);
+                        ui.add(egui::Label::new(RichText::new(size).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT)).truncate())
+                            .on_hover_text(projekt_i18n::t!("panel.viewer.size_tooltip"));
+                    }
+                    if frozen {
+                        theme::state_tag(ui, &projekt_i18n::t!("panel.viewer.frozen"), theme::WARNING, &projekt_i18n::t!("panel.viewer.frozen_tooltip"));
+                    }
+                    if closed {
+                        theme::state_tag(ui, &projekt_i18n::t!("panel.viewer.output_closed"), theme::TEXT_SOFT, &projekt_i18n::t!("panel.viewer.output_closed_tooltip"));
+                    }
+                });
+            });
+        });
+        let Some(n) = shown else {
+            ui.centered_and_justified(|ui| ui.label(RichText::new(projekt_i18n::t!("panel.viewer.select_node")).color(theme::TEXT_SOFT)));
             return;
         };
-        let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(name).strong());
-            self.viewer_mapping_button(ui);
-        });
-        if let Some(e) = self.engine.error(n) {
-            ui.colored_label(Color32::from_rgb(255, 130, 130), e);
-        }
-        let area = ui.available_rect_before_wrap();
-        ui.painter().rect_filled(area, 0.0, Color32::BLACK);
-        let (l, h) = self.engine.size(n).unwrap_or(self.engine.resolution());
-        let image = adjust(area, l as f32 / h as f32);
-        match self.previews.id(n) {
-            Some(t) => {
-                ui.painter().image(t, image, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            }
-            None => {
-                ui.painter().text(area.center(), egui::Align2::CENTER_CENTER, projekt_i18n::t!("panel.viewer.no_texture"), egui::FontId::proportional(14.0), Color32::GRAY);
-            }
-        }
-        // Same handles and controls as on the output window, over the image (letterbox excluded).
-        // The keys belong to the mode only while no text field has the keyboard.
         if mapped.is_some() {
-            let keyboard = !ui.ctx().egui_wants_keyboard_input() && !self.code_windows.typing() && !self.framing.captures_keyboard();
+            self.mapping.viewer_bar(ui, self.project.history.graph());
+        }
+        // The error of the node, when the parameters panel (which shows it) is on another node.
+        if other.is_some()
+            && let Some(e) = self.engine.error(n)
+        {
+            ui.add(egui::Label::new(RichText::new(e).color(theme::ERROR_TEXT)).wrap());
+        }
+        // The image at its aspect ratio, inset in neutral bands: the mapping handles on its edges stay whole.
+        let area = ui.available_rect_before_wrap();
+        let image = theme::paint_image_fit(ui.painter(), area, theme::VIEWER_INSET, l as f32 / h as f32, texture, &projekt_i18n::t!("panel.viewer.no_texture"));
+        // Same handles and controls as on the output window, over the image (letterbox excluded).
+        // The keys belong to the mode only while no widget has the keyboard.
+        if mapped.is_some() {
+            let keys = self.mapping.viewer_keys(ui.ctx());
+            let keyboard = keys && !self.code_windows.typing() && !self.framing.captures_keyboard();
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
             let out = self.mapping.show(ui, area, image, (l, h), &mut self.project.history, keyboard);
             for e in out.errors {
@@ -2676,6 +2768,7 @@ impl App {
         self.rect_source_audio = None;
         binding::begin_rows(ui.ctx());
         ui.heading(projekt_i18n::t!("panel.params.title"));
+        ui.add_space(theme::SPACE_XS);
         if self.fixed.is_some_and(|f| self.project.history.graph().node(f).is_none()) {
             self.fixed = None;
         }
@@ -2687,7 +2780,7 @@ impl App {
             }
         }
         let Some(n) = self.panel_node() else {
-            ui.label(projekt_i18n::t!("panel.params.no_selection"));
+            ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.params.no_selection")).color(theme::TEXT_SOFT)).wrap());
             return;
         };
         let Some(node) = self.project.history.graph().node(n).cloned() else { return };
@@ -2696,43 +2789,7 @@ impl App {
             self.audio_devices = projekt_audio::devices_by_kind();
             self.devices_maj = Some(Instant::now());
         }
-        let category = theme::category(&def.id, &def.category);
-        let color = theme::color_category(category);
-        egui::Frame::new()
-            .fill(color.gamma_multiply(0.22))
-            .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.7)))
-            .corner_radius(egui::CornerRadius::same(7))
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let (badge, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
-                    ui.painter().rect_filled(badge, 3.0, color);
-                    ui.label(egui::RichText::new(category).strong().color(theme::TEXT));
-                    ui.label(egui::RichText::new(format!("{} ({})", def.label, def.id)).small().color(theme::TEXT_SOFT));
-                });
-                self.field_name(ui, n, &node.name);
-                let mut pinned = self.fixed == Some(n);
-                let help = projekt_i18n::t!("panel.params.pin.tooltip");
-                if ui.toggle_value(&mut pinned, projekt_i18n::t!("panel.params.pin.label")).on_hover_text(help).changed() {
-                    self.fixed = pinned.then_some(n);
-                }
-                if let Some(path) = self.project.history.graph().path(n).filter(|c| c.contains('/')) {
-                    ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.node_path", path = path)).small().color(theme::TEXT_SOFT));
-                }
-            });
-        ui.add_space(4.0);
-        if self.produces_texture(n) {
-            let mut pinned = self.pinned.contains(&n);
-            let help = projekt_i18n::t!("panel.params.live_preview.tooltip");
-            if ui.checkbox(&mut pinned, projekt_i18n::t!("panel.params.live_preview.label")).on_hover_text(help).changed() {
-                if pinned {
-                    self.pinned.insert(n);
-                } else {
-                    self.pinned.remove(&n);
-                }
-            }
-            ui.add_space(4.0);
-        }
+        self.param_header(ui, n, &node, def);
         crate::framing::open_button(ui, &mut self.framing, &node.kind, n);
         if node.kind == projekt_graph::component::KIND_COMPONENT {
             self.panel_component(ui, n);
@@ -2742,38 +2799,11 @@ impl App {
             diagnostic(ui, &projekt_i18n::t!("panel.params.error"), e, theme::ERROR, theme::ERROR_TEXT);
         }
         if let Some(i) = self.engine.info(n) {
-            ui.weak(i);
+            ui.add(egui::Label::new(egui::RichText::new(i).color(theme::TEXT_SOFT)).wrap());
         }
         if let Some(a) = self.engine.warning(n) {
             diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), a, theme::WARNING, theme::WARNING);
         }
-        // Modulations: parameters bound to a channel, summarized at the top of the panel.
-        if !node.bindings.is_empty() {
-            let g = self.project.history.graph();
-            egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.modulations", count = node.bindings.len())).strong().color(theme::MODULATION))
-                .id_salt(("modulations", n.0))
-                .default_open(true)
-                .show(ui, |ui| {
-                    for (param, l) in &node.bindings {
-                        let (base, component) = projekt_graph::split_binding_key(param);
-                        let mut label = def.param(base).map_or(base, |p| p.label.as_str()).to_string();
-                        if let Some(i) = component {
-                            label = format!("{label} ({})", ["R", "G", "B", "A"][i]);
-                        }
-                        ui.horizontal(|ui| {
-                            theme::icon_modulation(ui, theme::MODULATION);
-                            ui.label(egui::RichText::new(label).strong());
-                            ui.label(egui::RichText::new(format!("<- {}", binding::source_channel(g, l))).color(theme::MODULATION));
-                            if let Some(t) = binding::bound_text(&self.engine, n, param) {
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.monospace(t);
-                                });
-                            }
-                        });
-                    }
-                });
-        }
-        ui.separator();
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
         let mut exposures: Vec<Command> = Vec::new();
@@ -2784,7 +2814,12 @@ impl App {
             .and_then(|c| self.project.history.graph().node(c))
             .map(|c| c.exposed.iter().filter(|(_, e)| e.node == n).map(|(name, e)| (e.param.clone(), name.clone())).collect())
             .unwrap_or_default();
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        // The action column: the link to a channel when the node has a bindable setting, and
+        // the exposure when it sits in a component. Every setting reserves it, so that the value
+        // column lines up.
+        let link_column = def.params.iter().any(|p| !p.hidden && binding::is_bindable(p));
+        let count = usize::from(link_column) + usize::from(parent.is_some());
+        theme::scroll_list(ui, ("params", n.0), |ui| {
             let fixed = node.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
             for group in GROUPS {
@@ -2798,20 +2833,12 @@ impl App {
                 if params.is_empty() {
                     continue;
                 }
-                egui::CollapsingHeader::new(egui::RichText::new(group_title(group)).strong())
-                    .id_salt(("group", n.0, group))
-                    .default_open(group != "resolution")
-                    .show(ui, |ui| {
+                theme::section(ui, ui.make_persistent_id(("group", n.0, group)), &group_title(group), group != "resolution", |ui| {
                 for p in params {
-                    // Width and height are only used with a fixed resolution.
-                    if !fixed && (p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT) {
-                        continue;
-                    }
-                    if p.id == resolution::PARAM_RESOLUTION {
-                        ui.separator();
-                        if let Some((l, h)) = self.engine.size(n) {
-                            ui.weak(projekt_i18n::t!("panel.params.texture_size", width = l, height = h));
-                        }
+                    if p.id == resolution::PARAM_RESOLUTION
+                        && let Some((l, h)) = self.engine.size(n)
+                    {
+                        ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.texture_size", width = l, height = h)).color(theme::TEXT_SOFT));
                     }
                     let row_top = ui.cursor().min.y;
                     let current = node.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
@@ -2837,22 +2864,29 @@ impl App {
                         continue;
                     }
                     if node.kind == "output.screen" && p.id == "screen" {
-                        ui.label(&p.label);
-                        if let Some(i) = choice_screen(ui, ("screen-panel", n.0), &self.screens, self.screen_of(n)) {
+                        label_param(ui, &p.label, false, ui.available_width());
+                        let screens = &self.screens;
+                        let screen = self.screen_of(n);
+                        let chosen = ui
+                            .scope(|ui| {
+                                // The list spans the control width, like the other lists.
+                                ui.spacing_mut().combo_width = ui.available_width() - theme::param_actions_width(count);
+                                choice_screen(ui, ("screen-panel", n.0), screens, screen)
+                            })
+                            .inner;
+                        if let Some(i) = chosen {
                             output_actions.push(Act::ChooseScreen(n, i));
                         }
                         let f = self.outputs.get(&n).copied().unwrap_or_default();
-                        ui.horizontal(|ui| {
-                            let mut open = f.open;
-                            if ui.checkbox(&mut open, projekt_i18n::t!("panel.params.output_window")).changed() {
-                                output_actions.push(Act::ToggleOutput(n));
-                            }
-                            let mut full = f.fullscreen;
-                            if ui.checkbox(&mut full, projekt_i18n::t!("panel.params.fullscreen")).changed() {
-                                output_actions.push(Act::FullscreenOutput(n));
-                            }
-                        });
-                        ui.add_space(4.0);
+                        let mut open = f.open;
+                        if ui.checkbox(&mut open, projekt_i18n::t!("panel.params.output_window")).changed() {
+                            output_actions.push(Act::ToggleOutput(n));
+                        }
+                        let mut full = f.fullscreen;
+                        if ui.checkbox(&mut full, projekt_i18n::t!("panel.params.fullscreen")).changed() {
+                            output_actions.push(Act::FullscreenOutput(n));
+                        }
+                        ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
                     if node.kind == "texture.feedback" && p.id == "target" {
@@ -2864,7 +2898,7 @@ impl App {
                             .filter(|x| x.id != n && !registry().get(&x.kind).is_some_and(|d| d.structural))
                             .map(|x| (x.id, self.project.history.graph().path(x.id).unwrap_or_else(|| x.name.clone())))
                             .collect();
-                        if let Some(new) = picker_node(ui, p, &current, &list, &projekt_i18n::t!("param.input.default"))
+                        if let Some(new) = picker_node(ui, p, &current, &list, &projekt_i18n::t!("param.input.default"), count)
                             && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
                         {
                             errors.push(e);
@@ -2880,43 +2914,81 @@ impl App {
                         if list.is_empty() {
                             ui.weak(projekt_i18n::t!("node.component.replicator.template.missing"));
                         }
-                        if let Some(new) = picker_node(ui, p, &current, &list, &none)
+                        if let Some(new) = picker_node(ui, p, &current, &list, &none, count)
                             && let Err(e) = sync::set(&mut self.project.history, n, &p.id, new, self.gesture)
                         {
                             errors.push(e);
                         }
-                        ui.weak(projekt_i18n::t!("node.component.replicator.template.hint"));
-                        ui.add_space(4.0);
+                        ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("node.component.replicator.template.hint")).small().color(theme::TEXT_SOFT)).wrap());
+                        ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
                     let bound = binding::is_bound(&node.bindings, &p.id);
-                let module = node.bindings.get(&p.id).map(|l| binding::source_channel(self.project.history.graph(), l));
-                    let new = if node.kind == "audio.analysis" && p.id == "device" {
+                    let status_lines = binding::status_lines(self.project.history.graph(), n, p);
+                    let waiting = binding::waiting(&self.midi_learn, &node.bindings, n, p);
+                    let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &status_lines, waiting);
+                    let bindable = binding::is_bindable(p);
+                    let exposed = exposes.get(&p.id).cloned();
+                    let audio_source = node.kind == "audio.analysis" && p.id == "device";
+                    let ableton = if audio_source {
+                        crate::audio_diagnostics::ableton_slots(self.engine.ableton(), self.main().history.graph().ableton())
+                    } else {
+                        Vec::new()
+                    };
+                    let (history, engine, learn, gesture) = (&mut self.project.history, &self.engine, &mut self.midi_learn, self.gesture);
+                    let mut draw_actions = |ui: &mut egui::Ui| {
+                        if link_column {
+                            if bindable {
+                                if let Some(e) = binding::action(ui, history, engine, n, p, gesture, learn) {
+                                    errors.push(e);
+                                }
+                            } else {
+                                theme::param_action_slot(ui);
+                            }
+                        }
+                        if let Some(c) = parent {
+                            match &exposed {
+                                Some(name) => {
+                                    let tip = projekt_i18n::t!("panel.params.exposed.hide_tooltip", name = name);
+                                    if theme::param_action(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, true, theme::ACCENT, &tip).clicked() {
+                                        exposures.push(Command::HideParam { component: c, name: name.clone() });
+                                    }
+                                }
+                                None => {
+                                    let tip = projekt_i18n::t!("panel.params.exposed.expose");
+                                    if theme::param_action(ui, egui_phosphor::regular::ARROW_SQUARE_OUT, false, theme::ACCENT, &tip).clicked() {
+                                        let name = format!("{} {}", node.name, p.label);
+                                        exposures.push(Command::ExposeParam { component: c, node: n, param: p.id.clone(), name: Some(name) });
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    let mut actions = Actions { count, draw: &mut draw_actions };
+                    let new = if audio_source {
                         let current = match &current {
                             ParamValue::Text(t) => t.clone(),
                             _ => String::new(),
                         };
-                        ui.label(projekt_i18n::t!("panel.params.audio.analyzed_sound"));
-                        let ableton = crate::audio_diagnostics::ableton_slots(self.engine.ableton(), self.main().history.graph().ableton());
+                        label_param(ui, &projekt_i18n::t!("panel.params.audio.analyzed_sound"), false, ui.available_width());
                         let slot = match node.params.get("slot") {
                             Some(ParamValue::Int(v)) => (*v).clamp(1, SLOTS as i32) as u8,
                             _ => 1,
                         };
                         let mode = SourceMode { file, link: link.then_some(slot) };
-                        let (choice, rect) = ui
-                            .add_enabled_ui(!bound, |ui| choice_source_audio(ui, n, &current, mode, &self.audio_devices, &ableton))
-                            .inner;
+                        let devices = &self.audio_devices;
+                        let (choice, rect) = control_line(ui, !bound, &mut actions, |ui, width| choice_source_audio(ui, n, &current, mode, devices, &ableton, width));
                         self.rect_source_audio = self.gui_test.is_some().then_some(rect);
                         ui.add(egui::Label::new(egui::RichText::new(help_source_audio()).small().color(theme::TEXT_SOFT)).wrap());
                         if !file && let Some(level) = self.engine.channels(n).iter().find(|(c, _)| c == "level").map(|(_, v)| *v) {
-                            crate::audio_diagnostics::level_meter(ui, ui.available_width(), level, 8.0);
+                            crate::audio_diagnostics::level_meter(ui, ui.available_width(), level, theme::SPACE_M);
                             if self.silences.alert(n, Instant::now()) {
                                 let detected = crate::audio_diagnostics::ableton_detected(self.engine.ableton());
                                 let message = crate::audio_diagnostics::message_alert(&current, detected);
                                 diagnostic(ui, &projekt_i18n::t!("panel.params.audio.no_sound"), &message, theme::WARNING, theme::WARNING);
                             }
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(theme::PARAM_ROW_GAP);
                         let mut set_source = |history: &mut _, source: i32| {
                             if let Err(e) = sync::set(history, n, "source", ParamValue::Int(source), self.gesture) {
                                 errors.push(e);
@@ -2947,21 +3019,31 @@ impl App {
                             }
                         }
                     } else if crate::export_window::has_button(&node.kind, &p.id) {
-                        crate::export_window::record_button(ui, &current, !bound)
+                        control_line(ui, true, &mut actions, |ui, _| crate::export_window::record_button(ui, &current, !bound))
                     } else if crate::share_input::has_list(&node.kind, &p.id) {
-                        crate::share_input::list_widget(ui, n, &node.kind, p, &current, !bound)
+                        label_param(ui, &p.label, bound, ui.available_width());
+                        let chosen = control_line(ui, true, &mut actions, |ui, width| crate::share_input::list_widget(ui, n, &node.kind, &current, !bound, width));
+                        let typed = field_line(ui, &actions, |ui, width| crate::share_input::field_widget(ui, &current, !bound, width));
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                        chosen.or(typed)
                     } else if crate::camera_input::has_list(&node.kind, &p.id) {
                         let device = match node.params.get("device") {
                             Some(ParamValue::Text(t)) => t.clone(),
                             _ => String::new(),
                         };
-                        crate::camera_input::list_widget(ui, n, p, &current, &device, !bound)
+                        label_param(ui, &p.label, bound, ui.available_width());
+                        let chosen = control_line(ui, true, &mut actions, |ui, width| crate::camera_input::list_widget(ui, n, p, &current, &device, !bound, width));
+                        let typed = if crate::camera_input::has_field(p) {
+                            field_line(ui, &actions, |ui, width| crate::camera_input::field_widget(ui, &current, !bound, width))
+                        } else {
+                            None
+                        };
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                        chosen.or(typed)
                     } else {
                         let mut request = false;
                         // Its own ids: the text being typed in a field never moves to another node.
-                        let r = ui
-                            .push_id((n.0, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, module.as_deref(), &mut request)).inner)
-                            .inner;
+                        let r = ui.push_id((n.0, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
                         if request && let Some(kind) = &p.path {
                             browse = Some((p.id.clone(), kind.clone()));
                         }
@@ -2979,59 +3061,26 @@ impl App {
                             let env = self.subtitles_env(n);
                             self.subtitles.open(n, &env);
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(theme::PARAM_ROW_GAP);
                     }
-                    // Right click on a setting: "Add to panel" (the binding row has its own menu).
-                    if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some() {
-                        let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
-                        if ui.rect_contains_pointer(rect)
-                            && ui.input(|i| i.pointer.secondary_clicked())
-                            && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
-                        {
-                            self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
-                        }
+                    let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
+                    // Right click on a setting: "Add to panel" (the link button has its own menu).
+                    if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some()
+                        && ui.rect_contains_pointer(rect)
+                        && ui.input(|i| i.pointer.secondary_clicked())
+                        && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+                    {
+                        self.panels.request_add(ui.ctx(), n, p.id.clone(), pos);
                     }
-                    if binding::is_bindable(p) {
-                        if matches!(p.type_, projekt_graph::ParamKind::Color) && !node.bindings.contains_key(&p.id) {
-                            // Colour: one binding per component (R, G, B, A). A binding on the whole colour
-                            // (older projects) keeps its single row, below, to be unlinked.
-                            for (i, letter) in ["R", "G", "B", "A"].into_iter().enumerate() {
-                                let mut component = p.clone();
-                                component.id = projekt_graph::color_component_key(&p.id, i);
-                                let e = ui.horizontal(|ui| {
-                                    ui.label(letter);
-                                    binding::line(ui, &mut self.project.history, &self.engine, n, &component, self.gesture, &mut self.midi_learn)
-                                });
-                                errors.extend(e.inner);
-                                drop_row(ui, n, &component.id, e.response.rect);
-                            }
-                        } else {
-                            if let Some(e) = binding::line(ui, &mut self.project.history, &self.engine, n, p, self.gesture, &mut self.midi_learn) {
-                                errors.push(e);
-                            }
-                            let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
-                            drop_row(ui, n, &p.id, rect);
-                        }
-                    }
-                    if let Some(c) = parent {
-                        match exposes.get(&p.id) {
-                            Some(name) => {
-                                if ui.small_button(projekt_i18n::t!("panel.params.exposed.hide_tooltip", name = name)).clicked() {
-                                    exposures.push(Command::HideParam { component: c, name: name.clone() });
-                                }
-                            }
-                            None => {
-                                if ui.small_button(projekt_i18n::t!("panel.params.exposed.expose")).clicked() {
-                                    let name = format!("{} {}", node.name, p.label);
-                                    exposures.push(Command::ExposeParam { component: c, node: n, param: p.id.clone(), name: Some(name) });
-                                }
-                            }
-                        }
-                        ui.add_space(4.0);
+                    // A Channels wire dropped on the row binds the setting (a colour: the drop
+                    // asks which component, or all of them).
+                    if bindable {
+                        drop_row(ui, n, &p.id, rect);
                     }
                 }
-                    });
+                });
             }
+            ui.add_space(theme::SPACE_M);
         });
         if let Some((param, kind)) = browse {
             self.launch_browse(vec![n], &param, kind);
@@ -3048,6 +3097,56 @@ impl App {
         for a in output_actions {
             self.run(&ctx, a);
         }
+    }
+
+    /// Header of the parameters panel: one card with the category (dot, name, node type), the
+    /// pin button, the editable name, the path inside a component and the live preview switch.
+    fn param_header(&mut self, ui: &mut egui::Ui, n: NodeId, node: &projekt_graph::Node, def: &projekt_graph::NodeKindDef) {
+        let category = theme::category(&def.id, &def.category);
+        let color = theme::color_category(category);
+        theme::frame_param_header().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = theme::SPACE_S;
+                let (badge, _) = ui.allocate_exact_size(vec2(theme::SPACE_M, theme::SPACE_M), egui::Sense::hover());
+                ui.painter().rect_filled(badge, egui::CornerRadius::same(theme::RADIUS_SMALL / 2), color);
+                ui.label(egui::RichText::new(category).strong().color(theme::TEXT));
+                let pin_width = theme::PARAM_ACTION + theme::SPACE_S;
+                // The node type; its identifier on hover (for the MCP and the scripts).
+                // (Not repeated when it is the category itself, "Component".)
+                ui.allocate_ui_with_layout(vec2((ui.available_width() - pin_width).max(0.0), theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if def.label != category {
+                        ui.add(egui::Label::new(egui::RichText::new(&def.label).small().color(theme::TEXT_SOFT)).truncate()).on_hover_text(&def.id);
+                    }
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let pinned = self.fixed == Some(n);
+                    let glyph = if pinned { egui_phosphor::regular::PUSH_PIN_SLASH } else { egui_phosphor::regular::PUSH_PIN };
+                    let help = if pinned { projekt_i18n::t!("panel.params.pin.unpin") } else { projekt_i18n::t!("panel.params.pin.tooltip") };
+                    if theme::param_action(ui, glyph, pinned, theme::ACCENT, &help).clicked() {
+                        self.fixed = (!pinned).then_some(n);
+                    }
+                });
+            });
+            ui.add_space(theme::SPACE_XS);
+            self.field_name(ui, n, &node.name);
+            if let Some(path) = self.project.history.graph().path(n).filter(|c| c.contains('/')) {
+                ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.params.node_path", path = path)).small().color(theme::TEXT_SOFT)).wrap());
+            }
+            if self.produces_texture(n) {
+                ui.add_space(theme::SPACE_XS);
+                let mut pinned = self.pinned.contains(&n);
+                let help = projekt_i18n::t!("panel.params.live_preview.tooltip");
+                if ui.checkbox(&mut pinned, projekt_i18n::t!("panel.params.live_preview.label")).on_hover_text(help).changed() {
+                    if pinned {
+                        self.pinned.insert(n);
+                    } else {
+                        self.pinned.remove(&n);
+                    }
+                }
+            }
+        });
+        ui.add_space(theme::SPACE_S);
     }
 
     /// A wire dragged from a Channels output and released over a bindable row of the parameters
@@ -3068,8 +3167,12 @@ impl App {
                                     self.report(e);
                                 }
                             }
-                            Ok(binding::Plan::Choose { channels }) => {
-                                self.channel_menu = Some(ChannelMenu { node: row.node, param: row.param.clone(), source: drag.node, channels, pos });
+                            Ok(binding::Plan::Choose { keys, channels }) => {
+                                let key = match keys.as_slice() {
+                                    [(key, _)] => Some(key.clone()),
+                                    _ => None,
+                                };
+                                self.channel_menu = Some(ChannelMenu { node: row.node, keys, key, source: drag.node, channels, pos });
                             }
                             Err(e) => self.report(e),
                         }
@@ -3078,13 +3181,27 @@ impl App {
             }
         }
         let Some(menu) = self.channel_menu.clone() else { return };
+        let mut key = menu.key.clone();
         let mut chosen = None;
         let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.weak(projekt_i18n::t!("binding.drop.choose"));
-                for c in &menu.channels {
-                    if ui.button(c).clicked() {
-                        chosen = Some(c.clone());
+                if key.is_none() {
+                    // First the component of a colour (R, G, B, A or all of them).
+                    ui.weak(projekt_i18n::t!("binding.drop.choose_component"));
+                    for (k, label) in &menu.keys {
+                        if ui.button(label).clicked() {
+                            key = Some(k.clone());
+                            if let [only] = menu.channels.as_slice() {
+                                chosen = Some(only.clone());
+                            }
+                        }
+                    }
+                } else {
+                    ui.weak(projekt_i18n::t!("binding.drop.choose"));
+                    for c in &menu.channels {
+                        if ui.button(c).clicked() {
+                            chosen = Some(c.clone());
+                        }
                     }
                 }
             });
@@ -3092,14 +3209,16 @@ impl App {
         let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let closing = chosen.is_some() || outside || escape;
-        if let Some(channel) = chosen {
-            let cmd = binding::bind_command(menu.node, &menu.param, menu.source, &channel);
+        if let (Some(channel), Some(key)) = (chosen, &key) {
+            let cmd = binding::bind_command(menu.node, key, menu.source, &channel);
             if let Err(e) = apply(&mut self.project.history, cmd, None) {
                 self.report(e);
             }
         }
         if closing {
             self.channel_menu = None;
+        } else if let Some(m) = &mut self.channel_menu {
+            m.key = key;
         }
     }
 
@@ -3230,8 +3349,8 @@ impl App {
         edit.scenes[i] = relative;
     }
 
-    /// Multiple selection: common parameters (same id and same type) are
-    /// editable together; a change applies to all the nodes.
+    /// Multiple selection: the selected nodes (a click keeps only that one), then the common
+    /// parameters (same id and same type), editable together; a change applies to all the nodes.
     fn panel_multiple(&mut self, ui: &mut egui::Ui, ids: &[NodeId]) {
         ui.label(egui::RichText::new(projekt_i18n::t!("panel.params.multi.title", count = ids.len())).strong());
         let g = self.project.history.graph();
@@ -3243,7 +3362,7 @@ impl App {
         let common: Vec<&ParamDef> = defs[0]
             .params
             .iter()
-            .filter(|p| p.id != "code" && !defs[0].structural)
+            .filter(|p| p.id != "code" && !p.hidden && !defs[0].structural)
             .filter(|p| {
                 defs.iter().all(|d| {
                     d.param(&p.id)
@@ -3251,24 +3370,34 @@ impl App {
                 })
             })
             .collect();
-        ui.separator();
-        if common.is_empty() {
-            ui.label(projekt_i18n::t!("panel.params.multi.none"));
-            return;
-        }
         let mut changes: Vec<(String, ParamValue)> = Vec::new();
         let mut browse: Option<(String, PathKind)> = None;
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            egui::CollapsingHeader::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.common")).strong()).id_salt("common").default_open(true).show(ui, |ui| {
-                for p in common {
+        let mut only: Option<NodeId> = None;
+        theme::scroll_list(ui, "multiple", |ui| {
+            theme::section(ui, ui.make_persistent_id("multi-common"), &projekt_i18n::t!("panel.params.multi.common"), true, |ui| {
+                if common.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.params.multi.none")).color(theme::TEXT_SOFT)).wrap());
+                }
+                for p in &common {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
                     let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
+                    let mut notes: Vec<String> = Vec::new();
+                    if bound {
+                        notes.push(projekt_i18n::t!("panel.params.multi.bound"));
+                    }
+                    if different {
+                        notes.push(projekt_i18n::t!("panel.params.multi.differs"));
+                    }
+                    let mut status = |ui: &mut egui::Ui| {
+                        for note in &notes {
+                            ui.add(egui::Label::new(egui::RichText::new(note).small().color(theme::TEXT_SOFT)).wrap());
+                        }
+                    };
                     let mut request = false;
-                    let new = ui
-                        .push_id((ids, &p.id), |ui| ui.add_enabled_ui(!bound, |ui| widget_param(ui, p, &current, bound.then_some("canal"), &mut request)).inner)
-                        .inner;
+                    let mut actions = Actions { count: 0, draw: &mut no_action };
+                    let new = ui.push_id((ids, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
                     // The dialog offers what the first node accepts.
                     if request && let Some(kind) = &p.path {
                         browse = Some((p.id.clone(), kind.clone()));
@@ -3277,11 +3406,21 @@ impl App {
                         relativize_value(p, &mut v, self.engine.project_folder());
                         changes.push((p.id.clone(), v));
                     }
-                    if different {
-                        ui.weak(projekt_i18n::t!("panel.params.multi.differs"));
+                }
+            });
+            theme::section(ui, ui.make_persistent_id("multi-nodes"), &projekt_i18n::t!("panel.params.multi.nodes"), true, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for node in &nodes {
+                    let color = registry().get(&node.kind).map_or(theme::TEXT_SOFT, |d| theme::color_category(theme::category(&d.id, &d.category)));
+                    let (r, rect) = theme::list_row(ui, false, egui::Sense::click());
+                    ui.painter().circle_filled(egui::pos2(rect.left() + theme::SPACE_M, rect.center().y), theme::LIST_DOT / 2.0, color);
+                    theme::list_text(ui, rect, rect.left() + theme::SPACE_XL + theme::SPACE_XS, &node.name, theme::TEXT);
+                    if r.on_hover_text(projekt_i18n::t!("panel.params.multi.only")).clicked() {
+                        only = Some(node.id);
                     }
                 }
             });
+            ui.add_space(theme::SPACE_M);
         });
         let mut errors = Vec::new();
         for (param, v) in changes {
@@ -3297,6 +3436,10 @@ impl App {
         if let Some((param, kind)) = browse {
             self.launch_browse(ids.to_vec(), &param, kind);
         }
+        if let Some(n) = only {
+            self.selection_manual = vec![n];
+            self.selection = vec![n];
+        }
     }
 
     /// Node name, editable (renamed on focus loss, one history entry).
@@ -3305,7 +3448,7 @@ impl App {
             Some((id, t)) if *id == n => t.clone(),
             _ => current.to_string(),
         };
-        let r = ui.add(egui::TextEdit::singleline(&mut text).margin(crate::theme::FIELD_MARGIN).font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
+        let r = ui.add(egui::TextEdit::singleline(&mut text).margin(theme::FIELD_MARGIN).font(egui::TextStyle::Heading).desired_width(f32::INFINITY));
         if r.changed() {
             self.renaming = Some((n, text.clone()));
         }
@@ -3323,6 +3466,7 @@ impl App {
     fn panel_component(&mut self, ui: &mut egui::Ui, c: NodeId) {
         let mut actions = vec![];
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(theme::SPACE_XS, theme::SPACE_XS);
             if ui.button(projekt_i18n::t!("panel.component.enter")).clicked() {
                 actions.push(Act::Level(Some(c)));
             }
@@ -3336,25 +3480,32 @@ impl App {
                 actions.push(Act::ExportComponent(c));
             }
         });
-        ui.separator();
-        ui.label(egui::RichText::new(projekt_i18n::t!("panel.component.exposed.label")).strong());
         let exposes = self.project.history.graph().exposed_params(c);
-        if exposes.is_empty() {
-            ui.weak(projekt_i18n::t!("panel.component.exposed.none"));
-        }
         let mut errors = vec![];
         let mut hide = vec![];
         let mut browse: Option<(NodeId, String, PathKind)> = None;
-        egui::ScrollArea::vertical().id_salt("exposes").max_height(ui.available_height() - 120.0).show(ui, |ui| {
-            for (name, node, pd) in &exposes {
-                let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
-                let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
-                let bound = binding::is_bound(&inner_node.bindings, &pd.id);
-                let mut displayed = pd.clone();
-                displayed.label = name.clone();
-                ui.push_id((node.0, &pd.id), |ui| {
+        theme::scroll_list(ui, ("component", c.0), |ui| {
+            theme::section(ui, ui.make_persistent_id(("exposed", c.0)), &projekt_i18n::t!("panel.component.exposed.label"), true, |ui| {
+                if exposes.is_empty() {
+                    ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.component.exposed.none")).color(theme::TEXT_SOFT)).wrap());
+                }
+                for (name, node, pd) in &exposes {
+                    let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
+                    let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
+                    let bound = binding::is_bound(&inner_node.bindings, &pd.id);
+                    let lines = binding::status_lines(self.project.history.graph(), *node, pd);
+                    let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &lines, false);
+                    let mut displayed = pd.clone();
+                    displayed.label = name.clone();
+                    let mut hide_this = false;
+                    let mut draw = |ui: &mut egui::Ui| {
+                        let tip = projekt_i18n::t!("panel.component.hide");
+                        hide_this |= theme::param_action(ui, egui_phosphor::regular::EYE_SLASH, false, theme::ACCENT, &tip).clicked();
+                    };
+                    let mut row_actions = Actions { count: 1, draw: &mut draw };
                     let mut request = false;
-                    if let Some(mut v) = ui.add_enabled_ui(!bound, |ui| widget_param(ui, &displayed, &current, bound.then_some("canal"), &mut request)).inner {
+                    let new = ui.push_id((node.0, &pd.id), |ui| widget_param(ui, &displayed, &current, !bound, &mut row_actions, &mut status, &mut request)).inner;
+                    if let Some(mut v) = new {
                         relativize_value(pd, &mut v, self.engine.project_folder());
                         if let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture) {
                             errors.push(e);
@@ -3363,12 +3514,25 @@ impl App {
                     if request && let Some(kind) = &pd.path {
                         browse = Some((*node, pd.id.clone(), kind.clone()));
                     }
-                    if ui.small_button(projekt_i18n::t!("panel.component.hide")).clicked() {
+                    if hide_this {
                         hide.push(name.clone());
                     }
-                });
-                ui.add_space(4.0);
-            }
+                }
+            });
+            let g = self.project.history.graph();
+            let ports = |v: Vec<projekt_graph::PortDef>| {
+                if v.is_empty() {
+                    projekt_i18n::t!("panel.component.no_port")
+                } else {
+                    v.iter().map(|p| format!("{} ({})", p.name, theme::name_type(p.type_))).collect::<Vec<_>>().join(", ")
+                }
+            };
+            let (inputs, outputs) = (ports(g.inputs_of(c)), ports(g.outputs_of(c)));
+            theme::section(ui, ui.make_persistent_id(("ports", c.0)), &projekt_i18n::t!("panel.component.ports"), true, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.component.inputs", ports = inputs)).color(theme::TEXT_SOFT)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("panel.component.outputs", ports = outputs)).color(theme::TEXT_SOFT)).wrap());
+            });
+            ui.add_space(theme::SPACE_M);
         });
         if let Some((node, param, kind)) = browse {
             self.launch_browse(vec![node], &param, kind);
@@ -3378,11 +3542,6 @@ impl App {
                 errors.push(e);
             }
         }
-        ui.separator();
-        let g = self.project.history.graph();
-        let ports = |v: Vec<projekt_graph::PortDef>| v.iter().map(|p| format!("{} ({:?})", p.name, p.type_)).collect::<Vec<_>>().join(", ");
-        ui.weak(projekt_i18n::t!("panel.component.inputs", ports = ports(g.inputs_of(c))));
-        ui.weak(projekt_i18n::t!("panel.component.outputs", ports = ports(g.outputs_of(c))));
         for e in errors {
             self.report(e);
         }
@@ -3468,7 +3627,7 @@ impl App {
                 ui.colored_label(theme::ERROR_TEXT, code_window::error_status(language));
             }
             None => {
-                ui.colored_label(Color32::from_rgb(120, 200, 140), projekt_i18n::t!("panel.code.compiled"));
+                ui.colored_label(theme::OK, projekt_i18n::t!("panel.code.compiled"));
             }
         }
     }
@@ -3478,29 +3637,20 @@ impl App {
         let mut undo = false;
         let mut browse = false;
         if let Some(d) = &mut self.dialog {
-            egui::Window::new(if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") })
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-                .show(ctx, |ui| {
-                    ui.label(projekt_i18n::t!("dialog.project.path_hint"));
-                    let r = ui.add(egui::TextEdit::singleline(&mut d.path).margin(crate::theme::FIELD_MARGIN).desired_width(480.0));
-                    r.request_focus();
-                    if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                        validate = true;
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked() {
-                            validate = true;
-                        }
-                        if file_dialogs::known_available() {
-                            browse |= ui.button(projekt_i18n::t!("param.path.browse")).clicked();
-                        }
-                        if ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
-                            undo = true;
-                        }
-                    });
+            let title = if d.open { projekt_i18n::t!("dialog.project.open_title") } else { projekt_i18n::t!("dialog.project.save_title") };
+            // The path field keeps the focus: Escape in it cancels, like the cross.
+            let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+            let shown = theme::Floating::dialog("project-path", title).width(theme::WINDOW_WIDTH).show(ctx, |ui| {
+                ui.label(projekt_i18n::t!("dialog.project.path_hint"));
+                let field = theme::path_field(ui, &mut d.path, file_dialogs::known_available().then_some(&mut browse));
+                field.response.request_focus();
+                validate |= field.submitted;
+                theme::window_actions(ui, |ui| {
+                    validate |= theme::button_primary(ui, true, &if d.open { projekt_i18n::t!("dialog.project.open") } else { projekt_i18n::t!("dialog.project.save") }).clicked();
+                    undo |= ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
                 });
+            });
+            undo |= shown.closed || escape;
         }
         if browse {
             if let Some((path, open)) = self.dialog.as_ref().map(|d| (d.path.clone(), d.open)) {
@@ -3522,17 +3672,27 @@ impl App {
         }
     }
 
-    /// Node search opened by Tab or Shift+A, at the pointer position. Below the node types, the
-    /// actions of the former graph menu (paste, select all, arrange, notes, frames...).
+    /// Node search opened by Tab or Shift+A, at the pointer position. Below the node types, a
+    /// note or a frame to add at the pointer (see `menu_extra`).
     fn search_tab(&mut self, ctx: &egui::Context) {
         let mut add: Option<(String, Pos2)> = None;
-        let mut extra: Option<(Extra, Pos2)> = None;
+        let mut extra: Option<(CommentKind, Pos2)> = None;
         let mut close = false;
         if let Some((pos, text)) = &mut self.search_tab {
             let in_component = self.mirror.level().is_some();
-            let r = egui::Area::new(egui::Id::unique("search-tab")).order(egui::Order::Foreground).fixed_pos(*pos).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| (menu_search(ui, text, in_component), menu_extra(ui)))
-            });
+            // Kept inside the work area: near the bottom or the right edge, the popup moves up or
+            // left instead of running over the status bar.
+            let r = egui::Area::new(egui::Id::unique("search-tab"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(*pos)
+                .constrain_to(theme::work_area(ctx))
+                .show(ctx, |ui| {
+                    theme::frame_popup().show(ui, |ui| {
+                        // As wide as the search field: the list and the entries share its edges.
+                        ui.set_max_width(theme::SEARCH_POPUP_WIDTH);
+                        (menu_search(ui, text, in_component), menu_extra(ui))
+                    })
+                });
             let g = self.transform.inverse() * *pos;
             let (kind, picked) = r.inner.inner;
             if let Some(kind) = kind {
@@ -3546,10 +3706,7 @@ impl App {
             }
         }
         if let Some((e, g)) = extra {
-            match e {
-                Extra::Run(act) => self.run(ctx, act),
-                Extra::Comment(kind) => self.add_comment(kind, g),
-            }
+            self.add_comment(e, g);
             close = true;
         }
         if let Some((kind, pos)) = add {
@@ -3581,19 +3738,18 @@ impl App {
         let Some(d) = &mut self.component_dialog else { return };
         let (mut validate, mut undo, mut browse) = (false, false, false);
         let title = if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_title") } else { projekt_i18n::t!("dialog.component.import_title") };
-        egui::Window::new(title).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        let shown = theme::Floating::dialog("component-path", title).width(theme::WINDOW_WIDTH).show(ctx, |ui| {
             ui.label(projekt_i18n::t!("dialog.component.path_hint"));
-            let r = ui.add(egui::TextEdit::singleline(&mut d.path).margin(crate::theme::FIELD_MARGIN).desired_width(480.0));
-            r.request_focus();
-            validate = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-            ui.horizontal(|ui| {
-                validate |= ui.button(if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
-                if file_dialogs::known_available() {
-                    browse = ui.button(projekt_i18n::t!("param.path.browse")).clicked();
-                }
-                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked() || ui.input(|i| i.key_pressed(Key::Escape));
+            let field = theme::path_field(ui, &mut d.path, file_dialogs::known_available().then_some(&mut browse));
+            field.response.request_focus();
+            validate = field.submitted;
+            theme::window_actions(ui, |ui| {
+                validate |= theme::button_primary(ui, true, &if d.exported.is_some() { projekt_i18n::t!("dialog.component.export_button") } else { projekt_i18n::t!("dialog.component.import_button") }).clicked();
+                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
             });
         });
+        undo |= shown.closed || escape;
         if browse {
             let (path, save) = (d.path.clone(), d.exported.is_some());
             self.browse_field(FileChoice::ComponentField, &path, save);
@@ -3780,9 +3936,32 @@ fn g_add(g: &projekt_graph::Graph, kind: &str, position: [f32; 2], level: Option
     g.add_command(kind, position, level).map_err(|e| e.to_string())
 }
 
-/// Screens list (0: the window's own); returns the chosen value of the `screen` parameter.
-/// Tree rows under `parent`: a component is a collapsible header (open if it
-/// contains the displayed level), a plain node a selectable row.
+/// Paints the arrow column and the icon of a tree row at `depth` (a component: its arrow and its
+/// component icon; a node: the dot of its category; `fold`: whether the arrow is painted, and
+/// open), and returns where the text starts. Every
+/// row of a depth puts its text on the same left edge.
+fn tree_icon(ui: &egui::Ui, g: &Graph, id: NodeId, rect: Rect, depth: usize, fold: Option<bool>) -> f32 {
+    let left = rect.left() + depth as f32 * theme::SPACE_XL;
+    let arrow = egui::pos2(left + theme::SPACE_M, rect.center().y);
+    let icon = egui::pos2(left + theme::SPACE_XL + theme::SPACE_M, rect.center().y);
+    let p = ui.painter();
+    if g.is_component(id) {
+        if let Some(open) = fold {
+            theme::paint_arrow(p, arrow, if open { 1.0 } else { 0.0 }, theme::TEXT_SOFT);
+        }
+        let side = theme::SPACE_M + theme::SPACE_2XS;
+        let r = Rect::from_center_size(icon, vec2(side, side));
+        p.rect_stroke(r, egui::CornerRadius::same(theme::RADIUS_SMALL / 2), theme::stroke(theme::STROKE_ACCENT, theme::TEXT_SOFT), egui::StrokeKind::Inside);
+        p.rect_filled(r.shrink(theme::SPACE_XS - theme::STROKE), egui::CornerRadius::same(theme::RADIUS_SMALL / 4), theme::TEXT_SOFT);
+    } else if let Some(def) = g.node(id).and_then(|n| registry().get(&n.kind)) {
+        p.circle_filled(icon, theme::LIST_DOT / 2.0, theme::color_category(theme::category(&def.id, &def.category)));
+    }
+    left + theme::SPACE_XL + theme::SPACE_XL + theme::SPACE_XS
+}
+
+/// Tree rows under `parent`: a component is a foldable row (open if it contains the displayed
+/// level; its arrow folds it, its name enters it), a plain node a selectable row. Rows take the
+/// whole width; the depth moves the arrow, the icon and the text together.
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::only_used_in_recursion)]
 fn line_tree(
@@ -3799,41 +3978,40 @@ fn line_tree(
     let mut children: Vec<&projekt_graph::Node> = g.children(parent).filter(|n| !projekt_graph::component::is_port_kind(&n.kind)).collect();
     children.sort_by_key(|a| (!g.is_component(a.id), a.name.to_lowercase()));
     for n in children {
-        if g.is_component(n.id) {
-            let open_here = current == Some(n.id);
-            let contains = g.ancestors(current).contains(&n.id);
-            let id = ui.make_persistent_id(("tree", n.id.0));
-            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, contains || open_here);
-            let r = ui.horizontal(|ui| {
-                state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
-                theme::icon_component(ui, if open_here { theme::ACCENT } else { theme::TEXT_SOFT });
-                let text = if open_here { egui::RichText::new(&n.name).strong().color(theme::ACCENT) } else { egui::RichText::new(&n.name) };
-                ui.selectable_label(open_here, text).on_hover_text(projekt_i18n::t!("menu.component.enter"))
-            });
-            if gui_test {
-                lines.push((n.id, n.name.clone(), r.inner.rect));
-            }
-            if r.inner.clicked() {
+        let component = g.is_component(n.id);
+        let open_here = current == Some(n.id);
+        let id = ui.make_persistent_id(("tree", n.id.0));
+        let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, g.ancestors(current).contains(&n.id) || open_here);
+        let selected = if component { open_here } else { selection.contains(&n.id) };
+        let (r, rect) = theme::list_row(ui, selected, egui::Sense::click());
+        let x = tree_icon(ui, g, n.id, rect, depth, Some(state.is_open()));
+        let color = if open_here { theme::ACCENT } else { theme::TEXT };
+        let elided = theme::list_text(ui, rect, x, &n.name, color);
+        let tip = if component { projekt_i18n::t!("menu.component.enter") } else { g.path(n.id).unwrap_or_default() };
+        let r = if elided { r.on_hover_text(format!("{}\n{tip}", n.name)) } else { r.on_hover_text(tip) };
+        if gui_test {
+            lines.push((n.id, n.name.clone(), r.rect));
+        }
+        if r.clicked() {
+            // A click on the arrow column folds the component; elsewhere it enters it (or goes to
+            // the node).
+            let on_arrow = component && r.interact_pointer_pos().is_some_and(|p| p.x < rect.left() + (depth + 1) as f32 * theme::SPACE_XL);
+            if on_arrow {
+                state.toggle(ui);
+            } else {
                 *go = Some(n.id);
             }
-            state.show_body_indented(&r.response, ui, |ui| {
+        }
+        if component {
+            state.store(ui.ctx());
+            if state.is_open() {
                 line_tree(ui, g, Some(n.id), current, selection, depth + 1, go, lines, gui_test);
-            });
-        } else {
-            let r = ui.horizontal(|ui| {
-                ui.add_space(ui.spacing().indent);
-                ui.selectable_label(selection.contains(&n.id), &n.name).on_hover_text(g.path(n.id).unwrap_or_default())
-            });
-            if gui_test {
-                lines.push((n.id, n.name.clone(), r.inner.rect));
-            }
-            if r.inner.clicked() {
-                *go = Some(n.id);
             }
         }
     }
 }
 
+/// Screens list (0: the window's own); returns the chosen value of the `screen` parameter.
 fn choice_screen(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, screens: &[Screen], current: Option<usize>) -> Option<i32> {
     let text = |e: Option<usize>| match e.and_then(|i| screens.get(i)) {
         Some(x) => x.label(),
@@ -4156,6 +4334,7 @@ impl eframe::App for App {
         }
         if self.mep.left_open && !self.performance.active {
             let r = egui::Panel::left("tree")
+                .frame(theme::frame_side_panel())
                 .default_size(self.mep.left)
                 .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
                 .show(ui, |ui| actions.extend(self.panel_left(ui)));
@@ -4163,6 +4342,7 @@ impl eframe::App for App {
         }
         if !self.performance.active {
             let r = egui::Panel::right("parameters")
+                .frame(theme::frame_side_panel())
                 .default_size(self.mep.right)
                 .size_range(crate::layout::WIDTH_MIN..=crate::layout::WIDTH_MAX)
                 .show(ui, |ui| self.panel_params(ui));
@@ -4170,6 +4350,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().show(ui, |ui| {
             if self.performance.active {
+                self.rect_work_y = Some(ui.max_rect().y_range());
                 self.show_performance(ui);
                 return;
             }
@@ -4178,8 +4359,15 @@ impl eframe::App for App {
                     .on_hover_text(projekt_i18n::t!("tabs.editor.tooltip"));
                 ui.selectable_value(&mut self.tab, Tab::Viewer, projekt_i18n::t!("tabs.viewer.label"))
                     .on_hover_text(projekt_i18n::t!("tabs.viewer.tooltip"));
-                ui.weak(projekt_i18n::t!("editor.shortcuts_hint"));
+                // Editor shortcuts: a secondary note, set apart from the tabs (right side, small),
+                // only where they apply.
+                if self.tab == Tab::Editor {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(projekt_i18n::t!("editor.shortcuts_hint")).small().weak()).truncate());
+                    });
+                }
             });
+            self.rect_work_y = Some(egui::Rangef::new(ui.min_rect().bottom() + ui.spacing().item_spacing.y, ui.max_rect().bottom()));
             match self.tab {
                 Tab::Editor => {
                     let t = Instant::now();
@@ -4375,31 +4563,24 @@ pub fn adjust(area: Rect, ratio: f32) -> Rect {
 }
 
 fn menu_search(ui: &mut egui::Ui, text: &mut Search, in_component: bool) -> Option<String> {
-    ui.label(projekt_i18n::t!("editor.add_node"));
+    theme::popup_title(ui, &projekt_i18n::t!("editor.add_node"));
     view::menu_add(ui, text, true, in_component)
 }
 
-/// Pick of the search popup besides a node type: an action run as usual, or a note or frame
-/// added at the pointer.
-enum Extra {
-    Run(Act),
-    Comment(CommentKind),
-}
-
-/// Actions of the former graph menu, listed under the node types of the search popup.
-fn menu_extra(ui: &mut egui::Ui) -> Option<Extra> {
+/// What the search popup offers besides the node types: a note or a frame added at the pointer,
+/// like a node. The other graph actions (paste, select all, arrange, frame all) are in the Edit
+/// menu and have their shortcuts: they are not repeated here.
+fn menu_extra(ui: &mut egui::Ui) -> Option<CommentKind> {
     ui.separator();
+    // Menu entries, not framed buttons.
+    ui.visuals_mut().button_frame = false;
     let mut picked = None;
-    for (text, help, extra) in [
-        (projekt_i18n::t!("node.menu.paste.label"), projekt_i18n::t!("node.menu.paste.tooltip"), Extra::Run(Act::Paste)),
-        (projekt_i18n::t!("node.menu.select_all.label"), projekt_i18n::t!("node.menu.select_all.tooltip"), Extra::Run(Act::AllSelect)),
-        (projekt_i18n::t!("node.menu.arrange.label"), projekt_i18n::t!("node.menu.arrange.tooltip"), Extra::Run(Act::Arrange)),
-        (projekt_i18n::t!("node.menu.frame_all.label"), projekt_i18n::t!("node.menu.frame_all.tooltip"), Extra::Run(Act::All)),
-        (projekt_i18n::t!("node.menu.add_note.label"), projekt_i18n::t!("node.menu.add_note.tooltip"), Extra::Comment(CommentKind::Note)),
-        (projekt_i18n::t!("node.menu.add_frame.label"), projekt_i18n::t!("node.menu.add_frame.tooltip"), Extra::Comment(CommentKind::Frame)),
+    for (text, help, kind) in [
+        (projekt_i18n::t!("node.menu.add_note.label"), projekt_i18n::t!("node.menu.add_note.tooltip"), CommentKind::Note),
+        (projekt_i18n::t!("node.menu.add_frame.label"), projekt_i18n::t!("node.menu.add_frame.tooltip"), CommentKind::Frame),
     ] {
-        if ui.button(text).on_hover_text(help).clicked() {
-            picked = Some(extra);
+        if theme::menu_item(ui, &text, None, true).on_hover_text(help).clicked() {
+            picked = Some(kind);
         }
     }
     picked
@@ -4411,7 +4592,7 @@ fn comment_size(kind: CommentKind) -> [f32; 2] {
 }
 
 /// Dropdown of nodes for an `Int` parameter that designates a node (0 = none).
-fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)], none: &str) -> Option<ParamValue> {
+fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(NodeId, String)], none: &str, actions: usize) -> Option<ParamValue> {
     let current = match current {
         ParamValue::Int(v) => *v,
         _ => 0,
@@ -4421,27 +4602,29 @@ fn picker_node(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, nodes: &[(
         Some((id, name)) => format!("{name} (#{})", id.0),
         None => projekt_i18n::t!("param.input.missing", id = v),
     };
-    ui.label(&p.label);
+    label_param(ui, &p.label, false, ui.available_width());
     let mut x = current;
-    egui::ComboBox::from_id_salt(("node", &p.id)).selected_text(name(current)).width(ui.available_width() - 70.0).show_ui(ui, |ui| {
+    egui::ComboBox::from_id_salt(("node", &p.id)).selected_text(name(current)).width(ui.available_width() - theme::param_actions_width(actions)).show_ui(ui, |ui| {
         ui.selectable_value(&mut x, 0, name(0));
         for (id, n) in nodes {
             ui.selectable_value(&mut x, id.0 as i32, format!("{n} (#{})", id.0));
         }
     });
-    ui.add_space(4.0);
+    ui.add_space(theme::PARAM_ROW_GAP);
     (x != current).then_some(ParamValue::Int(x))
 }
 
-/// Collapsible groups of the parameters panel, in display order.
-const GROUPS: [&str; 3] = ["params", "resolution", "code"];
+/// Collapsible groups of the parameters panel, in display order: the code of a shader or a script
+/// first (its button would otherwise sit under all the settings), then the settings, then the
+/// resolution.
+const GROUPS: [&str; 3] = ["code", "params", "resolution"];
 
 /// Displayed title of a parameter group (see [`GROUPS`]).
 fn group_title(group: &str) -> String {
     match group {
         "resolution" => projekt_i18n::t!("panel.params.resolution"),
         "code" => projekt_i18n::t!("panel.params.code"),
-        _ => projekt_i18n::t!("panel.params.title"),
+        _ => projekt_i18n::t!("panel.params.group.settings"),
     }
 }
 
@@ -4460,7 +4643,10 @@ fn group_of(kind: &str, p: &ParamDef) -> &'static str {
 #[derive(Clone)]
 struct ChannelMenu {
     node: NodeId,
-    param: String,
+    /// Binding keys offered (a colour: its components and the whole), with their label.
+    keys: Vec<(String, String)>,
+    /// Key chosen (given at once when there is only one).
+    key: Option<String>,
     source: NodeId,
     channels: Vec<String>,
     pos: egui::Pos2,
@@ -4478,10 +4664,10 @@ fn drop_row(ui: &egui::Ui, node: NodeId, param: &str, rect: Rect) {
         let over = ctx.input(|i| i.pointer.latest_pos()).is_some_and(|p| rect.contains(p));
         let color = theme::MODULATION;
         ui.painter().rect(
-            rect.expand(2.0),
-            3.0,
+            rect.expand(theme::SPACE_2XS),
+            egui::CornerRadius::same(theme::RADIUS_SMALL),
             color.gamma_multiply(if over { 0.30 } else { 0.10 }),
-            egui::Stroke::new(if over { 2.0 } else { 1.0 }, color.gamma_multiply(if over { 1.0 } else { 0.5 })),
+            theme::stroke(if over { theme::STROKE_STRONG } else { theme::STROKE }, color.gamma_multiply(if over { 1.0 } else { 0.5 })),
             egui::StrokeKind::Outside,
         );
     }
@@ -4490,33 +4676,49 @@ fn drop_row(ui: &egui::Ui, node: NodeId, param: &str, rect: Rect) {
 
 /// Error or warning box of the panel: colored title and wrapped message.
 fn diagnostic(ui: &mut egui::Ui, title: &str, message: &str, color: Color32, text: Color32) {
-    egui::Frame::new()
-        .fill(color.gamma_multiply(0.16))
-        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.8)))
-        .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(8, 6))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new(title).strong().color(text));
-            ui.add(egui::Label::new(egui::RichText::new(message).monospace().color(text)).wrap());
-        });
+    theme::frame_diagnostic(color).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(egui::RichText::new(title).strong().color(text));
+        ui.add(egui::Label::new(egui::RichText::new(message).color(text)).wrap());
+    });
+    ui.add_space(theme::SPACE_S);
 }
 
-/// Label of a parameter. If it is modulated (bound to a channel), the modulation icon and the source
-/// are shown on the same line, in green.
-fn label_param(ui: &mut egui::Ui, label: &str, module: Option<&str>) {
-    match module {
-        Some(source) => {
-            ui.horizontal(|ui| {
-                theme::icon_modulation(ui, theme::MODULATION);
-                ui.label(egui::RichText::new(label).color(theme::MODULATION).strong());
-                ui.label(egui::RichText::new(format!("<- {source}")).small().color(theme::MODULATION));
-            });
-        }
-        None => {
-            ui.label(egui::RichText::new(label).color(theme::TEXT));
+/// Actions drawn at the end of a setting line, in the action column of the panel: `count`
+/// buttons or empty slots (every setting of a panel has the same count, so that the value
+/// column lines up), drawn by `draw`.
+struct Actions<'a> {
+    count: usize,
+    draw: &'a mut dyn FnMut(&mut egui::Ui),
+}
+
+impl Actions<'_> {
+    fn width(&self) -> f32 {
+        theme::param_actions_width(self.count)
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) {
+        if self.count > 0 {
+            (self.draw)(ui);
         }
     }
+}
+
+/// A setting without actions (multiple selection).
+fn no_action(_: &mut egui::Ui) {}
+
+/// Label of a setting: body text, wrapped within `width`, in the modulation colour (with its
+/// icon) when the setting is driven by a channel.
+fn label_param(ui: &mut egui::Ui, label: &str, modulated: bool, width: f32) {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(width);
+        ui.spacing_mut().item_spacing.x = theme::SPACE_S;
+        if modulated {
+            theme::icon_modulation(ui, theme::MODULATION);
+        }
+        let color = if modulated { theme::MODULATION } else { theme::TEXT };
+        ui.add(egui::Label::new(egui::RichText::new(label).color(color)).wrap());
+    });
 }
 
 /// Value change per point dragged in a numeric field, from the range of the parameter: fine
@@ -4528,26 +4730,51 @@ fn drag_speed(range: Option<(f32, f32)>) -> f64 {
     }
 }
 
+/// Decimals shown by the numeric field of a parameter: two for every parameter (fields of the
+/// panel read alike, and a field does not change look when its value becomes whole), more only
+/// when the value itself needs them (a typed 0.125 stays 0.125).
+fn decimals(value: f32) -> usize {
+    (MIN_DECIMALS..=MAX_DECIMALS)
+        .find(|d| {
+            let scaled = f64::from(value) * 10f64.powi(*d as i32);
+            // Tolerance: the precision of an f32 at this magnitude, never below 1e-3.
+            let tolerance = (scaled.abs() * f64::from(f32::EPSILON)).max(1e-3);
+            (scaled - scaled.round()).abs() < tolerance
+        })
+        .unwrap_or(MAX_DECIMALS)
+}
+
+/// Fewest and most decimals a numeric field of the panel shows.
+const MIN_DECIMALS: usize = 2;
+const MAX_DECIMALS: usize = 4;
+
+/// Suffix of a value: the unit after a space, glued for a degree sign.
+fn unit_suffix(unit: Option<&str>) -> String {
+    match unit {
+        Some("°") => "°".to_string(),
+        Some(u) => format!(" {u}"),
+        None => String::new(),
+    }
+}
+
 /// Precise numeric field of a parameter: typed with the keyboard or dragged (Shift: 10 times
-/// finer), with at least 3 decimals when the value is not a whole number.
+/// finer), with the decimals of [`decimals`].
 fn drag_float(value: &mut f32, range: Option<(f32, f32)>) -> egui::DragValue<'_> {
-    let decimals = if value.fract() == 0.0 { 0 } else { 3 };
-    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(decimals).max_decimals(6);
+    let d = decimals(*value);
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d);
     match range {
         Some((a, b)) => field.range(a..=b),
         None => field,
     }
 }
 
-/// Numeric fields of equal width across the line (Vec2, Vec3).
-fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>) -> bool {
+/// Numeric fields of equal width across `width` (Vec2, Vec3, points).
+fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>, width: f32) -> bool {
     let n = values.len() as f32;
-    let width = ((ui.available_width() - ui.spacing().item_spacing.x * (n - 1.0)) / n).max(40.0);
-    ui.horizontal(|ui| {
-        values
-            .iter_mut()
-            .map(|c| ui.add_sized([width, ui.spacing().interact_size.y], drag_float(c, range)).changed())
-            .fold(false, |a, b| a | b)
+    let field = ((width - theme::PARAM_GAP * (n - 1.0)) / n).max(theme::SPACE_2XL);
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        values.iter_mut().map(|c| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(c, range)).changed()).fold(false, |a, b| a | b)
     })
     .inner
 }
@@ -4555,10 +4782,10 @@ fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32
 /// List of points: count, collapsible table to edit each x / y, and a reset button. Returns the
 /// new list when something changed (a drag gives one change per frame, merged into a single
 /// undo step by the history). Graphical editing comes with the mapping mode.
-fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Option<(f32, f32)>) -> Option<ParamValue> {
+fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Option<(f32, f32)>, width: f32) -> Option<ParamValue> {
     let mut edited = points.to_vec();
     let mut changed = false;
-    ui.horizontal(|ui| {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.label(projekt_i18n::t!("param.points.count", n = points.len()));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let reset = ui.add_enabled(*points != *default_points(p), egui::Button::new(projekt_i18n::t!("param.points.reset")));
@@ -4568,13 +4795,15 @@ fn field_points(ui: &mut egui::Ui, p: &ParamDef, points: &[[f32; 2]], range: Opt
             }
         });
     });
-    egui::CollapsingHeader::new(projekt_i18n::t!("param.points.table")).id_salt(("points", &p.id)).show(ui, |ui| {
-        let row_height = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-        egui::ScrollArea::vertical().max_height(220.0).auto_shrink([false, true]).show_rows(ui, row_height, edited.len(), |ui, rows| {
+    theme::section(ui, ui.make_persistent_id(("points", &p.id)), &projekt_i18n::t!("param.points.table"), false, |ui| {
+        let row_height = theme::CONTROL_HEIGHT + ui.spacing().item_spacing.y;
+        let number = theme::SPACE_2XL;
+        egui::ScrollArea::vertical().max_height(row_height * 8.0).auto_shrink([false, true]).show_rows(ui, row_height, edited.len(), |ui, rows| {
             for i in rows {
                 ui.horizontal(|ui| {
-                    ui.label(format!("{}", i + 1));
-                    changed |= fields_numeric(ui, &mut edited[i], range);
+                    ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+                    ui.add_sized([number, theme::CONTROL_HEIGHT], egui::Label::new(egui::RichText::new(format!("{}", i + 1)).color(theme::TEXT_SOFT)));
+                    changed |= fields_numeric(ui, &mut edited[i], range, width - number - theme::PARAM_GAP);
                 });
             }
         });
@@ -4602,70 +4831,159 @@ fn relativize_value(p: &ParamDef, value: &mut ParamValue, project_folder: Option
 
 /// Field of a file or folder path, with its "Browse..." button; a font also has a button to go
 /// back to the built-in one (empty path). The field stays editable (typing, copy and paste).
-fn field_path(ui: &mut egui::Ui, p: &ParamDef, text: &mut String, browse: &mut bool) -> bool {
+fn field_path(ui: &mut egui::Ui, p: &ParamDef, text: &mut String, browse: &mut bool, width: f32) -> bool {
     let font = p.id == "font";
     let hint = match &p.path {
         Some(PathKind::Folder) => projekt_i18n::t!("file.dialog.choose_folder"),
         _ => projekt_i18n::t!("file.dialog.choose"),
     };
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(hint).clicked() {
-                *browse = true;
-            }
-            let mut reset = false;
-            if font {
-                let button = egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE);
-                reset = ui.add_enabled(!text.is_empty(), button).on_hover_text(projekt_i18n::t!("param.path.builtin_font_tooltip")).clicked();
-            }
-            let mut field = egui::TextEdit::singleline(text).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY);
-            if font {
-                field = field.hint_text(projekt_i18n::t!("param.path.builtin_font"));
-            }
-            let changed = ui.add(field).changed();
-            if reset {
-                text.clear();
-            }
-            changed || reset
-        })
-        .inner
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        if ui.button(projekt_i18n::t!("param.path.browse")).on_hover_text(hint).clicked() {
+            *browse = true;
+        }
+        let mut reset = false;
+        if font {
+            let button = egui::Button::new(egui_phosphor::regular::ARROW_COUNTER_CLOCKWISE);
+            reset = ui.add_enabled(!text.is_empty(), button).on_hover_text(projekt_i18n::t!("param.path.builtin_font_tooltip")).clicked();
+        }
+        let mut field = egui::TextEdit::singleline(text).margin(theme::FIELD_MARGIN).desired_width(f32::INFINITY);
+        if font {
+            field = field.hint_text(projekt_i18n::t!("param.path.builtin_font"));
+        }
+        let changed = ui.add(field).changed();
+        if reset {
+            text.clear();
+        }
+        changed || reset
     })
     .inner
 }
 
-/// Control of a parameter (label above, slider or field across the panel width).
-/// `module`: channel source if the parameter is modulated.
-/// `browse` becomes true if the user asks for the "Browse..." dialog (paths).
-fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: Option<&str>, browse: &mut bool) -> Option<ParamValue> {
-    let suffix = p.unit.as_ref().map(|u| format!(" {u}")).unwrap_or_default();
+/// Colour swatch of a parameter, the width of the value column, outlined so that a black or an
+/// empty colour stays visible on the panel.
+fn swatch(ui: &mut egui::Ui, value: &mut [f32; 4]) -> bool {
+    let r = ui
+        .scope(|ui| {
+            ui.spacing_mut().interact_size = vec2(theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT);
+            ui.color_edit_button_rgba_unmultiplied(value)
+        })
+        .inner;
+    ui.painter().rect_stroke(r.rect, egui::CornerRadius::same(theme::RADIUS_SMALL), theme::stroke(theme::STROKE, theme::BORDER_NODE), egui::StrokeKind::Inside);
+    r.changed()
+}
+
+/// Line of a setting: a control `control_width` wide, then the actions, both centred on the line.
+fn control_line<R>(ui: &mut egui::Ui, enabled: bool, actions: &mut Actions<'_>, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
+    let width = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        let r = ui
+            .allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(width);
+                ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+                ui.add_enabled_ui(enabled, |ui| control(ui, width)).inner
+            })
+            .inner;
+        actions.show(ui);
+        r
+    })
+    .inner
+}
+
+/// Second line of a setting (a field under its list): a control as wide as the one above, then
+/// empty slots in place of the actions, so that both right edges line up.
+fn field_line<R>(ui: &mut egui::Ui, actions: &Actions<'_>, control: impl FnOnce(&mut egui::Ui, f32) -> R) -> R {
+    let width = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        let r = ui
+            .allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_width(width);
+                control(ui, width)
+            })
+            .inner;
+        for _ in 0..actions.count {
+            theme::param_action_slot(ui);
+        }
+        r
+    })
+    .inner
+}
+
+/// Label line of a setting whose control has no line of its own (a table, a curve): the label,
+/// then the actions at the end of the line.
+fn label_line(ui: &mut egui::Ui, label: &str, modulated: bool, full: f32, actions: &mut Actions<'_>) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        label_param(ui, label, modulated, (full - theme::PARAM_GAP).max(0.0));
+        actions.show(ui);
+    });
+}
+
+/// A setting on one line: its label, its value in the value column, then its actions; its
+/// status (binding) below.
+fn inline_line(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+    full: f32,
+    actions: &mut Actions<'_>,
+    status: &mut dyn FnMut(&mut egui::Ui),
+    value: &mut dyn FnMut(&mut egui::Ui) -> bool,
+) -> bool {
+    let changed = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            label_param(ui, label, !enabled, full - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP);
+            let changed = ui.add_enabled_ui(enabled, |ui| value(ui)).inner;
+            actions.show(ui);
+            changed
+        })
+        .inner;
+    status(ui);
+    changed
+}
+
+/// Control of a parameter on the form grid of the panel (see `theme::PARAM_VALUE_WIDTH`):
+/// - slider settings (a number with a range): the label line, then the slider and the value
+///   column, then the actions;
+/// - a number without range, a colour: the label and the value (or the swatch) on one line;
+/// - a check box: one line; a list, fields, a path: the label line, then the control across the
+///   control width.
+///
+/// `enabled`: false when a channel drives the setting (its own value is then not edited).
+/// `status`: drawn under the label line (the binding of the setting). `browse` becomes true if
+/// the user asks for the "Browse..." dialog (paths).
+fn widget_param(
+    ui: &mut egui::Ui,
+    p: &ParamDef,
+    current: &ParamValue,
+    enabled: bool,
+    actions: &mut Actions<'_>,
+    status: &mut dyn FnMut(&mut egui::Ui),
+    browse: &mut bool,
+) -> Option<ParamValue> {
+    let suffix = unit_suffix(p.unit.as_deref());
     let range = p.min.zip(p.max);
-    if !matches!(current, ParamValue::Bool(_)) {
-        label_param(ui, &p.label, module);
-    }
-    // Wide slider: the remaining space minus the value field.
-    // The reserve follows the suffix length ("bpm", "s"): a field wider than expected
-    // would make the panel grow on every frame.
-    let width = (ui.available_width() - 90.0 - 7.0 * suffix.chars().count() as f32).max(80.0);
+    let modulated = !enabled;
+    let full = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
     let result = match current {
         ParamValue::Float(v) => {
             let mut x = *v;
             let changed = match range {
-                // Slider for the coarse setting, precise field on its right.
+                // Slider for the coarse setting, precise field in the value column.
                 Some((a, b)) => {
-                    let field_width = 72.0 + 7.0 * suffix.chars().count() as f32;
-                    ui.horizontal(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let size = [field_width, ui.spacing().interact_size.y];
-                            let field = ui.add_sized(size, drag_float(&mut x, range).suffix(suffix)).changed();
-                            ui.spacing_mut().slider_width = ui.available_width().max(60.0);
-                            let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
-                            field || slider
-                        })
-                        .inner
+                    label_param(ui, &p.label, modulated, full);
+                    status(ui);
+                    control_line(ui, enabled, actions, |ui, width| {
+                        ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
+                        let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
+                        let field = ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, range).suffix(suffix.as_str())).changed();
+                        field || slider
                     })
-                    .inner
                 }
-                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], drag_float(&mut x, None).suffix(suffix)).changed(),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, None).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Float(x))
         }
@@ -4673,60 +4991,95 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, module: O
             let mut x = *v;
             let text = |i: i32| p.choices.get(i as usize).cloned().unwrap_or_else(|| i.to_string());
             let mut change = false;
-            egui::ComboBox::from_id_salt(("choice", &p.id)).selected_text(text(x)).width(ui.available_width() - 8.0).show_ui(ui, |ui| {
-                for (i, label) in p.choices.iter().enumerate() {
-                    change |= ui.selectable_value(&mut x, i as i32, label).changed();
-                }
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            control_line(ui, enabled, actions, |ui, width| {
+                egui::ComboBox::from_id_salt(("choice", &p.id)).selected_text(text(x)).width(width).show_ui(ui, |ui| {
+                    for (i, label) in p.choices.iter().enumerate() {
+                        change |= ui.selectable_value(&mut x, i as i32, label).changed();
+                    }
+                });
             });
             change.then_some(ParamValue::Int(x))
         }
         ParamValue::Int(v) => {
             let mut x = *v;
-            let r = match range {
+            let changed = match range {
                 Some((a, b)) => {
-                    ui.spacing_mut().slider_width = width;
-                    ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).suffix(suffix))
+                    label_param(ui, &p.label, modulated, full);
+                    status(ui);
+                    control_line(ui, enabled, actions, |ui, width| {
+                        ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
+                        let slider = ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).show_value(false)).changed();
+                        let field = ui
+                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).suffix(suffix.as_str()))
+                            .changed();
+                        field || slider
+                    })
                 }
-                None => ui.add_sized([ui.available_width(), ui.spacing().interact_size.y], egui::DragValue::new(&mut x).suffix(suffix)),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).suffix(suffix.as_str())).changed()),
             };
-            r.changed().then_some(ParamValue::Int(x))
+            changed.then_some(ParamValue::Int(x))
         }
         ParamValue::Bool(v) => {
             let mut x = *v;
-            let text = match module {
-                Some(source) => format!("{}  (<- {source})", p.label),
-                None => p.label.clone(),
-            };
-            ui.checkbox(&mut x, text).changed().then_some(ParamValue::Bool(x))
+            let changed = control_line(ui, enabled, actions, |ui, _| ui.checkbox(&mut x, &p.label).changed());
+            status(ui);
+            changed.then_some(ParamValue::Bool(x))
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec2(x))
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            fields_numeric(ui, &mut x, range).then_some(ParamValue::Vec3(x))
+            label_param(ui, &p.label, modulated, full);
+            status(ui);
+            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Color(v) => {
             let mut x = *v;
-            ui.color_edit_button_rgba_unmultiplied(&mut x).changed().then_some(ParamValue::Color(x))
+            inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| swatch(ui, &mut x)).then_some(ParamValue::Color(x))
         }
-        ParamValue::Points(v) => field_points(ui, p, v, range),
+        ParamValue::Points(v) => {
+            label_line(ui, &p.label, modulated, full, actions);
+            status(ui);
+            ui.add_enabled_ui(enabled, |ui| field_points(ui, p, v, range, full)).inner
+        }
         ParamValue::Text(t) => {
             let mut x = t.clone();
+            if p.path.is_none() && p.id == "keys" {
+                label_line(ui, &p.label, modulated, full, actions);
+            } else {
+                label_param(ui, &p.label, modulated, full);
+            }
+            status(ui);
             if p.path.is_some() {
-                field_path(ui, p, &mut x, browse).then_some(ParamValue::Text(x))
+                control_line(ui, enabled, actions, |ui, width| field_path(ui, p, &mut x, browse, width)).then_some(ParamValue::Text(x))
             } else if p.id == "keys" {
                 // Keys of `channels.keyframes`: JSON text and its small curve editor.
-                let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
-                change |= crate::keyframes_editor::show(ui, &mut x);
+                let change = ui
+                    .add_enabled_ui(enabled, |ui| {
+                        ui.set_max_width(full);
+                        let mut change = ui.add(egui::TextEdit::multiline(&mut x).desired_rows(3).desired_width(f32::INFINITY).code_editor()).changed();
+                        change |= crate::keyframes_editor::show(ui, &mut x);
+                        change
+                    })
+                    .inner;
                 change.then_some(ParamValue::Text(x))
             } else {
-                ui.add(egui::TextEdit::singleline(&mut x).margin(crate::theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed().then_some(ParamValue::Text(x))
+                control_line(ui, enabled, actions, |ui, _| {
+                    // An infinite desired width fills the control; a finite one would be widened by
+                    // the field margins and make the panel grow on every frame.
+                    ui.add(egui::TextEdit::singleline(&mut x).margin(theme::FIELD_MARGIN).desired_width(f32::INFINITY)).changed()
+                })
+                .then_some(ParamValue::Text(x))
             }
         }
     };
-    ui.add_space(4.0);
+    ui.add_space(theme::PARAM_ROW_GAP);
     result
 }
 
@@ -4800,6 +5153,7 @@ fn choice_source_audio(
     mode: SourceMode,
     list: &[(String, DeviceKind)],
     ableton: &[(u8, String)],
+    width: f32,
 ) -> (Option<ChoiceAudio>, Rect) {
     let file = mode.file;
     let input_default = projekt_i18n::t!("param.audio.device.default_input");
@@ -4820,7 +5174,6 @@ fn choice_source_audio(
     // List entry that designates the value (old name included): the only one selected.
     let designated = input.as_deref().filter(|_| mode.device());
     let (outputs, inputs) = groups_source(list);
-    let width = (ui.available_width() - 8.0).max(80.0);
     let mut chosen = None;
     let list_displayed = egui::ComboBox::from_id_salt(("device", node.0)).selected_text(text).width(width).show_ui(ui, |ui| {
         ui.label(egui::RichText::new(projekt_i18n::t!("param.audio.source.output")).strong());
@@ -4868,6 +5221,70 @@ fn choice_source_audio(
 mod tests {
     use super::*;
     use projekt_graph::History;
+
+    #[test]
+    fn numeric_fields_show_two_decimals_and_more_only_when_needed() {
+        assert_eq!(decimals(1.0), 2);
+        assert_eq!(decimals(180.0), 2);
+        assert_eq!(decimals(0.6), 2);
+        assert_eq!(decimals(0.125), 3);
+        assert_eq!(decimals(0.0625), 4);
+        assert_eq!(decimals(1.0 / 3.0), MAX_DECIMALS);
+        // The precision of an f32 is not noise: 1000.1 stays at two decimals.
+        assert_eq!(decimals(1000.1), MIN_DECIMALS);
+        assert_eq!(decimals(250.5), MIN_DECIMALS);
+        assert_eq!(decimals(12345.6), MIN_DECIMALS);
+        assert_eq!(unit_suffix(Some("°")), "°");
+        assert_eq!(unit_suffix(Some("Hz")), " Hz");
+        assert_eq!(unit_suffix(None), "");
+    }
+
+    /// Runs `body` in one frame of a panel 300 points wide.
+    fn in_panel<R>(body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(300.0, 600.0))), ..Default::default() };
+        let mut body = Some(body);
+        let mut out = None;
+        let mut output = ctx.run_ui(input, |ui| out = body.take().map(|b| b(ui)));
+        output.textures_delta.clear();
+        out.unwrap()
+    }
+
+    #[test]
+    fn points_and_keys_settings_get_their_actions() {
+        for (id, value) in [("curve", ParamValue::Points(vec![[0.0, 0.0], [1.0, 1.0]])), ("keys", ParamValue::Text("[]".into()))] {
+            let mut p = ParamDef::new(id, value.clone());
+            p.label = "Réglage".into();
+            let mut drawn = 0;
+            let mut draw = |ui: &mut egui::Ui| {
+                drawn += 1;
+                theme::param_action_slot(ui);
+            };
+            let mut actions = Actions { count: 1, draw: &mut draw };
+            in_panel(|ui| widget_param(ui, &p, &value, true, &mut actions, &mut |_| {}, &mut false));
+            assert_eq!(drawn, 1, "{id}: the expose / hide action is drawn once");
+        }
+    }
+
+    #[test]
+    fn the_typing_field_under_a_list_ends_where_the_list_ends() {
+        let (list, field, panel) = in_panel(|ui| {
+            let mut draw = |ui: &mut egui::Ui| theme::param_action_slot(ui);
+            let mut actions = Actions { count: 2, draw: &mut draw };
+            let list = control_line(ui, true, &mut actions, |ui, width| ui.add_sized([width, theme::CONTROL_HEIGHT], egui::Button::new("liste")).rect);
+            let field = field_line(ui, &actions, |ui, width| ui.add_sized([width, theme::CONTROL_HEIGHT], egui::Button::new("champ")).rect);
+            (list, field, ui.max_rect())
+        });
+        assert!((list.right() - field.right()).abs() < 0.5, "{list:?} / {field:?}");
+        assert!(list.right() + theme::param_actions_width(2) <= panel.right() + 0.5, "the line stays in the panel");
+        assert!(field.top() >= list.bottom(), "the field is on its own line");
+    }
+
+    #[test]
+    fn the_action_column_is_as_wide_as_its_buttons() {
+        assert_eq!(theme::param_actions_width(0), 0.0);
+        assert_eq!(theme::param_actions_width(2), 2.0 * (theme::PARAM_ACTION + theme::PARAM_GAP));
+    }
 
     #[test]
     fn performance_view_locks_the_mapping_and_the_assistant() {

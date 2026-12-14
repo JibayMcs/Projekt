@@ -1,0 +1,17 @@
+# Parameters panel: a texture node with modulations (soleil), the channels node Transport Ableton,
+# the audio analysis node (selected from the tree: the nodes are small and close at this zoom),
+# then a multiple selection (Edit > Select all).
+project tests/fixtures/soleil.projekt
+wait 4
+click-node Couleurs du Soleil
+check-panel Couleurs du Soleil
+scroll W-150 H/2 10
+click-node Transport Ableton
+check-panel Transport Ableton
+key ctrl+e
+wait 1
+click-tree Analyse audio (sortie système)
+check-panel Analyse audio (sortie système)
+click-text Édition | 1
+click-text Tout sélectionner
+wait 1

@@ -1,7 +1,7 @@
 //! Live UI: toolbar (time, previews, output, transport, load), left panel (library and tree),
 //! drag and drop, wire menu and empty state.
 
-use egui::{Align, Layout, Sense, Shape, Stroke, StrokeKind};
+use egui::{Align, Layout, Sense, Stroke, StrokeKind};
 
 use super::*;
 use crate::help::{self, ChoiceEmpty};
@@ -24,134 +24,22 @@ pub(super) struct FilMenu {
     pub pos: Pos2,
 }
 
-#[derive(Clone, Copy)]
-enum Icon {
-    Playback,
-    Pause,
-    Fullscreen,
-    Windows,
-    Start,
-}
-
-/// Square button with a drawn icon (no dependency on a symbol font).
-fn button_icon(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    active: bool,
-    color_active: Color32,
-    help: &str,
-) -> egui::Response {
-    let (rect, rep) = ui.allocate_exact_size(vec2(30.0, 26.0), Sense::click());
-    let rep = rep.on_hover_text(help);
-    let activatable = ui.is_enabled();
-    let background = if active {
-        color_active.gamma_multiply(0.28)
-    } else if rep.hovered() && activatable {
-        Color32::from_rgb(58, 63, 76)
-    } else {
-        Color32::from_rgb(42, 45, 53)
-    };
-    let p = ui.painter();
-    p.rect_filled(rect, 5.0, background);
-    p.rect_stroke(
-        rect,
-        5.0,
-        Stroke::new(
-            1.0,
-            if active {
-                color_active.gamma_multiply(0.8)
-            } else if rep.hovered() && activatable {
-                theme::ACCENT
-            } else {
-                Color32::from_rgb(58, 62, 72)
-            },
-        ),
-        StrokeKind::Inside,
-    );
-    let c = rect.center();
-    let col = if !activatable {
-        theme::TEXT_SOFT.gamma_multiply(0.45)
-    } else if active {
-        color_active
-    } else {
-        theme::TEXT
-    };
-    match icon {
-        Icon::Playback => {
-            p.add(Shape::convex_polygon(
-                vec![
-                    c + vec2(-4.0, -6.5),
-                    c + vec2(-4.0, 6.5),
-                    c + vec2(6.5, 0.0),
-                ],
-                col,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Pause => {
-            for dx in [-5.0, 1.5] {
-                p.rect_filled(
-                    egui::Rect::from_min_size(c + vec2(dx, -6.0), vec2(3.5, 12.0)),
-                    1.0,
-                    col,
-                );
-            }
-        }
-        Icon::Start => {
-            p.rect_filled(
-                egui::Rect::from_min_size(c + vec2(-6.0, -6.0), vec2(2.5, 12.0)),
-                1.0,
-                col,
-            );
-            p.add(Shape::convex_polygon(
-                vec![c + vec2(6.0, -6.0), c + vec2(6.0, 6.0), c + vec2(-3.0, 0.0)],
-                col,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Fullscreen => {
-            let s = Stroke::new(1.8, col);
-            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let corner = c + vec2(sx * 6.5, sy * 5.5);
-                p.line_segment([corner, corner + vec2(-sx * 4.0, 0.0)], s);
-                p.line_segment([corner, corner + vec2(0.0, -sy * 4.0)], s);
-            }
-        }
-        Icon::Windows => {
-            let s = Stroke::new(1.5, col);
-            p.rect_stroke(
-                egui::Rect::from_min_size(c + vec2(-7.0, -6.0), vec2(10.0, 8.0)),
-                1.5,
-                s,
-                StrokeKind::Inside,
-            );
-            p.rect_stroke(
-                egui::Rect::from_min_size(c + vec2(-3.0, -2.0), vec2(10.0, 8.0)),
-                1.5,
-                s,
-                StrokeKind::Inside,
-            );
-        }
-    }
-    rep
-}
-
 /// `m:ss` time of a position in seconds.
 fn mmss(s: f32) -> String {
     let s = if s.is_finite() { s.max(0.0) } else { 0.0 } as u32;
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// Thin vertical separator between two toolbar groups.
-fn separator(ui: &mut egui::Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
-    ui.painter().line_segment(
-        [
-            rect.center_top() + vec2(0.0, 2.0),
-            rect.center_bottom() - vec2(0.0, 2.0),
-        ],
-        Stroke::new(1.0, theme::BORDER),
-    );
+/// Widths of the tool bar measured at the previous frame (egui temporary data), to decide whether
+/// the full row fits.
+#[derive(Clone, Copy, Default)]
+struct BarWidths {
+    /// Width of the left groups with the full preview selector and the slider at its minimum.
+    left_full: f32,
+    /// Width of the full (segmented) preview selector, once drawn.
+    previews_full: f32,
+    /// Width of the right group (performance view, load).
+    right: f32,
 }
 
 impl App {
@@ -188,158 +76,159 @@ impl App {
             .map_or(0.0, |(_, v)| *v)
     }
 
-    /// Toolbar under the menu: time, previews, output, transport, frame rate and load.
+    /// Toolbar under the menu: time, previews, frame rate, output, transport, then on the right
+    /// the performance view and the load. It never overflows the window: when the row does not
+    /// fit, the preview selector folds into a combo box and the audio player slider shrinks.
     pub(super) fn bar_tools(&mut self, ui: &mut egui::Ui) -> Vec<Act> {
         let mut actions = vec![];
         let mut mode = None;
-        ui.add_space(3.0);
+        let id = ui.scope_id().with("toolbar-widths");
+        let previous: BarWidths = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let mut measured = previous;
+        ui.add_space(theme::SPACE_2XS);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+            theme::bar_spacing(ui);
+            let row_left = ui.cursor().min.x;
+            // Room of the left groups once the right group (measured at the previous frame, its
+            // leading separator included) is placed.
+            let room_end = row_left + ui.available_width() - previous.right - theme::BAR_ITEM_GAP;
+            let compact = previous.left_full > room_end - row_left;
+
             // Project time.
             let paused = self.settings.clock.paused();
             let help = if paused { projekt_i18n::t!("toolbar.time.play.tooltip") } else { projekt_i18n::t!("toolbar.time.pause.tooltip") };
-            if button_icon(ui, if paused { Icon::Playback } else { Icon::Pause }, paused, theme::WARNING, &help).clicked() {
+            let glyph = if paused { egui_phosphor::regular::PLAY } else { egui_phosphor::regular::PAUSE };
+            if theme::bar_icon_button(ui, glyph, paused, &help).clicked() {
                 actions.push(Act::TogglePause);
             }
             let t = self.settings.clock.time(Instant::now());
             ui.label(RichText::new(format!("{}:{:04.1}", (t as u32) / 60, t % 60.0)).monospace().color(if paused { theme::WARNING } else { theme::TEXT }))
                 .on_hover_text(projekt_i18n::t!("toolbar.time.label.tooltip"));
-            separator(ui);
+            theme::bar_separator(ui);
 
-            // Preview mode.
-            ui.label(RichText::new(projekt_i18n::t!("toolbar.previews.label")).color(theme::TEXT_SOFT)).on_hover_text(projekt_i18n::t!("toolbar.previews.tooltip"));
-            egui::Frame::new().fill(theme::BACKGROUND_HOLLOW).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for m in PreviewMode::ALL {
-                    if ui.selectable_label(self.settings.mode == m, m.label()).on_hover_text(m.description()).clicked() {
-                        mode = Some(m);
+            // Preview mode: segmented when the bar has room, a combo box otherwise.
+            theme::bar_caption(ui, &projekt_i18n::t!("toolbar.previews.label"), &projekt_i18n::t!("toolbar.previews.tooltip"));
+            let previews_left = ui.cursor().min.x;
+            if compact {
+                egui::ComboBox::from_id_salt("preview_mode").selected_text(self.settings.mode.label()).show_ui(ui, |ui| {
+                    for m in PreviewMode::ALL {
+                        if ui.selectable_label(self.settings.mode == m, m.label()).on_hover_text(m.description()).clicked() {
+                            mode = Some(m);
+                        }
                     }
+                });
+            } else {
+                let choices: Vec<(String, String)> = PreviewMode::ALL.iter().map(|m| (m.label().to_string(), m.description().to_string())).collect();
+                let selected = PreviewMode::ALL.iter().position(|m| *m == self.settings.mode).unwrap_or(0);
+                if let Some(i) = theme::segmented(ui, &choices, selected) {
+                    mode = Some(PreviewMode::ALL[i]);
                 }
-            });
-            separator(ui);
+            }
+            let previews_now = ui.min_rect().right() - previews_left;
+            theme::bar_separator(ui);
 
             // Render frame rate limit (engine and outputs).
-            ui.label(RichText::new(projekt_i18n::t!("toolbar.frame_rate.label")).color(theme::TEXT_SOFT)).on_hover_text(
-                projekt_i18n::t!("toolbar.frame_rate.tooltip"),
-            );
-            egui::ComboBox::from_id_salt("frame_rate_limit").selected_text(self.limit_frame_rate.label()).width(104.0).show_ui(ui, |ui| {
+            theme::bar_caption(ui, &projekt_i18n::t!("toolbar.frame_rate.label"), &projekt_i18n::t!("toolbar.frame_rate.tooltip"));
+            egui::ComboBox::from_id_salt("frame_rate_limit").selected_text(self.limit_frame_rate.label()).show_ui(ui, |ui| {
                 for l in crate::frame_rate::FrameLimit::ALL {
                     ui.selectable_value(&mut self.limit_frame_rate, l, l.label());
                 }
             });
-            separator(ui);
+            theme::bar_separator(ui);
 
             // Output.
             let a_output = !self.nodes_output().is_empty();
             ui.add_enabled_ui(a_output, |ui| {
                 let help_full = if a_output { projekt_i18n::t!("toolbar.fullscreen.label") } else { projekt_i18n::t!("toolbar.output.no_screen_node") };
                 let full = self.outputs.values().any(|f| f.fullscreen);
-                if button_icon(ui, Icon::Fullscreen, full, theme::ACCENT, &help_full).clicked() {
+                if theme::bar_icon_button(ui, egui_phosphor::regular::CORNERS_OUT, full, &help_full).clicked() {
                     actions.push(Act::Fullscreen);
                 }
                 let help_windows = if a_output { projekt_i18n::t!("toolbar.output.open_windows") } else { projekt_i18n::t!("toolbar.output.no_screen_node") };
                 let open = self.outputs.values().any(|f| f.open);
-                if button_icon(ui, Icon::Windows, open, theme::ACCENT, &help_windows).clicked() {
+                if theme::bar_icon_button(ui, egui_phosphor::regular::BROWSERS, open, &help_windows).clicked() {
                     actions.push(Act::OpenOutputs);
                 }
             });
-            separator(ui);
+            theme::bar_separator(ui);
 
-            // Transport source.
+            // Transport source, then its state (Ableton) or its controls (audio player).
             let source = self.source_effective();
-            ui.label(RichText::new(projekt_i18n::t!("toolbar.transport.label")).color(theme::TEXT_SOFT)).on_hover_text(projekt_i18n::t!("toolbar.transport.source.tooltip"));
-            egui::Frame::new().fill(theme::BACKGROUND_HOLLOW).corner_radius(egui::CornerRadius::same(6)).inner_margin(egui::Margin::same(2)).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                for (s, t, help) in [
-                    (SourceTransport::Ableton, "Ableton".to_string(), projekt_i18n::t!("toolbar.transport.ableton.tooltip")),
-                    (SourceTransport::Audio, projekt_i18n::t!("toolbar.transport.audio_player.label"), projekt_i18n::t!("toolbar.transport.audio_player.tooltip")),
-                ] {
-                    if ui.selectable_label(source == s, t).on_hover_text(help).clicked() {
-                        self.source_transport = Some(s);
-                    }
+            theme::bar_caption(ui, &projekt_i18n::t!("toolbar.transport.label"), &projekt_i18n::t!("toolbar.transport.source.tooltip"));
+            let sources = [SourceTransport::Ableton, SourceTransport::Audio];
+            let choices = [
+                ("Ableton".to_string(), projekt_i18n::t!("toolbar.transport.ableton.tooltip")),
+                (projekt_i18n::t!("toolbar.transport.audio_player.label"), projekt_i18n::t!("toolbar.transport.audio_player.tooltip")),
+            ];
+            let selected = sources.iter().position(|s| *s == source).unwrap_or(0);
+            if let Some(i) = theme::segmented(ui, &choices, selected) {
+                self.source_transport = Some(sources[i]);
+            }
+            let slider_extra = match source {
+                SourceTransport::Ableton => {
+                    self.indicator_ableton(ui);
+                    0.0
                 }
-            });
-            match source {
-                SourceTransport::Ableton => self.indicator_ableton(ui),
-                SourceTransport::Audio => self.transport_audio(ui, &mut actions),
-            }
+                SourceTransport::Audio => self.transport_audio(ui, &mut actions, room_end),
+            };
+            let left_now = ui.min_rect().right() - row_left;
 
-            separator(ui);
-            // Performance view (F10): plays the set in place of the graph editor.
-            let tip = format!("{} (F10)", projekt_i18n::t!("perfview.toggle.tooltip"));
-            let button = egui::Button::new(RichText::new(egui_phosphor::regular::MONITOR_PLAY).size(16.0)).selected(self.performance.active);
-            if ui.add(button).on_hover_text(tip).clicked() {
-                self.performance.toggle(&mut self.panels);
-            }
-            // Frame rate and load, on the right.
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| self.indicator_load(ui));
+            // On the right: performance view (F10) and load.
+            let right = ui
+                .with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    theme::bar_spacing(ui);
+                    self.indicator_load(ui);
+                    theme::bar_separator(ui);
+                    let tip = format!("{} (F10)", projekt_i18n::t!("perfview.toggle.tooltip"));
+                    if theme::bar_icon_button(ui, egui_phosphor::regular::MONITOR_PLAY, self.performance.active, &tip).clicked() {
+                        self.performance.toggle(&mut self.panels);
+                    }
+                    theme::bar_separator(ui);
+                    ui.min_rect().width()
+                })
+                .inner;
+            let previews_full = if compact { previous.previews_full } else { previews_now };
+            measured = BarWidths { left_full: left_now - slider_extra - previews_now + previews_full, previews_full, right };
         });
-        ui.add_space(3.0);
+        ui.add_space(theme::SPACE_2XS);
+        ui.data_mut(|d| d.insert_temp(id, measured));
         if let Some(m) = mode {
             self.set_mode(m);
         }
         actions
     }
 
-    /// Play, pause, position and time of the project's audio player.
-    fn transport_audio(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Act>) {
+    /// Restart, play or pause, position and time of the project's audio player. The position
+    /// slider takes the room left before `room_end` (screen x), within its bounds. Returns how
+    /// much wider than its minimum the slider was drawn.
+    fn transport_audio(&mut self, ui: &mut egui::Ui, actions: &mut Vec<Act>, room_end: f32) -> f32 {
         let Some(n) = self.main_player() else {
             ui.label(RichText::new(projekt_i18n::t!("toolbar.audio.none.label")).color(theme::TEXT_SOFT))
                 .on_hover_text(projekt_i18n::t!("toolbar.audio.none.tooltip"));
-            return;
+            return 0.0;
         };
         let plays = self.channel_player(n, "playing") > 0.5;
-        let (pos, duration) = (
-            self.channel_player(n, "position"),
-            self.channel_player(n, "duration"),
-        );
-        let name = self
-            .project
-            .history
-            .graph()
-            .node(n)
-            .map(|x| x.name.clone())
-            .unwrap_or_default();
-        if button_icon(
-            ui,
-            Icon::Start,
-            false,
-            theme::ACCENT,
-            &projekt_i18n::t!("toolbar.audio.restart.tooltip"),
-        )
-        .clicked()
-        {
+        let (pos, duration) = (self.channel_player(n, "position"), self.channel_player(n, "duration"));
+        let name = self.project.history.graph().node(n).map(|x| x.name.clone()).unwrap_or_default();
+        if theme::bar_icon_button(ui, egui_phosphor::regular::SKIP_BACK, false, &projekt_i18n::t!("toolbar.audio.restart.tooltip")).clicked() {
             actions.push(Act::PlayerGo(n, 0.0));
         }
-        let help = if plays {
-            projekt_i18n::t!("toolbar.audio.pause.tooltip")
-        } else {
-            projekt_i18n::t!("toolbar.audio.play.tooltip")
-        };
-        if button_icon(
-            ui,
-            if plays { Icon::Pause } else { Icon::Playback },
-            plays,
-            theme::OK,
-            &help,
-        )
-        .clicked()
-        {
-            actions.push(if plays {
-                Act::PlayerPause(n)
-            } else {
-                Act::PlayerPlayback(n)
-            });
+        let help = if plays { projekt_i18n::t!("toolbar.audio.pause.tooltip") } else { projekt_i18n::t!("toolbar.audio.play.tooltip") };
+        let glyph = if plays { egui_phosphor::regular::PAUSE } else { egui_phosphor::regular::PLAY };
+        if theme::bar_icon_button(ui, glyph, plays, &help).clicked() {
+            actions.push(if plays { Act::PlayerPause(n) } else { Act::PlayerPlayback(n) });
         }
-        let mut value = self
-            .seek
-            .map_or(pos, |(_, v)| v)
-            .clamp(0.0, duration.max(0.001));
-        ui.spacing_mut().slider_width = 150.0;
-        let rep = ui.add_enabled(
-            duration > 0.0,
-            egui::Slider::new(&mut value, 0.0..=duration.max(0.001)).show_value(false),
-        );
+        let mut value = self.seek.map_or(pos, |(_, v)| v).clamp(0.0, duration.max(0.001));
+        let time = RichText::new(format!("{} / {}", mmss(value), mmss(duration))).monospace();
+        let time_width = egui::WidgetText::from(time.clone())
+            .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Monospace)
+            .size()
+            .x;
+        let gap = ui.spacing().item_spacing.x;
+        let free = room_end - ui.cursor().min.x - time_width - gap;
+        let width = free.clamp(theme::PLAYER_SLIDER_MIN, theme::PLAYER_SLIDER_MAX);
+        ui.spacing_mut().slider_width = width;
+        let rep = ui.add_enabled(duration > 0.0, egui::Slider::new(&mut value, 0.0..=duration.max(0.001)).show_value(false));
         let rep = rep.on_hover_text(projekt_i18n::t!("toolbar.audio.position.tooltip", name = name));
         if rep.dragged() {
             self.seek = Some((n, value));
@@ -347,11 +236,12 @@ impl App {
             actions.push(Act::PlayerGo(n, value));
             self.seek = None;
         }
-        ui.label(RichText::new(format!("{} / {}", mmss(value), mmss(duration))).monospace())
-            .on_hover_text(projekt_i18n::t!("toolbar.audio.position_duration.tooltip"));
+        ui.label(time).on_hover_text(projekt_i18n::t!("toolbar.audio.position_duration.tooltip"));
+        width - theme::PLAYER_SLIDER_MIN
     }
 
-    /// Frame rate (fps) and evaluation load (bar: share of the per-frame budget at 60 fps).
+    /// Frame rate (fps) and evaluation load (gauge: share of the per-frame budget at 60 fps).
+    /// Drawn in a right-to-left layout: the gauge is the rightmost item.
     fn indicator_load(&mut self, ui: &mut egui::Ui) {
         let color = if self.fps >= 50.0 {
             theme::OK
@@ -369,25 +259,16 @@ impl App {
             theme::ERROR_TEXT
         };
         let help = projekt_i18n::t!("toolbar.performance.tooltip", fps = format!("{:.0}", self.fps), ms = format!("{:.2}", self.time_rendered_ms));
-        let (area, rep) = ui.allocate_exact_size(vec2(58.0, 12.0), Sense::hover());
+        let (area, rep) = ui.allocate_exact_size(theme::LOAD_GAUGE, Sense::hover());
         rep.on_hover_text(help.clone());
-        ui.painter().rect_filled(area, 3.0, theme::BACKGROUND_HOLLOW);
-        ui.painter().rect_filled(
-            egui::Rect::from_min_size(
-                area.min,
-                vec2((area.width() * part).max(2.0), area.height()),
-            ),
-            3.0,
-            color_load,
-        );
-        ui.label(
-            RichText::new(format!("{:4.0} i/s", self.fps))
-                .monospace()
-                .color(color),
-        )
-        .on_hover_text(help);
-        let (badge, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
-        ui.painter().circle_filled(badge.center(), 4.0, color);
+        let radius = egui::CornerRadius::same(theme::RADIUS_SMALL);
+        ui.painter().rect_filled(area, radius, theme::BACKGROUND_HOLLOW);
+        // Under the height of the gauge, the rounded fill would read as a dot: only the track.
+        let fill = area.width() * part;
+        if fill >= area.height() {
+            ui.painter().rect_filled(egui::Rect::from_min_size(area.min, vec2(fill, area.height())), radius, color_load);
+        }
+        ui.label(RichText::new(format!("{:.0} i/s", self.fps)).monospace().color(color)).on_hover_text(help);
     }
 
     /// Left panel: Library and Tree tabs.
@@ -629,9 +510,9 @@ impl App {
                     egui::Id::unique("drop-zone"),
                 ))
                 .rect_stroke(
-                    self.rect_editor.shrink(3.0),
-                    6.0,
-                    Stroke::new(2.0, theme::ACCENT.gamma_multiply(0.8)),
+                    self.rect_editor.shrink(theme::SPACE_XS),
+                    theme::RADIUS,
+                    Stroke::new(theme::STROKE_STRONG, theme::ACCENT.gamma_multiply(0.8)),
                     StrokeKind::Inside,
                 );
             }
@@ -659,23 +540,24 @@ impl App {
             let area = self.rect_editor;
             painter.rect_filled(area, 0.0, Color32::from_black_alpha(120));
             painter.rect_stroke(
-                area.shrink(6.0),
-                8.0,
-                Stroke::new(2.0, theme::ACCENT),
+                area.shrink(theme::SPACE_S),
+                theme::RADIUS_LARGE,
+                Stroke::new(theme::STROKE_STRONG, theme::ACCENT),
                 StrokeKind::Inside,
             );
+            // Title above the centre, summary below, a block gap apart.
             painter.text(
-                area.center() - vec2(0.0, 14.0),
-                egui::Align2::CENTER_CENTER,
+                area.center() - vec2(0.0, theme::SPACE_XL),
+                egui::Align2::CENTER_BOTTOM,
                 projekt_i18n::t!("editor.drop.hint"),
-                egui::FontId::proportional(22.0),
+                egui::FontId::proportional(theme::TEXT_TITLE),
                 theme::TEXT_HEADER,
             );
             painter.text(
-                area.center() + vec2(0.0, 18.0),
-                egui::Align2::CENTER_CENTER,
+                area.center() + vec2(0.0, theme::SPACE_XL),
+                egui::Align2::CENTER_TOP,
                 drop::summary(&hovered),
-                egui::FontId::proportional(14.0),
+                egui::FontId::proportional(theme::TEXT_BODY),
                 theme::TEXT_SOFT,
             );
         }
@@ -778,10 +660,12 @@ impl App {
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                egui::Frame::menu(ui.style()).show(ui, |ui| {
-                    ui.set_min_width(200.0);
-                    ui.label(RichText::new(theme::truncate(&title, 34)).strong());
-                    ui.label(RichText::new(detail).small().color(theme::TEXT_SOFT));
+                theme::frame_popup().show(ui, |ui| {
+                    theme::menu_padding(ui);
+                    ui.set_max_width(theme::WIRE_MENU_WIDTH);
+                    // Title and ends aligned on the text of the entries below.
+                    theme::menu_indented(ui, |ui| ui.add(egui::Label::new(RichText::new(title).strong()).truncate()));
+                    theme::menu_note(ui, &detail);
                     ui.separator();
                     ui.with_layout(Layout::top_down_justified(Align::LEFT), |ui| {
                         if ui

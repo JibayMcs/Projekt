@@ -56,8 +56,6 @@ const SPEED_STEP: f32 = 1.25;
 const SPEED_RANGE: (f32, f32) = (0.01, 500.0);
 /// Wheel notches closer than this (seconds) belong to the same gesture.
 const WHEEL_BURST: f64 = 0.4;
-/// Width of the side column (viewpoints, keys).
-const SIDE_WIDTH: f32 = 250.0;
 /// Points of a wheel movement given in points, per notch.
 const POINTS_PER_NOTCH: f32 = 50.0;
 
@@ -75,7 +73,7 @@ pub fn open_button(ui: &mut Ui, framing: &mut Framing, kind: &str, node: NodeId)
     if ui.button(label).on_hover_text(projekt_i18n::t!("framing.open_tooltip")).clicked() {
         framing.open(node);
     }
-    ui.add_space(4.0);
+    ui.add_space(theme::SPACE_XS);
 }
 
 /// Clock showing the project time `t` at `now`, paused or not.
@@ -483,15 +481,22 @@ impl Framing {
         let mut errors = Vec::new();
         let mut open = true;
         let name = env.history.graph().node(state.opened).map(|n| n.name.clone()).unwrap_or_default();
+        // Placed like every floating window: inside the work area (never over the bars), centred
+        // at first, at most the size of the area; maximized, it takes the whole work area.
+        let area = theme::work_area(ctx);
         let mut window = egui::Window::new(projekt_i18n::t!("framing.title", name = name))
             .id(Id::unique("framing_window"))
+            .frame(theme::frame_window())
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .min_size([520.0, 360.0])
-            .default_size([1000.0, 640.0]);
+            .constrain_to(area)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(area.center())
+            .min_size(theme::FRAMING_MIN_SIZE.min(area.size()))
+            .default_size(theme::FRAMING_SIZE.min(area.size()));
         if state.maximized {
-            window = window.fixed_rect(ctx.content_rect().shrink(6.0));
+            window = window.fixed_rect(area);
         }
         window.show(ctx, |ui| {
             let mut frame = Frame { state: &mut state, target, env, gesture: &mut self.gesture, errors: &mut errors };
@@ -539,6 +544,22 @@ struct Frame<'a, 'e> {
 /// Label of a camera parameter, from the node kind.
 fn param_label(kind: &str, param: &str) -> String {
     registry().get(kind).and_then(|d| d.param(param)).map_or_else(|| param.to_string(), |p| p.label.clone())
+}
+
+/// Short label of a camera parameter in the framing toolbar (the long one, with its range, is the
+/// tooltip): the row stays on one or two lines.
+fn short_label(param: &str) -> String {
+    match param {
+        "azimuth" => projekt_i18n::t!("framing.param.azimuth"),
+        "elevation" => projekt_i18n::t!("framing.param.elevation"),
+        "distance" => projekt_i18n::t!("framing.param.distance"),
+        "fov" => projekt_i18n::t!("framing.param.fov"),
+        "roll" => projekt_i18n::t!("framing.param.roll"),
+        "target_x" => projekt_i18n::t!("framing.param.target_x"),
+        "target_y" => projekt_i18n::t!("framing.param.target_y"),
+        "target_z" => projekt_i18n::t!("framing.param.target_z"),
+        other => other.to_string(),
+    }
 }
 
 impl Frame<'_, '_> {
@@ -631,9 +652,15 @@ impl Frame<'_, '_> {
 
         self.toolbar(ui, &mut s);
         self.notices(ui, driven);
+        // The view on the left, the side column on the right, and under the view the reminder of
+        // the controls, wrapped to its width (never over the image, never cut).
         let area = ui.available_rect_before_wrap();
-        let view = Rect::from_min_max(area.min, pos2((area.max.x - SIDE_WIDTH - 8.0).max(area.min.x + 100.0), area.max.y));
-        let side = Rect::from_min_max(pos2(view.max.x + 8.0, area.min.y), area.max);
+        let side_width = theme::FRAMING_SIDE_WIDTH.min(area.width() / 2.0);
+        let left = Rect::from_min_max(area.min, pos2(area.max.x - side_width - theme::GUTTER, area.max.y));
+        let side = Rect::from_min_max(pos2(left.max.x + theme::GUTTER, area.min.y), area.max);
+        let hint = ui.painter().layout(projekt_i18n::t!("framing.hint"), egui::FontId::proportional(theme::TEXT_SMALL), theme::TEXT_SOFT, left.width());
+        let view = Rect::from_min_max(left.min, pos2(left.max.x, (left.max.y - hint.size().y - theme::SPACE_XS).max(left.min.y)));
+        ui.painter().galley(pos2(left.min.x, view.max.y + theme::SPACE_XS), hint, theme::TEXT_SOFT);
         ui.allocate_rect(area, Sense::hover());
 
         // The view: image of the render node and navigation.
@@ -665,13 +692,8 @@ impl Frame<'_, '_> {
         self.keyboard(&ctx, &response, &input);
         self.flight_cursor(&ctx);
         if self.state.nav.flying {
-            ui.painter().text(
-                view.left_top() + vec2(10.0, 10.0),
-                egui::Align2::LEFT_TOP,
-                projekt_i18n::t!("framing.flying", speed = format!("{:.2}", self.state.nav.speed)),
-                egui::FontId::proportional(14.0),
-                Color32::WHITE,
-            );
+            let text = projekt_i18n::t!("framing.flying", speed = format!("{:.2}", self.state.nav.speed));
+            theme::paint_overlay(&ui.painter_at(view), view.left_top() + vec2(theme::SPACE_M, theme::SPACE_M), view.width() - 2.0 * theme::SPACE_M, &[(text, theme::TEXT)]);
         }
         if step.active || self.state.captures {
             ctx.request_repaint();
@@ -681,7 +703,6 @@ impl Frame<'_, '_> {
         let mut side_ui = ui.new_child(UiBuilder::new().max_rect(side));
         egui::ScrollArea::vertical().id_salt("framing_side").show(&mut side_ui, |ui| {
             self.views(ui, &mut s, now);
-            ui.separator();
             self.key_list(ui, &s, &keys);
         });
 
@@ -721,10 +742,15 @@ impl Frame<'_, '_> {
         });
         ui.horizontal_wrapped(|ui| {
             let bound = target::bound_params(self.graph(), self.target.write);
+            // A short label and its value, kept together when the row wraps; the long label of
+            // the parameter (with its range) is in the tooltip. Every value has the same width.
             let field = |ui: &mut Ui, name: &str, v: &mut f32, speed: f64, range: (f32, f32), suffix: &str| {
-                ui.label(param_label(&kind, name));
-                let w = egui::DragValue::new(v).speed(speed).range(range.0..=range.1).min_decimals(2).max_decimals(4).suffix(suffix);
-                ui.add_enabled(!bound.contains(&name), w).on_hover_text(projekt_i18n::t!("framing.fine_tooltip"));
+                ui.horizontal(|ui| {
+                    let tip = format!("{}\n{}", param_label(&kind, name), projekt_i18n::t!("framing.fine_tooltip"));
+                    ui.label(short_label(name)).on_hover_text(&tip);
+                    let w = egui::DragValue::new(v).speed(speed).range(range.0..=range.1).min_decimals(2).max_decimals(4).suffix(suffix);
+                    ui.add_enabled_ui(!bound.contains(&name), |ui| ui.add_sized([theme::FIELD_NUMBER_WIDTH, theme::CONTROL_HEIGHT], w)).inner.on_hover_text(&tip);
+                });
             };
             field(ui, "azimuth", &mut s.azimuth, 0.2, (-360.0, 360.0), "°");
             field(ui, "elevation", &mut s.elevation, 0.2, (-camera::ELEVATION_LIMIT, camera::ELEVATION_LIMIT), "°");
@@ -769,28 +795,19 @@ impl Frame<'_, '_> {
 
     fn paint_view(&self, ui: &Ui, view: Rect) {
         let painter = ui.painter_at(view);
-        painter.rect_filled(view, 0.0, Color32::BLACK);
-        let message = |text: String| {
-            painter.text(view.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(14.0), Color32::GRAY);
-        };
         let Some(render) = self.target.render else {
-            message(projekt_i18n::t!("framing.no_render"));
+            theme::paint_image_fit(&painter, view, 0.0, 0.0, None, &projekt_i18n::t!("framing.no_render"));
             return;
         };
+        // The image of the render node at the aspect ratio of the project, on neutral bands.
         let [w, h] = self.graph().resolution();
-        let rect = crate::previews::fit_preview(view, (w > 0).then(|| h as f32 / w as f32));
-        match (self.env.texture)(render) {
-            Some(t) => {
-                painter.image(t, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            }
-            None => message(projekt_i18n::t!("framing.no_image")),
-        }
+        let ratio = if h > 0 { w as f32 / h as f32 } else { 0.0 };
+        let rect = theme::paint_image_fit(&painter, view, 0.0, ratio, (self.env.texture)(render), &projekt_i18n::t!("framing.no_image"));
         // Centre mark: the target.
         let c = rect.center();
-        let stroke = egui::Stroke::new(1.0, Color32::from_white_alpha(90));
-        painter.line_segment([c - vec2(6.0, 0.0), c + vec2(6.0, 0.0)], stroke);
-        painter.line_segment([c - vec2(0.0, 6.0), c + vec2(0.0, 6.0)], stroke);
-        painter.text(view.left_bottom() + vec2(8.0, -6.0), egui::Align2::LEFT_BOTTOM, projekt_i18n::t!("framing.hint"), egui::FontId::proportional(12.0), Color32::from_white_alpha(150));
+        let stroke = egui::Stroke::new(theme::STROKE, Color32::from_white_alpha(90));
+        painter.line_segment([c - vec2(theme::SPACE_S, 0.0), c + vec2(theme::SPACE_S, 0.0)], stroke);
+        painter.line_segment([c - vec2(0.0, theme::SPACE_S), c + vec2(0.0, theme::SPACE_S)], stroke);
     }
 
     /// The view takes the keyboard while the pointer is over it or during a gesture, and gives
@@ -844,7 +861,7 @@ impl Frame<'_, '_> {
     }
 
     fn views(&mut self, ui: &mut Ui, s: &mut CameraSettings, now: f64) {
-        ui.label(RichText::new(projekt_i18n::t!("framing.views")).strong());
+        theme::window_section(ui, &projekt_i18n::t!("framing.views"), true);
         let mut views = match target::read_views(self.graph(), self.target.write) {
             Ok(v) => v,
             Err(e) => {
@@ -852,9 +869,10 @@ impl Frame<'_, '_> {
                 return;
             }
         };
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.state.view_name).hint_text(projekt_i18n::t!("framing.view_name")).desired_width(130.0));
-            if ui.button(projekt_i18n::t!("framing.view_save")).clicked() {
+        theme::row_from_right(ui, |ui| {
+            let save = ui.button(projekt_i18n::t!("framing.view_save"));
+            ui.add(egui::TextEdit::singleline(&mut self.state.view_name).hint_text(projekt_i18n::t!("framing.view_name")).desired_width(ui.available_width()));
+            if save.clicked() {
                 let mut name = self.state.view_name.trim().to_string();
                 if name.is_empty() {
                     name = projekt_i18n::t!("framing.view_default_name", n = views.len() + 1);
@@ -866,7 +884,7 @@ impl Frame<'_, '_> {
             }
         });
         if views.is_empty() {
-            ui.weak(projekt_i18n::t!("framing.views_empty"));
+            theme::window_note(ui, &projekt_i18n::t!("framing.views_empty"));
             return;
         }
         let mut change: Option<Vec<projekt_graph::camera::CameraView>> = None;
@@ -874,7 +892,7 @@ impl Frame<'_, '_> {
             ui.horizontal(|ui| {
                 let renaming = self.state.renaming.as_ref().filter(|(at, _)| *at == i).map(|(_, t)| t.clone());
                 if let Some(mut text) = renaming {
-                    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(140.0));
+                    let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(ui.available_width()));
                     if r.lost_focus() {
                         let mut copy = views.clone();
                         if ui.input(|i| i.key_pressed(Key::Enter)) && rename_view(&mut copy, i, &text) {
@@ -914,7 +932,7 @@ impl Frame<'_, '_> {
     }
 
     fn key_list(&mut self, ui: &mut Ui, s: &CameraSettings, keys: &[projekt_graph::camera::CameraKey]) {
-        ui.label(RichText::new(projekt_i18n::t!("framing.keys")).strong());
+        theme::window_section(ui, &projekt_i18n::t!("framing.keys"), false);
         let time = f64::from(self.env.time);
         let time_text = format!("{time:.2}");
         let add = ui
@@ -949,7 +967,7 @@ impl Frame<'_, '_> {
             });
         }
         if keys.is_empty() {
-            ui.weak(projekt_i18n::t!("framing.keys_empty"));
+            theme::window_note(ui, &projekt_i18n::t!("framing.keys_empty"));
             return;
         }
         let mut remove = None;

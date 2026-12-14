@@ -1,0 +1,8 @@
+# Node editor: the Ableton pendulums project (wide graph, Ableton category headers and channel
+# previews), framed then zoomed in on a node with many ports.
+project tests/fixtures/pendules-ableton.projekt
+wait 4
+move W/2 H/2
+key Home
+wait 1
+zoom-node Composite | 2

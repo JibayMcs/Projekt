@@ -1,0 +1,20 @@
+# Bars: the tool bar with the Ableton transport, then the audio player transport (its controls
+# replace the Ableton state), then the preview modes and the pause.
+# The preview selector is segmented at 1600x900 and folds into a combo box at 1280x720: each
+# choice is clicked twice, the first click opens the combo box (or does nothing on the segmented
+# control, the choice being already selected), the second picks the next choice.
+project tests/fixtures/scene-3d-audio.projekt
+wait 3
+click-text Ableton | 1
+wait 1
+click-text Lecteur audio | 1
+wait 1.5
+click-text Au survol
+click-text Figés
+click-text Figés
+click-text Tous en temps réel
+click-text Tous en temps réel
+click-text Au survol
+key space
+wait 1
+key space

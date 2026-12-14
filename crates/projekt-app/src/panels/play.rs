@@ -159,8 +159,8 @@ pub fn accent_of(w: &Widget, r: &Resolved) -> Color32 {
     }
 }
 
-/// Smallest font size (points) a label is shrunk to before it wraps.
-pub const MIN_FONT: f32 = 9.5;
+/// Smallest font size (points) of a label: the smallest readable size of the chart.
+pub const MIN_FONT: f32 = theme::TEXT_MIN;
 
 /// A label fitted to a width.
 #[derive(Debug, Clone, PartialEq)]
@@ -292,12 +292,77 @@ pub fn cue_texts(go: bool, current: Option<usize>, names: &[String]) -> CueTexts
     CueTexts { name, position }
 }
 
-/// Title of a GO or back button: its glyph and the widget's own name, fitted to `area` as
-/// [`face_label`] would; the bare glyph only when the name does not fit even at the smallest size.
-pub fn cue_button_title(glyph: &str, caption: &str, area: Rect, size: f32, measure: &dyn Fn(&str, f32) -> f32) -> String {
+/// Height of a line of text, as a factor of its font size.
+pub const LINE: f32 = 1.25;
+
+/// Fits `text` in a box of `width` x `height`, trying the font sizes of `sizes` (largest first,
+/// sizes of the chart only): one line at the largest size that fits, else, when `max_lines`
+/// allows it and the box is tall enough, two balanced lines; only as a last resort cut with an ellipsis at the smallest size.
+/// `measure` gives the width of a text at a font size.
+pub fn fit_steps(text: &str, width: f32, height: f32, sizes: &[f32], max_lines: usize, measure: &dyn Fn(&str, f32) -> f32) -> Fitted {
+    let text = text.trim();
+    let smallest = sizes.iter().copied().fold(f32::INFINITY, f32::min);
+    let smallest = if smallest.is_finite() { smallest } else { theme::TEXT_MIN };
+    // One line at any size first (it reads best), then two lines.
+    for &size in sizes {
+        if (size * LINE <= height || size <= smallest) && measure(text, size) <= width {
+            return Fitted { text: text.to_string(), size, lines: 1, truncated: false };
+        }
+    }
+    for &size in sizes {
+        if max_lines >= 2 && 2.0 * size * LINE <= height {
+            let lines = wrap_two(text, size, measure);
+            if lines.len() == 2 && lines.iter().all(|l| measure(l, size) <= width) {
+                return Fitted { text: lines.join("\n"), size, lines: 2, truncated: false };
+            }
+        }
+    }
+    let cut = truncate_to(text, width, smallest, measure);
+    Fitted { truncated: cut != text, text: cut, size: smallest, lines: 1 }
+}
+
+/// Key of a cached [`fit_steps`].
+#[derive(Hash, PartialEq, Eq)]
+struct StepsKey {
+    text: String,
+    width: u32,
+    height: u32,
+    sizes: Vec<u32>,
+    max_lines: usize,
+}
+
+thread_local! {
+    static STEPS_CACHE: RefCell<HashMap<StepsKey, Fitted>> = RefCell::new(HashMap::new());
+}
+
+/// [`fit_steps`] remembered by its arguments: a caption is measured once, not at each frame.
+pub fn fit_steps_cached(text: &str, width: f32, height: f32, sizes: &[f32], max_lines: usize, measure: &dyn Fn(&str, f32) -> f32) -> Fitted {
+    let key = StepsKey { text: text.to_string(), width: width.to_bits(), height: height.to_bits(), sizes: sizes.iter().map(|s| s.to_bits()).collect(), max_lines };
+    STEPS_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(found) = cache.get(&key) {
+            return found.clone();
+        }
+        let fitted = fit_steps(text, width, height, sizes, max_lines, measure);
+        if cache.len() >= FIT_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(key, fitted.clone());
+        fitted
+    })
+}
+
+/// The sizes of `all` not larger than `cap` (the size the whole panel agreed on), largest first.
+pub fn sizes_up_to(all: &[f32], cap: f32) -> Vec<f32> {
+    let kept: Vec<f32> = all.iter().copied().filter(|s| *s <= cap + 1e-3).collect();
+    if kept.is_empty() { all.last().copied().into_iter().collect() } else { kept }
+}
+
+/// Title of a GO or back button: its glyph and the widget's own name, fitted to `area` with the
+/// font sizes `sizes`; the bare glyph only when the name does not fit even at the smallest size.
+pub fn cue_button_title(glyph: &str, caption: &str, area: Rect, sizes: &[f32], measure: &dyn Fn(&str, f32) -> f32) -> String {
     let title = format!("{glyph} {caption}");
-    let (width, ideal, lines) = face_fit(area, size);
-    if fit_label_cached(&title, width, area.height(), ideal, MIN_FONT, lines, measure).truncated { glyph.to_string() } else { title }
+    if fit_steps_cached(&title, area.width(), area.height(), sizes, 2, measure).truncated { glyph.to_string() } else { title }
 }
 
 /// Legend kept on a widget whose target is gone or not chosen, next to the warning: its caption,
@@ -331,6 +396,22 @@ pub enum Outcome {
     Fire,
 }
 
+/// Font sizes shared by the widgets of a panel: two widgets of the same role write their names at
+/// the same size (see [`panel_text`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextSizes {
+    /// Name written on a face (pad, button, toggle, GO, back).
+    pub face: f32,
+    /// Header of a fader, a knob, an XY pad.
+    pub header: f32,
+}
+
+impl Default for TextSizes {
+    fn default() -> Self {
+        Self { face: theme::FACE_TEXT[0], header: theme::HEADER_TEXT[0] }
+    }
+}
+
 /// What the window gives a widget to draw.
 pub struct Draw<'a> {
     pub w: &'a Widget,
@@ -344,6 +425,112 @@ pub struct Draw<'a> {
     pub cue_names: &'a [String],
     /// Shift held: fine adjustment.
     pub fine: bool,
+    /// Font sizes of the panel.
+    pub text: TextSizes,
+}
+
+/// True for the widgets whose face is the cell itself, their name written on it.
+pub fn is_face(kind: WidgetKind) -> bool {
+    matches!(kind, WidgetKind::Button | WidgetKind::Toggle | WidgetKind::PresetPad | WidgetKind::CueGo | WidgetKind::CueBack)
+}
+
+/// True for the widgets that carry their name in a header above their control.
+pub fn is_headed(kind: WidgetKind) -> bool {
+    matches!(kind, WidgetKind::Fader | WidgetKind::FaderHorizontal | WidgetKind::Knob | WidgetKind::Xy)
+}
+
+/// Height of one line of small text and the gap before it, under the name of a face.
+fn small_line() -> f32 {
+    theme::TEXT_SMALL * LINE + theme::SPACE_2XS
+}
+
+/// The texts of a face: its name, then the smaller lines under it (state of a toggle; cue and
+/// position of GO and back), before fitting.
+fn face_texts(w: &Widget, r: &Resolved, cues: CueStatus, cue_names: &[String], on: bool) -> (String, Vec<String>) {
+    let name = caption(w, r);
+    match w.kind {
+        WidgetKind::Toggle => (name, vec![if on { t!("panels.widget.on") } else { t!("panels.widget.off") }]),
+        WidgetKind::CueGo | WidgetKind::CueBack => {
+            let go = w.kind == WidgetKind::CueGo;
+            let texts = cue_texts(go, cues.current, cue_names);
+            let glyph = if go { egui_phosphor::regular::PLAY } else { egui_phosphor::regular::SKIP_BACK };
+            (format!("{glyph} {name}"), std::iter::once(texts.name).chain(texts.position).collect())
+        }
+        _ => (name, Vec::new()),
+    }
+}
+
+/// How the texts of a face are laid out in its inner area.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FaceLayout {
+    /// The name, fitted.
+    pub name: Fitted,
+    /// The small lines kept under it, in order.
+    pub small: Vec<String>,
+    /// The small lines left out (no room): they go to the tooltip.
+    pub dropped: Vec<String>,
+}
+
+/// Lays out a face: the name first (it keeps its room, at the largest size of `sizes` it fits),
+/// then as many of the `small` lines as the height leaves, never cut: a line too wide or without
+/// room is left out (and given to the tooltip). A GO or back whose name does not fit even alone
+/// shows its bare `glyph`.
+pub fn face_layout(name: &str, glyph: Option<&str>, small: &[String], inner: Rect, sizes: &[f32], measure: &dyn Fn(&str, f32) -> f32) -> FaceLayout {
+    let (fitting, mut dropped): (Vec<String>, Vec<String>) = small.iter().cloned().partition(|l| measure(l, theme::TEXT_SMALL) <= inner.width());
+    let smallest = sizes.iter().copied().fold(f32::INFINITY, f32::min);
+    for k in (0..=fitting.len()).rev() {
+        let height = inner.height() - k as f32 * small_line();
+        if k > 0 && height < smallest * LINE {
+            continue;
+        }
+        let f = fit_steps_cached(name, inner.width(), height, sizes, 2, measure);
+        if !f.truncated || k == 0 {
+            let (kept, rest) = fitting.split_at(k);
+            dropped.extend(rest.iter().cloned());
+            let name = match glyph {
+                Some(g) if f.truncated => fit_steps_cached(g, inner.width(), height, sizes, 1, measure),
+                _ => f,
+            };
+            return FaceLayout { name, small: kept.to_vec(), dropped };
+        }
+    }
+    unreachable!("k == 0 always returns")
+}
+
+/// Font size the name of a face widget takes in `rect` on its own (before the panel agrees on one).
+pub fn face_size(w: &Widget, r: &Resolved, rect: Rect, cues: CueStatus, cue_names: &[String], measure: &dyn Fn(&str, f32) -> f32) -> f32 {
+    let (name, small) = face_texts(w, r, cues, cue_names, false);
+    face_layout(&name, face_glyph(w.kind), &small, rect.shrink(theme::CELL_PADDING), &theme::FACE_TEXT, measure).name.size
+}
+
+/// Glyph of a GO or back button (shown alone when its name does not fit).
+fn face_glyph(kind: WidgetKind) -> Option<&'static str> {
+    match kind {
+        WidgetKind::CueGo => Some(egui_phosphor::regular::PLAY),
+        WidgetKind::CueBack => Some(egui_phosphor::regular::SKIP_BACK),
+        _ => None,
+    }
+}
+
+/// Font size the header of a headed widget takes in `rect` on its own.
+pub fn header_size(w: &Widget, r: &Resolved, rect: Rect, measure: &dyn Fn(&str, f32) -> f32) -> f32 {
+    let inner = rect.shrink(theme::CELL_PADDING);
+    let room = if r.param.as_ref().is_some_and(|p| p.bound) { theme::TEXT_BODY + theme::SPACE_XS } else { 0.0 };
+    fit_steps_cached(&caption(w, r), inner.width() - 2.0 * room, inner.height(), &theme::HEADER_TEXT, 1, measure).size
+}
+
+/// The sizes a panel writes its names at: the smallest of what each widget would take alone, per
+/// role, so that a long name does not make one pad smaller than its neighbours by accident.
+pub fn panel_text(sizes: impl Iterator<Item = (WidgetKind, f32)>) -> TextSizes {
+    let mut text = TextSizes::default();
+    for (kind, size) in sizes {
+        if is_face(kind) {
+            text.face = text.face.min(size);
+        } else if is_headed(kind) {
+            text.header = text.header.min(size);
+        }
+    }
+    text
 }
 
 /// Points of an arc, from angle `a0` to `a1` (radians).
@@ -355,6 +542,13 @@ fn arc(center: Pos2, radius: f32, a0: f32, a1: f32) -> Vec<Pos2> {
             center + vec2(a.cos(), a.sin()) * radius
         })
         .collect()
+}
+
+/// Colours of the one surface of a widget: fill, outline and the ink of the text on it.
+struct Surface {
+    fill: Color32,
+    outline: Stroke,
+    ink: Color32,
 }
 
 /// Draws a widget in `rect`; returns what the user did and the response of the area.
@@ -373,201 +567,255 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     let dim = |c: Color32| {
         if usable == Usability::Ready || w.kind == WidgetKind::Label { c } else { c.gamma_multiply(0.5) }
     };
+    let hover_fill = ui.visuals().widgets.hovered.weak_bg_fill;
     let p = ui.painter_at(rect);
-    let size = (rect.width().min(rect.height()) * 0.2).clamp(12.0, 22.0);
-    let hovered = play && resp.hovered();
-    if w.kind != WidgetKind::Label {
-        let bg = if d.lit {
-            accent.gamma_multiply(0.35)
-        } else if hovered {
-            Color32::from_rgb(44, 46, 54)
-        } else {
-            theme::BACKGROUND_NODE
-        };
-        p.rect_filled(rect, 8.0, dim(bg));
-        let border = if d.lit { accent } else { theme::BORDER_NODE };
-        p.rect_stroke(rect, 8.0, Stroke::new(if d.lit { 2.0 } else { 1.0 }, dim(border)), StrokeKind::Inside);
-    }
-    let caption = caption(w, r);
-    let text_color = dim(theme::TEXT);
     let measure = |text: &str, size: f32| p.layout_no_wrap(text.to_string(), FontId::proportional(size), Color32::WHITE).size().x;
+    let measure_mono = |text: &str| p.layout_no_wrap(text.to_string(), FontId::monospace(theme::TEXT_MONO), Color32::WHITE).size().x;
     let mut tip: Option<String> = None;
-    // Widgets that carry their name in a header (the others write it on their face).
-    let headed = matches!(w.kind, WidgetKind::Fader | WidgetKind::Knob | WidgetKind::Xy);
-    let horizontal = w.kind == WidgetKind::FaderHorizontal;
-    let link_room = if usable == Usability::Bound { size } else { 0.0 };
-    let mut caption_height = 0.0;
-    if (headed || horizontal) && !caption.is_empty() {
-        let value_room = if horizontal { value_width(&measure, r.param.as_ref(), size) + 8.0 } else { 0.0 };
-        let width = (rect.width() - 12.0 - link_room - value_room).max(8.0);
-        let ideal = header_size(size);
-        let lines = if horizontal || rect.height() < 70.0 { 1 } else { 2 };
-        let f = fit_label_cached(&caption, width, rect.height(), ideal, MIN_FONT, lines, &measure);
+    let hovered = play && resp.hovered();
+    let pressed = play && resp.is_pointer_button_down_on();
+    let inner = rect.shrink(theme::CELL_PADDING);
+    let neutral = Surface {
+        fill: if hovered { hover_fill } else { theme::BACKGROUND_NODE },
+        outline: Stroke::new(theme::STROKE, theme::BORDER_NODE),
+        ink: theme::TEXT,
+    };
+    let info = r.param.as_ref();
+    let legend = missing_legend(w, r);
+    let missing = match w.kind {
+        WidgetKind::Label | WidgetKind::CueGo | WidgetKind::CueBack => false,
+        WidgetKind::PresetPad => r.status == TargetStatus::Missing || w.target.is_none(),
+        _ => info.is_none(),
+    };
+    if missing {
+        theme::paint_cell(&p, rect, dim(neutral.fill), Stroke::new(theme::STROKE, dim(neutral.outline.color)));
+        draw_missing(&p, &measure, inner, usable, legend.as_deref(), &mut tip);
+        return finish(Outcome::None, resp, reason, tip);
+    }
+
+    let mut out = Outcome::None;
+    let fine = d.fine;
+    let mono = FontId::monospace(theme::TEXT_MONO);
+    let value_color = if ok { theme::TEXT_HEADER } else { theme::TEXT_SOFT };
+    let value_h = theme::TEXT_MONO * LINE;
+
+    // Widgets with a header: one neutral cell, the name centred on top, the control below, the
+    // value at the bottom (a horizontal fader writes it at the end of its track).
+    if is_headed(w.kind) {
+        let Some(info) = info else { return finish(out, resp, reason, tip) };
+        theme::paint_cell(&p, rect, dim(neutral.fill), Stroke::new(theme::STROKE, dim(neutral.outline.color)));
+        let header_h = d.text.header * LINE;
+        let header = Rect::from_min_size(inner.min, vec2(inner.width(), header_h));
+        let link = if usable == Usability::Bound { theme::TEXT_BODY + theme::SPACE_XS } else { 0.0 };
+        let caption = caption(w, r);
+        let f = fit_steps_cached(&caption, (header.width() - 2.0 * link).max(1.0), header_h, &sizes_up_to(&theme::HEADER_TEXT, d.text.header), 1, &measure);
         if f.truncated {
             tip = Some(caption.clone());
         }
-        let anchor = if horizontal { Align2::LEFT_TOP } else { Align2::CENTER_TOP };
-        let at = if horizontal { rect.left_top() + vec2(8.0, 6.0) } else { rect.center_top() + vec2(0.0, 6.0) };
-        p.text(at, anchor, &f.text, FontId::proportional(f.size), dim(theme::TEXT_SOFT));
-        caption_height = f.size * 1.2 * f.lines as f32 + 10.0;
-    }
-    if usable == Usability::Bound {
-        p.text(rect.right_top() + vec2(-6.0, 4.0), Align2::RIGHT_TOP, egui_phosphor::regular::LINK, FontId::proportional(size * 0.8), theme::MODULATION);
-    }
-    // A horizontal fader writes its value on the row of its label, to the right.
-    let value_row = if horizontal { 0.0 } else { size + 6.0 };
-    let body = Rect::from_min_max(rect.min + vec2(8.0, caption_height), rect.max - vec2(8.0, 6.0));
-
-    let legend = missing_legend(w, r);
-    let mut out = Outcome::None;
-    let info = r.param.as_ref();
-    let fine = d.fine;
-    match w.kind {
-        WidgetKind::Fader | WidgetKind::FaderHorizontal => {
-            let vertical = w.kind == WidgetKind::Fader;
-            let Some(info) = info else {
-                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
-            };
-            let (min, max) = info.range;
-            let x = values::scalar(&info.shown, info.component).unwrap_or(min);
-            let t = values::to_unit(x, min, max);
-            let area = Rect::from_min_max(body.min, body.max - vec2(0.0, value_row));
-            let (start, len) = if vertical { (area.top() + 8.0, (area.height() - 16.0).max(1.0)) } else { (area.left() + 8.0, (area.width() - 16.0).max(1.0)) };
-            let new_t = if play && (resp.dragged() || resp.drag_started() || resp.clicked()) {
-                let pointer = resp.interact_pointer_pos();
-                if fine {
-                    let delta = if vertical { resp.drag_delta().y } else { resp.drag_delta().x };
-                    Some(values::dragged_unit(t, delta, len, vertical, true))
+        p.text(header.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), dim(theme::TEXT_SOFT));
+        if link > 0.0 {
+            p.text(header.right_center(), Align2::RIGHT_CENTER, egui_phosphor::regular::LINK, FontId::proportional(theme::TEXT_BODY), theme::MODULATION);
+        }
+        let horizontal = w.kind == WidgetKind::FaderHorizontal;
+        let value_row = if horizontal { 0.0 } else { value_h + theme::SPACE_XS };
+        let body = Rect::from_min_max(pos2(inner.left(), header.bottom() + theme::SPACE_XS), pos2(inner.right(), inner.bottom() - value_row));
+        let value_at = |text: String| p.text(inner.center_bottom(), Align2::CENTER_BOTTOM, text, mono.clone(), value_color);
+        let (min, max) = info.range;
+        match w.kind {
+            WidgetKind::Fader | WidgetKind::FaderHorizontal => {
+                let vertical = !horizontal;
+                let x = values::scalar(&info.shown, info.component).unwrap_or(min);
+                let t = values::to_unit(x, min, max);
+                // A horizontal fader keeps the width of its longest value at the end of its track.
+                let value_w = if horizontal { value_width(&measure_mono, info) + theme::SPACE_M } else { 0.0 };
+                let track_area = Rect::from_min_max(body.min, body.max - vec2(value_w, 0.0));
+                let [across, along] = theme::FADER_HANDLE;
+                // The handle never leaves the cell: in a low cell it is as high as the track row.
+                let across = across.min(if vertical { track_area.width() } else { track_area.height() }).max(theme::FADER_TRACK);
+                let (start, len) = if vertical {
+                    (track_area.top() + along / 2.0, (track_area.height() - along).max(1.0))
                 } else {
-                    pointer.map(|q| values::line_unit(if vertical { q.y } else { q.x }, start, len, vertical))
+                    (track_area.left() + along / 2.0, (track_area.width() - along).max(1.0))
+                };
+                let new_t = if play && (resp.dragged() || resp.drag_started() || resp.clicked()) {
+                    let pointer = resp.interact_pointer_pos();
+                    if fine {
+                        let delta = if vertical { resp.drag_delta().y } else { resp.drag_delta().x };
+                        Some(values::dragged_unit(t, delta, len, vertical, true))
+                    } else {
+                        pointer.map(|q| values::line_unit(if vertical { q.y } else { q.x }, start, len, vertical))
+                    }
+                } else {
+                    None
+                };
+                let shown_t = new_t.unwrap_or(t);
+                let half = theme::FADER_TRACK / 2.0;
+                let (groove, filled, thumb) = if vertical {
+                    let cx = track_area.center().x;
+                    let y = start + (1.0 - shown_t) * len;
+                    (
+                        Rect::from_min_max(pos2(cx - half, start), pos2(cx + half, start + len)),
+                        Rect::from_min_max(pos2(cx - half, y), pos2(cx + half, start + len)),
+                        Rect::from_center_size(pos2(cx, y), vec2(across, along)),
+                    )
+                } else {
+                    let cy = track_area.center().y;
+                    let x = start + shown_t * len;
+                    (
+                        Rect::from_min_max(pos2(start, cy - half), pos2(start + len, cy + half)),
+                        Rect::from_min_max(pos2(start, cy - half), pos2(x, cy + half)),
+                        Rect::from_center_size(pos2(x, cy), vec2(along, across)),
+                    )
+                };
+                let radius = theme::RADIUS_SMALL;
+                p.rect_filled(groove, radius, theme::BACKGROUND_HOLLOW);
+                p.rect_filled(filled, radius, dim(accent));
+                p.rect_filled(thumb, radius, dim(theme::TEXT_HEADER));
+                p.rect_stroke(thumb, radius, Stroke::new(theme::STROKE_STRONG, dim(accent)), StrokeKind::Inside);
+                let text = fmt_value(info, new_t.map(|t| values::from_unit(t, min, max)));
+                if vertical {
+                    value_at(text);
+                } else {
+                    p.text(pos2(body.right(), track_area.center().y), Align2::RIGHT_CENTER, text, mono.clone(), value_color);
                 }
-            } else {
-                None
-            };
-            let shown_t = new_t.unwrap_or(t);
-            let (groove, filled, thumb) = if vertical {
-                let cx = area.center().x;
-                let y = start + (1.0 - shown_t) * len;
-                (
-                    Rect::from_min_max(pos2(cx - 4.0, start), pos2(cx + 4.0, start + len)),
-                    Rect::from_min_max(pos2(cx - 4.0, y), pos2(cx + 4.0, start + len)),
-                    Rect::from_center_size(pos2(cx, y), vec2((area.width() * 0.6).clamp(20.0, 56.0), 14.0)),
-                )
-            } else {
-                let cy = area.center().y;
-                let x = start + shown_t * len;
-                (
-                    Rect::from_min_max(pos2(start, cy - 4.0), pos2(start + len, cy + 4.0)),
-                    Rect::from_min_max(pos2(start, cy - 4.0), pos2(x, cy + 4.0)),
-                    Rect::from_center_size(pos2(x, cy), vec2(14.0, (area.height() * 0.6).clamp(20.0, 56.0))),
-                )
-            };
-            p.rect_filled(groove, 4.0, theme::BACKGROUND_HOLLOW);
-            p.rect_filled(filled, 4.0, dim(accent));
-            p.rect_filled(thumb, 4.0, dim(theme::TEXT_HEADER));
-            p.rect_stroke(thumb, 4.0, Stroke::new(2.0, dim(accent)), StrokeKind::Inside);
-            let text = fmt_value(info, new_t.map(|t| values::from_unit(t, min, max)));
-            if vertical {
-                value_text(&p, rect, size, &text, ok);
-            } else {
-                let color = if ok { theme::TEXT_HEADER } else { theme::TEXT_SOFT };
-                p.text(rect.right_top() + vec2(-8.0 - link_room, 6.0), Align2::RIGHT_TOP, text, FontId::monospace(size), color);
-            }
-            if let Some(t) = new_t
-                && let Some(v) = values::with_scalar(&info.value, info.component, values::from_unit(t, min, max))
-                && v != info.value
-            {
-                out = Outcome::Set(v);
-            }
-        }
-        WidgetKind::Knob => {
-            let Some(info) = info else {
-                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
-            };
-            let (min, max) = info.range;
-            let x = values::scalar(&info.shown, info.component).unwrap_or(min);
-            let t = values::to_unit(x, min, max);
-            let area = Rect::from_min_max(body.min, body.max - vec2(0.0, value_row));
-            let new_t = (play && resp.dragged()).then(|| values::knob_unit(t, resp.drag_delta(), fine));
-            let shown_t = new_t.unwrap_or(t);
-            let radius = (area.width().min(area.height()) / 2.0 - 4.0).max(6.0);
-            let center = area.center();
-            let thickness = (radius * 0.22).clamp(3.0, 10.0);
-            let (a0, a1) = (values::KNOB_START, values::KNOB_START + values::KNOB_SWEEP);
-            p.add(Shape::line(arc(center, radius, a0, a1), Stroke::new(thickness, theme::BACKGROUND_HOLLOW)));
-            if shown_t > 0.0 {
-                p.add(Shape::line(arc(center, radius, a0, values::knob_angle(shown_t)), Stroke::new(thickness, dim(accent))));
-            }
-            let a = values::knob_angle(shown_t);
-            let dir = vec2(a.cos(), a.sin());
-            p.line_segment([center + dir * radius * 0.25, center + dir * radius * 0.8], Stroke::new(3.0, dim(theme::TEXT_HEADER)));
-            value_text(&p, rect, size, &fmt_value(info, new_t.map(|t| values::from_unit(t, min, max))), ok);
-            if let Some(t) = new_t
-                && let Some(v) = values::with_scalar(&info.value, info.component, values::from_unit(t, min, max))
-                && v != info.value
-            {
-                out = Outcome::Set(v);
-            }
-        }
-        WidgetKind::Xy => {
-            let Some(info) = info else {
-                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
-            };
-            let (min, max) = info.range;
-            let v = values::xy(&info.shown).unwrap_or([min, min]);
-            let t = [values::to_unit(v[0], min, max), values::to_unit(v[1], min, max)];
-            let pad = Rect::from_min_max(body.min, body.max - vec2(0.0, value_row));
-            let new_t = if play && (resp.dragged() || resp.drag_started() || resp.clicked()) {
-                if fine { Some(values::xy_dragged(t, resp.drag_delta(), pad, true)) } else { resp.interact_pointer_pos().map(|q| values::xy_unit(q, pad)) }
-            } else {
-                None
-            };
-            let shown_t = new_t.unwrap_or(t);
-            p.rect_filled(pad, 4.0, theme::BACKGROUND_HOLLOW);
-            p.rect_stroke(pad, 4.0, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
-            let dot = values::xy_point(shown_t, pad);
-            let line = Stroke::new(1.0, dim(accent).gamma_multiply(0.6));
-            p.line_segment([pos2(pad.left(), dot.y), pos2(pad.right(), dot.y)], line);
-            p.line_segment([pos2(dot.x, pad.top()), pos2(dot.x, pad.bottom())], line);
-            p.circle_filled(dot, 9.0, dim(accent));
-            p.circle_stroke(dot, 9.0, Stroke::new(2.0, dim(theme::TEXT_HEADER)));
-            let xy = [values::from_unit(shown_t[0], min, max), values::from_unit(shown_t[1], min, max)];
-            value_text(&p, rect, size, &format!("{}, {}", theme::format_value(xy[0]), theme::format_value(xy[1])), ok);
-            if let Some(t) = new_t
-                && let Some(v) = values::with_xy(&info.value, [values::from_unit(t[0], min, max), values::from_unit(t[1], min, max)])
-                && v != info.value
-            {
-                out = Outcome::Set(v);
-            }
-        }
-        WidgetKind::Button | WidgetKind::Toggle => {
-            let Some(info) = info else {
-                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
-            };
-            let on = values::scalar(&info.shown, info.component).is_some_and(|x| x >= 0.5);
-            let pressed = play && resp.is_pointer_button_down_on();
-            let toggle = w.kind == WidgetKind::Toggle;
-            let lit = if toggle { on } else { on || pressed };
-            let face = Rect::from_min_max(body.min + vec2(0.0, 2.0), body.max - vec2(0.0, 2.0));
-            p.rect_filled(face, 8.0, if lit { dim(accent) } else { theme::BACKGROUND_HOLLOW });
-            p.rect_stroke(face, 8.0, Stroke::new(1.5, dim(accent)), StrokeKind::Inside);
-            let ink = if lit { Color32::BLACK } else { text_color };
-            // A toggle also spells its state when the face is tall enough; the colour says it anyway.
-            let state = (toggle && face.height() >= 46.0).then(|| if on { t!("panels.widget.on") } else { t!("panels.widget.off") });
-            let state_h = if state.is_some() { size * 0.85 + 2.0 } else { 0.0 };
-            let text_area = Rect::from_min_max(face.min, face.max - vec2(0.0, state_h));
-            face_label(&p, &measure, text_area, &caption, size, ink, &mut tip);
-            if let Some(state) = state {
-                p.text(face.center_bottom() - vec2(0.0, 4.0), Align2::CENTER_BOTTOM, state, FontId::proportional(size * 0.8), dim(ink).gamma_multiply(0.8));
-            }
-            if toggle {
-                if play
-                    && resp.clicked()
-                    && let Some(v) = values::with_scalar(&info.value, info.component, if on { 0.0 } else { 1.0 })
+                if let Some(t) = new_t
+                    && let Some(v) = values::with_scalar(&info.value, info.component, values::from_unit(t, min, max))
+                    && v != info.value
                 {
                     out = Outcome::Set(v);
                 }
-            } else if play {
+            }
+            WidgetKind::Knob => {
+                let x = values::scalar(&info.shown, info.component).unwrap_or(min);
+                let t = values::to_unit(x, min, max);
+                let new_t = (play && resp.dragged()).then(|| values::knob_unit(t, resp.drag_delta(), fine));
+                let shown_t = new_t.unwrap_or(t);
+                let thickness = theme::FADER_TRACK;
+                let radius = (body.width().min(body.height()) / 2.0 - thickness / 2.0).max(thickness);
+                let center = body.center();
+                let (a0, a1) = (values::KNOB_START, values::KNOB_START + values::KNOB_SWEEP);
+                p.add(Shape::line(arc(center, radius, a0, a1), Stroke::new(thickness, theme::BACKGROUND_HOLLOW)));
+                if shown_t > 0.0 {
+                    p.add(Shape::line(arc(center, radius, a0, values::knob_angle(shown_t)), Stroke::new(thickness, dim(accent))));
+                }
+                let a = values::knob_angle(shown_t);
+                let dir = vec2(a.cos(), a.sin());
+                p.line_segment([center + dir * radius * 0.25, center + dir * radius * 0.8], Stroke::new(theme::STROKE_STRONG, dim(theme::TEXT_HEADER)));
+                value_at(fmt_value(info, new_t.map(|t| values::from_unit(t, min, max))));
+                if let Some(t) = new_t
+                    && let Some(v) = values::with_scalar(&info.value, info.component, values::from_unit(t, min, max))
+                    && v != info.value
+                {
+                    out = Outcome::Set(v);
+                }
+            }
+            _ => {
+                // XY pad: a recessed field (no outline of its own) inside the cell.
+                let v = values::xy(&info.shown).unwrap_or([min, min]);
+                let t = [values::to_unit(v[0], min, max), values::to_unit(v[1], min, max)];
+                let pad = body;
+                let new_t = if play && (resp.dragged() || resp.drag_started() || resp.clicked()) {
+                    if fine { Some(values::xy_dragged(t, resp.drag_delta(), pad, true)) } else { resp.interact_pointer_pos().map(|q| values::xy_unit(q, pad)) }
+                } else {
+                    None
+                };
+                let shown_t = new_t.unwrap_or(t);
+                p.rect_filled(pad, theme::RADIUS_SMALL, theme::BACKGROUND_HOLLOW);
+                let dot = values::xy_point(shown_t, pad);
+                let line = Stroke::new(theme::STROKE, dim(accent).gamma_multiply(0.6));
+                p.line_segment([pos2(pad.left(), dot.y), pos2(pad.right(), dot.y)], line);
+                p.line_segment([pos2(dot.x, pad.top()), pos2(dot.x, pad.bottom())], line);
+                p.circle_filled(dot, theme::SPACE_M, dim(accent));
+                p.circle_stroke(dot, theme::SPACE_M, Stroke::new(theme::STROKE_STRONG, dim(theme::TEXT_HEADER)));
+                let xy = [values::from_unit(shown_t[0], min, max), values::from_unit(shown_t[1], min, max)];
+                value_at(format!("{}, {}", theme::format_value(xy[0]), theme::format_value(xy[1])));
+                if let Some(t) = new_t
+                    && let Some(v) = values::with_xy(&info.value, [values::from_unit(t[0], min, max), values::from_unit(t[1], min, max)])
+                    && v != info.value
+                {
+                    out = Outcome::Set(v);
+                }
+            }
+        }
+        return finish(out, resp, reason, tip);
+    }
+
+    if w.kind == WidgetKind::Label {
+        let shown = if w.label.is_empty() && d.mode == Mode::Display { t!("panels.default.label") } else { w.label.clone() };
+        // A text has no surface: it sits on the grid, a title of the panel.
+        let color = if w.color.is_some() { accent } else { theme::TEXT_HEADER };
+        let sizes = [theme::TEXT_HEADING, theme::TEXT_BODY, theme::TEXT_SMALL];
+        let f = fit_steps_cached(&shown, rect.width(), rect.height(), &sizes, 2, &measure);
+        if f.truncated {
+            tip = Some(shown.clone());
+        }
+        paint_lines(&p, rect.center(), &f, color);
+        return finish(out, resp, reason, tip);
+    }
+
+    // Faces: the cell IS the pad, the button, GO; one fill, one outline, the text on it.
+    let on = info.and_then(|i| values::scalar(&i.shown, i.component)).is_some_and(|x| x >= 0.5);
+    let surface = match w.kind {
+        WidgetKind::PresetPad => {
+            if d.lit {
+                Surface { fill: accent, outline: Stroke::new(theme::STROKE_STRONG, theme::TEXT_HEADER), ink: Color32::BLACK }
+            } else {
+                let strength = if pressed { 0.7 } else if hovered { 0.5 } else { 0.35 };
+                Surface { fill: accent.gamma_multiply(strength), outline: Stroke::new(theme::STROKE, accent.gamma_multiply(0.7)), ink: theme::TEXT }
+            }
+        }
+        WidgetKind::Button | WidgetKind::Toggle => {
+            let lit = if w.kind == WidgetKind::Toggle { on } else { on || pressed };
+            if lit {
+                Surface { fill: accent, outline: Stroke::new(theme::STROKE, accent), ink: Color32::BLACK }
+            } else {
+                Surface { outline: Stroke::new(theme::STROKE, accent), ..neutral }
+            }
+        }
+        WidgetKind::CueGo => {
+            let fill = if pressed { theme::OK.gamma_multiply(0.7) } else { theme::OK };
+            Surface { fill, outline: Stroke::new(theme::STROKE, theme::OK), ink: Color32::BLACK }
+        }
+        _ => Surface { fill: if pressed { theme::BACKGROUND_HOLLOW } else { neutral.fill }, outline: Stroke::new(theme::STROKE, accent), ink: theme::TEXT },
+    };
+    theme::paint_cell(&p, rect, dim(surface.fill), Stroke::new(surface.outline.width, dim(surface.outline.color)));
+    let ink = dim(surface.ink);
+    let (name, small) = face_texts(w, r, d.cues, d.cue_names, on);
+    let sizes = sizes_up_to(&theme::FACE_TEXT, d.text.face);
+    let face = face_layout(&name, face_glyph(w.kind), &small, inner, &sizes, &measure);
+    // The full texts on hover when the face had to shorten them.
+    let mut hidden: Vec<String> = Vec::new();
+    if face.name.truncated || face.name.text.replace('\n', " ") != name {
+        hidden.push(name.clone());
+    }
+    hidden.extend(face.dropped.iter().cloned());
+    if !hidden.is_empty() {
+        tip = Some(hidden.join("\n"));
+    }
+    // The name and the small lines as one block, centred in the cell.
+    let f = &face.name;
+    let name_h = f.size * LINE * f.lines as f32;
+    let block = name_h + face.small.len() as f32 * small_line();
+    let top = inner.center().y - block / 2.0;
+    paint_lines(&p, pos2(inner.center().x, top + name_h / 2.0), f, ink);
+    let mut y = top + name_h + theme::SPACE_2XS;
+    for line in &face.small {
+        p.text(pos2(inner.center().x, y), Align2::CENTER_TOP, line, FontId::proportional(theme::TEXT_SMALL), ink.gamma_multiply(0.85));
+        y += small_line();
+    }
+
+    match w.kind {
+        WidgetKind::Toggle => {
+            if play
+                && resp.clicked()
+                && let Some(info) = info
+                && let Some(v) = values::with_scalar(&info.value, info.component, if on { 0.0 } else { 1.0 })
+            {
+                out = Outcome::Set(v);
+            }
+        }
+        WidgetKind::Button => {
+            if play && let Some(info) = info {
                 let down = resp.is_pointer_button_down_on();
                 if down && *held != Some(w.id) {
                     *held = Some(w.id);
@@ -582,73 +830,22 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
                 }
             }
         }
-        WidgetKind::PresetPad => {
-            if r.status == TargetStatus::Missing || w.target.is_none() {
-                return finish(draw_missing(&p, &measure, rect, usable, size, legend.as_deref(), &mut tip), resp, reason, tip);
-            }
-            let face = Rect::from_min_max(body.min + vec2(0.0, 2.0), body.max - vec2(0.0, 2.0));
-            p.rect_filled(
-                face,
-                8.0,
-                if d.lit { dim(accent) } else { accent.gamma_multiply(if play && resp.is_pointer_button_down_on() { 0.7 } else { 0.35 }) },
-            );
-            let ink = if d.lit { Color32::BLACK } else { text_color };
-            face_label(&p, &measure, face, &caption, size, ink, &mut tip);
+        _ => {
             if play && resp.clicked() {
                 out = Outcome::Fire;
             }
-        }
-        WidgetKind::CueGo | WidgetKind::CueBack => {
-            let go = w.kind == WidgetKind::CueGo;
-            let face = Rect::from_min_max(body.min + vec2(0.0, 2.0), body.max - vec2(0.0, 2.0));
-            let fill = if go { Color32::from_rgb(90, 200, 110) } else { theme::BACKGROUND_HOLLOW };
-            let pressed = play && resp.is_pointer_button_down_on();
-            p.rect_filled(face, 8.0, dim(if pressed { fill.gamma_multiply(0.7) } else { fill }));
-            p.rect_stroke(face, 8.0, Stroke::new(1.5, dim(if go { fill } else { accent })), StrokeKind::Inside);
-            let texts = cue_texts(go, d.cues.current, d.cue_names);
-            let ink = dim(if go { Color32::BLACK } else { text_color });
-            let glyph = if go { egui_phosphor::regular::PLAY } else { egui_phosphor::regular::SKIP_BACK };
-            // The widget's own name first; below it, smaller, the cue it leads to, then the
-            // position in the list, each only when the face is tall enough for it.
-            let mut area = face.shrink2(vec2(2.0, 2.0));
-            let small = (size * 0.75).max(MIN_FONT);
-            if let Some(position) = texts.position.as_ref().filter(|_| area.height() >= 64.0) {
-                p.text(area.center_bottom() - vec2(0.0, 2.0), Align2::CENTER_BOTTOM, position, FontId::proportional(small), ink.gamma_multiply(0.75));
-                area.max.y -= small * 1.2 + 2.0;
-            }
-            if area.height() >= 40.0 {
-                let f = fit_label_cached(&texts.name, (area.width() - 4.0).max(8.0), area.height(), small, MIN_FONT, 1, &measure);
-                if f.truncated {
-                    tip = Some(texts.name.clone());
-                }
-                p.text(area.center_bottom() - vec2(0.0, 2.0), Align2::CENTER_BOTTOM, &f.text, FontId::proportional(f.size), ink.gamma_multiply(0.85));
-                area.max.y -= f.size * 1.2 + 2.0;
-            }
-            let title = cue_button_title(glyph, &caption, area, size, &measure);
-            face_label(&p, &measure, area, &title, size, ink, &mut tip);
-            if play && resp.clicked() {
-                out = Outcome::Fire;
-            }
-        }
-        WidgetKind::Label => {
-            let shown = if w.label.is_empty() && d.mode == Mode::Display { t!("panels.default.label") } else { w.label.clone() };
-            // The text takes the height of its own lines, centred in the cell without padding.
-            let f = fit_label_cached(
-                &shown,
-                (rect.width() - 8.0).max(8.0),
-                rect.height(),
-                (rect.height() * 0.6).clamp(MIN_FONT, 28.0),
-                MIN_FONT,
-                if rect.height() >= 40.0 { 2 } else { 1 },
-                &measure,
-            );
-            if f.truncated {
-                tip = Some(shown.clone());
-            }
-            p.text(rect.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), accent);
         }
     }
     finish(out, resp, reason, tip)
+}
+
+/// Paints the lines of a fitted text, each centred, the block centred on `center`.
+fn paint_lines(p: &egui::Painter, center: Pos2, f: &Fitted, color: Color32) {
+    let height = f.size * LINE;
+    let top = center.y - height * f.lines as f32 / 2.0;
+    for (i, line) in f.text.lines().enumerate() {
+        p.text(pos2(center.x, top + height * (i as f32 + 0.5)), Align2::CENTER_CENTER, line, FontId::proportional(f.size), color);
+    }
 }
 
 /// Adds the hover text of a widget (why it cannot be played, then its full name when it is cut).
@@ -664,41 +861,11 @@ fn finish(out: Outcome, mut resp: Response, reason: Option<String>, tip: Option<
     (out, resp)
 }
 
-/// Font size of the name above a fader, a knob or an XY pad.
-fn header_size(size: f32) -> f32 {
-    (size * 0.9).clamp(11.0, 16.0)
-}
-
 /// Width of the longest value a control shows (its range ends), to keep room for it.
-fn value_width(measure: &dyn Fn(&str, f32) -> f32, info: Option<&ParamInfo>, size: f32) -> f32 {
-    let Some(info) = info else { return 0.0 };
+fn value_width(measure: &dyn Fn(&str) -> f32, info: &ParamInfo) -> f32 {
     let (a, b) = info.range;
-    let w = |x: f32| measure(&theme::format_value(x), size);
-    w(a).max(w(b)).max(w(info.range.0 + (info.range.1 - info.range.0) * 0.333))
-}
-
-/// Writes a name centred on a face, fitted to it (shrunk, then on two lines); `tip` gets the
-/// full name when it had to be cut.
-fn face_label(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, area: Rect, text: &str, size: f32, ink: Color32, tip: &mut Option<String>) {
-    let (width, ideal, lines) = face_fit(area, size);
-    let f = fit_label_cached(text, width, area.height(), ideal, MIN_FONT, lines, measure);
-    if f.truncated {
-        *tip = Some(text.to_string());
-    }
-    p.text(area.center(), Align2::CENTER_CENTER, &f.text, FontId::proportional(f.size), ink);
-}
-
-/// Width, ideal font size and most lines of a name written on a face (see [`face_label`]).
-fn face_fit(area: Rect, size: f32) -> (f32, f32, usize) {
-    let ideal = (size * 1.1).clamp(12.0, 20.0);
-    let lines = if area.height() >= MIN_FONT * 2.6 { 2 } else { 1 };
-    ((area.width() - 4.0).max(8.0), ideal, lines)
-}
-
-/// Value at the bottom of a widget; `now` is the value being dragged, if any.
-fn value_text(p: &egui::Painter, rect: Rect, size: f32, text: &str, ok: bool) {
-    let color = if ok { theme::TEXT_HEADER } else { theme::TEXT_SOFT };
-    p.text(rect.center_bottom() - vec2(0.0, 6.0), Align2::CENTER_BOTTOM, text, FontId::monospace(size), color);
+    let w = |x: f32| measure(&theme::format_value(x));
+    w(a).max(w(b)).max(w(a + (b - a) * 0.333))
 }
 
 /// Text of the value of a control: the number of its component, or the state of a boolean.
@@ -712,21 +879,24 @@ fn fmt_value(info: &ParamInfo, dragged: Option<f32>) -> String {
 }
 
 /// An orphan or unbound widget: dimmed, with a warning sign, and its legend under it when it
-/// writes its name on its face (see [`missing_legend`]).
-fn draw_missing(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, rect: Rect, usable: Usability, size: f32, legend: Option<&str>, tip: &mut Option<String>) -> Outcome {
+/// writes its name on its face (see [`missing_legend`]). `inner`: the cell inside its padding.
+fn draw_missing(p: &egui::Painter, measure: &dyn Fn(&str, f32) -> f32, inner: Rect, usable: Usability, legend: Option<&str>, tip: &mut Option<String>) {
     let glyph = if usable == Usability::Missing { egui_phosphor::regular::WARNING } else { egui_phosphor::regular::LINK_BREAK };
-    let warning = FontId::proportional(size * 1.8);
+    let warning = FontId::proportional(theme::TEXT_TITLE);
     let color = theme::WARNING.gamma_multiply(0.7);
-    let Some(legend) = legend.filter(|_| rect.height() >= size * 1.8 + MIN_FONT * 1.4 + 8.0) else {
-        p.text(rect.center(), Align2::CENTER_CENTER, glyph, warning, color);
-        return Outcome::None;
+    let glyph_h = theme::TEXT_TITLE * LINE;
+    let Some(legend) = legend.filter(|_| inner.height() >= glyph_h + small_line()) else {
+        p.text(inner.center(), Align2::CENTER_CENTER, glyph, warning, color);
+        return;
     };
-    let face = rect.shrink2(vec2(6.0, 4.0));
-    let split = face.top() + face.height() * 0.45;
-    p.text(pos2(face.center().x, split), Align2::CENTER_BOTTOM, glyph, warning, color);
-    let area = Rect::from_min_max(pos2(face.left(), split + 2.0), face.max);
-    face_label(p, measure, area, legend, size * 0.85, theme::TEXT_SOFT, tip);
-    Outcome::None
+    let f = fit_steps_cached(legend, inner.width(), inner.height() - glyph_h - theme::SPACE_2XS, &[theme::TEXT_SMALL], 2, measure);
+    if f.truncated {
+        *tip = Some(legend.to_string());
+    }
+    let block = glyph_h + theme::SPACE_2XS + f.size * LINE * f.lines as f32;
+    let top = inner.center().y - block / 2.0;
+    p.text(pos2(inner.center().x, top), Align2::CENTER_TOP, glyph, warning, color);
+    paint_lines(p, pos2(inner.center().x, top + glyph_h + theme::SPACE_2XS + f.size * LINE * f.lines as f32 / 2.0), &f, theme::TEXT_SOFT);
 }
 
 #[cfg(test)]
@@ -882,16 +1052,72 @@ mod tests {
     }
 
     #[test]
+    fn a_name_takes_a_size_of_the_chart_never_one_in_between() {
+        let sizes = [22.0, 17.0, 13.5];
+        // Fits at the largest size.
+        let f = fit_steps("Rose", 200.0, 100.0, &sizes, 2, &measure);
+        assert_eq!((f.size, f.lines, f.truncated), (22.0, 1, false));
+        // Too wide at 22, fits at 17 on one line: 17, not 21.5.
+        let f = fit_steps("Vitesse fond", 130.0, 100.0, &sizes, 2, &measure);
+        assert_eq!((f.size, f.lines), (17.0, 1), "{f:?}");
+        // A box too low for a size skips it.
+        let f = fit_steps("Rose", 200.0, 20.0, &sizes, 2, &measure);
+        assert_eq!(f.size, 13.5);
+        // Two lines when one does not fit at any size.
+        let f = fit_steps("Vitesse du fond", 80.0, 100.0, &sizes, 2, &measure);
+        assert_eq!(f.lines, 2, "{f:?}");
+        assert!(sizes.contains(&f.size) && f.text.lines().all(|l| measure(l, f.size) <= 80.0));
+        // Last resort: cut at the smallest size.
+        let f = fit_steps("Supercalifragilisticexpialidocious", 50.0, 100.0, &sizes, 1, &measure);
+        assert!(f.truncated && f.size == 13.5 && measure(&f.text, f.size) <= 50.0);
+        assert_eq!(fit_steps_cached("Vitesse fond", 130.0, 100.0, &sizes, 2, &measure), fit_steps("Vitesse fond", 130.0, 100.0, &sizes, 2, &measure));
+    }
+
+    #[test]
+    fn the_widgets_of_a_panel_share_their_sizes_per_role() {
+        let text = panel_text([(WidgetKind::PresetPad, 22.0), (WidgetKind::CueGo, 17.0), (WidgetKind::Fader, 12.5), (WidgetKind::Label, 11.0)].into_iter());
+        assert_eq!(text, TextSizes { face: 17.0, header: 12.5 }, "a label is not part of either role");
+        assert_eq!(panel_text(std::iter::empty()), TextSizes::default());
+        assert_eq!(sizes_up_to(&[22.0, 17.0, 13.5], 17.0), vec![17.0, 13.5]);
+        assert_eq!(sizes_up_to(&[22.0, 17.0, 13.5], 5.0), vec![13.5]);
+        assert!(theme::FACE_TEXT.iter().chain(&theme::HEADER_TEXT).all(|s| *s >= theme::TEXT_MIN));
+    }
+
+    #[test]
+    fn a_face_keeps_its_name_first_and_never_cuts_a_small_line() {
+        let sizes = [17.0, 13.5];
+        let small = vec!["Ouverture".to_string(), "2 / 4".to_string()];
+        let glyph = egui_phosphor::regular::PLAY;
+        // Room for all: the name and both lines.
+        let roomy = Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 100.0));
+        let f = face_layout("> GO", Some(glyph), &small, roomy, &sizes, &measure);
+        assert_eq!((f.name.text.as_str(), f.small.len(), f.dropped.len()), ("> GO", 2, 0));
+        // Too narrow for "Ouverture": it is left out, not cut; the position stays.
+        let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(45.0, 100.0));
+        let f = face_layout("> GO", Some(glyph), &small, narrow, &sizes, &measure);
+        assert_eq!(f.small, vec!["2 / 4".to_string()]);
+        assert_eq!(f.dropped, vec!["Ouverture".to_string()]);
+        assert!(!f.name.truncated);
+        // Too low for the lines: the name keeps the room.
+        let low = Rect::from_min_size(pos2(0.0, 0.0), vec2(120.0, 24.0));
+        let f = face_layout("> GO", Some(glyph), &small, low, &sizes, &measure);
+        assert!(f.small.is_empty() && f.dropped.len() == 2 && !f.name.truncated);
+        // Nothing fits: the bare glyph.
+        let tiny = Rect::from_min_size(pos2(0.0, 0.0), vec2(20.0, 20.0));
+        assert_eq!(face_layout("> RETOUR", Some(glyph), &small, tiny, &sizes, &measure).name.text, glyph);
+    }
+
+    #[test]
     fn go_and_back_show_their_own_label_first() {
         let glyph = egui_phosphor::regular::SKIP_BACK;
         // Room enough: the glyph and the widget's label.
         let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(160.0, 40.0));
-        assert_eq!(cue_button_title(glyph, "RETOUR", wide, 16.0, &measure), format!("{glyph} RETOUR"));
+        assert_eq!(cue_button_title(glyph, "RETOUR", wide, &[16.0, 11.0], &measure), format!("{glyph} RETOUR"));
         // A long label wraps rather than giving way.
         let tall = Rect::from_min_size(pos2(0.0, 0.0), vec2(70.0, 60.0));
-        assert_eq!(cue_button_title(glyph, "Retour au debut", tall, 16.0, &measure), format!("{glyph} Retour au debut"));
+        assert_eq!(cue_button_title(glyph, "Retour au debut", tall, &[16.0, 11.0], &measure), format!("{glyph} Retour au debut"));
         // Nothing fits: the bare glyph.
         let narrow = Rect::from_min_size(pos2(0.0, 0.0), vec2(30.0, 20.0));
-        assert_eq!(cue_button_title(glyph, "RETOUR", narrow, 16.0, &measure), glyph);
+        assert_eq!(cue_button_title(glyph, "RETOUR", narrow, &[16.0, 11.0], &measure), glyph);
     }
 }

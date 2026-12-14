@@ -1,0 +1,27 @@
+# Node editor: a project with comments (notes and frames), framed, then a note added from the
+# Edit menu.
+project tests/fixtures/perfview-live.projekt
+wait 4
+move W/2 H/2
+key F
+wait 1
+key Home
+wait 1
+click-text Édition | 1
+click-text Ajouter une note
+wait 1
+key Escape
+# Edit window of a note (double-click on its text) and of a frame (double-click on its title):
+# the dialog of the windows chart (centred in the work area, actions on the right, Appliquer
+# rightmost).
+double-click-text MIDI Learn
+wait-text Modifier la note
+check-text Appliquer
+key Escape
+wait 1
+check-no-text Modifier la note
+double-click-text Scène
+wait-text Modifier le cadre
+check-text Nom du cadre
+key Escape
+wait 1

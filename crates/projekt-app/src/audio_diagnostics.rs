@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use egui::{Color32, Rect, Vec2};
+use egui::{Rect, Vec2};
 use projekt_graph::{Ableton, NodeId, ParamValue};
 use projekt_link::LinkSnapshot;
 use projekt_i18n::t;
@@ -128,12 +128,12 @@ impl Silences {
 pub fn level_meter(ui: &mut egui::Ui, width: f32, level: f32, thickness: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, thickness), egui::Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, 2.0, Color32::from_black_alpha(110));
+    painter.rect_filled(rect, theme::RADIUS_SMALL, theme::BACKGROUND_HOLLOW);
     let n = level.clamp(0.0, 1.0);
     if n > 0.0 {
         let color = if n > 0.9 { theme::ERROR } else { theme::ACCENT };
         let bar = Rect::from_min_max(rect.min, egui::pos2(rect.min.x + rect.width() * n, rect.max.y));
-        painter.rect_filled(bar, 2.0, color);
+        painter.rect_filled(bar, theme::RADIUS_SMALL, color);
     }
 }
 

@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use crate::theme;
 
 const INTERPOLATIONS: [&str; 4] = ["constant", "linear", "smooth", "bezier"];
-const HEIGHT: f32 = 130.0;
-const GRAB: f32 = 9.0;
+/// Distance from a key at which the pointer grabs it.
+const GRAB: f32 = theme::SPACE_M;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Key {
@@ -120,30 +120,30 @@ pub fn show(ui: &mut egui::Ui, text: &mut String) -> bool {
     let mut changed = false;
 
     ui.label(egui::RichText::new(projekt_i18n::t!("param.keyframes.editor.title")).color(theme::TEXT_SOFT));
-    let (area, response) = ui.allocate_exact_size(vec2(ui.available_width().max(60.0), HEIGHT), Sense::click_and_drag());
+    let (area, response) = ui.allocate_exact_size(vec2(ui.available_width().max(theme::SPACE_2XL * 2.0), theme::KEYFRAMES_HEIGHT), Sense::click_and_drag());
     let (t0, t1) = keys.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), k| (a.min(k.t), b.max(k.t)));
     let (t0, t1) = if keys.is_empty() { (0.0, 4.0) } else if t1 - t0 < 1e-6 { (t0 - 2.0, t0 + 2.0) } else { (t0, t1) };
     let (v0, v1) = keys.iter().fold((0.0f64, 1.0f64), |(a, b), k| (a.min(k.v), b.max(k.v)));
-    let inner = area.shrink2(vec2(10.0, 10.0));
+    let inner = area.shrink(theme::SPACE_M);
     let to_screen = |t: f64, v: f64| pos2(inner.left() + ((t - t0) / (t1 - t0)) as f32 * inner.width(), inner.bottom() - ((v - v0) / (v1 - v0)) as f32 * inner.height());
     let from_screen = |p: Pos2| (t0 + f64::from((p.x - inner.left()) / inner.width()) * (t1 - t0), v0 + f64::from((inner.bottom() - p.y) / inner.height()) * (v1 - v0));
 
     let painter = ui.painter_at(area);
-    painter.rect_filled(area, 3.0, theme::BACKGROUND_HOLLOW);
-    painter.rect_stroke(area, 3.0, Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Inside);
+    // One surface: the recessed fill of a curve, no border (see `theme::frame_hollow`).
+    painter.rect_filled(area, egui::CornerRadius::same(theme::RADIUS_SMALL), theme::BACKGROUND_HOLLOW);
     for zero in [0.0, 1.0] {
         let y = to_screen(t0, zero).y;
-        painter.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(0.6, theme::GRID));
+        painter.line_segment([pos2(area.left(), y), pos2(area.right(), y)], Stroke::new(theme::STROKE, theme::GRID));
     }
     let steps = (inner.width() as usize).clamp(2, 400);
     let points: Vec<Pos2> = (0..=steps).map(|n| {
         let t = t0 + (t1 - t0) * n as f64 / steps as f64;
         to_screen(t, sample(&keys, t))
     }).collect();
-    painter.add(egui::Shape::line(points, Stroke::new(1.6, theme::ACCENT)));
+    painter.add(egui::Shape::line(points, Stroke::new(theme::STROKE_ACCENT, theme::ACCENT)));
     for (i, k) in keys.iter().enumerate() {
         let color = if Some(i) == selected { theme::WARNING } else { Color32::WHITE };
-        painter.circle_filled(to_screen(k.t, k.v), 4.0, color);
+        painter.circle_filled(to_screen(k.t, k.v), theme::SPACE_XS, color);
     }
 
     let key_at = |keys: &[Key], p: Pos2| keys.iter().position(|k| to_screen(k.t, k.v).distance(p) <= GRAB);
@@ -179,10 +179,13 @@ pub fn show(ui: &mut egui::Ui, text: &mut String) -> bool {
 
     if let Some(i) = selected.filter(|i| *i < keys.len()) {
         ui.horizontal(|ui| {
-            changed |= ui.add(egui::DragValue::new(&mut keys[i].t).speed(0.01).prefix("t ")).changed();
-            changed |= ui.add(egui::DragValue::new(&mut keys[i].v).speed(0.01).prefix("v ")).changed();
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            let size = [theme::SPACE_2XL * 3.0, theme::CONTROL_HEIGHT];
+            changed |= ui.add_sized(size, egui::DragValue::new(&mut keys[i].t).speed(0.01).prefix("t ")).changed();
+            changed |= ui.add_sized(size, egui::DragValue::new(&mut keys[i].v).speed(0.01).prefix("v ")).changed();
             let current = keys[i].interpolation.clone();
             egui::ComboBox::from_id_salt(id.with("interpolation"))
+                .width(ui.available_width())
                 .selected_text(projekt_i18n::translate(&format!("param.keyframes.editor.{current}"), &[]))
                 .show_ui(ui, |ui| {
                     for name in INTERPOLATIONS {

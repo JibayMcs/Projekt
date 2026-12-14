@@ -22,10 +22,12 @@ pub use highlight::Language;
 use completion::{Item, ItemKind};
 use edit::{INDENT, byte_to_char, closer, find_matches};
 use std::ops::Range;
+
+use crate::theme;
 use std::sync::Arc;
 
-/// Size of the monospace font, in points.
-const FONT_SIZE: f32 = 14.0;
+/// Size of the monospace font, in points: the code size of the chart.
+const FONT_SIZE: f32 = crate::theme::TEXT_MONO;
 /// Rows of the completion popup.
 const POPUP_ROWS: usize = 10;
 /// Brackets that the editor pairs.
@@ -73,6 +75,8 @@ struct TextIndex {
 
 struct CachedGalley {
     language: Language,
+    /// Width the lines wrap at.
+    wrap: f32,
     /// A tiny galley laid out through egui's cache: egui hands back the same one until it drops
     /// its galleys (fonts, glyph atlas or pixel density changed), which makes ours stale too.
     probe: Arc<Galley>,
@@ -136,14 +140,17 @@ impl TextIndex {
         self.byte_of_char(first + column.saturating_sub(1)).min(end)
     }
 
-    /// Highlighted galley of the text, laid out once per revision and language.
-    fn galley(&mut self, fonts: &mut FontsView<'_>, lang: Language, font: &FontId, palette: &highlight::Palette) -> Arc<Galley> {
+    /// Highlighted galley of the text, laid out once per revision, language and wrap width (a
+    /// line longer than `wrap` continues on the next row, never hidden past the right edge).
+    fn galley(&mut self, fonts: &mut FontsView<'_>, lang: Language, font: &FontId, palette: &highlight::Palette, wrap: f32) -> Arc<Galley> {
         let probe = fonts.layout_no_wrap("0".to_owned(), font.clone(), Color32::PLACEHOLDER);
-        if let Some(c) = self.galley.as_ref().filter(|c| c.language == lang && Arc::ptr_eq(&c.probe, &probe)) {
+        if let Some(c) = self.galley.as_ref().filter(|c| c.language == lang && c.wrap == wrap && Arc::ptr_eq(&c.probe, &probe)) {
             return c.galley.clone();
         }
-        let galley = fonts.layout_job(highlight::layout_job(&self.source, lang, font, palette));
-        self.galley = Some(CachedGalley { language: lang, probe, galley: galley.clone() });
+        let mut job = highlight::layout_job(&self.source, lang, font, palette);
+        job.wrap.max_width = wrap;
+        let galley = fonts.layout_job(job);
+        self.galley = Some(CachedGalley { language: lang, wrap, probe, galley: galley.clone() });
         galley
     }
 }
@@ -190,6 +197,8 @@ pub struct Options<'a> {
     pub id: Id,
     pub language: Language,
     pub diagnostics: &'a [Diagnostic],
+    /// Smallest height of the text area (points): the editor fills its window even with few lines.
+    pub min_height: f32,
 }
 
 /// Keyboard action, decided from the input before the text field sees it.
@@ -240,27 +249,32 @@ impl CodeEditor {
         let line_count = self.index.line_count();
         let digit_width = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
         let digits = line_count.to_string().len().max(3);
-        let gutter_w = digits as f32 * digit_width + 22.0;
+        let gutter_w = digits as f32 * digit_width + 2.0 * theme::CODE_GUTTER_PADDING;
         let palette = &highlight::Palette::DARK;
         let bg = ui.visuals().extreme_bg_color;
         let gutter_bg = ui.visuals().faint_bg_color;
         let diag_lines: Vec<usize> = opts.diagnostics.iter().filter_map(|d| d.line).collect();
 
-        let frame = egui::Frame::NONE.fill(bg).corner_radius(4.0).stroke(Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color));
+        // One surface: the hollow field; the gutter is painted inside it.
+        let frame = theme::frame_hollow().fill(bg).inner_margin(0);
         let index = &mut self.index;
+        let min_height = opts.min_height;
         let inner = frame.show(ui, |ui| {
             let slot = ui.painter().add(Shape::Noop);
+            // The left margin is that of the TextEdit's own frame: egui ignores `margin` once a
+            // frame is given, which hid the start of every line under the gutter.
+            let margin = egui::Margin { left: (gutter_w + theme::SPACE_S).ceil() as i8, right: theme::SPACE_M as i8, top: theme::SPACE_XS as i8, bottom: theme::SPACE_XS as i8 };
             let out = egui::TextEdit::multiline(text)
                 .id(id)
                 .font(font.clone())
-                .frame(egui::Frame::NONE)
-                .margin(egui::Margin { left: gutter_w.ceil() as i8, ..Default::default() })
+                .frame(egui::Frame::NONE.inner_margin(margin))
                 .desired_width(f32::INFINITY)
-                .desired_rows(line_count.max(12))
+                .min_size(vec2(0.0, min_height))
+                .desired_rows(line_count)
                 .lock_focus(true)
-                .layouter(&mut |ui, buf, _wrap| {
+                .layouter(&mut |ui, buf, wrap| {
                     index.update(buf.as_str());
-                    ui.fonts_mut(|f| index.galley(f, lang, &font, palette))
+                    ui.fonts_mut(|f| index.galley(f, lang, &font, palette, wrap))
                 })
                 .show(ui);
             (out, slot)
@@ -311,16 +325,17 @@ impl CodeEditor {
         for row in &galley.rows {
             let y = origin.y + row.pos.y;
             if at_line_start {
-                let color = if caret_line == Some(line_no) { palette.text } else { Color32::from_gray(110) };
+                let color = if caret_line == Some(line_no) { palette.text } else { theme::TEXT_SOFT };
                 painter.text(
-                    pos2(area.left() + gutter_w - 8.0, y),
+                    pos2(area.left() + gutter_w - theme::CODE_GUTTER_PADDING, y),
                     egui::Align2::RIGHT_TOP,
                     line_no.to_string(),
                     font.clone(),
                     color,
                 );
                 if diag_lines.contains(&line_no) {
-                    painter.circle_filled(pos2(area.left() + 8.0, y + digit_width * 0.2 + 7.0), 4.0, Color32::from_rgb(235, 90, 90));
+                    let row_height = row.rect().height();
+                    painter.circle_filled(pos2(area.left() + theme::CODE_GUTTER_PADDING / 2.0, y + row_height / 2.0), theme::CODE_MARKER_RADIUS, theme::ERROR);
                 }
                 line_rows.push((line_no, y));
             }
@@ -342,17 +357,17 @@ impl CodeEditor {
                 continue;
             }
             let (x0, x1) = (origin.x + ra.left(), (origin.x + rb.left()).max(origin.x + ra.left() + 4.0));
-            let base = origin.y + ra.bottom() - 2.0;
+            let base = origin.y + ra.bottom() - theme::SPACE_2XS;
             let mut points = Vec::new();
             let mut x = x0;
             let mut up = false;
             while x < x1 {
-                points.push(pos2(x, if up { base - 2.0 } else { base }));
+                points.push(pos2(x, if up { base - theme::SPACE_2XS } else { base }));
                 up = !up;
-                x += 2.0;
+                x += theme::SPACE_2XS;
             }
             points.push(pos2(x1, base));
-            painter.add(Shape::line(points, Stroke::new(1.2, Color32::from_rgb(235, 90, 90))));
+            painter.add(Shape::line(points, Stroke::new(theme::STROKE_ACCENT, theme::ERROR)));
             let hover = Rect::from_min_max(pos2(x0, origin.y + ra.top()), pos2(x1, base + 3.0));
             ui.interact(hover, id.with(("diagnostic", i)), Sense::hover()).on_hover_text(&d.message);
         }
@@ -378,17 +393,20 @@ impl CodeEditor {
                         let sel = selected.min(items.len() - 1);
                         let anchor = origin + galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret))).left_bottom().to_vec2();
                         let mut accepted = None;
-                        egui::Area::new(id.with("completion")).order(Order::Foreground).fixed_pos(anchor).show(ui.ctx(), |ui| {
-                            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                                for (i, item) in items.iter().take(POPUP_ROWS).enumerate() {
-                                    ui.horizontal(|ui| {
+                        let bounds = ui.ctx().content_rect().shrink(theme::SPACE_L);
+                        egui::Area::new(id.with("completion")).order(Order::Foreground).fixed_pos(anchor).constrain_to(bounds).show(ui.ctx(), |ui| {
+                            theme::frame_popup().show(ui, |ui| {
+                                // Two columns: the candidates, then their kind, aligned.
+                                egui::Grid::new(id.with("completion-grid")).num_columns(2).spacing([theme::SPACE_L, theme::SPACE_2XS]).show(ui, |ui| {
+                                    for (i, item) in items.iter().take(POPUP_ROWS).enumerate() {
                                         let label = RichText::new(item.label).monospace();
                                         if ui.selectable_label(i == sel, label).clicked() {
                                             accepted = Some(i);
                                         }
-                                        ui.weak(kind_name(item.kind));
-                                    });
-                                }
+                                        ui.label(RichText::new(kind_name(item.kind)).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
+                                        ui.end_row();
+                                    }
+                                });
                             });
                         });
                         if let Some(i) = accepted {
@@ -409,11 +427,14 @@ impl CodeEditor {
     pub fn show_diagnostics(&mut self, ui: &mut Ui, text: &str, diagnostics: &[Diagnostic], id: Id) {
         self.index.update(text);
         for d in diagnostics {
-            let color = Color32::from_rgb(255, 150, 150);
+            let color = theme::ERROR_TEXT;
             match d.line {
                 Some(line) => {
                     let target = self.index.byte_of_column(line.clamp(1, self.index.line_count()), d.column);
-                    let label = egui::Label::new(RichText::new(format!("{line}:{}  {}", d.column, d.message)).monospace().color(color))
+                    // A located error whose report carried no message: the code of the line tells
+                    // at least what is at fault, instead of a bare position.
+                    let message = if d.message.is_empty() { text.lines().nth(line.saturating_sub(1)).unwrap_or_default().trim() } else { d.message.as_str() };
+                    let label = egui::Label::new(RichText::new(format!("{line}:{}  {message}", d.column)).monospace().color(color))
                         .sense(Sense::click())
                         .wrap();
                     if ui.add(label).on_hover_text(projekt_i18n::t!("panel.code.goto")).clicked() {
@@ -557,7 +578,7 @@ impl CodeEditor {
         let mut close = false;
         ui.horizontal(|ui| {
             ui.label(projekt_i18n::t!("panel.code.find.label"));
-            let r = ui.add(egui::TextEdit::singleline(&mut find.query).desired_width(220.0));
+            let r = ui.add(egui::TextEdit::singleline(&mut find.query).margin(theme::FIELD_MARGIN).desired_width(theme::DIALOG_FIELD_WIDTH));
             if find.focus_query {
                 r.request_focus();
                 find.focus_query = false;
@@ -744,7 +765,7 @@ mod tests {
     fn frame(ctx: &egui::Context, editor: &mut CodeEditor, text: &mut String, id: Id, events: Vec<egui::Event>) {
         let input = egui::RawInput { events, ..Default::default() };
         let mut output = ctx.run_ui(input, |ui| {
-            let opts = Options { id, language: Language::Wgsl, diagnostics: &[] };
+            let opts = Options { id, language: Language::Wgsl, diagnostics: &[], min_height: 0.0 };
             editor.show(ui, text, &opts);
         });
         output.textures_delta.clear();
@@ -841,7 +862,7 @@ mod tests {
             let mut out = None;
             let mut output = ctx.run_ui(Default::default(), |ui| {
                 editor.index.update(text);
-                let galley = ui.fonts_mut(|f| editor.index.galley(f, Language::Wgsl, &font, &highlight::Palette::DARK));
+                let galley = ui.fonts_mut(|f| editor.index.galley(f, Language::Wgsl, &font, &highlight::Palette::DARK, f32::INFINITY));
                 out = Some((galley, editor.visible_items(text.len(), Language::Wgsl)));
             });
             // No renderer here: the font atlas uploads are dropped on purpose.

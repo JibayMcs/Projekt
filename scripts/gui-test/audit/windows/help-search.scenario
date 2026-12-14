@@ -1,0 +1,12 @@
+# Windows: help window (F1), then the Tab search over the editor with a query.
+project examples/v3/demo.projekt
+wait 3
+key F1
+wait 1
+key Escape
+move W/2 H/2
+key Tab
+wait 1
+type flou
+wait 1
+key Escape

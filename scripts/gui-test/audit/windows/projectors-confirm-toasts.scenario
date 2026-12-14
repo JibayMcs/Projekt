@@ -1,0 +1,24 @@
+# Windows: the multi-projector assistant (Projection menu, with the source texture selected), the
+# toasts (Ctrl+C with nothing selected, Ctrl+S), and the unsaved-changes confirmation (a Bloom
+# node added by a double click in the library, then File > New). A note added from the Edit menu
+# does not make the project "modified": no confirmation (see ETAT-INITIAL.md).
+project examples/v3/multi-projecteurs.projekt
+wait 4
+click-node Image large
+check-panel Image large
+click-text Projection | 1
+click-text Assistant multi-projecteurs
+wait 1.5
+check-text Assistant multi-projecteurs
+key Escape
+click W/2 H-60
+key ctrl+c
+wait 0.3
+key ctrl+s
+wait 1
+double-click-text Bloom
+wait 1
+click-text Fichier | 1
+click-text Nouveau
+wait 1.5
+check-text Modifications non enregistrées

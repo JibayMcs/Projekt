@@ -14,6 +14,7 @@ use projekt_video::export::Codec;
 
 use crate::export::{ExportJob, ExportReport, Progress};
 use crate::file_dialogs::{self, Outcome, Pending, Request};
+use crate::theme;
 
 struct Running {
     cancel: Arc<AtomicBool>,
@@ -161,51 +162,53 @@ impl ExportWindow {
         if self.running.is_some() || self.browse.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
-        let mut open = self.open;
-        egui::Window::new(t!("export.window.title")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
+        let shown = theme::Floating::new("export", t!("export.window.title")).show(ctx, |ui| {
             let busy = self.running.is_some();
             ui.add_enabled_ui(!busy, |ui| {
-                egui::Grid::new("export_settings").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                    ui.label(t!("export.window.output"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.output).margin(crate::theme::FIELD_MARGIN).desired_width(260.0));
-                        if ui.button(t!("export.window.browse")).clicked() {
-                            self.browse();
-                        }
-                    });
-                    ui.end_row();
+                ui.label(t!("export.window.output"));
+                let mut browse = false;
+                theme::path_field(ui, &mut self.output, Some(&mut browse));
+                if browse {
+                    self.browse();
+                }
+                ui.add_space(theme::SPACE_XS);
+                // Every number has the same width: their right edges line up.
+                ui.spacing_mut().interact_size.x = theme::FIELD_NUMBER_WIDTH;
+                // Every field of the column, numbers included, has this exact size.
+                let field = egui::vec2(theme::FIELD_NUMBER_WIDTH, theme::CONTROL_HEIGHT);
+                egui::Grid::new("export_settings").num_columns(2).spacing([theme::SPACE_L, theme::SPACE_S]).show(ui, |ui| {
                     ui.label(t!("export.window.duration"));
-                    ui.add(egui::DragValue::new(&mut self.duration).range(0.1..=36_000.0).speed(0.5));
+                    ui.add_sized(field, egui::DragValue::new(&mut self.duration).range(0.1..=36_000.0).speed(0.5));
                     ui.end_row();
                     ui.label(t!("export.window.fps"));
-                    ui.add(egui::DragValue::new(&mut self.fps).range(1..=240));
+                    ui.add_sized(field, egui::DragValue::new(&mut self.fps).range(1..=240));
                     ui.end_row();
                     ui.label(t!("export.window.size"));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut self.width).range(2..=8192));
                         ui.label("x");
                         ui.add(egui::DragValue::new(&mut self.height).range(2..=8192));
-                        egui::ComboBox::from_id_salt("export_sizes").selected_text(format!("{}x{}", self.width, self.height)).show_ui(
-                            ui,
-                            |ui| {
+                        egui::ComboBox::from_id_salt("export_sizes")
+                            .width(theme::FIELD_CHOICE_WIDTH)
+                            .selected_text(format!("{}x{}", self.width, self.height))
+                            .show_ui(ui, |ui| {
                                 for (w, h) in SIZES {
                                     if ui.selectable_label((w, h) == (self.width, self.height), format!("{w}x{h}")).clicked() {
                                         (self.width, self.height) = (w, h);
                                     }
                                 }
-                            },
-                        );
+                            });
                     });
                     ui.end_row();
-                    ui.label(t!("export.window.use_position"));
-                    ui.checkbox(&mut self.use_position, "");
+                    ui.label("");
+                    ui.checkbox(&mut self.use_position, t!("export.window.use_position"));
                     ui.end_row();
                     if self.use_position {
                         ui.label(t!("export.window.position"));
-                        ui.add(egui::DragValue::new(&mut self.position).range(0.0..=100_000.0).speed(1.0));
+                        ui.add_sized(field, egui::DragValue::new(&mut self.position).range(0.0..=100_000.0).speed(1.0));
                     } else {
                         ui.label(t!("export.window.start"));
-                        ui.add(egui::DragValue::new(&mut self.start).range(0.0..=36_000.0).speed(0.1));
+                        ui.add_sized(field, egui::DragValue::new(&mut self.start).range(0.0..=36_000.0).speed(0.1));
                     }
                     ui.end_row();
                     ui.label(t!("export.window.codec"));
@@ -216,39 +219,55 @@ impl ExportWindow {
                     });
                     ui.end_row();
                     ui.label(t!("export.window.bitrate"));
-                    ui.add(egui::DragValue::new(&mut self.bitrate).range(0.0..=400.0).speed(0.5));
+                    let auto = t!("export.window.bitrate_auto");
+                    ui.add_sized(
+                        field,
+                        egui::DragValue::new(&mut self.bitrate)
+                            .range(0.0..=400.0)
+                            .speed(0.5)
+                            .custom_formatter(move |v, _| if v == 0.0 { auto.clone() } else { format!("{v:.1}") }),
+                    )
+                    .on_hover_text(t!("export.window.bitrate_tooltip"));
                     ui.end_row();
                 });
-                ui.label(egui::RichText::new(t!("export.window.unsaved")).small());
+                ui.add_space(theme::SPACE_XS);
+                theme::window_note(ui, &t!("export.window.unsaved"));
             });
-            ui.separator();
             if let Some(r) = &self.running {
+                ui.add_space(theme::SPACE_XS);
                 let p = *r.progress.lock().unwrap_or_else(|e| e.into_inner());
                 let fraction = if p.total == 0 { 0.0 } else { p.frame as f32 / p.total as f32 };
                 ui.add(egui::ProgressBar::new(fraction).text(t!("export.window.progress", frame = p.frame, total = p.total)));
-                if ui.button(t!("export.window.cancel")).clicked() {
-                    r.cancel.store(true, Ordering::Relaxed);
-                }
+                theme::window_actions(ui, |ui| {
+                    if ui.button(t!("export.window.cancel")).clicked() {
+                        r.cancel.store(true, Ordering::Relaxed);
+                    }
+                });
             } else {
                 match &self.outcome {
                     Some(Ok(r)) => {
-                        ui.label(t!("export.window.done", path = r.path.display(), encoder = r.encoder, frames = r.frames));
+                        ui.add_space(theme::SPACE_XS);
+                        ui.add(egui::Label::new(egui::RichText::new(t!("export.window.done", path = r.path.display(), encoder = r.encoder, frames = r.frames)).color(theme::OK)).wrap());
                         for w in &r.warnings {
-                            ui.label(egui::RichText::new(w).small());
+                            theme::window_note(ui, w);
                         }
                     }
                     Some(Err(e)) => {
-                        ui.colored_label(egui::Color32::from_rgb(230, 110, 90), t!("export.window.failed", error = e));
+                        ui.add_space(theme::SPACE_XS);
+                        ui.add(egui::Label::new(egui::RichText::new(t!("export.window.failed", error = e)).color(theme::ERROR_TEXT)).wrap());
                     }
                     None => {}
                 }
                 let valid = !self.output.trim().is_empty();
-                if ui.add_enabled(valid, egui::Button::new(t!("export.window.run"))).clicked() {
-                    self.outcome = None;
-                    self.launch(graph, folder);
-                }
+                theme::window_actions(ui, |ui| {
+                    if theme::button_primary(ui, valid, &t!("export.window.run")).clicked() {
+                        self.outcome = None;
+                        self.launch(graph, folder);
+                    }
+                });
             }
         });
+        let open = !shown.closed;
         // Closing the window does not stop a running export: it keeps going in the background.
         self.open = open;
         notice
@@ -271,7 +290,7 @@ pub fn record_button(ui: &mut egui::Ui, current: &ParamValue, enabled: bool) -> 
     let label = if on { t!("export.panel.stop") } else { t!("export.panel.start") };
     let mut b = egui::Button::new(label);
     if on {
-        b = b.fill(egui::Color32::from_rgb(150, 40, 40));
+        b = b.fill(theme::ERROR);
     }
     ui.add_enabled(enabled, b).clicked().then_some(ParamValue::Bool(!on))
 }

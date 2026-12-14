@@ -13,17 +13,17 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use egui::{Align2, Color32, FontId, Id, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, FontId, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 use projekt_engine::subtitles::{self, Cue, Document, Format, MIN_DURATION, Tap};
 use projekt_graph::NodeId;
 
 use crate::theme;
 
 /// Height of the time ruler, and of one lane of the timeline (points).
-const RULER: f32 = 22.0;
-const LANE: f32 = 34.0;
+const RULER: f32 = theme::CONTROL_HEIGHT;
+const LANE: f32 = theme::CONTROL_HEIGHT + theme::SPACE_M;
 /// Width of the edge of a block that stretches it instead of moving it (points).
-const EDGE: f32 = 6.0;
+const EDGE: f32 = theme::SPACE_S;
 /// Undo steps kept per editor.
 const UNDO_DEPTH: usize = 200;
 /// A key held less than this is a "toggle" tap: the phrase stays open until the end mark.
@@ -508,16 +508,16 @@ impl SubtitlesEditor {
         self.follow_file_param(env);
         self.sync_with_disk(env);
         out.notes.extend(self.tap_keys(ctx, env, active));
-        let mut open = true;
-        let title = projekt_i18n::t!("subtitles.editor.title", name = env.name);
-        let response = egui::Window::new(title)
-            .id(Id::unique(("subtitles-editor", node.0)))
-            .open(&mut open)
-            .default_size([820.0, 560.0])
-            .resizable(true)
+        // The node keeps its default name: the title says it once.
+        let plain = projekt_i18n::t!("subtitles.editor.title_plain");
+        let title = if env.name.trim() == plain { plain } else { projekt_i18n::t!("subtitles.editor.title", name = env.name) };
+        let height = theme::work_area(ctx).height();
+        let shown = theme::Floating::new(("subtitles-editor", node.0), title)
+            .width(theme::WINDOW_WIDTH_WIDE)
+            .resizable(height)
             .show(ctx, |ui| self.content(ui, env, &mut out));
-        self.rect = response.map(|r| r.response.rect);
-        if !open {
+        self.rect = shown.rect;
+        if shown.closed {
             // Unsaved edits are not dropped without asking.
             if self.doc.is_ok() && self.dirty() {
                 self.confirm_close = true;
@@ -541,25 +541,23 @@ impl SubtitlesEditor {
     /// save then close, close without saving, or keep the editor open.
     fn close_dialog(&mut self, ctx: &egui::Context, node: NodeId, out: &mut Outcome) {
         let mut choice = None;
-        egui::Window::new(projekt_i18n::t!("subtitles.editor.close_title"))
-            .id(Id::unique(("subtitles-editor-close", node.0)))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.label(projekt_i18n::t!("subtitles.editor.close_question"));
-                ui.horizontal(|ui| {
-                    if ui.button(projekt_i18n::t!("subtitles.editor.close_save")).clicked() {
-                        choice = Some(CloseChoice::Save);
-                    }
-                    if ui.button(projekt_i18n::t!("subtitles.editor.close_discard")).clicked() {
-                        choice = Some(CloseChoice::Discard);
-                    }
-                    if ui.button(projekt_i18n::t!("subtitles.editor.close_cancel")).clicked() {
-                        choice = Some(CloseChoice::Cancel);
-                    }
-                });
+        let shown = theme::Floating::dialog(("subtitles-editor-close", node.0), projekt_i18n::t!("subtitles.editor.close_title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(projekt_i18n::t!("subtitles.editor.close_question")).wrap());
+            theme::window_actions(ui, |ui| {
+                if theme::button_primary(ui, true, &projekt_i18n::t!("subtitles.editor.close_save")).clicked() {
+                    choice = Some(CloseChoice::Save);
+                }
+                if ui.button(projekt_i18n::t!("subtitles.editor.close_discard")).clicked() {
+                    choice = Some(CloseChoice::Discard);
+                }
+                if ui.button(projekt_i18n::t!("subtitles.editor.close_cancel")).clicked() {
+                    choice = Some(CloseChoice::Cancel);
+                }
             });
+        });
+        if shown.closed && choice.is_none() {
+            choice = Some(CloseChoice::Cancel);
+        }
         if let Some(choice) = choice {
             self.answer_close(choice, out);
         }
@@ -610,11 +608,9 @@ impl SubtitlesEditor {
         self.toolbar(ui, env, out);
         ui.separator();
         self.controls(ui, env, out);
-        ui.separator();
-        self.tap_row(ui, env);
-        ui.separator();
+        ui.add_space(theme::SPACE_XS);
         self.timeline(ui, env);
-        ui.add_space(4.0);
+        ui.add_space(theme::SPACE_S);
         self.list(ui, env);
     }
 
@@ -666,8 +662,10 @@ impl SubtitlesEditor {
         }
     }
 
-    /// Playhead, edge buttons, global shift, zoom and grid.
+    /// Three rows: the selected phrase (playhead, edges), the whole file (global shift, tap mode),
+    /// the view of the timeline (zoom, follow, grid).
     fn controls(&mut self, ui: &mut egui::Ui, env: &Env, out: &mut Outcome) {
+        ui.spacing_mut().interact_size.x = theme::FIELD_NUMBER_WIDTH;
         ui.horizontal_wrapped(|ui| {
             match env.playhead {
                 Some(t) => {
@@ -682,23 +680,28 @@ impl SubtitlesEditor {
                 }
             }
             let enabled = self.selected.is_some() && env.playhead.is_some();
-            let (start, end) = (projekt_i18n::t!("subtitles.editor.start_here"), projekt_i18n::t!("subtitles.editor.end_here"));
+            let why = if env.playhead.is_none() { projekt_i18n::t!("subtitles.editor.no_playhead") } else { projekt_i18n::t!("subtitles.editor.select_first") };
+            let start = ui
+                .add_enabled(enabled, egui::Button::new(projekt_i18n::t!("subtitles.editor.start_here")))
+                .on_hover_text(projekt_i18n::t!("subtitles.editor.start_here_tooltip"))
+                .on_disabled_hover_text(&why);
+            let end = ui
+                .add_enabled(enabled, egui::Button::new(projekt_i18n::t!("subtitles.editor.end_here")))
+                .on_hover_text(projekt_i18n::t!("subtitles.editor.end_here_tooltip"))
+                .on_disabled_hover_text(&why);
             if let (Some(i), Some(t)) = (self.selected, env.playhead) {
-                if ui.add_enabled(enabled, egui::Button::new(start)).on_hover_text(projekt_i18n::t!("subtitles.editor.start_here_tooltip")).clicked() {
+                if start.clicked() {
                     subtitles::set_start(&mut self.cues, i, t);
                 }
-                if ui.add_enabled(enabled, egui::Button::new(end)).on_hover_text(projekt_i18n::t!("subtitles.editor.end_here_tooltip")).clicked() {
+                if end.clicked() {
                     subtitles::set_end(&mut self.cues, i, t);
                 }
-            } else {
-                ui.add_enabled(false, egui::Button::new(start));
-                ui.add_enabled(false, egui::Button::new(end));
             }
             ui.separator();
             ui.label(projekt_i18n::t!("subtitles.editor.end_shift"));
             for (label, delta) in [("-100", -0.1), ("-10", -0.01), ("+10", 0.01), ("+100", 0.1)] {
                 let b = egui::Button::new(format!("{label} ms"));
-                if ui.add_enabled(self.selected.is_some(), b).clicked()
+                if ui.add_enabled(self.selected.is_some(), b).on_disabled_hover_text(projekt_i18n::t!("subtitles.editor.select_first")).clicked()
                     && let Some(i) = self.selected
                 {
                     subtitles::nudge_end(&mut self.cues, i, delta);
@@ -715,6 +718,9 @@ impl SubtitlesEditor {
                 }
             }
             ui.separator();
+            self.tap_row(ui, env);
+        });
+        ui.horizontal_wrapped(|ui| {
             ui.label(projekt_i18n::t!("subtitles.editor.zoom"));
             ui.add(egui::Slider::new(&mut self.zoom, ZOOM).logarithmic(true).show_value(false));
             if ui.button(projekt_i18n::t!("subtitles.editor.fit")).clicked() {
@@ -726,46 +732,48 @@ impl SubtitlesEditor {
             ui.add_enabled_ui(known, |ui| {
                 ui.checkbox(&mut self.snap, projekt_i18n::t!("subtitles.editor.snap")).on_hover_text(projekt_i18n::t!("subtitles.editor.snap_tooltip"));
                 egui::ComboBox::from_id_salt("subtitles-grid")
-                    .width(80.0)
+                    .width(theme::FIELD_CHOICE_WIDTH)
                     .selected_text(grid_label(self.grid))
                     .show_ui(ui, |ui| {
                         for g in [1.0, 0.5, 0.25] {
                             ui.selectable_value(&mut self.grid, g, grid_label(g));
                         }
                     });
-            });
+            })
+            .response
+            .on_disabled_hover_text(projekt_i18n::t!("subtitles.editor.snap_tooltip"));
         });
     }
 
+    /// Tap mode: its switch and, when armed, where it stands and its settings (in the row of the
+    /// caller).
     fn tap_row(&mut self, ui: &mut egui::Ui, env: &Env) {
-        ui.horizontal_wrapped(|ui| {
-            let label = format!("{} {}", egui_phosphor::regular::HAND_TAP, projekt_i18n::t!("subtitles.editor.tap"));
-            if ui.selectable_label(self.tap_armed, label).on_hover_text(projekt_i18n::t!("subtitles.editor.tap_tooltip")).clicked() {
-                self.tap_armed = !self.tap_armed;
-                if self.tap_armed {
-                    self.tap = Tap::from(self.selected.unwrap_or(0));
-                }
-            }
+        let label = format!("{} {}", egui_phosphor::regular::HAND_TAP, projekt_i18n::t!("subtitles.editor.tap"));
+        if ui.selectable_label(self.tap_armed, label).on_hover_text(projekt_i18n::t!("subtitles.editor.tap_tooltip")).clicked() {
+            self.tap_armed = !self.tap_armed;
             if self.tap_armed {
-                if self.tap.next < self.cues.len() {
-                    ui.label(projekt_i18n::t!("subtitles.editor.tap_next", n = self.tap.next + 1, count = self.cues.len()));
-                } else {
-                    ui.label(projekt_i18n::t!("subtitles.editor.tap_done"));
-                }
-                if ui.button(projekt_i18n::t!("subtitles.editor.tap_from_selection")).clicked() {
-                    self.tap = Tap::from(self.selected.unwrap_or(0));
-                }
-                if ui.button(projekt_i18n::t!("subtitles.editor.tap_from_start")).clicked() {
-                    self.tap = Tap::from(0);
-                }
-                ui.label(projekt_i18n::t!("subtitles.editor.latency"));
-                ui.add(egui::DragValue::new(&mut self.latency_ms).speed(1.0).range(0.0..=500.0).suffix(" ms"));
-                if env.playhead.is_none() {
-                    ui.colored_label(theme::WARNING, projekt_i18n::t!("subtitles.editor.no_playhead"));
-                }
-                ui.weak(projekt_i18n::t!("subtitles.editor.tap_hint"));
+                self.tap = Tap::from(self.selected.unwrap_or(0));
             }
-        });
+        }
+        if self.tap_armed {
+            if self.tap.next < self.cues.len() {
+                ui.label(projekt_i18n::t!("subtitles.editor.tap_next", n = self.tap.next + 1, count = self.cues.len()));
+            } else {
+                ui.label(projekt_i18n::t!("subtitles.editor.tap_done"));
+            }
+            if ui.button(projekt_i18n::t!("subtitles.editor.tap_from_selection")).clicked() {
+                self.tap = Tap::from(self.selected.unwrap_or(0));
+            }
+            if ui.button(projekt_i18n::t!("subtitles.editor.tap_from_start")).clicked() {
+                self.tap = Tap::from(0);
+            }
+            ui.label(projekt_i18n::t!("subtitles.editor.latency"));
+            ui.add(egui::DragValue::new(&mut self.latency_ms).speed(1.0).range(0.0..=500.0).suffix(" ms"));
+            if env.playhead.is_none() {
+                ui.colored_label(theme::WARNING, projekt_i18n::t!("subtitles.editor.no_playhead"));
+            }
+            ui.weak(projekt_i18n::t!("subtitles.editor.tap_hint"));
+        }
     }
 
     fn timeline(&mut self, ui: &mut egui::Ui, env: &Env) {
@@ -871,40 +879,40 @@ impl SubtitlesEditor {
 
         // Drawing.
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 3.0, theme::BACKGROUND_HOLLOW);
+        painter.rect_filled(rect, theme::RADIUS_SMALL, theme::BACKGROUND_HOLLOW);
         self.draw_ruler(&painter, rect, env);
         let playhead = env.playhead;
         for (i, l, r) in &blocks {
             let c = &self.cues[*i];
             let lane = (*i % 2) as f32;
-            let top = rect.top() + RULER + lane * LANE + 3.0;
-            let block = Rect::from_min_max(pos2(*l, top), pos2(*r, top + LANE - 6.0));
+            let top = rect.top() + RULER + lane * LANE + theme::SPACE_XS;
+            let block = Rect::from_min_max(pos2(*l, top), pos2(*r, top + LANE - 2.0 * theme::SPACE_XS));
             if block.right() < rect.left() || block.left() > rect.right() {
                 continue;
             }
             let current = playhead.is_some_and(|t| t >= c.start && t < c.end);
             let fill = if current { theme::ACCENT.gamma_multiply(0.85) } else { theme::ACCENT.gamma_multiply(0.45) };
-            painter.rect_filled(block, 3.0, fill);
+            painter.rect_filled(block, theme::RADIUS_SMALL, fill);
             let selected = self.selected == Some(*i);
-            let stroke = if selected { Stroke::new(2.0, theme::WARNING) } else { Stroke::new(1.0, theme::BORDER_NODE) };
-            painter.rect_stroke(block, 3.0, stroke, StrokeKind::Inside);
-            let inner = block.shrink2(vec2(4.0, 0.0));
+            let stroke = if selected { Stroke::new(theme::STROKE_STRONG, theme::WARNING) } else { Stroke::new(theme::STROKE, theme::BORDER_NODE) };
+            painter.rect_stroke(block, theme::RADIUS_SMALL, stroke, StrokeKind::Inside);
+            let inner = block.shrink2(vec2(theme::SPACE_XS, 0.0));
             let text = c.text.replace('\n', " / ");
             painter.with_clip_rect(inner.intersect(rect)).text(
                 pos2(inner.left(), block.center().y),
                 Align2::LEFT_CENTER,
                 format!("{} {text}", i + 1),
-                FontId::proportional(12.0),
+                FontId::proportional(theme::TEXT_SMALL),
                 theme::TEXT_HEADER,
             );
         }
         if let Some(t) = playhead {
             let x = self.x_of(rect, t);
             if x >= rect.left() && x <= rect.right() {
-                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(1.5, theme::ERROR));
+                painter.line_segment([pos2(x, rect.top()), pos2(x, rect.bottom())], Stroke::new(theme::STROKE_ACCENT, theme::ERROR));
             }
         }
-        painter.rect_stroke(rect, 3.0, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+        painter.rect_stroke(rect, theme::RADIUS_SMALL, Stroke::new(theme::STROKE, theme::BORDER), StrokeKind::Inside);
         response.on_hover_text(projekt_i18n::t!("subtitles.editor.timeline_hint"));
     }
 
@@ -919,10 +927,17 @@ impl SubtitlesEditor {
     }
 
     fn draw_ruler(&self, painter: &egui::Painter, rect: Rect, env: &Env) {
-        let font = FontId::monospace(10.0);
+        let font = FontId::monospace(theme::TEXT_MONO);
+        // A label is drawn only when it fits whole before the right edge (never cut).
+        let label_at = |x: f32, text: String| {
+            let galley = painter.layout_no_wrap(text, font.clone(), theme::TEXT_SOFT);
+            if x + theme::SPACE_2XS + galley.size().x <= rect.right() {
+                painter.galley(pos2(x + theme::SPACE_2XS, rect.top() + theme::SPACE_2XS), galley, theme::TEXT_SOFT);
+            }
+        };
         let span = f64::from(rect.width() / self.zoom);
         let (t0, t1) = (self.view_start, self.view_start + span);
-        painter.line_segment([pos2(rect.left(), rect.top() + RULER), pos2(rect.right(), rect.top() + RULER)], Stroke::new(1.0, theme::BORDER));
+        painter.line_segment([pos2(rect.left(), rect.top() + RULER), pos2(rect.right(), rect.top() + RULER)], Stroke::new(theme::STROKE, theme::BORDER));
         // Beats grid when the tempo is known and the beats are not too close.
         if let Some(bpm) = env.tempo.filter(|b| *b > 0.0) {
             let beat_px = self.zoom * (60.0 / bpm) as f32;
@@ -939,9 +954,9 @@ impl SubtitlesEditor {
                     continue;
                 }
                 let color = if bar { theme::BORDER_NODE } else { theme::GRID };
-                painter.line_segment([pos2(x, rect.top() + RULER), pos2(x, rect.bottom())], Stroke::new(1.0, color));
+                painter.line_segment([pos2(x, rect.top() + RULER), pos2(x, rect.bottom())], Stroke::new(theme::STROKE, color));
                 if bar && beat_px * per_bar as f32 >= 36.0 {
-                    painter.text(pos2(x + 2.0, rect.top() + 2.0), Align2::LEFT_TOP, (b / per_bar + 1).to_string(), font.clone(), theme::TEXT_SOFT);
+                    label_at(x, (b / per_bar + 1).to_string());
                 }
             }
             if env.transport {
@@ -956,80 +971,108 @@ impl SubtitlesEditor {
         while t <= t1 {
             let x = self.x_of(rect, t);
             if x >= rect.left() && x <= rect.right() {
-                painter.line_segment([pos2(x, rect.top() + RULER - 6.0), pos2(x, rect.top() + RULER)], Stroke::new(1.0, theme::TEXT_SOFT));
+                painter.line_segment([pos2(x, rect.top() + RULER - theme::SPACE_S), pos2(x, rect.top() + RULER)], Stroke::new(theme::STROKE, theme::TEXT_SOFT));
                 let label = if step < 1.0 { format!("{t:.2}") } else { format!("{}:{:02}", (t / 60.0).floor() as i64, (t % 60.0).floor() as i64) };
-                painter.text(pos2(x + 2.0, rect.top() + 2.0), Align2::LEFT_TOP, label, font.clone(), theme::TEXT_SOFT);
+                label_at(x, label);
             }
             t += step;
         }
     }
 
+    /// The phrases, one row each: number, text, start, end, duration (and the bar when the
+    /// Ableton transport gives the time), under titled columns.
     fn list(&mut self, ui: &mut egui::Ui, env: &Env) {
         if self.cues.is_empty() {
-            ui.weak(projekt_i18n::t!("subtitles.editor.empty"));
+            theme::window_note(ui, &projekt_i18n::t!("subtitles.editor.empty"));
             return;
         }
+        let bars_shown = env.transport && env.tempo.is_some();
+        let current_row = env.playhead.and_then(|t| self.cues.iter().position(|c| t >= c.start && t < c.end));
+        let number = theme::SPACE_2XL;
+        let field = theme::FIELD_NUMBER_WIDTH;
+        let columns = if bars_shown { 4.0 } else { 3.0 };
+        let gap = ui.spacing().item_spacing.x;
+        // The text takes what the number and the time columns leave (and the scroll bar's room).
+        let text_width = |ui: &egui::Ui| (ui.available_width() - number - columns * (field + gap) - gap - theme::SCROLL_GUTTER).max(field);
+        let head = |ui: &mut egui::Ui, key: &str, width: f32| {
+            cell(ui, width, |ui| ui.label(egui::RichText::new(projekt_i18n::translate(key, &[])).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT)));
+        };
+        let width = text_width(ui);
         ui.horizontal(|ui| {
-            ui.weak(projekt_i18n::t!("subtitles.editor.col_text"));
-            ui.add_space(ui.available_width() - 330.0);
-            ui.weak(projekt_i18n::t!("subtitles.editor.col_start"));
-            ui.add_space(52.0);
-            ui.weak(projekt_i18n::t!("subtitles.editor.col_end"));
+            cell(ui, number, |_| ());
+            head(ui, "subtitles.editor.col_text", width);
+            head(ui, "subtitles.editor.col_start", field);
+            head(ui, "subtitles.editor.col_end", field);
+            head(ui, "subtitles.editor.col_duration", field);
         });
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            ui.spacing_mut().interact_size.x = field;
             for i in 0..self.cues.len() {
-                let current = env.playhead.is_some_and(|t| t >= self.cues[i].start && t < self.cues[i].end);
-                let selected = self.selected == Some(i);
-                let fill = if current { theme::ACCENT.gamma_multiply(0.30) } else { Color32::TRANSPARENT };
-                let frame = egui::Frame::new().fill(fill).inner_margin(2.0).corner_radius(3.0);
-                let shown = frame.show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if ui.selectable_label(selected, format!("{:>2}", i + 1)).clicked() {
+                // The phrase being played: accent background behind its row.
+                let background = ui.painter().add(egui::Shape::Noop);
+                let row = ui.horizontal(|ui| {
+                    let selected = self.selected == Some(i);
+                    cell(ui, number, |ui| {
+                        if ui.selectable_label(selected, format!("{}", i + 1)).clicked() {
                             self.selected = Some(i);
-                        }
-                        let width = (ui.available_width() - 340.0).max(80.0);
-                        let mut text = self.cues[i].text.clone();
-                        let r = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(1).desired_width(width).margin(theme::FIELD_MARGIN));
-                        if r.changed() && !text.trim().is_empty() {
-                            self.cues[i].text = text;
-                        }
-                        if r.gained_focus() {
-                            self.selected = Some(i);
-                        }
-                        let (mut start, mut end) = (self.cues[i].start, self.cues[i].end);
-                        let bars = |t: f64| match (env.transport, env.tempo) {
-                            (true, Some(bpm)) => bars_text(beats_of(t, bpm, env.offset), env.beats_per_bar),
-                            _ => String::new(),
-                        };
-                        let r = ui.add(egui::DragValue::new(&mut start).speed(0.01).fixed_decimals(3).range(0.0..=f64::MAX).suffix(" s"));
-                        if r.changed() {
-                            subtitles::set_start(&mut self.cues, i, start);
-                            self.selected = Some(i);
-                        }
-                        if !bars(start).is_empty() {
-                            r.on_hover_text(bars(start));
-                        }
-                        let r = ui.add(egui::DragValue::new(&mut end).speed(0.01).fixed_decimals(3).range(0.0..=f64::MAX).suffix(" s"));
-                        if r.changed() {
-                            subtitles::set_end(&mut self.cues, i, end);
-                            self.selected = Some(i);
-                        }
-                        if !bars(end).is_empty() {
-                            r.on_hover_text(bars(end));
-                        }
-                        let c = &self.cues[i];
-                        ui.weak(format!("{:.2} s", c.end - c.start));
-                        if env.transport && env.tempo.is_some() {
-                            ui.weak(bars(c.start));
                         }
                     });
+                    let mut text = self.cues[i].text.clone();
+                    let r = ui.add(egui::TextEdit::multiline(&mut text).desired_rows(1).desired_width(width).margin(theme::FIELD_MARGIN));
+                    if r.changed() && !text.trim().is_empty() {
+                        self.cues[i].text = text;
+                    }
+                    if r.gained_focus() {
+                        self.selected = Some(i);
+                    }
+                    let (mut start, mut end) = (self.cues[i].start, self.cues[i].end);
+                    let bars = |t: f64| match (env.transport, env.tempo) {
+                        (true, Some(bpm)) => bars_text(beats_of(t, bpm, env.offset), env.beats_per_bar),
+                        _ => String::new(),
+                    };
+                    let r = ui.add(egui::DragValue::new(&mut start).speed(0.01).fixed_decimals(3).range(0.0..=f64::MAX).suffix(" s"));
+                    if r.changed() {
+                        subtitles::set_start(&mut self.cues, i, start);
+                        self.selected = Some(i);
+                    }
+                    if !bars(start).is_empty() {
+                        r.on_hover_text(bars(start));
+                    }
+                    let r = ui.add(egui::DragValue::new(&mut end).speed(0.01).fixed_decimals(3).range(0.0..=f64::MAX).suffix(" s"));
+                    if r.changed() {
+                        subtitles::set_end(&mut self.cues, i, end);
+                        self.selected = Some(i);
+                    }
+                    if !bars(end).is_empty() {
+                        r.on_hover_text(bars(end));
+                    }
+                    let c = &self.cues[i];
+                    let duration = format!("{:.2} s", c.end - c.start);
+                    cell(ui, field, |ui| ui.weak(duration));
+                    if bars_shown {
+                        let at = bars(c.start);
+                        cell(ui, field, |ui| ui.weak(at));
+                    }
                 });
-                if current && self.follow && env.playhead.is_some() {
-                    shown.response.scroll_to_me(None);
+                if current_row == Some(i) {
+                    let rect = row.response.rect.expand(theme::SPACE_2XS);
+                    ui.painter().set(background, egui::Shape::rect_filled(rect, theme::RADIUS_SMALL, theme::ACCENT.gamma_multiply(0.3)));
+                    if self.follow && env.playhead.is_some() {
+                        row.response.scroll_to_me(None);
+                    }
                 }
             }
         });
     }
+}
+
+/// A cell of `width` points of a list row, its content vertically centred.
+fn cell<R>(ui: &mut egui::Ui, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_width(width);
+        add(ui)
+    })
+    .inner
 }
 
 fn grid_label(step: f64) -> String {
