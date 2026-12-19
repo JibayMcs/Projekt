@@ -39,7 +39,9 @@ PROJEKT_FFMPEG_SHA256=<empreinte> eval "$(bash scripts/ffmpeg-dev.sh linux)"
 
 Le téléchargement lui-même n'est pas signé : l'empreinte vaut ce que vaut l'archive dont elle a
 été relevée. Les empreintes de `ffmpeg-versions.env` ont été relevées sur les archives de la
-release `autobuild-2026-11-29-12-41` et concordent avec le champ « digest » de l'API GitHub.
+release mensuelle `autobuild-2026-11-30-12-45` et concordent avec le champ « digest » de l'API GitHub
+(les releases quotidiennes de BtbN disparaissent au bout de quelques semaines : toujours épingler
+une release de fin de mois).
 
 ### Chaîne de décodage
 
