@@ -18198,6 +18198,169 @@
     },
     {
       "category": "Texture",
+      "description": "Soft edge between two overlapping projectors: a ramp on each edge, gamma and black compensation, display of the blend zones.",
+      "id": "texture.edge_blend",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Edge Blend",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "left",
+          "label": "Left blend (0 to 0.5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "right",
+          "label": "Right blend (0 to 0.5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "top",
+          "label": "Top blend (0 to 0.5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "bottom",
+          "label": "Bottom blend (0 to 0.5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "curve",
+          "label": "Ramp curve (0.1 to 4)",
+          "max": 4.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 2.200000047683716
+          },
+          "id": "gamma",
+          "label": "Projector gamma (1 to 3)",
+          "max": 3.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "black_level",
+          "label": "Black lift (0 to 0.2)",
+          "max": 0.20000000298023224,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "show_zones",
+          "label": "Show the blend zones",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Inherited from input",
+            "Project",
+            "Fixed"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Resolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Width",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Height",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16-bit float",
+            "RGBA 8-bit"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Feeds the previous frame back in: trails, echoes, tunnels.",
       "id": "texture.feedback",
       "inputs": [
@@ -18720,6 +18883,200 @@
           "max": 64.0,
           "min": 1.0,
           "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Inherited from input",
+            "Project",
+            "Fixed"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Resolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Width",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Height",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16-bit float",
+            "RGBA 8-bit"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Deforms the image with a grid of control points (video mapping). Each point can be moved to fit the image on a curved or irregular surface.",
+      "id": "texture.grid_warp",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Grid Warp",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 3
+          },
+          "id": "cols",
+          "label": "Columns",
+          "max": 17.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 3
+          },
+          "id": "rows",
+          "label": "Rows",
+          "max": 17.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.5,
+                0.0
+              ],
+              [
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.5
+              ],
+              [
+                0.5,
+                0.5
+              ],
+              [
+                1.0,
+                0.5
+              ],
+              [
+                0.0,
+                1.0
+              ],
+              [
+                0.5,
+                1.0
+              ],
+              [
+                1.0,
+                1.0
+              ]
+            ]
+          },
+          "id": "points",
+          "label": "Grid points",
+          "max": 3.0,
+          "max_points": 289,
+          "min": -2.0,
+          "type": "Points",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linear",
+            "Smooth (bicubic)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "interpolation",
+          "label": "Interpolation",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 16
+          },
+          "id": "subdivision",
+          "label": "Mesh detail",
+          "max": 64.0,
+          "min": 4.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "mask",
+          "label": "Transparent outside the surface",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "show_grid",
+          "label": "Show the grid",
+          "max": null,
+          "min": null,
+          "type": "Bool",
           "unit": null
         },
         {
@@ -20123,6 +20480,154 @@
           "max": null,
           "min": null,
           "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Inherited from input",
+            "Project",
+            "Fixed"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Resolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Width",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Height",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16-bit float",
+            "RGBA 8-bit"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Cuts out a region (window, door, object) with a hand-drawn outline. With an image on the input it is masked; without an input the output is the mask alone (white inside the shape, transparent outside).",
+      "id": "texture.mask_shape",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Drawn Mask",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Points": [
+              [
+                0.25,
+                0.25
+              ],
+              [
+                0.75,
+                0.25
+              ],
+              [
+                0.75,
+                0.75
+              ],
+              [
+                0.25,
+                0.75
+              ]
+            ]
+          },
+          "id": "points",
+          "label": "Outline",
+          "max": 2.0,
+          "max_points": 256,
+          "min": -1.0,
+          "type": "Points",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "smooth",
+          "label": "Smoothing (0 polygon, 1 curve)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "feather",
+          "label": "Edge feather",
+          "max": 0.25,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Invert",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "opacity",
+          "label": "Opacity",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
           "unit": null
         },
         {
@@ -25276,5 +25781,5 @@
       ]
     }
   ],
-  "projekt": "0.14.0"
+  "projekt": "0.15.0"
 }

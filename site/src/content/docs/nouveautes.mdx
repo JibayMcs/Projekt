@@ -5,6 +5,27 @@ description: "Historique des versions de Projekt."
 
 {/* Page générée depuis CHANGELOG.md par scripts/generer-nouveautes.sh */}
 
+## [0.15.0] - 2026-12-19
+
+Cette version prépare Projekt pour la scène : vidéo-mapping sur la fenêtre de sortie, apprentissage MIDI, panneaux de contrôle et vue de performance. L'interface a aussi été revue de bout en bout.
+
+### Nouveautés
+- **Mode mapping** : touche M dans la fenêtre de sortie (ou bouton de la visionneuse) pour caler l'image directement sur la projection. Il cible les nœuds Coin 4 points, Grille de déformation, Masque dessiné et Fondu de bord en amont de la sortie ; Tab change de cible, les flèches déplacent d'un pixel (Maj : un dixième), G affiche une mire, Ctrl+Z annule, Échap quitte. Les poignées n'apparaissent ni dans le rendu, ni en NDI, ni en Spout, ni à l'export.
+- **Assistant multi-projecteurs** (clic droit sur une texture) : de 2 à 8 projecteurs côte à côte ou empilés, avec recouvrement réglable ; crée en une seule annulation un composant avec, par projecteur, découpe, fondu, calage et sortie écran.
+- **Nouveaux nœuds** : **Fondu de bord** (raccord doux entre deux projecteurs, courbe, gamma, relèvement du noir), **Masque dessiné** (contour de points, polygone ou courbe, bord adouci, inversion) et **Grille de déformation** (grille de 2 à 17 colonnes et lignes, linéaire ou lisse).
+- **Apprendre MIDI** : clic droit sur l'icône de lien d'un réglage, puis bougez un fader ou un potard de votre contrôleur : le réglage le suit. Projekt crée ou réutilise un nœud Entrée MIDI par appareil, et un seul Ctrl+Z annule. Une couleur s'apprend composante par composante.
+- **Panneaux de contrôle** (Vue > Panneaux) : faders, potards, boutons, interrupteurs, pads XY, pads de presets, GO et cue précédent, texte. Mode édition pour construire, mode jeu pour jouer ; les pads de presets et les boutons de cues s'apprennent aussi en MIDI. Clic droit sur un réglage : **Ajouter au panneau**.
+- **Vue de performance** (F10) : les panneaux en plein écran, une barre avec cue courante et suivante, GO et Retour, noir en fondu, choix de la sortie et indicateurs (MIDI, Ableton, GPU, cadence), et un aperçu de la sortie repliable. La structure du projet est verrouillée pendant le concert. Sans panneau, la vue propose d'en créer un à partir de vos presets et cues. Raccourcis : Espace (GO), Retour arrière, 1 à 9 (presets), B (noir).
+
+### Améliorations
+- **Interface revue** : marges, bordures, alignements et libellés harmonisés dans toutes les fenêtres, menus et panneaux, vérifiés par un banc d'audit automatique à deux tailles d'écran.
+- **Liaison à un canal** : une icône de lien au bout de chaque réglage remplace le bouton « Lier à un canal ». Son menu choisit la source et le canal, puis règle échelle, décalage et bornes. L'état lié s'affiche en vert sous le nom du réglage. Un câble Canaux lâché sur une couleur demande quelle composante lier.
+- **Menus** : raccourcis clavier alignés à droite, nouveau menu **Projection**.
+- **Barre d'outils** : état de la liaison Ableton (en attente, connecté avec le tempo, port occupé, indisponible).
+- **Barre d'état** : un indicateur « N nœuds en erreur » mène d'un clic au nœud fautif.
+- **Panneau de paramètres** : épingle et **Exposer sur le composant** deviennent des icônes au bout des lignes.
+- Guide : nouvelle page **Jouer en live**, page **Projection** réécrite en guide du vidéo-mapping, pages Interface, Nœuds et liens et Shader mises à jour pour la nouvelle interface.
+
 ## [0.14.0] - 2026-12-11
 
 Projekt parle maintenant anglais : l'interface, le plugin Projekt Link, le guide et les notes de version existent en français et en anglais.

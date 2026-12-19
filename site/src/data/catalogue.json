@@ -18198,6 +18198,169 @@
     },
     {
       "category": "Texture",
+      "description": "Fondu doux entre deux projecteurs qui se chevauchent : rampe sur chaque bord, compensation de la gamma et du noir, affichage des zones de fondu.",
+      "id": "texture.edge_blend",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Fondu de bord",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "left",
+          "label": "Fondu gauche (0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "right",
+          "label": "Fondu droit (0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "top",
+          "label": "Fondu haut (0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "bottom",
+          "label": "Fondu bas (0 à 0,5)",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "curve",
+          "label": "Courbe de la rampe (0,1 à 4)",
+          "max": 4.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 2.200000047683716
+          },
+          "id": "gamma",
+          "label": "Gamma du projecteur (1 à 3)",
+          "max": 3.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "black_level",
+          "label": "Relèvement du noir (0 à 0,2)",
+          "max": 0.20000000298023224,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "show_zones",
+          "label": "Afficher les zones de fondu",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Réinjecte l'image précédente : traînées, échos, tunnels.",
       "id": "texture.feedback",
       "inputs": [
@@ -18720,6 +18883,200 @@
           "max": 64.0,
           "min": 1.0,
           "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Déforme l'image avec une grille de points de contrôle (vidéo-mapping). Chaque point peut être déplacé pour caler l'image sur une surface courbe ou irrégulière.",
+      "id": "texture.grid_warp",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Grille de déformation",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 3
+          },
+          "id": "cols",
+          "label": "Colonnes",
+          "max": 17.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 3
+          },
+          "id": "rows",
+          "label": "Lignes",
+          "max": 17.0,
+          "min": 2.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Points": [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.5,
+                0.0
+              ],
+              [
+                1.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.5
+              ],
+              [
+                0.5,
+                0.5
+              ],
+              [
+                1.0,
+                0.5
+              ],
+              [
+                0.0,
+                1.0
+              ],
+              [
+                0.5,
+                1.0
+              ],
+              [
+                1.0,
+                1.0
+              ]
+            ]
+          },
+          "id": "points",
+          "label": "Points de la grille",
+          "max": 3.0,
+          "max_points": 289,
+          "min": -2.0,
+          "type": "Points",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Linéaire",
+            "Lisse (bicubique)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "interpolation",
+          "label": "Interpolation",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 16
+          },
+          "id": "subdivision",
+          "label": "Finesse du maillage",
+          "max": 64.0,
+          "min": 4.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "mask",
+          "label": "Transparent hors de la surface",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "show_grid",
+          "label": "Afficher la grille",
+          "max": null,
+          "min": null,
+          "type": "Bool",
           "unit": null
         },
         {
@@ -20123,6 +20480,154 @@
           "max": null,
           "min": null,
           "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Découpe une région (fenêtre, porte, objet) avec un contour dessiné à la main. Avec une image en entrée, elle est masquée ; sans entrée, la sortie est le masque seul (blanc dans la forme, transparent ailleurs).",
+      "id": "texture.mask_shape",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Masque dessiné",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Points": [
+              [
+                0.25,
+                0.25
+              ],
+              [
+                0.75,
+                0.25
+              ],
+              [
+                0.75,
+                0.75
+              ],
+              [
+                0.25,
+                0.75
+              ]
+            ]
+          },
+          "id": "points",
+          "label": "Contour",
+          "max": 2.0,
+          "max_points": 256,
+          "min": -1.0,
+          "type": "Points",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "smooth",
+          "label": "Lissage (0 polygone, 1 courbe)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "feather",
+          "label": "Adoucissement du bord",
+          "max": 0.25,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Inverser",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "opacity",
+          "label": "Opacité",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
           "unit": null
         },
         {
@@ -25276,5 +25781,5 @@
       ]
     }
   ],
-  "projekt": "0.14.0"
+  "projekt": "0.15.0"
 }

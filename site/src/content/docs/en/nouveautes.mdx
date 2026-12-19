@@ -5,6 +5,27 @@ description: "Version history of Projekt."
 
 {/* Generated from CHANGELOG.en.md by scripts/generer-nouveautes.sh */}
 
+## [0.15.0] - 2026-12-19
+
+This version gets Projekt ready for the stage: video mapping on the output window, MIDI learn, control panels and a performance view. The interface has also been reviewed from end to end.
+
+### New features
+- **Mapping mode**: press M in the output window (or use the viewer button) to align the image right on the projection. It targets the Corner Pin, Grid Warp, Drawn Mask and Edge Blend nodes upstream of the output; Tab changes the target, the arrows move by one pixel (Shift: a tenth), G shows a test pattern, Ctrl+Z undoes, Escape leaves. The handles never show in the render, NDI, Spout or exports.
+- **Multi-projector wizard** (right click on a texture): 2 to 8 projectors side by side or stacked, with adjustable overlap; creates in a single undo step a component with, for each projector, a crop, a blend, an alignment and a screen output.
+- **New nodes**: **Edge Blend** (soft seam between two projectors, curve, gamma, black level), **Drawn Mask** (outline of points, polygon or curve, soft edge, invert) and **Grid Warp** (grid of 2 to 17 columns and rows, linear or smooth).
+- **Learn MIDI**: right-click the link icon of a setting, then move a fader or a knob on your controller: the setting follows it. Projekt creates or reuses one MIDI In node per device, and a single Ctrl+Z undoes it. A color is learned component by component.
+- **Control panels** (View > Panels): faders, knobs, buttons, toggles, XY pads, preset pads, GO and previous cue, text. Edit mode to build, play mode to play; preset pads and cue buttons can be learned in MIDI too. Right click on a setting: **Add to panel**.
+- **Performance view** (F10): the panels full screen, a bar with current and next cue, GO and Back, fade to black, output choice and indicators (MIDI, Ableton, GPU, frame rate), and a collapsible output preview. The project structure is locked during the show. Without a panel, the view offers to build one from your presets and cues. Shortcuts: Space (GO), Backspace, 1 to 9 (presets), B (black).
+
+### Improvements
+- **Reviewed interface**: margins, borders, alignment and labels made consistent across every window, menu and panel, checked by an automatic audit bench at two screen sizes.
+- **Binding to a channel**: a link icon at the end of each setting replaces the "Bind to a channel" button. Its menu picks the source and the channel, then sets scale, offset and clamping. The bound state shows in green under the setting name. A Channels wire dropped on a color asks which component to bind.
+- **Menus**: keyboard shortcuts aligned on the right, new **Projection** menu.
+- **Toolbar**: state of the Ableton link (waiting, connected with the tempo, port in use, unavailable).
+- **Status bar**: an "N nodes in error" indicator takes you to the faulty node in one click.
+- **Parameters panel**: the pin and **Expose on component** become icons at the end of the rows.
+- Guide: new **Playing live** page, **Projection** page rewritten as a video mapping guide, Interface, Nodes and links and Shader pages updated for the new interface.
+
 ## [0.14.0] - 2026-12-11
 
 Projekt now speaks English: the interface, the Projekt Link plugin, the guide and the release notes exist in French and in English.
