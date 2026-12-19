@@ -329,7 +329,7 @@ Chaque recette part d'un nœud **Leap Motion** ou **Suivi des mains** relié à 
 ### Le pincement ouvre un filtre et floute l'image
 
 1. Dans Ableton, associez la fréquence d'un **Auto Filter** à l'association 1 (MIDI Map, puis solo 1).
-2. Dans Projekt, reliez `skeleton` (ou toute autre image) à un **Flou**. Sous **Rayon**, cliquez sur **Lier à un canal**, choisissez la source de mains et le canal `a_pinch`, avec une échelle de 40 et un décalage de 0.
+2. Dans Projekt, reliez `skeleton` (ou toute autre image) à un **Flou**. Cliquez sur l'icône de lien au bout de la ligne **Rayon** (**Lier à un canal**), choisissez la source de mains et le canal `a_pinch`, avec une échelle de 40 et un décalage de 0.
 
 Vous pincez : le filtre bouge et l'image se brouille, du même geste. La **Courbe** Exponentielle ou Logarithmique de l'association ajuste la réponse du filtre.
 

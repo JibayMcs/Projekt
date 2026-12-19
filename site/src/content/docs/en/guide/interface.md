@@ -9,17 +9,17 @@ Projekt is made to be played live: almost everything is a mouse move away, witho
 
 ## The areas of the screen
 
-- **The menu bar** at the top: File, Edit, View, Help, Component, Output.
+- **The menu bar** at the top: File, Edit, View, Help, Component, Projection, Output. Keyboard shortcuts are aligned on the right of each entry.
 - **The toolbar**, just below:
   - play and pause project time (Space);
   - the node preview mode (All in real time, Output only, On hover, Frozen);
   - the output (fullscreen, windows);
-  - what drives musical time (Ableton or the audio player);
+  - what drives musical time (Ableton or the audio player), with the state of the Ableton link (waiting, connected with its tempo in BPM, port in use, unavailable);
   - the frame rate: the number of frames per second, with a green, amber or red dot.
 - **The node editor**, in the center: the large space where you place and connect your nodes.
 - **The left panel**: the **Library** (all nodes, by category, with a search) and the **Project tree**.
-- **The right panel**: the settings of the selected node. For a code node, it opens the code window of the node.
-- **The status bar**, at the bottom: frames per second, render time, number of nodes and links, graphics card in use.
+- **The right panel**: the settings of the selected node. The pin in its header keeps this node shown even if you click elsewhere. At the end of each setting row, icons: the link to a channel (see [Nodes and links](../noeuds-liens/)) and, inside a component, **Expose on component**. For a code node, it opens the code window of the node.
+- **The status bar**, at the bottom: frames per second, render time, number of nodes and links, graphics card in use. When nodes are in error, an "N nodes in error" indicator appears: a click takes the editor to the faulty node.
 
 ## Reopen a recent project
 

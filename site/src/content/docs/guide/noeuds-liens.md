@@ -97,24 +97,26 @@ valeur = canal x échelle + décalage
 On veut que le rayon du flou varie de 2 à 30 pixels, tout seul.
 
 1. Ajoutez un nœud **LFO** (`value.lfo`, un oscillateur). Il a une `shape` (sinus, triangle, carré, dent de scie), une `frequency` en Hz et une `amplitude`.
-2. Cliquez sur le nœud **Flou**. Dans le panneau de droite, sous le paramètre **Rayon**, cliquez sur **Lier à un canal**.
-3. Choisissez le nœud source (votre LFO) et son canal.
-4. Réglez **Échelle** et **Décalage**. Si le LFO va de -1 à 1, une échelle de 14 et un décalage de 16 donnent : -1 x 14 + 16 = 2, et 1 x 14 + 16 = 30. Le rayon oscille entre 2 et 30.
-5. Cochez **Borner** pour être sûr de ne jamais dépasser les limites du paramètre.
+2. Cliquez sur le nœud **Flou**. Dans le panneau de droite, cliquez sur l'icône de lien au bout de la ligne **Rayon** (infobulle **Lier à un canal**).
+3. Dans le menu qui s'ouvre, choisissez le nœud source (votre LFO), puis son canal.
+4. L'icône de lien s'allume en vert. Cliquez-la de nouveau : le menu montre maintenant la source, le canal, et les réglages **Échelle** et **Décalage**. Si le LFO va de -1 à 1, une échelle de 14 et un décalage de 16 donnent : -1 x 14 + 16 = 2, et 1 x 14 + 16 = 30. Le rayon oscille entre 2 et 30.
+5. Dans le même menu, cochez **Borner** pour être sûr de ne jamais dépasser les limites du paramètre.
 
-Pour retirer la modulation, cliquez sur **Délier** : le paramètre reprend sa valeur de base.
+Pour retirer la modulation, ouvrez ce menu et cliquez sur **Délier** : le paramètre reprend sa valeur de base.
 
-![Panneau Modulations : un paramètre lié à un canal, avec échelle et décalage](../../../assets/guide/modulations.png)
+![Panneau de paramètres : une couleur dont deux composantes sont liées, et le menu de son icône de lien](../../../assets/guide/modulations.png)
 
-Un paramètre modulé est affiché en vert dans la liste « Modulations » du panneau, et le nœud montre un petit bandeau vert.
+Un paramètre modulé affiche sous son nom une ligne verte qui dit d'où vient sa valeur (par exemple `R <- LFO lent.value`), son icône de lien reste allumée, et le nœud montre un petit bandeau vert. Une **couleur** se lie composante par composante : le menu de son icône de lien propose un sous-menu pour **R**, **G**, **B** et **A**.
+
+Un clic droit sur l'icône de lien ouvre le menu MIDI (**Apprendre MIDI**, **Oublier MIDI**, voir [Jouer en live](../jouer-en-live/)). Un clic droit ailleurs sur la ligne d'un réglage propose **Ajouter au panneau**, pour le placer dans un panneau de contrôle.
 
 ### Lâcher un câble Canaux sur un réglage
 
-Au lieu de cliquer sur **Lier à un canal**, vous pouvez lier un réglage avec un câble :
+Au lieu de passer par l'icône de lien, vous pouvez lier un réglage avec un câble :
 
 1. Sélectionnez le nœud qui doit être piloté : le panneau de droite affiche ses paramètres.
 2. Glissez depuis la sortie **Canaux** d'un nœud source (par exemple une **Analyse audio**) et lâchez le fil sur un réglage du panneau de droite.
-3. Si la source n'a qu'un seul canal, le réglage est lié tout de suite, avec une échelle de 1 et un décalage de 0. Si elle en a plusieurs, un petit menu **Canal à lier** s'ouvre à l'endroit où vous avez lâché le fil : choisissez le canal.
+3. Si la source n'a qu'un seul canal, le réglage est lié tout de suite, avec une échelle de 1 et un décalage de 0. Si elle en a plusieurs, un petit menu **Canal à lier** s'ouvre à l'endroit où vous avez lâché le fil : choisissez le canal. Sur une couleur, un menu **Composante à lier** demande d'abord laquelle lier (**R**, **G**, **B**, **A** ou **Toutes**).
 
 Le lâcher est refusé, avec un message, si le réglage ne peut pas être lié à un canal, si la source se trouve à un autre niveau du projet (dans un composant différent du nœud piloté), ou si la source et le nœud sont le même. Réglez ensuite l'**Échelle**, le **Décalage** et **Borner** comme pour une liaison ordinaire.
 

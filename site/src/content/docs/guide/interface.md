@@ -9,17 +9,17 @@ Projekt se pilote en direct : presque tout est à portée de souris, sans ouvrir
 
 ## Les zones de l'écran
 
-- **Le menu** en haut : Fichier, Édition, Vue, Aide, Composant, Sortie.
+- **Le menu** en haut : Fichier, Édition, Vue, Aide, Composant, Projection, Sortie. Les raccourcis clavier sont alignés à droite de chaque entrée.
 - **La barre d'outils**, juste dessous :
   - lecture et pause du temps (Espace) ;
   - le mode d'aperçu des nœuds (tous en temps réel, sortie seule, au survol, figés) ;
   - la sortie (plein écran, fenêtres) ;
-  - la source du temps musical (Ableton ou lecteur audio) ;
+  - la source du temps musical (Ableton ou lecteur audio), avec l'état de la liaison Ableton (en attente, connecté avec son tempo en BPM, port occupé, indisponible) ;
   - la cadence : le nombre d'images par seconde, avec une pastille verte, ambre ou rouge.
 - **L'éditeur de nœuds**, au centre : le grand espace où vous posez et reliez vos nœuds.
 - **Le panneau de gauche** : la **Bibliothèque** (tous les nœuds, par catégorie, avec une recherche) et l'**Arborescence** du projet.
-- **Le panneau de droite** : les réglages du nœud sélectionné. Pour un nœud de code, il ouvre la fenêtre de code du nœud.
-- **La barre d'état**, en bas : images par seconde, temps de rendu, nombre de nœuds et de liens, carte graphique utilisée.
+- **Le panneau de droite** : les réglages du nœud sélectionné. L'épingle de l'en-tête garde ce nœud affiché même si vous cliquez ailleurs. Au bout de chaque ligne de réglage, des icônes : le lien vers un canal (voir [Les nœuds et les liens](../noeuds-liens/)) et, dans un composant, **Exposer sur le composant**. Pour un nœud de code, il ouvre la fenêtre de code du nœud.
+- **La barre d'état**, en bas : images par seconde, temps de rendu, nombre de nœuds et de liens, carte graphique utilisée. Quand des nœuds sont en erreur, un indicateur « N nœuds en erreur » apparaît : un clic amène l'éditeur sur le nœud fautif.
 
 ## Rouvrir un projet récent
 

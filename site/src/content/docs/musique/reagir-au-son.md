@@ -46,7 +46,7 @@ Astuce : posez **deux** nœuds Analyse audio sur la même source, un nerveux pou
 2. Dans son panneau, la liste **Son à analyser** est réglée sur `sortie système` : Projekt écoute ce que joue votre machine.
 3. Lancez une musique. Le **vumètre** du panneau doit bouger.
 4. Ajoutez un nœud qui produit une image (une couleur, une forme, un shader) et reliez-le à une **Sortie écran**.
-5. Sur le paramètre à animer (par exemple la luminosité), ouvrez le menu **Lier à un canal**, choisissez le nœud d'analyse et le canal `bass_attack`.
+5. Sur le paramètre à animer (par exemple la luminosité), cliquez sur l'icône de lien au bout de sa ligne (**Lier à un canal**), choisissez le nœud d'analyse et le canal `bass_attack`.
 6. Réglez l'**échelle** (l'amplitude du mouvement) et le **décalage** (la valeur de repos). Le paramètre affiche « Modulé » tant qu'il est lié ; **Délier** le libère.
 
 La valeur du paramètre devient : canal x échelle + décalage.

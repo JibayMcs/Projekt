@@ -127,7 +127,7 @@ When a silent source is waiting for sound while Ableton is connected, the "no so
 1. In Ableton, put **Projekt Link Notes** on the MIDI track of the kick (Instrument Rack, or a dedicated track whose MIDI input is the kick), with **Slot 1**.
 2. In Projekt, add an **Ableton Notes** node: `slot` 1, `note` -1 (all), `mode` **Hit**, `release` 0.15.
 3. Add an image (for example a color node or a shader) connected to a **Screen Output**.
-4. On the brightness parameter, **Bind to a channel**: Ableton Notes node, `value` channel, scale 1.
+4. On the brightness parameter, the link icon at the end of the row (**Bind to a channel**): Ableton Notes node, `value` channel, scale 1.
 5. Start playback in Ableton: the picture flashes on each kick and fades out in 0.15 s.
 
 Variant without the Notes plugin: set an **Ableton Level** node to the slot of the kick and connect `peak` to the brightness.

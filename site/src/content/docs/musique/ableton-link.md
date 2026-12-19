@@ -127,7 +127,7 @@ Quand une source silencieuse attend du son alors qu'Ableton est connecté, l'ale
 1. Dans Ableton, posez **Projekt Link Notes** sur la piste MIDI du kick (Instrument Rack, ou piste dédiée dont l'entrée MIDI est le kick), avec le **Slot 1**.
 2. Dans Projekt, ajoutez un nœud **Ableton notes** : `slot` 1, `note` -1 (toutes), `mode` **Frappe**, `release` 0,15.
 3. Ajoutez une image (par exemple un nœud couleur ou un shader) relié à une **Sortie écran**.
-4. Sur le paramètre de luminosité, **Lier à un canal** : nœud Ableton notes, canal `value`, échelle 1.
+4. Sur le paramètre de luminosité, icône de lien au bout de la ligne (**Lier à un canal**) : nœud Ableton notes, canal `value`, échelle 1.
 5. Lancez la lecture dans Ableton : l'image flashe à chaque kick et retombe en 0,15 s.
 
 Variante sans plugin Notes : réglez un nœud **Ableton niveau** sur le slot du kick et reliez `peak` à la luminosité.

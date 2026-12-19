@@ -19,7 +19,7 @@ Ouvrez-la par le menu **Vue**, **Presets et cues**.
 1. Réglez vos nœuds comme vous voulez les retrouver.
 2. Sélectionnez-les, saisissez un nom, puis **Capturer**. Sans sélection, c'est tout le composant ouvert qui est capturé. Capturer un composant emporte tout son contenu.
 3. Cliquez **+ Cue** sur le preset pour l'ajouter à la liste, avec le **Fondu** choisi en haut.
-4. En jeu, **GO ▶** passe au cue suivant et **◀ Précédent** revient en arrière. Un clic sur un cue y va directement.
+4. En jeu, **GO** passe au cue suivant et **Précédent** revient en arrière. Un clic sur un cue y va directement.
 
 Sur chaque preset : double-clic pour le renommer, **Rappeler** (hors de la liste), **Recapturer** (mêmes nœuds, valeurs actuelles), les flèches pour le déplacer et la croix pour le supprimer, avec les cues qui l'utilisent.
 

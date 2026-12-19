@@ -40,7 +40,7 @@ Parameters `p9` to `p16` and inputs `c` and `d` add to the others without changi
 
 ### Bind a color to a channel
 
-Each color (`c1`, `c2`) can be bound to a channel like a number setting, but **component by component**: a **Bind to a channel** line appears for **R**, **G**, **B** and **A**. A bound component takes the value of the channel (scaled and offset, see [Nodes and links](../noeuds-liens/)), and the others keep the chosen color. To animate only the green of **Color 1** with an LFO, bind **G** to that channel; the chosen color stays the starting point for R, B and A.
+Each color (`c1`, `c2`) can be bound to a channel like a number setting, but **component by component**: the link icon at the end of the color row opens a menu with one submenu per component, **R**, **G**, **B** and **A**. A bound component takes the value of the channel (scaled and offset, see [Nodes and links](../noeuds-liens/)), and the others keep the chosen color. To animate only the green of **Color 1** with an LFO, bind **G** to that channel; the chosen color stays the starting point for R, B and A.
 
 A color already bound as a single block (old projects) keeps its whole binding, which you remove with **Unbind** on its line.
 

@@ -17,18 +17,18 @@ Presets and cues are explained in [Presets and cues](../presets-et-cues/). Sendi
 Rather than editing a configuration file, you tell Projekt which control to use: it remembers the next message it receives.
 
 1. Connect your controller and start Projekt.
-2. Right-click the setting to drive (a fader, a knob, a pad...), then **Learn MIDI**.
+2. In the right panel, right-click the link icon at the end of the row of the setting to drive (a fader, a knob, a pad...), then **Learn MIDI**. The entry is also at the bottom of the menu that a left click on that icon opens.
 3. Projekt waits: the setting blinks. Move the fader, turn the knob or press the key on your controller.
 4. Done. The setting now follows that control.
 
-To cancel the wait, press **Escape**. **Forget MIDI** (same menu) removes the link.
+To cancel the wait, press **Escape**. **Forget MIDI** (same menu) removes the link. A learned setting shows a green line marked "MIDI" under its name.
 
 What happens in the graph: Projekt creates a **MIDI In** node (`channels.midi_in`) named "MIDI: (your device name)", next to the setting. A second control from the same device reuses that node. Another device gets its own. A single undo (Ctrl+Z) reverts the learning.
 
 The setting keeps its range: a fader going from 0 to 1 still goes from 0 to 1 on your control. Only plain numeric settings (number, integer) and the components of a colour can be learned:
 
-- a **colour** is learned component by component: each of its R, G, B and A rows has its own **Learn MIDI** entry;
-- a **whole vector** (XY position, 3D vector, or a colour bound as a block in an older project) cannot follow a single control: the **Learn MIDI** entry is disabled, with an explanation on hover. Bind it to a channel with the **Bind to a channel** menu;
+- a **colour** is learned component by component: the menu of its link icon has an **R**, **G**, **B** and **A** submenu, each with its own **Learn MIDI** entry;
+- a **whole vector** (XY position, 3D vector, or a colour bound as a block in an older project) cannot follow a single control: the **Learn MIDI** entry is disabled, with an explanation on hover. Bind it to a channel through the menu of its link icon;
 - a **boolean** (checkbox) has no **Learn MIDI** entry: it is not bound to a channel. To drive it during a show, put a button or a toggle in a control panel.
 
 In a control panel, a widget tied to a setting that cannot be learned (XY pad, boolean, vector component) also shows the **Learn MIDI** entry disabled, with an explanation on hover.

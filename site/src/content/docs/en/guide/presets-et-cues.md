@@ -19,7 +19,7 @@ Open it from the **View** menu, **Presets and cues**.
 1. Set your nodes the way you want to find them again.
 2. Select them, type a name, then **Capture**. With no selection, the whole open component is captured. Capturing a component takes all its contents.
 3. Click **+ Cue** on the preset to add it to the list, with the **Fade** chosen at the top.
-4. During the show, **GO ▶** goes to the next cue and **◀ Previous** goes back. Clicking a cue jumps straight to it.
+4. During the show, **GO** goes to the next cue and **Previous** goes back. Clicking a cue jumps straight to it.
 
 On each preset: double-click to rename it, **Recall** (outside the list), **Recapture** (same nodes, current values), the arrows to move it and the cross to delete it, along with the cues that use it.
 

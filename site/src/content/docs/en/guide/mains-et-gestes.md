@@ -329,7 +329,7 @@ Each recipe starts from a **Leap Motion** or **Hand Tracking** node connected to
 ### Pinching opens a filter and blurs the image
 
 1. In Ableton, map the frequency of an **Auto Filter** to mapping 1 (MIDI Map, then solo 1).
-2. In Projekt, connect `skeleton` (or any other image) to a **Blur**. Under **Radius**, click **Bind to a channel**, choose the hand source and the `a_pinch` channel, with a scale of 40 and an offset of 0.
+2. In Projekt, connect `skeleton` (or any other image) to a **Blur**. Click the link icon at the end of the **Radius** row (**Bind to a channel**), choose the hand source and the `a_pinch` channel, with a scale of 40 and an offset of 0.
 
 You pinch: the filter moves and the image blurs, with the same gesture. The Exponential or Logarithmic **Curve** of the mapping adjusts how the filter responds.
 

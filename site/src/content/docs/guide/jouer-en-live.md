@@ -17,18 +17,18 @@ Les presets et les cues sont expliqués dans [Presets et cues](../presets-et-cue
 Plutôt que de régler un fichier de configuration, vous indiquez à Projekt le contrôle à utiliser : il retient le prochain message reçu.
 
 1. Branchez votre contrôleur et lancez Projekt.
-2. Faites un clic droit sur le réglage à piloter (un fader, un potard, un pad...), puis **Apprendre MIDI**.
+2. Dans le panneau de droite, faites un clic droit sur l'icône de lien au bout de la ligne du réglage à piloter (un fader, un potard, un pad...), puis **Apprendre MIDI**. L'entrée se trouve aussi en bas du menu qu'ouvre un clic gauche sur cette icône.
 3. Projekt attend : le réglage clignote. Touchez le fader, le potard ou la touche de votre contrôleur.
 4. C'est appris. Le réglage suit désormais ce contrôle.
 
-Pour annuler l'attente, appuyez sur **Échap**. **Oublier MIDI** (même menu) retire le lien.
+Pour annuler l'attente, appuyez sur **Échap**. **Oublier MIDI** (même menu) retire le lien. Un réglage appris affiche sous son nom une ligne verte qui porte la mention « MIDI ».
 
 Ce qui se passe dans le graphe : Projekt crée un nœud **Entrée MIDI** (`channels.midi_in`) nommé « MIDI : (nom de votre appareil) », à côté du réglage. Un second contrôle du même appareil réutilise ce nœud. Un autre appareil reçoit le sien. Une seule annulation (Ctrl+Z) défait l'apprentissage.
 
 Le réglage garde sa plage : un fader qui va de 0 à 1 reste de 0 à 1 sur votre contrôle. Seuls les réglages numériques simples (nombre, entier) et les composantes d'une couleur s'apprennent :
 
-- une **couleur** s'apprend composante par composante : chacune de ses lignes R, G, B et A a sa propre entrée **Apprendre MIDI** ;
-- un **vecteur entier** (position XY, vecteur 3D, ou couleur liée d'un bloc dans un ancien projet) ne peut pas suivre un seul contrôle : l'entrée **Apprendre MIDI** est désactivée, avec l'explication au survol. Liez-le à un canal par le menu **Lier à un canal** ;
+- une **couleur** s'apprend composante par composante : le menu de son icône de lien a un sous-menu **R**, **G**, **B** et **A**, chacun avec sa propre entrée **Apprendre MIDI** ;
+- un **vecteur entier** (position XY, vecteur 3D, ou couleur liée d'un bloc dans un ancien projet) ne peut pas suivre un seul contrôle : l'entrée **Apprendre MIDI** est désactivée, avec l'explication au survol. Liez-le à un canal par le menu de son icône de lien ;
 - un **booléen** (case à cocher) n'a pas d'entrée **Apprendre MIDI** : il ne se lie pas à un canal. Pour le piloter en concert, posez un bouton ou un interrupteur dans un panneau de contrôle.
 
 Dans un panneau de contrôle, un widget relié à un réglage qui ne s'apprend pas (pad XY, booléen, composante de vecteur) montre lui aussi l'entrée **Apprendre MIDI** désactivée, avec l'explication au survol.

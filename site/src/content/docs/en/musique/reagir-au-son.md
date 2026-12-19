@@ -46,7 +46,7 @@ Tip: put **two** Audio Analysis nodes on the same source, a twitchy one for the 
 2. In its panel, the **Sound to analyze** list is set to `system output`: Projekt listens to what your computer plays.
 3. Play some music. The **level meter** in the panel should move.
 4. Add a node that produces an image (a color, a shape, a shader) and connect it to a **Screen Output**.
-5. On the parameter to animate (the brightness, for example), open the **Bind to a channel** menu, then choose the analysis node and the `bass_attack` channel.
+5. On the parameter to animate (the brightness, for example), click the link icon at the end of its row (**Bind to a channel**), then choose the analysis node and the `bass_attack` channel.
 6. Set the **Scale** (how big the movement is) and the **Offset** (the resting value). The parameter shows "Modulated" while it is bound; **Unbind** frees it.
 
 The value of the parameter becomes: channel x scale + offset.

@@ -4,7 +4,7 @@ Nouveautés du live à reprendre dans le changelog et dans la documentation util
 
 ## Pilotage MIDI
 
-- **MIDI Learn** : clic droit sur un réglage, puis **Apprendre MIDI** ; le prochain contrôle reçu est lié au réglage. Un nœud `channels.midi_in` est créé (ou réutilisé pour le même appareil). **Oublier MIDI** retire le lien. Un seul Ctrl+Z annule l'apprentissage. Échap annule l'attente.
+- **MIDI Learn** : clic droit sur l'icône de lien au bout de la ligne d'un réglage (ou bas du menu de cette icône), puis **Apprendre MIDI** ; le prochain contrôle reçu est lié au réglage. Un nœud `channels.midi_in` est créé (ou réutilisé pour le même appareil). **Oublier MIDI** retire le lien. Un seul Ctrl+Z annule l'apprentissage. Échap annule l'attente.
 - Les réglages qui ne se lient pas à un seul contrôle (pad XY, booléen, composante de vecteur) ont l'entrée désactivée.
 
 ## Panneaux de contrôle
@@ -35,8 +35,17 @@ Nouveautés du live à reprendre dans le changelog et dans la documentation util
 - Nœud **Masque dessiné** : contour de points, lissage polygone ou courbe, adoucissement du bord, inversion, opacité ; sans entrée, la sortie est le masque seul.
 - Nœud **Grille de déformation** : grille de 2 à 17 colonnes et lignes, interpolation linéaire ou lisse, finesse du maillage.
 
+## Interface revue (run 27)
+
+- Charte d'interface (`docs/dev/ui-audit/CHARTE.md`) et jetons d'espacement, de rayon et de trait dans `theme.rs` ; banc d'audit `scripts/ui-audit.sh` (deux tailles d'écran, détecteur de textes coupés, chevauchements et doubles bordures).
+- Liaison : une icône de lien au bout de la ligne du réglage remplace le bouton « Lier à un canal » ; son menu choisit source et canal, puis règle Échelle, Décalage, Borner, Délier. Une couleur a un sous-menu R, G, B, A. Clic droit sur l'icône : Apprendre MIDI. L'état lié s'affiche en vert sous le nom (« R <- LFO lent.value ») ; la liste « Modulations » disparaît. Un câble lâché sur une couleur demande la composante.
+- Clic droit sur la ligne d'un réglage : Ajouter au panneau. Épingle et Exposer sur le composant deviennent des icônes.
+- Menus : raccourcis dans une colonne à droite ; menu Projection. Barre d'outils : état d'Ableton (en attente, connecté et BPM, port occupé, indisponible). Barre d'état : indicateur « N nœuds en erreur » qui mène au nœud.
+- Fenêtres flottantes, dialogues, visionneuse, cadrage, notes, courbes, cues, export : marges, bordures simples, pluriels et libellés revus.
+
 ## Documentation
 
 - Nouvelle page **Jouer en live** (FR et EN) : apprentissage MIDI, panneaux, vue de performance, déroulé d'un concert.
 - La page **Presets et cues** renvoie vers cette page.
+- Pages Interface, Nœuds et liens, Shader, Jouer en live et les autres pages qui citaient « Lier à un canal » décrivent l'icône de lien ; nouvelle capture du menu de liaison.
 - Page **Projection** (FR et EN) réécrite en guide du vidéo-mapping : les quatre nœuds de calage, le mode mapping avec ses touches, l'assistant multi-projecteurs et les conseils de calage.

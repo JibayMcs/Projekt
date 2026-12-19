@@ -97,24 +97,26 @@ value = channel x scale + offset
 We want the blur radius to move from 2 to 30 pixels on its own.
 
 1. Add an **LFO** node (`value.lfo`, an oscillator). It has a `shape` (sine, triangle, square, sawtooth), a `frequency` in Hz and an `amplitude`.
-2. Click the **Blur** node. In the right panel, under the **Radius** parameter, click **Bind to a channel**.
-3. Choose the source node (your LFO) and its channel.
-4. Adjust **Scale** and **Offset**. If the LFO goes from -1 to 1, a scale of 14 and an offset of 16 give: -1 x 14 + 16 = 2, and 1 x 14 + 16 = 30. The radius swings between 2 and 30.
-5. Tick **Clamp** to make sure you never go past the limits of the parameter.
+2. Click the **Blur** node. In the right panel, click the link icon at the end of the **Radius** row (tooltip **Bind to a channel**).
+3. In the menu that opens, choose the source node (your LFO), then its channel.
+4. The link icon lights up in green. Click it again: the menu now shows the source, the channel, and the **Scale** and **Offset** settings. If the LFO goes from -1 to 1, a scale of 14 and an offset of 16 give: -1 x 14 + 16 = 2, and 1 x 14 + 16 = 30. The radius swings between 2 and 30.
+5. In the same menu, tick **Clamp** to make sure you never go past the limits of the parameter.
 
-To remove the modulation, click **Unbind**: the parameter goes back to its base value.
+To remove the modulation, open that menu and click **Unbind**: the parameter goes back to its base value.
 
-![Modulations panel: a parameter bound to a channel, with scale and offset](../../../../assets/guide/modulations.png)
+![Parameters panel: a color with two bound components, and the menu of its link icon](../../../../assets/guide/modulations.png)
 
-A modulated parameter is shown in green in the "Modulations" list of the panel, and the node shows a small green banner.
+A modulated parameter shows a green line under its name telling where its value comes from (for example `R <- LFO lent.value`), its link icon stays lit, and the node shows a small green banner. A **color** is bound component by component: the menu of its link icon offers a submenu for **R**, **G**, **B** and **A**.
+
+Right-clicking the link icon opens the MIDI menu (**Learn MIDI**, **Forget MIDI**, see [Playing live](../jouer-en-live/)). Right-clicking elsewhere on a setting row offers **Add to panel**, to place it in a control panel.
 
 ### Dropping a Channels wire on a setting
 
-Instead of clicking **Bind to a channel**, you can bind a setting with a wire:
+Instead of going through the link icon, you can bind a setting with a wire:
 
 1. Select the node you want to drive: the right panel shows its parameters.
 2. Drag from the **Channels** output of a source node (for example an **Audio Analysis**) and drop the wire on a setting in the right panel.
-3. If the source has only one channel, the setting is bound right away, with a scale of 1 and an offset of 0. If it has several, a small **Channel to bind** menu opens where you dropped the wire: choose the channel.
+3. If the source has only one channel, the setting is bound right away, with a scale of 1 and an offset of 0. If it has several, a small **Channel to bind** menu opens where you dropped the wire: choose the channel. On a color, a **Component to bind** menu first asks which one to bind (**R**, **G**, **B**, **A** or **All**).
 
 The drop is refused, with a message, if the setting cannot be bound to a channel, if the source is at another level of the project (in a different component than the driven node), or if the source and the node are the same. Then adjust **Scale**, **Offset** and **Clamp** as for any binding.
 

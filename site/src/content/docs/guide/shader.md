@@ -40,7 +40,7 @@ Les paramètres `p9` à `p16` et les entrées `c` et `d` s'ajoutent aux autres s
 
 ### Lier une couleur à un canal
 
-Chaque couleur (`c1`, `c2`) se lie à un canal comme un réglage numérique, mais **composante par composante** : une ligne **Lier à un canal** apparaît pour **R**, **G**, **B** et **A**. Une composante liée prend la valeur du canal (multipliée et décalée, voir [Les nœuds et les liens](../noeuds-liens/)), et les autres gardent la couleur choisie. Pour animer seulement le vert de **Couleur 1** avec un LFO, liez **G** à ce canal ; la couleur choisie reste le point de départ pour R, B et A.
+Chaque couleur (`c1`, `c2`) se lie à un canal comme un réglage numérique, mais **composante par composante** : l'icône de lien au bout de la ligne de la couleur ouvre un menu avec un sous-menu par composante, **R**, **G**, **B** et **A**. Une composante liée prend la valeur du canal (multipliée et décalée, voir [Les nœuds et les liens](../noeuds-liens/)), et les autres gardent la couleur choisie. Pour animer seulement le vert de **Couleur 1** avec un LFO, liez **G** à ce canal ; la couleur choisie reste le point de départ pour R, B et A.
 
 Une couleur déjà liée d'un seul bloc (projets anciens) garde son lien entier, qui se délie avec **Délier** sur sa ligne.
 

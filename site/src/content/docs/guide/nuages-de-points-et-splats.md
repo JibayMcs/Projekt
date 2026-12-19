@@ -257,7 +257,7 @@ Un front de balayage révèle les points : ils apparaissent à son passage, rest
 
 ## Recettes
 
-Les modulations se règlent comme partout : sous un paramètre, **Lier à un canal**, puis **Échelle**, **Décalage** et **Borner** (voir [Nœuds et liens](../noeuds-liens/)).
+Les modulations se règlent comme partout : l'icône de lien au bout de la ligne du paramètre (**Lier à un canal**), puis **Échelle**, **Décalage** et **Borner** (voir [Nœuds et liens](../noeuds-liens/)).
 
 ### Un scan en splats qui se désintègre sur la musique
 

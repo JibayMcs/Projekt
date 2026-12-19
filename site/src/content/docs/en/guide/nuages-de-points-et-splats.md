@@ -257,7 +257,7 @@ A sweeping front reveals the points: they appear as it passes, stay for a while,
 
 ## Recipes
 
-Modulations work as everywhere else: under a parameter, **Bind to a channel**, then **Scale**, **Offset** and **Clamp** (see [Nodes and links](../noeuds-liens/)).
+Modulations work as everywhere else: the link icon at the end of the parameter row (**Bind to a channel**), then **Scale**, **Offset** and **Clamp** (see [Nodes and links](../noeuds-liens/)).
 
 ### A splat scan that disintegrates to the music
 
