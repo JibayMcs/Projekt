@@ -588,6 +588,9 @@ mapping.mire_tooltip = "La mire de calage remplace l'image (touche G pour l'enle
 mapping.warning_after = "Un nœud qui déforme l'image se trouve après la cible : le calage sera décalé."
 mapping.button = "Mode mapping"
 mapping.button_tooltip = "Cale la projection avec les poignées sur l'image de la visionneuse (touche M dans la fenêtre de sortie pour les y mettre)."
+mapping.node_button = "Caler à la souris"
+mapping.node_button_tooltip = "Ouvre la visionneuse avec les poignées de ce nœud. Un second clic quitte le mode mapping."
+mapping.node_button_no_output = "Reliez ce nœud à une Sortie écran pour le caler à la souris."
 
 menu.projection.title = "Projection"
 menu.projection.multi_projector = "Assistant multi-projecteurs…"

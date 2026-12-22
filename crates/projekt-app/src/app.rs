@@ -777,6 +777,14 @@ impl App {
         self.project.history.graph().nodes().filter(|n| n.kind == "output.screen").map(|n| n.id).collect()
     }
 
+    /// The output nodes, in the order the mapping mode prefers them: the one already in the mode,
+    /// then those whose window is open, then the others.
+    fn outputs_by_priority(&self) -> Vec<NodeId> {
+        let mut nodes = self.nodes_output();
+        nodes.sort_by_key(|n| (!self.mapping.is_active(*n), !self.outputs.get(n).is_some_and(|f| f.open)));
+        nodes
+    }
+
     /// Component displayed in the editor (`None`: root).
     fn level(&self) -> Option<NodeId> {
         self.mirror.level()
@@ -2764,6 +2772,31 @@ impl App {
         }
     }
 
+    /// Button of the parameters panel of an alignment node: opens the viewer in mapping mode with
+    /// the handles of `n`, or leaves the mode when they are already there. Disabled, with the
+    /// reason on hover, while no screen output is downstream of the node.
+    fn mapping_node_button(&mut self, ui: &mut egui::Ui, n: NodeId, kind: &str) {
+        if !crate::mapping::KINDS.contains(&kind) {
+            return;
+        }
+        let output = crate::mapping::output_of(self.project.history.graph(), n, &self.outputs_by_priority());
+        let on = output.is_some_and(|o| self.mapping.shows_on(o, crate::mapping::Surface::Viewer)) && self.mapping.target() == Some(n);
+        let label = format!("{} {}", egui_phosphor::regular::CURSOR_CLICK, projekt_i18n::t!("mapping.node_button"));
+        let clicked = ui
+            .add_enabled(output.is_some() && mapping_allowed(self.performance.active), egui::Button::selectable(on, label).frame_when_inactive(true))
+            .on_hover_text(projekt_i18n::t!("mapping.node_button_tooltip"))
+            .on_disabled_hover_text(projekt_i18n::t!("mapping.node_button_no_output"))
+            .clicked();
+        ui.add_space(theme::SPACE_XS);
+        let Some(output) = output.filter(|_| clicked) else { return };
+        if on {
+            self.mapping.stop();
+        } else {
+            self.mapping.start(self.project.history.graph(), output, &[n], crate::mapping::Surface::Viewer);
+            self.tab = Tab::Viewer;
+        }
+    }
+
     fn panel_params(&mut self, ui: &mut egui::Ui) {
         self.rect_source_audio = None;
         binding::begin_rows(ui.ctx());
@@ -2791,6 +2824,7 @@ impl App {
         }
         self.param_header(ui, n, &node, def);
         crate::framing::open_button(ui, &mut self.framing, &node.kind, n);
+        self.mapping_node_button(ui, n, &node.kind);
         if node.kind == projekt_graph::component::KIND_COMPONENT {
             self.panel_component(ui, n);
             return;
@@ -3805,14 +3839,7 @@ impl App {
             self.mapping.stop();
             return;
         }
-        let nodes = self.nodes_output();
-        let Some(n) = current
-            .filter(|o| nodes.contains(o))
-            .or_else(|| nodes.iter().copied().find(|n| self.outputs.get(n).is_some_and(|f| f.open)))
-            .or_else(|| nodes.first().copied())
-        else {
-            return;
-        };
+        let Some(n) = self.outputs_by_priority().first().copied() else { return };
         self.mapping.start(self.project.history.graph(), n, &self.selection, crate::mapping::Surface::Viewer);
     }
 

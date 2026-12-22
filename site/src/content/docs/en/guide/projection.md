@@ -88,7 +88,7 @@ An edge with a blend width of 0 stays sharp.
 
 Mapping mode aligns the projection directly on the image, with the mouse and the keyboard, without going through the parameters. The handles are shown either on the output window or on the viewer of the main window.
 
-**Entering the mode**: press **M** in the output window (the handles are shown on that window), or click the **Mapping mode** button of the Viewer tab (the handles are shown on the viewer). The mode applies to one output at a time, on only one of these two surfaces: **M** in the output window brings the handles back there.
+**Entering the mode**: press **M** in the output window (the handles are shown on that window), or click the **Mapping mode** button of the Viewer tab (the handles are shown on the viewer). The quickest way: select the alignment node and click **Align with the mouse** at the top of its parameters, the viewer opens with the handles of that node. The button is greyed out while the node feeds no **Screen Output**. The mode applies to one output at a time, on only one of these two surfaces: **M** in the output window brings the handles back there.
 
 **On the viewer**, the mode shows the image of the output being aligned (the one already in the mode, otherwise the open output, otherwise the first one), with black bars if its format differs from the panel's. The handles, clicks and keys are the same as on the output window, without opening that window. The keys go to the mode only while no text field has the keyboard; a click outside the image (header, other panels) leaves the handles alone. The **Mapping mode** button leaves the mode.
 

@@ -88,7 +88,7 @@ Un bord sans fondu (largeur 0) reste net.
 
 Le mode mapping cale la projection directement sur l'image, à la souris et au clavier, sans passer par les paramètres. Les poignées s'affichent soit sur la fenêtre de sortie, soit sur la visionneuse de la fenêtre principale.
 
-**Entrer dans le mode** : appuyez sur **M** dans la fenêtre de sortie (les poignées s'affichent sur cette fenêtre), ou cliquez sur le bouton **Mode mapping** de l'onglet Visionneuse (les poignées s'affichent sur la visionneuse). Le mode s'applique à une sortie à la fois, sur une seule de ces deux surfaces : **M** dans la fenêtre de sortie y ramène les poignées.
+**Entrer dans le mode** : appuyez sur **M** dans la fenêtre de sortie (les poignées s'affichent sur cette fenêtre), ou cliquez sur le bouton **Mode mapping** de l'onglet Visionneuse (les poignées s'affichent sur la visionneuse). Le plus direct : sélectionnez le nœud de calage et cliquez sur **Caler à la souris** en haut de ses paramètres, la visionneuse s'ouvre avec les poignées de ce nœud. Le bouton est grisé tant que le nœud n'est relié à aucune **Sortie écran**. Le mode s'applique à une sortie à la fois, sur une seule de ces deux surfaces : **M** dans la fenêtre de sortie y ramène les poignées.
 
 **Sur la visionneuse**, le mode affiche l'image de la sortie calée (celle déjà en mode, sinon la sortie ouverte, sinon la première), avec ses bandes noires si son format diffère de celui du panneau. Les poignées, les clics et les touches sont les mêmes que sur la fenêtre de sortie, sans ouvrir cette fenêtre. Les touches ne vont au mode que si aucun champ de texte n'a le clavier ; un clic hors de l'image (en-tête, autres panneaux) ne touche pas aux poignées. Le bouton **Mode mapping** quitte le mode.
 

@@ -1,0 +1,12 @@
+# Parameters panel of an alignment node: "Caler à la souris" opens the viewer with the handles of
+# that very node (Coin 4 points, not the target nearest to the output), a second click leaves the mode.
+project scripts/gui-test/audit/fixtures/test-0.15-mapping.projekt
+wait 4
+key Home
+wait 1
+click-node Coin 4 points
+wait 1
+click-text Caler à la souris
+wait 1.5
+click-text Caler à la souris
+wait 1

@@ -64,6 +64,11 @@ pub fn targets(g: &Graph, output: NodeId) -> Vec<NodeId> {
     found
 }
 
+/// Output on which `node` can be aligned: the first of `outputs` that has it among its targets.
+pub fn output_of(g: &Graph, node: NodeId, outputs: &[NodeId]) -> Option<NodeId> {
+    outputs.iter().copied().find(|o| targets(g, *o).contains(&node))
+}
+
 /// Target at the start: the last selected node if it is one of `targets`, else the nearest to the output.
 pub fn default_target(targets: &[NodeId], selected: &[NodeId]) -> Option<NodeId> {
     selected.iter().rev().find(|n| targets.contains(n)).copied().or_else(|| targets.first().copied())
@@ -1085,6 +1090,22 @@ mod tests {
         // The corner pin is after the grid: the grid's alignment is shifted.
         assert!(shifted_after(h.graph(), out, a));
         assert!(!shifted_after(h.graph(), out, b));
+    }
+
+    #[test]
+    fn the_output_of_a_node_is_the_first_one_downstream() {
+        let mut h = History::new(Graph::new());
+        let a = add(&mut h, "texture.corner_pin");
+        let alone = add(&mut h, "texture.corner_pin");
+        let outs = [(); 3].map(|()| add(&mut h, "output.screen"));
+        for out in &outs[1..] {
+            let c = Command::Connect { from: (a, "output".into()), to: (*out, "input".into()) };
+            sync::apply(&mut h, c, None).unwrap();
+        }
+        // The first output is not fed by the node: skipped, whatever its rank.
+        assert_eq!(output_of(h.graph(), a, &outs), Some(outs[1]));
+        assert_eq!(output_of(h.graph(), a, &[outs[2], outs[0], outs[1]]), Some(outs[2]));
+        assert_eq!(output_of(h.graph(), alone, &outs), None);
     }
 
     #[test]
