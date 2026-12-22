@@ -8,6 +8,8 @@ on:
       - 'plugins/**'
       - 'scripts/check-rust.sh'
       - 'scripts/test-plugin.sh'
+      - 'scripts/ffmpeg-dev.sh'
+      - 'scripts/ffmpeg-versions.env'
       - 'Cargo.*'
       - '.github/workflows/ci.yml'
   pull_request:
@@ -17,6 +19,8 @@ on:
       - 'plugins/**'
       - 'scripts/check-rust.sh'
       - 'scripts/test-plugin.sh'
+      - 'scripts/ffmpeg-dev.sh'
+      - 'scripts/ffmpeg-versions.env'
       - 'Cargo.*'
       - '.github/workflows/ci.yml'
 
