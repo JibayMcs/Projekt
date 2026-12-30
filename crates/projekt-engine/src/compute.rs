@@ -6,6 +6,7 @@
 
 use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
 use crate::fullscreen::clean_error;
+use crate::fullscreen::shader_guard::{self, Guard, GuardedModule, LoopMonitor};
 use crate::pass_cache::SlotList;
 
 /// Compute pipeline and its binding layout.
@@ -13,6 +14,8 @@ pub struct ComputePipeline {
     pipeline: wgpu::ComputePipeline,
     layout: wgpu::BindGroupLayout,
     types: Vec<BindingKind>,
+    /// Overrun flag of the loops, for a user shader that has some.
+    monitor: Option<LoopMonitor>,
 }
 
 impl ComputePipeline {
@@ -25,16 +28,52 @@ impl ComputePipeline {
         input: &str,
         types: &[BindingKind],
     ) -> Result<Self, String> {
+        Self::compile_module(device, name, source, None, input, types)
+    }
+
+    /// Like [`compile`](Self::compile) for a source that contains user code: its loops are
+    /// bounded per thread (see `shader_guard.rs`), so that an endless one cannot freeze the GPU.
+    /// The group 1 is reserved for the overrun flag read by [`loop_warning`](Self::loop_warning).
+    pub fn compile_guarded(
+        device: &wgpu::Device,
+        name: &str,
+        source: &str,
+        input: &str,
+        types: &[BindingKind],
+    ) -> Result<Self, String> {
+        let guarded = shader_guard::create_module(device, name, source, Guard { report: true, ..Default::default() })?;
+        Self::compile_module(device, name, source, Some(guarded), input, types)
+    }
+
+    /// Warning for the node that owns this pipeline: a loop of its user code was cut in the last
+    /// pass read back (one or more frames ago, the GPU is never waited for).
+    pub fn loop_warning(&self) -> Option<String> {
+        self.monitor.as_ref().filter(|m| m.exceeded()).map(|_| shader_guard::warning())
+    }
+
+    fn compile_module(
+        device: &wgpu::Device,
+        name: &str,
+        source: &str,
+        guarded: Option<GuardedModule>,
+        input: &str,
+        types: &[BindingKind],
+    ) -> Result<Self, String> {
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = bind_group_layout(device, name, types, wgpu::ShaderStages::COMPUTE);
+        let flag_layout =
+            guarded.as_ref().is_some_and(|m| m.reports).then(|| LoopMonitor::layout(device, wgpu::ShaderStages::COMPUTE));
+        let layouts: Vec<_> = std::iter::once(Some(&layout)).chain(flag_layout.as_ref().map(Some)).collect();
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(name),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &layouts,
             immediate_size: 0,
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+        let module = guarded.map(|m| m.module).unwrap_or_else(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some(name),
@@ -45,7 +84,10 @@ impl ComputePipeline {
             cache: None,
         });
         match pollster::block_on(guard.pop()) {
-            None => Ok(Self { pipeline, layout, types: types.to_vec() }),
+            None => {
+                let monitor = flag_layout.map(|l| LoopMonitor::new(device, &l));
+                Ok(Self { pipeline, layout, types: types.to_vec(), monitor })
+            }
             Some(e) => Err(clean_error(&e.to_string())),
         }
     }
@@ -76,7 +118,14 @@ impl ComputePipeline {
         });
         pass.set_pipeline(&self.pipeline);
         pass.set_bind_group(0, binding, &[]);
+        if let Some(monitor) = &self.monitor {
+            pass.set_bind_group(shader_guard::FLAG_GROUP, monitor.binding(), &[]);
+        }
         pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
+        drop(pass);
+        if let Some(monitor) = &self.monitor {
+            monitor.record(encoder);
+        }
     }
 }
 

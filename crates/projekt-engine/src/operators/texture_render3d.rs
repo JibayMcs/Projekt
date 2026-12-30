@@ -1498,6 +1498,10 @@ impl Render3d {
             };
             let code = m.shader.as_deref().filter(|s| !s.trim().is_empty());
             self.has_shader |= code.is_some();
+            // User code comes first in the module: its loops are bounded (the key holds its
+            // fingerprint).
+            config.user_code = code.map(str::len);
+            shadow_config.user_code = config.user_code;
             // The render modes are variants of the module; the default one keeps its old key.
             let variant = match (mode, m.shader_kind) {
                 (RenderMode::Surface, ShaderKind::Surface) => String::new(),

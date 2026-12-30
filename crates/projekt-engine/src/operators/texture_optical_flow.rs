@@ -1224,7 +1224,7 @@ mod tests {
         assert!(a < 0.3 * b, "with the flow {a} / frozen {b}");
     }
 
-    /// GPU cost of the node at a resolution, after 30 frames of a moving pattern. Measured on an
+    /// GPU cost of the node at a resolution, on a moving pattern (after 30 frames). Measured on an
     /// NVIDIA GeForce RTX 4070 Laptop (Vulkan, default settings, window radius 2, 3 iterations,
     /// 4 levels): 1920x1080 about 0.7 ms at 1/4 and 0.7 ms at 1/2; 3840x2160 about 1.1 ms at 1/4
     /// and 2.7 ms at 1/2. Budgets below leave room for a shared GPU.
@@ -1244,8 +1244,16 @@ mod tests {
             e.evaluate(g.graph(), k as f32 / 60.0, &[o]).unwrap();
             let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
         }
-        e.evaluate(g.graph(), 30.0 / 60.0, &[o]).unwrap();
-        let cost = e.gpu_cost(n).expect("optical flow cost measured");
+        // Fastest of several frames: another process that uses the GPU (the tests of another
+        // checkout) adds its time slices to some of them, never removes any. A slower node
+        // slows down all of them.
+        let mut cost = Duration::MAX;
+        for k in 30..50 {
+            shift(&mut g, s, 2.0 * k as f32, 0.0);
+            e.evaluate(g.graph(), k as f32 / 60.0, &[o]).unwrap();
+            let _ = e.device().poll(wgpu::PollType::wait_indefinitely());
+            cost = cost.min(e.gpu_cost(n).expect("optical flow cost measured"));
+        }
         let name = if working == 0 { "1/2" } else { "1/4" };
         eprintln!("texture.optical_flow in {width}x{height}, {name}: {:.3} ms of GPU", cost.as_secs_f64() * 1000.0);
         Some(cost)

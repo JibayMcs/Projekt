@@ -9,6 +9,7 @@
 use crate::gpu_state::DEPTH_FORMAT;
 use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
 use crate::fullscreen::clean_error;
+use crate::fullscreen::shader_guard::{self, Guard};
 use crate::pass_cache::SlotList;
 
 /// 4x4 column-major matrix (`m[column][row]`), like `mat4x4<f32>` in WGSL: `bytemuck`
@@ -172,6 +173,9 @@ pub struct Render3dConfig {
     /// Fragment stage and color target. Without them the pipeline writes the depth alone (the
     /// shadow maps): `fs` may exist in the module, it is not used.
     pub color: bool,
+    /// Length in bytes of the user code at the start of the source: its loops are then bounded
+    /// (see `shader_guard.rs`). `None` when the source is entirely the engine's.
+    pub user_code: Option<usize>,
 }
 
 impl Render3dConfig {
@@ -191,6 +195,7 @@ impl Render3dConfig {
             second_target: false,
             premultiplied: false,
             color: true,
+            user_code: None,
         }
     }
 }
@@ -224,6 +229,14 @@ pub struct Draw<'a> {
 impl Render3dPipeline {
     /// Compiles `source` (entry points `vs` and `fs`). The error is a readable message.
     pub fn compile(device: &wgpu::Device, name: &str, source: &str, config: &Render3dConfig) -> Result<Self, String> {
+        // No overrun flag here: a fragment that writes a buffer loses the early depth test.
+        let guarded = match config.user_code {
+            Some(_) => {
+                let options = Guard { user_code: config.user_code, ..Default::default() };
+                Some(shader_guard::create_module(device, name, source, options)?.module)
+            }
+            None => None,
+        };
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = bind_group_layout(device, name, &config.bindings, wgpu::ShaderStages::VERTEX_FRAGMENT);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -231,9 +244,11 @@ impl Render3dPipeline {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+        let module = guarded.unwrap_or_else(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
         });
         let mut location = 0;
         let attributes: Vec<Vec<wgpu::VertexAttribute>> = config
