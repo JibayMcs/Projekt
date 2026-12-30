@@ -130,7 +130,7 @@ pub struct McpHost<'a> {
     /// `set_preview_mode` tool then answers with an error.
     pub settings: Option<&'a mut PreviewSettings>,
     /// Code windows of the application: their pending typing is committed before an agent
-    /// removes nodes or walks the history.
+    /// removes nodes, walks the history, saves or opens a project.
     pub code_windows: Option<&'a mut CodeWindows>,
     /// CPU times of the whole frames of the application (interface included), absent outside
     /// the application: `get_performance` then reports them as null.
@@ -141,8 +141,8 @@ pub struct McpHost<'a> {
 }
 
 impl McpHost<'_> {
-    /// Commits all the pending typing of the code windows: once its node is gone, it would be
-    /// lost.
+    /// Commits all the pending typing of the code windows, docked or detached: once its node or
+    /// its document is gone, it would be lost, and a save would write the previous code.
     fn commit_typing(&mut self) {
         if let Some(w) = self.code_windows.as_deref_mut() {
             // Setting the code of an existing node is not refused: nothing to report.
@@ -304,6 +304,7 @@ impl Host for McpHost<'_> {
                 .collect();
             verify_target_saving(target, &open, overwrite)?;
         }
+        self.commit_typing();
         let saved = save_document(&mut *self.project, &mut *self.main, path.as_deref())?;
         // "Save as" in another folder: the relative paths are read from it at once.
         if let Some(engine) = self.engine.as_deref_mut() {
@@ -316,6 +317,8 @@ impl Host for McpHost<'_> {
     /// changes: opening must never erase work that exists only in the session copy.
     fn open(&mut self, path: PathBuf) -> Result<PathBuf, String> {
         verify_file_project(&path)?;
+        // Before the decision: code typed a moment ago is an unsaved change like any other.
+        self.commit_typing();
         if self.project.modified() || self.main.as_ref().is_some_and(Project::modified) {
             return Err(
                 "open refused: the current project has unsaved changes (save first with save_project)"
@@ -688,6 +691,47 @@ mod tests {
         assert_eq!(p.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// typed".into())));
     }
 
+    /// A project saved in `file` holding one shader, whose code window has `typed` not sent yet.
+    fn project_with_pending_code(file: &Path, typed: &str) -> (Project, NodeId, CodeWindows) {
+        let mut p = Project::empty();
+        let n = p.history.apply(Command::AddNode { kind: "texture.shader".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        p.save_under(file).unwrap();
+        let mut windows = CodeWindows::default();
+        windows.open(&egui::Context::default(), &p.history, n);
+        windows.type_pending(&mut p.history, n, typed);
+        (p, n, windows)
+    }
+
+    #[test]
+    fn save_project_right_after_a_keystroke_writes_the_last_code() {
+        let d = mcp_folder("save-pending-code");
+        let file = d.join("a.projekt");
+        let (mut p, n, mut windows) = project_with_pending_code(&file, "// last text");
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.code_windows = Some(&mut windows);
+        h.save(None, false).unwrap();
+        let written = Project::open(&file).unwrap();
+        assert_eq!(written.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// last text".into())));
+        assert!(!p.modified(), "nothing is left to save");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_project_right_after_a_keystroke_is_refused_and_keeps_the_code() {
+        let d = mcp_folder("open-pending-code");
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&other).unwrap();
+        let (mut p, n, mut windows) = project_with_pending_code(&d.join("a.projekt"), "// last text");
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.code_windows = Some(&mut windows);
+        assert!(h.open(other).is_err(), "the typing is an unsaved change");
+        assert!(!h.project_replaces);
+        assert_eq!(p.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// last text".into())));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn undo_rejects_a_user_gesture_unless_forced() {
         let (mut p, mut main) = project_empty();
@@ -896,7 +940,7 @@ mod tests {
         p.save_under(&main_file).unwrap();
         let mut scene = History::new(Graph::new());
         scene.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
-        crate::project::put_scene(&mut p, &mut main, scene.graph().clone(), scene_file.clone());
+        crate::project::put_scene(&mut p, &mut main, Project::from_graph(scene.graph().clone(), Some(scene_file.clone())));
         p.save_under(&scene_file).unwrap();
         let bytes = std::fs::read(&main_file).unwrap();
         let mut h = host(&mut p, &mut main);

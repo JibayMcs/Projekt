@@ -89,7 +89,8 @@ Exemple : vous supprimez par erreur trois nœuds. Ctrl+Z, ils reviennent avec le
 
 - **Ctrl+S** : enregistrer dans le fichier courant. Si le projet n'a pas encore de nom, Projekt demande où le ranger.
 - **Ctrl+Maj+S** : enregistrer sous un autre nom.
-- Si vous fermez avec des modifications non enregistrées, Projekt demande : Enregistrer, Ne pas enregistrer, ou Annuler.
+- Si vous fermez avec des modifications non enregistrées, Projekt demande : Enregistrer, Ne pas enregistrer, ou Annuler. La question nomme le projet et la scène concernés. Si l'enregistrement échoue, la fenêtre reste ouverte avec l'erreur.
+- Une scène modifiée est protégée contre une coupure : Projekt en garde une copie à part, sans toucher au fichier de la scène. À la prochaine ouverture du projet ou de la scène, il propose de **Reprendre** ces modifications, de les **Abandonner**, ou de décider **Plus tard**.
 
 Les fichiers vidéo, image et audio du projet sont retrouvés par un chemin **relatif au projet** quand ils sont dans le même dossier. Gardez donc vos médias à côté du fichier `.projekt` : vous pourrez déplacer le dossier entier sur un autre ordinateur.
 

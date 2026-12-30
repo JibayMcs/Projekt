@@ -230,6 +230,16 @@ impl Pending {
     }
 }
 
+#[cfg(test)]
+impl Pending {
+    /// Test helper: an explorer already closed on `outcome`.
+    pub(crate) fn answered(outcome: Outcome) -> Self {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _ = tx.send(outcome);
+        Self(rx)
+    }
+}
+
 fn spawn(request: Request, show: impl FnOnce(&Request, rfd::FileDialog) -> Option<PathBuf> + Send + 'static) -> Pending {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {

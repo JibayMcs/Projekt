@@ -282,6 +282,7 @@ Les projets des scénarios : `tests/fixtures/*.projekt`, `examples/v3/*.projekt`
 | windows | `cues-export` | Presets et cues, export vidéo |
 | windows | `code-subtitles` | fenêtre de code d'un shader, éditeur de sous-titres |
 | windows | `projectors-confirm-toasts` | assistant multi-projecteurs, toasts, confirmation de modifications non enregistrées |
+| windows | `closing-question` | fermeture (Ctrl+Q) avec une scène modifiée, Annuler, puis scène et projet principal modifiés (projets dans `windows/closing/`) |
 | viewer | `viewer-modes` | visionneuse vide puis avec la sortie, chaque mode d'aperçu |
 | viewer | `mapping` | mode mapping sur la visionneuse, mire (G), surface suivante (Tab) |
 | viewer | `framing` | fenêtre Cadrage d'un rendu 3D |
