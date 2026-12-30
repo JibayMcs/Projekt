@@ -59,6 +59,18 @@ pub enum GraphError {
     WidgetExists(WidgetId),
     /// Invalid widget or panel layout (the message says why).
     InvalidWidget(String),
+    ExpressionEmpty,
+    ExpressionTooLong(usize),
+    ExpressionTooManySources(usize),
+    ExpressionSourceCount { cited: usize, sources: usize },
+    ExpressionSourceNotQuoted,
+    ExpressionSourceNotFound(String),
+    ExpressionSourceElsewhere(String),
+    ExpressionSourceAmbiguous { name: String, choices: String },
+    ExpressionSourceWithoutChannels(String),
+    ExpressionCycle(String),
+    ExpressionNotAllowed(String),
+    ExpressionNotFound(String),
 }
 
 /// The message is the French text of the catalog (`error.graph.*`).
@@ -115,6 +127,18 @@ impl std::fmt::Display for GraphError {
             Self::UnknownWidget(v) => t!("error.graph.unknown_widget", v = v.0),
             Self::WidgetExists(v) => t!("error.graph.widget_exists", v = v.0),
             Self::InvalidWidget(v) => t!("error.graph.invalid_widget", v = v),
+            Self::ExpressionEmpty => t!("error.graph.expression.empty"),
+            Self::ExpressionTooLong(max) => t!("error.graph.expression.too_long", max = max),
+            Self::ExpressionTooManySources(max) => t!("error.graph.expression.too_many_sources", max = max),
+            Self::ExpressionSourceCount { cited, sources } => t!("error.graph.expression.source_count", cited = cited, sources = sources),
+            Self::ExpressionSourceNotQuoted => t!("error.graph.expression.source_not_quoted"),
+            Self::ExpressionSourceNotFound(name) => t!("error.graph.expression.source_not_found", name = name),
+            Self::ExpressionSourceElsewhere(name) => t!("error.graph.expression.source_elsewhere", name = name),
+            Self::ExpressionSourceAmbiguous { name, choices } => t!("error.graph.expression.source_ambiguous", name = name, choices = choices),
+            Self::ExpressionSourceWithoutChannels(name) => t!("error.graph.expression.source_without_channels", name = name),
+            Self::ExpressionCycle(name) => t!("error.graph.expression.cycle", name = name),
+            Self::ExpressionNotAllowed(param) => t!("error.graph.expression.not_allowed", param = param),
+            Self::ExpressionNotFound(param) => t!("error.graph.expression.not_found", param = param),
         };
         f.write_str(&text)
     }

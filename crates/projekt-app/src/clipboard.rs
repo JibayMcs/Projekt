@@ -83,7 +83,8 @@ pub fn command_paste(g: &Graph, clipboard: &Clipboard, anchor: [f32; 2]) -> Opti
 ///
 /// Parameter bindings to a copied node are redirected to its copy; those to a node left
 /// outside are kept if that node still exists in `g` at the same level, and dropped
-/// otherwise. A pasted component input or output gets a free name; at the root, it is
+/// otherwise. An expression follows the same way, but is kept in any case, and a cited name can
+/// find a node of the destination (see [`Graph::pasted_source`]). A pasted component input or output gets a free name; at the root, it is
 /// ignored (with its links).
 pub fn command_paste_in(g: &Graph, clipboard: &Clipboard, anchor: [f32; 2], level: Option<NodeId>) -> Option<(Command, Vec<NodeId>)> {
     if clipboard.nodes.is_empty() || !anchor.iter().all(|c| c.is_finite()) {
@@ -152,6 +153,15 @@ pub fn command_paste_in(g: &Graph, clipboard: &Clipboard, anchor: [f32; 2], leve
                 continue;
             }
             bindings.push(Command::BindParam { node: id, param, binding: l });
+        }
+        // Expressions are always kept: a cited node that is nowhere is reported on the parameter.
+        for (param, mut e) in std::mem::take(&mut copy.expressions) {
+            e.remap(|source, name| match source.and_then(|s| new.get(&s)) {
+                Some(copied) => Some(*copied),
+                None if first.contains(&n.id) => g.pasted_source(level, source, name),
+                None => None,
+            });
+            bindings.push(Command::SetExpression { node: id, param, expression: e });
         }
         cmds.push(Command::RestoreNode { node: copy, links: vec![] });
     }
@@ -285,6 +295,41 @@ mod tests {
         assert_eq!(h.graph().node(created[0]).unwrap().bindings["scale"].source, c);
         h.undo().unwrap();
         assert_eq!(h.graph().nodes().count(), 4);
+    }
+
+    #[test]
+    fn expressions_follow_the_copies() {
+        let mut h = History::new(Graph::new());
+        let lfo = add(&mut h, "value.lfo", 0.0);
+        apply(&mut h, Command::RenameNode { node: lfo, name: "LFO".into() }, None).unwrap();
+        let noise = add(&mut h, "texture.noise", 200.0);
+        let expression = h.graph().parse_expression(noise, "scale", "ch(\"LFO\", \"value\")").unwrap();
+        apply(&mut h, Command::SetExpression { node: noise, param: "scale".into(), expression }, None).unwrap();
+        let source = |h: &History, n: NodeId| h.graph().node(n).unwrap().expressions["scale"].sources[0];
+
+        // Both copied: the copy reads the copied LFO, although both have the same name.
+        let (cmd, created) = command_duplicate(h.graph(), &[lfo, noise], [40.0, 40.0]).unwrap();
+        apply(&mut h, cmd, None).unwrap();
+        assert_eq!(source(&h, created[1]), Some(created[0]));
+        // The noise alone: its copy reads the original.
+        let (cmd, created) = command_duplicate(h.graph(), &[noise], [0.0, 60.0]).unwrap();
+        apply(&mut h, cmd, None).unwrap();
+        assert_eq!(source(&h, created[0]), Some(lfo));
+
+        // In another project, where the id is another node: found by name, or left without source.
+        let clipboard = copy(h.graph(), &[noise]).unwrap();
+        let mut other = History::new(Graph::new());
+        assert_eq!(add(&mut other, "value.lfo", 0.0), lfo);
+        apply(&mut other, Command::RenameNode { node: lfo, name: "Other".into() }, None).unwrap();
+        let (cmd, created) = command_paste(other.graph(), &clipboard, [0.0, 0.0]).unwrap();
+        apply(&mut other, cmd, None).unwrap();
+        assert_eq!(source(&other, created[0]), None);
+        assert_eq!(other.graph().node(created[0]).unwrap().expressions["scale"].text, "ch(\"LFO\", \"value\")");
+        let named = add(&mut other, "value.lfo", 0.0);
+        apply(&mut other, Command::RenameNode { node: named, name: "LFO".into() }, None).unwrap();
+        let (cmd, created) = command_paste(other.graph(), &clipboard, [0.0, 0.0]).unwrap();
+        apply(&mut other, cmd, None).unwrap();
+        assert_eq!(source(&other, created[0]), Some(named));
     }
 
     #[test]

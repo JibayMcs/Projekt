@@ -117,7 +117,7 @@ pub fn layout(g: &Graph, nodes: &[NodeId]) -> Vec<(NodeId, [f32; 2])> {
     }
     let index_of: BTreeMap<NodeId, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
 
-    // Flow edges: links, and binding dependencies (the source channel is read first).
+    // Flow edges: links, binding and expression dependencies (the source channel is read first).
     let mut arcs: BTreeSet<(usize, usize)> = BTreeSet::new();
     for l in g.links() {
         if let (Some(&a), Some(&b)) = (index_of.get(&l.from.node), index_of.get(&l.to.node))
@@ -128,8 +128,9 @@ pub fn layout(g: &Graph, nodes: &[NodeId]) -> Vec<(NodeId, [f32; 2])> {
     }
     for (i, id) in ids.iter().enumerate() {
         let Some(node) = g.node(*id) else { continue };
-        for binding in node.bindings.values() {
-            if let Some(&a) = index_of.get(&binding.source)
+        let cited = node.expressions.values().flat_map(|e| e.source_ids());
+        for source in node.bindings.values().map(|l| l.source).chain(cited) {
+            if let Some(&a) = index_of.get(&source)
                 && a != i
             {
                 arcs.insert((a, i));

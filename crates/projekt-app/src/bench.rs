@@ -278,7 +278,10 @@ impl Editor {
             .filter(|id| !silent(**id))
             .flat_map(|id| {
             let linked = graph.effective_input_ports(*id).into_values().map(|p| p.node);
-            linked.chain(graph.node(*id).into_iter().flat_map(|n| n.bindings.values().map(|b| b.source)))
+            linked.chain(graph.node(*id).into_iter().flat_map(|n| {
+                let cited = n.expressions.values().flat_map(|e| e.source_ids()).filter(|s| graph.node(*s).is_some());
+                n.bindings.values().map(|b| b.source).chain(cited)
+            }))
         })
         .collect();
         targets.extend(upstream);

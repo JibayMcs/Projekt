@@ -68,6 +68,7 @@ pub fn command_convert(g: &Graph, from: (NodeId, &str), to: (NodeId, &str), posi
         position,
         params: def.params.iter().map(|p| (p.id.clone(), p.default.clone())).collect(),
         bindings: Default::default(),
+        expressions: Default::default(),
         parent: g.parent_of(from.0),
         exposed: Default::default(),
         size: None,
