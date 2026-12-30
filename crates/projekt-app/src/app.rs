@@ -3529,6 +3529,13 @@ impl App {
                         }
                         ui.add_space(theme::PARAM_ROW_GAP);
                     }
+                    if node.kind == "texture.depth_estimate" && p.id == "accelerator" && self.engine.error(n).is_some() {
+                        let label = format!("{} {}", egui_phosphor::regular::DOWNLOAD_SIMPLE, projekt_i18n::t!("node.texture.depth_estimate.install.button"));
+                        if ui.button(label).clicked() {
+                            self.depth_window.show_install();
+                        }
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                    }
                     if crate::depth_window::has_button(&node.kind, &p.id)
                         && let Some(ParamValue::Text(text)) = node.params.get("file")
                     {

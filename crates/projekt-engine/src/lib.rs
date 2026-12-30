@@ -902,6 +902,12 @@ impl Engine {
         self.resources.offline = offline;
     }
 
+    /// Where the depth model of this engine comes from, instead of the provider of the process
+    /// ([`depth_model::set_provider`]).
+    pub fn set_depth_provider(&mut self, provider: depth_model::Provider) {
+        self.resources.depth_provider = Some(provider);
+    }
+
     /// Instant of the project time 0 in offline rendering (base of [`Context::now`]): the
     /// simulated Ableton transport of an export is dated from it.
     pub fn offline_origin(&self) -> Instant {

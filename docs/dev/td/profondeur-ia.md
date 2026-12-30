@@ -1,8 +1,8 @@
 # Profondeur par IA : essai et mesures
 
 Essai du 30 décembre 2026, fait pour choisir. Modèles, vidéos et code d'essai sont restés hors du
-dépôt. Le calcul hors ligne qui en est sorti est décrit à la fin (« Calcul hors ligne : mise en
-œuvre et essai réel »).
+dépôt. Ce qui en est sorti est décrit à la fin (« Calcul hors ligne : mise en œuvre et essai réel »,
+puis « Nœud en direct »).
 
 ## Recommandation
 
@@ -326,3 +326,29 @@ Même poste, 30 décembre 2026, `Tokyo-Walk` remis en H.264 1920x1080 à 23,976 
 Compilation `x86_64-pc-windows-gnu` avec la vidéo : réussie, et l'exécutable n'importe toujours que
 des DLL système et celles de ffmpeg. **Le calcul n'a pas été essayé sur un vrai Windows** : ni la
 carte graphique, ni le message sur le runtime Visual C++.
+
+## Nœud en direct : `texture.depth_estimate`
+
+| Rôle | Fichier |
+|---|---|
+| Définition (ports, réglages, canaux) | `crates/projekt-graph/src/nodes/texture_depth_estimate.rs` |
+| Lecture GPU, normalisation, lissage, dessin | `crates/projekt-engine/src/operators/texture_depth_estimate.rs` |
+| Modèle partagé par les nœuds | `crates/projekt-engine/src/depth_model.rs` (`SharedModel`) |
+| Fichiers installés donnés au moteur | `crates/projekt-app/src/depth.rs` (`register_provider`) |
+
+- **En direct, le rendu n'attend jamais le modèle** : lecture GPU asynchrone, image abandonnée si le
+  modèle est occupé, dernière profondeur gardée. La cadence est plafonnée (15 par seconde par défaut,
+  30 au plus). L'interface annonce les mesures ci-dessus (environ 15 par seconde, vers 10 GPU bridé)
+  et ne promet pas 60. La cadence du nœud complet n'a pas été mesurée avec le vrai modèle.
+- **Hors ligne** (export, snapshot), le nœud soumet ce que l'image a déjà dessiné, relit son entrée
+  et attend le modèle : une profondeur par image, sans retard. Une entrée identique à la précédente
+  n'est pas recalculée. Le lissage suit le temps du projet : deux exports donnent les mêmes images.
+  Les canaux `fps` et `latency` valent alors 0.
+- **Un seul modèle par moteur** (l'export a son propre moteur). Sa taille d'entrée est figée : c'est
+  celle demandée par le nœud qui l'a ouvert. Les autres nœuds y déforment leur image et le signalent.
+- **Modèle absent** : erreur sur le nœud, avec le bouton « Installer le modèle... » qui ouvre la
+  fenêtre d'accord. Le moteur ne télécharge jamais rien ; en direct, il réessaie toutes les 5 s.
+- **Convention** : proche noir, loin blanc. Relief 3D et Lidar attendent l'inverse : activer
+  « Inversion ».
+- La normalisation suit le minimum et le maximum de chaque image, lissés (0,5 s par défaut), au lieu
+  de ceux de toute la vidéo comme le calcul hors ligne.

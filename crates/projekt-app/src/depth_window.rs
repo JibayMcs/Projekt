@@ -149,6 +149,23 @@ impl Drop for DepthWindow {
 }
 
 impl DepthWindow {
+    /// Opens the window to install the model only (node `texture.depth_estimate`). A computation
+    /// under way stays the one shown.
+    pub fn show_install(&mut self) {
+        self.open = true;
+        if self.running.is_some() {
+            return;
+        }
+        self.source = None;
+        self.report = None;
+        self.error = None;
+        self.conflict = None;
+        if self.install.is_none() {
+            self.store = Store::open();
+            self.verify();
+        }
+    }
+
     /// Opens the window for `source`. A computation under way stays the one shown.
     pub fn show_for(&mut self, source: Source) {
         self.open = true;
@@ -290,7 +307,8 @@ impl DepthWindow {
         if self.check.is_some() || self.install.is_some() || self.running.is_some() || self.browse.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        let shown = theme::Floating::new("depth", t!("depth.window.title")).show(ctx, |ui| {
+        let title = if self.source.is_some() { t!("depth.window.title") } else { t!("node.texture.depth_estimate.install.title") };
+        let shown = theme::Floating::new("depth", title).show(ctx, |ui| {
             if let Some(s) = &self.source {
                 let file = s.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 ui.add(egui::Label::new(t!("depth.window.source", node = s.name, file = file)).wrap());
@@ -299,6 +317,9 @@ impl DepthWindow {
             ui.add_space(theme::SPACE_XS);
             match (&self.store, &self.missing) {
                 (Err(e), _) => error(ui, e),
+                (Ok(_), Some(m)) if m.is_empty() && self.source.is_none() => {
+                    ui.add(egui::Label::new(egui::RichText::new(t!("node.texture.depth_estimate.install.done")).color(theme::OK)).wrap());
+                }
                 (Ok(_), Some(m)) if m.is_empty() => self.compute_ui(ui, &mut answer),
                 (Ok(_), Some(_)) => self.files_ui(ui),
                 (Ok(_), None) => {
