@@ -10,7 +10,13 @@ use projekt_i18n::t;
 use super::measurement::{self, SaveError};
 use super::review::Review;
 use super::{Calibration, Step};
+use crate::phone_link::storage::ReceivedVideo;
+use crate::screens::Screen;
 use crate::theme;
+
+/// Measurements in no file at once, the one shown included. Once this many are kept, no new
+/// measure starts until one is saved or discarded. None is ever dropped to make room.
+pub const MAX_UNSAVED: usize = 4;
 
 impl Calibration {
     /// Whether closing Projekt would lose a measurement.
@@ -20,6 +26,84 @@ impl Calibration {
 
     fn current_unsaved(&self) -> bool {
         self.review.is_some() && !self.saved
+    }
+
+    /// Measurements in no file: the one shown, those set aside, and those of a series going on.
+    pub(super) fn unsaved_count(&self) -> usize {
+        self.kept.len() + usize::from(self.current_unsaved()) + self.straighten.unsaved_count()
+    }
+
+    pub(super) fn unsaved_full(&self) -> bool {
+        self.unsaved_count() >= MAX_UNSAVED
+    }
+
+    /// Whether a new measure may start. A series already going on is let finish: only its start
+    /// is refused at the limit.
+    pub(super) fn may_start_measure(&self) -> bool {
+        self.straighten.is_series() || !self.unsaved_full()
+    }
+
+    /// A video from the phone: read now if a measure may start, else kept until one may.
+    pub(super) fn receive_video(&mut self, ctx: &egui::Context, screens: &[Screen], video: ReceivedVideo) {
+        if self.may_start_measure() {
+            let path = video.path().to_path_buf();
+            self.read_video(ctx, screens, path, Some(video));
+        } else {
+            // Kept, not read nor deleted: the file goes with the value once it is read.
+            self.pending_videos.push(video);
+        }
+    }
+
+    /// Reads the phone videos kept at the limit, once a measure may start again. Only while the
+    /// window is open: nothing starts behind the user's back.
+    pub(super) fn read_pending_video(&mut self, ctx: &egui::Context, screens: &[Screen]) {
+        if self.pending_videos.is_empty() || !self.open || self.job.is_some() || self.projection.is_some() || !self.may_start_measure() {
+            return;
+        }
+        let video = self.pending_videos.remove(0);
+        let path = video.path().to_path_buf();
+        self.read_video(ctx, screens, path, Some(video));
+    }
+
+    /// Asks before the measurement shown, which is in no file, is discarded on purpose.
+    pub(super) fn ask_discard(&mut self) {
+        self.discarding = true;
+        self.asked += 1;
+    }
+
+    pub(super) fn discard_question(&mut self, ctx: &egui::Context) {
+        if !self.discarding {
+            return;
+        }
+        let (mut discard, mut cancel) = (false, false);
+        let shown = theme::Floating::dialog(("calibration-discard", self.asked), t!("calibration.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(t!("calibration.check.discard_message")).wrap());
+            theme::window_actions(ui, |ui| {
+                discard = ui.button(t!("calibration.check.discard")).clicked();
+                cancel = ui.button(t!("calibration.cancel")).clicked();
+            });
+        });
+        if discard {
+            self.discarding = false;
+            self.discard_shown();
+        } else if cancel || shown.closed {
+            self.discarding = false;
+        }
+    }
+
+    /// Drops the measurement shown, which is in no file, then shows the next one set aside.
+    pub(super) fn discard_shown(&mut self) {
+        if !self.current_unsaved() {
+            return;
+        }
+        self.review = None;
+        self.name.clear();
+        (self.saved, self.replace, self.message, self.failure) = (false, false, None, None);
+        if self.kept.is_empty() {
+            self.step = Step::Choose;
+        } else {
+            self.resume_kept();
+        }
     }
 
     /// The project was replaced (new, opened): what was measured was for the previous one.

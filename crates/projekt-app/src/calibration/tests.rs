@@ -448,3 +448,37 @@ fn a_measurement_made_for_another_project_is_told_before_being_saved() {
     bench.project = first;
     bench.frame(false, None);
 }
+
+#[test]
+fn the_limit_of_unsaved_measurements_refuses_a_new_measure_and_drops_none_but_the_discarded() {
+    use super::unsaved::MAX_UNSAVED;
+    let mut bench = Bench::new("unsaved-limit");
+    bench.calibration.watched = None;
+    bench.calibration.source = super::Source::File;
+    bench.frame(false, None);
+    let ctx = bench.ctx.clone();
+    for _ in 0..MAX_UNSAVED {
+        bench.calibration.measured_for_test();
+    }
+    assert_eq!(bench.calibration.unsaved_count(), MAX_UNSAVED);
+    assert!(!bench.calibration.may_start_measure(), "refused at the limit, before any projection");
+
+    // Saving one frees its place; the others stay where they are.
+    bench.calibration.name = "Limit".into();
+    bench.calibration.save(&ctx, false);
+    bench.until("saved", |c| c.saved);
+    assert_eq!(bench.calibration.unsaved_count(), MAX_UNSAVED - 1);
+    assert!(bench.calibration.may_start_measure());
+
+    // One more, then discarded on purpose: only that one goes.
+    bench.calibration.measured_for_test();
+    assert!(!bench.calibration.may_start_measure());
+    let fifth = bench.calibration.review.as_ref().unwrap().measurement.clone();
+    let kept_before = bench.calibration.kept.len();
+    bench.calibration.ask_discard();
+    bench.calibration.discard_shown();
+    assert!(!bench.calibration.kept.iter().any(|(r, _)| Arc::ptr_eq(&r.measurement, &fifth)), "the discarded one is gone");
+    assert_eq!(bench.calibration.kept.len(), kept_before - 1, "the next one set aside is shown");
+    assert_eq!(bench.calibration.unsaved_count(), MAX_UNSAVED - 1);
+    assert!(bench.calibration.may_start_measure());
+}

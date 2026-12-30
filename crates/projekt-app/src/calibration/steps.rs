@@ -10,6 +10,7 @@ use super::live::Light;
 use super::measurement::{Advice, Verdict};
 use super::phone::Phone;
 use super::projection::{Purpose, Stop};
+use super::unsaved::MAX_UNSAVED;
 use super::{Calibration, Failure, Source, Step, VIDEOS, Watched};
 use crate::phone_link::server::Status;
 use crate::screens::Screen;
@@ -266,6 +267,12 @@ impl Calibration {
             Source::File => t!("calibration.measure.file"),
         });
         ui.add_space(theme::SPACE_M);
+        if !self.may_start_measure() {
+            colored(ui, &t!("calibration.unsaved.limit", count = MAX_UNSAVED), theme::WARNING);
+        }
+        if !self.pending_videos.is_empty() {
+            colored(ui, &t!("calibration.unsaved.video_kept"), theme::WARNING);
+        }
         egui::Frame::new().fill(theme::WARNING.gamma_multiply(0.12)).corner_radius(theme::RADIUS).inner_margin(theme::margin(theme::SPACE_M)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             colored(ui, &t!("calibration.measure.flashing"), theme::WARNING);
@@ -314,7 +321,7 @@ impl Calibration {
                 if browse && self.browse.is_none() {
                     self.browse();
                 }
-                let ready = !self.video.trim().is_empty();
+                let ready = !self.video.trim().is_empty() && self.may_start_measure();
                 if (ui.add_enabled(ready, egui::Button::new(t!("calibration.measure.read"))).clicked() || (field.submitted && ready)) && self.projection.is_none() {
                     // A relative path starts from the folder of the project.
                     let path = self.folder.as_deref().and_then(Path::parent).unwrap_or(Path::new("")).join(self.video.trim());
@@ -469,7 +476,7 @@ impl Calibration {
                 }
             }
             Step::Measure => {
-                let ready = self.source != Source::Camera || self.watched.as_ref().is_some_and(|w| w.texture.is_some());
+                let ready = (self.source != Source::Camera || self.watched.as_ref().is_some_and(|w| w.texture.is_some())) && self.may_start_measure();
                 if theme::button_primary(ui, ready, &t!("calibration.measure.launch")).clicked() {
                     let purpose = if self.source == Source::Camera { Purpose::Measure } else { Purpose::Film };
                     self.project(ui.ctx(), purpose, screens);
@@ -497,6 +504,10 @@ impl Calibration {
                     }
                 }
                 self.straighten_button(ui);
+                // Only a measurement in no file can be discarded: it is lost for good.
+                if !self.saved && self.review.is_some() && ui.add_enabled(self.saving.is_none(), egui::Button::new(t!("calibration.check.discard"))).clicked() {
+                    self.ask_discard();
+                }
                 if ui.button(t!("calibration.check.again")).clicked() {
                     (self.step, self.projection) = (Step::Frame, None);
                     // The page takes one video only.

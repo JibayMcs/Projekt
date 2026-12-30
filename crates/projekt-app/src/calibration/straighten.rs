@@ -27,6 +27,7 @@ use projekt_graph::{Command, Graph, NodeId, PortType};
 use projekt_i18n::t;
 
 use super::measurement::{self, Entry, Measurement};
+use super::unsaved::MAX_UNSAVED;
 use super::{Calibration, Job};
 use crate::screens::Screen;
 use crate::theme;
@@ -94,6 +95,16 @@ impl Straighten {
     /// Whether a series holds measurements that are in no file yet.
     pub fn series_unsaved(&self) -> bool {
         self.series.as_ref().is_some_and(Series::unsaved)
+    }
+
+    /// Measurements of a series going on, in no file yet.
+    pub fn unsaved_count(&self) -> usize {
+        self.series.as_ref().map_or(0, Series::count)
+    }
+
+    /// Whether a series is going on.
+    pub fn is_series(&self) -> bool {
+        self.series.is_some()
     }
 
     fn chosen(&self) -> Vec<PathBuf> {
@@ -301,6 +312,8 @@ impl Calibration {
         let shown = theme::Floating::new("calibration-straighten", t!("calibration_warp.title")).width(theme::WINDOW_WIDTH_WIDE).show(ctx, |ui| {
             act = if self.straighten.choosing.is_some() { self.choose_projectors(ui, screens) } else { self.straighten.ui(ui, graph, &list, screens) };
         });
+        // Checked before the state is borrowed: a series may not start at the limit.
+        let full = self.unsaved_full();
         let state = &mut self.straighten;
         match act {
             view::Act::None => {}
@@ -319,6 +332,7 @@ impl Calibration {
                 }
             }
             view::Act::Choose => state.choosing = Some(series::usual_targets(screens)),
+            view::Act::Measure(_) if full => state.message = Some((false, t!("calibration.unsaved.limit", count = MAX_UNSAVED))),
             view::Act::Measure(targets) => {
                 *state = Straighten { series: Some(Series::new(targets)), source: state.source, ..Default::default() };
                 (self.open, self.step) = (true, super::Step::Frame);
