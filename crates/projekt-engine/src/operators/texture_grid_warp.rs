@@ -148,14 +148,14 @@ pub(crate) fn effective_points(points: &[[f32; 2]], cols: usize, rows: usize) ->
 /// Vertex of the mesh: position and source uv (normalized), lattice coordinates.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct MeshVertex {
-    position: [f32; 2],
+pub(crate) struct MeshVertex {
+    pub(crate) position: [f32; 2],
     uv: [f32; 2],
     grid: [f32; 2],
 }
 
 /// Vertices and triangle indices of the deformed grid.
-fn build_mesh(pts: &[[f32; 2]], cols: usize, rows: usize, smooth: bool, subdivision: usize) -> (Vec<MeshVertex>, Vec<u32>) {
+pub(crate) fn build_mesh(pts: &[[f32; 2]], cols: usize, rows: usize, smooth: bool, subdivision: usize) -> (Vec<MeshVertex>, Vec<u32>) {
     let (nx, ny) = ((cols - 1) * subdivision + 1, (rows - 1) * subdivision + 1);
     let mut vertices = Vec::with_capacity(nx * ny);
     for b in 0..ny {
@@ -180,16 +180,54 @@ fn build_mesh(pts: &[[f32; 2]], cols: usize, rows: usize, smooth: bool, subdivis
     (vertices, indices)
 }
 
-struct Mesh {
-    key: u64,
+/// GPU buffers of a mesh made by [`build_mesh`].
+pub(crate) struct MeshBuffers {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
 }
 
+impl MeshBuffers {
+    pub(crate) fn new(device: &wgpu::Device, vertices: &[MeshVertex], indices: &[u32]) -> Self {
+        let buffer = |bytes: &[u8], usage| device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("projekt.grid_warp"), contents: bytes, usage });
+        Self {
+            vertices: buffer(bytemuck::cast_slice(vertices), wgpu::BufferUsages::VERTEX),
+            indices: buffer(bytemuck::cast_slice(indices), wgpu::BufferUsages::INDEX),
+            count: indices.len() as u32,
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> u64 {
+        self.vertices.size() + self.indices.size()
+    }
+}
+
+/// Clears `work` and draws the mesh into it: displacement (source uv minus screen position) in
+/// `xy`, coverage in `z`, control grid lines in `w`. `work` is usually twice the output size.
+pub(crate) fn draw_displacement(ctx: &mut Context<'_>, work: &NodeTexture, mesh: &MeshBuffers, show_grid: bool) -> Result<(), String> {
+    let mut config = Render3dConfig::new(wgpu::TextureFormat::Rgba16Float);
+    config.depth = false;
+    config.bindings = vec![BindingKind::Uniform];
+    config.layouts = vec![VertexLayout {
+        step: wgpu::VertexStepMode::Vertex,
+        stride: std::mem::size_of::<MeshVertex>() as u64,
+        attributes: vec![(wgpu::VertexFormat::Float32x2, 0), (wgpu::VertexFormat::Float32x2, 8), (wgpu::VertexFormat::Float32x2, 16)],
+    }];
+    let pipeline = ctx.pipeline_3d("texture.grid_warp.mesh", &config, || MESH.to_string())?;
+    let data: [f32; 8] = [work.width as f32, work.height as f32, 0.0, 0.0, if show_grid { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
+    ctx.draw_3d(
+        &pipeline,
+        &Target3d { color: &work.view, depth: None, background: [0.0; 4] },
+        &[Binding::Uniform(bytemuck::bytes_of(&data))],
+        &Draw { vertices: &[&mesh.vertices], indices: Some((&mesh.indices, mesh.count)), vertex_count: 0, instance_count: 1 },
+    );
+    Ok(())
+}
+
 #[derive(Default)]
 struct GridWarp {
-    mesh: Option<Mesh>,
+    /// Mesh and the hash of the points and settings it was built from.
+    mesh: Option<(u64, MeshBuffers)>,
     work: Option<NodeTexture>,
     warning: Option<String>,
 }
@@ -211,17 +249,11 @@ impl Operator for GridWarp {
         (cols, rows, smooth, subdivision).hash(&mut h);
         points.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
         let key = h.finish();
-        if self.mesh.as_ref().is_none_or(|m| m.key != key) {
+        if self.mesh.as_ref().is_none_or(|(k, _)| *k != key) {
             let (vertices, indices) = build_mesh(&points, cols, rows, smooth, subdivision);
-            let buffer = |bytes: &[u8], usage| ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("projekt.grid_warp"), contents: bytes, usage });
-            self.mesh = Some(Mesh {
-                key,
-                vertices: buffer(bytemuck::cast_slice(&vertices), wgpu::BufferUsages::VERTEX),
-                indices: buffer(bytemuck::cast_slice(&indices), wgpu::BufferUsages::INDEX),
-                count: indices.len() as u32,
-            });
+            self.mesh = Some((key, MeshBuffers::new(ctx.device, &vertices, &indices)));
         }
-        let mesh = self.mesh.as_ref().expect("mesh built above");
+        let (_, mesh) = self.mesh.as_ref().expect("mesh built above");
 
         let size = (output.width * 2, output.height * 2);
         if self.work.as_ref().is_none_or(|w| (w.width, w.height) != size) {
@@ -229,22 +261,7 @@ impl Operator for GridWarp {
         }
         let work = self.work.as_ref().expect("work texture created above");
 
-        let mut config = Render3dConfig::new(wgpu::TextureFormat::Rgba16Float);
-        config.depth = false;
-        config.bindings = vec![BindingKind::Uniform];
-        config.layouts = vec![VertexLayout {
-            step: wgpu::VertexStepMode::Vertex,
-            stride: std::mem::size_of::<MeshVertex>() as u64,
-            attributes: vec![(wgpu::VertexFormat::Float32x2, 0), (wgpu::VertexFormat::Float32x2, 8), (wgpu::VertexFormat::Float32x2, 16)],
-        }];
-        let mesh_pipeline = ctx.pipeline_3d("texture.grid_warp.mesh", &config, || MESH.to_string())?;
-        let data: [f32; 8] = [size.0 as f32, size.1 as f32, 0.0, 0.0, if show_grid { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0];
-        ctx.draw_3d(
-            &mesh_pipeline,
-            &Target3d { color: &work.view, depth: None, background: [0.0; 4] },
-            &[Binding::Uniform(bytemuck::bytes_of(&data))],
-            &Draw { vertices: &[&mesh.vertices], indices: Some((&mesh.indices, mesh.count)), vertex_count: 0, instance_count: 1 },
-        );
+        draw_displacement(ctx, work, mesh, show_grid)?;
 
         let uniforms = Uniforms { s: [if mask { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0], ..Default::default() };
         let pipeline = ctx.pipeline("texture.grid_warp.resolve", &["warped", "input"], || format!("{}{}", header(&["warped", "input"]), RESOLVE))?;
@@ -259,14 +276,8 @@ impl Operator for GridWarp {
 
     fn gpu_bytes(&self) -> u64 {
         let work = self.work.as_ref().map_or(0, |w| u64::from(w.width) * u64::from(w.height) * 8);
-        let mesh = self.mesh.as_ref().map_or(0, |m| self.mesh_bytes(m));
+        let mesh = self.mesh.as_ref().map_or(0, |(_, m)| m.bytes());
         work + mesh
-    }
-}
-
-impl GridWarp {
-    fn mesh_bytes(&self, m: &Mesh) -> u64 {
-        m.vertices.size() + m.indices.size()
     }
 }
 
