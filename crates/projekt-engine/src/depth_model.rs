@@ -662,6 +662,11 @@ impl SharedModel {
         self.size
     }
 
+    /// The accelerator the model was asked for, by the node that opened it.
+    pub(crate) fn requested_accelerator(&self) -> Accelerator {
+        self.accelerator
+    }
+
     pub(crate) fn accelerator(&self) -> Option<&str> {
         self.ready.as_deref()
     }

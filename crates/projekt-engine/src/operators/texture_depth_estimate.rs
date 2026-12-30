@@ -161,6 +161,14 @@ fn picture(frame: Frame) -> Picture {
     Picture { width: frame.width, height: frame.height, rgb }
 }
 
+/// The name of an accelerator, as the node's menu shows it.
+fn accelerator_name(accelerator: Accelerator) -> String {
+    match accelerator {
+        Accelerator::Gpu => t!("node.texture.depth_estimate.param.accelerator.choice.0"),
+        Accelerator::Cpu => t!("node.texture.depth_estimate.param.accelerator.choice.1"),
+    }
+}
+
 impl DepthEstimate {
     /// Takes the raw values of a picture into the depth map. True if the map changed.
     fn integrate(&mut self, ctx: &Context<'_>, size: (u32, u32), raw: &[f32]) -> bool {
@@ -359,7 +367,19 @@ impl Operator for DepthEstimate {
         model.configure(&self.token, &provider, wanted, accelerator);
         model.pump();
         let size = model.size();
-        self.warning = (size != wanted).then(|| t!("node.texture.depth_estimate.warning.shared", width = size.0, height = size.1));
+        let mut warnings = Vec::new();
+        if size != wanted {
+            warnings.push(t!("node.texture.depth_estimate.warning.shared", width = size.0, height = size.1));
+        }
+        let owner = model.requested_accelerator();
+        if owner != accelerator {
+            warnings.push(t!(
+                "node.texture.depth_estimate.warning.shared_accelerator",
+                wanted = accelerator_name(accelerator),
+                current = accelerator_name(owner)
+            ));
+        }
+        self.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
         if let Some(e) = model.error() {
             // Missing files, no graphics card...: the last image stays.
             self.info = None;
@@ -609,6 +629,34 @@ mod tests {
         }
         assert_eq!(counts.loads.load(Ordering::SeqCst), 1);
         assert_eq!([first, second].into_iter().filter(|n| e.warning(*n).is_some()).count(), 1);
+    }
+
+    #[test]
+    fn a_node_asking_another_accelerator_is_warned() {
+        let Some(mut e) = engine() else { return };
+        let counts = Counts::default();
+        e.set_depth_provider(fake(&counts, Duration::ZERO));
+        e.set_offline(true);
+        let (mut g, source, first) = scene();
+        int(&mut g, first, "accelerator", 0);
+        let second = add_node(&mut g, "texture.depth_estimate");
+        link(&mut g, source, second, "input");
+        // Same size as the owner: only the accelerator differs.
+        int(&mut g, second, "accelerator", 1);
+        e.evaluate(g.graph(), 0.0, &[first, second]).unwrap();
+        assert!(e.error(first).is_none() && e.error(second).is_none(), "{:?} {:?}", e.error(first), e.error(second));
+        assert_eq!(counts.loads.load(Ordering::SeqCst), 1);
+        assert_eq!(e.warning(first), None);
+        let expected = t!(
+            "node.texture.depth_estimate.warning.shared_accelerator",
+            wanted = accelerator_name(Accelerator::Cpu),
+            current = accelerator_name(Accelerator::Gpu)
+        );
+        assert_eq!(e.warning(second).as_deref(), Some(expected.as_str()));
+        // The same accelerator as the owner: no warning.
+        int(&mut g, second, "accelerator", 0);
+        e.evaluate(g.graph(), 1.0 / 30.0, &[first, second]).unwrap();
+        assert_eq!(e.warning(second), None);
     }
 
     #[test]

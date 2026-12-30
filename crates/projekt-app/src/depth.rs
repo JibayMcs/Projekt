@@ -199,7 +199,10 @@ impl Estimator {
     }
 
     fn estimate(&mut self, id: u64, picture: Picture, cancel: &AtomicBool) -> Result<Vec<f32>, Failure> {
-        self.worker.submit(id, picture);
+        // Refused when the worker is busy or gone: nothing would come back, and the wait would not end.
+        if !self.worker.submit(id, picture) {
+            return Err(Failure::Other(t!("depth.error.refused")));
+        }
         match self.worker.wait(cancel) {
             Some(DepthEvent::Depth { values, inference, .. }) => {
                 self.inference += inference;
