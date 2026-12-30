@@ -43,6 +43,25 @@ const MAX_STEP: f64 = 1.0 / 60.0;
 const MAX_STEPS: u32 = 8;
 /// Workgroup size of the simulation.
 const GROUP: u32 = 256;
+/// Largest birth rate, in particles per second (the maximum of the `rate` parameter).
+const MAX_RATE: f32 = 2_000_000.0;
+
+/// Birth rate usable by the simulation: finite and within `0..=MAX_RATE`. A NaN gives no births,
+/// an infinite rate the largest one, so that no value stops the births for good.
+pub(crate) fn birth_rate(rate: f32) -> f32 {
+    if rate.is_nan() { 0.0 } else { rate.clamp(0.0, MAX_RATE) }
+}
+
+/// Continuous births of a step of `dt` seconds at `rate` per second. `pending` is the part of a
+/// birth not yet due, kept from step to step. The tolerance absorbs the rounding of the times
+/// (`f32` seconds). The count saturates instead of overflowing.
+fn due_births(pending: &mut f64, rate: f64, dt: f64) -> u32 {
+    *pending += rate * dt;
+    let due = (*pending + 1e-3).floor();
+    *pending -= due;
+    due as u32
+}
+
 /// Copies of an emitter at most.
 const MAX_EMITTER_INSTANCES: usize = 65_536;
 
@@ -892,7 +911,8 @@ impl Simulation {
     /// Simulates the time elapsed since the last evaluation, with `burst` more births at its end.
     pub(crate) fn advance(&mut self, ctx: &mut Context<'_>, s: &Settings, burst: u32, extension: &Extension<'_>) -> Result<(), String> {
         self.resize(ctx, s.capacity);
-        let elapsed = f64::from(ctx.dt.max(0.0));
+        // Finite (a `f32` at most), so that the births of the frame stay finite.
+        let elapsed = f64::from(ctx.dt.max(0.0)).min(f64::from(f32::MAX));
         let steps = if elapsed > 0.0 { ((elapsed / MAX_STEP - 0.01).ceil() as u32).clamp(1, MAX_STEPS) } else { u32::from(burst > 0) };
         if steps == 0 {
             return Ok(());
@@ -918,7 +938,7 @@ impl Simulation {
         let texture = e.texture.clone().unwrap_or_else(|| ctx.view_or_empty(""));
         let sampler = ctx.sampler().clone();
         let dt = elapsed / f64::from(steps);
-        let rate = f64::from(s.rate.max(0.0));
+        let rate = f64::from(birth_rate(s.rate));
         let mut step = Step {
             dt: dt as f32,
             time: 0.0,
@@ -958,12 +978,8 @@ impl Simulation {
             pad: [0.0; 3],
         };
         for k in 0..steps {
-            self.pending += rate * dt;
-            // The tolerance absorbs the rounding of the times (`f32` seconds).
-            let due = (self.pending + 1e-3).floor();
-            self.pending -= due;
-            let continuous = due as u32;
-            let total = continuous + if k + 1 == steps { burst } else { 0 };
+            let continuous = due_births(&mut self.pending, rate, dt);
+            let total = continuous.saturating_add(if k + 1 == steps { burst } else { 0 });
             let start = self.clock;
             self.clock += dt;
             if total == 0 && self.used == 0 {
@@ -1021,5 +1037,41 @@ impl Simulation {
 
     pub(crate) fn bytes(&self) -> u64 {
         [&self.buffer, &self.origins].into_iter().flatten().map(|b| b.size()).sum::<u64>() + self.emitter.bytes()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rate_is_finite_and_within_the_range_of_the_parameter() {
+        assert_eq!(birth_rate(f32::NAN), 0.0);
+        assert_eq!(birth_rate(f32::INFINITY), MAX_RATE);
+        assert_eq!(birth_rate(f32::NEG_INFINITY), 0.0);
+        assert_eq!(birth_rate(-5.0), 0.0);
+        assert_eq!(birth_rate(100.0), 100.0);
+    }
+
+    /// An infinite rate, then a normal one: the births go on, and `pending` stays a finite fraction.
+    #[test]
+    fn an_infinite_rate_does_not_stop_the_births() {
+        let dt = 1.0 / 60.0;
+        let mut pending = 0.0;
+        for rate in [f32::INFINITY, f32::NAN, 1e30] {
+            for _ in 0..2 {
+                due_births(&mut pending, f64::from(birth_rate(rate)), dt);
+                assert!(pending.is_finite() && pending.abs() < 1.0, "{pending}");
+            }
+        }
+        let births: u64 = (0..60).map(|_| u64::from(due_births(&mut pending, f64::from(birth_rate(100.0)), dt))).sum();
+        assert!((99..=101).contains(&births), "{births} births in one second at 100 per second");
+    }
+
+    #[test]
+    fn the_count_of_births_saturates_instead_of_overflowing() {
+        let mut pending = 0.0;
+        assert_eq!(due_births(&mut pending, 1e30, 1.0), u32::MAX);
+        assert!(pending.is_finite());
     }
 }

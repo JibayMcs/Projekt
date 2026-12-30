@@ -8,7 +8,8 @@ use super::geometry_common::{GeometryNode, Producer};
 use crate::geometry::{Geometry, trs_matrix};
 use crate::particles3d::forces::{MAX_FIELDS, Packed, ParticleForces, forces_wgsl};
 use crate::particles3d::{
-    EXTENSION_BINDING, Extension, NO_EXTENSION, ParticleCloud, ParticleMaps, ParticleMesh, ParticleStyle, Settings, Shape, Simulation, copy_records,
+    EXTENSION_BINDING, Extension, NO_EXTENSION, ParticleCloud, ParticleMaps, ParticleMesh, ParticleStyle, Settings, Shape, Simulation, birth_rate,
+    copy_records,
 };
 use crate::{Context, Params, operator};
 
@@ -21,7 +22,7 @@ fn settings(p: &Params<'_>) -> Settings {
     let share = |id: &str| p.float(id).clamp(0.0, 1.0);
     Settings {
         capacity: p.int("capacity").max(1) as u32,
-        rate: p.float("rate").max(0.0),
+        rate: birth_rate(p.float("rate")),
         life: p.float("life").max(0.001),
         life_random: share("life_random"),
         seed: p.int("seed") as u32,
@@ -215,7 +216,9 @@ impl Producer for ParticlesNode {
     }
 
     fn gpu_bytes(&self) -> u64 {
-        self.simulation.bytes()
+        let effects = self.effects.buffer.as_ref().map_or(0, |b| b.size());
+        let copies = self.mesh.as_ref().map_or(0, |m| m.copies.size());
+        self.simulation.bytes() + effects + copies
     }
 }
 
@@ -335,6 +338,20 @@ pub(super) mod tests {
         run(&mut e, &g, n, 60, 181, 260);
         assert_eq!(e.geometry(n).unwrap().particles.as_ref().unwrap().count, 0);
         assert!(preview_drawn(&e, n) || e.read_rgba8(n).is_ok(), "an empty cloud has a preview");
+    }
+
+    #[test]
+    fn the_memory_of_the_particles_grows_with_their_capacity() {
+        let Some(mut e) = engine() else { return };
+        let mut g = new_history();
+        let n = still_node(&mut g);
+        param(&mut g, n, "capacity", ParamValue::Int(1000));
+        run(&mut e, &g, n, 60, 0, 1);
+        let small = node_gpu_bytes(&e, n);
+        param(&mut g, n, "capacity", ParamValue::Int(100_000));
+        run(&mut e, &g, n, 60, 2, 3);
+        let large = node_gpu_bytes(&e, n);
+        assert!(small > 0 && large > small, "{small} then {large}");
     }
 
     #[test]
@@ -1044,6 +1061,26 @@ pub(super) mod tests {
         param(&mut g, n, "sort", ParamValue::Bool(false));
         let reference = render(&mut e, &g, r, 1.5);
         assert!(drawn(&moved) == drawn(&reference), "{:?} {:?}", drawn(&moved), drawn(&reference));
+    }
+
+    /// The buffers of the sort are part of the memory of the render, and grow with the capacity.
+    #[test]
+    fn the_sort_buffers_of_the_render_are_counted_with_the_capacity() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(160, 90);
+        let mut g = new_history();
+        let n = one_particle(&mut g);
+        param(&mut g, n, "render", ParamValue::Int(1));
+        param(&mut g, n, "sort", ParamValue::Bool(true));
+        param(&mut g, n, "capacity", ParamValue::Int(1000));
+        let r = render_node(&mut g);
+        link(&mut g, n, r, "object1");
+        render(&mut e, &g, r, 0.5);
+        let small = node_gpu_bytes(&e, r);
+        param(&mut g, n, "capacity", ParamValue::Int(100_000));
+        render(&mut e, &g, r, 0.5);
+        let large = node_gpu_bytes(&e, r);
+        assert!(small > 0 && large > small, "{small} then {large}");
     }
 
     /// One particle at the origin carrying a mesh is that mesh: same material, same lights,

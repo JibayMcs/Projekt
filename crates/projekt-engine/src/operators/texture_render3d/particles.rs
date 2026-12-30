@@ -305,6 +305,13 @@ fn source(variant: Variant, halo: bool, sorted: bool) -> String {
 #[derive(Default)]
 pub(super) struct Sorts(Vec<OrderBuffers>);
 
+impl Sorts {
+    /// Bytes of the sort buffers and of the copies of the geometry, for every draw.
+    pub(super) fn bytes(&self) -> u64 {
+        self.0.iter().map(|b| b.sorter.bytes() + b.copies.size()).sum()
+    }
+}
+
 struct OrderBuffers {
     sorter: PairSorter,
     /// Matrices and colors of the copies of the geometry.

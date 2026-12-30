@@ -267,6 +267,8 @@ struct ReactionDiffusion {
     pending: f64,
     /// The `seed` input was linked at the previous evaluation.
     seeded: bool,
+    /// Bytes of the storage buffers of the states and of the drive, as last evaluated.
+    gpu_bytes: u64,
 }
 
 impl ReactionDiffusion {
@@ -291,6 +293,10 @@ const STATES: [&str; 2] = ["state.0", "state.1"];
 impl Operator for ReactionDiffusion {
     fn time_dependent(&self, _params: &crate::Params<'_>) -> bool {
         true
+    }
+
+    fn gpu_bytes(&self) -> u64 {
+        self.gpu_bytes
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
@@ -330,6 +336,7 @@ impl Operator for ReactionDiffusion {
         // Owned handles, so that the state is not borrowed while the passes are encoded.
         let states = STATES.map(|name| self.state.storage_buffer(ctx.device, name, count * 8).0.clone());
         let drive = self.state.storage_buffer(ctx.device, "drive", count * 16).0.clone();
+        self.gpu_bytes = [&states[0], &states[1], &drive].into_iter().map(|b| b.size()).sum();
 
         let groups = [cells.0.div_ceil(8), cells.1.div_ceil(8), 1];
         let (w, h) = (cells.0 as f32, cells.1 as f32);
@@ -617,6 +624,22 @@ mod tests {
             covered(&b.iter().enumerate().filter(|(i, _)| (i % 192 >= 96) == right).map(|(_, &b)| b).collect::<Vec<_>>())
         };
         assert!(half(false) > 4.0 * half(true), "left {}, right {}", half(false), half(true));
+    }
+
+    /// The state buffers are part of the memory of the node, and grow with the grid.
+    #[test]
+    fn the_state_buffers_are_counted_and_grow_with_the_grid() {
+        let small = {
+            let Some((mut e, g, n)) = scene(192, 108) else { return };
+            run(&mut e, &g, n, 30, 0, 1);
+            node_gpu_bytes(&e, n)
+        };
+        let large = {
+            let Some((mut e, g, n)) = scene(768, 432) else { return };
+            run(&mut e, &g, n, 30, 0, 1);
+            node_gpu_bytes(&e, n)
+        };
+        assert!(small > 0 && large > small, "{small} then {large}");
     }
 
     #[test]

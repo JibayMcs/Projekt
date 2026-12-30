@@ -677,6 +677,11 @@ impl Workspace {
         }
     }
 
+    /// Bytes of the buffers of the workspace.
+    fn bytes(&self) -> u64 {
+        [&self.projected, &self.pairs[0], &self.pairs[1], &self.hist, &self.counter].into_iter().map(|b| b.size()).sum()
+    }
+
     /// Sorts the first `counter[0]` pairs of `pairs[0]` by key (result in `pairs[0]`) and writes
     /// the draw arguments.
     fn order_by_key(&self, slots: &mut SlotList, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder, k: &Kernels) {
@@ -741,6 +746,11 @@ impl PairSorter {
     /// [`PairSorter::order`], the draw arguments (six vertices per pair) are at byte 16.
     pub(crate) fn counter(&self) -> &wgpu::Buffer {
         &self.work.counter
+    }
+
+    /// Bytes of the work buffers (see [`crate::Engine::gpu_memory`]).
+    pub(crate) fn bytes(&self) -> u64 {
+        self.work.bytes()
     }
 
     /// Sorts the pairs by ascending key and writes the draw arguments.
