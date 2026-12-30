@@ -9,6 +9,10 @@ engine.particles3d.too_many_copied = "too many particles once copied ({count}, m
 engine.particles3d.capacity_too_small = "maximum number too low: about {needed} particles in flight at this rate, the oldest vanish before their end"
 engine.particles3d.shader_ignored = "the WGSL shader of the material is ignored on particles (color, emission and textures are applied)"
 engine.particles3d.on_light_input = "the \"{port}\" input expects a Light: link the particles to an object input"
+engine.particles3d.instance_without_triangles = "the geometry linked to \"instance\" has no triangle to draw for each particle"
+engine.particles3d.too_many_mesh_copies = "too many copies in the \"instance\" geometry ({count}, maximum {max}): merge them into one mesh"
+engine.particles3d.meshes_thinned = "too many triangles for one mesh per particle: only one particle out of {step} is drawn"
+engine.particles3d.sort_too_many = "too many particles to sort (maximum {max}): they are drawn in slot order"
 engine.particles3d.info = "{count} particles at most"
 engine.render3d.info_particles = " | {count} particles at most"
 
@@ -62,6 +66,14 @@ node.geometry.particles.param.blend.label = "Blending"
 node.geometry.particles.param.blend.choice.0 = "Additive"
 node.geometry.particles.param.blend.choice.1 = "Alpha"
 node.geometry.particles.param.softness.label = "Sprite edge softness"
+node.geometry.particles.param.color_start.label = "Tint at birth"
+node.geometry.particles.param.color_end.label = "Tint at the end of life"
+node.geometry.particles.param.size_start.label = "Size at birth (factor)"
+node.geometry.particles.param.stretch.label = "Stretch along the velocity (trails)"
+node.geometry.particles.param.orient.label = "Mesh orientation"
+node.geometry.particles.param.orient.choice.0 = "Along the velocity (+Y axis)"
+node.geometry.particles.param.orient.choice.1 = "Fixed"
+node.geometry.particles.param.sort.label = "Sort back to front (alpha sprites)"
 
 # Forces and collisions (geometry.particle_force, geometry.particle_collider).
 

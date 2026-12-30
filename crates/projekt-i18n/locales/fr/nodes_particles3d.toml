@@ -8,6 +8,10 @@ engine.particles3d.too_many_copied = "trop de particules une fois copiées ({cou
 engine.particles3d.capacity_too_small = "nombre maximal trop bas : environ {needed} particules en vol à ce débit, les plus anciennes disparaissent avant leur fin"
 engine.particles3d.shader_ignored = "le shader WGSL du matériau est ignoré sur les particules (couleur, émission et textures sont appliquées)"
 engine.particles3d.on_light_input = "l'entrée « {port} » attend une Lumière : reliez les particules à une entrée objet"
+engine.particles3d.instance_without_triangles = "la géométrie reliée à « instance » n'a aucun triangle à dessiner pour chaque particule"
+engine.particles3d.too_many_mesh_copies = "trop de copies dans la géométrie « instance » ({count}, maximum {max}) : réunissez-les en un seul maillage"
+engine.particles3d.meshes_thinned = "trop de triangles pour un maillage par particule : une particule sur {step} seulement est dessinée"
+engine.particles3d.sort_too_many = "trop de particules à trier (maximum {max}) : elles sont dessinées dans l'ordre des emplacements"
 engine.particles3d.info = "{count} particules au plus"
 engine.render3d.info_particles = " | {count} particules au plus"
 
@@ -61,6 +65,14 @@ node.geometry.particles.param.blend.label = "Mélange"
 node.geometry.particles.param.blend.choice.0 = "Additif"
 node.geometry.particles.param.blend.choice.1 = "Alpha"
 node.geometry.particles.param.softness.label = "Douceur du bord des sprites"
+node.geometry.particles.param.color_start.label = "Teinte à la naissance"
+node.geometry.particles.param.color_end.label = "Teinte en fin de vie"
+node.geometry.particles.param.size_start.label = "Taille à la naissance (facteur)"
+node.geometry.particles.param.stretch.label = "Étirement selon la vitesse (traits)"
+node.geometry.particles.param.orient.label = "Orientation du maillage"
+node.geometry.particles.param.orient.choice.0 = "Selon la vitesse (axe +Y)"
+node.geometry.particles.param.orient.choice.1 = "Fixe"
+node.geometry.particles.param.sort.label = "Tri de l'arrière vers l'avant (sprites alpha)"
 
 # Forces et collisions (geometry.particle_force, geometry.particle_collider).
 

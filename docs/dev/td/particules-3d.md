@@ -5,7 +5,7 @@ relues par le CPU. Définition : `nodes/geometry_particles.rs`. Code : `particle
 émission, simulation), `particles3d/forces.rs` (forces et collisions),
 `operators/geometry_particles.rs`, `operators/geometry_particle_force.rs` et
 `operators/geometry_particle_collider.rs` (nœuds), et `operators/texture_render3d/particles.rs`
-(dessin).
+(dessin : quadrilatères, tri et maillages).
 
 ## Données
 
@@ -174,24 +174,98 @@ Un seul shader contient toutes les forces et collisions, et lit la liste dans un
 
 ## Rendu dans `texture.render3d`
 
-Un quadrilatère par particule, tourné vers la position de la caméra. Les faces d'un rendu 360, dôme
-ou croix se raccordent donc.
+Sans maillage, un quadrilatère par particule, tourné vers la position de la caméra. Les faces d'un
+rendu 360, dôme ou croix se raccordent donc.
 
 | `render` | `blend` | Rendu |
 |---|---|---|
 | Sprites | Additif | disques adoucis (`softness`), ajoutés, sans écrire la profondeur |
-| Sprites | Alpha | disques adoucis, dans l'ordre des emplacements : **non triés** |
+| Sprites | Alpha | disques adoucis, dans l'ordre des emplacements, ou triés (`sort`) |
 | Points | Alpha | disques nets, opaques, transparence par tramage, profondeur écrite |
 | Points | Additif | disques nets, ajoutés |
 
 - La taille est un diamètre dans le monde, en perspective. Sous le pixel, la particule garde un
   pixel environ et s'affaiblit (modes mélangés).
-- Les objets cachent les particules. Seuls les Points en alpha cachent des objets et apparaissent
-  dans la sortie `depth`.
+- Les objets cachent les particules. Seuls les Points en alpha (et les maillages) cachent des objets
+  et apparaissent dans la sortie `depth`.
 - Du matériau : couleur, émission (et halo), textures de couleur et d'émission. En mode Points, la
   taille en pixels, l'arrondi et l'atténuation du matériau s'appliquent aussi.
-- **Non pris en charge** : éclairage, ombres (ni portées ni reçues), tri. Un shader WGSL de
-  matériau est ignoré, avec un avertissement.
+- **Quadrilatères** : pas d'éclairage ni d'ombres (portées ou reçues). Le shader WGSL du matériau
+  est ignoré, avec un avertissement.
+
+Tous les réglages ci-dessous sont neutres par défaut : une scène qui n'y touche pas est rendue comme
+avant eux (test `a_scene_without_the_advanced_settings_renders_as_before`, image de référence
+`assets/tests/particles3d_basic.png`).
+
+### Couleur et taille selon l'âge
+
+- Teinte = `color_start` -> `color_end` (interpolées selon l'âge), multipliée par l'image reliée à
+  `gradient`, lue de gauche (naissance) à droite (fin de vie) sur sa ligne du milieu. Elle
+  multiplie la couleur de la particule (`color`, héritage) et celle du matériau, alpha compris.
+- Taille = `size_start` -> `size_end`, en facteurs du diamètre de naissance.
+
+### Sprite texturé
+
+L'entrée `sprite` remplace le disque : l'image couvre tout le carré, et multiplie couleur et alpha
+(l'émission aussi). `softness` et l'arrondi des points sont alors sans effet. L'image est étirée sur
+un carré : utiliser une image carrée pour garder ses proportions. En Points alpha, son alpha est
+tramé (découpe).
+
+### Traits
+
+`stretch` (secondes de trajet) allonge le quadrilatère derrière la particule, selon sa vitesse
+projetée à l'écran : longueur = vitesse x `stretch`, tête à la position de la particule, bouts
+ronds. Une particule immobile ou qui vient droit vers la caméra reste un disque. La profondeur d'un
+trait est à peu près celle de sa tête. Sans effet sur les maillages.
+
+### Tri alpha
+
+`sort` (Sprites en mélange Alpha seulement) dessine de l'arrière vers l'avant : une passe compute
+liste les particules vivantes de toutes les copies avec leur distance à la caméra, le tri radix des
+splats les ordonne sur le GPU, et le dessin est indirect.
+
+**Limites** :
+- 1 048 576 particules (capacité x copies réellement occupée) par objet (`MAX_SORTED`), moins si
+  l'appareil ne permet pas de tampons aussi grands. Au-delà : ordre des emplacements, avec un
+  avertissement.
+- Chaque système est trié seul : deux systèmes, ou des particules et des splats, se composent dans
+  l'ordre des objets. Pour mélanger des systèmes, préférer l'additif ou les Points (tramés), qui ne
+  dépendent pas de l'ordre.
+- La clé est la distance à la caméra : un seul tri sert les six faces d'un rendu panoramique.
+
+### Un maillage par particule
+
+La géométrie reliée à `instance` est dessinée à la place du quadrilatère, par le pipeline des objets
+lui-même : éclairage, matériaux (shader WGSL compris), textures, déplacement, déformeurs,
+environnement, brouillard et ombres sont ceux d'un objet. Rien ne repasse par le CPU : le vertex
+shader lit la particule de chaque instance.
+
+- **Placement** : position de la particule, échelle = sa taille (une géométrie large d'une unité a
+  la taille de la particule), `size_start` -> `size_end` compris.
+- **Orientation** (`orient`) : l'axe +Y selon la vitesse, ou fixe. Les instances de la géométrie
+  `instance` (Transformation 3D...) s'appliquent avant.
+- **Matériau** : celui appliqué aux particules, sinon celui de la géométrie `instance`, sinon celui
+  par défaut. Toujours en surface (ni fil de fer ni points).
+- **Couleur** : couleur de la particule (sans son alpha, réglé pour des quadrilatères mélangés) x
+  `intensity` x teinte selon l'âge.
+- **Transparence** : maillages opaques. `fade_in`, `fade_out` et l'alpha de la teinte les font
+  disparaître par tramage.
+- **Shader de matériau** : `instance_index` est le numéro de naissance, `instance_time` l'âge en
+  secondes, `instance_value` la part de vie écoulée.
+- `render`, `blend`, `sprite`, `softness`, `stretch` et `sort` sont sans effet.
+- **Plafonds** : 20 millions de triangles par objet (`MAX_MESH_TRIANGLES` : capacité x instances du
+  maillage x copies x triangles). Au-delà, une particule sur n est dessinée, avec un avertissement.
+  1 024 instances au plus dans la géométrie `instance`. Un appel de dessin par copie des particules.
+
+**Ombres** : les maillages en projettent et en reçoivent (réglages du matériau). Les quadrilatères,
+non. Deux limites :
+- la carte d'ombre est cadrée sur la boîte estimée des particules, qui ignore les forces et les
+  collisions reliées : une particule emportée hors de cette boîte peut ne pas projeter d'ombre, et
+  une boîte très grande donne des ombres grossières ;
+- la disparition par tramage n'existe pas dans la carte : une particule qui s'efface projette une
+  ombre pleine jusqu'à sa mort.
+
+Les cartes sont redessinées à chaque image tant qu'un maillage par particule est visible.
 
 ## Nœuds qui reçoivent des particules
 
@@ -240,15 +314,16 @@ fn resolve_collisions(p: ptr<function, Particle>, before: Particle, step: f32)
 
 ### Rendu avancé
 
-- `ParticleStyle` porte les réglages de dessin du nœud. Y ajouter un champ, le lire dans `style()`
-  et le passer au shader par `Look`.
-- `Variant` est la liste des pipelines : mélange, écriture de la profondeur et place dans la passe.
-  Un nouveau mode (traînées, maillage par particule, éclairage) est une nouvelle variante.
-- `prepare` crée les dessins, `ParticleDraw::record` les enregistre, avant les splats si `opaque`,
-  après sinon.
-- Un tri demande un tampon d'indices à côté de `ParticleCloud::buffer`, lu par le vertex shader à
-  la place de `vi / 6u`.
-- Vitesse, âge et numéro de naissance sont déjà dans l'enregistrement.
+- `ParticleStyle` porte les réglages de dessin du nœud, `ParticleMaps` ses entrées (dégradé, sprite,
+  maillage). Lire un réglage dans `style()` et le passer au shader par `Look` (quadrilatères) ou
+  `ProjektSwarm` (maillages).
+- `Variant` est la liste des pipelines de quadrilatères : mélange, écriture de la profondeur et place
+  dans la passe. `SLOTS_WGSL` et `SORTED_WGSL` en sont les deux points d'entrée.
+- `prepare` crée les dessins et encode les tris, `ParticleDraw::record` les enregistre, avant les
+  splats si `opaque`, après sinon.
+- Un maillage par particule est un `Draw3d` ordinaire avec un `Swarm` : `object_source_with` insère
+  `MESH_PLACE_WGSL` dans le vertex shader des objets, et les matrices de l'objet arrivent par un
+  tampon de sommets à pas nul (un appel par copie).
 
 ## Coût mesuré
 
@@ -266,6 +341,15 @@ particules vivantes de diamètre 0,01, 1920 x 1080, un pas par image, NVIDIA GeF
 Avec 4 forces (attracteur, vortex, vent, turbulence) et 2 collisions, la simulation coûte 1,5 ms (test
 `cost_of_forces_and_colliders`, budget 12 ms).
 
+Rendu avancé, mêmes conditions :
+
+| Rendu | GPU par image |
+|---|---|
+| Sprites alpha triés (tri compris) | 7,9 ms |
+| Sprites additifs, teinte selon l'âge et traits courts | 3,9 ms |
+| Un cube par particule (12 millions de triangles) | 18 ms |
+
 Le rendu dépend surtout de la surface couverte : de grosses particules superposées coûtent bien plus.
-Budgets vérifiés par le test : 6 ms pour la simulation, 14 ms pour le rendu (sauté sur adaptateur
-logiciel). Mémoire : 67 Mo pour un million de particules (nombre d'emplacements arrondi à la puissance de deux).
+Budgets vérifiés par le test : 6 ms pour la simulation, 14 ms pour le rendu, 30 ms trié, 60 ms avec
+les cubes (sautés sur adaptateur logiciel). Le tri ajoute 16 Mo environ par système trié au
+maximum. Mémoire : 67 Mo pour un million de particules (nombre d'emplacements arrondi à la puissance de deux).

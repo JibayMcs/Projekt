@@ -12,6 +12,10 @@ fn definition() -> NodeKindDef {
             .with_optional_input("emitter", PortType::Geometry)
             // Chain of `geometry.particle_force` and `geometry.particle_collider`.
             .with_optional_input("forces", PortType::Geometry)
+            // Color over the life (left to right), texture of the sprites, mesh of each particle.
+            .with_optional_input("gradient", PortType::Texture)
+            .with_optional_input("sprite", PortType::Texture)
+            .with_optional_input("instance", PortType::Geometry)
             // Population.
             .with_param(int_param("capacity", 100_000, 1, 1_000_000))
             // Births per second.
@@ -60,7 +64,17 @@ fn definition() -> NodeKindDef {
             .with_param(ParamDef::new("render", ParamValue::Int(1)).choices(2))
             // Additive, alpha.
             .with_param(ParamDef::new("blend", ParamValue::Int(0)).choices(2))
-            .with_param(float_param("softness", 1.0, 0.0, 1.0)),
+            .with_param(float_param("softness", 1.0, 0.0, 1.0))
+            // Over the life, on top of `color`, `size` and the gradient.
+            .with_param(ParamDef::new("color_start", ParamValue::Color([1.0; 4])))
+            .with_param(ParamDef::new("color_end", ParamValue::Color([1.0; 4])))
+            .with_param(float_param("size_start", 1.0, 0.0, 10.0))
+            // Length of the trail, in seconds of travel.
+            .with_param(float_param("stretch", 0.0, 0.0, 10.0).unit("s"))
+            // Mesh of `instance`: along the velocity, or as it is.
+            .with_param(ParamDef::new("orient", ParamValue::Int(0)).choices(2))
+            // Alpha blended sprites drawn back to front.
+            .with_param(ParamDef::new("sort", ParamValue::Bool(false))),
     )
 }
 
