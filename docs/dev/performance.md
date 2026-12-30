@@ -307,3 +307,19 @@ Refaire la mesure, machine au repos (environ 20 s) :
 ```sh
 cargo test --release -p projekt-engine --lib measure_the_loop_guard -- --ignored --nocapture
 ```
+
+## Tests de vitesse (ignorés par défaut)
+
+Les tests qui comparent un temps GPU ou CPU à un budget serré ne tournent pas avec `cargo test` :
+une autre application qui occupe la carte graphique ferait échouer le test sans rien casser. Ils
+sont marqués `#[ignore]` et se lancent à la main, machine au repos, sans changer le budget :
+
+| Test | Commande |
+|---|---|
+| Fluide 1080p (`texture.fluid`, budget 8 ms à mi-résolution) | `cargo test -p projekt-engine --lib texture_fluid::tests::cost_in -- --ignored --nocapture` |
+| Surfaces 1080p (budget GPU dans `texture_surfaces.rs`) | `cargo test -p projekt-engine --lib surfaces_cost -- --ignored --nocapture` |
+| Bruit des points, un million de points (budget 0,5 ms par image) | `cargo test --release -p projekt-engine --lib points_noise::tests::node_cost -- --ignored --nocapture` |
+| Aperçu du bruit animé, un million de points (budget 2 ms par image) | `cargo test --release -p projekt-engine --lib geometry_common::tests::geometry_preview_cost -- --ignored --nocapture` |
+
+Lancer ces tests un par un, sur une machine au repos : les résultats d'une machine chargée ne sont
+pas comparables.
