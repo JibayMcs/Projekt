@@ -1,6 +1,7 @@
 //! Open project: graph history, *.projekt file, autosave.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use projekt_graph::{Graph, History};
 use projekt_i18n::t;
@@ -11,8 +12,9 @@ pub const DEMO: &str = include_str!("../../../examples/v3/demo.projekt");
 pub struct Project {
     pub history: History,
     pub path: Option<PathBuf>,
-    /// Graph as saved (or opened): reference for [`Project::modified`].
-    saved: Graph,
+    /// Graph as held by the user's file: reference for [`Project::modified`]. `None` when a
+    /// recovered session has no readable file: modified until saved.
+    saved: Option<Graph>,
     revision_saved: u64,
     revision_auto: u64,
 }
@@ -20,7 +22,7 @@ pub struct Project {
 impl Project {
     pub fn from_graph(graph: Graph, path: Option<PathBuf>) -> Self {
         let r = graph.revision();
-        Self { saved: graph.clone(), history: History::new(graph), path, revision_saved: r, revision_auto: r }
+        Self { saved: Some(graph.clone()), history: History::new(graph), path, revision_saved: r, revision_auto: r }
     }
 
     pub fn empty() -> Self {
@@ -49,11 +51,29 @@ impl Project {
         Ok(p)
     }
 
+    /// Project reloaded from the session copy: compared with what its file holds, not with
+    /// itself. Without a file, only real work (neither empty nor the example) is unsaved.
+    fn recovered(draft: Graph, path: Option<PathBuf>) -> Self {
+        let on_disk = match &path {
+            Some(file) => std::fs::read_to_string(file).ok().and_then(|t| Graph::from_json(&t).ok()),
+            None if same_content(&draft, Self::demo().history.graph()) => Some(draft.clone()),
+            None => Some(Graph::new()),
+        };
+        let unchanged = on_disk.as_ref().is_some_and(|g| same_content(&draft, g));
+        let mut project = Self::from_graph(draft, path);
+        if !unchanged {
+            project.saved = on_disk;
+            // No revision of the history stands for the file's content.
+            project.revision_saved = u64::MAX;
+        }
+        project
+    }
+
     pub fn save_under(&mut self, path: &Path) -> Result<(), String> {
         write(path, &self.history.graph().to_json())?;
         self.path = Some(path.to_path_buf());
-        self.saved = self.history.graph().clone();
-        self.revision_saved = self.saved.revision();
+        self.saved = Some(self.history.graph().clone());
+        self.revision_saved = self.history.graph().revision();
         Ok(())
     }
 
@@ -62,14 +82,8 @@ impl Project {
     /// unmodified. The revision is only a shortcut (same revision, same content).
     pub fn modified(&self) -> bool {
         let g = self.history.graph();
-        g.revision() != self.revision_saved
-            && !(g.nodes().eq(self.saved.nodes())
-                && g.links().eq(self.saved.links())
-                && g.comments().eq(self.saved.comments())
-                && g.panels() == self.saved.panels()
-                && g.show() == self.saved.show()
-                && g.resolution() == self.saved.resolution()
-                && g.ableton() == self.saved.ableton())
+        let Some(saved) = &self.saved else { return true };
+        g.revision() != self.revision_saved && !same_content(g, saved)
     }
 
     pub fn needs_autosave(&self) -> bool {
@@ -87,18 +101,56 @@ impl Project {
     }
 }
 
+/// Do both graphs hold the same work? Revision and id counters are ignored.
+fn same_content(a: &Graph, b: &Graph) -> bool {
+    a.nodes().eq(b.nodes())
+        && a.links().eq(b.links())
+        && a.comments().eq(b.comments())
+        && a.panels() == b.panels()
+        && a.show() == b.show()
+        && a.resolution() == b.resolution()
+        && a.ableton() == b.ableton()
+}
+
+/// Do both paths designate the same file, whether it exists yet or not? Relative paths and
+/// symbolic links are resolved; case is ignored where the file system ignores it.
+fn same_target(a: &Path, b: &Path) -> bool {
+    fn resolve(path: &Path) -> PathBuf {
+        let resolved = path.canonicalize().unwrap_or_else(|_| {
+            let folder = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            match (folder.canonicalize(), path.file_name()) {
+                (Ok(folder), Some(name)) => folder.join(name),
+                _ => std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+            }
+        });
+        if cfg!(any(windows, target_os = "macos")) {
+            PathBuf::from(resolved.to_string_lossy().to_lowercase())
+        } else {
+            resolved
+        }
+    }
+    resolve(a) == resolve(b)
+}
+
 /// Saves the current document, to `path` if given, otherwise to its own file, and the main
-/// project if it was modified while a scene is loaded. Returns the file written.
+/// project if it was modified while a scene is loaded. Returns the file written. A target
+/// that is the main project's file is refused before anything is written: the scene would
+/// replace it.
 pub fn save_document(current: &mut Project, main: &mut Option<Project>, path: Option<&Path>) -> Result<PathBuf, String> {
+    let target = path
+        .map(Path::to_path_buf)
+        .or_else(|| current.path.clone())
+        .ok_or_else(|| t!("project.error.no_file"))?;
+    if let Some(other) = main.as_ref().and_then(|p| p.path.as_deref())
+        && same_target(&target, other)
+    {
+        return Err(t!("project.error.other_document", path = target.display()));
+    }
     if let Some(p) = main.as_mut().filter(|p| p.modified())
         && let Some(c) = p.path.clone()
     {
         p.save_under(&c)?;
     }
-    let target = path
-        .map(Path::to_path_buf)
-        .or_else(|| current.path.clone())
-        .ok_or_else(|| t!("project.error.no_file"))?;
     current.save_under(&target)?;
     Ok(target)
 }
@@ -120,10 +172,19 @@ fn write(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| t!("io.create", path = parent.display(), error = e))?;
     }
-    // Atomic write: a crash never leaves a truncated file.
-    let tmp = path.with_extension("projekt.tmp");
-    std::fs::write(&tmp, content).map_err(|e| t!("io.write", path = tmp.display(), error = e))?;
-    std::fs::rename(&tmp, path).map_err(|e| t!("io.write", path = path.display(), error = e))
+    // Atomic write: a crash never leaves a truncated file. The temporary file is this write's
+    // own (full target name, process, counter): two neighboring writes never mix.
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".{}-{}.tmp", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let tmp = path.with_file_name(name);
+    let written = std::fs::write(&tmp, content)
+        .map_err(|e| t!("io.write", path = tmp.display(), error = e))
+        .and_then(|()| std::fs::rename(&tmp, path).map_err(|e| t!("io.write", path = path.display(), error = e)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// Projekt configuration folder.
@@ -215,6 +276,8 @@ impl Configuration {
         let f = self.file_path();
         match path {
             Some(c) => {
+                // Absolute: the next launch may start from another folder.
+                let c = std::path::absolute(c).unwrap_or_else(|_| c.to_path_buf());
                 let _ = std::fs::write(f, c.to_string_lossy().as_bytes());
             }
             None => {
@@ -223,7 +286,8 @@ impl Configuration {
         }
     }
 
-    /// Reloads the autosave; failing that (first launch), the example. An unreadable
+    /// Reloads the autosave; failing that (first launch), the example. A recovered session that
+    /// differs from its file is [`Project::modified`], and the message says so. An unreadable
     /// autosave (format from another version, damaged file) is not overwritten: it is renamed
     /// to `autosave.invalid-<timestamp>.projekt`, the example is loaded, and the returned
     /// message is to be shown in the status bar.
@@ -235,7 +299,13 @@ impl Configuration {
             Ok(text) => match Graph::from_json(&text) {
                 Ok(g) => {
                     let path = std::fs::read_to_string(self.file_path()).ok().map(PathBuf::from);
-                    return (Project::from_graph(g, path), None);
+                    let project = Project::recovered(g, path);
+                    let message = project
+                        .path
+                        .as_ref()
+                        .filter(|_| project.modified())
+                        .map(|p| t!("project.session.recovered", path = p.display()));
+                    return (project, message);
                 }
                 Err(e) => e.to_string(),
             },
@@ -558,5 +628,162 @@ mod tests {
         let mut p = Project::empty();
         p.history.apply(Command::AddPanel { panel: projekt_graph::Panel::new("Live", 4) }).unwrap();
         assert!(p.modified(), "a control panel added");
+    }
+
+    fn add_color(p: &mut Project) {
+        p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [1.0, 2.0], name: None }).unwrap();
+    }
+
+    /// Writes `a.projekt`, edits it without saving, and leaves the edit in the session copy.
+    fn unsaved_session(folder: &Path) -> (Configuration, PathBuf, Graph) {
+        std::fs::create_dir_all(folder).unwrap();
+        let file = folder.join("a.projekt");
+        std::fs::write(&file, DEMO).unwrap();
+        let c = Configuration::at(folder.join("config"));
+        let mut p = Project::open(&file).unwrap();
+        add_color(&mut p);
+        p.write_autosave(&c).unwrap();
+        (c, file, p.history.graph().clone())
+    }
+
+    #[test]
+    fn recovered_session_differing_from_its_file_is_modified() {
+        let d = temp_folder("recovered-differs");
+        let (c, file, draft) = unsaved_session(&d);
+        let (p, warning) = c.load_session();
+        assert!(p.modified(), "the file does not hold the recovered changes");
+        assert!(warning.expect("recovery reported").contains(&file.display().to_string()));
+        assert_eq!(p.history.graph(), &draft);
+        assert_eq!(p.path.as_deref(), Some(file.as_path()), "Save and Save as stay possible");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), DEMO, "the user's file is never rewritten");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn recovered_session_identical_to_its_file_is_not_modified() {
+        let d = temp_folder("recovered-identical");
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("a.projekt");
+        std::fs::write(&file, DEMO).unwrap();
+        let c = Configuration::at(d.join("config"));
+        Project::open(&file).unwrap().write_autosave(&c).unwrap();
+        let (p, warning) = c.load_session();
+        assert!(!p.modified());
+        assert!(warning.is_none(), "{warning:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn recovered_session_with_a_missing_or_unreadable_file_is_modified() {
+        let d = temp_folder("recovered-missing");
+        let (c, file, _) = unsaved_session(&d);
+        for content in [Some("not a project"), None] {
+            match content {
+                Some(text) => std::fs::write(&file, text).unwrap(),
+                None => std::fs::remove_file(&file).unwrap(),
+            }
+            let (p, warning) = c.load_session();
+            assert!(p.modified(), "{content:?}");
+            assert!(warning.is_some(), "{content:?}");
+            assert_eq!(std::fs::read_to_string(&file).ok().as_deref(), content);
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn recovered_session_without_a_file_is_modified_only_if_it_holds_work() {
+        let d = temp_folder("recovered-no-file");
+        let c = Configuration::at(d.clone());
+        for mut p in [Project::empty(), Project::demo()] {
+            p.write_autosave(&c).unwrap();
+            assert!(!c.load_session().0.modified(), "nothing to lose");
+            add_color(&mut p);
+            p.write_autosave(&c).unwrap();
+            assert!(c.load_session().0.modified(), "work that only exists in the session copy");
+        }
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// Main project `main.projekt` set aside, scene `scenes/intro.projekt` loaded, with two
+    /// graphs that cannot be mistaken for one another.
+    fn scene_loaded(folder: &Path) -> (Project, Option<Project>, PathBuf, PathBuf) {
+        std::fs::create_dir_all(folder.join("scenes")).unwrap();
+        let main_file = folder.join("main.projekt");
+        let scene_file = folder.join("scenes/intro.projekt");
+        let mut current = Project::from_graph(main_graph(&["scenes/intro.projekt"]), None);
+        current.save_under(&main_file).unwrap();
+        let mut scene = Project::empty();
+        add_color(&mut scene);
+        scene.save_under(&scene_file).unwrap();
+        let mut main = None;
+        put_scene(&mut current, &mut main, scene.history.graph().clone(), scene_file.clone());
+        (current, main, main_file, scene_file)
+    }
+
+    #[test]
+    fn a_scene_is_never_saved_over_the_main_project() {
+        let d = temp_folder("scene-over-main");
+        let (mut current, mut main, main_file, scene_file) = scene_loaded(&d);
+        let (main_bytes, scene_bytes) = (std::fs::read(&main_file).unwrap(), std::fs::read(&scene_file).unwrap());
+        assert_ne!(main_bytes, scene_bytes);
+        // Both documents hold unsaved changes: the refusal comes before any write.
+        add_color(&mut current);
+        add_color(main.as_mut().unwrap());
+
+        let mut targets = vec![main_file.clone(), d.join("scenes/../main.projekt")];
+        #[cfg(unix)]
+        {
+            let link = d.join("link.projekt");
+            std::os::unix::fs::symlink(&main_file, &link).unwrap();
+            targets.push(link);
+        }
+        #[cfg(windows)]
+        targets.push(d.join("MAIN.PROJEKT"));
+        for target in targets {
+            let refusal = save_document(&mut current, &mut main, Some(&target));
+            assert!(refusal.is_err(), "{}", target.display());
+            assert_eq!(std::fs::read(&main_file).unwrap(), main_bytes, "{}", target.display());
+            assert_eq!(std::fs::read(&scene_file).unwrap(), scene_bytes, "{}", target.display());
+        }
+        assert!(current.modified() && main.as_ref().unwrap().modified());
+        assert_eq!(current.path.as_deref(), Some(scene_file.as_path()));
+
+        // The scene is still saved into its own file or a new copy.
+        save_document(&mut current, &mut main, None).unwrap();
+        assert_eq!(Project::open(&scene_file).unwrap().history.graph(), current.history.graph());
+        let copy = d.join("copy.projekt");
+        assert_eq!(save_document(&mut current, &mut main, Some(&copy)).unwrap(), copy);
+        assert_eq!(Project::open(&main_file).unwrap().history.graph(), main.as_ref().unwrap().history.graph());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_failed_main_project_write_is_not_a_success() {
+        let d = temp_folder("main-write-fails");
+        let (mut current, mut main, main_file, scene_file) = scene_loaded(&d);
+        let scene_bytes = std::fs::read(&scene_file).unwrap();
+        add_color(&mut current);
+        add_color(main.as_mut().unwrap());
+        // A folder in place of the file makes the write fail.
+        std::fs::remove_file(&main_file).unwrap();
+        std::fs::create_dir(&main_file).unwrap();
+        assert!(save_document(&mut current, &mut main, None).is_err());
+        assert!(current.modified() && main.as_ref().unwrap().modified());
+        assert_eq!(std::fs::read(&scene_file).unwrap(), scene_bytes);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_write_does_not_share_its_temporary_file_with_a_neighbor() {
+        let d = temp_folder("tmp-neighbor");
+        std::fs::create_dir_all(&d).unwrap();
+        // Temporary name that `a.txt` and `a.projekt` used to share.
+        let neighbor = d.join("a.projekt.tmp");
+        std::fs::write(&neighbor, "write in progress").unwrap();
+        write(&d.join("a.txt"), "mine").unwrap();
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&neighbor).ok().as_deref(), Some("write in progress"));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2, "no temporary file left behind");
+        let _ = std::fs::remove_dir_all(d);
     }
 }
