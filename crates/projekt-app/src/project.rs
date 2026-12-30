@@ -114,7 +114,7 @@ fn same_content(a: &Graph, b: &Graph) -> bool {
 
 /// Do both paths designate the same file, whether it exists yet or not? Relative paths and
 /// symbolic links are resolved; case is ignored where the file system ignores it.
-fn same_target(a: &Path, b: &Path) -> bool {
+pub fn same_target(a: &Path, b: &Path) -> bool {
     fn resolve(path: &Path) -> PathBuf {
         let resolved = path.canonicalize().unwrap_or_else(|_| {
             let folder = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
@@ -155,17 +155,213 @@ pub fn save_document(current: &mut Project, main: &mut Option<Project>, path: Op
     Ok(target)
 }
 
-/// Loads a scene in place of the current document. The main project (path, scene table, slot
+/// Puts a scene in place of the current document. The main project (path, scene table, slot
 /// names, autosave) is set aside in `principal` on the first load and stays there on later
 /// ones: the scene does not replace it. The current document becomes the scene's file, and its
 /// edits are saved to that file.
-pub fn put_scene(current: &mut Project, main: &mut Option<Project>, graph: Graph, path: PathBuf) {
-    let put_aside = match main.take() {
-        Some(p) => p,
-        None => std::mem::replace(current, Project::empty()),
-    };
-    *main = Some(put_aside);
-    *current = Project::from_graph(graph, Some(path));
+pub fn put_scene(current: &mut Project, main: &mut Option<Project>, scene: Project) {
+    let previous = std::mem::replace(current, scene);
+    main.get_or_insert(previous);
+}
+
+/// Saves the open documents that hold unsaved changes, each into its own file, and returns the
+/// files written. Stops at the first failure: what is not written stays modified.
+pub fn save_modified(current: &mut Project, main: &mut Option<Project>) -> Result<Vec<PathBuf>, String> {
+    let mut written = vec![];
+    if let Some(p) = main.as_mut().filter(|p| p.modified()) {
+        let path = p.path.clone().ok_or_else(|| t!("project.error.no_file"))?;
+        p.save_under(&path)?;
+        written.push(path);
+    }
+    if current.modified() {
+        written.push(save_document(current, main, None)?);
+    }
+    Ok(written)
+}
+
+/// Which documents are open. A request answered later (scene being read, file explorer) keeps the
+/// session it was made in: its answer is dropped if the document it was meant for is gone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DocumentSession {
+    project: u64,
+    document: u64,
+}
+
+impl DocumentSession {
+    /// The main project was replaced, hence the displayed document too.
+    pub fn replace_project(&mut self) {
+        self.project += 1;
+        self.document += 1;
+    }
+
+    /// A scene replaced the displayed document; the main project is still the same.
+    pub fn replace_document(&mut self) {
+        self.document += 1;
+    }
+
+    /// Is the main project still the one of `other`?
+    pub fn same_project(self, other: Self) -> bool {
+        self.project == other.project
+    }
+}
+
+/// Most drafts kept on disk (one per scene a Master can load): beyond, the oldest ones go.
+const MAX_SCENE_DRAFTS: usize = projekt_graph::Ableton::SCENES_MAX;
+
+/// Content of a draft file.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct DraftFile {
+    scene: PathBuf,
+    main: Option<PathBuf>,
+    graph: String,
+}
+
+/// Unsaved changes of a scene, left by a session that ended before saving them.
+pub struct SceneDraft {
+    file: PathBuf,
+    /// File of the scene: never written by the draft.
+    pub scene: PathBuf,
+    graph: Graph,
+}
+
+impl SceneDraft {
+    /// The scene with its unsaved changes, compared with what its file holds.
+    pub fn project(&self) -> Project {
+        Project::recovered(self.graph.clone(), Some(self.scene.clone()))
+    }
+}
+
+/// Draft written for the scene being edited.
+struct OwnDraft {
+    file: PathBuf,
+    scene: PathBuf,
+    revision: u64,
+}
+
+/// Automatic copies of the scenes, next to the autosave of the main project but apart from it. A
+/// draft exists only while its scene has unsaved changes. Each run writes its own files, so a
+/// draft not answered yet is never overwritten.
+pub struct SceneDrafts {
+    folder: PathBuf,
+    /// Distinguishes the files of this run.
+    run: String,
+    own: Option<OwnDraft>,
+}
+
+impl SceneDrafts {
+    pub fn new(config: &Configuration) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let run = format!("{now}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
+        Self { folder: config.folder().join("scene-drafts"), run, own: None }
+    }
+
+    /// Keeps the draft in step with the open documents: removed as soon as `scene` (`None`
+    /// without a loaded scene) has nothing left to save or is another one, written if `write` and
+    /// if it changed.
+    pub fn follow(&mut self, scene: Option<&Project>, main: Option<&Path>, write: bool) -> Result<(), String> {
+        let scene = scene.filter(|p| p.modified()).and_then(|p| Some((absolute(p.path.as_deref()?), p.history.graph())));
+        let Some((path, graph)) = scene else {
+            self.abandon();
+            return Ok(());
+        };
+        if self.own.as_ref().is_some_and(|o| o.scene != path) {
+            self.abandon();
+        }
+        if !write || self.own.as_ref().is_some_and(|o| o.revision == graph.revision()) {
+            return Ok(());
+        }
+        let file = match &self.own {
+            Some(o) => o.file.clone(),
+            None => self.folder.join(format!("{:016x}-{}.json", path_hash(&path), self.run)),
+        };
+        let content = DraftFile { scene: path.clone(), main: main.map(absolute), graph: graph.to_json() };
+        write_draft(&file, &content)?;
+        self.own = Some(OwnDraft { file, scene: path, revision: graph.revision() });
+        self.prune();
+        Ok(())
+    }
+
+    /// Removes the draft of the scene being edited (saved, or given up by the user).
+    pub fn abandon(&mut self) {
+        if let Some(own) = self.own.take() {
+            remove_draft(&own.file);
+        }
+    }
+
+    /// Drafts of the scenes of the project `main`, or of the scene file `scene`, newest first.
+    /// Those that hold nothing more than their scene file are removed.
+    pub fn find(&self, main: Option<&Path>, scene: Option<&Path>) -> Vec<SceneDraft> {
+        let same = |a: Option<&Path>, b: Option<&Path>| a.zip(b).is_some_and(|(a, b)| same_target(a, b));
+        let mut found = vec![];
+        for file in self.files().into_iter().filter(|f| self.own.as_ref().is_none_or(|o| o.file != *f)) {
+            let Some(content) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<DraftFile>(&t).ok()) else { continue };
+            if !same(content.main.as_deref(), main) && !same(Some(&content.scene), scene) {
+                continue;
+            }
+            let Ok(graph) = Graph::from_json(&content.graph) else { continue };
+            let draft = SceneDraft { file, scene: content.scene, graph };
+            if draft.project().modified() {
+                found.push(draft);
+            } else {
+                remove_draft(&draft.file);
+            }
+        }
+        found
+    }
+
+    /// The draft was put back in the editor: it is now the one of the scene being edited.
+    pub fn adopt(&mut self, draft: &SceneDraft) {
+        self.own = Some(OwnDraft { file: draft.file.clone(), scene: absolute(&draft.scene), revision: draft.graph.revision() });
+    }
+
+    /// The user gave up the changes of `draft`.
+    pub fn discard(&self, draft: &SceneDraft) {
+        remove_draft(&draft.file);
+    }
+
+    /// Draft files, newest first.
+    fn files(&self) -> Vec<PathBuf> {
+        let mut files: Vec<_> = std::fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .map(|p| (std::fs::metadata(&p).and_then(|m| m.modified()).ok(), p))
+            .collect();
+        files.sort();
+        files.into_iter().rev().map(|(_, p)| p).collect()
+    }
+
+    fn prune(&self) {
+        let own = self.own.as_ref().map(|o| &o.file);
+        for file in self.files().iter().filter(|f| Some(*f) != own).skip(MAX_SCENE_DRAFTS - 1) {
+            remove_draft(file);
+        }
+    }
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// FNV-1a: the same from one version to the next, unlike the hasher of the standard library.
+fn path_hash(path: &Path) -> u64 {
+    path.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+}
+
+fn write_draft(file: &Path, content: &DraftFile) -> Result<(), String> {
+    let text = serde_json::to_string(content).map_err(|e| t!("io.write", path = file.display(), error = e))?;
+    write(file, &text)
+}
+
+fn remove_draft(file: &Path) {
+    if let Err(e) = std::fs::remove_file(file)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("scene draft {} not removed: {e}", file.display());
+    }
 }
 
 fn write(path: &Path, content: &str) -> Result<(), String> {
@@ -554,14 +750,14 @@ mod tests {
         let mut current = Project::from_graph(main_graph(&["scenes/intro.projekt", "scenes/drop.projekt"]), Some(folder.join("main.projekt")));
         let mut main = None;
 
-        put_scene(&mut current, &mut main, scene_empty(), folder.join("scenes/intro.projekt"));
+        put_scene(&mut current, &mut main, Project::from_graph(scene_empty(), Some(folder.join("scenes/intro.projekt"))));
         assert_eq!(current.path, Some(folder.join("scenes/intro.projekt")));
         let p = main.as_ref().expect("main project set aside");
         assert_eq!(p.path, Some(folder.join("main.projekt")));
         assert_eq!(p.history.graph().ableton().scenes.len(), 2);
 
         // Second load: the main project's table and path are those of the first.
-        put_scene(&mut current, &mut main, scene_empty(), folder.join("scenes/drop.projekt"));
+        put_scene(&mut current, &mut main, Project::from_graph(scene_empty(), Some(folder.join("scenes/drop.projekt"))));
         assert_eq!(current.path, Some(folder.join("scenes/drop.projekt")));
         let p = main.as_ref().unwrap();
         assert_eq!(p.path, Some(folder.join("main.projekt")));
@@ -585,7 +781,7 @@ mod tests {
         let folder = PathBuf::from("/project");
         let mut current = Project::from_graph(main_graph(&["scenes/intro.projekt"]), Some(folder.join("main.projekt")));
         let mut main = None;
-        put_scene(&mut current, &mut main, scene_empty(), folder.join("scenes/intro.projekt"));
+        put_scene(&mut current, &mut main, Project::from_graph(scene_empty(), Some(folder.join("scenes/intro.projekt"))));
 
         current
             .history
@@ -716,7 +912,7 @@ mod tests {
         add_color(&mut scene);
         scene.save_under(&scene_file).unwrap();
         let mut main = None;
-        put_scene(&mut current, &mut main, scene.history.graph().clone(), scene_file.clone());
+        put_scene(&mut current, &mut main, Project::from_graph(scene.history.graph().clone(), Some(scene_file.clone())));
         (current, main, main_file, scene_file)
     }
 
@@ -770,6 +966,90 @@ mod tests {
         assert!(save_document(&mut current, &mut main, None).is_err());
         assert!(current.modified() && main.as_ref().unwrap().modified());
         assert_eq!(std::fs::read(&scene_file).unwrap(), scene_bytes);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn save_modified_writes_only_what_changed_and_stops_on_a_failure() {
+        let d = temp_folder("save-modified");
+        let (mut current, mut main, main_file, scene_file) = scene_loaded(&d);
+        assert_eq!(save_modified(&mut current, &mut main).unwrap(), Vec::<PathBuf>::new());
+        add_color(&mut current);
+        assert_eq!(save_modified(&mut current, &mut main).unwrap(), [scene_file.clone()], "the scene alone");
+        add_color(main.as_mut().unwrap());
+        assert_eq!(save_modified(&mut current, &mut main).unwrap(), [main_file], "the main project alone");
+        assert!(!current.modified() && !main.as_ref().unwrap().modified());
+        add_color(&mut current);
+        std::fs::remove_file(&scene_file).unwrap();
+        std::fs::create_dir(&scene_file).unwrap();
+        assert!(save_modified(&mut current, &mut main).is_err());
+        assert!(current.modified(), "still to be saved");
+        let mut untitled = Project::empty();
+        add_color(&mut untitled);
+        assert!(save_modified(&mut untitled, &mut None).is_err(), "no file to write to");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_scene_draft_survives_a_crash_without_touching_any_other_file() {
+        let d = temp_folder("scene-draft");
+        let c = Configuration::at(d.join("config"));
+        let (mut current, main, main_file, scene_file) = scene_loaded(&d);
+        let bytes = std::fs::read(&scene_file).unwrap();
+        let mut drafts = SceneDrafts::new(&c);
+        drafts.follow(Some(&current), Some(&main_file), true).unwrap();
+        assert!(drafts.files().is_empty(), "nothing to protect yet");
+        add_color(&mut current);
+        drafts.follow(Some(&current), Some(&main_file), false).unwrap();
+        assert!(drafts.files().is_empty(), "not written before its time");
+        drafts.follow(Some(&current), Some(&main_file), true).unwrap();
+        assert_eq!(std::fs::read(&scene_file).unwrap(), bytes, "the scene file is intact");
+        assert!(!c.autosave().exists(), "nor the autosave of the main project");
+
+        // Next run, after a crash.
+        let mut next = SceneDrafts::new(&c);
+        assert!(next.find(Some(&d.join("other.projekt")), None).is_empty(), "another project");
+        assert_eq!(next.find(None, Some(&scene_file)).len(), 1, "found from the scene too");
+        let found = next.find(main.as_ref().unwrap().path.as_deref(), None);
+        assert_eq!(found.len(), 1);
+        let mut recovered = found[0].project();
+        assert!(recovered.modified());
+        assert_eq!(recovered.path.as_deref(), Some(scene_file.as_path()));
+        assert_eq!(recovered.history.graph().nodes().count(), current.history.graph().nodes().count());
+        next.adopt(&found[0]);
+        next.follow(Some(&recovered), Some(&main_file), true).unwrap();
+        assert_eq!(next.files().len(), 1, "the same file goes on");
+        recovered.save_under(&scene_file).unwrap();
+        next.follow(Some(&recovered), Some(&main_file), false).unwrap();
+        assert!(next.files().is_empty(), "removed once saved");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn scene_drafts_are_kept_apart_bounded_and_removed_when_given_up() {
+        let d = temp_folder("scene-drafts-many");
+        let c = Configuration::at(d.join("config"));
+        let main = d.join("main.projekt");
+        let scene = |i: usize| {
+            let mut p = Project::from_graph(Graph::new(), Some(d.join(format!("scene-{i}.projekt"))));
+            add_color(&mut p);
+            p
+        };
+        for i in 0..MAX_SCENE_DRAFTS + 3 {
+            SceneDrafts::new(&c).follow(Some(&scene(i)), Some(&main), true).unwrap();
+        }
+        let mut drafts = SceneDrafts::new(&c);
+        assert_eq!(drafts.find(Some(&main), None).len(), MAX_SCENE_DRAFTS);
+        // A new edit of a scene whose draft waits for an answer does not overwrite it.
+        let last = scene(MAX_SCENE_DRAFTS + 2);
+        drafts.follow(Some(&last), Some(&main), true).unwrap();
+        let waiting = drafts.find(None, last.path.as_deref());
+        assert_eq!(waiting.len(), 1);
+        drafts.discard(&waiting[0]);
+        assert!(drafts.find(None, last.path.as_deref()).is_empty());
+        let before = drafts.files().len();
+        drafts.follow(None, None, true).unwrap();
+        assert_eq!(drafts.files().len(), before - 1, "no scene any more: its draft goes");
         let _ = std::fs::remove_dir_all(d);
     }
 

@@ -89,7 +89,8 @@ Example: you delete three nodes by mistake. Ctrl+Z, and they come back with thei
 
 - **Ctrl+S**: save to the current file. If the project has no name yet, Projekt asks where to put it.
 - **Ctrl+Shift+S**: save under another name.
-- If you close with unsaved changes, Projekt asks: Save, Don't save, or Cancel.
+- If you close with unsaved changes, Projekt asks: Save, Don't save, or Cancel. The question names the project and the scene concerned. If the save fails, the window stays open with the error.
+- A modified scene is protected against a crash or a power cut: Projekt keeps a separate copy of it, without touching the scene file. The next time the project or the scene opens, it offers to **Take back** these changes, to **Discard** them, or to decide **Later**.
 
 The video, image and audio files of the project are found through a path **relative to the project** when they are in the same folder. So keep your media next to the `.projekt` file: you will be able to move the whole folder to another computer.
 

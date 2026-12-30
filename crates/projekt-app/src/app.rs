@@ -19,6 +19,8 @@ use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod ui;
 #[cfg(test)]
+mod closing_tests;
+#[cfg(test)]
 mod ui_bench;
 
 use ui::{FilMenu, SourceTransport};
@@ -40,8 +42,8 @@ use crate::binding;
 use crate::mcp::{self, McpHost, Mcp};
 use crate::layout::Layout;
 use crate::preview_modes::{self, FirstImages, PERIOD_PREVIEWS, PreviewMode, PreviewSettings, Situation};
-use crate::master::{self, Effect, Remote};
-use crate::project::{Configuration, Project, save_document, put_scene};
+use crate::master::{self, Effect, Remote, SceneArrival, SceneRequest};
+use crate::project::{Configuration, DocumentSession, Project, SceneDraft, SceneDrafts, put_scene, same_target, save_document, save_modified};
 use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
@@ -225,6 +227,16 @@ struct Dialog {
 enum Replacement {
     New,
     Open(PathBuf),
+    /// Closing the main window, hence the application.
+    Close,
+}
+
+/// Answer to the unsaved changes question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Save,
+    Discard,
+    Cancel,
 }
 
 /// Window of an `output.screen` node (one per node).
@@ -330,6 +342,12 @@ pub struct App {
     last_evaluation: Instant,
     dialog: Option<Dialog>,
     confirmation: Option<Replacement>,
+    /// Why the save asked from the confirmation failed, shown in it.
+    confirmation_error: Option<String>,
+    /// The application closes: decided by the user, or restart after an update. No more question.
+    quitting: bool,
+    /// The user chose to close without saving: the draft of the scene goes too.
+    changes_discarded: bool,
     /// Updates: check, banner, installation.
     maj: crate::update::Controller,
     /// Language chosen in the menu (applied at the next start, see `crate::language`).
@@ -373,9 +391,15 @@ pub struct App {
     ports_occupied: Vec<&'static str>,
     /// Master commands and session state (fade to black, loaded scene, message).
     remote: Remote,
-    /// Scene being read in the background: (number, file, expected result).
-    #[allow(clippy::type_complexity)]
-    loading_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
+    /// Scene being read in the background.
+    loading_scene: Option<SceneRequest>,
+    /// Documents open now: what a late answer (scene read, file explorer) is checked against.
+    session: DocumentSession,
+    /// Automatic copy of the loaded scene, apart from the autosave of the main project.
+    scene_drafts: SceneDrafts,
+    last_scene_backup: Instant,
+    /// Drafts of a previous run offered to the user, the first one on screen.
+    scene_offers: Vec<SceneDraft>,
     /// Audio diagnostic being built in the background, copied to the clipboard when it arrives.
     pending_audio_diagnostic: Option<Receiver<String>>,
     /// "Ableton" window (slots and scenes) open.
@@ -386,8 +410,9 @@ pub struct App {
     show_costs: bool,
     /// Ableton settings being edited in the window, applied by "Apply".
     ableton_edit: Option<Ableton>,
-    /// "Parcourir..." of a scene of the Ableton window: scene index and the explorer open.
-    ableton_browse: Option<(usize, Pending)>,
+    /// "Parcourir..." of a scene of the Ableton window: scene index, documents open at the time,
+    /// and the explorer open.
+    ableton_browse: Option<(usize, DocumentSession, Pending)>,
     /// Keyboard and mouse state read by the `channels.keyboard` and `channels.mouse` nodes.
     channel_input: crate::channels_input::ChannelInput,
     /// Audio input devices offered by the audio analysis panel, and their refresh.
@@ -421,13 +446,15 @@ pub struct App {
     transition: Option<bool>,
     /// Largest node id seen: a larger node is a new node (it takes the focus).
     max_id_known: u64,
-    /// "Browse..." dialog in progress: nodes and parameter that get the chosen path.
-    browse: Option<(Vec<NodeId>, String, Pending)>,
+    /// "Browse..." dialog in progress: nodes and parameter that get the chosen path, and documents
+    /// open at the time.
+    browse: Option<(Vec<NodeId>, String, DocumentSession, Pending)>,
     /// Dropped files waiting for the pointer position (none is known during the drag), and since
     /// when.
     pending_drop: Option<(Vec<PathBuf>, Instant)>,
-    /// System file explorer in progress for a project or a component file.
-    file_choice: Option<(FileChoice, Pending)>,
+    /// System file explorer in progress for a project or a component file, and documents open when
+    /// it was asked.
+    file_choice: Option<(FileChoice, DocumentSession, Pending)>,
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
@@ -447,7 +474,19 @@ pub struct App {
 
 impl App {
     fn new(rs: RenderState, path: Option<PathBuf>, mcp_active: bool, without_update: bool, ctx: egui::Context) -> Self {
-        let config = Configuration::standard();
+        Self::with_config(rs, Configuration::standard(), path, mcp_active, without_update, LinkHandle::start(), ctx)
+    }
+
+    /// The application on the configuration folder `config`, with the Projekt Link receiver `link`.
+    fn with_config(
+        rs: RenderState,
+        config: Configuration,
+        path: Option<PathBuf>,
+        mcp_active: bool,
+        without_update: bool,
+        link: std::io::Result<LinkHandle>,
+        ctx: egui::Context,
+    ) -> Self {
         let limit_frame_rate = config.limit_frame_rate();
         // Update check: background thread, never blocking (see `update`).
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
@@ -481,7 +520,7 @@ impl App {
         };
         // Ports held by another Projekt instance: always shown in the status bar.
         let mut ports_occupied: Vec<&'static str> = vec![];
-        let (binding, binding_error) = match LinkHandle::start() {
+        let (binding, binding_error) = match link {
             Ok(l) => (Some(l), None),
             Err(e) => {
                 let text = master::message_error_binding(projekt_link::port_from_env(), &e);
@@ -527,6 +566,8 @@ impl App {
             .unwrap_or_default();
         let mut panels = crate::panels::PanelsWindow::default();
         let performance = crate::performance_view::PerformanceView::restore(config.performance_view(), &mut panels);
+        let scene_drafts = SceneDrafts::new(&config);
+        let scene_offers = scene_drafts.find(project.path.as_deref(), None);
         Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             midi_learn: Default::default(),
@@ -595,6 +636,9 @@ impl App {
             last_evaluation: Instant::now(),
             dialog: None,
             confirmation: None,
+            confirmation_error: None,
+            quitting: false,
+            changes_discarded: false,
             maj,
             language_preference,
             maj_confirmation: false,
@@ -620,6 +664,10 @@ impl App {
             ports_occupied,
             remote: Remote::default(),
             loading_scene: None,
+            session: DocumentSession::default(),
+            scene_drafts,
+            last_scene_backup: Instant::now(),
+            scene_offers,
             pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
@@ -664,6 +712,91 @@ impl App {
             Some(p) => p.write_autosave(config),
             None => self.project.write_autosave(config),
         }
+    }
+
+    /// Keeps the draft of the loaded scene in step with it: removed once there is nothing left to
+    /// save, written at the pace of the autosave, or at once if `now`.
+    fn back_up_scene(&mut self, now: bool) {
+        let scene = self.main.is_some().then_some(&self.project);
+        let main = self.main.as_ref().and_then(|p| p.path.as_deref());
+        let write = now || self.last_scene_backup.elapsed() > AUTOSAVE;
+        if write {
+            self.last_scene_backup = Instant::now();
+        }
+        if let Err(e) = self.scene_drafts.follow(scene, main, write) {
+            self.report(e);
+        }
+    }
+
+    /// Commits the typing in progress to the graph: code windows (docked or detached) and node
+    /// name. Before every decision that depends on what is unsaved.
+    fn commit_typing(&mut self) {
+        self.send_code(true);
+        if let Some((node, name)) = self.renaming.take()
+            && self.project.history.graph().node(node).is_some_and(|n| n.name != name)
+            && let Err(e) = apply(&mut self.project.history, Command::RenameNode { node, name }, None)
+        {
+            self.report(e);
+        }
+    }
+
+    /// Commits the text of the note or frame window left open, before the document goes away.
+    fn commit_note(&mut self) {
+        let Some(edit) = &self.comments.edit else { return };
+        let Some(before) = self.project.history.graph().comment(edit.id) else { return };
+        let mut comment = before.clone();
+        if edit.kind != CommentKind::Frame || !edit.title.trim().is_empty() {
+            comment.title = edit.title.clone();
+        }
+        comment.text = edit.text.clone();
+        comment.color = edit.color;
+        if comment != *before
+            && let Err(e) = apply(&mut self.project.history, Command::UpdateComment { comment }, None)
+        {
+            self.report(e);
+        }
+    }
+
+    /// The main window is asked to close (its button, Ctrl+Q): with unsaved changes it stays open
+    /// and the question is asked. Never held back once the closing is decided (answer given,
+    /// restart after an update).
+    fn intercept_close(&mut self, ctx: &egui::Context) {
+        if self.quitting || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        self.commit_note();
+        self.commit_typing();
+        if !self.modified_open() {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // The question is only drawn in a visible window.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.ask_confirmation(Replacement::Close, None);
+    }
+
+    /// Shows the unsaved changes question before `r`; `error`: why the save just failed.
+    fn ask_confirmation(&mut self, r: Replacement, error: Option<String>) {
+        self.confirmation = Some(r);
+        self.confirmation_error = error;
+    }
+
+    /// Open documents with unsaved changes, as named in the question.
+    fn unsaved_documents(&self) -> Vec<String> {
+        use projekt_i18n::t;
+        let name = |p: &Project| match p.path.as_deref().and_then(Path::file_name) {
+            Some(n) => n.to_string_lossy().into_owned(),
+            None => t!("dialog.unsaved.untitled"),
+        };
+        let mut names = vec![];
+        if self.main().modified() {
+            names.push(t!("dialog.unsaved.project", name = name(self.main())));
+        }
+        if self.main.is_some() && self.project.modified() {
+            names.push(t!("dialog.unsaved.scene", name = name(&self.project)));
+        }
+        names
     }
 
     /// "Language" submenu: system language or one of the catalog, each written in its own.
@@ -939,7 +1072,18 @@ impl App {
         self.main = None;
         self.project = project;
         self.reset_document();
+        self.project_replaced();
+    }
+
+    /// The main project was just replaced: what was asked for the previous one (scene being read,
+    /// file explorer, scene table being edited) and the loaded scene are no longer about it.
+    fn project_replaced(&mut self) {
+        self.session.replace_project();
+        self.ableton_edit = None;
+        self.remote.unload();
         let _ = self.back_up_auto();
+        self.back_up_scene(false);
+        self.scene_offers = self.scene_drafts.find(self.project.path.as_deref(), None);
     }
 
     /// Closes the code windows, committing their pending typing to the current document first:
@@ -980,6 +1124,10 @@ impl App {
         self.max_id_known = u64::MAX;
         self.curves = ChannelHistory::default();
         self.comments = CommentsState::default();
+        // Typed path windows and name field: about the previous document (opening is about none).
+        self.dialog.take_if(|d| !d.open);
+        self.component_dialog = None;
+        self.renaming = None;
     }
 
     /// Performs the project replacement.
@@ -995,15 +1143,18 @@ impl App {
                 }
                 Err(e) => self.report(e),
             },
+            // The window closes at the end of the frame, see `ui`.
+            Replacement::Close => self.quitting = true,
         }
     }
 
-    /// Sends the pending code, then replaces the project, or asks for confirmation if it has
+    /// Commits the pending typing, then replaces the project, or asks for confirmation if it has
     /// unsaved changes (autosave is then left untouched).
     fn request_replacement(&mut self, r: Replacement) {
-        self.send_code(true);
+        self.commit_note();
+        self.commit_typing();
         if self.modified_open() {
-            self.confirmation = Some(r);
+            self.ask_confirmation(r, None);
         } else {
             self.replace(r);
         }
@@ -1013,6 +1164,10 @@ impl App {
     /// Ableton snapshot (every frame).
     fn sync_ableton(&mut self) {
         let controls = self.binding.as_ref().map(LinkHandle::drain_controls).unwrap_or_default();
+        // A scene replaces the document: code typed a moment ago counts as unsaved.
+        if controls.iter().any(|c| matches!(c, Control::Scene(n) if *n != 0)) {
+            self.send_code(true);
+        }
         let effects: Vec<Effect> = {
             // Scene table and folder: those of the main project, even during a scene.
             let modified = self.modified_open();
@@ -1054,14 +1209,15 @@ impl App {
             Effect::Scene { number, path } => {
                 // Reading happens in the background: rendering continues meanwhile.
                 let rx = master::read_scene(path.clone());
-                self.loading_scene = Some((number, path, rx));
+                self.loading_scene = Some(SceneRequest::new(number, path, self.session, rx));
             }
         }
     }
 
     /// Handles the pending MCP server requests, on this thread, before the frame evaluation:
     /// they go through `History` like a user gesture. Code typed but not yet sent (typing
-    /// delay) is sent first, without forcing the send on every frame.
+    /// delay) is sent first, without forcing the send on every frame: the tools that save or
+    /// replace the project force it themselves (see `McpHost`).
     /// `time`: instant of the current frame, the same as the frame evaluation's.
     fn process_mcp(&mut self, time: f32) -> usize {
         if self.mcp.is_none() {
@@ -1093,39 +1249,109 @@ impl App {
         // engine, which `McpHost::open` has already replaced.
         if replaces.0 {
             self.reset_editor();
-            let _ = self.back_up_auto();
+            self.project_replaced();
+        }
+        // Also while the window is hidden: the draft of a scene just saved goes away.
+        if replaces.1 > 0 {
+            self.back_up_scene(false);
         }
         replaces.1
     }
 
     /// Applies the scene read in the background, as soon as it is ready.
     fn receive_scene(&mut self) {
-        let Some((number, path, rx)) = self.loading_scene.take() else { return };
-        match rx.try_recv() {
-            Ok(Ok(graph)) => self.apply_scene(number, path, graph),
-            Ok(Err(e)) => self.remote.report(projekt_i18n::t!("toast.scene.error", number = number, e = e)),
-            Err(TryRecvError::Empty) => self.loading_scene = Some((number, path, rx)),
-            Err(TryRecvError::Disconnected) => self.remote.report(projekt_i18n::t!("toast.scene.interrupted", number = number)),
+        let Some(request) = self.loading_scene.take() else { return };
+        let number = request.number;
+        match request.poll(self.session) {
+            SceneArrival::Ready(graph) => self.apply_scene(number, request.path, graph),
+            SceneArrival::Failed(e) => self.remote.report(projekt_i18n::t!("toast.scene.error", number = number, e = e)),
+            SceneArrival::Waiting => self.loading_scene = Some(request),
+            SceneArrival::Interrupted => self.remote.report(projekt_i18n::t!("toast.scene.interrupted", number = number)),
+            SceneArrival::Stale => {}
         }
     }
 
     /// The scene replaces the displayed graph; the main project is set aside (see
     /// [`put_scene`]) and keeps its scene table, its slot names and its autosave.
     fn apply_scene(&mut self, number: u8, path: PathBuf, graph: Graph) {
-        self.max_id_known = u64::MAX;
-        self.fixed = None;
-        // A project modified during the read is not replaced.
+        // A project modified during the read, typing included, is not replaced.
+        self.send_code(true);
         if self.modified_open() {
             self.remote.report(projekt_i18n::t!("toast.scene.refused_modified", number = number));
             return;
         }
-        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let offers = self.scene_drafts.find(None, Some(&path));
+        self.display_scene(Some(number), Project::from_graph(graph, Some(path)));
+        self.scene_offers = offers;
+    }
+
+    /// Puts `scene` in the editor; `number`: its place in the scene table, if it has one.
+    fn display_scene(&mut self, number: Option<u8>, scene: Project) {
+        let name = scene.path.as_deref().and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.close_code_windows();
-        put_scene(&mut self.project, &mut self.main, graph, path);
+        put_scene(&mut self.project, &mut self.main, scene);
+        self.session.replace_document();
         self.reset_document();
         let _ = self.back_up_auto();
-        self.remote.load(number, &name);
+        match number {
+            Some(n) => self.remote.load(n, &name),
+            None => self.remote.unload(),
+        }
         self.frame_all = true;
+    }
+
+    /// Number of the scene file `path` in the scene table of the main project.
+    fn scene_number(&self, path: &Path) -> Option<u8> {
+        let folder = self.scene_folder()?;
+        let scenes = &self.main().history.graph().ableton().scenes;
+        let i = scenes.iter().position(|s| !s.trim().is_empty() && same_target(&folder.join(s), path))?;
+        u8::try_from(i + 1).ok()
+    }
+
+    /// Puts the first offered draft back in the editor, as unsaved changes of its scene. Refused if
+    /// the scene on screen has unsaved changes: it would be lost (the main project is set aside).
+    fn recover_scene(&mut self) {
+        self.commit_typing();
+        if self.main.is_some() && self.project.modified() {
+            self.notify(Level::Warning, projekt_i18n::t!("dialog.scene_draft.save_first"));
+            return;
+        }
+        if self.scene_offers.is_empty() {
+            return;
+        }
+        // The other drafts stay on disk: offered again when their project or their scene opens.
+        let draft = std::mem::take(&mut self.scene_offers).swap_remove(0);
+        self.display_scene(self.scene_number(&draft.scene), draft.project());
+        // The scene that was on screen had nothing left to save.
+        self.scene_drafts.abandon();
+        self.scene_drafts.adopt(&draft);
+    }
+
+    /// Question about the scene changes left by a run that ended before saving them.
+    fn window_scene_draft(&mut self, ctx: &egui::Context) {
+        use projekt_i18n::t;
+        // One question at a time, and none over a set being played.
+        if self.confirmation.is_some() || self.performance.active {
+            return;
+        }
+        let Some(draft) = self.scene_offers.first() else { return };
+        let (mut recover, mut discard, mut later) = (false, false, false);
+        let shown = theme::Floating::dialog("scene-draft", t!("dialog.scene_draft.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(t!("dialog.scene_draft.message", path = draft.scene.display())).wrap());
+            theme::window_actions(ui, |ui| {
+                recover = theme::button_primary(ui, true, &t!("dialog.scene_draft.recover")).clicked();
+                discard = ui.button(t!("dialog.scene_draft.discard")).clicked();
+                later = ui.button(t!("dialog.scene_draft.later")).on_hover_text(t!("dialog.scene_draft.later_tooltip")).clicked();
+            });
+        });
+        if recover {
+            self.recover_scene();
+        } else if discard {
+            let draft = self.scene_offers.remove(0);
+            self.scene_drafts.discard(&draft);
+        } else if later || shown.closed {
+            self.scene_offers.clear();
+        }
     }
 
     /// Ableton state in the tool bar, after the transport source: a dot and one or two words, the
@@ -1335,6 +1561,7 @@ impl App {
         }
         if let Some(n) = load {
             // Same path as the Master command (scene refused if the project is modified).
+            self.send_code(true);
             let modified = self.modified_open();
             let folder = self.main().path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             let table = self.main().history.graph().ableton().clone();
@@ -1344,42 +1571,70 @@ impl App {
         }
     }
 
+    /// Unsaved changes question, before New, Open or the closing of the window.
     fn window_confirmation(&mut self, ctx: &egui::Context) {
-        if self.confirmation.is_none() {
-            return;
-        }
-        let (mut save, mut discard, mut undo) = (false, false, false);
-        let shown = theme::Floating::dialog("unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
-            ui.add(egui::Label::new(projekt_i18n::t!("dialog.unsaved.message")).wrap());
+        use projekt_i18n::t;
+        let Some(pending) = &self.confirmation else { return };
+        let message = match pending {
+            Replacement::Close => t!("dialog.unsaved.close_message"),
+            Replacement::New | Replacement::Open(_) => t!("dialog.unsaved.message"),
+        };
+        let documents = self.unsaved_documents();
+        let mut answer = None;
+        let shown = theme::Floating::dialog("unsaved", t!("dialog.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(message).wrap());
+            for name in &documents {
+                ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
+            }
+            if let Some(e) = &self.confirmation_error {
+                ui.add(egui::Label::new(RichText::new(e).color(theme::ERROR_TEXT)).wrap());
+            }
             theme::window_actions(ui, |ui| {
-                save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.unsaved.save")).clicked();
-                discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
-                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
+                if theme::button_primary(ui, true, &t!("dialog.unsaved.save")).clicked() {
+                    answer = Some(Answer::Save);
+                }
+                if ui.button(t!("dialog.unsaved.discard")).clicked() {
+                    answer = Some(Answer::Discard);
+                }
+                if ui.button(t!("dialog.cancel")).clicked() {
+                    answer = Some(Answer::Cancel);
+                }
             });
         });
-        undo |= shown.closed;
-        if save {
-            match self.project.path.clone() {
-                Some(c) => {
-                    self.save(&c);
-                    if !self.modified_open() {
-                        let r = self.confirmation.take().expect("pending confirmation");
-                        self.replace(r);
-                    }
-                }
-                None => {
-                    // No file yet: "Save as", then the pending action
-                    // (New or Open) resumes if the save succeeds.
-                    let r = self.confirmation.take();
-                    self.ask_save_project(r);
+        if let Some(a) = answer.or(shown.closed.then_some(Answer::Cancel)) {
+            self.answer_confirmation(a);
+        }
+    }
+
+    fn answer_confirmation(&mut self, answer: Answer) {
+        let Some(r) = self.confirmation.take() else { return };
+        self.confirmation_error = None;
+        match answer {
+            // No file yet: "Save as", then the pending action resumes if the save succeeds.
+            Answer::Save if self.project.path.is_none() => self.ask_save_project(Some(r)),
+            Answer::Save => {
+                // An agent, or a code window, may have written since the question was asked.
+                self.commit_typing();
+                match self.save_open_documents() {
+                    Ok(()) => self.replace(r),
+                    Err(e) => self.ask_confirmation(r, Some(e)),
                 }
             }
-        } else if discard {
-            let r = self.confirmation.take().expect("pending confirmation");
-            self.replace(r);
-        } else if undo {
-            self.confirmation = None;
+            Answer::Discard => {
+                self.changes_discarded = matches!(r, Replacement::Close);
+                self.replace(r);
+            }
+            Answer::Cancel => {}
         }
+    }
+
+    /// Saves the main project and the scene, each into its own file, if they are modified.
+    fn save_open_documents(&mut self) -> Result<(), String> {
+        for path in save_modified(&mut self.project, &mut self.main)? {
+            self.remember_recent(&path);
+            self.report(projekt_i18n::t!("toast.project.saved", path = path.display()));
+        }
+        Ok(())
     }
 
     // ----------------------------------------------------------- updates
@@ -1416,12 +1671,16 @@ impl App {
         let exe = folder.join(crate::update::install::name_executable());
         let project = if self.modified_open() { None } else { self.main().path.clone() };
         crate::update::request_restart(crate::update::restart_program(&folder, &exe), project);
+        // Already answered before the install: the closing asks nothing. A scene left unsaved comes
+        // back through its draft.
+        self.quitting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// "Install and restart": offers to save first if the project is modified.
     fn request_install(&mut self) {
-        self.send_code(true);
+        self.commit_note();
+        self.commit_typing();
         if self.modified_open() {
             self.maj_confirmation = true;
         } else {
@@ -1532,11 +1791,14 @@ impl App {
         undo |= shown.closed;
         if save {
             match self.project.path.clone() {
-                Some(c) => {
-                    self.save(&c);
-                    if !self.modified_open() {
-                        self.maj_confirmation = false;
-                        self.launch_install();
+                Some(_) => {
+                    self.commit_typing();
+                    match self.save_open_documents() {
+                        Ok(()) => {
+                            self.maj_confirmation = false;
+                            self.launch_install();
+                        }
+                        Err(e) => self.report(e),
                     }
                 }
                 None => {
@@ -1570,7 +1832,9 @@ impl App {
             }
             Act::Open => self.ask_open_project(),
             Act::Save => match self.project.path.clone() {
-                Some(c) => self.save(&c),
+                Some(c) => {
+                    let _ = self.save(&c);
+                }
                 None => self.run(ctx, Act::SaveUnder),
             },
             Act::ExportVideo => {
@@ -1672,15 +1936,20 @@ impl App {
         }
     }
 
-    fn save(&mut self, path: &std::path::Path) {
-        self.send_code(true);
+    /// Saves the displayed document to `path`. The error, already reported, is returned.
+    fn save(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.commit_typing();
         // The main project modified during a scene is saved into its own file.
         match save_document(&mut self.project, &mut self.main, Some(path)) {
             Ok(c) => {
                 self.remember_recent(&c);
                 self.report(projekt_i18n::t!("toast.project.saved", path = c.display()));
+                Ok(())
             }
-            Err(e) => self.report(e),
+            Err(e) => {
+                self.report(e.clone());
+                Err(e)
+            }
         }
     }
 
@@ -1699,11 +1968,11 @@ impl App {
 
     /// Saves to `path`, then resumes the action that was waiting for the save.
     fn save_then(&mut self, path: &std::path::Path, then: Option<Replacement>) {
-        self.save(path);
+        let error = self.save(path).err();
         if let Some(r) = then {
             if self.modified_open() {
-                // Save failed (message already shown): the question is asked again.
-                self.confirmation = Some(r);
+                // Save failed: the question is asked again, with the error.
+                self.ask_confirmation(r, error);
             } else {
                 self.replace(r);
             }
@@ -1731,13 +2000,15 @@ impl App {
             return;
         }
         let request = project_request(projekt_i18n::t!("dialog.project.open_title")).directory(self.dialog_directory());
-        self.file_choice = Some((FileChoice::OpenProject, file_dialogs::open_file(request)));
+        self.file_choice = Some((FileChoice::OpenProject, self.session, file_dialogs::open_file(request)));
     }
 
     fn ask_save_project(&mut self, then: Option<Replacement>) {
         if self.file_choice_pending() {
             // The confirmation stays on screen rather than losing the pending action.
-            self.confirmation = then;
+            if let Some(r) = then {
+                self.ask_confirmation(r, None);
+            }
             return;
         }
         let name = self
@@ -1750,7 +2021,7 @@ impl App {
             .directory(self.dialog_directory())
             .file_name(name)
             .extension(PROJECT_EXTENSION);
-        self.file_choice = Some((FileChoice::SaveProject { then }, file_dialogs::save_file(request)));
+        self.file_choice = Some((FileChoice::SaveProject { then }, self.session, file_dialogs::save_file(request)));
     }
 
     fn ask_export_component(&mut self, c: NodeId) {
@@ -1762,7 +2033,7 @@ impl App {
             .directory(self.dialog_directory())
             .file_name(format!("{}.{}", library::name_of_file(&name), projekt_graph::component::EXTENSION))
             .extension(projekt_graph::component::EXTENSION);
-        self.file_choice = Some((FileChoice::ExportComponent(c), file_dialogs::save_file(request)));
+        self.file_choice = Some((FileChoice::ExportComponent(c), self.session, file_dialogs::save_file(request)));
     }
 
     /// Imports start in the library folder, if it exists.
@@ -1772,7 +2043,7 @@ impl App {
         }
         let directory = Some(self.config.components()).filter(|d| d.is_dir()).or_else(|| self.dialog_directory());
         let request = component_request(projekt_i18n::t!("dialog.component.import_title")).directory(directory);
-        self.file_choice = Some((FileChoice::ImportComponent, file_dialogs::open_file(request)));
+        self.file_choice = Some((FileChoice::ImportComponent, self.session, file_dialogs::open_file(request)));
     }
 
     /// "Browse..." of a typed path window: explorer starting from the typed path.
@@ -1795,14 +2066,18 @@ impl App {
         } else {
             file_dialogs::open_file(request)
         };
-        self.file_choice = Some((choice, pending));
+        self.file_choice = Some((choice, self.session, pending));
     }
 
     /// Applies the answer of the file explorer (every frame). Without an explorer, falls back to
     /// the window where the path is typed.
     fn receive_file_choice(&mut self) {
-        let Some(outcome) = self.file_choice.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
-        let Some((choice, _)) = self.file_choice.take() else { return };
+        let Some(outcome) = self.file_choice.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
+        let Some((choice, session, _)) = self.file_choice.take() else { return };
+        // Asked for a document replaced since. Opening a project is about none: still valid.
+        if session != self.session && !matches!(choice, FileChoice::OpenProject) {
+            return self.report_stale_choice(&outcome);
+        }
         match outcome {
             Outcome::Chosen(path) => match choice {
                 FileChoice::OpenProject => self.request_replacement(Replacement::Open(path)),
@@ -1821,14 +2096,29 @@ impl App {
                 }
             },
             Outcome::Cancelled => {
-                if matches!(choice, FileChoice::SaveProject { then: Some(_) }) {
-                    self.report(projekt_i18n::t!("toast.project.save_cancelled"));
+                if let FileChoice::SaveProject { then: Some(r) } = choice {
+                    self.report_save_cancelled(&r);
                 }
             }
             Outcome::Unavailable => {
                 self.notify(Level::Warning, file_dialogs::unavailable_message());
                 self.type_path(choice);
             }
+        }
+    }
+
+    /// "Save as" given up: the action that was waiting for it does not happen.
+    fn report_save_cancelled(&mut self, waiting: &Replacement) {
+        self.report(match waiting {
+            Replacement::Close => projekt_i18n::t!("toast.project.close_cancelled"),
+            Replacement::New | Replacement::Open(_) => projekt_i18n::t!("toast.project.save_cancelled"),
+        });
+    }
+
+    /// A path chosen for a document that is no longer open is not used, and the user is told.
+    fn report_stale_choice(&mut self, outcome: &Outcome) {
+        if matches!(outcome, Outcome::Chosen(_)) {
+            self.notify(Level::Warning, projekt_i18n::t!("toast.file_dialog.document_replaced"));
         }
     }
 
@@ -3322,14 +3612,18 @@ impl App {
             }
             PathKind::Folder => file_dialogs::pick_folder(request),
         };
-        self.browse = Some((nodes, param.to_string(), pending));
+        self.browse = Some((nodes, param.to_string(), self.session, pending));
     }
 
     /// Applies the path chosen in the "Browse..." dialog (relative to the project if possible),
     /// as one history entry.
     fn receive_file_chosen(&mut self) {
-        let Some(outcome) = self.browse.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
-        let Some((nodes, param, _)) = self.browse.take() else { return };
+        let Some(outcome) = self.browse.as_ref().and_then(|(_, _, _, pending)| pending.poll()) else { return };
+        let Some((nodes, param, session, _)) = self.browse.take() else { return };
+        // The ids belong to a document replaced since.
+        if session != self.session {
+            return self.report_stale_choice(&outcome);
+        }
         let path = match outcome {
             Outcome::Chosen(path) => path,
             Outcome::Cancelled => return,
@@ -3361,15 +3655,19 @@ impl App {
         let request = Request::new(projekt_i18n::t!("file.dialog.choose"))
             .directory(file_dialogs::default_directory(self.main().path.as_deref(), dirs::document_dir()))
             .filter(projekt_i18n::t!("file.dialog.projects"), &[PROJECT_EXTENSION]);
-        self.ableton_browse = Some((i, file_dialogs::open_file(request)));
+        self.ableton_browse = Some((i, self.session, file_dialogs::open_file(request)));
     }
 
     /// Puts the scene chosen in the explorer in the Ableton window, as a path relative to the
     /// project folder; outside of it, nothing changes and a notification says why. The change is
     /// only saved by "Apply", like a typed path.
     fn receive_scene_chosen(&mut self) {
-        let Some(outcome) = self.ableton_browse.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
-        let Some((i, _)) = self.ableton_browse.take() else { return };
+        let Some(outcome) = self.ableton_browse.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
+        let Some((i, session, _)) = self.ableton_browse.take() else { return };
+        // The scene table is the one of the main project, whatever the scene on screen.
+        if !session.same_project(self.session) {
+            return self.report_stale_choice(&outcome);
+        }
         let path = match outcome {
             Outcome::Chosen(path) => path,
             Outcome::Cancelled => return,
@@ -3696,8 +3994,8 @@ impl App {
             }
         } else if validate {
             self.validate_dialog();
-        } else if undo && self.dialog.take().is_some_and(|d| d.then.is_some()) {
-            self.report(projekt_i18n::t!("toast.project.save_cancelled"));
+        } else if undo && let Some(r) = self.dialog.take().and_then(|d| d.then) {
+            self.report_save_cancelled(&r);
         }
     }
 
@@ -4066,6 +4364,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let time = self.settings.clock.time(Instant::now());
         let handled = self.process_mcp(time);
+        self.intercept_close(ctx);
         // A snapshot is read back over the next frames: the loop keeps running until it is sent.
         if handled > 0 || self.mcp.as_ref().is_some_and(|m| m.bridge.waiting()) {
             ctx.request_repaint();
@@ -4210,7 +4509,7 @@ impl eframe::App for App {
                 }
                 if escape && self.search_tab.is_none() {
                     self.selection_manual.clear();
-                    let window = self.help || self.dialog.is_some() || self.confirmation.is_some() || self.component_dialog.is_some();
+                    let window = self.help || self.dialog.is_some() || self.confirmation.is_some() || self.component_dialog.is_some() || !self.scene_offers.is_empty();
                     if !window && self.level().is_some() {
                         self.up();
                     }
@@ -4485,6 +4784,7 @@ impl eframe::App for App {
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
         self.window_confirmation(&ctx);
+        self.window_scene_draft(&ctx);
         self.window_update_notes(&ctx);
         self.window_update_confirmation(&ctx);
         for a in actions {
@@ -4519,6 +4819,10 @@ impl eframe::App for App {
                 self.report(e);
             }
         }
+        self.back_up_scene(false);
+        if self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
 
         if let Some(p) = self.profile.as_mut() {
             p.image([ms_evaluation, ms_previews, self.ms_editor, frame_start.elapsed().as_secs_f64() * 1000.0], evaluated);
@@ -4532,8 +4836,13 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        self.send_code(true);
+        self.commit_typing();
         let _ = self.back_up_auto();
+        if self.changes_discarded {
+            self.scene_drafts.abandon();
+        } else {
+            self.back_up_scene(true);
+        }
     }
 }
 

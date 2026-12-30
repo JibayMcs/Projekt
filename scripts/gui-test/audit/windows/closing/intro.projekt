@@ -1,0 +1,48 @@
+{
+  "version": 2,
+  "next_id": 5,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "texture.noise",
+      "name": "Bruit",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "scale": {
+          "Float": 5.0
+        },
+        "seed": {
+          "Int": 0
+        },
+        "speed": {
+          "Float": 0.1
+        }
+      }
+    },
+    "4": {
+      "id": 4,
+      "kind": "output.screen",
+      "name": "Sortie",
+      "position": [
+        560.0,
+        0.0
+      ],
+      "params": {}
+    }
+  },
+  "links": [
+    {
+      "from": {
+        "node": 1,
+        "port": "output"
+      },
+      "to": {
+        "node": 4,
+        "port": "input"
+      }
+    }
+  ]
+}

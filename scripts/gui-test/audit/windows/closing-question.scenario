@@ -1,0 +1,38 @@
+# Windows: the question asked when the main window closes with unsaved changes. A scene is loaded
+# from the Ableton window, then modified alone (a Bloom node): Ctrl+Q asks and names the scene.
+# Cancel keeps the window and the change. A slot name then modifies the main project too: both
+# documents are named.
+project scripts/gui-test/audit/windows/closing/main.projekt
+wait 3
+click-ableton
+wait-text Slot 1
+scroll W-300 H/2 3
+wait 1
+click-text Charger | 1
+wait-node Bruit
+key Escape
+wait 0.5
+check-no-text Slot 1
+double-click-text Bloom
+wait-node Bloom
+key ctrl+q
+check-text Modifications non enregistrées
+check-text Scène : intro.projekt
+check-no-text Projet : main.projekt
+click-text Annuler
+check-no-text Modifications non enregistrées
+wait-node Bloom
+click-ableton
+scroll W-300 H/2 -30
+wait 1
+wait-text Slot 1
+click W-200 216
+type Kick
+click-text Appliquer
+wait 0.5
+key Escape
+key Escape
+wait 0.5
+key ctrl+q
+check-text Projet : main.projekt
+check-text Scène : intro.projekt
