@@ -352,6 +352,9 @@ pub struct App {
     quitting: bool,
     /// The user chose to close without saving: the draft of the scene goes too.
     changes_discarded: bool,
+    /// Number of unsaved changes questions asked: each one opens as a new window, above the
+    /// windows used since the last one (the calibration one).
+    questions: u32,
     /// Updates: check, banner, installation.
     maj: crate::update::Controller,
     /// Language chosen in the menu (applied at the next start, see `crate::language`).
@@ -697,6 +700,7 @@ impl App {
             confirmation_error: None,
             quitting: false,
             changes_discarded: false,
+            questions: 0,
             maj,
             language_preference,
             maj_confirmation: false,
@@ -816,7 +820,7 @@ impl App {
             return;
         }
         self.commit_typing();
-        if !self.modified_open() {
+        if !self.modified_open() && !self.calibration.unsaved() {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -832,6 +836,7 @@ impl App {
     /// Shows the unsaved changes question before `r`; `error`: why the save just failed.
     fn ask_confirmation(&mut self, r: Replacement, error: Option<String>) {
         self.confirmation = Some(r);
+        self.questions += 1;
         self.confirmation_error = error;
     }
 
@@ -1132,6 +1137,7 @@ impl App {
     /// file explorer, scene table being edited) and the loaded scene are no longer about it.
     fn project_replaced(&mut self) {
         self.session.replace_project();
+        self.calibration.project_replaced();
         self.ableton_edit = None;
         self.remote.unload();
         let _ = self.back_up_auto();
@@ -1206,7 +1212,7 @@ impl App {
     /// unsaved changes (autosave is then left untouched).
     fn request_replacement(&mut self, r: Replacement) {
         self.commit_typing();
-        if self.modified_open() {
+        if self.modified_open() || self.calibration.unsaved() {
             self.ask_confirmation(r, None);
         } else {
             self.replace(r);
@@ -1666,8 +1672,13 @@ impl App {
             Replacement::New | Replacement::Open(_) => t!("dialog.unsaved.message"),
         };
         let documents = self.unsaved_documents();
-        let mut answer = None;
-        let shown = theme::Floating::dialog("unsaved", t!("dialog.unsaved.title")).show(ctx, |ui| {
+        // A calibration measurement in no file: told here, "Save" does not write it.
+        let measurement = self.calibration.unsaved();
+        let only_measurement = measurement && documents.is_empty();
+        let closing = matches!(pending, Replacement::Close);
+        let message = if only_measurement { t!("calibration.close.message") } else { message };
+        let (mut answer, mut show_measurement) = (None, false);
+        let shown = theme::Floating::dialog(("unsaved", self.questions), t!("dialog.unsaved.title")).show(ctx, |ui| {
             ui.add(egui::Label::new(message).wrap());
             for name in &documents {
                 ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
@@ -1675,7 +1686,25 @@ impl App {
             if let Some(e) = &self.confirmation_error {
                 ui.add(egui::Label::new(RichText::new(e).color(theme::ERROR_TEXT)).wrap());
             }
+            if measurement {
+                if !only_measurement {
+                    ui.add(egui::Label::new(RichText::new(t!("calibration.close.line")).strong()).wrap());
+                }
+                let fate = if closing { t!("calibration.close.lost") } else { t!("calibration.close.kept") };
+                ui.add(egui::Label::new(RichText::new(fate).color(theme::WARNING)).wrap());
+            }
             theme::window_actions(ui, |ui| {
+                if only_measurement {
+                    show_measurement = theme::button_primary(ui, true, &t!("calibration.close.show")).clicked();
+                    let go_on = if closing { t!("calibration.close.discard") } else { t!("calibration.close.go_on") };
+                    if ui.button(go_on).clicked() {
+                        answer = Some(Answer::Discard);
+                    }
+                    if show_measurement || ui.button(t!("dialog.cancel")).clicked() {
+                        answer = Some(Answer::Cancel);
+                    }
+                    return;
+                }
                 if theme::button_primary(ui, true, &t!("dialog.unsaved.save")).clicked() {
                     answer = Some(Answer::Save);
                 }
@@ -1687,6 +1716,9 @@ impl App {
                 }
             });
         });
+        if show_measurement {
+            self.calibration.show_unsaved();
+        }
         if let Some(a) = answer.or(shown.closed.then_some(Answer::Cancel)) {
             self.answer_confirmation(a);
         }
@@ -1707,7 +1739,7 @@ impl App {
                 }
             }
             Answer::Discard => {
-                self.changes_discarded = matches!(r, Replacement::Close);
+                self.changes_discarded = matches!(r, Replacement::Close) && self.modified_open();
                 self.replace(r);
             }
             Answer::Cancel => {}
@@ -1768,8 +1800,9 @@ impl App {
     /// "Install and restart": offers to save first if the project is modified.
     fn request_install(&mut self) {
         self.commit_typing();
-        if self.modified_open() {
+        if self.modified_open() || self.calibration.unsaved() {
             self.maj_confirmation = true;
+            self.questions += 1;
         } else {
             self.launch_install();
         }
@@ -1867,9 +1900,21 @@ impl App {
             return;
         }
         let (mut save, mut without, mut undo) = (false, false, false);
-        let shown = theme::Floating::dialog("update-unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
-            ui.add(egui::Label::new(projekt_i18n::t!("dialog.update_unsaved.message")).wrap());
+        let (modified, measurement) = (self.modified_open(), self.calibration.unsaved());
+        let shown = theme::Floating::dialog(("update-unsaved", self.questions), projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
+            if modified {
+                ui.add(egui::Label::new(projekt_i18n::t!("dialog.update_unsaved.message")).wrap());
+            }
+            if measurement {
+                ui.add(egui::Label::new(projekt_i18n::t!("calibration.close.message")).wrap());
+                ui.add(egui::Label::new(RichText::new(projekt_i18n::t!("calibration.close.lost")).color(theme::WARNING)).wrap());
+            }
             theme::window_actions(ui, |ui| {
+                if !modified {
+                    without = ui.button(projekt_i18n::t!("calibration.close.discard_install")).clicked();
+                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
+                    return;
+                }
                 save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
                 without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
                 undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();

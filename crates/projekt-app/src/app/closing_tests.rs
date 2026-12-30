@@ -439,3 +439,22 @@ fn a_file_chosen_for_a_replaced_document_is_dropped() {
     assert!(!b.app.quitting && b.app.ableton_edit.is_none());
     b.end();
 }
+
+#[test]
+fn closing_or_opening_tells_about_an_unsaved_calibration_measurement() {
+    let Some(mut b) = Bench::new("measurement") else { return };
+    b.app.calibration.measured_for_test();
+    assert!(!b.close(), "the window stays open");
+    assert!(b.app.unsaved_documents().is_empty() && matches!(b.app.confirmation, Some(Replacement::Close)));
+    b.app.answer_confirmation(Answer::Cancel);
+    // Another project: asked too, and the measurement is still there afterwards.
+    let other = b.file("other.projekt");
+    b.app.request_replacement(Replacement::Open(other.clone()));
+    assert!(b.app.confirmation.is_some());
+    b.app.answer_confirmation(Answer::Discard);
+    assert_eq!(b.app.project.path.as_deref(), Some(other.as_path()));
+    assert!(b.app.calibration.unsaved() && !b.close());
+    b.app.answer_confirmation(Answer::Discard);
+    assert!(b.close(), "given up by choice");
+    b.end();
+}

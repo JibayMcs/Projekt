@@ -18,6 +18,7 @@ mod phone;
 pub mod projection;
 mod review;
 mod steps;
+mod unsaved;
 
 #[cfg(test)]
 mod tests;
@@ -195,6 +196,19 @@ pub struct Calibration {
     /// Name in the field, and whether the result shown is in a file.
     name: String,
     saved: bool,
+    /// Project open now, and number of times it was replaced.
+    project: Option<PathBuf>,
+    generation: u32,
+    /// The same, when what is being measured was projected or read.
+    origin: (Option<PathBuf>, u32),
+    /// Measurements in no file whose place was taken by another one.
+    kept: unsaved::Kept,
+    /// "View" waits for the answer about the measurement that is not saved.
+    ask_view: Option<PathBuf>,
+    /// Number of questions asked: each one opens as a new window, above the others.
+    asked: u32,
+    abandoned: Option<Arc<Measurement>>,
+    saving_of: Option<Arc<Measurement>>,
     saving: Option<Job<Result<PathBuf, SaveError>>>,
     /// The name is taken: the user is asked.
     replace: bool,
@@ -257,6 +271,14 @@ impl Calibration {
             review: None,
             name: String::new(),
             saved: false,
+            project: None,
+            generation: 0,
+            origin: (None, 0),
+            kept: Vec::new(),
+            ask_view: None,
+            asked: 0,
+            abandoned: None,
+            saving_of: None,
             saving: None,
             replace: false,
             message: None,
@@ -317,6 +339,7 @@ impl Calibration {
         self.watched = None;
         self.close_phone();
         self.browse = None;
+        self.ask_view = None;
         (self.failure, self.stopped, self.filmed) = (None, None, false);
         // A result that is not in a file yet is kept: the window opens again on it.
         if self.step != Step::Check || self.saved {
@@ -356,6 +379,7 @@ impl Calibration {
         if matches!(purpose, Purpose::Film | Purpose::Measure) {
             self.job = None;
             self.projected = Some((screen.name.clone(), settings));
+            self.origin = (self.project.clone(), self.generation);
         }
         self.projection = Some(Projection::new(ctx, purpose, settings, screens, index, self.detect, self.stage.clone()));
     }
@@ -396,9 +420,12 @@ impl Calibration {
     fn measure(&mut self, ctx: &egui::Context, live: bool, work: impl FnOnce(&Watch) -> Result<Measured, Failure> + Send + 'static) {
         let output = self.projected.as_ref().map(|(name, _)| name.clone()).unwrap_or_default();
         (self.failure, self.stopped, self.filmed) = (None, None, false);
+        let (project, generation) = self.origin.clone();
         let job = Job::start(ctx, move |watch| {
             let Measured { map, photo } = work(watch)?;
-            Ok(Review::new(Measurement { name: String::new(), created: measurement::now(), output, map, photo }))
+            let mut review = Review::new(Measurement { name: String::new(), created: measurement::now(), output, map, photo });
+            (review.project, review.generation) = (project, generation);
+            Ok(review)
         });
         match job {
             Ok(job) => self.job = Some((job, live)),
@@ -408,6 +435,10 @@ impl Calibration {
 
     /// Reads a video, with the patterns of the last projection, or those chosen in the window.
     fn read_video(&mut self, ctx: &egui::Context, screens: &[Screen], path: PathBuf, received: Option<ReceivedVideo>) {
+        // The video of the phone belongs to the project it was projected for.
+        if received.is_none() || self.projected.is_none() {
+            self.origin = (self.project.clone(), self.generation);
+        }
         if self.projected.is_none()
             && let Some(screen) = screens.get(self.chosen(screens))
         {
@@ -423,6 +454,7 @@ impl Calibration {
     }
 
     fn show_result(&mut self, review: Review, saved: bool) {
+        self.set_aside(saved);
         self.name = review.measurement.name.clone();
         if self.name.is_empty() {
             self.name = self.free_name();
@@ -434,7 +466,7 @@ impl Calibration {
 
     /// First "Measure N" that is not taken.
     fn free_name(&self) -> String {
-        let taken = |name: &String| self.entries.iter().any(|e| e.name.to_lowercase() == name.to_lowercase());
+        let taken = |name: &String| self.entries.iter().any(|e| e.name.to_lowercase() == name.to_lowercase()) || self.kept_name(name);
         (1..).map(|n| t!("calibration.check.default_name", n = n)).find(|name| !taken(name)).unwrap_or_default()
     }
 
@@ -445,6 +477,7 @@ impl Calibration {
         measurement.name = self.name.trim().to_string();
         let measurement = review.measurement.clone();
         (self.replace, self.message) = (false, None);
+        self.saving_of = Some(measurement.clone());
         match Job::start(ctx, move |_| measurement::save(&folder, &measurement, replace)) {
             Ok(job) => self.saving = Some(job),
             Err(e) => self.message = Some((false, e)),
@@ -452,7 +485,7 @@ impl Calibration {
     }
 
     fn read_entry(&mut self, ctx: &egui::Context, path: PathBuf) {
-        self.message = None;
+        (self.message, self.abandoned) = (None, None);
         match Job::start(ctx, move |_| measurement::load(&path).map(Review::new)) {
             Ok(job) => self.reading = Some(job),
             Err(e) => self.message = Some((false, e)),
@@ -479,6 +512,7 @@ impl Calibration {
         if let Some(answer) = self.saving.as_ref().and_then(Job::poll) {
             self.saving = None;
             match answer {
+                answer if self.saved_aside(&answer) => {}
                 Some(Ok(path)) => {
                     self.saved = true;
                     self.message = Some((true, t!("calibration.check.saved", path = measurement::relative(&path))));
@@ -525,6 +559,7 @@ impl Calibration {
     /// projected nor shown.
     pub fn frame(&mut self, ctx: &egui::Context, locked: bool, project: Option<&Path>, screens: &[Screen]) -> Outcome {
         let mut outcome = Outcome::default();
+        self.project = project.map(Path::to_path_buf);
         let folder = project.and_then(measurement::folder);
         if folder != self.folder {
             self.folder = folder;
@@ -546,6 +581,7 @@ impl Calibration {
             if shown.closed {
                 self.close();
             }
+            self.view_question(ctx);
         }
         self.follow_projection(ctx, &mut outcome);
         if outcome.performance_asked && self.projecting() {

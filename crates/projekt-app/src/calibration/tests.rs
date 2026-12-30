@@ -371,3 +371,80 @@ fn the_patterns_have_no_way_to_the_shared_outputs_nor_to_the_exports() {
         }
     }
 }
+
+// ---- measurements that are in no file --------------------------------------------------------
+
+#[test]
+fn viewing_a_saved_measurement_never_drops_an_unsaved_one() {
+    let mut bench = Bench::new("view-unsaved");
+    bench.calibration.watched = None;
+    bench.calibration.source = super::Source::File;
+    bench.frame(false, None);
+    let ctx = bench.ctx.clone();
+    bench.calibration.measured_for_test();
+    bench.calibration.name = "Old".into();
+    bench.calibration.save(&ctx, false);
+    bench.until("saved", |c| c.saved);
+    bench.calibration.measured_for_test();
+    let unsaved = bench.calibration.review.as_ref().unwrap().measurement.clone();
+    let path = bench.calibration.entries[0].path.clone();
+    bench.calibration.step = super::Step::Choose;
+
+    bench.calibration.view(&ctx, path.clone());
+    assert!(bench.calibration.ask_view.is_some() && bench.calibration.reading.is_none(), "asked first");
+    bench.frame(false, Some(egui::Key::Escape));
+    assert!(Arc::ptr_eq(&bench.calibration.review.as_ref().unwrap().measurement, &unsaved) && !bench.calibration.saved);
+
+    // Read without having been asked, for instance a measure ending meanwhile: nothing is lost.
+    bench.calibration.read_entry(&ctx, path);
+    bench.until("read", |c| c.saved);
+    assert!(bench.calibration.unsaved());
+    bench.calibration.resume_unsaved();
+    assert!(Arc::ptr_eq(&bench.calibration.review.as_ref().unwrap().measurement, &unsaved) && !bench.calibration.saved);
+}
+
+#[test]
+fn measuring_again_keeps_the_unsaved_measurement_until_it_is_saved() {
+    let mut bench = Bench::new("measure-again");
+    bench.calibration.watched = None;
+    bench.calibration.source = super::Source::File;
+    bench.frame(false, None);
+    let ctx = bench.ctx.clone();
+    bench.calibration.measured_for_test();
+    let first = bench.calibration.review.as_ref().unwrap().measurement.clone();
+    let first_name = bench.calibration.name.clone();
+    bench.calibration.measured_for_test();
+    assert_ne!(bench.calibration.name, first_name, "both can be saved");
+
+    // The new one is saved: the old one is still there.
+    bench.calibration.save(&ctx, false);
+    bench.until("saved", |c| c.saved);
+    assert!(bench.calibration.unsaved());
+    bench.calibration.resume_unsaved();
+    assert!(Arc::ptr_eq(&bench.calibration.review.as_ref().unwrap().measurement, &first));
+    assert_eq!(bench.calibration.name, first_name);
+    bench.calibration.save(&ctx, false);
+    bench.until("saved", |c| c.saved);
+    assert!(!bench.calibration.unsaved());
+    assert_eq!(bench.calibration.entries.len(), 2);
+}
+
+#[test]
+fn a_measurement_made_for_another_project_is_told_before_being_saved() {
+    let mut bench = Bench::new("other-project");
+    bench.calibration.watched = None;
+    bench.calibration.source = super::Source::File;
+    bench.frame(false, None);
+    bench.calibration.measured_for_test();
+    assert_eq!(bench.calibration.made_for_another(), None);
+    // The same file opened again is the same project.
+    bench.calibration.project_replaced();
+    assert_eq!(bench.calibration.made_for_another(), None);
+    let first = bench.project.clone();
+    bench.project = first.with_file_name("elsewhere").join("other.projekt");
+    bench.calibration.project_replaced();
+    bench.frame(false, None);
+    assert_eq!(bench.calibration.made_for_another().as_deref(), Some("show.projekt"));
+    bench.project = first;
+    bench.frame(false, None);
+}

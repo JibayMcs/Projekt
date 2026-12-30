@@ -127,7 +127,7 @@ impl Calibration {
             });
         }
         if let Some(path) = read {
-            self.read_entry(ui.ctx(), path);
+            self.view(ui.ctx(), path);
         }
         self.show_message(ui);
     }
@@ -375,6 +375,7 @@ impl Calibration {
                     Verdict::Insufficient => theme::ERROR_TEXT,
                 };
                 colored(ui, &verdict.text(), color);
+                self.unsaved_notes(ui);
                 ui.add_space(theme::SPACE_S);
                 let percent = |part: f64| format!("{:.0}", part * 100.0);
                 paragraph(ui, &t!("calibration.check.projector", percent = percent(stats.projector_coverage)));
@@ -449,8 +450,8 @@ impl Calibration {
                 if theme::button_primary(ui, !screens.is_empty(), &t!("calibration.next")).clicked() {
                     (self.step, self.message, self.failure, self.stopped) = (Step::Frame, None, None, None);
                 }
-                if self.review.is_some() && !self.saved && ui.button(t!("calibration.choose.unsaved")).clicked() {
-                    self.step = Step::Check;
+                if self.unsaved() && ui.button(t!("calibration.choose.unsaved")).clicked() {
+                    self.resume_unsaved();
                 }
             }
             Step::Frame => {
