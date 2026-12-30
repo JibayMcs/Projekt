@@ -101,6 +101,15 @@ Aucune DLL MinGW n'est necessaire : hors ffmpeg, le programme n'importe que des 
 ffmpeg : les DLL fournies sont celles du build LGPL de BtbN (FFmpeg-Builds). Elles sont liees
 dynamiquement : vous pouvez les remplacer par celles d'une autre version LGPL de FFmpeg 8.1
 (memes numeros de DLL). Le code source de FFmpeg est sur https://ffmpeg.org/.
+
+Profondeur par IA (bouton "Calculer la profondeur" des noeuds Video et Image, ou
+projekt.exe --depth) : le modele et ses bibliotheques ne sont PAS dans ce dossier. Projekt
+propose de les telecharger la premiere fois (environ 85 Mo), apres votre accord, et verifie leur
+empreinte SHA-256. Licences : Depth Anything V2 Small, Apache-2.0 ; ONNX Runtime et son greffon
+WebGPU, MIT ; dxcompiler.dll, LLVM ; D3D12Core.dll, Microsoft DirectX.
+Ces bibliotheques demandent le runtime Visual C++ x64 de Microsoft, absent de certains Windows
+neufs : https://aka.ms/vs/17/release/vc_redist.x64.exe. Le reste de Projekt n'en a pas besoin.
+
 Voir docs/windows-v3.md dans le depot pour les essais effectues et les points restants.
 EOF
 

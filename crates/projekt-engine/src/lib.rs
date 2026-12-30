@@ -37,6 +37,8 @@ pub mod particles3d;
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
 pub mod deform_gpu;
+// Depth estimated from a picture by a neural network, on its own thread.
+pub mod depth_model;
 // Depth cameras without driver: source trait, simulated scene, recordings.
 pub mod depth_source;
 // Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).

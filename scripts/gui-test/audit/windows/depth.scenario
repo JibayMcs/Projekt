@@ -1,0 +1,8 @@
+# Windows: the button of a video node that computes its depth, then the agreement asked before any
+# download (the bench has an empty data folder, and nothing is clicked in the window).
+project scripts/gui-test/audit/fixtures/depth.projekt
+wait 4
+click-node Clip
+check-panel Clip
+click-text Calculer la profondeur
+wait 1.5
