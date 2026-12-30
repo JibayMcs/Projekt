@@ -7,6 +7,9 @@
 //! - the mapping mode (see `mapping::crosses`) shows, on the output, a cross with the same number
 //!   for each point, to put on the real place of the facade.
 //!
+//! With a camera measurement, the points can also be clicked on a photo of the facade (see
+//! `photo`): the same pairs, written the same way.
+//!
 //! In between, [`status`] finds the projector again at each change, and [`shared`] carries the
 //! selection and the lines of the model. The crosses and the lines are drawn by the interface
 //! only: they never reach the engine textures, hence neither NDI, Spout nor an export.
@@ -14,6 +17,8 @@
 //! A heavy model does not stop the interface: it is copied a slice per frame, and a vertex is
 //! looked for on another thread (see [`scene`]).
 
+#[path = "projector_align/photo.rs"]
+mod photo;
 #[path = "projector_align/points.rs"]
 pub mod points;
 #[path = "projector_align/render.rs"]
@@ -121,6 +126,7 @@ struct State {
     grabbed: bool,
     view_rect: Option<Rect>,
     flight_pointer: Option<Pos2>,
+    photo: photo::Mode,
 }
 
 impl State {
@@ -142,6 +148,7 @@ impl State {
             grabbed: false,
             view_rect: None,
             flight_pointer: None,
+            photo: photo::Mode::default(),
         }
     }
 
@@ -165,6 +172,8 @@ fn view_id() -> Id {
 pub struct Window {
     state: Option<State>,
     models: BTreeMap<NodeId, Model>,
+    /// The camera measurements of the project.
+    photos: photo::Library,
     /// Objects of the renders without an engine.
     #[cfg(test)]
     objects: Vec<Rc<Geometry>>,
@@ -257,6 +266,7 @@ impl Window {
             };
         }
         self.follow_models(ctx, env, &shared);
+        self.follow_measurements(ctx);
         let Some(mut state) = self.state.take() else { return errors };
         let model = self.models.get(&state.node);
         let name = env.history.graph().node(state.node).map(|n| n.name.clone()).unwrap_or_default();
@@ -276,7 +286,8 @@ impl Window {
         if state.maximized {
             window = window.fixed_rect(area);
         }
-        window.show(ctx, |ui| Frame { state: &mut state, model, env, shared: &shared, errors: &mut errors }.ui(ui));
+        let library = &mut self.photos;
+        window.show(ctx, |ui| Frame { state: &mut state, model, library, env, shared: &shared, errors: &mut errors }.ui(ui));
         if open {
             self.state = Some(state);
         } else {
@@ -308,6 +319,7 @@ fn projector(env: &mut Env<'_>, node: NodeId) -> Result<NodeId, Option<String>> 
 struct Frame<'a, 'e> {
     state: &'a mut State,
     model: Option<&'a Model>,
+    library: &'a mut photo::Library,
     env: &'a mut Env<'e>,
     shared: &'a Shared,
     errors: &'a mut Vec<String>,
@@ -345,12 +357,17 @@ impl Frame<'_, '_> {
         let side_width = theme::FRAMING_SIDE_WIDTH.min(area.width() / 2.0);
         let left = Rect::from_min_max(area.min, pos2(area.max.x - side_width - theme::GUTTER, area.max.y));
         let side = Rect::from_min_max(pos2(left.max.x + theme::GUTTER, area.min.y), area.max);
-        let hint = ui.painter().layout(t!("projector_align.hint"), FontId::proportional(theme::TEXT_SMALL), theme::TEXT_SOFT, left.width());
+        let hint = if self.photo_on() { t!("projector_align.photo.hint") } else { t!("projector_align.hint") };
+        let hint = ui.painter().layout(hint, FontId::proportional(theme::TEXT_SMALL), theme::TEXT_SOFT, left.width());
         let view = Rect::from_min_max(left.min, pos2(left.max.x, (left.max.y - hint.size().y - theme::SPACE_XS).max(left.min.y)));
         ui.painter().galley(pos2(left.min.x, view.max.y + theme::SPACE_XS), hint, theme::TEXT_SOFT);
         ui.allocate_rect(area, Sense::hover());
 
-        self.view(ui, view, &list, &status, &selected);
+        let (model_view, photo_view) = self.photo_split(view);
+        self.view(ui, model_view, &list, &status, &selected);
+        if let Some(photo_view) = photo_view {
+            self.photo_view(ui, photo_view, &list, &status, &selected);
+        }
 
         let mut side_ui = ui.new_child(UiBuilder::new().max_rect(side));
         let ask = egui::ScrollArea::vertical().id_salt("projector_align_side").show(&mut side_ui, |ui| self.side(ui, &list, unreadable, &status, &selected)).inner;
@@ -649,6 +666,7 @@ impl Frame<'_, '_> {
         if self.model.is_some_and(|m| m.capture.left_out) {
             ui.add(egui::Label::new(RichText::new(t!("projector_align.left_out")).color(theme::WARNING)).wrap());
         }
+        self.photo_section(ui);
         theme::window_section(ui, &t!("projector_align.points"), false);
         if list.is_empty() {
             theme::window_note(ui, &t!("projector_align.empty"));

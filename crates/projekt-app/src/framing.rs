@@ -477,6 +477,11 @@ impl Framing {
         Some(BTreeMap::from([(t.write, values)]))
     }
 
+    /// The project and the screens: where the calibration measurements are, and whose they are.
+    pub fn set_calibration(&mut self, project: Option<&std::path::Path>, screens: &[crate::screens::Screen]) {
+        self.align.set_calibration(project, screens);
+    }
+
     /// Draws the window and applies its changes. Returns the errors to report.
     pub fn show(&mut self, ctx: &Context, mut env: Env<'_>) -> Vec<String> {
         let mut errors = self.align.show(ctx, &mut env);
