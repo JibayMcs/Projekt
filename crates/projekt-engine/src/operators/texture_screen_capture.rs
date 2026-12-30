@@ -1,17 +1,20 @@
 //! `texture.screen_capture`: live image of a screen or a window (docs/dev/td/capture-ecran.md).
 //!
-//! - Capture runs on a dedicated thread (`projekt_video::screen::ScreenCapture`): X11 on Linux,
-//!   DXGI Desktop Duplication and GDI on Windows. The render thread only takes the last frame,
+//! - Capture runs on a dedicated thread (`projekt_video::screen::ScreenCapture`): X11 or the
+//!   desktop portal and PipeWire on Linux, DXGI Desktop Duplication and GDI on Windows. The render thread only takes the last frame,
 //!   without waiting; the thread looks for the source again when it goes away.
 //! - Frames arrive as BGRA and are uploaded as `Bgra8Unorm` (no conversion pass); the raw
 //!   texture is only recreated when the captured size changes. One pass draws it into the
 //!   output (fit, opaque), so the output keeps the node's resolution whatever the source does.
 //! - Region, cursor and rate change without reopening the source; only `source` reopens it.
+//! - Sources of the desktop portal open a system dialog, once per activation: the operator tells
+//!   the capture module when the user turns the node off or changes its source, the only moments
+//!   after which a refused source may be asked again.
 //! - Channels `fps` (frames captured per second) and `connected` (1 while capturing).
 
 use std::sync::Arc;
 
-use projekt_video::screen::{CaptureOptions, CaptureStatus, Region, ScreenCapture, ScreenFrame, platform_note, source_list, source_list_error};
+use projekt_video::screen::{CaptureOptions, CaptureStatus, Region, ScreenCapture, ScreenFrame, allow_portal_again, platform_note, source_list, source_list_error};
 
 use crate::files::{Fit, WGSL_FIT};
 use crate::{Context, OpResult, Operator, Params, Uniforms, header, operator};
@@ -111,7 +114,7 @@ impl ScreenCaptureNode {
     fn status_error(status: &CaptureStatus, source: &str) -> Option<String> {
         let name = source.trim();
         match status {
-            CaptureStatus::Opening | CaptureStatus::Running { .. } => None,
+            CaptureStatus::Opening | CaptureStatus::AwaitingUser | CaptureStatus::Running { .. } => None,
             CaptureStatus::Missing if name.is_empty() => {
                 Some(source_list_error().unwrap_or_else(|| projekt_i18n::t!("node.texture.screen_capture.error.no_screen")))
             }
@@ -129,6 +132,7 @@ impl ScreenCaptureNode {
                 projekt_i18n::t!("node.texture.screen_capture.info.running", source = source, width = width, height = height, fps = measured)
             }
             CaptureStatus::Opening => projekt_i18n::t!("node.texture.screen_capture.info.opening"),
+            CaptureStatus::AwaitingUser => projekt_i18n::t!("node.texture.screen_capture.info.awaiting"),
             _ => {
                 let names: Vec<String> = source_list().iter().map(|s| s.value()).collect();
                 let list = if names.is_empty() { projekt_i18n::t!("node.texture.screen_capture.info.none") } else { names.join(", ") };
@@ -167,7 +171,9 @@ impl Operator for ScreenCaptureNode {
         let output_texture = output.texture.clone();
         if !ctx.params.bool("active") {
             self.capture = None;
-            self.opened = None;
+            if let Some(source) = self.opened.take() {
+                allow_portal_again(&source);
+            }
             self.waiting_source = true;
             self.info = Some(projekt_i18n::t!("node.texture.screen_capture.info.stopped"));
             return Ok(self.finish(&output_texture, false, [0.0, 0.0]));
@@ -175,6 +181,9 @@ impl Operator for ScreenCaptureNode {
         let source = ctx.params.text("source");
         let wanted = options(&ctx.params);
         if self.opened.as_ref() != Some(&source) {
+            if let Some(previous) = self.opened.take() {
+                allow_portal_again(&previous);
+            }
             // Dropping the previous capture stops its thread (within one frame).
             self.capture = Some(ScreenCapture::open(source.clone(), wanted));
             self.opened = Some(source.clone());
@@ -207,7 +216,8 @@ impl Operator for ScreenCaptureNode {
             self.last_output = Some(output_texture);
             return Err(e);
         }
-        self.waiting_source = false;
+        // Nobody may ever answer the dialog: an export must not wait for it.
+        self.waiting_source = status == CaptureStatus::AwaitingUser;
         let Some(raw) = self.raw.as_ref() else {
             return Ok(self.finish(&output_texture, false, channels));
         };
@@ -329,6 +339,20 @@ mod tests {
         assert!(evaluate_until(&mut e, &g, n, &mut t, |e| e.error(n).is_some()));
         assert!(e.error(n).unwrap().contains("5000"), "{:?}", e.error(n));
         screen::remove_virtual_source(name);
+    }
+
+    /// The dialog of the desktop never opens in the tests: the source is refused before it.
+    #[test]
+    fn hidden_system_never_asks_the_desktop() {
+        let Some(mut e) = engine() else { return };
+        screen::set_system_enabled(false);
+        let mut g = History::new(Graph::new());
+        let n = capture_node(&mut g, "portal", W, H);
+        let mut t = 0.0;
+        let refused = evaluate_until(&mut e, &g, n, &mut t, |e| e.error(n).is_some());
+        // Elsewhere than on Linux, `portal` is an unknown source: an error as well.
+        assert!(refused, "{:?}", e.info(n));
+        assert_eq!(channel(&e, n, "connected"), 0.0);
     }
 
     #[test]
