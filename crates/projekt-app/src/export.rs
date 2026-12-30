@@ -16,6 +16,8 @@
 //!   state of particles, feedback or smoothing.
 //! - The output texture is read back with one frame of overlap (the copy of frame `k` is in
 //!   flight while frame `k - 1` is converted) and encoded on the recorder thread.
+//! - The output is written beside its destination and put in place once complete
+//!   ([`StagedOutput`]): a cancelled or failed export changes no existing file.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +28,7 @@ use projekt_graph::{Graph, NodeId, ParamValue, TextureFormat};
 use projekt_i18n::t;
 use projekt_link::TransportSnapshot;
 use projekt_mcp::{MAX_WARMUP, SimulationOptions};
-use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder, png_folder, remove_png_output};
+use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder, StagedOutput};
 
 use crate::simulation::{self, DEFAULT_BPM, LinkSimulation};
 
@@ -47,6 +49,9 @@ pub struct ExportJob {
     /// Simulated Ableton transport, playing from this position (quarter notes).
     pub position: Option<f64>,
     pub codec: Codec,
+    /// True when the user accepted that existing files are replaced (always on the command line).
+    /// See [`StagedOutput::create`].
+    pub replace: bool,
     /// Video bit rate in Mbit/s (0: automatic).
     pub bitrate: f32,
     /// Tempo, simulated Projekt Link slots and warmup (absent: no warmup).
@@ -68,6 +73,7 @@ impl ExportJob {
 /// Result of an export.
 #[derive(Clone, Debug, Default)]
 pub struct ExportReport {
+    /// Where the output is: a PNG sequence may have gone to a new folder.
     pub path: PathBuf,
     pub encoder: String,
     pub frames: u64,
@@ -257,7 +263,7 @@ fn fingerprint(data: &[u8]) -> u64 {
 }
 
 /// Exports `graph` (relative paths from `folder`) as described by `job`. `progress` is called
-/// after each frame; `cancel` set to true stops the export (the partial file is deleted).
+/// after each frame; `cancel` set to true stops the export (what it wrote is deleted).
 pub fn run(
     graph: &Graph,
     folder: Option<&Path>,
@@ -269,6 +275,8 @@ pub fn run(
         return Err(t!("export.error.duration"));
     }
     let output = graph.nodes().find(|n| n.kind == "output.screen").ok_or_else(|| t!("export.error.no_output"))?.id;
+    // Before any rendering: a refused destination is told at once.
+    let staged = StagedOutput::create(&job.output, job.codec, job.replace).map_err(|e| e.to_string())?;
     let players = simulation::players(graph);
     let player = players.first().and_then(|id| graph.node(*id)).map(|n| (n.id, n.name.clone()));
     let bpm = job.simulation.bpm.or_else(|| simulation::scene_tempo(graph)).unwrap_or(DEFAULT_BPM);
@@ -362,10 +370,8 @@ pub fn run(
         evaluate_frame(&mut engine, graph, t, &targets)?;
     }
 
-    // A PNG sequence only removes its own folder when the export created it.
-    let png_created = job.codec == Codec::Png && !png_folder(&job.output).exists();
     let recorder = Recorder::start(EncodeSettings {
-        path: job.output.clone(),
+        path: staged.path().to_path_buf(),
         codec: job.codec,
         width: w.max(2),
         height: h.max(2),
@@ -378,9 +384,9 @@ pub fn run(
     let total = job.frames();
     let mut hashes = Vec::with_capacity(total as usize);
     let mut audio_done: u64 = 0;
+    // The file is closed before `staged` removes it.
     let fail = |recorder: Recorder, e: String| -> String {
         let _ = recorder.finish();
-        let _ = remove_output(&job.output, job.codec, png_created);
         e
     };
     for k in 0..total {
@@ -432,11 +438,14 @@ pub fn run(
     }
     let status = recorder.finish();
     if let Some(e) = status.error {
-        let _ = remove_output(&job.output, job.codec, png_created);
         return Err(e);
     }
+    let published = staged.publish().map_err(|e| e.to_string())?;
+    if published.leftovers > 0 {
+        warnings.push(t!("export.warning.leftovers", path = published.path.display(), count = published.leftovers));
+    }
     Ok(ExportReport {
-        path: job.output.clone(),
+        path: published.path,
         encoder: status.encoder.unwrap_or_default(),
         frames: status.frames,
         width: w,
@@ -457,12 +466,6 @@ fn evaluate_frame(engine: &mut Engine, graph: &Graph, t: f64, targets: &[NodeId]
         let _ = engine.evaluate(graph, t as f32, targets);
     }
     Ok(())
-}
-
-/// Removes the output of a failed or cancelled export. A PNG sequence only loses what it wrote
-/// (see [`remove_png_output`]), so a folder that predates the export survives.
-fn remove_output(path: &Path, codec: Codec, png_created: bool) -> std::io::Result<()> {
-    if codec == Codec::Png { remove_png_output(path, png_created) } else { std::fs::remove_file(path) }
 }
 
 /// Command line arguments of `--export` (after `--export`).
@@ -512,7 +515,7 @@ pub fn parse(args: &[&str]) -> Result<(PathBuf, ExportJob), String> {
     let (width, height) = size.ok_or_else(|| t!("export.cli.error.missing", option = "--size"))?;
     let output = PathBuf::from(output);
     let codec = codec.unwrap_or_else(|| Codec::for_path(&output));
-    Ok((PathBuf::from(project), ExportJob { output, duration, fps, width, height, start, position, codec, bitrate, simulation }))
+    Ok((PathBuf::from(project), ExportJob { output, duration, fps, width, height, start, position, codec, replace: true, bitrate, simulation }))
 }
 
 /// `projekt --export`: reads the project, exports it, prints the progress on standard error.
@@ -633,6 +636,7 @@ mod tests {
                 start: None,
                 position: None,
                 codec: Codec::Auto,
+                replace: false,
                 bitrate: 0.0,
                 simulation: Default::default(),
             };
@@ -690,6 +694,7 @@ mod tests {
                 start: None,
                 position: Some(2.0),
                 codec: Codec::Png,
+                replace: true,
                 bitrate: 0.0,
                 simulation: SimulationOptions { warmup, ..Default::default() },
             };
@@ -725,6 +730,7 @@ mod tests {
             start: None,
             position: Some(4.0),
             codec: Codec::Auto,
+            replace: false,
             bitrate: 0.0,
             simulation: Default::default(),
         };
@@ -739,6 +745,116 @@ mod tests {
             Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => eprintln!("test skipped: {e}"),
             other => panic!("{other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Every file of `folder` and its subfolders, with its content.
+    fn contents(folder: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut out = std::collections::BTreeMap::new();
+        for entry in std::fs::read_dir(folder).unwrap().map(Result::unwrap) {
+            let path = entry.path();
+            if path.is_dir() {
+                out.insert(path.clone(), Vec::new());
+                out.extend(contents(&path));
+            } else {
+                out.insert(path.clone(), std::fs::read(&path).unwrap());
+            }
+        }
+        out
+    }
+
+    /// Files that predate an export, in a fresh folder: an old take of a PNG sequence and an old
+    /// video.
+    fn folder_with_old_files(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("projekt-export-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("take")).unwrap();
+        for (file, data) in [("take/frame_000000.png", "old 0"), ("take/frame_999999.png", "old 999999"), ("take/audio.wav", "old sound"), ("old.mp4", "old video")] {
+            std::fs::write(folder.join(file), data).unwrap();
+        }
+        folder
+    }
+
+    fn small_job(output: PathBuf, codec: Codec) -> ExportJob {
+        ExportJob {
+            output,
+            duration: 1.0,
+            fps: 30,
+            width: 64,
+            height: 36,
+            start: None,
+            position: None,
+            codec,
+            replace: true,
+            bitrate: 0.0,
+            simulation: Default::default(),
+        }
+    }
+
+    /// True (test skipped) when the export failed for want of a GPU, on a machine that says so.
+    fn no_gpu<T>(r: &Result<T, String>) -> bool {
+        std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") && r.is_err()
+    }
+
+    #[test]
+    fn a_cancelled_export_leaves_the_old_files_untouched() {
+        let graph = Graph::from_json(crate::project::DEMO).unwrap();
+        let folder = folder_with_old_files("cancel-old");
+        let before = contents(&folder);
+        for (output, codec) in [("take", Codec::Png), ("old.mp4", Codec::Auto)] {
+            let cancel = AtomicBool::new(false);
+            let r = run(&graph, None, &small_job(folder.join(output), codec), &cancel, &mut |p| {
+                if p.frame == 5 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            });
+            if no_gpu(&r) && r.as_ref().err() != Some(&t!("export.error.cancelled")) {
+                return;
+            }
+            assert_eq!(r.err(), Some(t!("export.error.cancelled")));
+            assert_eq!(contents(&folder), before, "{output}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The encoder fails in the middle (its temporary folder disappears).
+    #[test]
+    fn a_failed_export_leaves_the_old_files_untouched() {
+        let graph = Graph::from_json(crate::project::DEMO).unwrap();
+        let folder = folder_with_old_files("fail-old");
+        let before = contents(&folder);
+        let r = run(&graph, None, &small_job(folder.join("take"), Codec::Png), &AtomicBool::new(false), &mut |p| {
+            if p.frame == 5 {
+                let temporary = std::fs::read_dir(folder.join("take")).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_dir()).unwrap();
+                // The recorder may be writing a frame there at this moment.
+                while std::fs::remove_dir_all(&temporary).is_err() {}
+            }
+        });
+        if no_gpu(&r) {
+            return;
+        }
+        assert!(r.as_ref().is_err_and(|e| e.contains("frame_")), "{r:?}");
+        assert_eq!(contents(&folder), before);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Same result as before for a script: the frames are in the folder asked for. The frames of
+    /// the longer old take stay, and the report says so.
+    #[test]
+    fn an_accepted_replacement_writes_into_the_folder_and_tells_what_remains() {
+        let graph = Graph::from_json(crate::project::DEMO).unwrap();
+        let folder = folder_with_old_files("replace");
+        let mut job = small_job(folder.join("take"), Codec::Png);
+        job.duration = 0.1;
+        let report = match run(&graph, None, &job, &AtomicBool::new(false), &mut |_| {}) {
+            r if no_gpu(&r) => return,
+            r => r.unwrap(),
+        };
+        assert_eq!(report.path, folder.join("take"));
+        assert!(report.warnings.contains(&t!("export.warning.leftovers", path = report.path.display(), count = 2)), "{:?}", report.warnings);
+        assert!(image::open(folder.join("take/frame_000000.png")).is_ok());
+        assert_eq!(std::fs::read(folder.join("take/frame_999999.png")).unwrap(), b"old 999999");
+        assert_eq!(std::fs::read_dir(folder.join("take")).unwrap().count(), 5, "3 frames, 2 old files");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }
