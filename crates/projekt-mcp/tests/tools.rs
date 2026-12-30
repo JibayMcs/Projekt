@@ -644,6 +644,25 @@ async fn create_shader_material() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn create_shader_compute() {
+    let b = bench(false).await;
+    let code = "fn compute(id: vec3<u32>) { textureStore(output, id.xy, vec4<f32>(1.0)); }";
+    let j = json_of(&call(&b, "create_shader", json!({"language": "compute", "code": code})).await);
+    assert_eq!(j["created"], true);
+    assert!(j["error"].is_null(), "{j}");
+    let g = graph(&b).await;
+    let node = &g["nodes"][j["id"].as_u64().unwrap().to_string()];
+    assert_eq!(node["kind"], "texture.compute");
+    assert_eq!(node["params"]["code"], json!({"Text": code}));
+    // The contract is described.
+    let r = json_of(&call(&b, "describe_capabilities", json!({})).await);
+    let help = r["compute_shader"].as_str().expect("contract of the compute shader");
+    for name in ["fn compute(id: vec3<u32>)", "state", "previous", "output", "pass_index", "frame", "channel(i)"] {
+        assert!(help.contains(name), "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn get_errors_reports_per_node() {
     let b = bench(false).await;
     let empty = json_of(&call(&b, "get_errors", json!({})).await);

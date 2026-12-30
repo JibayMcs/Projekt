@@ -57,6 +57,13 @@ const WGSL_PRELUDE: &[&str] = &[
     "u", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "c1", "c2", "a", "b", "smp", "sample_texture", "image",
 ];
 
+/// Names declared by the compute node preamble (`texture.compute`, see `PREAMBLE` in the engine).
+const WGSL_COMPUTE_PRELUDE: &[&str] = &[
+    "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14", "p15", "p16", "c1", "c2",
+    "a", "b", "c", "d", "smp", "sample_texture", "previous", "output", "state", "count", "channels", "channel",
+    "channel_count", "time", "dt", "frame", "resolution", "pass_index", "pass_count", "compute",
+];
+
 /// Names declared by the GLSL node preamble (`texture.glsl`, its `#define` aliases and inputs).
 const GLSL_PRELUDE: &[&str] = &[
     "u", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "c1", "c2", "a", "b", "smp", "iTime", "iResolution", "iDt",
@@ -129,6 +136,7 @@ pub fn popup(ctx: &egui::Context, id: Id, caret: Rect, rows: &[(&str, &str)], se
 pub fn candidates(language: Language) -> Vec<Item> {
     let (keywords, types, functions, prelude) = match language {
         Language::Wgsl => (WGSL_KEYWORDS, WGSL_TYPES, WGSL_FUNCTIONS, WGSL_PRELUDE),
+        Language::WgslCompute => (WGSL_KEYWORDS, WGSL_TYPES, WGSL_FUNCTIONS, WGSL_COMPUTE_PRELUDE),
         Language::Glsl => (GLSL_KEYWORDS, GLSL_TYPES, GLSL_FUNCTIONS, GLSL_PRELUDE),
         Language::Rhai => (RHAI_KEYWORDS, &[][..], RHAI_FUNCTIONS, RHAI_PRELUDE),
     };
@@ -207,6 +215,11 @@ mod tests {
         let p: Vec<&str> = filter(&items, "p").iter().map(|i| i.label).collect();
         assert!(p.contains(&"p1") && p.contains(&"p8"));
         assert!(items.iter().any(|i| i.label == "sample_texture" && i.kind == ItemKind::Variable));
+        let compute = candidates(Language::WgslCompute);
+        for name in ["state", "previous", "output", "pass_index", "frame", "p16", "channel"] {
+            assert!(compute.iter().any(|i| i.label == name && i.kind == ItemKind::Variable), "{name}");
+        }
+        assert!(!compute.iter().any(|i| i.label == "image"));
         let glsl = candidates(Language::Glsl);
         assert!(glsl.iter().any(|i| i.label == "iTime"));
         assert!(!glsl.iter().any(|i| i.label == "smoothstep" && i.kind == ItemKind::Keyword));

@@ -9,6 +9,8 @@ use egui::{Color32, FontId};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     Wgsl,
+    /// WGSL of a compute node: same language, other names in the prelude.
+    WgslCompute,
     Glsl,
     Rhai,
 }
@@ -94,7 +96,7 @@ fn is_wgsl_type(word: &str) -> bool {
 
 fn classify_word(word: &str, lang: Language) -> Kind {
     match lang {
-        Language::Wgsl => {
+        Language::Wgsl | Language::WgslCompute => {
             if WGSL_KEYWORDS.contains(&word) {
                 Kind::Keyword
             } else if is_wgsl_type(word) {

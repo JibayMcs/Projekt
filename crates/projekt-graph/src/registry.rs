@@ -333,6 +333,7 @@ mod tests {
             ("channels.trail", Always),
             ("channels.trigger", Always),
             ("channels.wave", WhenBound(&["frequency", "tempo"])),
+            ("texture.compute", Always),
             ("texture.datamosh", Always),
             ("texture.feedback", Always),
             ("texture.fluid", Always),
