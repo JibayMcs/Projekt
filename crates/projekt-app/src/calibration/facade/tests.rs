@@ -1,5 +1,6 @@
 //! From the simulated facade to the surfaces of the graph, and back after a move.
 
+use std::path::Path;
 use std::sync::OnceLock;
 
 use projekt_graph::surfaces::{MAX_SURFACES, Shape, Surface, apply, parse_surfaces, unit_square_to_quad};
@@ -10,7 +11,7 @@ use super::convert::{Converted, Figure, Frame, Point, Spot, convert};
 use super::drafts::{Drafts, Status};
 use super::place::{self, Item};
 use super::realign::{between, realign};
-use super::search;
+use super::{Facade, search};
 use crate::calibration::measurement::Measurement;
 use crate::mapping::surfaces;
 
@@ -324,4 +325,78 @@ fn makes_the_facade_of_the_interface_test() {
     save(&folder, &site.measure("Avant", 1_780_000_000), true).unwrap();
     save(&folder, &site.projector_moved().measure("Projecteur bouge", 1_780_086_400), true).unwrap();
     save(&folder, &site.projector_moved().camera_moved().measure("Tout bouge", 1_780_090_000), true).unwrap();
+}
+
+/// A window with one shape drawn on the photo and written in the graph of a project never saved.
+fn written_window() -> (Facade, History, NodeId) {
+    let (mut h, _, _) = show();
+    let mut facade = Facade::default();
+    let key = facade.drafts.draw(corners(OPENINGS[0]).map(|[x, y]| Site::new(0.0).seen(x, y)), &[]);
+    let d = facade.drafts.get_mut(key).unwrap();
+    d.converted = Some((d.revision, convert(&flat().map, &d.figure)));
+    let target = facade.target(&h, &|_| None);
+    facade.place(&mut h, &target);
+    let node = facade.drafts.list[0].linked.as_ref().unwrap().node;
+    (facade, h, node)
+}
+
+/// Another document with the same node and surface ids, holding its own surface.
+fn foreign(node: NodeId) -> History {
+    let (mut h, _, output) = show();
+    let shape = Item { name: "Foreign".into(), target: None, shape: Shape::Quad, cols: 3, rows: 3, points: vec![[0.6, 0.6], [0.7, 0.6], [0.7, 0.7], [0.6, 0.7]] };
+    assert_eq!(place::write(&mut h, output, None, &[shape]).unwrap().0, node);
+    h
+}
+
+#[test]
+fn a_link_of_a_replaced_document_never_corrects_a_surface_of_the_new_one() {
+    // Opened from a project never saved, then "new project" from such a project.
+    for path in [Some(Path::new("/nowhere/other.projekt")), None] {
+        // In the graph and unchanged, in the graph and changed since, and refused from the photo.
+        for (changed, refused) in [(false, false), (true, false), (true, true)] {
+            let (mut facade, _, node) = written_window();
+            let key = facade.drafts.list[0].key;
+            facade.drafts.list[0].changed = changed;
+            if refused {
+                facade.drafts.reject(&[key].into());
+            }
+            let mut h = foreign(node);
+            let kept = surfaces::read(h.graph(), node).unwrap();
+            facade.document_replaced();
+            if facade.project.as_deref() != path {
+                facade.change_project(path);
+            }
+            facade.drafts.take_back();
+            // Nothing that was not written is lost.
+            assert_eq!(facade.drafts.list.len(), usize::from(changed));
+            let target = facade.target(&h, &|_| None);
+            assert_eq!(target.node, Some(node));
+            assert!(facade.plan(&target).corrected.is_empty());
+            facade.place(&mut h, &target);
+            assert_eq!(surfaces::read(h.graph(), node).unwrap()[..1], kept[..]);
+        }
+    }
+}
+
+#[test]
+fn saving_under_a_name_keeps_the_links() {
+    let (mut facade, _, node) = written_window();
+    let linked = facade.drafts.list[0].linked.clone();
+    for path in ["/nowhere/first.projekt", "/elsewhere/copy.projekt"] {
+        facade.change_project(Some(Path::new(path)));
+        assert_eq!(facade.drafts.list[0].linked, linked);
+        assert_eq!(facade.goal.node, Some(node));
+    }
+}
+
+#[test]
+fn a_shape_whose_writing_was_undone_is_not_lost_with_the_document() {
+    let (mut facade, mut h, _) = written_window();
+    facade.check_links(&h);
+    assert!(!facade.drafts.list[0].changed);
+    h.undo().unwrap();
+    facade.check_links(&h);
+    facade.document_replaced();
+    assert_eq!(facade.drafts.list.len(), 1);
+    assert_eq!(facade.drafts.list[0].linked, None);
 }
