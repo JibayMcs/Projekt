@@ -3236,6 +3236,14 @@ impl App {
         }
         if let Some(e) = self.engine.error(n) {
             diagnostic(ui, &projekt_i18n::t!("panel.params.error"), e, theme::ERROR, theme::ERROR_TEXT);
+            // Only for a model that is not installed: the button is under the error, above the settings.
+            if node.kind == "texture.depth_estimate" && crate::depth_window::is_missing_error(e) {
+                let label = format!("{} {}", egui_phosphor::regular::DOWNLOAD_SIMPLE, projekt_i18n::t!("node.texture.depth_estimate.install.button"));
+                if ui.button(label).clicked() {
+                    self.depth_window.show_install();
+                }
+                ui.add_space(theme::PARAM_ROW_GAP);
+            }
         }
         if let Some(i) = self.engine.info(n) {
             ui.add(egui::Label::new(egui::RichText::new(i).color(theme::TEXT_SOFT)).wrap());
@@ -3531,13 +3539,6 @@ impl App {
                         if ui.button(label).on_hover_text(projekt_i18n::t!("subtitles.editor.open_tooltip")).clicked() {
                             let env = self.subtitles_env(n);
                             self.subtitles.open(n, &env);
-                        }
-                        ui.add_space(theme::PARAM_ROW_GAP);
-                    }
-                    if node.kind == "texture.depth_estimate" && p.id == "accelerator" && self.engine.error(n).is_some() {
-                        let label = format!("{} {}", egui_phosphor::regular::DOWNLOAD_SIMPLE, projekt_i18n::t!("node.texture.depth_estimate.install.button"));
-                        if ui.button(label).clicked() {
-                            self.depth_window.show_install();
                         }
                         ui.add_space(theme::PARAM_ROW_GAP);
                     }

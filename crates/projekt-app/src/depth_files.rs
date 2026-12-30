@@ -20,7 +20,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use projekt_engine::depth_model::DepthFiles;
@@ -302,23 +302,59 @@ pub fn fetch(url: &str, from: u64) -> Result<Body, String> {
     Ok(Body { from: if resumed { from } else { 0 }, reader: Box::new(response.into_body().into_reader()) })
 }
 
+/// Identity of a file: inode and change time on Unix (the change time moves at every write, even
+/// when a date is put back by hand, and a replaced file has another inode). Zero elsewhere.
+type Identity = (u64, i64, i64);
+
 /// What a file looked like when it was read in full and matched its SHA-256.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Stamp {
     size: u64,
     modified: SystemTime,
+    identity: Identity,
     sha256: &'static str,
 }
+
+#[cfg(unix)]
+fn identity(meta: &fs::Metadata) -> Identity {
+    use std::os::unix::fs::MetadataExt;
+    (meta.ino(), meta.ctime(), meta.ctime_nsec())
+}
+
+#[cfg(not(unix))]
+fn identity(_: &fs::Metadata) -> Identity {
+    (0, 0, 0)
+}
+
+/// Checks made in this process, by path. Every store opened by [`Store::open`] shares them, so the
+/// model and the libraries are read in full once per process, not at each loading.
+type Verified = Arc<Mutex<HashMap<PathBuf, Stamp>>>;
+
+static VERIFIED: LazyLock<Verified> = LazyLock::new(Verified::default);
 
 /// The installed files.
 #[derive(Clone, Debug)]
 pub struct Store {
     pub folder: PathBuf,
     pub packages: &'static [Package],
-    /// Files checked in this process, by path, shared by the clones of the store. A file is read
-    /// again only when its size or date changed: the model alone weighs about 150 MB.
-    verified: Arc<Mutex<HashMap<PathBuf, Stamp>>>,
+    /// Shared by the clones of the store and by the stores of [`Store::open`]. A file is read
+    /// again only when its size, date, inode or change time changed. A test gives its own.
+    verified: Verified,
 }
+
+// Files read in full by this thread, counted by the tests only.
+#[cfg(test)]
+thread_local! {
+    static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn count_read() {
+    READS.with(|r| r.set(r.get() + 1));
+}
+
+#[cfg(not(test))]
+fn count_read() {}
 
 fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Relaxed) { Err(t!("depth.error.cancelled")) } else { Ok(()) }
@@ -333,6 +369,7 @@ fn read_exact(path: &Path, size: u64, sha256: &str) -> Option<Vec<u8>> {
     if fs::metadata(path).ok().filter(|m| m.is_file())?.len() != size {
         return None;
     }
+    count_read();
     // `take`: whatever happens to the file meanwhile, no more than announced.
     let mut bytes = Vec::with_capacity(size as usize);
     File::open(path).ok()?.take(size + 1).read_to_end(&mut bytes).ok()?;
@@ -415,7 +452,12 @@ impl Store {
             Some(f) => PathBuf::from(f),
             None => dirs::data_local_dir().ok_or_else(|| t!("depth.files.error.folder"))?.join("projekt").join("depth"),
         };
-        Ok(Self { folder, packages: packages(), verified: Arc::default() })
+        Ok(Self::at(folder, packages(), VERIFIED.clone()))
+    }
+
+    /// A store on `folder`, with these packages, that records its checks in `verified`.
+    fn at(folder: PathBuf, packages: &'static [Package], verified: Verified) -> Self {
+        Self { folder, packages, verified }
     }
 
     fn verified(&self) -> MutexGuard<'_, HashMap<PathBuf, Stamp>> {
@@ -423,10 +465,10 @@ impl Store {
     }
 
     /// True if the file is the expected one. Read in full only if it was never checked, or if its
-    /// size or date changed since it was.
+    /// size, date, inode or change time changed since it was.
     fn valid(&self, e: &Entry) -> bool {
         let path = self.folder.join(e.target);
-        let stamp = fs::metadata(&path).ok().filter(|m| m.is_file()).and_then(|m| Some(Stamp { size: m.len(), modified: m.modified().ok()?, sha256: e.sha256 }));
+        let stamp = fs::metadata(&path).ok().filter(|m| m.is_file()).and_then(|m| Some(Stamp { size: m.len(), modified: m.modified().ok()?, identity: identity(&m), sha256: e.sha256 }));
         let Some(stamp) = stamp else {
             self.verified().remove(&path);
             return false;
@@ -701,34 +743,67 @@ pub(crate) mod tests {
         assert_eq!(s.store.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["run.tgz"]);
     }
 
+    /// Files read in full by this thread so far.
+    fn reads() -> usize {
+        READS.with(std::cell::Cell::get)
+    }
+
     #[test]
-    fn a_file_is_read_again_only_when_its_size_or_date_changed() {
+    fn a_changed_file_is_read_again_and_an_unchanged_one_is_not() {
         let s = setup("stamps");
         s.store.download(&|u, f| s.serve(u, f), &GO, &mut |_, _| ()).unwrap();
         assert!(s.store.missing().is_empty());
         let model = s.store.folder.join("model/m.onnx");
         let date = fs::metadata(&model).unwrap().modified().unwrap();
-        // Same size and same date, other bytes: the file is not read again, so it still passes.
         let mut altered = s.body(s.store.packages[2].url).to_vec();
         altered[0] ^= 1;
-        fs::write(&model, &altered).unwrap();
-        File::options().write(true).open(&model).unwrap().set_modified(date).unwrap();
-        assert!(s.store.missing().is_empty(), "an unchanged stamp must not be read again");
-        // Another date: the file is read again, and refused.
-        File::options().write(true).open(&model).unwrap().set_modified(date + Duration::from_secs(60)).unwrap();
-        assert_eq!(s.store.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["model.onnx"]);
+        // Same size, and the date put back by hand (a restored backup): the change time still
+        // shows that the file was written, so it is read again and refused.
+        #[cfg(unix)]
+        {
+            fs::write(&model, &altered).unwrap();
+            File::options().write(true).open(&model).unwrap().set_modified(date).unwrap();
+            assert_eq!(s.store.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["model.onnx"]);
+        }
         // Back to the right bytes, with a new date: checked again, and accepted again.
         fs::write(&model, s.body(s.store.packages[2].url)).unwrap();
         File::options().write(true).open(&model).unwrap().set_modified(date + Duration::from_secs(120)).unwrap();
         assert!(s.store.missing().is_empty());
-        // A clone of the store shares what has been checked.
+        // Nothing changed: nothing is read again, by this store or by a clone of it.
         let other = s.store.clone();
-        fs::write(&model, &altered).unwrap();
-        File::options().write(true).open(&model).unwrap().set_modified(date + Duration::from_secs(120)).unwrap();
-        assert!(other.missing().is_empty());
+        let before = reads();
+        assert!(s.store.missing().is_empty() && other.missing().is_empty());
+        assert_eq!(reads(), before, "an unchanged file must not be read again");
         // A file that is gone is missing, and not kept as verified.
         fs::remove_file(&model).unwrap();
         assert_eq!(s.store.missing().len(), 1);
+    }
+
+    #[test]
+    fn two_stores_opened_on_the_same_folder_do_not_read_an_unchanged_file_again() {
+        let s = setup("shared");
+        s.store.download(&|u, f| s.serve(u, f), &GO, &mut |_, _| ()).unwrap();
+        // What `Store::open` gives, for a folder: the process-wide checks.
+        let (folder, packages) = (s.store.folder.clone(), s.store.packages);
+        let first = Store::at(folder.clone(), packages, VERIFIED.clone());
+        let second = Store::at(folder.clone(), packages, VERIFIED.clone());
+        let before = reads();
+        assert!(first.missing().is_empty());
+        assert_eq!(reads() - before, 3, "the first store reads every file once");
+        let before = reads();
+        assert!(second.missing().is_empty());
+        assert_eq!(reads(), before, "the second store must not read what the first one checked");
+        // One file rewritten with the same size: only that file is read again, and refused.
+        fs::write(folder.join("run/run.so"), b"RUNTIME").unwrap();
+        let before = reads();
+        assert_eq!(second.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["run.tgz"]);
+        assert_eq!(reads() - before, 1);
+        // A file replaced by another one, then removed: both seen by the next store.
+        fs::write(folder.join("model/replacement.tmp"), s.body(packages[2].url)).unwrap();
+        fs::rename(folder.join("model/replacement.tmp"), folder.join("model/m.onnx")).unwrap();
+        fs::remove_file(folder.join("gpu/plug.so")).unwrap();
+        let third = Store::at(folder.clone(), packages, VERIFIED.clone());
+        assert_eq!(third.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["run.tgz", "plug.whl"]);
     }
 
     #[test]
