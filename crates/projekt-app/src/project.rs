@@ -285,7 +285,7 @@ enum Owner {
     /// Still running: its draft is none of our business.
     Alive,
     /// Ended. Its lock is held while its draft is handled.
-    Dead(Option<std::fs::File>),
+    Dead(Option<instance_lock::Held>),
     /// Cannot tell: the draft is offered but never deleted.
     Unknown,
 }
@@ -314,7 +314,7 @@ pub struct SceneDrafts {
     /// Distinguishes the files of this run.
     run: String,
     /// Lock of this run, taken before its first draft.
-    lock: Option<std::fs::File>,
+    lock: Option<instance_lock::Held>,
     own: Option<OwnDraft>,
     /// The notice about the drafts kept beyond the limit was given (once per run).
     kept_notice: bool,
@@ -662,7 +662,7 @@ fn write_session_copy(copy: &Path, content: &str, path: Option<&Path>) -> Result
 
 /// Removes a session copy and the files next to it, then its lock, held by `lock`. Nothing else
 /// goes if the copy itself cannot be removed.
-fn remove_session_copy(copy: &Path, lock: Option<std::fs::File>) {
+fn remove_session_copy(copy: &Path, lock: Option<instance_lock::Held>) {
     if let Err(e) = std::fs::remove_file(copy)
         && e.kind() != std::io::ErrorKind::NotFound
     {
@@ -679,10 +679,10 @@ fn remove_session_copy(copy: &Path, lock: Option<std::fs::File>) {
 /// Who the session files of the configuration folder (`autosave.projekt`, `path.txt`) belong to.
 enum Session {
     /// This instance; the lock is held once claimed (see [`Configuration::claim_session`]).
-    Owned(#[expect(dead_code, reason = "held, never read")] Option<std::fs::File>),
+    Owned(#[expect(dead_code, reason = "held, never read")] Option<instance_lock::Held>),
     /// Another running instance, maybe: they are never written, and this instance keeps its
     /// automatic copy in a file of its own, with a lock which tells the others that it runs.
-    Elsewhere { copy: PathBuf, lock: Option<std::fs::File> },
+    Elsewhere { copy: PathBuf, lock: Option<instance_lock::Held> },
 }
 
 /// Projekt configuration folder.
