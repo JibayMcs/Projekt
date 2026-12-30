@@ -460,6 +460,12 @@ impl DepthWindow {
                 }
             });
             ui.end_row();
+            if let Some(source) = &self.source {
+                ui.label("");
+                let note = if depth::is_picture(&source.file) { t!("depth.window.size_note_picture") } else { t!("depth.window.size_note_video") };
+                ui.weak(note);
+                ui.end_row();
+            }
             if video {
                 ui.label(t!("depth.window.smoothing"));
                 let off = t!("depth.window.smoothing_off");

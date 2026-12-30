@@ -15,11 +15,13 @@
 //!
 //! Every function blocks: always from a background thread.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use projekt_engine::depth_model::DepthFiles;
 use projekt_i18n::t;
@@ -283,7 +285,7 @@ pub fn fetch(url: &str, from: u64) -> Result<Body, String> {
         .https_only(true)
         .timeout_connect(Some(DELAY))
         .timeout_recv_response(Some(DELAY))
-        // A frozen connection ends one day; the user cancels long before.
+        // A frozen connection ends after an hour; the user cancels long before.
         .timeout_recv_body(Some(Duration::from_secs(3600)))
         .build()
         .into();
@@ -300,11 +302,22 @@ pub fn fetch(url: &str, from: u64) -> Result<Body, String> {
     Ok(Body { from: if resumed { from } else { 0 }, reader: Box::new(response.into_body().into_reader()) })
 }
 
+/// What a file looked like when it was read in full and matched its SHA-256.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stamp {
+    size: u64,
+    modified: SystemTime,
+    sha256: &'static str,
+}
+
 /// The installed files.
 #[derive(Clone, Debug)]
 pub struct Store {
     pub folder: PathBuf,
     pub packages: &'static [Package],
+    /// Files checked in this process, by path, shared by the clones of the store. A file is read
+    /// again only when its size or date changed: the model alone weighs about 150 MB.
+    verified: Arc<Mutex<HashMap<PathBuf, Stamp>>>,
 }
 
 fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
@@ -402,11 +415,35 @@ impl Store {
             Some(f) => PathBuf::from(f),
             None => dirs::data_local_dir().ok_or_else(|| t!("depth.files.error.folder"))?.join("projekt").join("depth"),
         };
-        Ok(Self { folder, packages: packages() })
+        Ok(Self { folder, packages: packages(), verified: Arc::default() })
     }
 
+    fn verified(&self) -> MutexGuard<'_, HashMap<PathBuf, Stamp>> {
+        self.verified.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// True if the file is the expected one. Read in full only if it was never checked, or if its
+    /// size or date changed since it was.
     fn valid(&self, e: &Entry) -> bool {
-        read_exact(&self.folder.join(e.target), e.size, e.sha256).is_some()
+        let path = self.folder.join(e.target);
+        let stamp = fs::metadata(&path).ok().filter(|m| m.is_file()).and_then(|m| Some(Stamp { size: m.len(), modified: m.modified().ok()?, sha256: e.sha256 }));
+        let Some(stamp) = stamp else {
+            self.verified().remove(&path);
+            return false;
+        };
+        if self.verified().get(&path) == Some(&stamp) {
+            return true;
+        }
+        // Read without the lock held. The date is taken before the content: a change in between
+        // leaves an older stamp, so the next check reads the file again.
+        let ok = read_exact(&path, e.size, e.sha256).is_some();
+        let mut verified = self.verified();
+        if ok {
+            verified.insert(path, stamp);
+        } else {
+            verified.remove(&path);
+        }
+        ok
     }
 
     /// Packages with a file that is missing or damaged. Reads every file.
@@ -618,7 +655,8 @@ pub(crate) mod tests {
             package("model.onnx", Format::Plain, &c, vec![file(Role::Model, "", "model/m.onnx", &c)]),
         ];
         let bodies = packages.iter().map(|p| p.url).zip([a, b, c]).collect();
-        Setup { store: Store { folder: root.join("store"), packages: Box::leak(packages.into_boxed_slice()) }, root, bodies }
+        let store = Store { folder: root.join("store"), packages: Box::leak(packages.into_boxed_slice()), verified: Arc::default() };
+        Setup { store, root, bodies }
     }
 
     impl Setup {
@@ -661,6 +699,36 @@ pub(crate) mod tests {
         fs::write(s.store.folder.join("run/run.so"), b"RUNTIME").unwrap();
         assert!(s.store.files().is_err());
         assert_eq!(s.store.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["run.tgz"]);
+    }
+
+    #[test]
+    fn a_file_is_read_again_only_when_its_size_or_date_changed() {
+        let s = setup("stamps");
+        s.store.download(&|u, f| s.serve(u, f), &GO, &mut |_, _| ()).unwrap();
+        assert!(s.store.missing().is_empty());
+        let model = s.store.folder.join("model/m.onnx");
+        let date = fs::metadata(&model).unwrap().modified().unwrap();
+        // Same size and same date, other bytes: the file is not read again, so it still passes.
+        let mut altered = s.body(s.store.packages[2].url).to_vec();
+        altered[0] ^= 1;
+        fs::write(&model, &altered).unwrap();
+        File::options().write(true).open(&model).unwrap().set_modified(date).unwrap();
+        assert!(s.store.missing().is_empty(), "an unchanged stamp must not be read again");
+        // Another date: the file is read again, and refused.
+        File::options().write(true).open(&model).unwrap().set_modified(date + Duration::from_secs(60)).unwrap();
+        assert_eq!(s.store.missing().iter().map(|p| p.name).collect::<Vec<_>>(), ["model.onnx"]);
+        // Back to the right bytes, with a new date: checked again, and accepted again.
+        fs::write(&model, s.body(s.store.packages[2].url)).unwrap();
+        File::options().write(true).open(&model).unwrap().set_modified(date + Duration::from_secs(120)).unwrap();
+        assert!(s.store.missing().is_empty());
+        // A clone of the store shares what has been checked.
+        let other = s.store.clone();
+        fs::write(&model, &altered).unwrap();
+        File::options().write(true).open(&model).unwrap().set_modified(date + Duration::from_secs(120)).unwrap();
+        assert!(other.missing().is_empty());
+        // A file that is gone is missing, and not kept as verified.
+        fs::remove_file(&model).unwrap();
+        assert_eq!(s.store.missing().len(), 1);
     }
 
     #[test]
