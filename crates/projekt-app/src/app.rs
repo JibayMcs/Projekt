@@ -5041,6 +5041,7 @@ impl eframe::App for App {
             }
             let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
             let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
+            self.framing.set_calibration(self.project.path.as_deref(), &self.screens);
             for e in self.framing.show(&ctx, env) {
                 self.report(e);
             }

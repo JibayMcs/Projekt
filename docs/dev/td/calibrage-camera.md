@@ -92,6 +92,53 @@ L'interface ne promet donc aucun modèle et renvoie au QR code si le choix n'app
 envoyée au serveur du téléphone et par une caméra virtuelle, puis les deux cartes sont comparées. Les
 scénarios `calibration-*` de l'audit jouent l'assistant à l'écran.
 
+## Placer les points du calage 3D sur la photo
+
+La fenêtre du calage 3D (`calage-3d.md`) propose « Placer sur la photo » quand le dossier du projet
+contient une mesure de la sortie : on choisit un sommet sur le modèle, puis on clique le même endroit
+sur la photo de la façade. La mesure donne le pixel du projecteur, et la paire est écrite dans
+`channels.projector_align` comme une croix placée à la souris : les deux méthodes se mélangent et se
+corrigent. Tout est dans `projekt-app/src/projector_align/photo.rs`.
+
+- **Mesures proposées** : celles dont l'écran est celui d'une sortie qui montre le Rendu 3D. Sans
+  écran choisi sur la sortie (ou écran débranché), toutes. La plus récente d'abord. Liste relue toutes
+  les 2 s et fichier lu dans un fil à part.
+- **Gestes** : un appui sur un repère le saisit, ailleurs il place le point choisi (sinon le premier à
+  placer) ; l'écriture a lieu au relâchement, en une annulation. Loupe sous le pointeur avec le pixel
+  du projecteur lu, molette pour zoomer, glisser au clic droit pour déplacer la photo.
+- **Refus** : endroit non éclairé, trop éclairé, contradictoire, trop peu mesuré ou hors de l'image
+  du projecteur. Rien n'est écrit et la raison est affichée.
+- **Résolution** : les places sont en parts de l'image ; une mesure d'une autre taille que celle du
+  nœud est dite, et des proportions différentes sont un avertissement.
+- **Mesure périmée** : un projecteur ou une caméra déplacés depuis ne se détectent pas. La date et
+  l'âge de la mesure sont affichés, avec le conseil de la refaire.
+
+### Erreur mesurée de bout en bout
+
+Test `framing::projector_align::photo::tests` : bâtiment simulé à trois profondeurs, projecteur
+1280 x 720 et caméra 960 x 540 de poses connues, motifs décodés par le vrai décodeur, mesure écrite puis
+relue. Trois points sont placés à la souris sur la façade (position exacte), cinq cliqués sur la photo,
+au point d'écran près comme avec une souris.
+
+| Grandeur | Valeur |
+|---|---|
+| erreur d'un point cliqué sur la photo, au plus | 1,4 px de projecteur |
+| erreur moyenne du calage | 0,48 px |
+| écart du projecteur trouvé au vrai, sur les sommets, au plus | 0,96 px |
+| angles trouvés (vrais : 18 et 4 degrés) | 18,5 et 4,2 degrés |
+| champ trouvé (vrai : 38 degrés) | 36,9 degrés |
+| position (distance réelle : 7) | 0,24 d'écart |
+
+Le champ et la distance se compensent en partie, les sommets étant peu étagés en profondeur : les
+points tombent juste, la pose elle-même est moins sûre.
+
+### Limite : les bords de relief
+
+Sur le bord d'un élément en saillie, la caméra voit deux surfaces, et le décodeur écarte une bande
+d'environ 6 pixels de caméra de part et d'autre : le coin exact est refusé. Choisir des sommets à plat
+(coins de fenêtres, détails de la façade) ou des coins qui se détachent sur le vide, ou placer ce point
+à la souris. Un clic décalé vers l'intérieur jusqu'à être accepté fausse le point d'autant.
+
 ## Utilisation du calcul
 
 ```rust
