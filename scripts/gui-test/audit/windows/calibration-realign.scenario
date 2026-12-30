@@ -1,0 +1,72 @@
+# Windows: surfaces placed back after the projector of the simulated facade moved, then after the
+# phone moved too, with four points of the facade shown on both photos.
+project scripts/gui-test/audit/windows/facade/show.projekt
+wait 4
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+scroll W/2 H/2 20
+wait 1
+click-text Voir | 1
+wait 1
+click-text Poser les surfaces
+wait 4
+click-text Tout garder
+wait 1
+click-text Poser les surfaces (6)
+wait 1
+check-text 6 surface(s) écrite(s)
+click-text Avant
+wait 0.5
+click-text Projecteur bouge
+wait 4
+click-text Tout refuser
+wait 1
+scroll W/2+350 H/2+100 30
+wait 1
+click-text Replacer les surfaces
+wait 1
+click-text Choisissez la mesure
+wait 0.5
+click-text Avant | -1
+wait 2
+click-text Replacer sur la photo
+wait 2
+check-text 6 surface(s) replacée(s)
+click-text Corriger les surfaces (6)
+wait 1
+check-text 6 surface(s) écrite(s)
+scroll W/2+350 H/2+100 -30
+wait 0.5
+click-text Projecteur bouge
+wait 0.5
+click-text Tout bouge
+wait 4
+click-text Tout refuser
+wait 1
+scroll W/2+350 H/2+100 30
+wait 1
+click-text Replacer les surfaces
+wait 1
+click-text Choisissez la mesure
+wait 0.5
+click-text Projecteur bouge
+wait 2
+click-text Il a bougé aussi
+wait 1
+# The same corners of the openings on both photos (same size on both screens).
+click W/2-640+92 H/2-360+291
+click W/2-640+551 H/2-360+295
+click W/2-640+380 H/2-360+302
+click W/2-640+833 H/2-360+297
+click W/2-640+328 H/2-360+474
+click W/2-640+777 H/2-360+468
+click W/2-640+95 H/2-360+458
+click W/2-640+555 H/2-360+451
+wait 1
+click-text Replacer sur la photo
+wait 2
+check-text 6 surface(s) replacée(s)
+click-text Corriger les surfaces (6)
+wait 1
+check-text 6 surface(s) écrite(s)

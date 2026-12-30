@@ -10,6 +10,7 @@
 //! All the slow work is done by threads: the window only reads their news.
 
 pub mod bench;
+pub mod facade;
 pub mod film;
 pub mod live;
 pub mod measurement;
@@ -208,6 +209,8 @@ pub struct Calibration {
     recovery: Option<Receiver<String>>,
     /// Temporary networks being removed.
     leaving: Vec<JoinHandle<()>>,
+    /// Surfaces placed on the photo of a measurement.
+    pub facade: facade::Facade,
 }
 
 impl Drop for Calibration {
@@ -261,6 +264,7 @@ impl Calibration {
             folder: None,
             entries: Vec::new(),
             leaving: Vec::new(),
+            facade: facade::Facade::default(),
         }
     }
 
