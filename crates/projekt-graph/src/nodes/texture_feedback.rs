@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("texture.feedback", "texture")
+    NodeKindDef::new("texture.feedback", "texture").stateful()
         .with_input("input", PortType::Texture)
         .with_output("output", PortType::Texture)
         // Id of the target node (0 = none: previous image of its own input).

@@ -73,6 +73,18 @@ Ce qu'offre `NodeKindDef` :
 Types de valeurs : `Float`, `Int`, `Bool`, `Vec2`, `Vec3`, `Color` (RGBA linéaire), `Points` (liste de points `[x, y]` normalisés, origine en haut à gauche ; `max_points` limite leur nombre),
 `Text`.
 
+### Nœud à état : `.stateful()`
+
+Si le résultat dépend des images précédentes (rétroaction, lissage, compteur, simulation), la
+définition le dit : un rendu hors ligne (`--snapshot`, `--export`) préchauffe alors la scène.
+Rien à ajouter ailleurs dans l'application.
+
+- `.stateful()` : toujours ;
+- `.stateful_when_bound(&["frequency"])` : seulement si l'un de ces paramètres est lié ;
+- `.stateful_when_positive("fade")` : seulement si le paramètre est lié ou supérieur à zéro.
+
+Ajoutez aussi la ligne du nœud au test `stateful_kinds` (`crates/projekt-graph/src/registry.rs`).
+
 `.structural()` est réservé aux nœuds qui organisent le graphe sans calcul (composant,
 entrée et sortie de composant) : ils n'ont pas d'opérateur et ne sont jamais évalués.
 

@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("texture.datamosh", "texture")
+    NodeKindDef::new("texture.datamosh", "texture").stateful()
         .with_input("input", PortType::Texture)
         // Codec vectors (`motion` output of the Video node). Without a link, the motion is
         // estimated on the GPU between the current and the previous image.

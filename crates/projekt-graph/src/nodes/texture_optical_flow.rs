@@ -9,7 +9,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("texture.optical_flow", "texture")
+    NodeKindDef::new("texture.optical_flow", "texture").stateful()
         .with_input("input", PortType::Texture)
         .with_output("flow", PortType::Texture)
         .with_output("preview", PortType::Texture)

@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.switch", "channels")
+    NodeKindDef::new("channels.switch", "channels").stateful_when_positive("fade")
         .with_optional_input("input_0", PortType::Channels)
         .with_optional_input("input_1", PortType::Channels)
         .with_optional_input("input_2", PortType::Channels)
