@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use projekt_graph::{Graph, ParamValue};
 use projekt_i18n::t;
-use projekt_video::export::{Codec, finish_live, png_destination, png_folder};
+use projekt_video::export::{Codec, png_destination, png_folder};
 
 use crate::export::{ExportJob, ExportReport, Progress};
 use crate::file_dialogs::{self, Outcome, Pending, Request};
@@ -58,7 +58,7 @@ impl Conflict {
 }
 
 /// Longest wait, when the application closes, for the live recordings to be written.
-const CLOSE_RECORDINGS: Duration = Duration::from_secs(10);
+pub const CLOSE_RECORDINGS: Duration = Duration::from_secs(10);
 /// Longest wait, when the application closes, for the export to stop and clean up.
 const CLOSE_EXPORT: Duration = Duration::from_secs(5);
 
@@ -82,14 +82,14 @@ pub struct ExportWindow {
     conflict: Option<Conflict>,
 }
 
-/// The window lives as long as the application: a running export is cancelled (its temporary
-/// files go), and the live recordings get the time to close their files.
+/// A running export is cancelled (its temporary files go). The live recordings are not touched
+/// here: they are closed when the application closes (see `finish_live`), not when this window
+/// goes, since other recordings share the same list.
 impl Drop for ExportWindow {
     fn drop(&mut self) {
         if let Some(r) = &self.running {
             r.cancel.store(true, Ordering::Relaxed);
         }
-        finish_live(CLOSE_RECORDINGS);
         if let Some(r) = &self.running {
             let _ = r.result.recv_timeout(CLOSE_EXPORT);
         }

@@ -99,6 +99,20 @@ impl Project {
         self.revision_auto = self.history.graph().revision();
         Ok(())
     }
+
+    /// Session copy after "Do not save": the refused changes must not come back at the next launch.
+    /// It holds what the file holds, or an empty session when the document was never saved.
+    pub fn write_discarded_autosave(&self, config: &Configuration) -> Result<(), String> {
+        let saved = self
+            .path
+            .as_deref()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .filter(|text| Graph::from_json(text).is_ok())
+            .unwrap_or_else(|| Graph::new().to_json());
+        write(&config.autosave(), &saved)?;
+        config.remember_path(self.path.as_deref());
+        Ok(())
+    }
 }
 
 /// Do both graphs hold the same work? Revision and id counters are ignored.
@@ -246,6 +260,8 @@ pub struct SceneDrafts {
     /// Distinguishes the files of this run.
     run: String,
     own: Option<OwnDraft>,
+    /// The notice about the drafts kept beyond the limit was given (once per run).
+    kept_notice: bool,
 }
 
 impl SceneDrafts {
@@ -253,23 +269,23 @@ impl SceneDrafts {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
         let run = format!("{now}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed));
-        Self { folder: config.folder().join("scene-drafts"), run, own: None }
+        Self { folder: config.folder().join("scene-drafts"), run, own: None, kept_notice: false }
     }
 
     /// Keeps the draft in step with the open documents: removed as soon as `scene` (`None`
     /// without a loaded scene) has nothing left to save or is another one, written if `write` and
-    /// if it changed.
-    pub fn follow(&mut self, scene: Option<&Project>, main: Option<&Path>, write: bool) -> Result<(), String> {
+    /// if it changed. Returns the notice to show once, if drafts had to be kept beyond the limit.
+    pub fn follow(&mut self, scene: Option<&Project>, main: Option<&Path>, write: bool) -> Result<Option<String>, String> {
         let scene = scene.filter(|p| p.modified()).and_then(|p| Some((absolute(p.path.as_deref()?), p.history.graph())));
         let Some((path, graph)) = scene else {
             self.abandon();
-            return Ok(());
+            return Ok(None);
         };
         if self.own.as_ref().is_some_and(|o| o.scene != path) {
             self.abandon();
         }
         if !write || self.own.as_ref().is_some_and(|o| o.revision == graph.revision()) {
-            return Ok(());
+            return Ok(None);
         }
         let file = match &self.own {
             Some(o) => o.file.clone(),
@@ -278,8 +294,7 @@ impl SceneDrafts {
         let content = DraftFile { scene: path.clone(), main: main.map(absolute), graph: graph.to_json() };
         write_draft(&file, &content)?;
         self.own = Some(OwnDraft { file, scene: path, revision: graph.revision() });
-        self.prune();
-        Ok(())
+        Ok(self.prune())
     }
 
     /// Removes the draft of the scene being edited (saved, or given up by the user).
@@ -295,12 +310,10 @@ impl SceneDrafts {
         let same = |a: Option<&Path>, b: Option<&Path>| a.zip(b).is_some_and(|(a, b)| same_target(a, b));
         let mut found = vec![];
         for file in self.files().into_iter().filter(|f| self.own.as_ref().is_none_or(|o| o.file != *f)) {
-            let Some(content) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<DraftFile>(&t).ok()) else { continue };
-            if !same(content.main.as_deref(), main) && !same(Some(&content.scene), scene) {
+            let Some((draft_main, draft)) = read_draft(&file) else { continue };
+            if !same(draft_main.as_deref(), main) && !same(Some(&draft.scene), scene) {
                 continue;
             }
-            let Ok(graph) = Graph::from_json(&content.graph) else { continue };
-            let draft = SceneDraft { file, scene: content.scene, graph };
             if draft.project().modified() {
                 found.push(draft);
             } else {
@@ -334,12 +347,30 @@ impl SceneDrafts {
         files.into_iter().rev().map(|(_, p)| p).collect()
     }
 
-    fn prune(&self) {
-        let own = self.own.as_ref().map(|o| &o.file);
-        for file in self.files().iter().filter(|f| Some(*f) != own).skip(MAX_SCENE_DRAFTS - 1) {
-            remove_draft(file);
+    /// Beyond [`MAX_SCENE_DRAFTS`], the oldest drafts are removed only when they hold nothing
+    /// unsaved: a draft whose work was never offered to the user is kept, and the first time the
+    /// notice names the folder that holds them.
+    fn prune(&mut self) -> Option<String> {
+        let own = self.own.as_ref().map(|o| o.file.clone());
+        let mut kept = 0;
+        for file in self.files().into_iter().filter(|f| Some(f) != own.as_ref()).skip(MAX_SCENE_DRAFTS - 1) {
+            match read_draft(&file) {
+                Some((_, draft)) if !draft.project().modified() => remove_draft(&file),
+                _ => kept += 1,
+            }
         }
+        if kept == 0 || std::mem::replace(&mut self.kept_notice, true) {
+            return None;
+        }
+        Some(projekt_i18n::t!("project.scene_drafts.kept", limit = MAX_SCENE_DRAFTS, folder = self.folder.display()))
     }
+}
+
+/// Reads a draft file: the main project it was made for, and the draft. `None` if unreadable.
+fn read_draft(file: &Path) -> Option<(Option<PathBuf>, SceneDraft)> {
+    let content = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<DraftFile>(&t).ok())?;
+    let graph = Graph::from_json(&content.graph).ok()?;
+    Some((content.main, SceneDraft { file: file.to_path_buf(), scene: content.scene, graph }))
 }
 
 fn absolute(path: &Path) -> PathBuf {
@@ -488,34 +519,108 @@ impl Configuration {
     /// to `autosave.invalid-<timestamp>.projekt`, the example is loaded, and the returned
     /// message is to be shown in the status bar.
     pub fn load_session(&self) -> (Project, Option<String>) {
+        match self.read_session() {
+            Ok(None) => (Project::demo(), None),
+            Ok(Some((graph, path))) => {
+                let project = Project::recovered(graph, path);
+                let message = project
+                    .path
+                    .as_ref()
+                    .filter(|_| project.modified())
+                    .map(|p| t!("project.session.recovered", path = p.display()));
+                (project, message)
+            }
+            Err(message) => (Project::demo(), Some(message)),
+        }
+    }
+
+    /// Launch with a document given on the command line: the session copy of the previous run is
+    /// never overwritten unread. Same file: its unsaved work is recovered into `opened`. Another
+    /// document: its unsaved work is moved to a file of its own, and the message gives the path.
+    /// Nothing unsaved: `opened` as is.
+    pub fn session_before(&self, opened: Project) -> (Project, Option<String>) {
+        let (graph, path) = match self.read_session() {
+            Ok(Some(session)) => session,
+            Ok(None) => return (opened, None),
+            Err(message) => return (opened, Some(message)),
+        };
+        if let (Some(session), Some(file)) = (path.as_deref(), opened.path.as_deref())
+            && same_target(session, file)
+        {
+            let recovered = Project::recovered(graph, opened.path.clone());
+            if !recovered.modified() {
+                return (opened, None);
+            }
+            let message = t!("project.session.recovered", path = file.display());
+            return (recovered, Some(message));
+        }
+        if !Project::recovered(graph.clone(), path).modified() {
+            return (opened, None);
+        }
+        let copy = self.folder.join(format!("session-{}.projekt", unix_timestamp()));
+        let message = match write(&copy, &graph.to_json()) {
+            Ok(()) => {
+                // Moved, not copied: the autosave is then free to hold the document just opened.
+                let _ = std::fs::remove_file(self.autosave());
+                t!("project.session.set_aside_other", path = copy.display())
+            }
+            Err(cause) => t!("project.session.set_aside_other_failed", cause = cause),
+        };
+        (opened, Some(message))
+    }
+
+    /// The session copy of the previous run, read. `Ok(None)` without one. An unreadable one is
+    /// set aside (renamed, never overwritten), and the message is the `Err`.
+    fn read_session(&self) -> Result<Option<(Graph, Option<PathBuf>)>, String> {
         let autosave = self.autosave();
         let error = match std::fs::read_to_string(&autosave) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Project::demo(), None),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => e.to_string(),
             Ok(text) => match Graph::from_json(&text) {
                 Ok(g) => {
                     let path = std::fs::read_to_string(self.file_path()).ok().map(PathBuf::from);
-                    let project = Project::recovered(g, path);
-                    let message = project
-                        .path
-                        .as_ref()
-                        .filter(|_| project.modified())
-                        .map(|p| t!("project.session.recovered", path = p.display()));
-                    return (project, message);
+                    return Ok(Some((g, path)));
                 }
                 Err(e) => e.to_string(),
             },
         };
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let copy = self.folder.join(format!("autosave.invalid-{timestamp}.projekt"));
-        let message = match std::fs::rename(&autosave, &copy) {
+        let copy = self.folder.join(format!("autosave.invalid-{}.projekt", unix_timestamp()));
+        Err(match std::fs::rename(&autosave, &copy) {
             Ok(()) => t!("project.session.set_aside", error = error, path = copy.display()),
             Err(e) => t!("project.session.set_aside_failed", error = error, cause = e),
-        };
-        (Project::demo(), Some(message))
+        })
     }
+
+    /// Removes the temporary files that a run which ended abruptly left in the configuration
+    /// folder and in the scene drafts folder. Only files named like [`write`] names them, and only
+    /// those older than `min_age`: a write lasts a moment, so an older one belongs to no running
+    /// instance. Other files are never touched.
+    pub fn remove_stale_temporary_files(&self, min_age: std::time::Duration) {
+        for folder in [self.folder.clone(), self.folder.join("scene-drafts")] {
+            let Ok(entries) = std::fs::read_dir(&folder) else { continue };
+            for entry in entries.flatten() {
+                let temporary = entry.file_name().to_str().is_some_and(is_temporary_name);
+                let file = entry.file_type().is_ok_and(|t| t.is_file());
+                let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= min_age);
+                if temporary && file && old {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
+    }
+}
+
+/// Name given to a temporary file by [`write`]: `<file name>.<process>-<counter>.tmp`.
+fn is_temporary_name(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".tmp") else { return false };
+    let Some((head, counter)) = stem.rsplit_once('.') else { return false };
+    let Some((process, count)) = counter.split_once('-') else { return false };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    !head.is_empty() && digits(process) && digits(count)
+}
+
+fn unix_timestamp() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]
@@ -1026,7 +1131,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_drafts_are_kept_apart_bounded_and_removed_when_given_up() {
+    fn scene_drafts_are_kept_apart_and_removed_when_given_up() {
         let d = temp_folder("scene-drafts-many");
         let c = Configuration::at(d.join("config"));
         let main = d.join("main.projekt");
@@ -1035,21 +1140,123 @@ mod tests {
             add_color(&mut p);
             p
         };
+        let mut notices = vec![];
         for i in 0..MAX_SCENE_DRAFTS + 3 {
-            SceneDrafts::new(&c).follow(Some(&scene(i)), Some(&main), true).unwrap();
+            notices.extend(SceneDrafts::new(&c).follow(Some(&scene(i)), Some(&main), true).unwrap());
         }
-        let mut drafts = SceneDrafts::new(&c);
-        assert_eq!(drafts.find(Some(&main), None).len(), MAX_SCENE_DRAFTS);
-        // A new edit of a scene whose draft waits for an answer does not overwrite it.
-        let last = scene(MAX_SCENE_DRAFTS + 2);
-        drafts.follow(Some(&last), Some(&main), true).unwrap();
-        let waiting = drafts.find(None, last.path.as_deref());
+        // Unanswered work is never deleted beyond the limit, and the notice names the folder.
+        let folder = c.folder().join("scene-drafts").display().to_string();
+        assert!(!notices.is_empty() && notices.iter().all(|n| n.contains(&folder)), "{notices:?}");
+        // Within one run, the notice comes once.
+        let mut run = SceneDrafts::new(&c);
+        let mut current = scene(MAX_SCENE_DRAFTS + 3);
+        assert!(run.follow(Some(&current), Some(&main), true).unwrap().is_some());
+        add_color(&mut current);
+        assert!(run.follow(Some(&current), Some(&main), true).unwrap().is_none(), "once per run");
+        let drafts = SceneDrafts::new(&c);
+        assert_eq!(drafts.find(Some(&main), None).len(), MAX_SCENE_DRAFTS + 4);
+        let first = d.join("scene-0.projekt");
+        let waiting = drafts.find(None, Some(&first));
         assert_eq!(waiting.len(), 1);
         drafts.discard(&waiting[0]);
-        assert!(drafts.find(None, last.path.as_deref()).is_empty());
-        let before = drafts.files().len();
-        drafts.follow(None, None, true).unwrap();
-        assert_eq!(drafts.files().len(), before - 1, "no scene any more: its draft goes");
+        assert!(drafts.find(None, Some(&first)).is_empty());
+        assert_eq!(drafts.find(Some(&main), None).len(), MAX_SCENE_DRAFTS + 3);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_draft_without_work_goes_beyond_the_limit_and_one_with_work_stays() {
+        let d = temp_folder("scene-drafts-idle");
+        let c = Configuration::at(d.join("config"));
+        let main = d.join("main.projekt");
+        let folder = c.folder().join("scene-drafts");
+        std::fs::create_dir_all(&folder).unwrap();
+        // The oldest draft: its scene holds exactly what the draft holds, so nothing is unsaved.
+        let idle_scene = d.join("idle.projekt");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(&idle_scene, Graph::new().to_json()).unwrap();
+        let idle = DraftFile { scene: idle_scene.clone(), main: Some(main.clone()), graph: Graph::new().to_json() };
+        let idle_file = folder.join("0000000000000001-idle.json");
+        std::fs::write(&idle_file, serde_json::to_string(&idle).unwrap()).unwrap();
+        for i in 0..MAX_SCENE_DRAFTS + 1 {
+            let mut p = Project::from_graph(Graph::new(), Some(d.join(format!("scene-{i}.projekt"))));
+            add_color(&mut p);
+            SceneDrafts::new(&c).follow(Some(&p), Some(&main), true).unwrap();
+        }
+        assert!(!idle_file.exists(), "a draft without unsaved work is removed");
+        assert_eq!(SceneDrafts::new(&c).find(Some(&main), None).len(), MAX_SCENE_DRAFTS + 1, "every draft with work is kept");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn launching_with_a_document_keeps_the_unsaved_session_of_another_document() {
+        let d = temp_folder("launch-other");
+        let (c, file, draft) = unsaved_session(&d);
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&other).unwrap();
+        let (p, message) = c.session_before(Project::open(&other).unwrap());
+        assert_eq!(p.path.as_deref(), Some(other.as_path()));
+        assert!(!p.modified());
+        let copies: Vec<PathBuf> = std::fs::read_dir(c.folder())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("session-")))
+            .collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        let message = message.expect("the set aside session is reported");
+        assert!(message.contains(&copies[0].display().to_string()), "{message}");
+        assert_eq!(Graph::from_json(&std::fs::read_to_string(&copies[0]).unwrap()).unwrap(), draft);
+        assert!(!c.autosave().exists(), "the autosave is free for the document just opened");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), DEMO, "the user's file is intact");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn launching_with_the_same_document_recovers_its_unsaved_session() {
+        let d = temp_folder("launch-same");
+        let (c, file, draft) = unsaved_session(&d);
+        let (p, message) = c.session_before(Project::open(&file).unwrap());
+        assert!(p.modified());
+        assert_eq!(p.history.graph(), &draft);
+        assert!(message.expect("recovery reported").contains(&file.display().to_string()));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), DEMO);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn discarded_changes_never_reach_the_session_copy() {
+        let d = temp_folder("discarded-session");
+        let (c, file, _) = unsaved_session(&d);
+        let mut p = Project::open(&file).unwrap();
+        add_color(&mut p);
+        p.write_discarded_autosave(&c).unwrap();
+        assert_eq!(std::fs::read_to_string(c.autosave()).unwrap(), DEMO, "what the file holds");
+        let (session, message) = c.load_session();
+        assert!(!session.modified() && message.is_none());
+        let mut untitled = Project::empty();
+        add_color(&mut untitled);
+        untitled.write_discarded_autosave(&c).unwrap();
+        assert_eq!(c.load_session().0.history.graph().nodes().count(), 0, "an empty session");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn only_stale_temporary_files_of_the_configuration_are_removed() {
+        let d = temp_folder("stale-tmp");
+        let c = Configuration::at(d.join("config"));
+        std::fs::create_dir_all(c.folder().join("scene-drafts")).unwrap();
+        let stale = [c.folder().join("autosave.projekt.4321-7.tmp"), c.folder().join("scene-drafts/0a1b.json.4321-8.tmp")];
+        let kept = [c.folder().join("layout.txt"), c.folder().join("notes.tmp"), c.folder().join("x.projekt.abc-1.tmp")];
+        for f in stale.iter().chain(&kept) {
+            std::fs::write(f, "x").unwrap();
+        }
+        // A file this young may belong to a write in progress.
+        c.remove_stale_temporary_files(std::time::Duration::from_secs(3600));
+        assert!(stale.iter().all(|f| f.exists()));
+        c.remove_stale_temporary_files(std::time::Duration::ZERO);
+        assert!(stale.iter().all(|f| !f.exists()));
+        assert!(kept.iter().all(|f| f.exists()), "only temporary files of Projekt go");
         let _ = std::fs::remove_dir_all(d);
     }
 
