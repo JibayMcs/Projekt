@@ -18,5 +18,6 @@ node.texture.image_layers.error.file_too_large = "Fichier trop gros (plus de 2 G
 node.texture.image_layers.error.too_large = "Image trop grande : {width}x{height} (côté maximal {max}, 67 millions de pixels au plus)."
 node.texture.image_layers.error.too_deep = "Groupes imbriqués sur plus de {max} niveaux."
 node.texture.image_layers.error.memory = "Calques trop grands pour être décodés (mémoire insuffisante ou plus de 67 millions de pixels)."
+node.texture.image_layers.error.budget = "Document trop lourd à composer : plus de {max} Go de mémoire seraient nécessaires. Réduisez la taille du document ou le nombre de groupes imbriqués."
 node.texture.image_layers.error.missing_layer = "Calque « {name} » introuvable dans le document."
 node.texture.image_layers.error.thread = "Impossible de démarrer le fil de décodage : {e}"
