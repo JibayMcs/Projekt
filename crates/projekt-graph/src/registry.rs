@@ -335,6 +335,7 @@ mod tests {
             ("channels.wave", WhenBound(&["frequency", "tempo"])),
             ("texture.datamosh", Always),
             ("texture.feedback", Always),
+            ("texture.fluid", Always),
             ("texture.optical_flow", Always),
             ("texture.particles", Always),
             ("texture.switch", WhenPositive("fade")),
