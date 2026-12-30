@@ -96,23 +96,23 @@ impl Host for MemoryHost {
 
     fn errors(&mut self) -> ErrorReport {
         if let Err(note) = self.evaluate() {
-            return ErrorReport { errors: vec![], note: Some(note) };
+            return ErrorReport { errors: vec![], warnings: vec![], note: Some(note) };
         }
         let e = self.engine.as_ref().unwrap();
-        let errors = self
-            .history
-            .graph()
-            .nodes()
-            .filter_map(|n| {
-                e.error(n.id).map(|m| NodeError {
-                    node: n.id.0,
-                    kind: n.kind.clone(),
-                    name: n.name.clone(),
-                    message: m.to_string(),
+        let report = |message: fn(&Engine, NodeId) -> Option<&str>| {
+            self.history.graph()
+                .nodes()
+                .filter_map(|n| {
+                    message(e, n.id).map(|m| NodeError {
+                        node: n.id.0,
+                        kind: n.kind.clone(),
+                        name: n.name.clone(),
+                        message: m.to_string(),
+                    })
                 })
-            })
-            .collect();
-        ErrorReport { errors, note: None }
+                .collect()
+        };
+        ErrorReport { errors: report(Engine::error), warnings: report(Engine::warning), note: None }
     }
 
     fn snapshot(&mut self, node: Option<NodeId>, max_size: u32) -> Result<Vec<u8>, String> {
@@ -505,6 +505,50 @@ async fn modulation_bound_then_unbound() {
         .await,
     );
     assert_eq!(r["applied"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn expression_set_read_and_removed() {
+    let b = bench(false).await;
+    let j = json_of(
+        &call(
+            &b,
+            "apply_commands",
+            json!({"commands": [
+                {"op": "add_node", "kind": "value.lfo", "ref": "l", "name": "LFO"},
+                {"op": "add_node", "kind": "texture.color", "ref": "c"},
+                {"op": "set_expression", "node": "c", "param": "color.r", "expression": "ch(\"LFO\", \"value\") * 0.5"},
+                {"op": "set_expression", "node": "c", "param": "tex_resolution", "expression": "value + oops"}
+            ]}),
+        )
+        .await,
+    );
+    let ids = batch_ids(&j);
+    let (l, c) = (ids[0], ids[1]);
+    let of = |d: &Value, id: &str| d["params"].as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone();
+    let d = json_of(&call(&b, "describe_node", json!({"node": c})).await);
+    assert_eq!(
+        of(&d, "color")["component_expressions"]["color.r"],
+        json!({"text": "ch(\"LFO\", \"value\") * 0.5", "sources": [{"name": "LFO", "node": l}]})
+    );
+    assert_eq!(of(&d, "tex_resolution")["expression"]["text"], "value + oops");
+    // The bad formula is a warning, not an error (nothing to check without rendering).
+    let r = json_of(&call(&b, "get_errors", json!({})).await);
+    assert_eq!(r["errors"], json!([]));
+    if r["note"].is_null() {
+        assert!(r["warnings"][0]["message"].as_str().unwrap().contains("oops"), "{r}");
+        assert!(d["warning"].as_str().unwrap().contains("oops"), "{d}");
+    }
+
+    // Refused with a message, nothing applied.
+    for expression in ["ch(\"Nope\", \"x\")", "ch(name, \"x\")", ""] {
+        let set = json!({"commands": [{"op": "set_expression", "node": c, "param": "color.g", "expression": expression}]});
+        assert!(is_error(&call(&b, "apply_commands", set).await), "{expression}");
+    }
+    let remove = json!({"commands": [{"op": "remove_expression", "node": c, "param": "color.r"}]});
+    assert_eq!(json_of(&call(&b, "apply_commands", remove).await)["applied"], true);
+    let d = json_of(&call(&b, "describe_node", json!({"node": c})).await);
+    assert!(of(&d, "color").get("component_expressions").is_none(), "{d}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

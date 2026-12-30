@@ -8,6 +8,7 @@ enum GestureKey {
     Move(NodeId),
     Resize(NodeId),
     Binding(NodeId, String),
+    Expression(NodeId, String),
     Custom(String),
 }
 
@@ -18,6 +19,7 @@ fn auto_key(cmd: &Command) -> Option<GestureKey> {
         Command::MoveNode { node, .. } => Some(GestureKey::Move(*node)),
         Command::ResizeNode { node, .. } => Some(GestureKey::Resize(*node)),
         Command::BindParam { node, param, .. } => Some(GestureKey::Binding(*node, param.clone())),
+        Command::SetExpression { node, param, .. } => Some(GestureKey::Expression(*node, param.clone())),
         _ => None,
     }
 }

@@ -156,14 +156,15 @@ impl NodeKindDef {
     }
 
     /// True if this node, of this kind, depends on the previous frames with its current
-    /// parameters and bindings.
+    /// parameters, bindings and expressions.
     pub fn keeps_state(&self, node: &Node) -> bool {
+        let driven = |p: &str| node.bindings.contains_key(p) || node.expressions.contains_key(p);
         match self.statefulness {
             Statefulness::Never => false,
             Statefulness::Always => true,
-            Statefulness::WhenBound(params) => params.iter().any(|p| node.bindings.contains_key(*p)),
+            Statefulness::WhenBound(params) => params.iter().any(|p| driven(p)),
             Statefulness::WhenPositive(param) => {
-                node.bindings.contains_key(param)
+                driven(param)
                     || match node.params.get(param) {
                         Some(ParamValue::Float(v)) => *v > 0.0,
                         Some(ParamValue::Int(v)) => *v > 0,

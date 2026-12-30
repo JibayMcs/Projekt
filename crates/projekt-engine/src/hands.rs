@@ -1543,6 +1543,7 @@ mod tests {
             position: [0.0; 2],
             params: Default::default(),
             bindings: Default::default(),
+            expressions: Default::default(),
             parent: None,
             exposed: Default::default(),
             size: None,

@@ -204,8 +204,9 @@ pub fn viewer_frozen(mode: PreviewMode, node: NodeId, outputs: &[NodeId], pinned
     mode == PreviewMode::Frozen && !outputs.contains(&node) && !pinned.contains(&node)
 }
 
-/// Fingerprint of what the images of `graph` depend on: nodes, parameters, bindings, links and
-/// resolution. Moving, resizing or renaming a node, or editing a comment, leaves it unchanged.
+/// Fingerprint of what the images of `graph` depend on: nodes, parameters, bindings, expressions, links and
+/// resolution. Moving or resizing a node, renaming one that no expression cites, or editing a
+/// comment, leaves it unchanged.
 pub fn content_key(graph: &Graph) -> u64 {
     let mut h = DefaultHasher::new();
     graph.resolution().hash(&mut h);
@@ -213,6 +214,9 @@ pub fn content_key(graph: &Graph) -> u64 {
         (n.id, &n.kind, graph.params_hash(n.id)).hash(&mut h);
         if !n.bindings.is_empty() {
             format!("{:?}", n.bindings).hash(&mut h);
+        }
+        for (key, e) in &n.expressions {
+            (key, &e.text, &e.sources).hash(&mut h);
         }
     }
     for l in graph.links() {

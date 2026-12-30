@@ -11,6 +11,7 @@ pub mod camera;
 pub mod component;
 pub mod replicator;
 mod error;
+pub mod expression;
 mod graph;
 mod history;
 mod registry;
@@ -32,6 +33,7 @@ mod tests;
 
 pub use component::{ComponentFile, ExposedParam};
 pub use error::GraphError;
+pub use expression::{Expression, split_expression_key};
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
 pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, Statefulness, MAX_NUMBERED_INPUTS};

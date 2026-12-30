@@ -438,6 +438,8 @@ impl Tools {
                 "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color), or [[x, y], ...] for a points parameter"},
                 "bind_modulation": {"node": "id or ref", "param": "id", "source": "id or ref of a Channels node", "channel": "name", "scale": 1.0, "offset": 0.0, "range": "optional [min, max]"},
                 "unbind_modulation": {"node": "id or ref", "param": "id"},
+                "set_expression": {"node": "id or ref", "param": "parameter id, or one component: color.r/g/b/a, vec.x/y/z", "expression": "Rhai formula, e.g. sin(time) * 0.5 + ch(\"LFO\", \"value\"). Variables: time, dt, tempo, beats, beat, bar, playing, value (the entered value). ch(\"node name\", \"channel\") reads a Channels node of the same level (\"name#id\" if several have this name). Functions: those of Rhai, clamp(x, min, max), lerp(from, to, t). Replaces the modulation of the parameter; an error keeps the entered value and is listed in the warnings of get_errors"},
+                "remove_expression": {"node": "id or ref", "param": "same key as set_expression"},
                 "move_node": {"node": "id or ref", "position": "[x, y]"},
                 "resize_node": {"node": "id or ref", "size": "[width, height] of the body in graph units (min 120x68, max 2048x2048), or null for the automatic size"},
                 "rename_node": {"node": "id or ref", "name": "text"},
@@ -458,7 +460,7 @@ impl Tools {
 
     #[tool(
         name = "get_graph",
-        description = "Returns the current graph as JSON (nodes, links, parameters, bindings, resolution) and the component currently open in the editor."
+        description = "Returns the current graph as JSON (nodes, links, parameters, bindings, expressions, resolution) and the component currently open in the editor."
     )]
     async fn get_graph(&self) -> CallToolResult {
         match self.ask(Request::Graph).await {
@@ -545,11 +547,11 @@ impl Tools {
 
     #[tool(
         name = "get_errors",
-        description = "Lists the errors per node (invalid shader, file not found...). Evaluates the graph first if rendering is available."
+        description = "Lists the errors per node (invalid shader, file not found...), and in `warnings` what does not stop a node (parameter expression in error, missing channel: the entered value is used). Evaluates the graph first if rendering is available."
     )]
     async fn get_errors(&self) -> CallToolResult {
         match self.ask(Request::Errors).await {
-            Ok(Response::Errors(r)) => json_ok(json!({ "errors": r.errors, "note": r.note })),
+            Ok(Response::Errors(r)) => json_ok(json!({ "errors": r.errors, "warnings": r.warnings, "note": r.note })),
             Ok(_) => unexpected(),
             Err(m) => text_error(m),
         }
@@ -672,7 +674,7 @@ impl Tools {
 
     #[tool(
         name = "describe_node",
-        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `texture.screen_capture`, `details.sources` lists every screen and window with the exact value to write in `source` (`screen: DP-1`, `window: <title>`), its position and size, and `details.platform_note` the limits of the platform (Wayland); for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
+        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices, modulation (binding to a channel) and expression (`text`, and `sources`: the nodes it cites, `node` null when missing), `component_modulations` and `component_expressions` holding those of one component; `warning` when an expression or a modulation fails; the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `texture.screen_capture`, `details.sources` lists every screen and window with the exact value to write in `source` (`screen: DP-1`, `window: <title>`), its position and size, and `details.platform_note` the limits of the platform (Wayland); for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
     )]
     async fn describe_node(&self, Parameters(p): Parameters<DescribeNodeParams>) -> CallToolResult {
         let e = match self.ask(Request::Graph).await {
@@ -728,6 +730,19 @@ impl Tools {
                                 o["component_modulations"] = Value::Object(components);
                             }
                         }
+                        if let Some(e) = n.expressions.get(&pd.id) {
+                            o["expression"] = expression_json(g, e);
+                        }
+                        // Expressions of one component: `c1.r`, `offset.x`...
+                        let components: Map<String, Value> = n
+                            .expressions
+                            .iter()
+                            .filter(|(key, _)| matches!(projekt_graph::split_expression_key(key), (p, Some(_)) if p == pd.id))
+                            .map(|(key, e)| (key.clone(), expression_json(g, e)))
+                            .collect();
+                        if !components.is_empty() {
+                            o["component_expressions"] = Value::Object(components);
+                        }
                         o
                     })
                     .collect()
@@ -756,8 +771,11 @@ impl Tools {
                 json!({"name": pd.name, "type": pd.type_, "connected_to": to})
             })
             .collect();
-        let (error, note) = match self.ask(Request::Errors).await {
-            Ok(Response::Errors(r)) => (r.errors.into_iter().find(|x| x.node == p.node).map(|x| x.message), r.note),
+        let (error, warning, note) = match self.ask(Request::Errors).await {
+            Ok(Response::Errors(r)) => {
+                let of = |list: Vec<crate::NodeError>| list.into_iter().find(|x| x.node == p.node).map(|x| x.message);
+                (of(r.errors), of(r.warnings), r.note)
+            }
             Ok(_) => return unexpected(),
             Err(m) => return text_error(m),
         };
@@ -776,6 +794,9 @@ impl Tools {
         });
         if let Some(note) = note {
             output["note"] = json!(note);
+        }
+        if let Some(warning) = warning {
+            output["warning"] = json!(warning);
         }
         match self.ask(Request::NodeDetails(id)).await {
             Ok(Response::NodeDetails(Some(details))) => output["details"] = details,
@@ -1483,6 +1504,17 @@ impl ServerHandler for Tools {
              editor history, so the user sees it and can undo it with Ctrl+Z.",
         )
     }
+}
+
+/// JSON of the expression of a parameter: its text, and the node behind each cited name.
+fn expression_json(g: &projekt_graph::Graph, e: &projekt_graph::Expression) -> Value {
+    let cited = projekt_graph::expression::citations(&e.text).unwrap_or_default();
+    let sources: Vec<Value> = cited
+        .iter()
+        .zip(&e.sources)
+        .map(|(c, s)| json!({ "name": c.name, "node": s.filter(|s| g.node(*s).is_some()).map(|s| s.0) }))
+        .collect();
+    json!({ "text": e.text, "sources": sources })
 }
 
 /// JSON of a modulation (binding to a channel) of a parameter.

@@ -70,6 +70,19 @@ pub enum McpCommand {
     },
     /// Removes the modulation binding of a parameter.
     UnbindModulation { node: McpNode, param: String },
+    /// Computes a parameter with a Rhai expression, in place of its modulation or of its former
+    /// expression: `sin(time) * 0.5 + ch("LFO", "value")`. `param`: a parameter id, or one component
+    /// (`color.r`, `offset.x`).
+    SetExpression {
+        node: McpNode,
+        param: String,
+        /// Reads `time`, `dt`, `tempo`, `beats`, `beat`, `bar`, `playing`, `value` (the entered
+        /// value) and `ch("node name", "channel")` for a Channels node of the same level; write
+        /// `"name#id"` when several nodes have this name.
+        expression: String,
+    },
+    /// Removes the expression of a parameter, which takes its entered value back.
+    RemoveExpression { node: McpNode, param: String },
     /// Moves a node to a position `[x, y]` in the editor.
     MoveNode { node: McpNode, position: [f32; 2] },
     /// Sets the body size of a node, `[width, height]` in graph units (between the minimum and
@@ -320,6 +333,14 @@ fn translate(c: &McpCommand, h: &History, refs: &BTreeMap<String, NodeId>) -> Re
         }
         McpCommand::UnbindModulation { node, param } => {
             vec![Command::UnbindParam { node: n(node)?, param: param.clone() }]
+        }
+        McpCommand::SetExpression { node, param, expression } => {
+            let node = n(node)?;
+            let expression = h.graph().parse_expression(node, param, expression).map_err(|e| e.to_string())?;
+            vec![Command::SetExpression { node, param: param.clone(), expression }]
+        }
+        McpCommand::RemoveExpression { node, param } => {
+            vec![Command::RemoveExpression { node: n(node)?, param: param.clone() }]
         }
         McpCommand::MoveNode { node, position } => vec![Command::MoveNode { node: n(node)?, position: *position }],
         McpCommand::ResizeNode { node, size } => vec![Command::ResizeNode { node: n(node)?, size: *size }],

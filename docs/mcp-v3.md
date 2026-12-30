@@ -125,7 +125,7 @@ l'agent lit dans la liste des outils. Les messages d'erreur renvoyés au client 
 | Outil | Rôle |
 | --- | --- |
 | `describe_capabilities` | Types de nœuds du registre (ports, paramètres, plages, libellés, catégories) et format des commandes. |
-| `describe_node` | Un nœud : paramètres (valeur, défaut, bornes, unité, choix, modulation), entrées et sorties avec leurs liens, erreur, canaux courants. |
+| `describe_node` | Un nœud : paramètres (valeur, défaut, bornes, unité, choix, modulation, expression), entrées et sorties avec leurs liens, erreur, canaux courants. |
 | `get_graph` | Graphe courant en JSON, composant courant, possibilité d'annuler / refaire. |
 | `apply_commands` | Lot atomique de commandes (dont grouper, dégrouper, exposer et masquer un paramètre) ; renvoie les ids créés, ou les erreurs de validation sans rien appliquer. |
 | `set_params` | Plusieurs paramètres de plusieurs nœuds, en un seul lot annulable d'un undo. |
@@ -135,7 +135,7 @@ l'agent lit dans la liste des outils. Les messages d'erreur renvoyés au client 
 | `create_scene_3d` | Crée une scène 3D type (rendu, caméra, lumière, objets avec matériau) en un lot. |
 | `create_shader` | Crée un nœud shader WGSL (`texture.shader`) ou GLSL (`texture.glsl`) avec son code ; renvoie son id et l'erreur de compilation éventuelle. |
 | `arrange_nodes` | Range les nœuds d'un niveau selon le flux (un seul lot). |
-| `get_errors` | Erreurs par nœud (évalue le graphe d'abord). |
+| `get_errors` | Erreurs par nœud (évalue le graphe d'abord), et dans `warnings` ce qui n'arrête pas un nœud (expression en erreur, canal introuvable). |
 | `snapshot` | Image PNG d'un nœud (`node`) ou de la sortie, au temps de la dernière image ; `max_size` borne le plus grand côté (512 par défaut, 2048 au plus). |
 | `snapshot_at` | Image PNG d'un nœud ou de la sortie à un instant donné (`time` en secondes, ou `position` en noires Ableton), sans changer l'état visible ; `bpm`, `link_slots` et `warmup` simulent le tempo, les slots Projekt Link et l'état des nœuds. |
 | `transport` | `play`, `pause` ou `seek` (position en secondes) d'un Lecteur audio (`audio.player`). |
@@ -198,6 +198,33 @@ mémoire des textures du moteur, hors tampons de géométrie.
 
 `error` est le message d'erreur du nœud (ou `null`). Pour un nœud Canaux, `channels` donne les valeurs
 courantes (ou `channels_error` si elles ne sont pas lisibles, par exemple sans GPU).
+
+Un réglage calculé par une expression porte `expression` (ou `component_expressions`, par clé, pour
+`color.r` ou `position.x`) : `text`, et `sources` avec le nom et l'identifiant de chaque nœud cité
+(`node` vaut `null` s'il n'existe plus) :
+
+```json
+{"id": "scale", "value": 4.0, "expression": {
+  "text": "4 + ch(\"LFO\", \"value\")", "sources": [{"name": "LFO", "node": 1}]}}
+```
+
+`warning` est présent si une expression ou une modulation échoue : le réglage garde sa valeur saisie.
+
+### Expressions (`set_expression`, `remove_expression`)
+
+Deux opérations de `apply_commands` :
+
+```json
+{"commands": [
+  {"op": "set_expression", "node": 9, "param": "scale", "expression": "4 + sin(time) * ch(\"LFO\", \"value\")"},
+  {"op": "remove_expression", "node": 9, "param": "color.r"}
+]}
+```
+
+`param` est un réglage ou une composante (`color.r`, `position.x`). L'expression remplace la modulation
+du même réglage. Un nœud inconnu, ambigu ou qui fermerait un cycle fait refuser le lot ; en cas de noms
+en double, écrire `"nom#id"`. Une erreur de formule n'est connue qu'au calcul : lire `warnings` de
+`get_errors` après la pose. Langage et règles : [expressions](dev/td/expressions.md).
 
 ### Réglages groupés (`set_params`, `connect`, `disconnect`)
 
@@ -369,7 +396,7 @@ Chaque commande est un objet avec un champ `op`. Un nœud se désigne par son id
 
 Opérations : `add_node` (`kind`, `position`, `name`, `ref`, `params`), `remove_node`, `connect`, `disconnect`
 (`from`, `to`), `set_param` (`node`, `param`, `value`), `bind_modulation` (`node`, `param`, `source`, `channel`,
-`scale`, `offset`, `range`), `unbind_modulation`, `move_node`, `resize_node` (`node`, `size` : `[largeur, hauteur]`
+`scale`, `offset`, `range`), `unbind_modulation`, `set_expression` (`node`, `param`, `expression`), `remove_expression` (`node`, `param`), `move_node`, `resize_node` (`node`, `size` : `[largeur, hauteur]`
 du corps du nœud, ou absent / `null` pour la taille automatique), `rename_node`, `arrange_nodes` (`component`,
 `nodes`), `group` (`nodes`, `name`, `ref`), `ungroup` (`component`), `expose_param` (`component`, `node`,
 `param`, `name`) et `hide_param` (`component`, `name`). Les valeurs de paramètres sont du JSON : nombre, booléen, texte, ou tableau de 2 / 3 / 4

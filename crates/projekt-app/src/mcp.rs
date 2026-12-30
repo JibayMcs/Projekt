@@ -223,7 +223,7 @@ impl Host for McpHost<'_> {
     fn errors(&mut self) -> ErrorReport {
         let frozen = self.settings.as_deref().is_some_and(|s| s.mode == PreviewMode::Frozen);
         let Some(engine) = self.engine.as_deref_mut() else {
-            return ErrorReport { errors: vec![], note: Some(WITHOUT_GPU.into()) };
+            return ErrorReport { errors: vec![], warnings: vec![], note: Some(WITHOUT_GPU.into()) };
         };
         // Evaluate the nodes so the errors are up to date. When previews are frozen, only those
         // not walked since the graph changed: the others keep their state.
@@ -233,20 +233,22 @@ impl Host for McpHost<'_> {
         if !ids.is_empty()
             && let Err(e) = engine.evaluate(graph, self.time, &ids)
         {
-            return ErrorReport { errors: vec![], note: Some(e.to_string()) };
+            return ErrorReport { errors: vec![], warnings: vec![], note: Some(e.to_string()) };
         }
-        let errors = graph
-            .nodes()
-            .filter_map(|n| {
-                engine.error(n.id).map(|m| NodeError {
-                    node: n.id.0,
-                    kind: n.kind.clone(),
-                    name: n.name.clone(),
-                    message: m.to_string(),
+        let report = |message: fn(&Engine, NodeId) -> Option<&str>| {
+            graph
+                .nodes()
+                .filter_map(|n| {
+                    message(engine, n.id).map(|m| NodeError {
+                        node: n.id.0,
+                        kind: n.kind.clone(),
+                        name: n.name.clone(),
+                        message: m.to_string(),
+                    })
                 })
-            })
-            .collect();
-        ErrorReport { errors, note: None }
+                .collect()
+        };
+        ErrorReport { errors: report(Engine::error), warnings: report(Engine::warning), note: None }
     }
 
     /// Preview of a node, evaluated at the last frame's time. The time is the frame's, and
