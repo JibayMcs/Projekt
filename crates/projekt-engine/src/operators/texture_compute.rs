@@ -155,13 +155,13 @@ fn binding_kinds(format: wgpu::TextureFormat) -> [BindingKind; 10] {
 fn compile(device: &wgpu::Device, code: &str, format: wgpu::TextureFormat, passes: u32) -> Result<ComputePipeline, String> {
     let source = format!("{code}\n{}", preamble(format));
     ComputePipeline::compile_guarded_passes(device, "projekt.user_compute", &source, "projekt_main", &binding_kinds(format), passes)
-        .map_err(|e| in_user_code(&e, code))
+        .map_err(|e| in_user_code(&e, code, &projekt_i18n::t!("engine.texture.compute.contract")))
 }
 
 /// An error located in the preamble comes from the user code all the same (missing `compute`,
 /// wrong signature, brace left open): it is moved to the last line of the
-/// code, with a reminder of the contract. The others are returned as they are.
-fn in_user_code(error: &str, code: &str) -> String {
+/// code, with `hint`, a reminder of the contract. The others are returned as they are.
+pub(crate) fn in_user_code(error: &str, code: &str, hint: &str) -> String {
     let last = code.lines().count().max(1);
     let mut message = "";
     for line in error.lines() {
@@ -172,7 +172,6 @@ fn in_user_code(error: &str, code: &str) -> String {
             if row.is_none_or(|r| r <= last) {
                 break;
             }
-            let hint = projekt_i18n::t!("engine.texture.compute.contract");
             return format!("error: {message}. {hint}\n  ┌─ wgsl:{last}:1");
         }
     }

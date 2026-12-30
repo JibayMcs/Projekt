@@ -2,8 +2,10 @@
 
 Équivalent des POPs de TouchDesigner : jusqu'à un million de particules simulées sur le GPU, jamais
 relues par le CPU. Définition : `nodes/geometry_particles.rs`. Code : `particles3d.rs` (données,
-émission, simulation), `operators/geometry_particles.rs` (nœud), et
-`operators/texture_render3d/particles.rs` (dessin).
+émission, simulation), `particles3d/forces.rs` (forces et collisions),
+`operators/geometry_particles.rs`, `operators/geometry_particle_force.rs` et
+`operators/geometry_particle_collider.rs` (nœuds), et `operators/texture_render3d/particles.rs`
+(dessin).
 
 ## Données
 
@@ -13,10 +15,13 @@ naissance ; structure `Particle` de `PARTICLE_WGSL`), sa capacité, le style de 
 estimée. Les instances de la géométrie placent le nuage, comme pour un maillage.
 
 - Une particule est morte quand `age >= life`. Un emplacement à zéro est donc mort.
+- La position de naissance est dans un tampon à part (16 octets par particule), lu par les forces et
+  jamais par le rendu.
 - Le tampon est réécrit en place. Chaque état a en revanche un nouveau `Rc<ParticleCloud>` : c'est
   lui que l'aval compare (`Rc::ptr_eq`) pour se redessiner.
 - La boîte est calculée depuis les réglages (vitesse, gravité, bruit, durée de vie). Elle sert au
-  cadrage et à l'aperçu ; elle ne suit pas les positions réelles.
+  cadrage et à l'aperçu ; elle ne suit pas les positions réelles et ignore les forces et collisions
+  reliées.
 
 ## Émission
 
@@ -53,6 +58,120 @@ l'aléa d'une particule vient de son numéro de naissance et de `seed`.
 - **Remise à zéro** : la simulation reste vide tant que `reset` est vrai, puis reprend à l'identique.
 - **Nœud à état** : marqué `.stateful()`.
 
+## Forces et collisions
+
+`geometry.particle_force` et `geometry.particle_collider` se chaînent par leur entrée `forces`,
+dans n'importe quel ordre, jusqu'à l'entrée `forces` de `geometry.particles`. Chaque nœud ajoute un
+élément à la liste reçue (`Geometry::forces`). Une même chaîne peut alimenter plusieurs systèmes.
+
+Un autre nœud Géométrie (Transformation 3D, Fusion...) ne transmet pas la liste : intercalé dans la
+chaîne, il met le nœud suivant en erreur, avec un message. Positions et axes sont dans l'espace
+local des particules, avant toute Transformation 3D.
+
+| Plafond par système | Valeur | Constante |
+|---|---|---|
+| forces | 16 | `MAX_FORCES` |
+| collisions | 16 | `MAX_COLLIDERS` |
+| champs de vitesse reliés | 4 | `MAX_FIELDS` |
+| codes WGSL différents (un code répété compte une fois) | 4 | `MAX_CUSTOM` |
+
+Au-delà, le nœud en trop est en erreur et transmet la liste sans lui.
+
+### Forces
+
+| `type` | Force | Réglages propres |
+|---|---|---|
+| 0 | attracteur ponctuel, d'intensité constante | `core` : rayon sous lequel la force décroît jusqu'à zéro |
+| 1 | attracteur vers une droite (position, `axis`) | `core` |
+| 2 | vortex : accélération tangente autour de l'axe | `core` |
+| 3 | vent : amène la vitesse à `axis` x `speed` | `strength` = vitesse de rapprochement (1/s) |
+| 4 | turbulence (rotationnel de bruit) | `noise_scale`, `noise_speed` |
+| 5 | ressort vers la position de naissance | `strength` = raideur |
+| 6 | champ de vitesse lu dans l'image `field` | `field_*`, `speed` = échelle, `strength` comme le vent |
+| 7 | code WGSL | `code`, `p1` à `p8` |
+
+- **Intensité** (`strength`) : 0 n'a aucun effet, une valeur négative inverse la force. C'est le
+  réglage à relier à un canal (kick, macro Ableton).
+- **Zone** (`zone`) : partout, sphère, cylindre infini autour de l'axe, ou boîte alignée sur les
+  axes, centrés sur la position. `falloff` est la part de la zone sur laquelle l'intensité descend à
+  zéro vers le bord (0 : bord net, 1 : dès le centre).
+- **Vortex** : il ne retient pas les particules, qui partent en spirale. Le combiner avec un
+  attracteur en ligne sur le même axe, et avec la traînée pour borner la vitesse.
+- **Champ de vitesse** : l'image est posée au centre de la force, large de `field_width`, sa hauteur
+  suit ses proportions. Hors de l'image, aucun effet ; en profondeur, l'effet est illimité (le borner
+  par une zone). Les quatre formats sont ceux de [`texture.fluid`](fluide.md#formats-du-champ-de-vitesse) :
+  choisir le même des deux côtés, y compris pour la sortie `flow` de `texture.optical_flow`. En RGBA
+  8 bits, le format 0 donne une petite dérive (0,5 n'y est pas représentable).
+
+### Code WGSL
+
+```wgsl
+// Renvoie une accélération, multipliée ensuite par l'intensité et la zone.
+fn force(p: Particle) -> vec3<f32> {
+    return axis * sin(length(p.position - center) * p1 - time * p2);
+}
+```
+
+| Nom | Contenu |
+|---|---|
+| `p` | `position`, `velocity`, `age`, `life`, `size`, `id` (numéro de naissance), `particle_color(p)` |
+| `time`, `dt` | temps de la simulation et durée du pas, en secondes |
+| `origin`, `center`, `axis` | position de naissance, position et axe (unitaire) du nœud |
+| `p1` à `p8` | réglages du nœud |
+| `random(n: u32)`, `noise(q)` | tirage dans [0, 1[, bruit vectoriel sans divergence |
+
+- **Éditeur** : la fenêtre de code habituelle, avec `Language::WgslForce`.
+- **Erreur** : le code est vérifié seul par le nœud Force, donc les lignes sont celles de l'éditeur.
+  Le nœud est en erreur, garde son dernier code valide et transmet le reste de la chaîne, qui reste
+  modulable (`OpResult::GeometryWithError`). La simulation continue. Sans code valide depuis le
+  chargement, cette force est seulement absente.
+- **Boucles** : protégées, voir [`shader-guard.md`](shader-guard.md). Budget de 2 048 itérations par
+  particule et par pas (16 384 / 8 pas), partagé par les codes du système. Seules les boucles de
+  l'utilisateur sont comptées : une boucle infinie n'arrête ni les autres forces ni les collisions.
+  L'avertissement est sur le nœud Particules 3D.
+- **Interdits** : directives, ressources (`@group`), points d'entrée, `override`, mémoire de groupe,
+  noms commençant par `projekt_`.
+- Les codes d'un système partagent un module : `CustomCode::renamed` donne à chacun ses propres noms.
+- Une accélération non finie est ignorée, et sa norme est bornée à 1 000 000.
+
+### Collisions
+
+Plan (`normal` : côté libre), sphère, boîte orientée (`rotation_*`).
+
+- `bounce` : part de la vitesse normale rendue. À 1, la hauteur est conservée, à toute cadence.
+- `friction` : frottement de Coulomb, proportionnel au choc. L'arrêt ne dépend presque pas de la
+  cadence.
+- `offset` : distance gardée avec la surface (la collision se fait au centre de la particule).
+- `inside` : garde les particules à l'intérieur (pour un plan, inverse le côté libre).
+- `kill` : tue au contact.
+- Le contact est cherché le long du trajet du pas, 4 rebonds au plus : une particule rapide ne
+  traverse pas une forme fine. Un dernier passage sort les particules restées dans un solide.
+
+**Limites** : pas de collision contre un maillage quelconque, ni entre particules. Un obstacle qui
+se déplace repousse les particules sans leur donner sa vitesse, et peut passer par-dessus elles s'il
+va plus vite que son épaisseur par image.
+
+### Ce qui recompile, ce qui garde l'état
+
+Un seul shader contient toutes les forces et collisions, et lit la liste dans un tampon.
+
+| Changement | Compilation | Particules |
+|---|---|---|
+| réglage, type prédéfini, ordre, ajout ou retrait dans la chaîne | aucune | gardées |
+| premier élément relié à un système | une par session (partagée) | gardées |
+| code WGSL ajouté, modifié, retiré | une par système | gardées |
+
+### Stabilité
+
+- **Attracteurs et ressorts** : tirages linéaires, sommés dans une matrice et résolus ensemble, à
+  moitié implicites, avec les coefficients `c1` et `c2` de l'intégration du pas. Stables pour toute
+  raideur, toute traînée et tout pas. Au pas usuel, l'oscillation n'est pas amortie.
+- **Vent et champ** : amortissement implicite, sans dépassement.
+- **Répulsion, vortex, turbulence** : explicites, bornés sur un pas. Une raideur négative éloigne
+  exponentiellement, jusqu'à la borne de vitesse.
+- La vitesse est bornée à 100 000 unités par seconde. Une particule non finie, ou à plus d'un
+  milliard d'unités sur un axe, meurt.
+
 ## Rendu dans `texture.render3d`
 
 Un quadrilatère par particule, tourné vers la position de la caméra. Les faces d'un rendu 360, dôme
@@ -84,6 +203,7 @@ ou croix se raccordent donc.
 | `geometry.mesh_to_points` | inchangées : ce sont déjà des points |
 | `texture.render3d` (`objectN`) | dessinées |
 | `texture.render3d` (`lightN`) | avertissement qui nomme l'entrée |
+| `forces` de `particles`, `particle_force`, `particle_collider` | nœud en erreur, même message |
 | tous les autres (`merge`, `deform`, `sweep`, `points_*`, `points_to_texture`, `emitter`, `points` de `instances`...) | nœud en erreur, message `engine.particles3d.unsupported` |
 
 Le refus est la règle par défaut : `GeometryNode` rejette les particules sur toute entrée absente de
@@ -93,27 +213,30 @@ n'utilise pas `GeometryNode` (`geometry.points_to_texture`) doit tester `particl
 
 ## Points d'extension
 
-### Forces et collisions
+### Ajouter une force ou une collision
 
-`Simulation::advance` reçoit une `Extension { key, wgsl, buffers }` (`NO_EXTENSION` aujourd'hui).
-`wgsl` doit définir les deux fonctions :
+- **Nouveau type** : un `case` dans `external_acceleration` (ou `surface` et `crossing`) de
+  `FORCES_WGSL`, un choix dans la définition du nœud, ses textes. Une force qui tire vers un point
+  s'ajoute à la matrice `k0`, `k1`, `k2` ; une force qui vise une vitesse, à `damping`.
+- **Nouveau réglage** : un champ dans `ForceRecord` ou `ColliderRecord` et dans la structure WGSL du
+  même nom. Garder l'alignement de 16 octets (test `the_records_have_the_size_of_the_shader`).
+
+Plus bas, `Simulation::advance` reçoit une `Extension { key, wgsl, custom, buffers, textures }`.
+`wgsl` définit deux fonctions :
 
 ```wgsl
-// Ajoutée à la gravité et au bruit, constante sur le pas.
-fn external_acceleration(p: Particle, time: f32, dt: f32) -> vec3<f32>
-// Après le déplacement depuis `before` : peut corriger position et vitesse.
-fn resolve_collisions(p: ptr<function, Particle>, before: vec3<f32>, dt: f32)
+// Accélération totale du pas, à partir de `base` (gravité et bruit). Le pas déplace la particule de
+// `velocity * c1 + accélération * c2`, puis ajoute `accélération * c1` à la vitesse.
+fn external_acceleration(p: Particle, birth: vec3<f32>, base: vec3<f32>, now: f32, step: f32, c1: f32, c2: f32) -> vec3<f32>
+// Après le déplacement depuis `before` : peut corriger position et vitesse, ou tuer (`life` à 0).
+fn resolve_collisions(p: ptr<function, Particle>, before: Particle, step: f32)
 ```
 
-- `buffers` : tampons de stockage en lecture seule, liés à partir de `EXTENSION_BINDING` (6), dans
-  l'ordre, 5 au plus. Le WGSL de l'extension les déclare lui-même.
-- `key` identifie le WGSL dans le cache de pipelines : une clé par code différent. Les valeurs qui
-  changent passent par les tampons, jamais par le texte du shader.
-- Pour tuer une particule dans `resolve_collisions` : mettre `life` à 0.
-- Position et vitesse sont dans l'espace local de la géométrie, avant toute Transformation 3D.
-- Dans le nœud, remplacer `&NO_EXTENSION` dans `ParticlesNode::update`. Une entrée Géométrie de
-  forces s'ajoute à `INPUTS`, pas à `PARTICLE_INPUTS`.
-- Exemple complet (vent lu dans un tampon et sol) : test `an_extension_adds_forces_and_collisions`.
+- `buffers` puis `textures` sont liés à partir de `EXTENSION_BINDING` (7). Trois tampons au plus :
+  WebGPU en garantit 8 par étape, le nœud en prend 4 et la protection des boucles 1.
+- `key` identifie `wgsl` dans le cache de pipelines. `custom` est le code de l'utilisateur, placé en
+  tête de source et compilé à part.
+- Exemple minimal : test `an_extension_adds_forces_and_collisions`.
 
 ### Rendu avancé
 
@@ -140,6 +263,9 @@ particules vivantes de diamètre 0,01, 1920 x 1080, un pas par image, NVIDIA GeF
 | Rendu, sprites alpha | 5,2 ms |
 | Rendu, points opaques | 3,1 ms |
 
+Avec 4 forces (attracteur, vortex, vent, turbulence) et 2 collisions, la simulation coûte 1,5 ms (test
+`cost_of_forces_and_colliders`, budget 12 ms).
+
 Le rendu dépend surtout de la surface couverte : de grosses particules superposées coûtent bien plus.
 Budgets vérifiés par le test : 6 ms pour la simulation, 14 ms pour le rendu (sauté sur adaptateur
-logiciel). Mémoire : 50 Mo pour un million de particules (nombre d'emplacements arrondi à la puissance de deux).
+logiciel). Mémoire : 67 Mo pour un million de particules (nombre d'emplacements arrondi à la puissance de deux).

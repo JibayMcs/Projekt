@@ -9,6 +9,12 @@ use crate::fullscreen::clean_error;
 use crate::fullscreen::shader_guard::{self, Guard, GuardedModule, LOOP_BUDGET, LoopMonitor};
 use crate::pass_cache::SlotList;
 
+#[cfg(test)]
+thread_local! {
+    /// Compute pipelines compiled by this thread.
+    pub(crate) static COMPILED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Compute pipeline and its binding layout.
 pub struct ComputePipeline {
     pipeline: wgpu::ComputePipeline,
@@ -62,6 +68,23 @@ impl ComputePipeline {
         Ok(Self { budget, ..Self::compile_module(device, name, source, Some(guarded), input, types)? })
     }
 
+    /// Like [`compile_guarded_passes`](Self::compile_guarded_passes) for a source that starts with
+    /// `user_code` bytes of user code, followed by the code of the engine: only the loops of the
+    /// former are bounded, so that using up the budget does not cut the ones of the engine.
+    pub(crate) fn compile_guarded_prefix(
+        device: &wgpu::Device,
+        name: &str,
+        source: &str,
+        input: &str,
+        types: &[BindingKind],
+        passes: u32,
+        user_code: usize,
+    ) -> Result<Self, String> {
+        let budget = (LOOP_BUDGET / passes.max(1)).max(1);
+        let guarded = shader_guard::create_module(device, name, source, Guard { budget, report: true, user_code: Some(user_code) })?;
+        Ok(Self { budget, ..Self::compile_module(device, name, source, Some(guarded), input, types)? })
+    }
+
     /// Warning for the node that owns this pipeline: a loop of its user code was cut in the last
     /// pass read back (one or more frames ago, the GPU is never waited for).
     pub fn loop_warning(&self) -> Option<String> {
@@ -76,6 +99,8 @@ impl ComputePipeline {
         input: &str,
         types: &[BindingKind],
     ) -> Result<Self, String> {
+        #[cfg(test)]
+        COMPILED.with(|c| c.set(c.get() + 1));
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = bind_group_layout(device, name, types, wgpu::ShaderStages::COMPUTE);
         let flag_layout =
