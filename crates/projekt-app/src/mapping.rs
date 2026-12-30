@@ -226,16 +226,16 @@ impl Mapping {
         self.output.is_some() && self.target == Some(node) && self.surfaces.started
     }
 
-    /// The chosen surface of `node`, whose list is `surfaces`. By default, the top one.
+    /// The chosen surface of `node`, whose list is `surfaces`. By default, the top one; none once
+    /// the chosen one is gone.
     pub fn chosen_surface(&self, node: NodeId, surfaces: &[projekt_graph::surfaces::Surface]) -> Option<u32> {
         let found = |id: u32| surfaces.iter().any(|s| s.id == id);
         if self.editing(node) {
             return self.surfaces.active.filter(|id| found(*id));
         }
         match self.chosen.get(&node) {
-            Some(None) => None,
-            Some(Some(id)) if found(*id) => Some(*id),
-            _ => surfaces::top(surfaces),
+            Some(id) => id.filter(|id| found(*id)),
+            None => surfaces::top(surfaces),
         }
     }
 
@@ -266,16 +266,8 @@ impl Mapping {
         editor.restore(self.chosen_surface(node, surfaces));
         let done = editor.run(h, node, action);
         if done.is_ok() {
-            // A removed surface leaves its place to the top one.
-            match editor.active {
-                Some(id) => self.choose_surface(node, Some(id)),
-                None => {
-                    self.chosen.remove(&node);
-                    if self.editing(node) {
-                        self.surfaces.reset();
-                    }
-                }
-            }
+            // After a removal, nothing is chosen: a second one does not take another surface.
+            self.choose_surface(node, editor.active);
         }
         done
     }
