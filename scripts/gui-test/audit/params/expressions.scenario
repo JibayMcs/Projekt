@@ -1,0 +1,56 @@
+# Expressions on expressions.projekt: typed after "=" in a numeric field with the completion of
+# the nodes and channels, live value, compile error, refused text, undo, removal from the menu,
+# then the components of a colour and of a vector, a whole colour and an error already there.
+project scripts/gui-test/audit/params/expressions.projekt
+wait 4
+key f
+wait 1
+click-node Bruit piloté
+check-panel Bruit piloté
+click-text 4.00
+type =ch(
+wait-text LFO lent | -1
+type "LF
+key Return
+check-text ch("LFO lent", "
+key Return
+type  * 3 + 5
+key Return
+check-text ch("LFO lent", "value")
+key ctrl+z
+check-no-text ch("LFO lent", "value")
+key ctrl+y
+check-text ch("LFO lent", "value")
+click-text ch("LFO lent", "value") * 3 + 5 | 1
+key End
+type  + oops
+key Return
+wait-text Colonne
+key ctrl+z
+check-no-text Colonne
+click-text U+EBE4 | 1
+wait-text Retirer l'expression
+click-text Retirer l'expression
+check-no-text ch("LFO lent", "value")
+check-text 4.00
+click-text 0.10
+type =ch("Absent", "x")
+key Return
+wait-text Colonne 4
+key Escape
+check-no-text Colonne
+check-text 0.10
+click-node Teinte calculée
+check-panel Teinte calculée
+check-text R <- LFO lent.value
+check-text 0.5 + 0.5 * sin(time)
+click-text U+EBE4 | 1
+wait-text G : expression
+click-text G : expression
+wait 1
+key Escape
+key Escape
+click-node Dégradé calculé
+check-panel Dégradé calculé
+wait-text Colonne
+wait 1

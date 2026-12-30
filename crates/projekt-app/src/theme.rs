@@ -630,6 +630,10 @@ pub const PARAM_ACTION: f32 = CONTROL_HEIGHT;
 pub const PARAM_GAP: f32 = SPACE_XS;
 /// Gap between two settings of the panel (below each setting).
 pub const PARAM_ROW_GAP: f32 = SPACE_S;
+/// Width of the value of one component computed by an expression, next to its field.
+pub const PARAM_COMPONENT_VALUE: f32 = SPACE_2XL * 2.5;
+/// Width of the letter (R, X...) before the expression of a component.
+pub const PARAM_LETTER: f32 = SPACE_XL;
 /// Height of a row of the library and of the tree.
 pub const LIST_ROW: f32 = CONTROL_HEIGHT;
 /// Diameter of the category dot of a library row or a tree row.

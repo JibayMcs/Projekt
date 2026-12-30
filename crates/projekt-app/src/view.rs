@@ -85,14 +85,23 @@ struct Measured {
     body: Vec2,
 }
 
+/// Badge of a driven parameter: what drives it under its name.
+struct Badge {
+    /// Key of the parameter, or of its component.
+    key: String,
+    /// "Source.channel", or the text of the expression.
+    source: String,
+    expression: bool,
+}
+
 /// What the editor keeps from one frame to the next, to not redo it for each node.
 #[derive(Default)]
 pub struct NodeCache {
     /// Graph revision and language the ports and binding texts were built with.
     built_for: Option<(u64, &'static str)>,
     ports: HashMap<NodeId, Rc<Ports>>,
-    /// Badge text of each binding of a node: (parameter, "param <- Source.channel").
-    bindings: HashMap<NodeId, Rc<[(String, String)]>>,
+    /// Badge of each binding and each expression of a node.
+    drivers: HashMap<NodeId, Rc<[Badge]>>,
     measured: HashMap<NodeId, Measured>,
     /// Editor area in the frame of the node layer, this frame.
     area: Option<Rect>,
@@ -110,7 +119,7 @@ impl NodeCache {
         if self.built_for != Some(current) {
             self.built_for = Some(current);
             self.ports.clear();
-            self.bindings.clear();
+            self.drivers.clear();
             self.measured.retain(|n, _| graph.node(*n).is_some());
             self.wires_dirty = true;
         }
@@ -128,11 +137,19 @@ impl NodeCache {
         ports.clone()
     }
 
-    fn bindings(&mut self, graph: &projekt_graph::Graph, id: NodeId) -> Rc<[(String, String)]> {
-        let texts = self.bindings.entry(id).or_insert_with(|| {
-            graph.node(id).map_or_else(Vec::new, |n| n.bindings.iter().map(|(p, l)| (p.clone(), crate::binding::summary(graph, p, l))).collect()).into()
+    fn drivers(&mut self, graph: &projekt_graph::Graph, id: NodeId) -> Rc<[Badge]> {
+        let badges = self.drivers.entry(id).or_insert_with(|| {
+            let Some(n) = graph.node(id) else { return Rc::new([]) };
+            let bindings = n.bindings.iter().map(|(key, l)| Badge { key: key.clone(), source: crate::binding::source_channel(graph, l), expression: false });
+            // On one line, whatever the line breaks of the formula.
+            let expressions = n.expressions.iter().map(|(key, e)| Badge {
+                key: key.clone(),
+                source: e.text.split_whitespace().collect::<Vec<_>>().join(" "),
+                expression: true,
+            });
+            bindings.chain(expressions).collect()
         });
-        texts.clone()
+        badges.clone()
     }
 
     /// Measures being taken for a node built this frame (`None` for a culled one).
@@ -816,9 +833,9 @@ const BADGE_ROWS: usize = 2;
 /// current value on the first line, the source under them on the whole width (at most
 /// [`BADGE_ROWS`] lines, then "…" with the whole text in a tooltip). A tinted fill without
 /// outline: the node card is the only framed surface.
-fn badge_modulation(ui: &mut egui::Ui, width: f32, text: &str, value: &str, k: f32) {
+fn badge_modulation(ui: &mut egui::Ui, width: f32, badge: &Badge, value: &str, k: f32) {
     let padding = theme::margin_xy(theme::SPACE_S * k, theme::SPACE_XS * k);
-    let (param, source) = text.split_once(" <- ").unwrap_or((text, ""));
+    let (param, source) = (badge.key.as_str(), badge.source.as_str());
     egui::Frame::new()
         .fill(theme::MODULATION.gamma_multiply(0.14))
         .corner_radius(egui::CornerRadius::same(theme::RADIUS_SMALL * k as u8))
@@ -828,7 +845,11 @@ fn badge_modulation(ui: &mut egui::Ui, width: f32, text: &str, value: &str, k: f
             ui.set_width(inside);
             ui.spacing_mut().item_spacing.y = theme::SPACE_2XS * k;
             ui.horizontal(|ui| {
-                theme::icon_modulation(ui, theme::MODULATION);
+                if badge.expression {
+                    ui.label(egui::RichText::new(egui_phosphor::regular::FUNCTION).color(theme::MODULATION));
+                } else {
+                    theme::icon_modulation(ui, theme::MODULATION);
+                }
                 // The value keeps its room at the right end; the parameter takes the rest.
                 let font = egui::TextStyle::Monospace.resolve(ui.style());
                 let l_value = if value.is_empty() { 0.0 } else { ui.fonts_mut(|f| f.layout_no_wrap(value.to_string(), font, theme::TEXT).size().x) };
@@ -851,7 +872,7 @@ fn badge_modulation(ui: &mut egui::Ui, width: f32, text: &str, value: &str, k: f
                 let (place, response) = ui.allocate_exact_size(vec2(inside, galley.size().y), egui::Sense::hover());
                 ui.painter().galley(place.min, galley, theme::MODULATION);
                 if elided {
-                    response.on_hover_text(text);
+                    response.on_hover_text(source);
                 }
             }
         });
@@ -1065,10 +1086,10 @@ impl View<'_> {
                 text_fixed(ui, width, egui::RichText::new(message).small().color(theme::WARNING));
             }
         }
-        // Modulation badge: "param <- Source.channel" and animated current value.
-        for (param, text) in self.cache.bindings(self.history.graph(), id).iter() {
-            let value = crate::binding::bound_text(self.engine, id, param).unwrap_or_default();
-            badge_modulation(ui, width, text, &value, k);
+        // Modulation badge: parameter, animated current value, and what drives it.
+        for badge in self.cache.drivers(self.history.graph(), id).iter() {
+            let value = if badge.expression { crate::binding::computed_text(self.engine, id, &badge.key) } else { crate::binding::bound_text(self.engine, id, &badge.key) };
+            badge_modulation(ui, width, badge, &value.unwrap_or_default(), k);
         }
         if let Some(e) = self.engine.warning(id) {
             text_fixed(ui, width, egui::RichText::new(projekt_i18n::t!("node.badge.warning", e = e)).small().color(theme::WARNING));
@@ -1103,8 +1124,8 @@ impl View<'_> {
         for p in &ports.outputs {
             p.label.hash(&mut h);
         }
-        for (_, text) in self.cache.bindings(self.history.graph(), id).iter() {
-            text.hash(&mut h);
+        for badge in self.cache.drivers(self.history.graph(), id).iter() {
+            (&badge.key, &badge.source, badge.expression).hash(&mut h);
         }
         if let Some(n) = self.history.graph().node(id) {
             n.name.hash(&mut h);
@@ -1404,7 +1425,7 @@ impl SnarlViewer<NodeId> for View<'_> {
         }) || self.history.graph().is_component(*node)
             || self.history.graph().is_replicator(*node)
             || self.engine.error(*node).is_some()
-            || self.history.graph().node(*node).is_some_and(|n| !n.bindings.is_empty())
+            || self.history.graph().node(*node).is_some_and(|n| !n.bindings.is_empty() || !n.expressions.is_empty())
     }
 
     fn show_body(&mut self, node: SNode, _inputs: &[InPin], _outputs: &[OutPin], ui: &mut egui::Ui, snarl: &mut Snarl<NodeId>) {

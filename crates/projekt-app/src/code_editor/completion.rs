@@ -1,7 +1,13 @@
 //! Completion candidates of the code editor: language keywords, types, builtin functions and
 //! the prelude of the node (the names the engine declares around the user code).
 
+use egui::{Id, Order, Rect, RichText};
+
 use super::highlight::{Language, is_ident_char};
+use crate::theme;
+
+/// Rows of the completion popup.
+pub const POPUP_ROWS: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemKind {
@@ -69,6 +75,55 @@ const RHAI_FUNCTIONS: &[&str] = &[
 
 /// Variables the `channels.script` node gives to its script.
 const RHAI_PRELUDE: &[&str] = &["a", "b", "time", "dt", "tempo", "beats", "beat", "bar", "playing", "state"];
+
+/// Function of the expressions that reads a channel of another node.
+pub const CHANNEL_FUNCTION: &str = "ch";
+
+/// Variables given to the expression of a parameter (see `docs/dev/td/expressions.md`).
+const EXPRESSION_PRELUDE: &[&str] = &["time", "dt", "tempo", "beats", "beat", "bar", "playing", "value"];
+
+/// Candidates of an expression: its variables, then the functions of the language (without the
+/// keywords and the printing, of no use in a formula).
+pub fn expression_candidates() -> Vec<Item> {
+    let functions = [CHANNEL_FUNCTION].into_iter().chain(RHAI_FUNCTIONS.iter().copied().filter(|f| *f != "print"));
+    let variables = EXPRESSION_PRELUDE.iter().map(|&label| Item { label, kind: ItemKind::Variable });
+    variables.chain(functions.map(|label| Item { label, kind: ItemKind::Function })).collect()
+}
+
+/// Kind of a candidate, as a short label of the popup.
+pub fn kind_name(kind: ItemKind) -> String {
+    match kind {
+        ItemKind::Keyword => projekt_i18n::t!("panel.code.kind.keyword"),
+        ItemKind::Type => projekt_i18n::t!("panel.code.kind.type"),
+        ItemKind::Function => projekt_i18n::t!("panel.code.kind.function"),
+        ItemKind::Variable => projekt_i18n::t!("panel.code.kind.variable"),
+    }
+}
+
+/// Draws the completion popup under the caret (`caret`, on screen), or above it when the window
+/// has no room below: at most [`POPUP_ROWS`] candidates (`label`, `detail`), in two aligned
+/// columns. Returns the row clicked and the place of the popup.
+pub fn popup(ctx: &egui::Context, id: Id, caret: Rect, rows: &[(&str, &str)], selected: Option<usize>) -> (Option<usize>, Rect) {
+    let mut clicked = None;
+    let bounds = ctx.content_rect().shrink(theme::SPACE_L);
+    let height = rows.len().min(POPUP_ROWS) as f32 * (theme::CONTROL_HEIGHT + theme::SPACE_2XS) + 2.0 * theme::SPACE_M;
+    let above = caret.bottom() + height > bounds.bottom() && caret.top() - height > bounds.top();
+    let (pivot, anchor) = if above { (egui::Align2::LEFT_BOTTOM, caret.left_top()) } else { (egui::Align2::LEFT_TOP, caret.left_bottom()) };
+    let area = egui::Area::new(id).order(Order::Foreground).pivot(pivot).fixed_pos(anchor).constrain_to(bounds).show(ctx, |ui| {
+        theme::frame_popup().show(ui, |ui| {
+            egui::Grid::new(id.with("grid")).num_columns(2).spacing([theme::SPACE_L, theme::SPACE_2XS]).show(ui, |ui| {
+                for (i, (label, detail)) in rows.iter().take(POPUP_ROWS).enumerate() {
+                    if ui.selectable_label(selected == Some(i), RichText::new(*label).monospace()).clicked() {
+                        clicked = Some(i);
+                    }
+                    ui.label(RichText::new(*detail).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
+                    ui.end_row();
+                }
+            });
+        });
+    });
+    (clicked, area.response.rect)
+}
 
 /// All candidates for `language`: keywords, types, functions, then the prelude.
 pub fn candidates(language: Language) -> Vec<Item> {

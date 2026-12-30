@@ -972,7 +972,8 @@ impl PanelsWindow {
             } else if let Some(info) = &r.param {
                 match learn_key(info) {
                     Some(key) => {
-                        if ui.button(t!("midi_learn.menu.learn")).clicked() {
+                        let replaces = g.node(info.node).is_some_and(|n| n.expressions.contains_key(&key));
+                        if ui.button(crate::midi_learn::menu_text(replaces)).clicked() {
                             acts.push(Act::LearnParam(info.node, key.clone()));
                             ui.close();
                         }
@@ -1393,6 +1394,7 @@ mod tests {
             value: ParamValue::Float(0.0),
             shown: ParamValue::Float(0.0),
             bound: false,
+            expression: false,
             title: String::new(),
         };
         assert_eq!(learn_key(&info(ParamKind::Float, None)).as_deref(), Some("c"));
