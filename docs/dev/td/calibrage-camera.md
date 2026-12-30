@@ -12,6 +12,7 @@ connaît ni nœud, ni interface, ni fichier vidéo ; l'assistant (`projekt-app`)
 | `structured_light/video.rs` | première lecture de la vidéo, choix des images (`VideoScan`, `VideoPlan`), `decode_video` |
 | `structured_light/decode.rs` | seconde lecture, codes de chaque pixel (`Decoder`) |
 | `structured_light/map.rs` | carte caméra vers projecteur (`CameraMap`), carte inverse, points, polygones, homographie |
+| `camera_warp.rs` | image redressée : cadre, grille, recadrage et fondu de chaque projecteur, création des nœuds |
 
 Les textes des refus sont dans `nodes_projector.toml` (`engine.structured_light.*`).
 
@@ -29,9 +30,14 @@ Menu Projection, « Calibrer avec une caméra… ». Quatre étapes : choisir, c
 | `calibration/measurement.rs` | verdict, conseils, fichier de mesure |
 | `calibration/review.rs` | zone mesurée sur la photo, places des croix de la mire |
 | `calibration/phone.rs` | page du téléphone, QR codes, Wi-Fi temporaire (`calibrage-telephone.md`) |
+| `calibration/straighten.rs` | fenêtre « Redresser l'image » : état, calcul hors du fil de l'interface, commande |
+| `calibration/straighten/view.rs` | photo, cadre et poignées, zones, verdict, choix des projecteurs |
+| `calibration/straighten/series.rs` | mesure de plusieurs projecteurs, contrôle de la caméra |
+| `calibration/straighten/blackout.rs` | fenêtres noires sur les autres projecteurs |
+| `calibration/straighten/files.rs` | écriture des images de fondu |
 | `calibration/bench.rs` | mur, projecteur et caméra simulés, pour les essais seulement |
 
-Textes : `crates/projekt-i18n/locales/*/calibration.toml`.
+Textes : `crates/projekt-i18n/locales/*/calibration.toml` et `calibration_warp.toml`.
 
 ### Projection
 
@@ -192,8 +198,84 @@ Refaire les mesures (une minute environ) :
 cargo test --release -p projekt-graph structured_light::tests::measure -- --ignored --nocapture
 ```
 
+## Image redressée
+
+Étape Vérifier, « Redresser l'image ». Un cadre est posé sur la photo, l'image du projet le remplit et
+paraît droite **depuis l'endroit de la caméra**, et de là seulement : la fenêtre le rappelle. Le mur peut
+être plat, en coin ou courbe.
+
+- **Cadre proposé** : le plus grand rectangle éclairé aux proportions de l'image. Les petits trous de
+  mesure sont comblés projecteur par projecteur, pour ne pas prendre pour éclairé le creux sombre entre
+  deux projections.
+- **Grille** : moindres carrés sur les pixels mesurés, avec une rigidité qui évite les plis. Le nœud
+  `texture.grid_warp` est réutilisé tel quel : 5, 9 puis 17 points par côté, interpolation linéaire ou
+  courbe. Une grille plus fine n'est gardée que si elle est nettement plus précise. Une grille repliée
+  est refusée.
+- **Zone non mesurée** : la grille est prolongée jusqu'à 3 % de la diagonale de la photo. Au-delà, la
+  zone est coloriée, son étendue est écrite, et elle reste noire.
+
+Chaque projecteur reçoit : recadrage, fondu s'il en faut un, grille à la résolution du projecteur, sortie
+vers son écran. Le tout est groupé dans un composant, créé en **un seul pas d'annulation**. Aucun nœud
+existant n'est touché.
+
+## Plusieurs projecteurs
+
+« Mesurer plusieurs projecteurs » mesure les sorties l'une après l'autre, les autres couvertes de noir,
+sans bouger la caméra. Le premier est mesuré une seconde fois à la fin : au-delà de 0,75 pixel de caméra
+d'écart, la série est refusée. Des mesures prises séparément restent utilisables, avec un avertissement :
+rien ne prouve que la caméra était au même endroit.
+
+Toutes les grilles visent le même cadre, celui de la photo. Dans la zone partagée, la part de chacun suit
+la distance au bord de sa propre projection, adoucie, puis divisée par la somme des parts : elles font
+toujours 1, même si le recouvrement est oblique. L'image de fondu contient `part^(1/gamma)`, car le
+projecteur applique son gamma ensuite (2,2 par défaut, réglable). Huit projecteurs au plus.
+
+Un fondu est toujours un PNG du dossier `calibration` à côté du projet, lu par un nœud image et cité par
+un chemin relatif. Il prend un numéro neuf et n'est créé que si le fichier n'existe pas : rien n'est
+jamais remplacé. Annuler retire les nœuds, pas ces images.
+
+### Erreurs mesurées
+
+Simulation : caméra 960 x 720, projecteurs 1920 x 1080, bruit de mesure et 2 % de pixels manquants. Écarts
+en pixels de caméra : moyenne / 95 % sous / maximum.
+
+| Projecteurs | Mur | Écart à l'image droite | Écart entre projecteurs | Somme des lumières (min à max, écart type) |
+|---|---|---|---|---|
+| 1 | plat | 0,004 / 0,011 / 0,020 | | |
+| 1 | coin | 0,051 / 0,296 / 0,705 | | |
+| 1 | courbe | 0,008 / 0,035 / 0,088 | | |
+| 2 | plat | 0,006 / 0,022 / 0,070 | 0,005 / 0,015 / 0,043 | 0,995 à 1,004 (0,0012) |
+| 2 | coin | 0,031 / 0,130 / 0,780 | 0,064 / 0,262 / 0,902 | 0,986 à 1,012 (0,0017) |
+| 2 | courbe | 0,005 / 0,015 / 0,037 | 0,007 / 0,020 / 0,041 | 0,995 à 1,005 (0,0016) |
+| 3 | plat | 0,007 / 0,026 / 0,050 | 0,010 / 0,031 / 0,059 | 0,995 à 1,005 (0,0013) |
+| 3 | coin | 0,032 / 0,151 / 0,894 | 0,084 / 0,369 / 0,937 | 0,995 à 1,005 (0,0015) |
+| 3 | courbe | 0,011 / 0,028 / 0,113 | 0,022 / 0,066 / 0,118 | 0,995 à 1,006 (0,0016) |
+
+Les recouvrements sont obliques et font 52 à 60 % du cadre. Les maximums sont au pli du coin, qu'une
+grille arrondit entre deux points.
+
+Un second essai passe par les vrais nœuds, sur la carte graphique (damier de 16 x 9 cases, projecteurs
+1280 x 720). Vu de la caméra, le damier n'est faux nulle part à plus de 0,25 pixel d'un bord de case. Les
+cases blanches valent 1,000 avec un projecteur, 0,993 à 1,006 avec deux, 0,991 à 1,006 avec trois.
+
+```sh
+cargo test -p projekt-graph --lib camera_warp -- --nocapture
+cargo test -p projekt-app --lib straighten -- --nocapture
+cargo test -p projekt-app --lib a_whole_series_needs_no_hand -- --ignored
+```
+
+Le scénario `calibration-warp` de l'audit joue la fenêtre à l'écran. Ses deux mesures viennent de
+`makes_the_measurements_of_the_interface_test` (test ignoré par défaut).
+
 ## Limites
 
+- Image redressée : juste depuis un seul point de vue. Vue d'ailleurs, elle se déforme, surtout sur un
+  coin ou un mur courbe.
+- Fondu : le noir d'un projecteur n'est pas noir, la zone partagée reste donc plus claire dans les scènes
+  sombres. Les différences de luminosité et de couleur entre projecteurs ne sont pas compensées. Le gamma
+  n'est pas mesuré.
+- Le contrôle de la caméra n'est pas enregistré avec les mesures : rouvertes plus tard, celles d'une série
+  affichent le même avertissement que des mesures séparées.
 - Une vidéo lue avec un autre écran, une autre vitesse ou d'autres bandes que ceux du film peut donner
   une carte fausse sans refus. L'assistant garde les réglages de la dernière projection, et conseille de
   les vérifier quand une partie de l'image manque.
