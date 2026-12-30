@@ -2,6 +2,7 @@
 # English texts of the reaction-diffusion node (texture.reaction_diffusion).
 
 node.texture.reaction_diffusion.label = "Reaction-Diffusion"
+node.texture.reaction_diffusion.keywords = "reaction, diffusion, gray-scott, turing, patterns, coral, maze, simulation"
 node.texture.reaction_diffusion.description = "Living patterns of the Gray-Scott model: coral, spots, maze, waves, dividing cells. An image can seed the reagent, another can vary the settings across the image. Two-color output, or raw output for the color map."
 node.texture.reaction_diffusion.param.preset.label = "Preset"
 node.texture.reaction_diffusion.param.preset.choice.0 = "Custom"

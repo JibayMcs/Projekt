@@ -100,6 +100,21 @@ Finds the bright areas of an image (lit hands, a lamp, silhouettes) and follows 
 
 The `debug` output shows what the node sees: watch it while you set the threshold. Values arrive one or two frames late.
 
+## Photoshop Layers (`texture.image_layers`)
+
+Reads a `.psd` file and outputs the merged picture, a layer or a group. In **Layer**, leave empty for the merged picture, or write `Group/Layer` (or a name alone). The list of layers is shown on the node. **Crop to content** keeps only the non transparent pixels of the layer. The file is reloaded as soon as you save it in Photoshop or another app.
+
+Example: two nodes on the same file, one with `Background`, the other with `Character`, joined by a **Composite**: you animate the character without touching the background.
+
+- Supported: RGB and grayscale in 8 or 16 bits, groups, masks, clipping masks and the common blend modes.
+- Refused with a message: PSB, CMYK, Lab, indexed colors, 32 bits, more than 8192 x 8192 pixels, or a document that would need more than 3 GB of memory.
+- Layer effects, adjustment layers and vector masks are ignored; other blend modes (hue, color, vivid light...) are merged as normal. For the merged picture, save with "Maximize compatibility".
+- A chosen layer is shown even if it is hidden in the document.
+
+## Antialias (`texture.antialias`)
+
+Smooths jagged edges in one pass (FXAA). Flat areas and transparency do not change. Put it after a Render 3D or thin shapes.
+
 ## Example: a video distorted by its own motion
 
 1. Add a **Video** (`texture.video`) and pick a file.

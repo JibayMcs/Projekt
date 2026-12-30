@@ -1,6 +1,7 @@
 # English texts of the Photoshop layers node (texture.image_layers).
 
 node.texture.image_layers.label = "Photoshop Layers"
+node.texture.image_layers.keywords = "photoshop, psd, layers, groups, image, mask"
 node.texture.image_layers.description = "Merged image, layer or group of a PSD file (RGB or grayscale, 8 or 16 bits), chosen by name or path."
 node.texture.image_layers.param.file.label = "File (PSD; path relative to the project)"
 node.texture.image_layers.param.layer.label = "Layer (Group/Layer or name, empty for the merged image)"

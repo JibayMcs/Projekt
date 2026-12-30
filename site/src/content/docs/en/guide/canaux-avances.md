@@ -25,6 +25,24 @@ A **channel** is a value that changes over time (the bass of the music, the posi
 - **Fan** (`channels.fan`): in Split mode, a whole number index becomes `count` channels of 0 or 1 with only one active; Gather mode does the opposite. The channels have the `prefix` prefix.
 - **Channels to Texture** (`channels.to_texture`): draws the channels as bars, as a curve or as a scrolling history (`layout`, `display`, `history`, `window`). Handy to see what is going on, or to send values to a shader.
 
+## Table (`channels.table`)
+
+A CSV or TSV table, typed in **Content** or read from a `.csv`, `.tsv` or `.txt` file (read again when it changes), drives channels and supplies texts: lyrics, titles, credits, lists of values.
+
+- **Row** (from 0) chooses the row, through a binding, an expression or the channel input. **Loop** goes back to the start after the last one; **Interpolate between two rows** blends the values.
+- A column whose cells are all numbers gives a channel with its name. `row` (the row read) and `rows` (the number of rows) are added.
+- Texts are read with `cell` in an [expression](../expressions/): on the **Text** setting of a Text node, `cell("Lyrics", ch("Lyrics", "row"), "text")`, with a Table named `Lyrics`.
+
+Sample content, one text and one strength per row:
+
+```text
+text;strength
+Good evening;0.2
+Here we go;1
+```
+
+The separator is detected on the first line. Limits: 10,000 rows, 128 columns, 4 MiB.
+
 ## Count, accumulate and hold over time
 
 These nodes measure elapsed time, never the number of frames: they give the same result at 30, 60 or 144 frames per second and in video export. Going back in time resets them.

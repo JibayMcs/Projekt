@@ -8427,6 +8427,136 @@
     {
       "category": "Canaux",
       "channels": [
+        "row",
+        "rows"
+      ],
+      "description": "Lit un tableau CSV ou TSV, saisi ou lu dans un fichier, et publie les colonnes numériques de la ligne choisie en canaux. Les cellules de texte se lisent par cell(\"Nom\", ligne, \"colonne\") dans une expression.",
+      "id": "channels.table",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Tableau",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "title,value\nIntro,0\nChorus,1\n"
+          },
+          "id": "text",
+          "label": "Contenu (CSV ou TSV)",
+          "max": null,
+          "min": null,
+          "multiline": true,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier .csv ou .tsv (remplace le contenu ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "path": {
+            "extensions": [
+              "csv",
+              "tsv",
+              "txt"
+            ],
+            "kind": "file"
+          },
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Détecté",
+            "Virgule",
+            "Point-virgule",
+            "Tabulation",
+            "Barre verticale"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "separator",
+          "label": "Séparateur",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "header",
+          "label": "Première ligne : noms des colonnes",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "row",
+          "label": "Ligne (à partir de 0)",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "channel",
+          "label": "Canal d'entrée donnant la ligne (vide : le premier)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "loop",
+          "label": "Boucle",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "interpolate",
+          "label": "Interpoler entre deux lignes",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
         "progress",
         "time",
         "done",
@@ -10034,6 +10164,199 @@
           "min": 0.0010000000474974513,
           "type": "Float",
           "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Nuage de points 3D à partir d'une texture de profondeur (Caméra de profondeur, simulée ou enregistrée, ou sortie depth du Rendu 3D). Reliez les canaux de la caméra à l'entrée optics. Aucun capteur réel n'est pris en charge.",
+      "id": "geometry.depth_points",
+      "inputs": [
+        {
+          "name": "depth",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "color",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "optics",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Points de profondeur",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 2
+          },
+          "id": "step",
+          "label": "Pas de décimation",
+          "max": 64.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "threshold",
+          "label": "Distance maximale (0 : sans limite)",
+          "max": 65.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "m"
+        },
+        {
+          "default": {
+            "Int": 100000
+          },
+          "id": "max_points",
+          "label": "Nombre maximal de points",
+          "max": 500000.0,
+          "min": 1000.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "near",
+          "label": "Proche (sans optics)",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "m"
+        },
+        {
+          "default": {
+            "Float": 4.0
+          },
+          "id": "far",
+          "label": "Loin (sans optics)",
+          "max": 65.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": "m"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Proche en blanc (sans optics)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 46.79999923706055
+          },
+          "id": "fov",
+          "label": "Champ vertical (sans optics)",
+          "max": 170.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 2.0
+          },
+          "id": "pivot",
+          "label": "Distance placée à l'origine",
+          "max": 65.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "m"
         },
         {
           "choices": [
@@ -12234,6 +12557,1198 @@
     },
     {
       "category": "Geometrie",
+      "description": "Obstacle pour les Particules 3D : plan, sphère ou boîte, avec rebond, friction, ou disparition au contact. À relier à l'entrée « forces » de Particules 3D, seul ou chaîné avec d'autres nœuds Force et Collision. Les collisions contre un maillage quelconque ne sont pas prises en charge.",
+      "id": "geometry.particle_collider",
+      "inputs": [
+        {
+          "name": "forces",
+          "optional": true,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Collision de particules",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Plan",
+            "Sphère",
+            "Boîte"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "type",
+          "label": "Forme",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_x",
+          "label": "Position X",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_y",
+          "label": "Position Y",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_z",
+          "label": "Position Z",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "normal",
+          "label": "Normale du plan (côté libre)",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "radius",
+          "label": "Rayon de la sphère",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "size",
+          "label": "Taille de la boîte",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "rotation_x",
+          "label": "Rotation X de la boîte",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "rotation_y",
+          "label": "Rotation Y de la boîte",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "rotation_z",
+          "label": "Rotation Z de la boîte",
+          "max": 360.0,
+          "min": -360.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "inside",
+          "label": "Garder les particules à l'intérieur",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "offset",
+          "label": "Distance à la surface",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "bounce",
+          "label": "Rebond",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.10000000149011612
+          },
+          "id": "friction",
+          "label": "Friction",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "kill",
+          "label": "Tuer au contact",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Force appliquée aux Particules 3D : attracteur ou répulseur, vortex, vent, turbulence, ressort vers la position de naissance, champ de vitesse lu dans une image (Flux optique, Fluide) ou code WGSL. À relier à l'entrée « forces » de Particules 3D ; les nœuds Force et Collision se chaînent entre eux par la même entrée.",
+      "id": "geometry.particle_force",
+      "inputs": [
+        {
+          "name": "forces",
+          "optional": true,
+          "type": "Geometry"
+        },
+        {
+          "name": "field",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Force de particules",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Attracteur ponctuel (négatif : répulseur)",
+            "Attracteur en ligne (négatif : répulseur)",
+            "Vortex autour de l'axe",
+            "Vent le long de l'axe",
+            "Turbulence",
+            "Ressort vers la position de naissance",
+            "Champ de vitesse (image)",
+            "Code WGSL"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "type",
+          "label": "Type de force",
+          "max": 7.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 3.0
+          },
+          "id": "strength",
+          "label": "Intensité",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_x",
+          "label": "Position X",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_y",
+          "label": "Position Y",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_z",
+          "label": "Position Z",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "axis",
+          "label": "Axe ou direction",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Partout",
+            "Sphère",
+            "Cylindre autour de l'axe",
+            "Boîte"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "zone",
+          "label": "Zone d'influence",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "radius",
+          "label": "Rayon de la zone (sphère, cylindre)",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              2.0,
+              2.0,
+              2.0
+            ]
+          },
+          "id": "zone_size",
+          "label": "Taille de la zone (boîte)",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "falloff",
+          "label": "Atténuation vers le bord de la zone",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.10000000149011612
+          },
+          "id": "core",
+          "label": "Rayon du cœur (attracteurs, vortex)",
+          "max": 100.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "speed",
+          "label": "Vitesse (vent, champ)",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "noise_scale",
+          "label": "Turbulence : échelle (fréquence)",
+          "max": 100.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "noise_speed",
+          "label": "Turbulence : vitesse",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Face (XY)",
+            "Sol (XZ)",
+            "Côté (ZY)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "field_plane",
+          "label": "Champ : plan de l'image",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 4.0
+          },
+          "id": "field_width",
+          "label": "Champ : largeur de l'image dans la scène",
+          "max": 1000.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Carte RG de Déplacement",
+            "Mouvement de Datamosh",
+            "UV par image à 60 i/s",
+            "UV par seconde"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "field_encoding",
+          "label": "Champ : format",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": "// Acceleration of a particle: ripples that spread from the center.\n// p.position, p.velocity, p.age, p.life, p.size, p.id; time, dt, origin (birth position), center,\n// axis, p1 to p8; random(n: u32) -> f32, noise(q: vec3<f32>) -> vec3<f32>.\nfn force(p: Particle) -> vec3<f32> {\n    let distance = length(p.position - center);\n    return axis * sin(distance * (6.0 + p1) - time * (4.0 + p2));\n}\n"
+          },
+          "id": "code",
+          "label": "Code WGSL",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p1",
+          "label": "Paramètre 1",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p2",
+          "label": "Paramètre 2",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p3",
+          "label": "Paramètre 3",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p4",
+          "label": "Paramètre 4",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p5",
+          "label": "Paramètre 5",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p6",
+          "label": "Paramètre 6",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p7",
+          "label": "Paramètre 7",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p8",
+          "label": "Paramètre 8",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Particules simulées sur le GPU, jusqu'à un million : elles naissent sur une géométrie (surface, sommets, nuage de points) ou sur une forme simple, avec un débit, des rafales, une durée de vie, une vitesse, de la gravité, une traînée et du bruit. À relier à Rendu 3D, directement ou par Transformation 3D et Matériau.",
+      "id": "geometry.particles",
+      "inputs": [
+        {
+          "name": "emitter",
+          "optional": true,
+          "type": "Geometry"
+        },
+        {
+          "name": "forces",
+          "optional": true,
+          "type": "Geometry"
+        },
+        {
+          "name": "gradient",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "sprite",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "instance",
+          "optional": true,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Particules 3D",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Geometry"
+        },
+        {
+          "name": "preview",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Int": 100000
+          },
+          "id": "capacity",
+          "label": "Nombre maximal de particules",
+          "max": 1000000.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 20000.0
+          },
+          "id": "rate",
+          "label": "Débit (naissances par seconde)",
+          "max": 2000000.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "burst",
+          "label": "Rafale (front montant)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 10000
+          },
+          "id": "burst_count",
+          "label": "Particules par rafale",
+          "max": 1000000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 3.0
+          },
+          "id": "life",
+          "label": "Durée de vie",
+          "max": 120.0,
+          "min": 0.019999999552965164,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "life_random",
+          "label": "Durée de vie : variation",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 0
+          },
+          "id": "seed",
+          "label": "Graine",
+          "max": 100000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "reset",
+          "label": "Remise à zéro",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Surface (ou points d'un nuage)",
+            "Sommets"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "emit_from",
+          "label": "Émission depuis la géométrie",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Point",
+            "Sphère",
+            "Boîte",
+            "Disque"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "shape",
+          "label": "Forme d'émission (sans géométrie reliée)",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.30000001192092896,
+              0.30000001192092896,
+              0.30000001192092896
+            ]
+          },
+          "id": "shape_size",
+          "label": "Taille de la forme",
+          "max": 1000.0,
+          "min": 0.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "shape_fill",
+          "label": "Forme pleine (sinon son bord seul)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_x",
+          "label": "Position X de la forme",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_y",
+          "label": "Position Y de la forme",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "position_z",
+          "label": "Position Z de la forme",
+          "max": 1000.0,
+          "min": -1000.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Vec3": [
+              0.0,
+              1.0,
+              0.0
+            ]
+          },
+          "id": "direction",
+          "label": "Direction de départ",
+          "max": 1.0,
+          "min": -1.0,
+          "type": "Vec3",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 20.0
+          },
+          "id": "spread",
+          "label": "Demi-angle du cône (180 : toutes les directions)",
+          "max": 180.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "speed",
+          "label": "Vitesse de départ",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "speed_random",
+          "label": "Vitesse de départ : variation",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "normal_speed",
+          "label": "Vitesse le long de la normale",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "gravity_x",
+          "label": "Gravité X",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": -1.0
+          },
+          "id": "gravity_y",
+          "label": "Gravité Y",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "gravity_z",
+          "label": "Gravité Z",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.20000000298023224
+          },
+          "id": "drag",
+          "label": "Traînée (frein)",
+          "max": 50.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "noise_strength",
+          "label": "Force du bruit",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.5
+          },
+          "id": "noise_scale",
+          "label": "Échelle du bruit (fréquence)",
+          "max": 100.0,
+          "min": 0.0010000000474974513,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "noise_speed",
+          "label": "Vitesse du bruit",
+          "max": 100.0,
+          "min": -100.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              0.44999998807907104,
+              0.15000000596046448,
+              0.25
+            ]
+          },
+          "id": "color",
+          "label": "Couleur",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "inherit_color",
+          "label": "Couleur héritée de la géométrie",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "intensity",
+          "label": "Intensité",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.029999999329447746
+          },
+          "id": "size",
+          "label": "Taille (diamètre)",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "size_random",
+          "label": "Taille : variation",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "size_end",
+          "label": "Taille en fin de vie (facteur)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05000000074505806
+          },
+          "id": "fade_in",
+          "label": "Apparition (part de la vie)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "fade_out",
+          "label": "Disparition (part de la vie)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Points nets",
+            "Sprites doux"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "render",
+          "label": "Rendu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Additif",
+            "Alpha"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "blend",
+          "label": "Mélange",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "softness",
+          "label": "Douceur du bord des sprites",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "color_start",
+          "label": "Teinte à la naissance",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "color_end",
+          "label": "Teinte en fin de vie",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "size_start",
+          "label": "Taille à la naissance (facteur)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "stretch",
+          "label": "Étirement selon la vitesse (traits)",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "choices": [
+            "Selon la vitesse (axe +Y)",
+            "Fixe"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "orient",
+          "label": "Orientation du maillage",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "sort",
+          "label": "Tri de l'arrière vers l'avant (sprites alpha)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Ombré",
+            "Fil de fer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "preview_mode",
+          "label": "Aperçu",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
       "description": "Plan : un maillage 3D de base.",
       "id": "geometry.plane",
       "inputs": [],
@@ -13766,6 +15281,117 @@
           ],
           "default": {
             "Int": 1
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Geometrie",
+      "description": "Écrit les points d'une géométrie (sommets puis splats) dans deux textures, un texel par point, ligne par ligne : positions (alpha 1 si le texel porte un point) et couleurs (sortie colors). La sortie channels donne le nombre de points, le dépassement, la taille et la boîte englobante. Textures en 16 bits flottants : les positions brutes gardent environ 3 chiffres significatifs, les positions normalisées sont plus précises. Pour traiter les données texel par texel en aval, fixer la même résolution sur les deux nœuds et désactiver la taille automatique.",
+      "id": "geometry.points_to_texture",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Geometry"
+        }
+      ],
+      "label": "Points en texture",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "colors",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "auto_size",
+          "label": "Taille automatique (sinon résolution du nœud)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Brutes",
+            "Normalisées dans la boîte englobante"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "positions",
+          "label": "Positions",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 256
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
           },
           "id": "tex_format",
           "label": "Format",
@@ -15460,6 +17086,119 @@
     },
     {
       "category": "Texture",
+      "description": "Adoucit les bords en escalier (FXAA, une passe). Les zones unies et l'alpha ne changent pas.",
+      "id": "texture.antialias",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Anticrénelage",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Basse",
+            "Moyenne",
+            "Haute"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "quality",
+          "label": "Qualité",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.125
+          },
+          "id": "threshold",
+          "label": "Seuil de contraste",
+          "max": 0.5,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "intensity",
+          "label": "Intensité",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Fait rayonner les zones lumineuses de l'image par une chaîne de flous à plusieurs échelles.",
       "id": "texture.bloom",
       "inputs": [
@@ -16881,6 +18620,370 @@
     },
     {
       "category": "Texture",
+      "description": "Compute shader WGSL écrit dans la fenêtre de code, avec un état conservé d'une image à l'autre : automates, particules, simulations. Il s'exécute par pixel ou par élément, en un ou plusieurs passages.",
+      "id": "texture.compute",
+      "inputs": [
+        {
+          "name": "a",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "b",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "c",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "d",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Compute",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": "// Points carried by a flow, with trails.\n// Pass 0 runs for each pixel, pass 1 for each element of `state`.\n// p1: speed, p2: finer swirls, p3: shorter trails, c1 and c2: colors.\n\nfn random(n: u32) -> f32 {\n    let s = n * 747796405u + 2891336453u;\n    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;\n    return f32(((w >> 22u) ^ w) >> 8u) / 16777216.0;\n}\n\nfn wave(q: vec2<f32>, k: vec2<f32>, phase: f32) -> vec2<f32> {\n    return vec2<f32>(k.y, -k.x) * cos(dot(k, q) + phase);\n}\n\nfn flow(point: vec2<f32>) -> vec2<f32> {\n    let q = point * (9.0 + p2);\n    return wave(q, vec2<f32>(0.9, 0.5), time * 0.21)\n        + wave(q, vec2<f32>(-0.6, 1.3), time * -0.17)\n        + 0.5 * wave(q, vec2<f32>(2.1, -1.4), time * 0.33);\n}\n\nfn compute(id: vec3<u32>) {\n    if (pass_index == 0u) {\n        // The previous image, a little darker.\n        let trail = textureLoad(previous, id.xy, 0).rgb * exp(-dt * (2.0 + p3));\n        textureStore(output, id.xy, vec4<f32>(trail, 1.0));\n        return;\n    }\n    // xy: position (the image is 1 high), z: seconds left to live.\n    let size = vec2<f32>(resolution.x / resolution.y, 1.0);\n    var point = state[id.x];\n    if (frame == 0u || point.z <= 0.0) {\n        let seed = id.x * 3u + frame * 2654435761u;\n        let place = vec2<f32>(random(seed), random(seed + 1u));\n        point = vec4<f32>(place * size, 6.0 * random(seed + 2u), 0.0);\n    }\n    point = vec4<f32>(point.xy + flow(point.xy) * dt * 0.05 * (1.0 + p1), point.z - dt, 0.0);\n    let pixel = floor(point.xy * resolution.y);\n    if (any(pixel < vec2<f32>(0.0)) || any(pixel >= resolution)) {\n        // Out of the image: born again elsewhere at the next frame.\n        state[id.x] = vec4<f32>(0.0);\n        return;\n    }\n    state[id.x] = point;\n\n    let speed = length(flow(pixel / resolution.y));\n    let color = mix(c2, c1, smoothstep(0.3, 2.4, speed)) * (0.25 + 0.5 * speed);\n    textureStore(output, vec2<u32>(pixel), vec4<f32>(color.rgb, 1.0));\n}\n"
+          },
+          "id": "code",
+          "label": "Code WGSL",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Par pixel",
+            "Par élément",
+            "Pixels, puis éléments",
+            "Éléments, puis pixels"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "grid",
+          "label": "Exécution",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 16384
+          },
+          "id": "count",
+          "label": "Éléments de l'état",
+          "max": 16777216.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 2
+          },
+          "id": "passes",
+          "label": "Passages par image",
+          "max": 16.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "reset",
+          "label": "Remise à zéro",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p1",
+          "label": "Paramètre 1",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p2",
+          "label": "Paramètre 2",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p3",
+          "label": "Paramètre 3",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p4",
+          "label": "Paramètre 4",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p5",
+          "label": "Paramètre 5",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p6",
+          "label": "Paramètre 6",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p7",
+          "label": "Paramètre 7",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p8",
+          "label": "Paramètre 8",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p9",
+          "label": "Paramètre 9",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p10",
+          "label": "Paramètre 10",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p11",
+          "label": "Paramètre 11",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p12",
+          "label": "Paramètre 12",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p13",
+          "label": "Paramètre 13",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p14",
+          "label": "Paramètre 14",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p15",
+          "label": "Paramètre 15",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "p16",
+          "label": "Paramètre 16",
+          "max": null,
+          "min": null,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              1.0,
+              0.41999998688697815,
+              0.11999999731779099,
+              1.0
+            ]
+          },
+          "id": "c1",
+          "label": "Couleur 1",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.07999999821186066,
+              0.3499999940395355,
+              1.0,
+              1.0
+            ]
+          },
+          "id": "c2",
+          "label": "Couleur 2",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Noyau 3x3 ou 5x5 appliqué à l'image : relief, netteté, contours, flou, ou noyau personnalisé.",
       "id": "texture.convolve",
       "inputs": [
@@ -18065,6 +20168,210 @@
     },
     {
       "category": "Texture",
+      "channels": [
+        "connected",
+        "fps",
+        "near",
+        "far",
+        "inverted",
+        "fov_x",
+        "fov_y",
+        "center_x",
+        "center_y"
+      ],
+      "description": "Profondeur d'une scène SIMULÉE ou d'un enregistrement : aucun capteur réel (Kinect, RealSense) n'est pris en charge. Sortie normalisée entre proche (noir) et loin (blanc), couleur en seconde sortie, canaux connected, fps et optique.",
+      "id": "texture.depth_camera",
+      "inputs": [],
+      "label": "Caméra de profondeur (simulée)",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "color",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Simulée",
+            "Enregistrement"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "source",
+          "label": "Source (aucun capteur réel pris en charge)",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier d'enregistrement (.pjdepth)",
+          "max": null,
+          "min": null,
+          "path": {
+            "extensions": [
+              "pjdepth"
+            ],
+            "kind": "file"
+          },
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": true
+          },
+          "id": "active",
+          "label": "Lecture active",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "near",
+          "label": "Proche",
+          "max": 20.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "m"
+        },
+        {
+          "default": {
+            "Float": 4.0
+          },
+          "id": "far",
+          "label": "Loin",
+          "max": 65.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": "m"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Inverser (proche en blanc)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "fill_holes",
+          "label": "Boucher les trous",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "mirror",
+          "label": "Miroir horizontal",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Remplir",
+            "Tout afficher",
+            "Étirer"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "fit",
+          "label": "Ajustement",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 320
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 240
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Déforme une texture avec une carte de déplacement.",
       "id": "texture.displace",
       "inputs": [
@@ -18410,6 +20717,278 @@
           "max": 10.0,
           "min": 0.0,
           "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Fluide 2D incompressible : encre colorée injectée par une image, poussée par un champ de vitesse, arrêtée par un masque d'obstacles. Donne la couleur et un champ de vitesse pour Déplacement, Datamosh et Particules.",
+      "id": "texture.fluid",
+      "inputs": [
+        {
+          "name": "emission",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "velocity",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "obstacles",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Fluide",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "velocity",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "scale",
+          "label": "Résolution de simulation (fraction de la sortie)",
+          "max": 1.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 30
+          },
+          "id": "iterations",
+          "label": "Itérations de pression",
+          "max": 80.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.05000000074505806
+          },
+          "id": "viscosity",
+          "label": "Viscosité",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 20.0
+          },
+          "id": "vorticity",
+          "label": "Tourbillon",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "velocity_dissipation",
+          "label": "Dissipation de la vitesse",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "color_dissipation",
+          "label": "Dissipation de la couleur",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 6.0
+          },
+          "id": "injection",
+          "label": "Débit d'injection de la couleur",
+          "max": 30.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "force",
+          "label": "Force d'injection",
+          "max": 10.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.30000001192092896
+          },
+          "id": "buoyancy",
+          "label": "Flottabilité",
+          "max": 5.0,
+          "min": -5.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "gravity",
+          "label": "Gravité",
+          "max": 5.0,
+          "min": -5.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Fermés",
+            "Ouverts",
+            "En boucle"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "edges",
+          "label": "Bords",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Carte RG de Déplacement (0,5 = immobile)",
+            "Entrée mouvement de Datamosh",
+            "Coordonnées uv par image à 60 i/s",
+            "Coordonnées uv par seconde (Particules)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "velocity_encoding",
+          "label": "Format du champ de vitesse reçu",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Carte RG de Déplacement (0,5 = immobile)",
+            "Entrée mouvement de Datamosh",
+            "Coordonnées uv par image à 60 i/s",
+            "Coordonnées uv par seconde (Particules)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "output_encoding",
+          "label": "Format du champ de vitesse produit",
+          "max": 3.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "velocity_scale",
+          "label": "Gain du champ de vitesse produit",
+          "max": 100.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "reset",
+          "label": "Remise à zéro",
+          "max": null,
+          "min": null,
+          "type": "Bool",
           "unit": null
         },
         {
@@ -19285,6 +21864,130 @@
             "kind": "file"
           },
           "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Remplir",
+            "Tout montrer",
+            "Étirer"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "fit",
+          "label": "Ajustement",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Image fusionnée, calque ou groupe d'un fichier PSD (RVB ou niveaux de gris, 8 ou 16 bits), choisi par son nom ou son chemin.",
+      "id": "texture.image_layers",
+      "inputs": [],
+      "label": "Calques Photoshop",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "file",
+          "label": "Fichier (PSD ; chemin relatif au projet)",
+          "max": null,
+          "min": null,
+          "path": {
+            "extensions": [
+              "psd"
+            ],
+            "kind": "file"
+          },
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "layer",
+          "label": "Calque (Groupe/Calque ou nom, vide pour l'image fusionnée)",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "crop",
+          "label": "Recadrer sur le contenu",
+          "max": null,
+          "min": null,
+          "type": "Bool",
           "unit": null
         },
         {
@@ -22200,6 +24903,277 @@
     },
     {
       "category": "Texture",
+      "description": "Motifs vivants du modèle de Gray-Scott : corail, taches, labyrinthe, vagues, cellules qui se divisent. Une image peut semer le réactif, une autre faire varier les réglages dans l'image. Sortie en deux couleurs ou brute pour la carte de couleurs.",
+      "id": "texture.reaction_diffusion",
+      "inputs": [
+        {
+          "name": "seed",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "modulation",
+          "optional": true,
+          "type": "Texture"
+        }
+      ],
+      "label": "Réaction-diffusion",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "Personnalisé",
+            "Corail",
+            "Taches",
+            "Labyrinthe",
+            "Vagues",
+            "Division"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "preset",
+          "label": "Préréglage",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.054499998688697815
+          },
+          "id": "feed",
+          "label": "Feed (préréglage Personnalisé)",
+          "max": 0.10000000149011612,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.06199999898672104
+          },
+          "id": "kill",
+          "label": "Kill (préréglage Personnalisé)",
+          "max": 0.10000000149011612,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "diffusion_a",
+          "label": "Diffusion de A",
+          "max": 1.2000000476837158,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "diffusion_b",
+          "label": "Diffusion de B",
+          "max": 1.2000000476837158,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "speed",
+          "label": "Vitesse",
+          "max": 4.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "scale",
+          "label": "Échelle de simulation (fraction de la sortie)",
+          "max": 1.0,
+          "min": 0.05000000074505806,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "En boucle",
+            "Fermés"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "edges",
+          "label": "Bords",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1
+          },
+          "id": "random_seed",
+          "label": "Graine",
+          "max": 100000.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "reset",
+          "label": "Remise à zéro",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.014999999664723873
+          },
+          "id": "feed_modulation",
+          "label": "Modulation de feed (rouge)",
+          "max": 0.05000000074505806,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.004999999888241291
+          },
+          "id": "kill_modulation",
+          "label": "Modulation de kill (vert)",
+          "max": 0.019999999552965164,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Deux couleurs",
+            "Brute (A dans R, B dans G)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "output_mode",
+          "label": "Sortie",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.004000000189989805,
+              0.009999999776482582,
+              0.029999999329447746,
+              1.0
+            ]
+          },
+          "id": "color_a",
+          "label": "Couleur du fond",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "default": {
+            "Color": [
+              0.8999999761581421,
+              0.6200000047683716,
+              0.3499999940395355,
+              1.0
+            ]
+          },
+          "id": "color_b",
+          "label": "Couleur du motif",
+          "max": null,
+          "min": null,
+          "type": "Color",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Relief 3D d'une texture vue d'une caméra orbitale.",
       "id": "texture.relief3d",
       "inputs": [
@@ -23075,7 +26049,7 @@
         "fps",
         "connected"
       ],
-      "description": "Image en direct d'un écran ou d'une fenêtre (navigateur, autre logiciel). Linux : X11 (sous Wayland, seulement ce que montre XWayland). Windows : DXGI Desktop Duplication pour les écrans, PrintWindow pour les fenêtres. Région, curseur et cadence réglables, canaux fps et connected.",
+      "description": "Image en direct d'un écran ou d'une fenêtre (navigateur, autre logiciel). Linux : X11, ou le portail du bureau et PipeWire (sessions Wayland, ou source portal) avec un choix dans une fenêtre du système. Windows : DXGI Desktop Duplication pour les écrans, PrintWindow pour les fenêtres. Région, curseur et cadence réglables, canaux fps et connected.",
       "id": "texture.screen_capture",
       "inputs": [],
       "label": "Capture d'écran",
@@ -23097,7 +26071,7 @@
             "Text": ""
           },
           "id": "source",
-          "label": "Source (screen: nom ou numéro, window: titre ou partie du titre, vide pour l'écran principal)",
+          "label": "Source (screen: nom ou numéro, window: titre ou partie du titre, portal: choix dans une fenêtre du système sous Linux, vide pour l'écran principal)",
           "max": null,
           "min": null,
           "type": "Text",

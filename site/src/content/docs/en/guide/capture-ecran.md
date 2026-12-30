@@ -18,6 +18,7 @@ Write in `source`:
 | `screen: 2` | the second screen |
 | `screen: DP-1` | the screen with this name |
 | `window: firefox` | the window whose title contains "firefox" |
+| `portal`, `portal: 2` | Linux: what you choose in the sharing window of the system |
 
 The info of the node lists the available sources.
 
@@ -38,5 +39,13 @@ If the window is closed or minimized, the node says so, keeps the last frame and
 ## Depending on your system
 
 - **Linux with an X11 session**: screens and windows. A window hidden behind another one is still captured with common desktops.
-- **Linux with Wayland**: only apps that go through XWayland can be captured; the others stay black or do not show up. To capture everything, open an X11 session ("GNOME on Xorg", "Plasma (X11)").
+- **Linux with Wayland**: only the system can give access to the screen. An empty source, `portal` or a screen opens the sharing window of the desktop; `window:` only reaches apps that go through XWayland.
 - **Windows**: screens and windows. Protected videos appear black. The Windows version has not been tried on a real machine yet.
+
+### The sharing window (Wayland)
+
+It opens **once** when the node is activated. The choice is remembered on your computer (never in the project) and given back at the next start when the desktop allows it. A refusal, or sharing stopped from the desktop, is final: turn `active` off and on again, or change the source, to be asked again. You need `xdg-desktop-portal` with the module of your desktop, and PipeWire; without them the node shows an error and the rest of Projekt works. On a still screen the `fps` channel drops to 0: that is normal.
+
+:::caution[What has not been tried]
+Capture through the sharing window was checked with a fake portal on an X11 session, **never on a real Wayland session**. Not tried: the real sharing window (GNOME, KDE Plasma, Sway, Hyprland), getting the choice back after a restart, refusing and stopping the sharing, the cursor, a resized window, a rotated screen, the frame rate in 4K, a machine without PipeWire, and Flatpak or Snap packages. Try it before a show; an X11 session remains the proven way. Not supported: DMA-BUF, HDR, screen rotation.
+:::

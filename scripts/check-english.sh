@@ -51,7 +51,7 @@ bien bilineaire blanc blanche bleu bloquer boite boites bon bonne bons booleen b
 bornee borner bornes bouchons bouclage boucle bouton brouillard bruit brume cadence
 cadrage cadrer cadres calcul calcule calculees calculer cale canal canaux candidats
 capacite capte carre carte cas casse categorie celle cellule cellules celui centree cercle
-chacune chaine champ champs changement changements changer chaque charge chargeable
+chacune chaine champ champs changement changements changer chaque chargeable
 chargee chargement chargements chargent charger chaud chauffe chemin chemins chercher
 chevauche chevauchement choisi choisir choisis choisit choix chromatique cible
 cibles ciel cinq clair claire clairement classer classique clavier cle cles clics
@@ -139,7 +139,7 @@ reveils revele rien rouge routeur sa sale sans saturee sauf saut sauts sauvegard
 sauvegarder scalaire se secondaires seconde secondes selecteur selectionner selectionnes
 selon separateur separe serie sert serveur servie ses seuil seul seule seulement seuls si
 signale signalee signalees signaler signe signee simule soleil sommet sommets son sonde
-sonder sont sort sortantes sortants sortie sorties soumis soumission sous soustraction
+sonder sont sortantes sortants sortie sorties soumis soumission sous soustraction
 soustraire statut stockage structurel subdivise successifs suffixe suit suite suivant
 suivante suivent suivre supporte suppression supprime supprimer supprimes sur surcharge
 sures survol survole survolee survoles synchroniser systeme taille tailles tampon tampons

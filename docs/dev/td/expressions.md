@@ -6,7 +6,7 @@
 sin(time) * 0.5 + ch("Analyse", "kick")
 ```
 
-L'interface de saisie est une étape à part. Le modèle, le moteur et le MCP décrits ici sont complets sans elle.
+La saisie dans le panneau de paramètres est décrite dans le guide du site (page Expressions) ; son code est dans `crates/projekt-app/src/expression_field.rs`.
 
 ## Ce que voit une expression
 

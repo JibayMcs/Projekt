@@ -100,6 +100,21 @@ Repère les zones claires d'une image (des mains éclairées, une lampe, des sil
 
 La sortie `debug` montre ce que voit le nœud : réglez le seuil en la regardant. Les valeurs arrivent avec une ou deux images de retard.
 
+## Calques Photoshop (`texture.image_layers`)
+
+Lit un fichier `.psd` et sort l'image fusionnée, un calque ou un groupe. Dans **Calque**, laissez vide pour l'image fusionnée, ou écrivez `Groupe/Calque` (ou un nom seul). La liste des calques s'affiche sur le nœud. **Recadrer sur le contenu** ne garde que les pixels non transparents du calque. Le fichier est rechargé dès que vous l'enregistrez dans Photoshop ou un autre logiciel.
+
+Exemple : deux nœuds sur le même fichier, l'un avec `Fond`, l'autre avec `Personnage`, réunis par un **Composite** : vous animez le personnage sans toucher au fond.
+
+- Pris en charge : RVB et niveaux de gris en 8 ou 16 bits, groupes, masques, masques d'écrêtage et les modes de fusion courants.
+- Refusés avec un message : PSB, CMJN, Lab, couleurs indexées, 32 bits, plus de 8192 x 8192 pixels, ou un document qui demanderait plus de 3 Go de mémoire.
+- Effets de calque, calques de réglage et masques vectoriels sont ignorés ; les autres modes de fusion (teinte, couleur, lumière vive...) sont fusionnés en mode normal. Pour l'image fusionnée, enregistrez avec « Maximiser la compatibilité ».
+- Un calque choisi s'affiche même s'il est masqué dans le document.
+
+## Anticrénelage (`texture.antialias`)
+
+Adoucit les bords en escalier en une passe (FXAA). Les zones unies et la transparence ne changent pas. Placez-le après un Rendu 3D ou des formes fines.
+
 ## Exemple : une vidéo qui se déforme par son propre mouvement
 
 1. Ajoutez un **Vidéo** (`texture.video`) et choisissez un fichier.

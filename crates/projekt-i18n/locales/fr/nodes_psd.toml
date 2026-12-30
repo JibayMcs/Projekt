@@ -1,6 +1,7 @@
 # Textes des calques Photoshop (texture.image_layers).
 
 node.texture.image_layers.label = "Calques Photoshop"
+node.texture.image_layers.keywords = "photoshop, psd, calques, groupes, image, masque"
 node.texture.image_layers.description = "Image fusionnée, calque ou groupe d'un fichier PSD (RVB ou niveaux de gris, 8 ou 16 bits), choisi par son nom ou son chemin."
 node.texture.image_layers.param.file.label = "Fichier (PSD ; chemin relatif au projet)"
 node.texture.image_layers.param.layer.label = "Calque (Groupe/Calque ou nom, vide pour l'image fusionnée)"

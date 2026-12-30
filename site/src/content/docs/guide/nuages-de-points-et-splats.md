@@ -255,6 +255,10 @@ Un front de balayage révèle les points : ils apparaissent à son passage, rest
 | **Couleur de la tête** (`head_color`) | teinte de cette bande | turquoise clair |
 | **Bruit de mesure** (`noise`) | tremblement aléatoire des points | 0 |
 
+## Points en texture (`geometry.points_to_texture`)
+
+Écrit les points d'une géométrie (sommets puis splats) dans deux images, un pixel par point, ligne par ligne : `output` contient les positions (alpha 1 si le pixel porte un point), `colors` les couleurs, et `channels` le nombre de points, le dépassement, la taille et la boîte englobante. C'est le moyen de lire un nuage dans un [shader ou un Compute](../shader/). Les images sont en 16 bits flottants : les positions normalisées sont plus précises que les positions brutes. Pour traiter les points un à un en aval, donnez la même résolution aux deux nœuds et désactivez **Taille automatique**.
+
 ## Recettes
 
 Les modulations se règlent comme partout : l'icône de lien au bout de la ligne du paramètre (**Lier à un canal**), puis **Échelle**, **Décalage** et **Borner** (voir [Nœuds et liens](../noeuds-liens/)).

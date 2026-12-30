@@ -2,6 +2,7 @@
 # English texts of the table node (channels.table) and of the cell function of the expressions.
 
 node.channels.table.label = "Table"
+node.channels.table.keywords = "table, csv, tsv, rows, columns, lyrics, spreadsheet, data, table dat"
 node.channels.table.description = "Reads a CSV or TSV table, typed in or read from a file, and publishes the numeric columns of the chosen row as channels. Text cells are read with cell(\"Name\", row, \"column\") in an expression."
 node.channels.table.param.text.label = "Content (CSV or TSV)"
 node.channels.table.param.file.label = ".csv or .tsv file (replaces the content; path relative to the project)"

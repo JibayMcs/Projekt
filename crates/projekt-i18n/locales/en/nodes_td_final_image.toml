@@ -2,6 +2,7 @@
 # English texts of the texture.antialias and geometry.points_to_texture nodes.
 
 node.texture.antialias.label = "Antialias"
+node.texture.antialias.keywords = "anti-aliasing, aliasing, fxaa, smoothing, edges, jagged"
 node.texture.antialias.description = "Smooths jagged edges (FXAA, one pass). Flat areas and alpha are left unchanged."
 node.texture.antialias.param.quality.label = "Quality"
 node.texture.antialias.param.quality.choice.0 = "Low"
@@ -11,6 +12,7 @@ node.texture.antialias.param.threshold.label = "Contrast threshold"
 node.texture.antialias.param.intensity.label = "Intensity"
 
 node.geometry.points_to_texture.label = "Points to texture"
+node.geometry.points_to_texture.keywords = "points, vertices, splats, texture, positions, colors, attributes"
 node.geometry.points_to_texture.description = "Writes the points of a geometry (vertices then splats) into two textures, one texel per point, row by row: positions (alpha 1 where the texel holds a point) and colors (colors output). The channels output gives the number of points, the overflow, the size and the bounding box. The textures are 16-bit floats: raw positions keep about 3 significant digits, normalized positions are more precise. To process the data texel by texel downstream, give both nodes the same resolution and turn off the automatic size."
 node.geometry.points_to_texture.param.auto_size.label = "Automatic size (else the node resolution)"
 node.geometry.points_to_texture.param.positions.label = "Positions"
