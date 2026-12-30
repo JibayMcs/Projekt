@@ -171,6 +171,9 @@ pub struct ParamDef {
     /// Set for a value edited by a dedicated tool: the parameters panel does not show it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden: bool,
+    /// `Text` parameter edited on several lines.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiline: bool,
 }
 
 impl ParamDef {
@@ -189,12 +192,19 @@ impl ParamDef {
             choices: vec![],
             path: None,
             hidden: false,
+            multiline: false,
         }
     }
 
     /// Keeps the parameter out of the parameters panel (still saved, validated and writable).
     pub fn hidden(mut self) -> Self {
         self.hidden = true;
+        self
+    }
+
+    /// `Text` parameter edited on several lines.
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
         self
     }
 

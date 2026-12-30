@@ -33,7 +33,7 @@ mod tests;
 
 pub use component::{ComponentFile, ExposedParam};
 pub use error::GraphError;
-pub use expression::{Expression, split_expression_key};
+pub use expression::{Expression, KIND_TABLE, split_expression_key};
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
 pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, Statefulness, MAX_NUMBERED_INPUTS};

@@ -5495,6 +5495,18 @@ fn widget_param(
             status(ui);
             if p.path.is_some() {
                 control_line(ui, enabled, actions, |ui, width| field_path(ui, p, &mut x, browse, width)).then_some(ParamValue::Text(x))
+            } else if p.multiline {
+                control_line(ui, enabled, actions, |ui, _| {
+                    // Scrolls past a few lines: a long table must not push the other settings away.
+                    egui::ScrollArea::vertical()
+                        .id_salt(("multiline", &p.id))
+                        .max_height(theme::CONTROL_HEIGHT * 8.0)
+                        .show(ui, |ui| {
+                            ui.add(egui::TextEdit::multiline(&mut x).desired_rows(4).desired_width(f32::INFINITY).margin(theme::FIELD_MARGIN).code_editor()).changed()
+                        })
+                        .inner
+                })
+                .then_some(ParamValue::Text(x))
             } else if p.id == "keys" {
                 // Keys of `channels.keyframes`: JSON text and its small curve editor.
                 let change = ui

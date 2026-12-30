@@ -559,7 +559,7 @@ impl Graph {
             // Text edited by hand in the file: the names are resolved again.
             if crate::expression::citations(&e.text)?.len() != e.sources.len() {
                 let level = g.parent_of(id);
-                e.remap(|_, name| g.expression_source(level, name).ok());
+                e.remap(|_, c| g.cited_source(level, c).ok());
             }
             g.check_expression(id, &p, &e)?;
             let n = g.nodes.get_mut(&id).expect("node exists");

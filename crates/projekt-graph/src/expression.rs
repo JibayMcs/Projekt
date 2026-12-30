@@ -9,7 +9,10 @@
 //!
 //! This crate knows nothing of the language but its lexical form (strings, comments), which is
 //! enough to find the citations. The compilation and the errors of the formula itself belong to
-//! the engine. See `docs/dev/td/expressions.md`.
+//! the engine.
+//!
+//! `cell("Lyrics", row, "column")` cites a `channels.table` node the same way, to read one of its
+//! cells. See `docs/dev/td/expressions.md`.
 
 use std::ops::Range;
 
@@ -19,6 +22,10 @@ use crate::{Graph, GraphError, Node, NodeId, NodeKindDef, ParamKind, PortType, r
 
 /// Name of the function that reads a channel of another node.
 pub const CHANNEL_FUNCTION: &str = "ch";
+/// Name of the function that reads a cell of a table node.
+pub const CELL_FUNCTION: &str = "cell";
+/// Kind of the table node, the only one [`CELL_FUNCTION`] can cite.
+pub const KIND_TABLE: &str = "channels.table";
 
 /// Formula of a parameter, and the nodes it cites.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,6 +46,8 @@ pub struct Citation {
     pub name: String,
     /// Bytes of the literal, quotes included.
     pub span: Range<usize>,
+    /// Cited by [`CELL_FUNCTION`]: the node is a table.
+    pub table: bool,
 }
 
 impl Expression {
@@ -65,12 +74,12 @@ impl Expression {
     }
 
     /// Replaces the node of each citation by what `f` gives for it (its current node, if any,
-    /// and the cited name).
-    pub fn remap(&mut self, mut f: impl FnMut(Option<NodeId>, &str) -> Option<NodeId>) {
+    /// and the citation).
+    pub fn remap(&mut self, mut f: impl FnMut(Option<NodeId>, &Citation) -> Option<NodeId>) {
         let cited = citations(&self.text).unwrap_or_default();
         self.sources.resize(cited.len(), None);
         for (source, c) in self.sources.iter_mut().zip(&cited) {
-            *source = f(*source, &c.name);
+            *source = f(*source, c);
         }
     }
 
@@ -185,7 +194,7 @@ pub fn citations(text: &str) -> Result<Vec<Citation>, GraphError> {
                     s.i += 1;
                 }
                 let word: String = s.chars[start..s.i].iter().map(|(_, c)| c).collect();
-                if word != CHANNEL_FUNCTION {
+                if word != CHANNEL_FUNCTION && word != CELL_FUNCTION {
                     continue;
                 }
                 let end = s.i;
@@ -204,7 +213,7 @@ pub fn citations(text: &str) -> Result<Vec<Citation>, GraphError> {
                 let to = s.byte();
                 s.skip_spaces();
                 match name {
-                    Some(name) if s.peek(0) == Some(',') => found.push(Citation { name, span: from..to }),
+                    Some(name) if s.peek(0) == Some(',') => found.push(Citation { name, span: from..to, table: word == CELL_FUNCTION }),
                     _ => return Err(GraphError::ExpressionSourceNotQuoted),
                 }
             }
@@ -371,6 +380,10 @@ fn has_channels(n: &Node) -> bool {
     registry().get(&n.kind).is_some_and(|d| d.outputs.iter().any(|o| o.type_ == PortType::Channels))
 }
 
+fn is_table(n: &Node) -> bool {
+    n.kind == KIND_TABLE
+}
+
 /// True if `cited` designates `n`: its name, `#id` or `name#id`.
 fn designates(cited: &str, n: &Node) -> bool {
     cited == n.name
@@ -401,13 +414,33 @@ impl Graph {
     /// (`None`: the root). A name is looked up at this level only, like the source of a binding;
     /// two nodes of the same name make it ambiguous, and `name#id` then tells them apart.
     pub fn expression_source(&self, level: Option<NodeId>, name: &str) -> Result<NodeId, GraphError> {
+        self.named_source(level, name, has_channels, GraphError::ExpressionSourceWithoutChannels)
+    }
+
+    /// Node that the citation `c` designates for an expression of the level `level`: the rules of
+    /// [`Graph::expression_source`], among the table nodes for `cell`.
+    pub fn cited_source(&self, level: Option<NodeId>, c: &Citation) -> Result<NodeId, GraphError> {
+        if c.table {
+            self.named_source(level, &c.name, is_table, GraphError::ExpressionSourceNotTable)
+        } else {
+            self.expression_source(level, &c.name)
+        }
+    }
+
+    fn named_source(
+        &self,
+        level: Option<NodeId>,
+        name: &str,
+        fits: fn(&Node) -> bool,
+        unfit: fn(String) -> GraphError,
+    ) -> Result<NodeId, GraphError> {
         // A node whose whole name looks like `name#id` comes before the node of that id.
         let named: Vec<&Node> = self.children(level).filter(|n| n.name == name).collect();
         let found = if named.is_empty() { self.children(level).filter(|n| designates(name, n)).collect() } else { named };
-        let sources: Vec<&Node> = found.iter().copied().filter(|n| has_channels(n)).collect();
+        let sources: Vec<&Node> = found.iter().copied().filter(|n| fits(n)).collect();
         match sources.as_slice() {
             [n] => Ok(n.id),
-            [] if !found.is_empty() => Err(GraphError::ExpressionSourceWithoutChannels(name.to_string())),
+            [] if !found.is_empty() => Err(unfit(name.to_string())),
             [] if self.nodes().any(|n| designates(name, n)) => Err(GraphError::ExpressionSourceElsewhere(name.to_string())),
             [] => Err(GraphError::ExpressionSourceNotFound(name.to_string())),
             many => {
@@ -439,11 +472,11 @@ impl Graph {
                 let kept = known
                     .iter()
                     .zip(previous.into_iter().flat_map(|e| &e.sources))
-                    .find(|(k, _)| k.name == c.name)
+                    .find(|(k, _)| k.name == c.name && k.table == c.table)
                     .and_then(|(_, s)| s.filter(|s| self.node(*s).is_some()));
                 match kept {
                     Some(id) => Ok(Some(id)),
-                    None => self.expression_source(n.parent, &c.name).map(Some),
+                    None => self.cited_source(n.parent, c).map(Some),
                 }
             })
             .collect::<Result<_, GraphError>>()?;
@@ -454,9 +487,10 @@ impl Graph {
     /// the level `level` without that node: the same node if it is still there under this name
     /// (the paste may happen in another project, where the id is another node), otherwise the one
     /// the name designates, if any.
-    pub fn pasted_source(&self, level: Option<NodeId>, id: Option<NodeId>, name: &str) -> Option<NodeId> {
-        id.filter(|id| self.node(*id).is_some_and(|n| n.parent == level && designates(name, n) && has_channels(n)))
-            .or_else(|| self.expression_source(level, name).ok())
+    pub fn pasted_source(&self, level: Option<NodeId>, id: Option<NodeId>, c: &Citation) -> Option<NodeId> {
+        let fits = if c.table { is_table } else { has_channels };
+        id.filter(|id| self.node(*id).is_some_and(|n| n.parent == level && designates(&c.name, n) && fits(n)))
+            .or_else(|| self.cited_source(level, c).ok())
     }
 
     /// Validates the expression of the key `key` of `node`: a parameter it can compute, and for
@@ -476,6 +510,9 @@ impl Graph {
             }
             if !has_channels(src) {
                 return Err(GraphError::ExpressionSourceWithoutChannels(c.name.clone()));
+            }
+            if c.table && !is_table(src) {
+                return Err(GraphError::ExpressionSourceNotTable(c.name.clone()));
             }
             if src.id == node || self.reaches(node, src.id) {
                 return Err(GraphError::ExpressionCycle(c.name.clone()));

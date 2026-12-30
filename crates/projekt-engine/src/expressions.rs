@@ -4,7 +4,7 @@
 //! detection of time dependency and the position of the errors.
 //!
 //! A formula sees `time`, `dt`, `tempo`, `beats`, `beat`, `bar`, `playing`, `value` (the value
-//! entered by the user) and `ch(node, channel)`. It is compiled once per text, whatever the number
+//! entered by the user), `ch(node, channel)` and `cell(table, row, column)`. It is compiled once per text, whatever the number
 //! of parameters that use it, and computed again only when a node it cites has a new result, when
 //! the entered value changes, or at each new instant if it reads the time. An error is the result
 //! of the computation like any other: it is memorized, and the parameter keeps its entered value.
@@ -23,6 +23,7 @@ use rhai::module_resolvers::DummyModuleResolver;
 use rhai::{AST, Dynamic, EvalAltResult, Position, Scope};
 
 use crate::NodeState;
+use crate::operators::channels_table::TableData;
 
 /// Bounds of one evaluation.
 #[derive(Clone, Copy)]
@@ -240,15 +241,25 @@ struct Memo {
     result: Result<Computed, ExpressionError>,
 }
 
-/// What `ch` reads during an evaluation.
+/// What `ch` and `cell` read during an evaluation.
 #[derive(Default)]
 struct Call {
     /// Node of each citation.
     sources: Vec<NodeId>,
     /// Channels of the cited nodes, lent by their state.
     channels: HashMap<NodeId, Vec<(String, f32)>>,
-    /// Channel asked and not found, with the index of its citation.
-    missing: Option<(usize, String)>,
+    /// Table of the cited table nodes.
+    tables: HashMap<NodeId, Rc<TableData>>,
+    /// What was asked and not found, with the index of its citation.
+    missing: Option<(usize, Missing)>,
+}
+
+enum Missing {
+    Channel(String),
+    /// The cited node has no table (never read without error).
+    Table,
+    Row { row: i64, rows: usize },
+    Column(String),
 }
 
 /// What the frame gives to the expressions.
@@ -409,7 +420,8 @@ impl Expressions {
                 channels.insert(*id, std::mem::take(&mut s.channels));
             }
         }
-        *self.call.borrow_mut() = Call { sources, channels, missing: None };
+        let tables = sources.iter().filter_map(|id| Some((*id, states.get(id)?.table.clone()?))).collect();
+        *self.call.borrow_mut() = Call { sources, channels, tables, missing: None };
         let call = &self.call;
         let engine = self.engine.get_or_insert_with(|| expression_engine(call));
         let result = engine.eval_ast_with_scope::<Dynamic>(&mut scope, ast);
@@ -423,9 +435,18 @@ impl Expressions {
         let value = result.map_err(|e| {
             let (error, position) = innermost(e);
             let message = match (error, call.missing) {
-                (EvalAltResult::ErrorRuntime(..), Some((i, channel))) => {
-                    projekt_i18n::t!("engine.expression.channel_not_found", channel = channel, name = cited(i))
-                }
+                (EvalAltResult::ErrorRuntime(..), Some((i, missing))) => match missing {
+                    Missing::Channel(channel) => {
+                        projekt_i18n::t!("engine.expression.channel_not_found", channel = channel, name = cited(i))
+                    }
+                    Missing::Table => projekt_i18n::t!("engine.expression.no_table", name = cited(i)),
+                    Missing::Row { row, rows } => {
+                        projekt_i18n::t!("engine.expression.row_not_found", row = row, rows = rows, name = cited(i))
+                    }
+                    Missing::Column(column) => {
+                        projekt_i18n::t!("engine.expression.column_not_found", column = column, name = cited(i))
+                    }
+                },
                 (EvalAltResult::ErrorVariableNotFound(name, _), _) => projekt_i18n::t!("engine.expression.unknown_name", name = name),
                 (EvalAltResult::ErrorFunctionNotFound(name, _), _) => {
                     projekt_i18n::t!("engine.expression.unknown_function", name = name)
@@ -444,7 +465,7 @@ impl Expressions {
     }
 }
 
-/// Engine of the expressions, whose `ch` reads `call`.
+/// Engine of the expressions, whose `ch` and `cell` read `call`.
 fn expression_engine(call: &Rc<RefCell<Call>>) -> rhai::Engine {
     let (mut engine, _) = rhai_engine(LIMITS);
     // Called on every frame: nothing to write in the log.
@@ -476,6 +497,11 @@ fn expression_engine(call: &Rc<RefCell<Call>>) -> rhai::Engine {
     for (name, f) in functions {
         engine.register_fn(name, move |x: i64| f(x as f64));
     }
+    let cells = call.clone();
+    engine.register_fn("cell", move |source: i64, row: i64, column: &str| cell(&cells, source, row, column));
+    let cells = call.clone();
+    // A row computed from a channel is a float: the row below it.
+    engine.register_fn("cell", move |source: i64, row: f64, column: &str| cell(&cells, source, (row + 1e-4).floor() as i64, column));
     let call = call.clone();
     engine.register_fn("ch", move |source: i64, channel: &str| -> Result<f64, Box<EvalAltResult>> {
         let mut call = call.borrow_mut();
@@ -484,12 +510,33 @@ fn expression_engine(call: &Rc<RefCell<Call>>) -> rhai::Engine {
         match channels.and_then(|c| c.iter().find(|(n, _)| n == channel)) {
             Some((_, v)) => Ok(f64::from(*v)),
             None => {
-                call.missing = Some((index, channel.to_string()));
+                call.missing = Some((index, Missing::Channel(channel.to_string())));
                 Err(channel.into())
             }
         }
     });
     engine
+}
+
+/// Text of a cell of the table cited at `source`, rows counted from 0 without the header.
+fn cell(call: &RefCell<Call>, source: i64, row: i64, column: &str) -> Result<String, Box<EvalAltResult>> {
+    let mut call = call.borrow_mut();
+    let index = usize::try_from(source).unwrap_or(usize::MAX);
+    let found = match call.sources.get(index).and_then(|id| call.tables.get(id)) {
+        None => Err(Missing::Table),
+        Some(table) => match table.column(column) {
+            None => Err(Missing::Column(column.to_string())),
+            Some(c) => usize::try_from(row)
+                .ok()
+                .and_then(|r| table.cell(r, c))
+                .map(str::to_string)
+                .ok_or(Missing::Row { row, rows: table.rows() }),
+        },
+    };
+    found.map_err(|missing| {
+        call.missing = Some((index, missing));
+        column.into()
+    })
 }
 
 fn argument(x: &Dynamic) -> Result<f64, Box<EvalAltResult>> {

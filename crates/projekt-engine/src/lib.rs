@@ -109,6 +109,7 @@ pub use compute::ComputePipeline;
 pub use gpu_state::{GpuState, DEPTH_FORMAT, DepthBuffer, HistoryTexture};
 pub use bindings::{Binding, BindingKind};
 pub use expressions::ExpressionError;
+use operators::channels_table::TableData;
 pub use render3d::{Camera, Target3d, Render3dConfig, Draw, VertexLayout, Mat4, ScenePass, Render3dPipeline, identity, multiply};
 
 use operator::Resources;
@@ -183,6 +184,8 @@ struct NodeState {
     image_valid: bool,
     /// Named channels produced (a single `value` channel for `value.lfo`).
     channels: Vec<(String, f32)>,
+    /// Table of a `channels.table` node, read by the expressions (see [`Operator::table`]).
+    table: Option<Rc<TableData>>,
     /// Geometry produced (Geometry nodes), shared with downstream nodes.
     geometry: Option<Rc<Geometry>>,
     /// Node whose texture is relayed ([`OpResult::Relay`]).
@@ -290,6 +293,7 @@ impl NodeState {
             extras: BTreeMap::new(),
             image_valid: false,
             channels: Vec::new(),
+            table: None,
             geometry: None,
             source: None,
             error: None,
@@ -1246,6 +1250,7 @@ impl Engine {
                     Err(message) => state.error = Some(message),
                 }
                 state.info = op.info();
+                state.table = op.table();
                 state.warning = merge_warnings(binding_warning, op.warning());
                 state.captured_level = op.captured_level();
                 state.extras = op.secondary_textures().into_iter().collect();
