@@ -29,7 +29,15 @@ La crate `psd` (0.3.5, dernière publication en janvier 2024, MIT/Apache-2.0) a 
 - Groupes, visibilité, opacité et opacité de fond, masques de fusion raster, masques d'écrêtage.
 - Modes : normal, transfert (groupes), produit, superposition, incrustation, lumière tamisée, lumière crue, obscurcir, éclaircir, densité couleur - et +, densité linéaire - et +, différence, exclusion, soustraction, division.
 
-Refusés avec un message : PSB, CMJN, Lab, couleurs indexées, bichromie, multicanal, bitmap, 32 bits, plus de 2 Go, plus de 8192 x 8192 pixels (ou la limite du GPU), plus de 16 niveaux de groupes.
+Refusés avec un message : PSB, CMJN, Lab, couleurs indexées, bichromie, multicanal, bitmap, 32 bits, plus de 2 Go, plus de 8192 x 8192 pixels (ou la limite du GPU), plus de 16 niveaux de groupes, plus de 3 Go de mémoire pour un décodage (voir Mémoire).
+
+## Mémoire
+
+Une composition tient plusieurs images à la fois : le canevas du document, une copie par groupe « transfert » (qui se mélange à ce qui est dessous), les calques intermédiaires et les plans décompressés des canaux. Chaque tampon compte 16 octets par pixel : un canevas de 8192 x 8192 pèse 1 Go.
+
+Un budget borne la mémoire vivante d'un décodage à 3 Go (`MAX_MEMORY`). Chaque tampon et chaque plan est compté avant son allocation, et rendu quand il est libéré. Au-delà, le calque est refusé avec un message (« Document trop lourd à composer ») sans rien allouer de plus. Un document courant passe : 4096 x 4096 avec deux ou trois groupes imbriqués demande entre 1 et 1,3 Go.
+
+Le budget couvre les tampons de composition, les plans et l'image copiée pour le GPU pendant le décodage. Il ne couvre pas le fichier lu en entier (2 Go au plus) ni l'image rendue au GPU une fois le décodage terminé.
 
 ## Limites
 
@@ -45,3 +53,5 @@ Le fichier est lu et composé sur un fil séparé, seulement quand le fichier (`
 ## Tests
 
 Les PSD sont fabriqués octet par octet (`psd::fixtures`) : toutes les profondeurs et compressions, liste et recherche, groupe, recadrage, modes et écrêtage, fichiers tronqués à chaque longueur et abîmés octet par octet.
+
+Le budget est testé avec un budget réduit injecté (`Document::parse_within`) : `deep_pass_through_groups_are_refused_by_the_budget` (trois groupes transfert sur un canevas de 64 x 64, refus à trois canevas et résultat identique à huit), `large_canvas_is_refused_before_it_is_allocated` (en-tête de 4096 x 4096, refus avant l'allocation du canevas) et `budget_is_given_back_when_a_charge_is_dropped`.

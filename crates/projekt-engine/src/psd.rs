@@ -6,9 +6,11 @@
 //! grayscale documents of 8 or 16 bits are read, with raw, RLE and ZIP channels. PSB, the other
 //! color modes and the other depths are refused.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::files::FileStamp;
@@ -19,6 +21,10 @@ const MAX_PIXELS: usize = 1 << 26;
 const MAX_FILE: u64 = 2 << 30;
 /// Deepest nesting of groups (each isolated group holds its own image while it is composited).
 const MAX_DEPTH: usize = 16;
+/// Largest memory held at once while one document is decoded: image buffers, decompressed
+/// planes and the picture. Checked before each allocation, so that a damaged file with deep
+/// groups on a large canvas is refused instead of exhausting the memory (see docs/dev/td/psd.md).
+const MAX_MEMORY: usize = 3 << 30;
 
 /// A layer or a group of a document, as listed to the user.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,10 +254,16 @@ struct Document<'a> {
     /// The merged image has a transparency channel.
     merged_alpha: bool,
     merged: Cursor<'a>,
+    budget: Budget,
 }
 
 impl<'a> Document<'a> {
     fn parse(bytes: &'a [u8]) -> Result<Self, String> {
+        Self::parse_within(bytes, MAX_MEMORY)
+    }
+
+    /// Like [`Document::parse`], with `limit` bytes of memory for the whole decoding.
+    fn parse_within(bytes: &'a [u8], limit: usize) -> Result<Self, String> {
         let mut c = Cursor { data: bytes };
         if c.take(4).ok() != Some(b"8BPS") {
             return Err(projekt_i18n::t!("node.texture.image_layers.error.not_psd"));
@@ -308,7 +320,7 @@ impl<'a> Document<'a> {
                 }
             }
         }
-        Ok(Document { width, height, depth, gray, channels, layers, merged_alpha, merged: c })
+        Ok(Document { width, height, depth, gray, channels, layers, merged_alpha, merged: c, budget: Budget::new(limit) })
     }
 
     fn row_bytes(&self, width: usize) -> usize {
@@ -369,12 +381,14 @@ impl<'a> Document<'a> {
     /// Pixels of a layer inside `clip`.
     fn pixels(&self, layer: &Layer<'a>, clip: Rect) -> Result<Buffer, String> {
         let rect = layer.rect.intersect(clip);
-        let mut buffer = Buffer::new(rect)?;
+        let mut buffer = Buffer::new(&self.budget, rect)?;
         if rect.width == 0 || rect.height == 0 {
             return Ok(buffer);
         }
         layer.rect.area()?;
         let (w, h) = (layer.rect.width, layer.rect.height);
+        // Every channel is decompressed as a whole plane, kept until the pixels are copied.
+        let _planes = self.budget.charge(layer.channels.len() * self.row_bytes(w) * h)?;
         let color = |id: i16| {
             let data = layer.channels.iter().find(|(i, _)| *i == id).map(|(_, d)| *d);
             data.map(|d| self.plane(d, w, h)).transpose()
@@ -402,6 +416,7 @@ impl<'a> Document<'a> {
     fn apply_mask(&self, layer: &Layer<'a>, buffer: &mut Buffer) -> Result<(), String> {
         let Some(mask) = &layer.mask else { return Ok(()) };
         mask.rect.area()?;
+        let _plane = self.budget.charge(self.row_bytes(mask.rect.width) * mask.rect.height)?;
         let plane = self.plane(mask.data, mask.rect.width, mask.rect.height)?;
         let outside = f32::from(mask.outside) / 255.0;
         let (rect, m) = (buffer.rect, mask.rect);
@@ -424,7 +439,7 @@ impl<'a> Document<'a> {
     fn render(&self, layer: &Layer<'a>, canvas: Rect) -> Result<Buffer, String> {
         let mut buffer = match &layer.children {
             Some(children) => {
-                let mut b = Buffer::new(canvas)?;
+                let mut b = Buffer::new(&self.budget, canvas)?;
                 self.composite(children, &mut b)?;
                 b
             }
@@ -439,9 +454,9 @@ impl<'a> Document<'a> {
         match &layer.children {
             // Pass through: the children blend with what is below the group.
             Some(children) if &layer.blend == b"pass" && clipped.is_empty() => {
-                let mut through = target.duplicate()?;
+                let mut through = target.duplicate(&self.budget)?;
                 self.composite(children, &mut through)?;
-                let mut weight = Buffer::new(target.rect)?;
+                let mut weight = Buffer::new(&self.budget, target.rect)?;
                 weight.px.fill([0.0, 0.0, 0.0, layer.opacity]);
                 self.apply_mask(layer, &mut weight)?;
                 for ((below, above), w) in target.px.iter_mut().zip(&through.px).zip(&weight.px) {
@@ -479,13 +494,15 @@ impl<'a> Document<'a> {
     /// The merged image stored at the end of the file.
     fn merged(&self) -> Result<Buffer, String> {
         let rect = self.rect();
-        let mut buffer = Buffer::new(rect)?;
+        let mut buffer = Buffer::new(&self.budget, rect)?;
         let (w, h) = (rect.width, rect.height);
         let colors = if self.gray { 1 } else { 3 };
         let used = colors + usize::from(self.merged_alpha && self.channels > colors);
         let mut c = self.merged;
         let compression = c.u16()?;
         let row = self.row_bytes(w);
+        // All the planes of the merged image are decoded at once.
+        let _planes = self.budget.charge(used * row * h)?;
         let planes: Vec<Vec<u8>> = if compression == 1 {
             let counts = c.take(self.channels * h * 2)?;
             counts.chunks_exact(h * 2).take(used).map(|counts| unpack(counts, &mut c, row, h)).collect::<Result<_, _>>()?
@@ -531,7 +548,7 @@ impl<'a> Document<'a> {
                 .ok_or_else(|| projekt_i18n::t!("node.texture.image_layers.error.missing_layer", name = request.layer))?;
             let canvas = if request.crop { content(layer) } else { self.rect() };
             self.check_size(canvas, request.max_side)?;
-            let mut buffer = Buffer::new(canvas)?;
+            let mut buffer = Buffer::new(&self.budget, canvas)?;
             // Chosen explicitly: drawn even when hidden in the document.
             self.draw(layer, &[], &mut buffer)?;
             buffer
@@ -545,6 +562,7 @@ impl<'a> Document<'a> {
         let wide = self.depth == 16;
         let (width, height) = (rect.width.max(1), rect.height.max(1));
         let texel = if wide { 8 } else { 4 };
+        let _picture = self.budget.charge(width * height * texel)?;
         let mut bytes = alloc(width * height * texel, 0u8)?;
         for y in 0..rect.height {
             let start = (rect.top - buffer.rect.top) as usize + y;
@@ -563,6 +581,39 @@ impl<'a> Document<'a> {
             }
         }
         Ok(Picture { width: width as u32, height: height as u32, wide, bytes })
+    }
+}
+
+/// Memory of one decoding: the bytes held by its buffers and planes, and the limit.
+#[derive(Clone)]
+struct Budget {
+    limit: usize,
+    used: Rc<Cell<usize>>,
+}
+
+/// Bytes of a [`Budget`] held until it is dropped.
+struct Charge {
+    used: Rc<Cell<usize>>,
+    bytes: usize,
+}
+
+impl Budget {
+    fn new(limit: usize) -> Self {
+        Budget { limit, used: Rc::new(Cell::new(0)) }
+    }
+
+    /// Holds `bytes` more, or refuses them before anything is allocated.
+    fn charge(&self, bytes: usize) -> Result<Charge, String> {
+        let total = self.used.get().checked_add(bytes).filter(|&t| t <= self.limit);
+        let total = total.ok_or_else(|| projekt_i18n::t!("node.texture.image_layers.error.budget", max = self.limit >> 30))?;
+        self.used.set(total);
+        Ok(Charge { used: self.used.clone(), bytes })
+    }
+}
+
+impl Drop for Charge {
+    fn drop(&mut self) {
+        self.used.set(self.used.get() - self.bytes);
     }
 }
 
@@ -775,19 +826,23 @@ fn content(layer: &Layer<'_>) -> Rect {
     }
 }
 
-/// An image being composited: straight alpha, 0 to 1.
+/// An image being composited: straight alpha, 0 to 1. Its memory is charged to the budget
+/// until it is dropped.
 struct Buffer {
     rect: Rect,
     px: Vec<[f32; 4]>,
+    _charge: Charge,
 }
 
 impl Buffer {
-    fn new(rect: Rect) -> Result<Self, String> {
-        Ok(Buffer { rect, px: alloc(rect.area()?, [0.0; 4])? })
+    fn new(budget: &Budget, rect: Rect) -> Result<Self, String> {
+        let n = rect.area()?;
+        let charge = budget.charge(n * std::mem::size_of::<[f32; 4]>())?;
+        Ok(Buffer { rect, px: alloc(n, [0.0; 4])?, _charge: charge })
     }
 
-    fn duplicate(&self) -> Result<Self, String> {
-        let mut copy = Buffer::new(self.rect)?;
+    fn duplicate(&self, budget: &Budget) -> Result<Self, String> {
+        let mut copy = Buffer::new(budget, self.rect)?;
         copy.px.copy_from_slice(&self.px);
         Ok(copy)
     }
@@ -1193,5 +1248,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn get_within(bytes: &[u8], layer: &str, crop: bool, limit: usize) -> Result<Picture, String> {
+        Document::parse_within(bytes, limit)?.extract(&Request { layer: layer.into(), crop, max_side: 8192 })
+    }
+
+    fn over_budget() -> String {
+        projekt_i18n::t!("node.texture.image_layers.error.budget", max = 0)
+    }
+
+    /// Outer > Mid > Inner > Leaf, three pass-through groups around a 2 x 2 layer.
+    fn nested_groups() -> Vec<TestLayer> {
+        vec![
+            group_end(),
+            group_end(),
+            group_end(),
+            layer("Leaf", (0, 0, 2, 2), GREEN),
+            group("Inner", b"pass"),
+            group("Mid", b"pass"),
+            group("Outer", b"pass"),
+        ]
+    }
+
+    /// Decoding a pass-through group holds the canvas, then a copy per group: four canvases of
+    /// 64 x 64 x 16 bytes here. The budget is injected small, so nothing large is allocated.
+    #[test]
+    fn deep_pass_through_groups_are_refused_by_the_budget() {
+        let bytes = psd(64, 64, RLE8, &nested_groups(), [0; 4]);
+        let canvas = 64 * 64 * std::mem::size_of::<[f32; 4]>();
+        assert_eq!(get_within(&bytes, "Outer", false, 3 * canvas).err().unwrap(), over_budget());
+        let within = get_within(&bytes, "Outer", false, 8 * canvas).unwrap();
+        let unlimited = get(&bytes, "Outer", false).unwrap();
+        assert_eq!((within.width, within.height), (64, 64));
+        assert!(within.bytes == unlimited.bytes, "same image within the budget");
+    }
+
+    /// The header of a 4096 x 4096 document: a layer on this canvas is refused before its
+    /// 256 MB are allocated.
+    #[test]
+    fn large_canvas_is_refused_before_it_is_allocated() {
+        let mut bytes = psd(64, 64, RLE8, &nested_groups(), [0; 4]);
+        // Height and width, big-endian u32, after the signature, version, reserved bytes and channels.
+        bytes[14..18].copy_from_slice(&4096u32.to_be_bytes());
+        bytes[18..22].copy_from_slice(&4096u32.to_be_bytes());
+        assert_eq!(get_within(&bytes, "Leaf", false, 1 << 20).err().unwrap(), over_budget());
+        // The same layer, cropped to its pixels, needs only a small canvas.
+        assert!(get_within(&bytes, "Leaf", true, 1 << 20).is_ok());
+    }
+
+    /// A charge is given back when it is dropped (a buffer freed, a plane decoded).
+    #[test]
+    fn budget_is_given_back_when_a_charge_is_dropped() {
+        let budget = Budget::new(100);
+        let first = budget.charge(60).unwrap();
+        assert!(budget.charge(60).is_err());
+        drop(first);
+        assert!(budget.charge(60).is_ok());
     }
 }

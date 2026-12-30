@@ -190,6 +190,8 @@ impl Feed {
 /// What the textures in `raw` were made from.
 #[derive(PartialEq, Clone, Copy)]
 struct Uploaded {
+    /// Feed the frame came from: two feeds can reach the same sequence number.
+    feed: u64,
     sequence: u64,
     near: u32,
     far: u32,
@@ -217,6 +219,8 @@ struct DepthCameraNode {
     uploaded: Option<Uploaded>,
     /// Frame in `raw`, kept to upload it again when the range changes.
     frame: Option<Arc<DepthFrame>>,
+    /// Number of feeds opened so far.
+    feeds: u64,
     drawn: Option<Drawn>,
     color: Option<NodeTexture>,
     last_output: Option<wgpu::Texture>,
@@ -335,7 +339,9 @@ impl Operator for DepthCameraNode {
         if self.feed.as_ref().is_none_or(|(r, _)| *r != request) {
             let feed = Feed::open(&request);
             self.feed = Some((request, feed));
-            // The last image stays displayed until the new source sends one.
+            self.feeds += 1;
+            // The last image stays displayed until the new source sends one. Its sequence
+            // numbers restart at 1: `feeds` keeps the drawing from taking an old image for it.
             self.uploaded = None;
             self.frame = None;
         }
@@ -405,7 +411,7 @@ impl Operator for DepthCameraNode {
             return Err(e);
         }
 
-        let uploaded = Uploaded { sequence: snapshot.sequence, near: near.to_bits(), far: far.to_bits(), fill };
+        let uploaded = Uploaded { feed: self.feeds, sequence: snapshot.sequence, near: near.to_bits(), far: far.to_bits(), fill };
         if self.uploaded != Some(uploaded) {
             self.upload(ctx, &frame, near, far, fill)?;
             self.uploaded = Some(uploaded);
@@ -561,5 +567,44 @@ mod tests {
         let Some(first) = images() else { return };
         assert_eq!(first.dimensions(), (320, 240));
         assert_eq!(Some(first), images());
+    }
+
+    /// Same instant, same size and same sequence number (the first frame of each source): when
+    /// the source switches from the simulated scene to a recording, the recording is shown, not
+    /// the image drawn before. A second node on the recording gives the reference image.
+    #[test]
+    fn switching_source_at_the_same_instant_redraws_the_image() {
+        let Some(mut e) = engine() else { return };
+        e.set_offline(true);
+        let path = std::env::temp_dir().join(format!("projekt-depth-switch-{}.pjdepth", std::process::id()));
+        // The simulated scene is 320 x 240: the recording has the same size, so the fit is the same.
+        let frame = DepthFrame {
+            width: 320,
+            height: 240,
+            depth: (0..320 * 240).map(|i| 1.0 + (i % 7) as f32 * 0.3).collect(),
+            color: None,
+            intrinsics: Intrinsics { fx: 300.0, fy: 300.0, cx: 160.0, cy: 120.0 },
+            timestamp: 0.0,
+        };
+        write_recording(&path, &[frame]).unwrap();
+        let red = |e: &crate::Engine, n| e.read_rgba8(n).unwrap().pixels().map(|p| p.0[0]).collect::<Vec<_>>();
+        let mut g = History::new(Graph::new());
+        let n = node(&mut g);
+        param(&mut g, n, "source", ParamValue::Int(0));
+        e.evaluate(g.graph(), 1.5, &[n]).unwrap();
+        let simulated = red(&e, n);
+        param(&mut g, n, "source", ParamValue::Int(1));
+        param(&mut g, n, "file", ParamValue::Text(path.to_string_lossy().into_owned()));
+        e.evaluate(g.graph(), 1.5, &[n]).unwrap();
+        assert_eq!(e.error(n), None);
+        let switched = red(&e, n);
+        let reference = node(&mut g);
+        param(&mut g, reference, "source", ParamValue::Int(1));
+        param(&mut g, reference, "file", ParamValue::Text(path.to_string_lossy().into_owned()));
+        e.evaluate(g.graph(), 1.5, &[reference]).unwrap();
+        let recorded = red(&e, reference);
+        std::fs::remove_file(path).unwrap();
+        assert_ne!(simulated, recorded, "the two sources must differ for the test to mean anything");
+        assert!(switched == recorded, "the image drawn before the switch is still shown");
     }
 }
