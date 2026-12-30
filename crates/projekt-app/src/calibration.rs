@@ -206,6 +206,10 @@ pub struct Calibration {
     kept: unsaved::Kept,
     /// "View" waits for the answer about the measurement that is not saved.
     ask_view: Option<PathBuf>,
+    /// Discarding the measurement shown waits for the answer.
+    discarding: bool,
+    /// Phone videos received at the limit of unsaved measurements: read once a measure may start.
+    pending_videos: Vec<ReceivedVideo>,
     /// Number of questions asked: each one opens as a new window, above the others.
     asked: u32,
     abandoned: Option<Arc<Measurement>>,
@@ -279,6 +283,8 @@ impl Calibration {
             origin: (None, 0),
             kept: Vec::new(),
             ask_view: None,
+            discarding: false,
+            pending_videos: Vec::new(),
             asked: 0,
             abandoned: None,
             saving_of: None,
@@ -346,6 +352,7 @@ impl Calibration {
         self.close_phone();
         self.browse = None;
         self.ask_view = None;
+        self.discarding = false;
         (self.failure, self.stopped, self.filmed) = (None, None, false);
         // A result that is not in a file yet is kept: the window opens again on it.
         if self.step != Step::Check || self.saved {
@@ -549,7 +556,7 @@ impl Calibration {
             && let Some(video) = phone.poll(ctx, &mut outcome.notices)
         {
             self.projection = None;
-            self.read_video(ctx, screens, video.path().to_path_buf(), Some(video));
+            self.receive_video(ctx, screens, video);
         }
         if let Some(answer) = self.browse.as_ref().and_then(Pending::poll) {
             self.browse = None;
@@ -595,6 +602,8 @@ impl Calibration {
                 self.close();
             }
             self.view_question(ctx);
+            self.discard_question(ctx);
+            self.read_pending_video(ctx, screens);
         }
         self.follow_projection(ctx, &mut outcome);
         self.follow_series(ctx, screens);

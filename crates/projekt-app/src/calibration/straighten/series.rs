@@ -59,6 +59,10 @@ impl Series {
         !self.results.is_empty()
     }
 
+    pub(super) fn count(&self) -> usize {
+        self.results.len()
+    }
+
     pub(super) fn into_unsaved(self) -> (Vec<Measurement>, (Option<PathBuf>, u32)) {
         (self.results, self.origin)
     }
