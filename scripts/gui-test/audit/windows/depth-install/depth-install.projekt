@@ -1,0 +1,62 @@
+{
+  "version": 2,
+  "next_id": 4,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "texture.image",
+      "name": "Photo",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "file": {
+          "Text": "scene.png"
+        }
+      }
+    },
+    "2": {
+      "id": 2,
+      "kind": "texture.depth_estimate",
+      "name": "Profondeur",
+      "position": [
+        300.0,
+        0.0
+      ],
+      "params": {}
+    },
+    "3": {
+      "id": 3,
+      "kind": "output.screen",
+      "name": "Sortie",
+      "position": [
+        600.0,
+        0.0
+      ],
+      "params": {}
+    }
+  },
+  "links": [
+    {
+      "from": {
+        "node": 1,
+        "port": "output"
+      },
+      "to": {
+        "node": 2,
+        "port": "input"
+      }
+    },
+    {
+      "from": {
+        "node": 2,
+        "port": "depth"
+      },
+      "to": {
+        "node": 3,
+        "port": "input"
+      }
+    }
+  ]
+}

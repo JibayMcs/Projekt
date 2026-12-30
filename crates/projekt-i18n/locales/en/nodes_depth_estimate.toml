@@ -2,7 +2,7 @@
 # English texts of the AI depth node (texture.depth_estimate).
 
 node.texture.depth_estimate.label = "AI Depth"
-node.texture.depth_estimate.description = "Depth map estimated by a neural network from any texture (camera, video, NDI). Relative depth, not in meters: near is black, far is white. Turn on Invert for 3D Relief and Lidar. Live, measured on an RTX 4070 laptop GPU: about 15 depth maps per second at 378 px, around 10 when the GPU is throttled; 60 per second is not possible. An export gets one depth map per frame. The model has to be installed once."
+node.texture.depth_estimate.description = "Depth map estimated by a neural network from any texture (camera, video, NDI). Relative depth, not in meters: near is black, far is white. Turn on Invert for 3D Relief and Lidar. Live, measured on an RTX 4070 laptop GPU on 30 December 2026, with a 1920x1080 video analysed at 672x378: 11 to 13 depth maps per second, 56 to 116 ms behind; 60 per second is not possible. An export gets one depth map per frame. The model has to be installed once."
 node.texture.depth_estimate.param.resolution.label = "Analysis resolution"
 node.texture.depth_estimate.param.resolution.choice.0 = "252 px, fast"
 node.texture.depth_estimate.param.resolution.choice.1 = "378 px, recommended"
@@ -21,7 +21,7 @@ node.texture.depth_estimate.info.running = "{accelerator}, {width}x{height}: {fp
 node.texture.depth_estimate.info.offline = "{accelerator}, {width}x{height}: one depth map per frame"
 node.texture.depth_estimate.warning.shared = "One model for all the depth nodes: this one computes at {width}x{height}, set by another node."
 node.texture.depth_estimate.warning.shared_accelerator = "One model for all the depth nodes: this one asks for \"{wanted}\", but another node opened it on \"{current}\"."
-node.texture.depth_estimate.error.missing = "The depth model is not installed. Click \"Install the model\" in the settings of this node (nothing is downloaded without your agreement). {detail}"
+node.texture.depth_estimate.error.missing = "The depth model is not installed. Click the \"Install the model\" button below, in the settings of this node (nothing is downloaded without your agreement). {detail}"
 node.texture.depth_estimate.error.unavailable = "The depth model is not available in this program."
 node.texture.depth_estimate.error.timeout = "The depth model did not answer in time."
 node.texture.depth_estimate.install.button = "Install the model..."

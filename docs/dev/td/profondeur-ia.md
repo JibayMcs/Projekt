@@ -339,16 +339,31 @@ carte graphique, ni le message sur le runtime Visual C++.
 - **En direct, le rendu n'attend jamais le modèle** : lecture GPU asynchrone, image abandonnée si le
   modèle est occupé, dernière profondeur gardée. La cadence est plafonnée (15 par seconde par défaut,
   30 au plus). L'interface annonce les mesures ci-dessus (environ 15 par seconde, vers 10 GPU bridé)
-  et ne promet pas 60. La cadence du nœud complet n'a pas été mesurée avec le vrai modèle.
+  et ne promet pas 60. La mesure du nœud complet avec le vrai modèle, plus bas, donne 11 à 13 par seconde.
 - **Hors ligne** (export, snapshot), le nœud soumet ce que l'image a déjà dessiné, relit son entrée
   et attend le modèle : une profondeur par image, sans retard. Une entrée identique à la précédente
   n'est pas recalculée. Le lissage suit le temps du projet : deux exports donnent les mêmes images.
   Les canaux `fps` et `latency` valent alors 0.
 - **Un seul modèle par moteur** (l'export a son propre moteur). Sa taille d'entrée est figée : c'est
   celle demandée par le nœud qui l'a ouvert. Les autres nœuds y déforment leur image et le signalent.
-- **Modèle absent** : erreur sur le nœud, avec le bouton « Installer le modèle... » qui ouvre la
-  fenêtre d'accord. Le moteur ne télécharge jamais rien ; en direct, il réessaie toutes les 5 s.
+- **Modèle absent** : erreur sur le nœud. Ses réglages affichent alors le bouton « Installer le
+  modèle... » juste sous cette erreur, avant les réglages, et seulement pour cette erreur (ni pour une
+  entrée non reliée, ni pour une carte graphique refusée) ; il ouvre la fenêtre d'accord. Le moteur ne
+  télécharge jamais rien ; en direct, il réessaie toutes les 5 s.
 - **Convention** : proche noir, loin blanc. Relief 3D et Lidar attendent l'inverse : activer
   « Inversion ».
 - La normalisation suit le minimum et le maximum de chaque image, lissés (0,5 s par défaut), au lieu
   de ceux de toute la vidéo comme le calcul hors ligne.
+
+### Cadence du nœud complet, avec le vrai modèle
+
+Mesure du 30 décembre 2026, sur le même poste (portable, GPU RTX 4070), pendant que d'autres
+agents compilaient. Vidéo 1920x1080, analyse en 672x378, nœud `texture.depth_estimate` complet.
+
+| Mesure | Résultat |
+|---|---|
+| Profondeurs par seconde | 11 à 13 |
+| Retard de la profondeur sur l'image | 56 à 116 ms |
+
+C'est la mesure que l'interface annonce. Elle est plus basse que les 15 par seconde de l'essai du
+modèle seul : le plafond de 15 par défaut reste une limite, pas une cadence tenue.

@@ -29,6 +29,15 @@ pub fn has_button(kind: &str, param: &str) -> bool {
     matches!(kind, "texture.video" | "texture.image") && param == "file"
 }
 
+/// True if `error`, the error of a depth node, is the one of a model that is not installed
+/// (`LoadError::Missing`, given by [`depth::register_provider`]): the only one the install button
+/// answers. A missing input, a refused graphics card or a timeout are not.
+pub fn is_missing_error(error: &str) -> bool {
+    // The message is the catalog text with the detail of the missing files after it.
+    let prefix = t!("node.texture.depth_estimate.error.missing", detail = "");
+    error.starts_with(prefix.trim_end())
+}
+
 /// A background thread: how to stop it, what it says, what it gives.
 struct Task<P, R> {
     cancel: Arc<AtomicBool>,
@@ -564,6 +573,22 @@ mod tests {
         }
         let name = h.graph().node(node).unwrap().name.clone();
         (h, Source { node, name, text: "clip.mp4".into(), file: "/x/clip.mp4".into() })
+    }
+
+    #[test]
+    fn only_the_missing_model_error_gets_the_install_button() {
+        let missing = t!("node.texture.depth_estimate.error.missing", detail = "Modèle : fichier absent");
+        assert!(is_missing_error(&missing));
+        assert!(is_missing_error(&t!("node.texture.depth_estimate.error.missing", detail = "")));
+        for other in [
+            t!("engine.texture.image_input_unlinked"),
+            t!("node.texture.depth_estimate.error.timeout"),
+            t!("node.texture.depth_estimate.error.unavailable"),
+            t!("engine.depth.error.gpu", error = "carte refusée"),
+            String::new(),
+        ] {
+            assert!(!is_missing_error(&other), "{other}");
+        }
     }
 
     #[test]
