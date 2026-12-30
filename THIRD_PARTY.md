@@ -45,7 +45,7 @@ SOFTWARE.
 
 ## flate2 (flux compressés gzip et zlib)
 
-- **Composant** : crate `flate2`, déjà présente par la crate `image`, désormais dépendance directe du moteur pour les nuages de points compressés.
+- **Composant** : crate `flate2`, déjà présente par la crate `image`, désormais dépendance directe du moteur pour les nuages de points compressés et les canaux ZIP des fichiers PSD (`texture.image_layers`, lus par un lecteur interne, sans crate PSD).
 - **Version** : 1.1.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/rust-lang/flate2-rs).
 
