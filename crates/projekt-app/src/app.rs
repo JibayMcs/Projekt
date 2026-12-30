@@ -483,7 +483,7 @@ impl App {
     /// The application on the configuration folder `config`, with the Projekt Link receiver `link`.
     fn with_config(
         rs: RenderState,
-        config: Configuration,
+        mut config: Configuration,
         path: Option<PathBuf>,
         mcp_active: bool,
         without_update: bool,
@@ -499,6 +499,8 @@ impl App {
         // Message about a recovered session with unsaved changes: always shown as a warning.
         let recovery: Option<String>;
         let mut recent = config.recent();
+        // Before the session is read or written: another running instance may own it.
+        warnings.extend(config.claim_session());
         // Temporary files left by a run that ended abruptly: nothing running writes them anymore.
         config.remove_stale_temporary_files(STALE_TEMPORARY_AGE);
         let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
@@ -4863,6 +4865,9 @@ impl eframe::App for App {
         } else {
             let _ = self.back_up_auto();
             self.back_up_scene(true);
+        }
+        if self.changes_discarded || !self.main().modified() {
+            self.config.remove_own_session_copy();
         }
         // The live recordings are closed here, and only here: see `finish_live`.
         projekt_video::export::finish_live(crate::export_window::CLOSE_RECORDINGS);

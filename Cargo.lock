@@ -4020,6 +4020,7 @@ dependencies = [
  "egui-snarl",
  "flate2",
  "image",
+ "libc",
  "log",
  "projekt-audio",
  "projekt-engine",

@@ -296,6 +296,7 @@ mcp.port_busy = "{prefix} 127.0.0.1:{port} (port in use): MCP server not started
 mcp.start_error = "MCP server not started on 127.0.0.1:{port}: {error}"
 project.error.no_file = "the project has no file: give the path to save to"
 project.error.other_document = "save refused: {path} is the main project, the scene would overwrite it"
+project.session.other_instance = "another Projekt instance is running: the automatic copy of this window goes to {path}"
 project.session.recovered = "recovered session: it differs from {path}, save it (or Save as)"
 project.session.set_aside = "unreadable previous session ({error}): set aside in {path}, example loaded"
 project.session.set_aside_failed = "unreadable previous session ({error}) and cannot set it aside ({cause}): example loaded"
