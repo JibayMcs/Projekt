@@ -2159,7 +2159,8 @@ impl Operator for Render3d {
     }
 
     fn gpu_bytes(&self) -> u64 {
-        self.targets.iter().chain(self.faces.iter().flatten()).map(|t| role_bytes(t.key, t.role)).sum::<u64>() + self.shadows.bytes() + self.environment.bytes()
+        let targets = self.targets.iter().chain(self.faces.iter().flatten()).map(|t| role_bytes(t.key, t.role)).sum::<u64>();
+        targets + self.shadows.bytes() + self.environment.bytes() + self.particle_sorts.bytes()
     }
 }
 

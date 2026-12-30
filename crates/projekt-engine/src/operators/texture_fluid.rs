@@ -608,6 +608,17 @@ impl Work {
             field: make(w, h),
         }
     }
+
+    /// Bytes of the textures but the field, which `secondary_textures` reports.
+    fn bytes_without_field(&self) -> u64 {
+        let textures = self
+            .velocity
+            .iter()
+            .chain(&self.color)
+            .chain(&self.pressure)
+            .chain([&self.curl, &self.divergence, &self.solid, &self.source, &self.drive]);
+        textures.map(|t| crate::texture_bytes(t.width, t.height, 1, crate::bytes_per_pixel(t.format))).sum()
+    }
 }
 
 /// Size of the simulation grid for an output of `w x h` pixels.
@@ -874,6 +885,10 @@ impl Operator for Fluid {
             [cells.0.div_ceil(8), cells.1.div_ceil(8), 1],
         );
         Ok(OpResult::Image)
+    }
+
+    fn gpu_bytes(&self) -> u64 {
+        self.work.as_ref().map_or(0, Work::bytes_without_field)
     }
 
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
@@ -1164,6 +1179,22 @@ mod tests {
         let (a, b) = (moved.get_pixel(64, 36).0[0], source.get_pixel(64, 36).0[0]);
         // A motion to the right shows values taken further left, darker on this ramp.
         assert!(a + 10 < b, "displaced {a}, source {b}");
+    }
+
+    /// The grids of the simulation are part of the memory of the node, and grow with the grid.
+    #[test]
+    fn the_simulation_memory_is_counted_and_grows_with_the_grid() {
+        let small = {
+            let Some((mut e, g, n)) = scene(192, 108) else { return };
+            run(&mut e, &g, n, 30, 0, 1);
+            node_gpu_bytes(&e, n)
+        };
+        let large = {
+            let Some((mut e, g, n)) = scene(768, 432) else { return };
+            run(&mut e, &g, n, 30, 0, 1);
+            node_gpu_bytes(&e, n)
+        };
+        assert!(small > 0 && large > small, "{small} then {large}");
     }
 
     #[test]
