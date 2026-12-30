@@ -16,6 +16,7 @@ L'interface de saisie est une étape à part. Le modèle, le moteur et le MCP d�
 | `tempo`, `beats`, `beat`, `bar`, `playing` | transport d'Ableton, comme dans le nœud Script (0 et `false` sans lui) |
 | `value` | valeur saisie du réglage (ou de la composante) |
 | `ch("nœud", "canal")` | valeur d'un canal d'un autre nœud |
+| `cell("tableau", ligne, "colonne")` | texte d'une cellule d'un nœud Tableau, voir [table.md](table.md) |
 
 S'y ajoutent les fonctions de Rhai, `clamp(x, min, max)` et `lerp(de, vers, t)`. Les nombres entiers sont acceptés partout : `clamp(x, 0, 1)`, `sin(2)`.
 
