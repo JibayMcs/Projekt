@@ -373,6 +373,7 @@ impl Previews {
     }
 
     pub fn update(&mut self, engine: &Engine, graph: &Graph, rs: &RenderState) {
+        crate::gpu::set_surface_format(rs.target_format);
         // Flattened view: the merged output of a replicator is a node of it.
         let graph = graph.expanded();
         let mut renderer = rs.renderer.write();

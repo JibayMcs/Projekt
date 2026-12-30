@@ -10,7 +10,7 @@
 
 use crate::{Context, OpResult, Operator, Params, operator};
 use projekt_graph::camera::{CameraSettings, EXACT_CAMERA_CHANNEL};
-use projekt_graph::projector_solve::{Solution, SolveOptions, parse_pairs, solve};
+use projekt_graph::projector_solve::{Solution, SolveOptions, active_pairs, parse_points, solve};
 
 #[derive(Default)]
 struct ProjectorAlign {
@@ -39,9 +39,12 @@ impl ProjectorAlign {
         }
         let needed = options.min_pairs();
         // Unreadable pairs are refused like the unusable ones.
-        let result = match parse_pairs(&text) {
-            Ok(pairs) if pairs.is_empty() => None,
-            Ok(pairs) => Some(solve(&pairs, &options).map_err(|e| e.to_string())),
+        let points = parse_points(&text);
+        // The points not placed yet or set aside do not count, but the others keep their number.
+        let (pairs, numbers) = points.as_deref().map(active_pairs).unwrap_or_default();
+        let result = match points {
+            Ok(_) if pairs.is_empty() => None,
+            Ok(_) => Some(solve(&pairs, &options).map_err(|e| e.renumbered(&numbers).to_string())),
             Err(e) => Some(Err(e)),
         };
         let found = result.as_ref().and_then(|r| r.as_ref().ok());
@@ -57,14 +60,15 @@ impl ProjectorAlign {
         (self.info, self.warning) = match &result {
             None => (Some(projekt_i18n::t!("engine.projector_align.no_pairs", needed = needed)), None),
             Some(Err(e)) => (None, Some(projekt_i18n::t!("engine.projector_align.refused", reason = e))),
-            Some(Ok(s)) => (Some(info_text(s)), warning_text(s, options.tolerance)),
+            Some(Ok(s)) => (Some(info_text(s, &numbers)), warning_text(s, &numbers, options.tolerance)),
         };
         self.solved = Some((text, options));
         true
     }
 }
 
-fn info_text(s: &Solution) -> String {
+/// `numbers`: index in the list of each pair solved.
+fn info_text(s: &Solution, numbers: &[usize]) -> String {
     let [x, y, z] = s.position.map(|v| format!("{v:.2}"));
     let summary = projekt_i18n::t!(
         "engine.projector_align.info",
@@ -77,18 +81,18 @@ fn info_text(s: &Solution) -> String {
         shift_x = format!("{:.3}", s.settings.shift_x),
         shift_y = format!("{:.3}", s.settings.shift_y)
     );
-    let errors: Vec<String> = s.errors.iter().enumerate().map(|(i, e)| format!("{}: {e:.1}", i + 1)).collect();
+    let errors: Vec<String> = s.errors.iter().zip(numbers).map(|(e, i)| format!("{}: {e:.1}", i + 1)).collect();
     format!("{summary}\n{}", projekt_i18n::t!("engine.projector_align.point_errors", errors = errors.join(" | ")))
 }
 
-fn warning_text(s: &Solution, tolerance: f64) -> Option<String> {
+fn warning_text(s: &Solution, numbers: &[usize], tolerance: f64) -> Option<String> {
     let mut lines = Vec::new();
     if !s.valid {
         let (error, tolerance) = (format!("{:.1}", s.mean_error), format!("{tolerance:.1}"));
         lines.push(projekt_i18n::t!("engine.projector_align.above_tolerance", error = error, tolerance = tolerance));
     }
     if let Some(i) = s.suspect {
-        lines.push(projekt_i18n::t!("engine.projector_align.suspect", pair = i + 1, error = format!("{:.1}", s.errors[i])));
+        lines.push(projekt_i18n::t!("engine.projector_align.suspect", pair = numbers[i] + 1, error = format!("{:.1}", s.errors[i])));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
@@ -115,7 +119,7 @@ mod tests {
     use super::*;
     use crate::render3d::Camera;
     use crate::tests::*;
-    use projekt_graph::projector_solve::{AlignPair, project, write_pairs};
+    use projekt_graph::projector_solve::{AlignPair, project, write_pairs, write_points};
     use projekt_graph::{Graph, History, NodeId, ParamValue};
 
     const POINTS: [[f64; 3]; 8] = [
@@ -234,6 +238,18 @@ mod tests {
         assert_eq!(channel(&e, n, "valid"), Some(0.0));
         assert!(channel(&e, n, "error").unwrap() > 5.0 && channel(&e, n, "azimuth").is_some());
         assert!(e.warning(n).unwrap().contains('6'), "{:?}", e.warning(n));
+        // The first point set aside: the others keep their number.
+        let mut points = parse_points(&write_pairs(&wrong)).unwrap();
+        points[0].off = true;
+        param(&mut g, n, "pairs", ParamValue::Text(write_points(&points)));
+        e.evaluate(g.graph(), 0.3, &[n]).unwrap();
+        assert!(e.warning(n).unwrap().contains('6'), "{:?}", e.warning(n));
+        // The wrong one set aside: valid again.
+        points[0].off = false;
+        points[5].off = true;
+        param(&mut g, n, "pairs", ParamValue::Text(write_points(&points)));
+        e.evaluate(g.graph(), 0.4, &[n]).unwrap();
+        assert_eq!((channel(&e, n, "valid"), e.warning(n)), (Some(1.0), None));
     }
 
     #[test]

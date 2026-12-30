@@ -9,7 +9,8 @@ use projekt_graph::{Graph, NodeId};
 pub const SURFACES: &str = "texture.surfaces";
 
 /// Kinds of node the mode can align.
-pub const KINDS: [&str; 5] = ["texture.corner_pin", "texture.grid_warp", "texture.mask_shape", "texture.edge_blend", SURFACES];
+pub const KINDS: [&str; 6] =
+    ["texture.corner_pin", "texture.grid_warp", "texture.mask_shape", "texture.edge_blend", SURFACES, crate::framing::projector_align::points::KIND];
 
 /// Kinds that move the pixels: after the target, they shift the alignment.
 const GEOMETRIC: [&str; 12] = [

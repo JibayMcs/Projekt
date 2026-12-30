@@ -5,6 +5,8 @@
 //! The pairs are kept in a text parameter: `[{"x": 0, "y": 0, "z": 0, "u": 0.5, "v": 0.5}, ...]`
 //! where `x`, `y`, `z` is the point in the space of the Render 3D scene (Y up) and `u`, `v` its
 //! position on the projected image, from (0, 0) at the top left to (1, 1) at the bottom right.
+//! A point chosen on the model and not placed yet has neither `u` nor `v`; `"off": true` sets a
+//! point aside. Both keep their place in the list, hence their number (see [`AlignPoint`]).
 //!
 //! Method: poses are estimated for a few focal lengths and lens shifts (homography for a flat
 //! set, POSIT otherwise), then each is refined on the error in pixels (Levenberg-Marquardt).
@@ -39,7 +41,7 @@ const MAX_UNCERTAINTY: f64 = 0.1;
 const FULL_SEARCH_PAIRS: usize = 12;
 
 /// A point of the model and where it must fall on the projected image.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlignPair {
     pub x: f64,
     pub y: f64,
@@ -50,25 +52,86 @@ pub struct AlignPair {
     pub v: f64,
 }
 
-/// Reads the `pairs` parameter; an empty text is an empty list.
-pub fn parse_pairs(text: &str) -> Result<Vec<AlignPair>, String> {
+/// An entry of the `pairs` parameter: a point of the model, its position on the image once it is
+/// placed, and whether it counts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlignPoint {
+    pub model: [f64; 3],
+    /// Position on the image (u, v); `None` until it is placed.
+    pub place: Option<[f64; 2]>,
+    /// Set aside: kept in the list, ignored by the computation.
+    pub off: bool,
+}
+
+impl AlignPoint {
+    /// The pair to solve; `None` for a point set aside or not placed yet.
+    pub fn pair(&self) -> Option<AlignPair> {
+        let [x, y, z] = self.model;
+        self.place.filter(|_| !self.off).map(|[u, v]| AlignPair { x, y, z, u, v })
+    }
+}
+
+/// An entry as it is written.
+#[derive(Serialize, Deserialize)]
+struct Row {
+    x: f64,
+    y: f64,
+    z: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    u: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    v: Option<f64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    off: bool,
+}
+
+/// Reads all the entries of the `pairs` parameter; an empty text is an empty list.
+pub fn parse_points(text: &str) -> Result<Vec<AlignPoint>, String> {
     if text.trim().is_empty() {
         return Ok(Vec::new());
     }
     let bad = |e: String| projekt_i18n::t!("engine.projector_align.bad_pairs", e = e);
-    let pairs: Vec<AlignPair> = serde_json::from_str(text).map_err(|e| bad(e.to_string()))?;
-    if pairs.len() > MAX_PAIRS {
+    let rows: Vec<Row> = serde_json::from_str(text).map_err(|e| bad(e.to_string()))?;
+    if rows.len() > MAX_PAIRS {
         return Err(projekt_i18n::t!("engine.projector_align.too_many", max = MAX_PAIRS));
     }
-    Ok(pairs)
+    let point = |(i, r): (usize, Row)| {
+        let place = match (r.u, r.v) {
+            (Some(u), Some(v)) => Some([u, v]),
+            (None, None) => None,
+            (u, _) => return Err(bad(format!("[{i}] {}?", if u.is_none() { "u" } else { "v" }))),
+        };
+        Ok(AlignPoint { model: [r.x, r.y, r.z], place, off: r.off })
+    };
+    rows.into_iter().enumerate().map(point).collect()
+}
+
+/// Text of the `pairs` parameter (empty without points).
+pub fn write_points(points: &[AlignPoint]) -> String {
+    if points.is_empty() {
+        return String::new();
+    }
+    let row = |p: &AlignPoint| {
+        let ([x, y, z], place) = (p.model, p.place);
+        Row { x, y, z, u: place.map(|q| q[0]), v: place.map(|q| q[1]), off: p.off }
+    };
+    serde_json::to_string(&points.iter().map(row).collect::<Vec<_>>()).expect("plain data serializes")
+}
+
+/// The pairs to solve, and the index in `points` of each.
+pub fn active_pairs(points: &[AlignPoint]) -> (Vec<AlignPair>, Vec<usize>) {
+    points.iter().enumerate().filter_map(|(i, p)| Some((p.pair()?, i))).unzip()
+}
+
+/// Reads the pairs to solve of the `pairs` parameter; an empty text is an empty list.
+pub fn parse_pairs(text: &str) -> Result<Vec<AlignPair>, String> {
+    Ok(active_pairs(&parse_points(text)?).0)
 }
 
 /// Text of the `pairs` parameter (empty without pairs).
 pub fn write_pairs(pairs: &[AlignPair]) -> String {
-    if pairs.is_empty() {
-        return String::new();
-    }
-    serde_json::to_string(pairs).expect("plain data serializes")
+    let point = |p: &AlignPair| AlignPoint { model: [p.x, p.y, p.z], place: Some([p.u, p.v]), off: false };
+    write_points(&pairs.iter().map(point).collect::<Vec<_>>())
 }
 
 /// What is known of the projector.
@@ -132,6 +195,17 @@ pub enum SolveError {
     NoFit,
     /// No projector fits all the pairs, but one fits them without this one (index from 0).
     WrongPair(usize),
+}
+
+impl SolveError {
+    /// The same reason, naming the entries of the list `numbers` comes from (see
+    /// [`active_pairs`]) instead of the pairs that were solved.
+    pub fn renumbered(self, numbers: &[usize]) -> Self {
+        match self {
+            Self::WrongPair(i) => Self::WrongPair(numbers.get(i).copied().unwrap_or(i)),
+            other => other,
+        }
+    }
 }
 
 impl std::fmt::Display for SolveError {
@@ -247,7 +321,7 @@ pub fn solve(pairs: &[AlignPair], options: &SolveOptions) -> Result<Solution, So
 }
 
 /// Number of pairs whose point of the model is not the one of an earlier pair.
-fn distinct(pairs: &[AlignPair]) -> usize {
+pub fn distinct(pairs: &[AlignPair]) -> usize {
     (0..pairs.len()).filter(|&i| !pairs[..i].iter().any(|q| (q.x, q.y, q.z) == (pairs[i].x, pairs[i].y, pairs[i].z))).count()
 }
 

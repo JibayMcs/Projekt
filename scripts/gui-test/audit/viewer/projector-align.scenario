@@ -1,0 +1,77 @@
+# Alignment of a projector on a 3D model (channels.projector_align), from end to end with the mouse:
+# the node made and linked from the Render 3D, the seven visible corners of a cube taken in the
+# window of the model, their crosses put where a known projector shows them (azimuth 28, elevation
+# 14, distance 2.9, field of view 38, vertical shift 0.05), the error and the wireframe, then a
+# misplaced cross said suspect, set aside, and brought back by two undos.
+# Points of the model view: its middle is (W/2-136 ; 416+(H-720)/2), its height 420+(H-720)*95/180.
+# Points of the image: x = 270+(W-593)*u, y = 431+(H-720)*83/180+(W-593)*9/16*(v-1/2).
+project scripts/gui-test/audit/fixtures/projector-align.projekt
+wait 4
+key Home
+wait 1
+click-node Rendu 3D
+wait 1
+click-text Caler sur la façade...
+wait 1
+check-text Calage 3D : Projecteur calé
+check-text Encore 6 points à placer
+click W/2-136+(420+(H-720)*95/180)*285/1000 416+(H-720)/2+(420+(H-720)*95/180)*170/1000
+click W/2-136-(420+(H-720)*95/180)*74/1000 416+(H-720)/2-(420+(H-720)*95/180)*283/1000
+click W/2-136+(420+(H-720)*95/180)*319/1000 416+(H-720)/2-(420+(H-720)*95/180)*248/1000
+click W/2-136-(420+(H-720)*95/180)*319/1000 416+(H-720)/2+(420+(H-720)*95/180)*248/1000
+click W/2-136+(420+(H-720)*95/180)*102/1000 416+(H-720)/2+(420+(H-720)*95/180)*391/1000
+click W/2-136-(420+(H-720)*95/180)*361/1000 416+(H-720)/2-(420+(H-720)*95/180)*215/1000
+click W/2-136+(420+(H-720)*95/180)*118/1000 416+(H-720)/2-(420+(H-720)*95/180)*152/1000
+check-text à placer
+# Closed: the viewer is under it.
+click W/2+481 141+(H-720)*43/180
+wait 1
+click-node Projecteur calé
+wait 1
+click-text Caler à la souris
+wait 1
+# The last corner taken is the first to place.
+check-text Cliquer sur le point réel n° 7
+click 270+(W-593)*5795/10000 431+(H-720)*83/180-(W-593)*9*1700/160000
+click 270+(W-593)*6714/10000 431+(H-720)*83/180+(W-593)*9*2461/160000
+click 270+(W-593)*4508/10000 431+(H-720)*83/180-(W-593)*9*2242/160000
+click 270+(W-593)*6854/10000 431+(H-720)*83/180-(W-593)*9*2108/160000
+click 270+(W-593)*3042/10000 431+(H-720)*83/180+(W-593)*9*3255/160000
+check-text Encore 1 point à placer
+click 270+(W-593)*5714/10000 431+(H-720)*83/180+(W-593)*9*4484/160000
+click 270+(W-593)*2858/10000 431+(H-720)*83/180-(W-593)*9*1951/160000
+wait 1
+check-text Erreur moyenne
+check-no-text suspect
+# A cross 60 points beside its place.
+drag 270+(W-593)*6854/10000 431+(H-720)*83/180-(W-593)*9*2108/160000 270+(W-593)*6854/10000+60 431+(H-720)*83/180-(W-593)*9*2108/160000+20
+wait 1
+check-text Point 3 suspect
+right-click 270+(W-593)*6854/10000+60 431+(H-720)*83/180-(W-593)*9*2108/160000+20
+wait 1
+check-text Replacer la croix
+click-text Désactiver
+wait 1
+check-no-text suspect
+key ctrl+z
+wait 1
+check-text Point 3 suspect
+# The list of the window: error of each point, the suspect one in warning.
+click-text Caler sur la façade...
+wait 1
+check-text Calage 3D : Projecteur calé
+click W/2+481 141+(H-720)*43/180
+wait 1
+key ctrl+z
+wait 1
+check-no-text suspect
+# Arrow keys, then without the wireframe.
+click 270+(W-593)*5795/10000 431+(H-720)*83/180-(W-593)*9*1700/160000
+key Right
+key shift+Down
+click-text Fil de fer
+wait 1
+move W/2 H-60
+key Escape
+wait 1
+check-no-text Cible : Projecteur calé

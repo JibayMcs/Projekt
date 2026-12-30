@@ -286,6 +286,7 @@ Les projets des scénarios : `tests/fixtures/*.projekt`, `examples/v3/*.projekt`
 | viewer | `viewer-modes` | visionneuse vide puis avec la sortie, chaque mode d'aperçu |
 | viewer | `mapping` | mode mapping sur la visionneuse, mire (G), surface suivante (Tab) |
 | viewer | `framing` | fenêtre Cadrage d'un rendu 3D |
+| viewer | `projector-align` | calage 3D d'un cube de bout en bout : sommets, croix, erreur, fil de fer, point suspect, annulation |
 
 Chaque scénario vérifie qu'il atteint son écran (`check-panel`, `check-level`, `check-text`) ; les
 captures le montrent.
