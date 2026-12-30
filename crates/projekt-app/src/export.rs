@@ -827,7 +827,11 @@ mod tests {
             if p.frame == 5 {
                 let temporary = std::fs::read_dir(folder.join("take")).unwrap().map(|e| e.unwrap().path()).find(|p| p.is_dir()).unwrap();
                 // The recorder may be writing a frame there at this moment.
-                while std::fs::remove_dir_all(&temporary).is_err() {}
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while let Err(e) = std::fs::remove_dir_all(&temporary) {
+                    assert!(Instant::now() < deadline, "{} not removed: {e}", temporary.display());
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
         });
         if no_gpu(&r) {

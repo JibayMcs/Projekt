@@ -302,6 +302,7 @@ project.session.set_aside = "unreadable previous session ({error}): set aside in
 project.session.set_aside_failed = "unreadable previous session ({error}) and cannot set it aside ({cause}): example loaded"
 project.session.set_aside_other = "previous session with unsaved work: set aside in {path}"
 project.session.set_aside_other_failed = "previous session with unsaved work cannot be set aside ({cause}): that work may be lost"
+project.recordings.unfinished = "live recording cut when Projekt closed, the file may be incomplete: {paths}"
 project.scene_drafts.kept = "more than {limit} unanswered scene drafts: none is deleted, they stay in {folder}"
 audio.diagnostics.default_input = "the default system input"
 audio.diagnostics.no_sound = "no sound picked up for {seconds} s on {device}; if music is playing, check that it goes to this device"
