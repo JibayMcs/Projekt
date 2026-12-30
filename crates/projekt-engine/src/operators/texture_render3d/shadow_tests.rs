@@ -381,3 +381,55 @@ fn shadow_cost_in_1080p() {
     }
     assert!(cost < Duration::from_millis(16), "shadows too slow in 1080p: {cost:?}");
 }
+
+/// The cube carried by one particle instead: lit the same, and it casts its shadow.
+#[test]
+fn a_mesh_per_particle_casts_and_receives_shadows() {
+    let Some(mut e) = engine() else { return };
+    e.set_resolution(WIDTH, HEIGHT);
+    let mut g = History::new(Graph::new());
+    let scene = cube_on_plane(&mut g);
+    param(&mut g, scene.sun, "cast_shadows", ParamValue::Bool(true));
+    let mut render = |g: &History, time: f32| {
+        e.evaluate(g.graph(), time, &[scene.render]).unwrap();
+        assert_eq!(e.error(scene.render), None);
+        e.read_rgba8(scene.render).unwrap()
+    };
+    let direct = render(&g, 0.0);
+
+    let cube = add_node(&mut g, "geometry.cube");
+    let particles = add_node(&mut g, "geometry.particles");
+    for (p, v) in [("rate", 0.0), ("burst", 1.0), ("life", 100.0), ("life_random", 0.0), ("speed", 0.0), ("gravity_y", 0.0), ("noise_strength", 0.0), ("size", 1.0), ("size_random", 0.0), ("size_end", 1.0), ("fade_in", 0.0), ("fade_out", 0.0)] {
+        param(&mut g, particles, p, ParamValue::Float(v));
+    }
+    param(&mut g, particles, "burst_count", ParamValue::Int(1));
+    param(&mut g, particles, "shape", ParamValue::Int(0));
+    param(&mut g, particles, "color", ParamValue::Color([1.0; 4]));
+    link(&mut g, cube, particles, "instance");
+    let lift = add_node(&mut g, "geometry.transform");
+    link(&mut g, particles, lift, "input");
+    param(&mut g, lift, "position_y", ParamValue::Float(0.5));
+    // The material of the cube, on the particles.
+    let material = add_node(&mut g, "geometry.material");
+    link(&mut g, lift, material, "geometry");
+    param(&mut g, material, "color", ParamValue::Color([0.9, 0.3, 0.2, 1.0]));
+    param(&mut g, material, "roughness", ParamValue::Float(0.3));
+    unlink(&mut g, scene.cube_material, scene.render, "object2");
+    link(&mut g, material, scene.render, "object2");
+
+    let carried = render(&g, 0.1);
+    let differs = |a: &image::RgbaImage, b: &image::RgbaImage| {
+        a.pixels().zip(b.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 24)).count()
+    };
+    // The maps are fitted to another box: the edges of the shadow may move by a texel.
+    assert!(differs(&direct, &carried) < 80, "{} pixels differ from the cube", differs(&direct, &carried));
+    param(&mut g, scene.sun, "cast_shadows", ParamValue::Bool(false));
+    let flat = render(&g, 0.2);
+    assert!(differs(&carried, &flat) > 15, "{} pixels in the shadow", differs(&carried, &flat));
+    // Shadows, environment and gradient at once: the most textures of the particle pipeline.
+    param(&mut g, scene.sun, "cast_shadows", ParamValue::Bool(true));
+    let sky = add_node(&mut g, "texture.gradient");
+    link(&mut g, sky, scene.render, "environment");
+    link(&mut g, sky, particles, "gradient");
+    render(&g, 0.3);
+}

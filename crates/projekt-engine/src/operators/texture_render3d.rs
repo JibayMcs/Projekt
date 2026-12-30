@@ -240,13 +240,15 @@ fn vs(
         point = (vi / 6u) * u32(obj.wire.w);
     }
     let deformed = deform_point(point, p_in, vc_in);
-    let p = deformed.position;
+    var p = deformed.position;
+    var normal = n;
     // Clamped like the colors of a baked mesh.
-    let vc = clamp(deformed.color, vec4<f32>(0.0), vec4<f32>(1.0));
+    var vc = clamp(deformed.color, vec4<f32>(0.0), vec4<f32>(1.0));
+    /*PLACE*/
     let m = mat4x4<f32>(m0, m1, m2, m3);
     // Cofactors of the 3x3 part: the normal stays correct with a non-uniform scale. A zero
     // normal stays zero: the vertex is unlit.
-    let nr = n.x * cross(m1.xyz, m2.xyz) + n.y * cross(m2.xyz, m0.xyz) + n.z * cross(m0.xyz, m1.xyz);
+    let nr = normal.x * cross(m1.xyz, m2.xyz) + normal.y * cross(m2.xyz, m0.xyz) + normal.z * cross(m0.xyz, m1.xyz);
     let nn = select(vec3<f32>(0.0), normalize(nr), dot(nr, nr) > 1e-20);
     var wp = (m * vec4<f32>(p, 1.0)).xyz;
     if obj.options.w > 0.5 {
@@ -537,14 +539,24 @@ const POINTS_WGSL: [&str; 6] = [
 /// Complete WGSL module of an object pipeline: the user code (BEFORE, so that the line numbers
 /// of an error are theirs), the scene, the object, then the variant for the render mode.
 pub(crate) fn object_source(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool) -> String {
-    object_source_with(code, kind, mode, halo, false, false)
+    object_source_with(code, kind, mode, halo, false, false, None)
 }
 
 /// [`object_source`], with the shadow maps and the spot lights if `lights` (bindings 11 to 15,
 /// see [`SHADOW_WGSL`]), and the image based lighting if `environment` (bindings 16 to 19, see
 /// [`environment::OBJECT_ENVIRONMENT_WGSL`]; it needs `lights` for the numbering of its
 /// bindings). Without them the module is the one of before the shadows and the environment.
-fn object_source_with(code: Option<&str>, kind: ShaderKind, mode: RenderMode, halo: bool, lights: bool, environment: bool) -> String {
+/// `swarm`: the variant that draws the mesh once per particle, with the bindings of
+/// [`particles::MESH_BINDINGS`] from this one (surface mode only).
+fn object_source_with(
+    code: Option<&str>,
+    kind: ShaderKind,
+    mode: RenderMode,
+    halo: bool,
+    lights: bool,
+    environment: bool,
+    swarm: Option<usize>,
+) -> String {
     debug_assert!(lights || !environment, "the environment bindings follow those of the shadows");
     let mut source = format!("{}\n{}{}{}", code.unwrap_or(""), SCENE_WGSL, deform_wgsl(0, DEFORM_BINDING), OBJECT_WGSL);
     if code.is_none() {
@@ -560,12 +572,20 @@ fn object_source_with(code: Option<&str>, kind: ShaderKind, mode: RenderMode, ha
         RenderMode::Wireframe => WIRE_WGSL,
         RenderMode::Points => POINTS_WGSL,
     };
+    let (vs_post, fs_pre, place) = match swarm {
+        Some(first) => {
+            source.push_str(&particles::mesh_declarations(first));
+            (particles::MESH_VS_POST, particles::MESH_FS_PRE, particles::MESH_PLACE_WGSL)
+        }
+        None => (vs_post, fs_pre, ""),
+    };
     let source = source
         .replace("/*PRIVATE_VARS*/", private_vars)
         .replace("/*MATERIAL_CALL*/", call)
         .replace("/*S_FIELDS*/", s_fields)
         .replace("/*VS_PARAMS*/", vs_params)
         .replace("/*VS_POST*/", vs_post)
+        .replace("/*PLACE*/", place)
         .replace("/*FS_PRE*/", fs_pre)
         .replace("/*FS_POST*/", fs_post)
         .replace("/*OBJECT_SHADOW_FIELD*/", if lights { SHADOW_OBJECT_FIELD_WGSL } else { "" })
@@ -875,6 +895,8 @@ pub(crate) struct Render3d {
     shadows: ShadowMaps,
     /// Image based lighting maps of the connected environment.
     environment: environment::EnvironmentLight,
+    /// Sort buffers of the sorted particles.
+    particle_sorts: particles::Sorts,
 }
 
 /// Shadow maps, kept between frames and drawn again only when what they show changes.
@@ -1057,7 +1079,11 @@ impl Render3d {
             });
             for d in &casters {
                 let pipeline = d.shadow_pipeline.as_ref().expect("caster");
-                let binding = pipeline.bind(&mut shadows.slots, device, ctx.queue, &d.bindings(scene, sampler, &self.deform_slots[d.deform].buffer));
+                let mut bindings = d.bindings(scene, sampler, &self.deform_slots[d.deform].buffer);
+                if let Some(swarm) = &d.swarm {
+                    bindings.extend(swarm.bindings());
+                }
+                let binding = pipeline.bind(&mut shadows.slots, device, ctx.queue, &bindings);
                 d.record(&mut pass, &binding, pipeline, device, &self.unshared);
             }
         }
@@ -1185,8 +1211,11 @@ struct Draw3d {
     shadow_pipeline: Option<Rc<Render3dPipeline>>,
     /// Bounding sphere of what the object draws, for the fitting of the shadow maps.
     sphere: Option<([f32; 3], f32)>,
-    /// A displacement texture moves the vertices: its content may change without anything else.
+    /// Its content may change without anything else (a displacement texture, the particles):
+    /// its shadow is drawn every frame.
     displaced: bool,
+    /// The mesh is drawn once per particle; `geometry` is then the one of the particles.
+    swarm: Option<particles::Swarm>,
 }
 
 impl Draw3d {
@@ -1211,6 +1240,22 @@ impl Draw3d {
     fn record(&self, pass: &mut wgpu::RenderPass<'_>, binding: &wgpu::BindGroup, pipeline: &Render3dPipeline, device: &wgpu::Device, unshared: &[UnsharedMesh]) {
         let inst = self.geometry.instance_buffer(device);
         let instance_count = self.geometry.instances.len() as u32;
+        if let Some(swarm) = &self.swarm {
+            // `geometry` is that of the particles: it places the whole swarm.
+            let buffers = swarm.mesh.mesh.buffers(device);
+            pipeline.draw_bound_per_element(
+                pass,
+                binding,
+                &Draw {
+                    vertices: &[&buffers.vertices, inst, &buffers.colors],
+                    indices: Some((&buffers.indices, buffers.index_count)),
+                    vertex_count: 0,
+                    instance_count: swarm.instance_count,
+                },
+                (1, size_of::<Instance>() as u64, instance_count),
+            );
+            return;
+        }
         if let Some(index) = self.unshared {
             let shared = &unshared[index];
             pipeline.draw_bound(
@@ -1388,7 +1433,10 @@ impl Render3d {
         let format = ctx.output_format();
         let default_material = Material::default();
         // Without a material, the mesh emission (glTF) applies.
-        let emissive = objects.iter().any(|g| g.material.as_ref().map_or_else(|| g.mesh.emission.is_some(), |m| m.emits()));
+        let emissive = objects.iter().any(|g| {
+            let g = particles::mesh_of(g).filter(|_| g.material.is_none()).unwrap_or(g);
+            g.material.as_ref().map_or_else(|| g.mesh.emission.is_some(), |m| m.emits())
+        });
         let halo = r.halo > 0.0 && emissive;
         let environment = ctx.input("environment").and_then(|i| Some((i.texture.clone()?, i.version)));
         let lights = &lights[..lights.len().min(LIGHTS_MAX)];
@@ -1485,18 +1533,32 @@ impl Render3d {
         let mut draws: Vec<Draw3d> = Vec::new();
         let mut instances = 0usize;
         self.has_shader = false;
-        for (index, g) in objects.iter().enumerate() {
-            let (g, packed) = deform_plan(g, &default_material);
+        // Every `n`th particle of a mesh is drawn when there are too many triangles.
+        let mut thinned = 1u32;
+        for (index, object) in objects.iter().enumerate() {
+            // Particles with a mesh: what is shaded is that mesh, with the material of the
+            // particles if they have one.
+            let swarm_mesh = particles::mesh_of(object);
+            let (g, packed) = deform_plan(swarm_mesh.unwrap_or(object), &default_material);
             let g = &g;
             // Splats alone (empty mesh) are not drawn here.
-            if g.instances.is_empty() || g.mesh.vertices.is_empty() {
+            if g.instances.is_empty() || g.mesh.vertices.is_empty() || object.instances.is_empty() {
                 continue;
             }
-            instances += g.instances.len();
-            let m = g.material.as_deref().unwrap_or(&default_material);
+            let swarm = match swarm_mesh {
+                Some(_) => {
+                    let Some(swarm) = particles::swarm(ctx, object, g) else { continue };
+                    thinned = thinned.max(swarm.step);
+                    Some(swarm)
+                }
+                None => None,
+            };
+            instances += if swarm.is_some() { object.instances.len() } else { g.instances.len() };
+            let material = object.material.as_ref().or(g.material.as_ref());
+            let m = material.map_or(&default_material, |m| &**m);
             // A point cloud has no triangle: always points.
             let cloud = g.mesh.is_point_cloud();
-            let mode = draw_mode(g, m);
+            let mode = if swarm.is_some() { RenderMode::Surface } else { draw_mode(g, m) };
             let (point_size, point_round, point_attenuation) = if cloud && m.mode != RenderMode::Points {
                 (CLOUD_POINT_SIZE, true, 0.0)
             } else {
@@ -1513,7 +1575,7 @@ impl Render3d {
                 (RenderMode::Surface, ShaderKind::Surface) => String::new(),
                 (mode, kind) => format!(".{mode:?}.{kind:?}"),
             };
-            let pipeline_key = format!(
+            let mut pipeline_key = format!(
                 "render3d.object.{}.{}.{}.{:x}{variant}{}",
                 r.samples,
                 halo,
@@ -1521,16 +1583,32 @@ impl Render3d {
                 code.map_or(0, fingerprint),
                 if extended { ".lights" } else { "" }
             ) + if with_environment { ".environment" } else { "" };
+            let (mut own, mut own_shadow) = (None, None);
+            let first = swarm.as_ref().map(|_| config.bindings.len());
+            let first_shadow = swarm.as_ref().map(|_| shadow_config.bindings.len());
+            if swarm.is_some() {
+                pipeline_key.push_str(".particles");
+                own = Some(particles::mesh_config(&config));
+                own_shadow = Some(particles::mesh_config(&shadow_config));
+            }
             let material_error =
                 |e: String| if code.is_some() { projekt_i18n::t!("engine.render3d.material_error", index = index + 1, e = e) } else { e };
             let pipeline = ctx
-                .pipeline_3d(&pipeline_key, &config, || object_source_with(code, m.shader_kind, mode, halo, extended, with_environment))
+                .pipeline_3d(&pipeline_key, own.as_ref().unwrap_or(&config), || {
+                    object_source_with(code, m.shader_kind, mode, halo, extended, with_environment, first)
+                })
                 .map_err(material_error)?;
             // An edges only wireframe is see-through: no shadow.
             let casts = m.cast_shadows && !(mode == RenderMode::Wireframe && m.wire_edges_only);
             let shadow_pipeline = if shadowed && casts {
-                let key = format!("render3d.shadow.{:x}{variant}", code.map_or(0, fingerprint));
-                Some(ctx.pipeline_3d(&key, &shadow_config, || object_source(code, m.shader_kind, mode, false)).map_err(material_error)?)
+                let particles = if swarm.is_some() { ".particles" } else { "" };
+                let key = format!("render3d.shadow.{:x}{variant}{particles}", code.map_or(0, fingerprint));
+                Some(
+                    ctx.pipeline_3d(&key, own_shadow.as_ref().unwrap_or(&shadow_config), || {
+                        object_source_with(code, m.shader_kind, mode, false, false, false, first_shadow)
+                    })
+                    .map_err(material_error)?,
+                )
             } else {
                 None
             };
@@ -1539,7 +1617,7 @@ impl Render3d {
                 m.emission_texture.clone().or_else(|| g.mesh.emission_view(device, ctx.queue).cloned()),
                 m.displacement_texture.clone(),
             );
-            let emission = match (&g.material, &g.mesh.emission) {
+            let emission = match (material, &g.mesh.emission) {
                 (None, Some(own)) => own.color,
                 _ => m.emission,
             };
@@ -1605,8 +1683,14 @@ impl Render3d {
                 m.displacement,
                 f32::from(displacement_tex.is_some() && m.displacement != 0.0),
             ];
+            // The shadow maps are fitted to the estimated box of the particles.
+            let sphere = match &swarm {
+                _ if shadow_pipeline.is_none() => None,
+                Some(swarm) => self.shadows.sphere(object, m).map(|(c, radius)| (c, radius + swarm.reach)),
+                None => self.shadows.sphere(g, m),
+            };
             draws.push(Draw3d {
-                geometry: g.clone(),
+                geometry: if swarm.is_some() { object.clone() } else { g.clone() },
                 pipeline,
                 uniforms: [
                     m.color[0],
@@ -1654,9 +1738,10 @@ impl Render3d {
                     0.0,
                     0.0,
                 ],
-                sphere: if shadow_pipeline.is_some() { self.shadows.sphere(g, m) } else { None },
+                sphere,
                 shadow_pipeline,
-                displaced: options[3] > 0.5,
+                displaced: options[3] > 0.5 || swarm.is_some(),
+                swarm,
                 unshared,
                 deform: self.deform_slot(device, ctx.queue, draws.len(), &packed),
                 views: [
@@ -1671,7 +1756,13 @@ impl Render3d {
             });
         }
 
-        let particle_draws = particles::prepare(ctx, objects, &config, camera)?;
+        let (particle_draws, unsorted) = particles::prepare(ctx, &mut self.particle_sorts, objects, &config, camera)?;
+        if thinned > 1 {
+            self.warning.get_or_insert_with(|| projekt_i18n::t!("engine.particles3d.meshes_thinned", step = thinned));
+        }
+        if unsorted {
+            self.warning.get_or_insert_with(|| projekt_i18n::t!("engine.particles3d.sort_too_many", max = particles::MAX_SORTED));
+        }
 
         self.splats.begin_frame();
         let has_splats = objects.iter().any(|g| g.splats.is_some());
@@ -1848,6 +1939,9 @@ impl Render3d {
                     if with_environment {
                         bindings.extend(self.environment.bindings());
                     }
+                    if let Some(swarm) = &d.swarm {
+                        bindings.extend(swarm.bindings());
+                    }
                     let binding = d.pipeline.bind(slots, device, ctx.queue, &bindings);
                     d.record(&mut pass, &binding, &d.pipeline, device, &self.unshared);
                 }
@@ -1925,10 +2019,11 @@ impl Render3d {
         {
             info.push_str(&projekt_i18n::t!("engine.render3d.info_splats", count = splat_count));
         }
-        if !particle_draws.is_empty()
+        let count: usize = particle_draws.iter().map(|d| d.capacity()).sum::<usize>()
+            + draws.iter().filter_map(|d| d.swarm.as_ref()).map(|s| s.capacity).sum::<usize>();
+        if count > 0
             && let Some(info) = &mut self.info
         {
-            let count: usize = particle_draws.iter().map(|d| d.capacity()).sum();
             info.push_str(&projekt_i18n::t!("engine.render3d.info_particles", count = count));
         }
         if panoramic
@@ -2006,9 +2101,11 @@ impl Operator for Render3d {
             .collect();
         numbered.sort_by_key(|(i, _)| *i);
         let objects: Vec<Rc<Geometry>> = numbered.into_iter().map(|(_, g)| g).filter(|g| g.light.is_none()).collect();
-        // Particles have no surface to shade: what the render ignores is said on the node.
+        // Particles without a mesh have no surface to shade: what the render ignores is said
+        // on the node.
         let shader = |g: &Rc<Geometry>| {
-            g.particles.is_some() && g.material.as_ref().is_some_and(|m| m.shader.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            g.particles.as_ref().is_some_and(|p| p.maps.mesh.is_none())
+                && g.material.as_ref().is_some_and(|m| m.shader.as_deref().is_some_and(|s| !s.trim().is_empty()))
         };
         let misplaced = (1..=LIGHTS_MAX)
             .map(|i| format!("light{i}"))

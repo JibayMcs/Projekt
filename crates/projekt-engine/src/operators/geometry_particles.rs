@@ -7,8 +7,13 @@ use std::rc::Rc;
 use super::geometry_common::{GeometryNode, Producer};
 use crate::geometry::{Geometry, trs_matrix};
 use crate::particles3d::forces::{MAX_FIELDS, Packed, ParticleForces, forces_wgsl};
-use crate::particles3d::{EXTENSION_BINDING, Extension, NO_EXTENSION, ParticleCloud, ParticleStyle, Settings, Shape, Simulation};
+use crate::particles3d::{
+    EXTENSION_BINDING, Extension, NO_EXTENSION, ParticleCloud, ParticleMaps, ParticleMesh, ParticleStyle, Settings, Shape, Simulation, copy_records,
+};
 use crate::{Context, Params, operator};
+
+/// Instances of the `instance` geometry at most.
+const MAX_MESH_COPIES: usize = 1024;
 
 fn settings(p: &Params<'_>) -> Settings {
     let d = p.vec3("direction");
@@ -46,6 +51,12 @@ fn style(p: &Params<'_>) -> ParticleStyle {
         fade_in: p.float("fade_in").clamp(0.0, 1.0),
         fade_out: p.float("fade_out").clamp(0.0, 1.0),
         softness: p.float("softness").clamp(0.0, 1.0),
+        color_start: p.color("color_start"),
+        color_end: p.color("color_end"),
+        size_start: p.float("size_start").max(0.0),
+        stretch: p.float("stretch").max(0.0),
+        oriented: p.int("orient") == 0,
+        sorted: p.bool("sort"),
     }
 }
 
@@ -95,10 +106,41 @@ struct ParticlesNode {
     burst_held: bool,
     /// Births the capacity cannot hold until their end.
     needed: Option<u64>,
+    /// The mesh of the particles, with the buffer made from its instances.
+    mesh: Option<ParticleMesh>,
+}
+
+impl ParticlesNode {
+    fn maps(&mut self, ctx: &Context<'_>) -> Result<ParticleMaps, String> {
+        if ctx.input("instance").is_some() {
+            // As received: its deformers run in the vertex shader of the render.
+            let g = ctx.geometry_deferred("instance").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
+            if g.mesh.triangle_count() == 0 || g.instances.is_empty() {
+                return Err(projekt_i18n::t!("engine.particles3d.instance_without_triangles"));
+            }
+            if g.instance_count() > MAX_MESH_COPIES {
+                return Err(projekt_i18n::t!("engine.particles3d.too_many_mesh_copies", count = g.instance_count(), max = MAX_MESH_COPIES));
+            }
+            if self.mesh.as_ref().is_none_or(|m| !Rc::ptr_eq(&m.geometry, g)) {
+                use wgpu::util::DeviceExt;
+                let copies = ctx.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("projekt.particles.mesh_copies"),
+                    contents: bytemuck::cast_slice(&copy_records(&g.instances)),
+                    usage: wgpu::BufferUsages::STORAGE,
+                });
+                let radius = g.bounding_sphere().map_or(0.0, |(c, r)| (c[0] * c[0] + c[1] * c[1] + c[2] * c[2]).sqrt() + r);
+                self.mesh = Some(ParticleMesh { geometry: g.clone(), copies, radius });
+            }
+        } else {
+            self.mesh = None;
+        }
+        let view = |port: &str| ctx.texture(port).map(|t| t.view.clone());
+        Ok(ParticleMaps { gradient: view("gradient"), sprite: view("sprite"), mesh: self.mesh.clone() })
+    }
 }
 
 impl Producer for ParticlesNode {
-    const INPUTS: &'static [&'static str] = &["emitter", "forces"];
+    const INPUTS: &'static [&'static str] = &["emitter", "forces", "instance"];
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Result<(), String> {
         let s = settings(&ctx.params);
@@ -145,7 +187,8 @@ impl Producer for ParticlesNode {
         // Mean life: the draw removes up to `life_random` of it.
         let needed = f64::from(s.rate) * f64::from(s.life) * (1.0 - f64::from(s.life_random) / 2.0);
         self.needed = (needed > f64::from(s.capacity) * 1.01).then_some(needed.ceil() as u64);
-        self.cloud = self.simulation.cloud(&s, style(&p)).map(Rc::new);
+        let maps = self.maps(ctx)?;
+        self.cloud = self.simulation.cloud(&s, style(&p), maps).map(Rc::new);
         self.revision += 1;
         Ok(())
     }
@@ -830,7 +873,7 @@ pub(super) mod tests {
             let s = settings(&ctx.params);
             self.simulation.emitter.set_shape(ctx, Shape::Point, true, &crate::render3d::identity());
             self.simulation.advance(ctx, &s, 0, &Extension { key: "test", wgsl: &wgsl, custom: "", buffers: &[wind], textures: &[] })?;
-            let cloud = self.simulation.cloud(&s, style(&ctx.params)).expect("cloud");
+            let cloud = self.simulation.cloud(&s, style(&ctx.params), Default::default()).expect("cloud");
             Ok(crate::OpResult::Geometry(Rc::new(Geometry::from_particles(Rc::new(cloud)))))
         }
     }
@@ -854,10 +897,258 @@ pub(super) mod tests {
     }
 
     // -----------------------------------------------------------------------------------------
+    // Advanced rendering
+
+    /// Bounding box (left, top, right, bottom) of what is not background.
+    fn drawn(image: &image::RgbaImage) -> (u32, u32, u32, u32) {
+        image.enumerate_pixels().filter(|(_, _, p)| p.0 != BLUE).fold((u32::MAX, u32::MAX, 0, 0), |b, (x, y, _)| {
+            (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y))
+        })
+    }
+
+    fn differing(a: &image::RgbaImage, b: &image::RgbaImage, tolerance: u8) -> usize {
+        a.pixels().zip(b.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > tolerance)).count()
+    }
+
+    const RED: ParamValue = ParamValue::Color([1.0, 0.0, 0.0, 1.0]);
+    const GREEN: ParamValue = ParamValue::Color([0.0, 1.0, 0.0, 1.0]);
+
+    #[test]
+    fn color_and_size_follow_the_age() {
+        for textured in [false, true] {
+            let Some(mut e) = engine() else { return };
+            e.set_resolution(160, 90);
+            let mut g = new_history();
+            let n = one_particle(&mut g);
+            float(&mut g, n, "life", 1.0);
+            float(&mut g, n, "size_start", 0.5);
+            float(&mut g, n, "size_end", 1.5);
+            if textured {
+                let ramp = add_node(&mut g, "texture.gradient");
+                param(&mut g, ramp, "color_a", RED);
+                param(&mut g, ramp, "color_b", GREEN);
+                link(&mut g, ramp, n, "gradient");
+            } else {
+                param(&mut g, n, "color_start", RED);
+                param(&mut g, n, "color_end", GREEN);
+            }
+            let r = render_node(&mut g);
+            link(&mut g, n, r, "object1");
+            let young = render(&mut e, &g, r, 0.0);
+            let mut old = young.clone();
+            for k in 1..=54 {
+                old = render(&mut e, &g, r, k as f32 / 60.0);
+            }
+            let (a, b) = (young.get_pixel(80, 45).0, old.get_pixel(80, 45).0);
+            assert!(a[0] > 230 && a[1] < 100, "red at birth, textured {textured}: {a:?}");
+            assert!(b[1] > 200 && b[0] < 120, "green at the end, textured {textured}: {b:?}");
+            let (a, b) = (drawn(&young), drawn(&old));
+            let ratio = (b.2 - b.0) as f32 / (a.2 - a.0) as f32;
+            assert!((ratio - 1.4 / 0.5).abs() < 0.35, "grown {ratio} times");
+        }
+    }
+
+    #[test]
+    fn a_sprite_texture_covers_the_whole_quad() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(160, 90);
+        let mut g = new_history();
+        let n = one_particle(&mut g);
+        param(&mut g, n, "render", ParamValue::Int(1));
+        float(&mut g, n, "softness", 0.0);
+        let r = render_node(&mut g);
+        link(&mut g, n, r, "object1");
+        let disc = render(&mut e, &g, r, 0.0);
+        let (left, top, right, bottom) = drawn(&disc);
+        let corner = (left + 1, top + 1);
+        assert_eq!(disc.get_pixel(corner.0, corner.1).0, BLUE);
+        // Black on the left, white on the right.
+        let ramp = add_node(&mut g, "texture.gradient");
+        link(&mut g, ramp, n, "sprite");
+        let textured = render(&mut e, &g, r, 0.1);
+        assert_ne!(textured.get_pixel(corner.0, corner.1).0, BLUE, "a square");
+        let middle = (top + bottom) / 2;
+        let (dark, light) = (textured.get_pixel(left + 2, middle).0, textured.get_pixel(right - 2, middle).0);
+        assert!(dark[0] < 60 && light[0] > 200, "{dark:?} {light:?}");
+        unlink(&mut g, ramp, n, "sprite");
+        assert!(render(&mut e, &g, r, 0.2) == disc);
+    }
+
+    #[test]
+    fn a_stretched_particle_trails_behind_its_velocity() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(320, 180);
+        let mut g = new_history();
+        let n = one_particle(&mut g);
+        float(&mut g, n, "size", 0.3);
+        float(&mut g, n, "speed", 1.0);
+        float(&mut g, n, "spread", 0.0);
+        param(&mut g, n, "direction", ParamValue::Vec3([1.0, 0.0, 0.0]));
+        let r = render_node(&mut g);
+        link(&mut g, n, r, "object1");
+        let round = drawn(&render(&mut e, &g, r, 0.0));
+        float(&mut g, n, "stretch", 0.8);
+        let trail = render(&mut e, &g, r, 0.0);
+        let long = drawn(&trail);
+        assert!(long.2.abs_diff(round.2) <= 1, "the head stays: {round:?} {long:?}");
+        assert!(round.0 - long.0 > 2 * (round.2 - round.0), "a trail behind: {round:?} {long:?}");
+        assert!((long.3 - long.1).abs_diff(round.3 - round.1) <= 1, "as thick: {round:?} {long:?}");
+        // Still: a disc again.
+        float(&mut g, n, "speed", 0.0);
+        param(&mut g, n, "reset", ParamValue::Bool(true));
+        render(&mut e, &g, r, 0.1);
+        param(&mut g, n, "reset", ParamValue::Bool(false));
+        float(&mut g, n, "burst", 0.0);
+        render(&mut e, &g, r, 0.2);
+        float(&mut g, n, "burst", 1.0);
+        let still = drawn(&render(&mut e, &g, r, 0.3));
+        assert_eq!(still, round);
+    }
+
+    /// A young particle far from the camera in a later slot than an old one close to it.
+    #[test]
+    fn sorted_sprites_are_composited_from_back_to_front() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(160, 90);
+        let mut g = new_history();
+        let n = one_particle(&mut g);
+        param(&mut g, n, "render", ParamValue::Int(1));
+        float(&mut g, n, "softness", 0.0);
+        float(&mut g, n, "life", 2.0);
+        float(&mut g, n, "speed", 1.0);
+        float(&mut g, n, "spread", 0.0);
+        param(&mut g, n, "direction", ParamValue::Vec3([0.0, 0.0, 1.0]));
+        param(&mut g, n, "color_start", RED);
+        param(&mut g, n, "color_end", GREEN);
+        let r = render_node(&mut g);
+        link(&mut g, n, r, "object1");
+        for k in 0..=89 {
+            render(&mut e, &g, r, k as f32 / 60.0);
+        }
+        float(&mut g, n, "burst", 0.0);
+        render(&mut e, &g, r, 1.5);
+        float(&mut g, n, "burst", 1.0);
+        let unsorted = render(&mut e, &g, r, 1.5).get_pixel(80, 45).0;
+        assert!(unsorted[0] > 240, "slot order: the far red one on top, {unsorted:?}");
+        param(&mut g, n, "sort", ParamValue::Bool(true));
+        let sorted = render(&mut e, &g, r, 1.5).get_pixel(80, 45).0;
+        assert!(sorted[1] > 150 && sorted[0] < 100, "the near one on top, {sorted:?}");
+        assert_eq!(e.warning(r), None);
+        // Placed by the instances of the geometry, like the unsorted quads.
+        let t = add_node(&mut g, "geometry.transform");
+        unlink(&mut g, n, r, "object1");
+        link(&mut g, n, t, "input");
+        link(&mut g, t, r, "object1");
+        float(&mut g, t, "position_x", 0.7);
+        let moved = render(&mut e, &g, r, 1.5);
+        param(&mut g, n, "sort", ParamValue::Bool(false));
+        let reference = render(&mut e, &g, r, 1.5);
+        assert!(drawn(&moved) == drawn(&reference), "{:?} {:?}", drawn(&moved), drawn(&reference));
+    }
+
+    /// One particle at the origin carrying a mesh is that mesh: same material, same lights,
+    /// same placement by the instances.
+    #[test]
+    fn a_particle_with_a_mesh_renders_like_the_mesh() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(160, 90);
+        let mut g = new_history();
+        let cube = add_node(&mut g, "geometry.cube");
+        let turned = add_node(&mut g, "geometry.transform");
+        link(&mut g, cube, turned, "input");
+        float(&mut g, turned, "rotation_y", 30.0);
+        float(&mut g, turned, "rotation_x", 20.0);
+        let n = one_particle(&mut g);
+        link(&mut g, turned, n, "instance");
+        let copies = add_node(&mut g, "geometry.instances");
+        link(&mut g, turned, copies, "input");
+        let r = render_node(&mut g);
+        param(&mut g, r, "default_lighting", ParamValue::Bool(true));
+        link(&mut g, copies, r, "object1");
+        let direct = render(&mut e, &g, r, 0.0);
+        unlink(&mut g, turned, copies, "input");
+        link(&mut g, n, copies, "input");
+        let carried = render(&mut e, &g, r, 0.1);
+        assert!(count(&direct, BLUE) < 160 * 90 - 300, "the cubes are seen");
+        assert!(differing(&direct, &carried, 2) <= 8, "{} pixels differ", differing(&direct, &carried, 2));
+        assert_eq!(e.warning(r), None);
+        // With a material on the particles, and a shader that reads their age.
+        let m = add_node(&mut g, "geometry.material");
+        link(&mut g, n, m, "geometry");
+        // Nothing but the emission of the shader.
+        param(&mut g, m, "color", ParamValue::Color([0.0, 0.0, 0.0, 1.0]));
+        float(&mut g, m, "roughness", 1.0);
+        param(&mut g, m, "shader", ParamValue::Text(
+            "fn material(s: Surface) -> Surface { var o = s; o.emission = vec3<f32>(0.0, s.instance_value + 0.5, 0.0); return o; }".into(),
+        ));
+        unlink(&mut g, n, copies, "input");
+        unlink(&mut g, copies, r, "object1");
+        link(&mut g, m, r, "object1");
+        let shaded = render(&mut e, &g, r, 0.2).get_pixel(80, 45).0;
+        assert!((120..=140).contains(&shaded[1]) && shaded[0] == 0, "{shaded:?}");
+        assert_eq!(e.warning(r), None);
+        // Dead: nothing is left.
+        param(&mut g, n, "reset", ParamValue::Bool(true));
+        assert_eq!(count(&render(&mut e, &g, r, 0.3), BLUE), 160 * 90);
+    }
+
+    #[test]
+    fn a_mesh_turns_with_the_velocity_or_stays_fixed() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(160, 90);
+        let mut g = new_history();
+        let rod = add_node(&mut g, "geometry.cube");
+        let thin = add_node(&mut g, "geometry.transform");
+        link(&mut g, rod, thin, "input");
+        float(&mut g, thin, "scale_x", 0.15);
+        float(&mut g, thin, "scale_z", 0.15);
+        let n = one_particle(&mut g);
+        link(&mut g, thin, n, "instance");
+        float(&mut g, n, "speed", 0.001);
+        float(&mut g, n, "spread", 0.0);
+        param(&mut g, n, "direction", ParamValue::Vec3([1.0, 0.0, 0.0]));
+        let r = render_node(&mut g);
+        param(&mut g, r, "default_lighting", ParamValue::Bool(true));
+        link(&mut g, n, r, "object1");
+        let along = drawn(&render(&mut e, &g, r, 0.0));
+        assert!(along.2 - along.0 > 3 * (along.3 - along.1), "lying along +X: {along:?}");
+        param(&mut g, n, "orient", ParamValue::Int(1));
+        let fixed = drawn(&render(&mut e, &g, r, 0.1));
+        assert!(fixed.3 - fixed.1 > 3 * (fixed.2 - fixed.0), "upright: {fixed:?}");
+        // A point cloud has no triangle to draw.
+        let points = add_node(&mut g, "geometry.mesh_to_points");
+        link(&mut g, rod, points, "input");
+        unlink(&mut g, thin, n, "instance");
+        link(&mut g, points, n, "instance");
+        e.evaluate(g.graph(), 0.2, &[r]).unwrap();
+        assert!(e.error(n).is_some_and(|m| m.contains("instance")), "{:?}", e.error(n));
+    }
+
+    #[test]
+    fn too_many_triangles_thin_the_meshes_and_say_so() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(64, 36);
+        let mut g = new_history();
+        let sphere = add_node(&mut g, "geometry.sphere");
+        let n = add_node(&mut g, "geometry.particles");
+        param(&mut g, n, "capacity", ParamValue::Int(1_000_000));
+        link(&mut g, sphere, n, "instance");
+        let r = render_node(&mut g);
+        link(&mut g, n, r, "object1");
+        run(&mut e, &g, r, 30, 0, 2);
+        assert_eq!(e.error(r), None);
+        assert!(e.warning(r).is_some(), "thinned");
+    }
+
+    // -----------------------------------------------------------------------------------------
     // Cost
 
     /// GPU cost of the simulation and of the render with a million living particles.
     fn cost(render_mode: i32, blend: i32) -> Option<(Duration, Duration)> {
+        cost_with("", render_mode, blend, |_, _| {})
+    }
+
+    fn cost_with(what: &str, render_mode: i32, blend: i32, setup: impl FnOnce(&mut History, NodeId)) -> Option<(Duration, Duration)> {
         let mut e = exclusive_engine()?;
         if !e.gpu_timing_available() {
             eprintln!("GPU timestamps not available: cost not measured");
@@ -873,6 +1164,7 @@ pub(super) mod tests {
         param(&mut g, n, "burst_count", ParamValue::Int(1_000_000));
         param(&mut g, n, "render", ParamValue::Int(render_mode));
         param(&mut g, n, "blend", ParamValue::Int(blend));
+        setup(&mut g, n);
         let r = render_node(&mut g);
         link(&mut g, n, r, "object1");
         for k in 0..60 {
@@ -882,7 +1174,7 @@ pub(super) mod tests {
         assert_eq!(e.error(r), None);
         assert_eq!(e.geometry(n).unwrap().particles.as_ref().unwrap().count, 1_000_000);
         let costs = (e.gpu_cost(n).expect("simulation cost"), e.gpu_cost(r).expect("render cost"));
-        eprintln!("1M particles, render {render_mode}, blend {blend}: simulation {:?}, render {:?}", costs.0, costs.1);
+        eprintln!("1M particles{what}, render {render_mode}, blend {blend}: simulation {:?}, render {:?}", costs.0, costs.1);
         Some(costs)
     }
 
@@ -891,11 +1183,56 @@ pub(super) mod tests {
         let Some((simulation, sprites)) = cost(1, 0) else { return };
         cost(1, 1);
         cost(0, 1);
+        let sorted = cost_with(", sorted", 1, 1, |g, n| param(g, n, "sort", ParamValue::Bool(true))).map(|c| c.1);
+        cost_with(", colors over the life and trails", 1, 0, |g, n| {
+            param(g, n, "color_end", GREEN);
+            float(g, n, "stretch", 0.02);
+            float(g, n, "speed", 1.0);
+        });
+        let meshes = cost_with(", one cube each", 1, 0, |g, n| {
+            let cube = add_node(g, "geometry.cube");
+            link(g, cube, n, "instance");
+        })
+        .map(|c| c.1);
         if crate::headless::adapter_is_software() {
             eprintln!("budget not checked: software adapter");
             return;
         }
         assert!(simulation < Duration::from_millis(6), "simulation too slow: {simulation:?}");
         assert!(sprites < Duration::from_millis(14), "render too slow: {sprites:?}");
+        assert!(sorted.is_some_and(|c| c < Duration::from_millis(30)), "sorted render too slow: {sorted:?}");
+        assert!(meshes.is_some_and(|c| c < Duration::from_millis(60)), "meshes too slow: {meshes:?}");
+    }
+
+    /// The default scene and the other blendings of the first version of the particles, against
+    /// images rendered before the advanced rendering: everything added is off by default.
+    /// `PROJEKT_UPDATE_REFERENCES=1` rewrites the reference.
+    #[test]
+    fn a_scene_without_the_advanced_settings_renders_as_before() {
+        let Some(mut e) = engine() else { return };
+        e.set_resolution(160, 90);
+        let mut sheet = image::RgbaImage::new(160, 270);
+        // Defaults (additive sprites), alpha sprites, opaque points.
+        for (k, (render_mode, blend)) in [(1, 0), (1, 1), (0, 1)].into_iter().enumerate() {
+            let mut g = new_history();
+            let n = add_node(&mut g, "geometry.particles");
+            float(&mut g, n, "size", 0.08);
+            param(&mut g, n, "render", ParamValue::Int(render_mode));
+            param(&mut g, n, "blend", ParamValue::Int(blend));
+            let r = render_node(&mut g);
+            link(&mut g, n, r, "object1");
+            run(&mut e, &g, r, 30, 0, 45);
+            image::imageops::replace(&mut sheet, &e.read_rgba8(r).unwrap(), 0, 90 * k as i64);
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/tests/particles3d_basic.png");
+        if std::env::var("PROJEKT_UPDATE_REFERENCES").is_ok_and(|v| v == "1") {
+            sheet.save(&path).unwrap();
+            return;
+        }
+        let reference = image::open(&path).unwrap().to_rgba8();
+        assert_eq!(reference.dimensions(), sheet.dimensions());
+        let differing = reference.pixels().zip(sheet.pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(x, y)| x.abs_diff(y) > 4)).count();
+        eprintln!("{differing} pixels differ from the reference");
+        assert!(differing <= 40, "{differing} pixels differ from the reference");
     }
 }

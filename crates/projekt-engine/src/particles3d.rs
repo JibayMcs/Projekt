@@ -114,6 +114,51 @@ pub struct ParticleStyle {
     pub fade_out: f32,
     /// Share of the radius of a sprite over which it fades to transparent.
     pub softness: f32,
+    /// Tints at birth and at the end of the life, on top of the color of the particle.
+    pub color_start: [f32; 4],
+    pub color_end: [f32; 4],
+    /// Diameter at birth, relative to the one of the particle.
+    pub size_start: f32,
+    /// Length of the trail behind a quad, in seconds of travel; zero for none.
+    pub stretch: f32,
+    /// The mesh of a particle turns its +Y axis to the velocity.
+    pub oriented: bool,
+    /// Alpha blended quads drawn back to front.
+    pub sorted: bool,
+}
+
+/// The connected inputs that change how the particles are drawn.
+#[derive(Default, Clone)]
+pub struct ParticleMaps {
+    /// Read from left (birth) to right (end of life), multiplies the color.
+    pub gradient: Option<wgpu::TextureView>,
+    /// Texture of the quads, in place of the soft disc.
+    pub sprite: Option<wgpu::TextureView>,
+    /// Draws a mesh per particle instead of a quad.
+    pub mesh: Option<ParticleMesh>,
+}
+
+/// The mesh of each particle.
+#[derive(Clone)]
+pub struct ParticleMesh {
+    pub geometry: Rc<Geometry>,
+    /// Matrix and color of each instance of the geometry (storage).
+    pub(crate) copies: wgpu::Buffer,
+    /// Distance from the origin to the farthest point of the geometry.
+    pub(crate) radius: f32,
+}
+
+/// Contents of the `copies` buffer of [`ParticleMesh`] and of the sorted quads: matrix and
+/// color of each instance.
+pub(crate) fn copy_records(instances: &[crate::geometry::Instance]) -> Vec<f32> {
+    let mut data: Vec<f32> = Vec::with_capacity(instances.len().max(1) * 20);
+    for i in instances {
+        data.extend(i.matrix.iter().flatten());
+        data.extend(i.color);
+    }
+    // A binding cannot be empty.
+    data.resize(data.len().max(20), 0.0);
+    data
 }
 
 /// Particles of a [`Geometry`]: a GPU buffer that is never read back.
@@ -125,6 +170,9 @@ pub struct ParticleCloud {
     /// The living particles are all in the slots `0..count` (dead ones too).
     pub count: u32,
     pub style: ParticleStyle,
+    pub maps: ParticleMaps,
+    /// Largest diameter of a particle at its birth.
+    pub(crate) size: f32,
     /// Estimate of the box the particles stay in, for the framing: their positions are only
     /// known by the GPU.
     pub bounds: ([f32; 3], [f32; 3]),
@@ -959,12 +1007,14 @@ impl Simulation {
     }
 
     /// The current state, as the value of a geometry.
-    pub(crate) fn cloud(&self, s: &Settings, style: ParticleStyle) -> Option<ParticleCloud> {
+    pub(crate) fn cloud(&self, s: &Settings, style: ParticleStyle, maps: ParticleMaps) -> Option<ParticleCloud> {
         Some(ParticleCloud {
             buffer: self.buffer.clone()?,
             capacity: self.capacity,
             count: self.used,
             style,
+            maps,
+            size: s.size,
             bounds: s.bounds(self.emitter.bounds),
         })
     }

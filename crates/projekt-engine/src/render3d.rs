@@ -449,6 +449,29 @@ impl Render3dPipeline {
         }
     }
 
+    /// Like [`draw_bound`](Self::draw_bound) for an indexed draw of `instances` instances, once
+    /// per element of the vertex buffer `slot`, whose layout has a zero stride: every instance
+    /// of a draw reads the same element, `size` bytes long.
+    pub(crate) fn draw_bound_per_element(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        binding: &wgpu::BindGroup,
+        draw: &Draw<'_>,
+        (slot, size, elements): (u32, u64, u32),
+    ) {
+        let Some((indices, n)) = draw.indices else { return };
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, binding, &[]);
+        for (i, t) in draw.vertices.iter().enumerate() {
+            pass.set_vertex_buffer(i as u32, t.slice(..));
+        }
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        for element in 0..u64::from(elements) {
+            pass.set_vertex_buffer(slot, draw.vertices[slot as usize].slice(element * size..));
+            pass.draw_indexed(0..n, 0, 0..draw.instance_count);
+        }
+    }
+
     /// Draws into an already open pass with the arguments of `indirect` (a buffer with
     /// `INDIRECT` usage holding `[vertex_count, instance_count, first_vertex, first_instance]`
     /// as `u32` at `offset`), without vertex buffers.
