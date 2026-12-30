@@ -138,7 +138,7 @@ impl Mapping {
         let view = View { image, size, snap: !self.surfaces.snap_off && !input.suspend, steps: input.shift };
         self.point(h, node, &surfaces, area, view, &input, errors);
         if keyboard && !menu_open && self.surfaces.gesture.is_none() {
-            let action = self.surface_keys(ui);
+            let action = self.surface_keys(ui, &surfaces);
             if let Some(a) = action {
                 errors.extend(self.surfaces.run(h, node, a).err());
             }
@@ -335,7 +335,7 @@ impl Mapping {
         write(h, node, &moved, Some(&key))
     }
 
-    fn surface_keys(&mut self, ui: &Ui) -> Option<Action> {
+    fn surface_keys(&mut self, ui: &Ui, surfaces: &[Surface]) -> Option<Action> {
         let editor = &mut self.surfaces;
         ui.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::S) {
@@ -361,8 +361,8 @@ impl Mapping {
                 None
             }
         })
-        // Delete removes the selected corners of a polygon, a surface when it is taken whole.
-        .map(|a| if a == Action::Remove && !editor.points.is_empty() { Action::RemovePoints } else { a })
+        // Delete removes the selected corners of a polygon, else the surface.
+        .map(|a| if a == Action::Remove && editor.takes_corners(surfaces) { Action::RemovePoints } else { a })
     }
 
     /// Context menu: actions on the active surface, then the surfaces that can be added there.
@@ -385,7 +385,7 @@ impl Mapping {
                 };
                 item(ui, true, t!("mapping.surfaces.duplicate"), "Ctrl+D", Action::Duplicate);
                 item(ui, true, if s.locked { t!("mapping.surfaces.unlock") } else { t!("mapping.surfaces.lock") }, "L", Action::ToggleLock);
-                let whole = editor.points.is_empty();
+                let whole = !editor.takes_corners(surfaces);
                 let delete = t!("mapping.surfaces.key_delete");
                 item(ui, !s.locked, t!("mapping.surfaces.remove"), if whole { &delete } else { "" }, Action::Remove);
                 if s.shape == Shape::Polygon {
@@ -922,6 +922,119 @@ mod tests {
         // Deselected on the image: nothing chosen in the panel either.
         b.click([0.95, 0.95]);
         assert_eq!(b.m.chosen_surface(node, &list), None);
+    }
+
+    #[test]
+    fn delete_with_selected_corners_removes_a_surface_that_is_not_a_polygon() {
+        for shape in [Shape::Quad, Shape::Triangle, Shape::Ellipse, Shape::Grid] {
+            let mut s = quad(1, 0.2, 0.2, 0.6, 0.6);
+            s.shape = shape;
+            if shape == Shape::Triangle {
+                s.points.pop();
+            }
+            if shape == Shape::Grid {
+                (s.cols, s.rows, s.points) = (3, 3, projekt_graph::regular_grid(3, 3));
+            }
+            for locked in [true, false] {
+                s.locked = locked;
+                let before = vec![quad(2, 0.7, 0.1, 0.9, 0.3), s.clone()];
+                let mut b = Bench::new(&before);
+                b.m.surfaces.points = BTreeSet::from([0, 1]);
+                b.key(Key::Delete);
+                if locked {
+                    assert_eq!(b.list(), before, "{shape:?}");
+                    continue;
+                }
+                assert_eq!(b.list(), before[..1], "{shape:?}");
+                // One step, and a second press takes nothing else.
+                b.key(Key::Delete);
+                assert_eq!((b.list(), b.active()), (before[..1].to_vec(), None), "{shape:?}");
+                b.h.undo().unwrap();
+                assert_eq!(b.list(), before, "{shape:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_is_chosen_after_a_removal_from_the_panel() {
+        for editing in [true, false] {
+            let mut b = Bench::new(&three());
+            let node = b.node;
+            if !editing {
+                b.m.stop();
+            }
+            b.m.run_on_surface(&mut b.h, node, &three(), Action::Remove).unwrap();
+            let list = b.list();
+            assert_eq!((list.len(), b.m.chosen_surface(node, &list)), (2, None), "{editing}");
+            if editing {
+                b.frame(vec![]);
+                b.key(Key::Delete);
+                assert_eq!((b.list(), b.active()), (list.clone(), None));
+            }
+            b.m.run_on_surface(&mut b.h, node, &list, Action::Remove).unwrap();
+            assert_eq!(b.list(), list, "{editing}");
+        }
+    }
+
+    #[test]
+    fn the_selection_after_an_undo() {
+        for editing in [true, false] {
+            for (action, after, undone) in [
+                // The removed surface comes back, not chosen.
+                (Action::Remove, None, None),
+                // The added one goes: no other one takes its place.
+                (Action::Add(Shape::Quad, None), Some(4), None),
+                // The chosen one stays chosen whatever its place.
+                (Action::ToBottom, Some(3), Some(3)),
+            ] {
+                let mut b = Bench::new(&three());
+                let node = b.node;
+                if !editing {
+                    b.m.stop();
+                }
+                b.m.run_on_surface(&mut b.h, node, &three(), action).unwrap();
+                if editing {
+                    b.frame(vec![]);
+                }
+                assert_eq!(b.m.chosen_surface(node, &b.list()), after, "{editing} {action:?}");
+                b.h.undo().unwrap();
+                if editing {
+                    b.frame(vec![]);
+                }
+                assert_eq!(b.list(), three());
+                assert_eq!(b.m.chosen_surface(node, &three()), undone, "{editing} {action:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_buttons_over_the_output_window_leave_the_surface_alone() {
+        let mut b = Bench::new(&three());
+        let output = b.m.active_output().unwrap();
+        b.m.stop();
+        b.m.start(b.h.graph(), output, &[b.node], Place::Output);
+        b.frame(vec![]);
+        b.frame(vec![]);
+        let bar = b.m.controls.rect;
+        assert!(bar.is_positive());
+        let mut menus = 0;
+        // "Snapping" at the left of the controls, "Surface" at their right, then their margin.
+        for at in [pos2(bar.left() + theme::SPACE_XL, bar.center().y), pos2(bar.right() - theme::SPACE_XL, bar.center().y), bar.left_top() + Vec2::splat(1.0)] {
+            b.m.surfaces.activate(Some(2));
+            b.time += 1.0;
+            b.button(at, PointerButton::Primary, true);
+            assert!(b.m.frame.is_none() && b.m.surfaces.gesture.is_none(), "{at:?}");
+            b.button(at, PointerButton::Primary, false);
+            assert_eq!(b.active(), Some(2), "{at:?}");
+            // Closes the menu of "Surface", opened by the second click.
+            if Popup::is_any_open(&b.ctx) {
+                menus += 1;
+                b.key(Key::Escape);
+            }
+        }
+        assert_eq!(menus, 1);
+        assert!(b.m.surfaces.snap_off, "the first click was on the snapping button");
+        assert_eq!(b.list(), three());
     }
 
     #[test]

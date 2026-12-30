@@ -38,6 +38,23 @@ pub fn write(h: &mut History, node: NodeId, surfaces: &[Surface], key: Option<&s
     sync::apply(h, projekt_graph::Command::SetParam { node, param: "surfaces".into(), value }, key).map(|_| ())
 }
 
+/// Changes the list as it is in the graph now, never a copy read earlier in the frame, so that what
+/// was written meanwhile is kept. Nothing is written when `change` returns false.
+pub fn edit(h: &mut History, node: NodeId, key: Option<&str>, change: impl FnOnce(&mut Vec<Surface>) -> bool) -> Result<(), String> {
+    let mut surfaces = read(h.graph(), node)?;
+    if change(&mut surfaces) { write(h, node, &surfaces, key) } else { Ok(()) }
+}
+
+/// [`edit`] on the surface `id` alone. Nothing is written if it is gone or left as it was.
+pub fn edit_surface(h: &mut History, node: NodeId, id: u32, key: Option<&str>, change: impl FnOnce(&mut Surface)) -> Result<(), String> {
+    edit(h, node, key, |surfaces| {
+        let Some(i) = list::find_surface(surfaces, id) else { return false };
+        let before = surfaces[i].clone();
+        change(&mut surfaces[i]);
+        surfaces[i] != before
+    })
+}
+
 /// The surface chosen by default: the top one that is shown.
 pub fn top(surfaces: &[Surface]) -> Option<u32> {
     surfaces.iter().rev().find(|s| s.visible).or(surfaces.last()).map(|s| s.id)
@@ -230,6 +247,11 @@ impl Editor {
 
     pub fn active_in(&self, surfaces: &[Surface]) -> Option<usize> {
         self.active.and_then(|id| list::find_surface(surfaces, id))
+    }
+
+    /// Corners of a polygon are selected: Delete is about them, not about the surface.
+    pub fn takes_corners(&self, surfaces: &[Surface]) -> bool {
+        !self.points.is_empty() && self.active_in(surfaces).is_some_and(|i| surfaces[i].shape == Shape::Polygon)
     }
 
     /// Starts a gesture on the active surface. `key`: history key of its writes.

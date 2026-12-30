@@ -16,7 +16,7 @@ use projekt_graph::{History, NodeId, registry};
 use projekt_i18n::t;
 
 use crate::mapping::Mapping;
-use crate::mapping::surfaces::{Action, free_name, read, write};
+use crate::mapping::surfaces::{Action, edit, edit_surface, free_name, read};
 use crate::previews::Previews;
 use crate::theme;
 
@@ -100,6 +100,52 @@ struct RegionDrag {
     key: String,
 }
 
+/// One field of a surface changed in the settings, applied to the surface as it is when written.
+#[derive(Clone, Copy)]
+enum Change {
+    Source(u32),
+    Opacity(f32),
+    Feather(f32),
+    Blend(Blend),
+    /// Columns and rows of the points of a grid.
+    Grid(usize, usize),
+    Smooth(bool),
+    /// Index of a point, axis and coordinate.
+    Point(usize, usize, f32),
+}
+
+impl Change {
+    /// Name of the field, for the undo step of a gesture.
+    fn field(self) -> &'static str {
+        match self {
+            Self::Source(_) => "source",
+            Self::Opacity(_) => "opacity",
+            Self::Feather(_) => "feather",
+            Self::Blend(_) => "blend",
+            Self::Grid(..) => "grid",
+            Self::Smooth(_) => "smooth",
+            Self::Point(..) => "points",
+        }
+    }
+
+    fn apply(self, s: &mut Surface) {
+        match self {
+            Self::Source(v) => s.source = v,
+            Self::Opacity(v) => s.opacity = v,
+            Self::Feather(v) => s.feather = v,
+            Self::Blend(v) => s.blend = v,
+            Self::Grid(cols, rows) if !s.locked => resize_grid(s, cols, rows),
+            Self::Smooth(v) => s.smooth = v,
+            Self::Point(i, axis, v) if !s.locked => {
+                if let Some(p) = s.points.get_mut(i) {
+                    p[axis] = v;
+                }
+            }
+            Self::Grid(..) | Self::Point(..) => {}
+        }
+    }
+}
+
 /// State of the panel.
 #[derive(Default)]
 pub struct SurfacesPanel {
@@ -136,7 +182,7 @@ impl SurfacesPanel {
             });
             if let Some(i) = chosen.and_then(|id| list::find_surface(&surfaces, id)) {
                 theme::section(ui, ui.make_persistent_id("settings"), &t!("surfaces_panel.settings"), true, |ui| {
-                    ui.push_id(surfaces[i].id, |ui| self.settings(ui, env, node, &surfaces, i, &mut errors));
+                    ui.push_id(surfaces[i].id, |ui| self.settings(ui, env, node, &surfaces[i], &mut errors));
                 });
             }
             theme::section(ui, ui.make_persistent_id(("layout", node.0)), &t!("surfaces_panel.layout.title"), surfaces.is_empty(), |ui| {
@@ -154,16 +200,18 @@ impl SurfacesPanel {
     /// Writes the name being typed, if it changed.
     pub fn commit(&mut self, h: &mut History) -> Option<String> {
         let r = self.rename.take()?;
-        let mut surfaces = read(h.graph(), r.node).ok()?;
-        let i = list::find_surface(&surfaces, r.id)?;
-        let name = r.text.trim();
-        if surfaces[i].name == name {
-            return None;
-        }
-        // Two surfaces of the same name would follow the same channel.
-        surfaces[i].name.clear();
-        surfaces[i].name = free_name(&surfaces, name);
-        write(h, r.node, &surfaces, None).err()
+        edit(h, r.node, None, |surfaces| {
+            let Some(i) = list::find_surface(surfaces, r.id) else { return false };
+            let name = r.text.trim();
+            if surfaces[i].name == name {
+                return false;
+            }
+            // Two surfaces of the same name would follow the same channel.
+            surfaces[i].name.clear();
+            surfaces[i].name = free_name(surfaces, name);
+            true
+        })
+        .err()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -192,6 +240,8 @@ impl SurfacesPanel {
             }
         });
         if let Some(a) = action {
+            // The rows are not drawn on this pass: the name being typed goes first (a copy has it).
+            errors.extend(self.commit(env.history));
             errors.extend(env.mapping.run_on_surface(env.history, node, surfaces, a).err());
             return;
         }
@@ -235,15 +285,19 @@ impl SurfacesPanel {
                     let y = if above { r.rect.top() } else { r.rect.bottom() };
                     ui.painter().hline(r.rect.x_range(), y, Stroke::new(theme::STROKE_STRONG, theme::ACCENT));
                     if r.dnd_release_payload::<DragSurface>().is_some() {
-                        dropped = Some((drag.1, i, above));
+                        dropped = Some((drag.1, surfaces[i].id, above));
                     }
                 }
             }
         });
         if let Some((id, onto, above)) = dropped {
-            let mut v = surfaces.to_vec();
-            if move_next_to(&mut v, id, onto, above) {
-                errors.extend(write(env.history, node, &v, None).err());
+            let mut done = false;
+            let written = edit(env.history, node, None, |v| {
+                done = list::find_surface(v, onto).is_some_and(|onto| move_next_to(v, id, onto, above));
+                done
+            });
+            errors.extend(written.err());
+            if done {
                 env.mapping.choose_surface(node, Some(id));
             }
         }
@@ -285,10 +339,11 @@ impl SurfacesPanel {
             clicked |= ui_row.add(egui::Label::new(RichText::new(text).color(color)).truncate().selectable(false).sense(Sense::click())).clicked();
         }
         if shown || locked {
-            let mut v = surfaces.to_vec();
-            v[i].visible ^= shown;
-            v[i].locked ^= locked;
-            errors.extend(write(env.history, node, &v, None).err());
+            let toggled = edit_surface(env.history, node, s.id, None, |s| {
+                s.visible ^= shown;
+                s.locked ^= locked;
+            });
+            errors.extend(toggled.err());
         }
         if clicked || shown || locked {
             env.mapping.choose_surface(node, Some(s.id));
@@ -332,20 +387,23 @@ impl SurfacesPanel {
         let label = format!("{} {}", icons::GRID_FOUR, t!("surfaces_panel.layout.add", count = l.count()));
         let button = ui.add_enabled(fits, egui::Button::new(label)).on_disabled_hover_text(t!("engine.texture.surfaces.too_many", max = MAX_SURFACES));
         if button.clicked() {
-            let mut v = surfaces.to_vec();
-            if let Some(top) = add_layout(&mut v, *l, |row, col| t!("surfaces_panel.layout.name", row = row, col = col)) {
-                errors.extend(write(env.history, node, &v, None).err());
+            let mut top = None;
+            let added = edit(env.history, node, None, |v| {
+                top = add_layout(v, *l, |row, col| t!("surfaces_panel.layout.name", row = row, col = col));
+                top.is_some()
+            });
+            errors.extend(added.err());
+            if let Some(top) = top {
                 env.mapping.choose_surface(node, Some(top));
                 self.search.clear();
             }
         }
     }
 
-    fn settings(&mut self, ui: &mut Ui, env: &mut Env<'_>, node: NodeId, surfaces: &[Surface], i: usize, errors: &mut Vec<String>) {
-        let s = &surfaces[i];
+    fn settings(&mut self, ui: &mut Ui, env: &mut Env<'_>, node: NodeId, s: &Surface, errors: &mut Vec<String>) {
+        // The values the widgets show and change; only the changed field is written.
         let mut new = s.clone();
-        // What was changed, for the undo step of a gesture.
-        let mut field = "";
+        let mut change = None;
         let inputs = inputs(env, node);
 
         ui.label(t!("surfaces_panel.source"));
@@ -357,23 +415,21 @@ impl SurfacesPanel {
             egui::ComboBox::from_id_salt("source").selected_text(source_name(s.source)).width(ui.available_width()).truncate().show_ui(ui, |ui| {
                 for n in 1..=SOURCES {
                     if ui.selectable_value(&mut new.source, n, source_name(n)).changed() {
-                        field = "source";
+                        change = Some(Change::Source(n));
                     }
                 }
             });
         });
         ui.add_space(theme::PARAM_ROW_GAP);
-        self.region(ui, env, node, surfaces, i, inputs[s.source as usize - 1].as_ref(), errors);
+        self.region(ui, env, node, s, inputs[s.source as usize - 1].as_ref(), errors);
 
         let mut percent = new.opacity * 100.0;
         if slider(ui, &t!("surfaces_panel.opacity"), &mut percent, 100.0) {
-            new.opacity = (percent / 100.0).clamp(0.0, 1.0);
-            field = "opacity";
+            change = Some(Change::Opacity((percent / 100.0).clamp(0.0, 1.0)));
         }
         let mut percent = new.feather * 100.0;
         if slider(ui, &t!("surfaces_panel.feather"), &mut percent, MAX_FEATHER * 100.0) {
-            new.feather = (percent / 100.0).clamp(0.0, MAX_FEATHER);
-            field = "feather";
+            change = Some(Change::Feather((percent / 100.0).clamp(0.0, MAX_FEATHER)));
         }
         // The same blend modes, in the same order, as the composite node.
         let names = registry().get("texture.composite").and_then(|d| d.param("mode")).map(|p| p.choices.clone()).unwrap_or_default();
@@ -383,7 +439,7 @@ impl SurfacesPanel {
             egui::ComboBox::from_id_salt("blend").selected_text(blend_name(s.blend)).width(ui.available_width()).truncate().show_ui(ui, |ui| {
                 for b in BLENDS {
                     if ui.selectable_value(&mut new.blend, b, blend_name(b)).changed() {
-                        field = "blend";
+                        change = Some(Change::Blend(b));
                     }
                 }
             });
@@ -397,29 +453,24 @@ impl SurfacesPanel {
                 line(ui, &t!("surfaces_panel.grid_rows"), |ui| number(ui, egui::DragValue::new(&mut rows).range(GRID_POINTS).speed(0.05).update_while_editing(false)));
             });
             if (cols, rows) != (s.cols, s.rows) {
-                resize_grid(&mut new, cols, rows);
-                field = "grid";
+                change = Some(Change::Grid(cols, rows));
             }
             if ui.checkbox(&mut new.smooth, t!("surfaces_panel.smooth")).changed() {
-                field = "smooth";
+                change = Some(Change::Smooth(new.smooth));
             }
             ui.add_space(theme::PARAM_ROW_GAP);
         }
 
-        if self.points(ui, env, node, &mut new) {
-            field = "points";
-        }
+        change = self.points(ui, env, node, s).or(change);
 
-        if new != *s {
-            let mut v = surfaces.to_vec();
-            let key = format!("surfaces-panel:{}:{}:{field}:{}", node.0, s.id, env.gesture);
-            v[i] = new;
-            errors.extend(write(env.history, node, &v, Some(&key)).err());
+        if let Some(change) = change {
+            let key = format!("surfaces-panel:{}:{}:{}:{}", node.0, s.id, change.field(), env.gesture);
+            errors.extend(edit_surface(env.history, node, s.id, Some(&key), |s| change.apply(s)).err());
         }
     }
 
-    /// Coordinates of the points in output pixels, numbered like the handles. True if one changed.
-    fn points(&mut self, ui: &mut Ui, env: &mut Env<'_>, node: NodeId, s: &mut Surface) -> bool {
+    /// Coordinates of the points in output pixels, numbered like the handles. The one that changed.
+    fn points(&mut self, ui: &mut Ui, env: &mut Env<'_>, node: NodeId, s: &Surface) -> Option<Change> {
         ui.label(t!("surfaces_panel.points", width = env.size.0, height = env.size.1));
         if s.locked {
             ui.add(egui::Label::new(RichText::new(t!("mapping.surfaces.locked_tooltip")).small().color(theme::WARNING)).wrap());
@@ -427,7 +478,7 @@ impl SurfacesPanel {
         let selected = env.mapping.surface_points(node);
         let size = [env.size.0.max(1) as f32, env.size.1.max(1) as f32];
         let row = theme::CONTROL_HEIGHT + ui.spacing().item_spacing.y;
-        let mut changed = false;
+        let mut changed = None;
         let mut pick = None;
         egui::ScrollArea::vertical().id_salt("surface-points").max_height(row * POINT_ROWS).auto_shrink([false, true]).show_rows(ui, row - ui.spacing().item_spacing.y, s.points.len(), |ui, rows| {
             for i in rows {
@@ -451,8 +502,7 @@ impl SurfacesPanel {
                             .clip_text(true);
                         let r = ui.add_enabled_ui(!s.locked, |ui| ui.add_sized([width, theme::CONTROL_HEIGHT], value)).inner;
                         if r.changed() {
-                            s.points[i][axis] = (px / size[axis]).clamp(POINT_MIN, POINT_MAX);
-                            changed = true;
+                            changed = Some(Change::Point(i, axis, (px / size[axis]).clamp(POINT_MIN, POINT_MAX)));
                         }
                         if r.gained_focus() || r.drag_started() {
                             pick = Some(i);
@@ -469,9 +519,7 @@ impl SurfacesPanel {
     }
 
     /// The source region, edited on a thumbnail of the input.
-    #[allow(clippy::too_many_arguments)]
-    fn region(&mut self, ui: &mut Ui, env: &mut Env<'_>, node: NodeId, surfaces: &[Surface], i: usize, input: Option<&Input>, errors: &mut Vec<String>) {
-        let s = &surfaces[i];
+    fn region(&mut self, ui: &mut Ui, env: &mut Env<'_>, node: NodeId, s: &Surface, input: Option<&Input>, errors: &mut Vec<String>) {
         ui.label(t!("surfaces_panel.region"));
         let width = ui.available_width();
         let aspect = input.and_then(|x| x.size).unwrap_or(env.size);
@@ -503,9 +551,7 @@ impl SurfacesPanel {
                 let delta = [(p.x - d.start.x) / image.width().max(1.0), (p.y - d.start.y) / image.height().max(1.0)];
                 let region = drag_region(&d.base, s.shape, d.grip, delta);
                 if region != s.region {
-                    let mut v = surfaces.to_vec();
-                    v[i].region = region;
-                    errors.extend(write(env.history, node, &v, Some(&d.key)).err());
+                    errors.extend(edit_surface(env.history, node, s.id, Some(&d.key), |s| s.region = region).err());
                 }
             }
             if !response.dragged() {
@@ -537,9 +583,7 @@ impl SurfacesPanel {
             }
         });
         if let Some(region) = region {
-            let mut v = surfaces.to_vec();
-            v[i].region = region;
-            errors.extend(write(env.history, node, &v, None).err());
+            errors.extend(edit_surface(env.history, node, s.id, None, |s| s.region = region).err());
         }
         ui.add_space(theme::PARAM_ROW_GAP);
     }
@@ -740,6 +784,7 @@ pub fn drag_region(base: &Region, shape: Shape, grip: RegionGrip, delta: [f32; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mapping::surfaces::write;
     use projekt_graph::surfaces::{parse_surfaces, write_surfaces};
 
     fn name(row: usize, col: usize) -> String {
@@ -808,6 +853,122 @@ mod tests {
         assert_eq!((s.cols, s.rows, s.points.len()), (5, 4, 20));
         assert_eq!((s.points[0], s.points[19]), ([0.0, 0.0], [1.0, 1.0]));
         assert!(parse_surfaces(&write_surfaces(&[s])).is_ok());
+    }
+
+    /// The panel alone, played with real pointer and key events.
+    struct Bench {
+        ctx: egui::Context,
+        panel: SurfacesPanel,
+        h: History,
+        mapping: Mapping,
+        engine: Engine,
+        previews: Previews,
+        node: NodeId,
+        time: f64,
+        /// Texts painted by the last frame, with their centres.
+        texts: Vec<(String, Pos2)>,
+    }
+
+    impl Bench {
+        /// `None` without a graphics adapter.
+        fn new(names: &[&str]) -> Option<Self> {
+            let engine = Engine::new_headless().ok()?;
+            let mut h = History::new(projekt_graph::Graph::new());
+            let node = crate::sync::apply(&mut h, projekt_graph::Command::AddNode { kind: "texture.surfaces".into(), position: [0.0, 0.0], name: None }, None).unwrap().unwrap();
+            let surfaces: Vec<Surface> = names.iter().zip(1..).map(|(n, id)| Surface { id, name: (*n).into(), ..Default::default() }).collect();
+            write(&mut h, node, &surfaces, None).unwrap();
+            let mut b = Self { ctx: egui::Context::default(), panel: SurfacesPanel::default(), h, mapping: Mapping::default(), engine, previews: Previews::default(), node, time: 0.0, texts: Vec::new() };
+            b.frame(vec![]);
+            b.frame(vec![]);
+            Some(b)
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.1;
+            let area = Rect::from_min_size(Pos2::ZERO, vec2(360.0, 1200.0));
+            let input = egui::RawInput { screen_rect: Some(area), time: Some(self.time), events, ..Default::default() };
+            let mut out = self.ctx.run_ui(input, |ui| {
+                let mut env = Env { history: &mut self.h, mapping: &mut self.mapping, engine: &self.engine, previews: &self.previews, size: (1280, 720), gesture: 0 };
+                assert_eq!(self.panel.show(ui, &mut env, self.node), Vec::<String>::new());
+                assert_eq!(self.panel.settle(env.history, ui.ctx().cumulative_pass_nr()), None);
+            });
+            self.texts = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect().center())),
+                    _ => None,
+                })
+                .collect();
+            out.textures_delta.clear();
+        }
+
+        /// Centre of the text `wanted`, on the line of the text `row` if there is one.
+        fn find(&self, wanted: &str, row: Option<&str>) -> Pos2 {
+            let line = row.map(|r| self.find(r, None).y);
+            let found = self.texts.iter().find(|(t, p)| t == wanted && line.is_none_or(|y| (p.y - y).abs() < theme::LIST_ROW / 2.0));
+            found.unwrap_or_else(|| panic!("{wanted} {row:?} in {:?}", self.texts)).1
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            self.time += 1.0;
+            let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+            self.frame(vec![button(true)]);
+            self.frame(vec![button(false)]);
+            self.frame(vec![]);
+        }
+
+        /// Replaces the text of the field of the chosen row, which keeps the focus.
+        fn retype(&mut self, name: &str, text: &str) {
+            self.click(self.find(name, None));
+            let modifiers = egui::Modifiers::COMMAND;
+            self.frame(vec![egui::Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers }]);
+            self.frame(vec![egui::Event::Text(text.into())]);
+        }
+
+        fn list(&self) -> Vec<Surface> {
+            read(self.h.graph(), self.node).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_typed_name_survives_a_click_on_another_row() {
+        // The rows below the renamed one are drawn after its field, those above before it.
+        for (other, k) in [("Alpha", 0), ("Gamma", 2)] {
+            for lock in [false, true] {
+                let Some(mut b) = Bench::new(&["Alpha", "Beta", "Gamma"]) else { return };
+                b.mapping.choose_surface(b.node, Some(2));
+                b.frame(vec![]);
+                b.retype("Beta", "Porte");
+                let icon = if lock { icons::LOCK_SIMPLE_OPEN } else { icons::EYE };
+                b.click(b.find(icon, Some(other)));
+                let list = b.list();
+                assert_eq!(list[1].name, "Porte", "{other} {lock}");
+                assert_eq!((list[k].visible, list[k].locked), (lock, lock), "{other} {lock}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_change_is_made_to_the_list_of_now() {
+        let mut h = History::new(projekt_graph::Graph::new());
+        let node = crate::sync::apply(&mut h, projekt_graph::Command::AddNode { kind: "texture.surfaces".into(), position: [0.0, 0.0], name: None }, None).unwrap().unwrap();
+        let mut v = Vec::new();
+        add_layout(&mut v, Layout { cols: 2, rows: 1, ..Layout::default() }, name).unwrap();
+        write(&mut h, node, &v, None).unwrap();
+        // Read by the panel, then written by something else.
+        edit_surface(&mut h, node, 1, None, |s| s.name = "Porte".into()).unwrap();
+        for change in [Change::Opacity(0.5), Change::Point(0, 1, 0.25)] {
+            edit_surface(&mut h, node, 1, None, |s| change.apply(s)).unwrap();
+        }
+        let s = &read(h.graph(), node).unwrap()[0];
+        assert_eq!((s.name.as_str(), s.opacity, s.points[0][1]), ("Porte", 0.5, 0.25));
+        // Gone or unchanged: nothing is written.
+        let revision = h.graph().revision();
+        edit_surface(&mut h, node, 9, None, |s| s.visible = false).unwrap();
+        edit_surface(&mut h, node, 1, None, |s| s.opacity = 0.5).unwrap();
+        assert_eq!(h.graph().revision(), revision);
     }
 
     #[test]
