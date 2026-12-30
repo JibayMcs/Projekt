@@ -22,6 +22,7 @@ pub mod resolution;
 pub mod panel;
 pub mod projector_solve;
 pub mod projectors;
+pub mod quad_detect;
 pub mod show;
 pub mod structured_light;
 pub mod surfaces;

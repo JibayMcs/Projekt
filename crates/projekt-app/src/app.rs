@@ -5022,6 +5022,10 @@ impl eframe::App for App {
                 None => {}
             }
         }
+        let engine = &self.engine;
+        if let Some(n) = self.calibration.facade.show(&ctx, &mut self.project.history, self.performance.active, self.project.path.as_deref(), &|n| engine.size(n)) {
+            self.go_at_node(n);
+        }
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
         self.window_confirmation(&ctx);

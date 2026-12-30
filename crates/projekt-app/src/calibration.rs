@@ -10,6 +10,7 @@
 //! All the slow work is done by threads: the window only reads their news.
 
 pub mod bench;
+pub mod facade;
 pub mod film;
 pub mod live;
 pub mod measurement;
@@ -211,6 +212,8 @@ pub struct Calibration {
     leaving: Vec<JoinHandle<()>>,
     /// What the measurements are used for: straight image, several projectors.
     straighten: straighten::Straighten,
+    /// Surfaces placed on the photo of a measurement.
+    pub facade: facade::Facade,
 }
 
 impl Drop for Calibration {
@@ -265,6 +268,7 @@ impl Calibration {
             entries: Vec::new(),
             leaving: Vec::new(),
             straighten: Default::default(),
+            facade: facade::Facade::default(),
         }
     }
 
