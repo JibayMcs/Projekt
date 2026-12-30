@@ -411,3 +411,16 @@ fn makes_the_measurements_of_the_interface_test() {
         measurement::save(&folder, &measured(TWO, n, [640, 480], 0.0), true).unwrap();
     }
 }
+
+#[test]
+fn a_series_left_or_overtaken_by_another_project_keeps_what_it_measured() {
+    let mut bench = series_of_two("series-unsaved");
+    bench.frame(vec![]);
+    let ctx = bench.ctx.clone();
+    let review = Review::new(measured(TWO, 0, [320, 240], 0.0));
+    assert!(bench.calibration.series_result(&ctx, review).is_none());
+    assert!(bench.calibration.unsaved(), "told when Projekt closes");
+    bench.calibration.project_replaced();
+    assert!(bench.calibration.straighten.series.is_none() && bench.calibration.unsaved());
+    assert!(measurement::list(bench.calibration.folder.as_ref().unwrap()).is_empty(), "not written on its own");
+}

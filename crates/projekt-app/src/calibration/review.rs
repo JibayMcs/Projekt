@@ -1,6 +1,7 @@
 //! A measurement ready to be looked at: the photo, with and without the measured area, and the
 //! places where the marks of the control card should be.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
@@ -15,6 +16,9 @@ const SIDE: usize = 1280;
 
 pub struct Review {
     pub measurement: Arc<Measurement>,
+    /// Project file open when it was measured, and how many times the project had been replaced.
+    pub project: Option<PathBuf>,
+    pub generation: u32,
     /// Marks of the control card on the photo (parts of its size), `None` where nothing was
     /// measured.
     pub marks: [Option<[f32; 2]>; TARGETS.len()],
@@ -53,7 +57,7 @@ impl Review {
             Some([x as f32 / map.width as f32, y as f32 / map.height as f32])
         });
         let images = [plain, marked].map(|pixels| Image::Ready(ColorImage::new(size, pixels)));
-        Self { measurement: Arc::new(measurement), marks, images }
+        Self { measurement: Arc::new(measurement), project: None, generation: 0, marks, images }
     }
 
     pub fn texture(&mut self, ctx: &egui::Context, area: bool) -> egui::TextureId {

@@ -85,8 +85,15 @@ impl Straighten {
         }
     }
 
-    pub fn end_series(&mut self) {
-        self.series = None;
+    /// Ends the series, and gives what it had collected without filing it, with the project it was
+    /// measured for.
+    pub fn end_series(&mut self) -> (Vec<Measurement>, (Option<PathBuf>, u32)) {
+        self.series.take().map(Series::into_unsaved).unwrap_or_default()
+    }
+
+    /// Whether a series holds measurements that are in no file yet.
+    pub fn series_unsaved(&self) -> bool {
+        self.series.as_ref().is_some_and(Series::unsaved)
     }
 
     fn chosen(&self) -> Vec<PathBuf> {

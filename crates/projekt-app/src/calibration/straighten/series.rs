@@ -27,6 +27,8 @@ pub struct Series {
     /// Names of the screens, in the order they are measured.
     targets: Vec<String>,
     results: Vec<Measurement>,
+    /// Project open when the first of them was measured, and how many times it had been replaced.
+    origin: (Option<PathBuf>, u32),
     blackout: Option<Blackout>,
     /// To be projected once the other screens are black.
     waiting: Option<Purpose>,
@@ -51,6 +53,14 @@ impl Series {
     /// Whether a projection is about to start, or its screens are kept black.
     pub fn is_covering(&self) -> bool {
         self.blackout.is_some() || self.waiting.is_some()
+    }
+
+    pub(super) fn unsaved(&self) -> bool {
+        !self.results.is_empty()
+    }
+
+    pub(super) fn into_unsaved(self) -> (Vec<Measurement>, (Option<PathBuf>, u32)) {
+        (self.results, self.origin)
     }
 
     pub fn uncover(&mut self) {
@@ -111,7 +121,7 @@ impl Calibration {
     /// Follows the series: the black windows, the next projection, the files.
     pub(in super::super) fn follow_series(&mut self, ctx: &egui::Context, screens: &[Screen]) {
         if self.step == Step::Choose {
-            self.straighten.series = None;
+            self.end_series();
         }
         let Some(series) = &mut self.straighten.series else { return };
         if let Some(index) = screens.iter().position(|s| s.name == series.target()) {
@@ -140,6 +150,8 @@ impl Calibration {
             series.saving = None;
             match answer {
                 Some(Ok(paths)) => {
+                    // Filed: nothing to set aside when the window closes.
+                    series.results.clear();
                     self.refresh_entries();
                     self.close();
                     self.open_straighten(&paths);
@@ -154,12 +166,20 @@ impl Calibration {
     /// Takes the result of a measure for the series, or gives it back without one.
     pub(in super::super) fn series_result(&mut self, ctx: &egui::Context, review: Review) -> Option<Review> {
         let Some(series) = &mut self.straighten.series else { return Some(review) };
+        let origin = (review.project, review.generation);
         let measurement = std::sync::Arc::unwrap_or_clone(review.measurement);
         series.uncover();
         if series.is_control() {
             let motion = camera_motion(&series.results[0].map, &measurement.map);
             match motion {
                 Some(motion) if motion <= MAX_MOTION => {
+                    // The open project changed under the series: not written beside it unasked.
+                    let made_in = series.origin.0.as_deref().and_then(measurement::folder);
+                    if made_in.is_some_and(|f| self.folder.as_ref() != Some(&f)) {
+                        self.end_series();
+                        self.resume_unsaved();
+                        return None;
+                    }
                     let (Some(folder), results) = (self.folder.clone(), series.results.clone()) else {
                         self.failure = Some(Failure::Source(t!("calibration_warp.error.no_project")));
                         return None;
@@ -180,6 +200,9 @@ impl Calibration {
                 }
             }
             return None;
+        }
+        if series.results.is_empty() {
+            series.origin = origin;
         }
         series.results.push(measurement);
         if self.source == Source::Camera {

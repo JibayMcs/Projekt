@@ -25,7 +25,7 @@ wait 1
 check-text Projection arrêtée
 click-text Lancer la projection
 wait 38
-check-text Mesure réussie
+wait-text Mesure réussie
 click-text Projeter la mire de contrôle
 wait 1.5
 key Escape
@@ -40,6 +40,60 @@ wait 1
 click-text Voir
 wait 1
 check-text Mesure réussie
+# A measurement that is not saved: "View" and another project ask first, a new one keeps the old one.
+click-text Mesurer à nouveau
+wait 1
+click-text Continuer
+click-text Lancer la projection
+wait 38
+wait-text Mesure réussie
+click-text Précédent
+wait 1
+scroll W/2 H/2 20
+wait 1
+click-text Voir
+wait 1
+check-text L'enregistrer avant d'en ouvrir une autre
+click-text Annuler
+wait 0.5
+# Another project (the closing asks the same question, but its shortcut needs a keyboard focus the
+# bench loses after a projection: covered by app/closing_tests.rs).
+click-text Fichier
+wait 0.5
+click-text Nouveau
+wait 1
+check-text Une mesure de calibrage n'est pas enregistrée
+check-text reste dans sa fenêtre
+click-text Annuler
+wait 0.5
+click-text Reprendre la mesure non enregistrée
+wait 1
+check-text Enregistrer la mesure
+click-text Mesurer à nouveau
+wait 1
+click-text Continuer
+click-text Lancer la projection
+wait 38
+wait-text Une autre mesure n'est pas enregistrée
+click-text Revoir cette mesure
+wait 1
+click-text Enregistrer la mesure
+wait 1
+check-text Mesure enregistrée
+check-text Une autre mesure n'est pas enregistrée
+click-text Revoir cette mesure
+wait 1
+click-text Précédent
+wait 1
+scroll W/2 H/2 20
+wait 1
+click-text Voir
+wait 1
+check-text Mesure non enregistrée
+click-text Abandonner et ouvrir
+wait 1
+wait-text Mesure réussie
+check-no-text Une autre mesure
 click-text Terminer
 wait 1
 check-no-text Calibrer avec une caméra
