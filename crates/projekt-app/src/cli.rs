@@ -2,7 +2,8 @@
 //! [--bpm <tempo>] [--link-slot <slot>=<stem or JSON>]... [--warmup <s>]`,
 //! `--catalog-json [file]` (node catalog, no window or GPU), `--export <project> <output> ...`
 //! (offline video export, see `crate::export`), `--codecs`, `--bench <project> ...` (performance
-//! measurement, see `crate::bench`), `--bench-scene <output>` (writes its synthetic scene),
+//! measurement, see `crate::bench`), `--depth <input> --output <output>` (depth of a video or a
+//! picture, see `crate::depth`), `--bench-scene <output>` (writes its synthetic scene),
 //! otherwise the interface.
 //! `--no-mcp` (or PROJEKT_MCP=0) prevents the built-in MCP server from starting.
 
@@ -29,6 +30,8 @@ pub enum Command {
     Catalog { file: Option<PathBuf> },
     /// Deterministic offline video export (`--export`, see `crate::export`).
     Export { project: PathBuf, job: crate::export::ExportJob },
+    /// Depth of a video or a picture (`--depth`, see `crate::depth`).
+    Depth(crate::depth::CommandLine),
     /// Windowless performance measurement (`--bench`, see `crate::bench`).
     Bench(crate::bench::BenchOptions),
     /// Writes the synthetic scene of the benchmark (`--bench-scene`).
@@ -68,6 +71,10 @@ pub fn parse_args(args: &[String]) -> Result<Command, String> {
             let rest: Vec<&str> = it.collect();
             let (project, job) = crate::export::parse(&rest)?;
             Ok(Command::Export { project, job })
+        }
+        Some("--depth") => {
+            let rest: Vec<&str> = it.collect();
+            Ok(Command::Depth(crate::depth::parse(&rest)?))
         }
         Some("--bench") => {
             let rest: Vec<&str> = it.collect();
@@ -149,7 +156,7 @@ pub(crate) fn link_slot_parsed(value: Option<&str>, slots: &mut Vec<LinkSlot>) -
 }
 
 fn help_text() -> String {
-    format!("{}\n{}\n{}", t!("cli.help"), t!("export.cli.help"), t!("cli.bench.help"))
+    format!("{}\n{}\n{}\n{}", t!("cli.help"), t!("export.cli.help"), t!("depth.cli.help"), t!("cli.bench.help"))
 }
 
 /// Runs the command and returns the process exit code.
@@ -176,6 +183,10 @@ pub fn launch(args: Vec<String>) -> i32 {
         Command::Export { project, job } => {
             crate::journal::init();
             crate::export::command(&project, &job)
+        }
+        Command::Depth(line) => {
+            crate::journal::init();
+            crate::depth::command(&line)
         }
         Command::Bench(options) => crate::bench::command(&options),
         Command::BenchScene { output } => {

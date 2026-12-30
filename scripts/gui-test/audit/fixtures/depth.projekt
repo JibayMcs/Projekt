@@ -1,0 +1,42 @@
+{
+  "version": 2,
+  "next_id": 3,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "texture.video",
+      "name": "Clip",
+      "position": [
+        0.0,
+        0.0
+      ],
+      "params": {
+        "file": {
+          "Text": "clip.mp4"
+        }
+      }
+    },
+    "2": {
+      "id": 2,
+      "kind": "output.screen",
+      "name": "Sortie",
+      "position": [
+        360.0,
+        0.0
+      ],
+      "params": {}
+    }
+  },
+  "links": [
+    {
+      "from": {
+        "node": 1,
+        "port": "output"
+      },
+      "to": {
+        "node": 2,
+        "port": "input"
+      }
+    }
+  ]
+}

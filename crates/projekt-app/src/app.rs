@@ -480,6 +480,8 @@ pub struct App {
     performance: crate::performance_view::PerformanceView,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
+    /// "Calculer la profondeur" window (video and image nodes).
+    depth_window: crate::depth_window::DepthWindow,
 }
 
 /// Answer to the question about unsaved work left by an ended run.
@@ -657,6 +659,7 @@ impl App {
             rect_ableton: None,
             rect_source_audio: None,
             export_window: Default::default(),
+            depth_window: Default::default(),
             hover: None,
             previews_animated: BTreeSet::new(),
             curves: ChannelHistory::default(),
@@ -3526,6 +3529,17 @@ impl App {
                         }
                         ui.add_space(theme::PARAM_ROW_GAP);
                     }
+                    if crate::depth_window::has_button(&node.kind, &p.id)
+                        && let Some(ParamValue::Text(text)) = node.params.get("file")
+                    {
+                        let label = format!("{} {}", egui_phosphor::regular::STACK, projekt_i18n::t!("depth.window.open"));
+                        let button = ui.add_enabled(!bound && !text.trim().is_empty(), egui::Button::new(label));
+                        if button.on_hover_text(projekt_i18n::t!("depth.window.open_tooltip")).clicked() {
+                            let file = projekt_engine::files::resolve_path(text, self.engine.project_folder());
+                            self.depth_window.show_for(crate::depth_window::Source { node: n, name: node.name.clone(), text: text.clone(), file });
+                        }
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                    }
                     let rect = Rect::from_min_max(egui::pos2(ui.max_rect().left(), row_top), egui::pos2(ui.max_rect().right(), ui.cursor().min.y));
                     // Right click on a setting: "Add to panel" (the link button has its own menu).
                     if crate::panels::values::default_option(p.type_, !p.choices.is_empty()).is_some()
@@ -4939,6 +4953,27 @@ impl eframe::App for App {
             let folder = self.project.path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             if let Some(notice) = self.export_window.ui(&ctx, self.project.history.graph(), folder.as_deref()) {
                 self.notify(Level::Warning, notice);
+            }
+        }
+        // The computation goes on during a performance, without its window.
+        if !self.performance.active {
+            let answer = self.depth_window.ui(&ctx);
+            if let Some(notice) = answer.notice {
+                self.notify(Level::Warning, notice);
+            }
+            if let Some((source, result)) = answer.add {
+                let text = result.display().to_string();
+                let file = self.engine.project_folder().map_or(text.clone(), |d| projekt_engine::files::relativize(&text, d));
+                let added = crate::depth_window::command_reader(self.project.history.graph(), &source, file)
+                    .and_then(|(cmd, id)| apply(&mut self.project.history, cmd, None).map(|_| id));
+                match added {
+                    Ok(id) => {
+                        self.selection_manual = vec![id];
+                        self.selection = self.selection_manual.clone();
+                        self.depth_window.added();
+                    }
+                    Err(e) => self.report(e),
+                }
             }
         }
         if self.projectors.is_open() && !self.performance.active {

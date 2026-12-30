@@ -181,6 +181,8 @@ pub struct VideoDecoder {
     decoder: ff::decoder::Video,
     stream_index: usize,
     time_base: f64,
+    /// Same as `time_base`, as an exact fraction.
+    tick: (i32, i32),
     /// Start of the stream in its time base (subtracted from the timestamps).
     start_pts: i64,
     info: StreamInfo,
@@ -257,7 +259,7 @@ impl VideoDecoder {
     fn open_with(path: &Path, backend: HwBackend, opts: DecoderOptions) -> Result<Self, VideoError> {
         let output = opts.output;
         let input = ff::format::input(&path).map_err(err)?;
-        let (stream_index, time_base, fps, params, start_pts, rotation, sar) = {
+        let (stream_index, tick, fps, params, start_pts, rotation, sar) = {
             let s = input.streams().best(ff::media::Type::Video).ok_or(VideoError::NoVideoStream)?;
             let start = s.start_time();
             let start = if start == ffi::AV_NOPTS_VALUE { 0 } else { start };
@@ -271,7 +273,7 @@ impl VideoDecoder {
                 .side_data()
                 .find(|d| d.kind() == ff::codec::packet::side_data::Type::DisplayMatrix)
                 .map_or(0, |d| rotation_from_matrix(d.data()));
-            (s.index(), f64::from(s.time_base()), fps, s.parameters(), start, rotation, sar)
+            (s.index(), (s.time_base().0, s.time_base().1), fps, s.parameters(), start, rotation, sar)
         };
         let duration = {
             let d = input.duration();
@@ -332,7 +334,8 @@ impl VideoDecoder {
             input,
             decoder,
             stream_index,
-            time_base,
+            time_base: f64::from(tick.0) / f64::from(tick.1.max(1)),
+            tick,
             start_pts,
             info,
             output,
@@ -427,6 +430,11 @@ impl VideoDecoder {
     pub fn current_pts(&self) -> Option<f64> {
         let p = unsafe { (*self.frame.as_ptr()).best_effort_timestamp };
         (p != ffi::AV_NOPTS_VALUE).then(|| (p - self.start_pts) as f64 * self.time_base)
+    }
+
+    /// Time base of the stream: seconds per tick of its timestamps, as a fraction.
+    pub fn time_base(&self) -> (i32, i32) {
+        self.tick
     }
 
     /// Moves to the key frame preceding `seconds`: the following frames are those of the

@@ -1,7 +1,8 @@
 # Profondeur par IA : essai et mesures
 
-Essai du 30 décembre 2026. Aucun nœud n'existe encore : ce document sert à choisir. Modèles, vidéos
-et code d'essai sont restés hors du dépôt.
+Essai du 30 décembre 2026, fait pour choisir. Modèles, vidéos et code d'essai sont restés hors du
+dépôt. Le calcul hors ligne qui en est sorti est décrit à la fin (« Calcul hors ligne : mise en
+œuvre et essai réel »).
 
 ## Recommandation
 
@@ -198,7 +199,7 @@ haute résolution, pas d'une justesse contre une profondeur réelle.
 La compatibilité gnu est donc établie pour le chargement et le calcul CPU, pas pour le GPU.
 Les DLL de Microsoft demandent le runtime Visual C++ (`MSVCP140.dll`, `VCRUNTIME140.dll` et, pour le
 greffon, `MSVCP140_ATOMIC_WAIT.dll`) : Wine fournit les siennes, un Windows neuf peut ne pas les avoir.
-Le README du paquet, qui promet de n'importer que des DLL système, sera à revoir.
+Le README du paquet Windows le dit, et Projekt nomme les DLL manquantes.
 
 DirectML n'a pas été mesuré. Son dernier paquet NuGet pour ONNX Runtime est en 1.24.4, quand le
 paquet principal est en 1.32.0.
@@ -270,3 +271,58 @@ nvidia-smi --query-gpu=clocks.sm,utilization.gpu,memory.used --format=csv,nohead
 cargo build --release --target x86_64-pc-windows-gnu
 wine depth-ort.exe --ort onnxruntime.dll --ep cpu --model v2s_model.onnx --size 448x252 --video tokyo_448x252.rgb --frames 5 --warmup 1
 ```
+
+## Calcul hors ligne : mise en œuvre et essai réel
+
+Fenêtre « Calculer la profondeur » (bouton sous le fichier d'un nœud Vidéo ou Image) et
+`projekt --depth ENTREE --output SORTIE`.
+
+| Rôle | Fichier |
+|---|---|
+| Modèle sur son fil, normalisation, lissage | `crates/projekt-engine/src/depth_model.rs` |
+| Écriture de la vidéo de profondeur | `crates/projekt-video/src/depth.rs` |
+| Téléchargement, empreintes, fichiers locaux | `crates/projekt-app/src/depth_files.rs` |
+| Calcul complet et ligne de commande | `crates/projekt-app/src/depth.rs` |
+| Fenêtre et ajout du lecteur | `crates/projekt-app/src/depth_window.rs` |
+
+### Choix
+
+- **Sens** : le modèle donne de grandes valeurs quand c'est proche. Par défaut le résultat est
+  inversé (proche noir, loin blanc), comme `texture.depth_camera` et la sortie `depth` de
+  `texture.render3d`. L'option « Proche en blanc » sert à Relief 3D (blanc relevé) et à Lidar.
+- **Normalisation** : minimum et maximum de toute la vidéo. Les valeurs brutes passent par un
+  fichier d'appoint (12 bits par image, compressé) sans nom sur le disque sous Linux, effacé à la
+  fermeture sous Windows : rien ne reste, même si le programme est tué.
+- **Format** : ProRes 422 HQ 10 bits en `.mov`, lu sans perte de niveaux par le nœud Vidéo. Pour une
+  image : `.exr` (conseillé, le nœud Image réduit les PNG à 8 bits) ou `.png` 16 bits.
+- **Durée** : celle du conteneur source, sur laquelle le nœud Vidéo boucle. Si le son est plus long
+  que l'image, la dernière image est répétée à la même cadence.
+- **Synchronisation** : le lecteur ajouté copie les réglages de la source. Deux vidéos en mode libre
+  ont chacune leur horloge et se décalent : les deux passent alors sur l'horloge du projet.
+- **`ort` est épinglé en 2.0.0-rc.13** pour Rust 1.88. Après une ouverture ratée, cette version croit
+  sa bibliothèque chargée et fait planter le programme, au plus tard à sa fermeture : Projekt ouvre
+  et contrôle lui-même la bibliothèque avant de la lui donner.
+
+### Essai réel
+
+Même poste, 30 décembre 2026, `Tokyo-Walk` remis en H.264 1920x1080 à 23,976 images par seconde
+(195 images, 8,13 s) avec un son de 8,5 s. D'autres agents compilaient : les temps varient.
+
+| Contrôle | Résultat |
+|---|---|
+| Sans accord | rien n'est téléchargé, code de sortie 1 |
+| Téléchargement réel, 70,3 Mo depuis GitHub, PyPI et Hugging Face | empreintes bonnes, fichiers installés |
+| Calcul sur la carte graphique (WebGPU), petit côté 378 | 10,0 à 18,9 s en tout, 30 à 38 ms de modèle par image |
+| Calcul sur le processeur (50 images), pendant une compilation | 657 ms par image ; 223 ms sur une machine plus calme |
+| Écart processeur et carte graphique | 0,10 % de l'étendue en moyenne |
+| Durée et dates des images | 8,500 s des deux côtés, 195 dates identiques à 0,1 ms, puis 9 répétitions de la dernière image |
+| Paliers | 816 niveaux distincts par image en médiane (une vidéo 8 bits en a 220 au plus) |
+| Stabilité | la moyenne d'une image à l'autre bouge de 1,1 % au plus : pas de pompage |
+| Vidéo tournée par son conteneur | profondeur droite, superposable à l'image |
+| Destination existante | refusée sans `--replace`, fichier intact |
+| Programme tué pendant le calcul | seul un fichier `.partial` vide reste à côté de la destination |
+| Fenêtre, sous Xvfb | accord, calcul, résultat et ajout du lecteur vérifiés sur captures |
+
+Compilation `x86_64-pc-windows-gnu` avec la vidéo : réussie, et l'exécutable n'importe toujours que
+des DLL système et celles de ffmpeg. **Le calcul n'a pas été essayé sur un vrai Windows** : ni la
+carte graphique, ni le message sur le runtime Visual C++.

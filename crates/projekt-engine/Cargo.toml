@@ -52,6 +52,11 @@ flate2 = "1.1"
 # MediaPipe Hands models, no system library. Pinned to 0.22: 0.23 needs Rust 1.91.
 tract-onnx = "=0.22.5"
 
+# Depth estimation (`depth_model`): ONNX Runtime opened at run time (`load-dynamic`), nothing linked
+# nor downloaded at build time, so the gnu Windows build works. Pinned: the API changes between
+# release candidates, and rc.15 needs Rust 1.92.
+ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "load-dynamic", "api-24"] }
+
 # Game controllers (`channels.gamepad`): evdev and libudev on Linux. On Windows, XInput rather
 # than the default Windows.Gaming.Input, which gives nothing to an unfocused window.
 gilrs = { version = "0.11.2", default-features = false, features = ["xinput"] }
