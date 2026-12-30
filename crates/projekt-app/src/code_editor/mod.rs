@@ -6,20 +6,20 @@
 //! through egui's `TextEdit`, so the caret, selection, clipboard, IME and undo of egui keep
 //! working; the editor only intercepts the keys it gives a meaning to.
 
-mod completion;
+pub mod completion;
 mod diagnostics;
 mod edit;
-mod highlight;
+pub mod highlight;
 
 use egui::epaint::text::FontsView;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
-use egui::{Align, Color32, FontId, Galley, Id, Key, Modifiers, Order, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
+use egui::{Align, Color32, FontId, Galley, Id, Key, Modifiers, Rect, RichText, Sense, Shape, Stroke, Ui, pos2, vec2};
 
 pub use diagnostics::{Diagnostic, parse as parse_diagnostics};
 pub use highlight::Language;
 
-use completion::{Item, ItemKind};
+use completion::{Item, POPUP_ROWS, kind_name};
 use edit::{INDENT, byte_to_char, closer, find_matches};
 use std::ops::Range;
 
@@ -28,8 +28,6 @@ use std::sync::Arc;
 
 /// Size of the monospace font, in points: the code size of the chart.
 const FONT_SIZE: f32 = crate::theme::TEXT_MONO;
-/// Rows of the completion popup.
-const POPUP_ROWS: usize = 10;
 /// Brackets that the editor pairs.
 const BRACKETS: &str = "()[]{}";
 
@@ -391,24 +389,10 @@ impl CodeEditor {
                         self.completion = None;
                     } else {
                         let sel = selected.min(items.len() - 1);
-                        let anchor = origin + galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret))).left_bottom().to_vec2();
-                        let mut accepted = None;
-                        let bounds = ui.ctx().content_rect().shrink(theme::SPACE_L);
-                        egui::Area::new(id.with("completion")).order(Order::Foreground).fixed_pos(anchor).constrain_to(bounds).show(ui.ctx(), |ui| {
-                            theme::frame_popup().show(ui, |ui| {
-                                // Two columns: the candidates, then their kind, aligned.
-                                egui::Grid::new(id.with("completion-grid")).num_columns(2).spacing([theme::SPACE_L, theme::SPACE_2XS]).show(ui, |ui| {
-                                    for (i, item) in items.iter().take(POPUP_ROWS).enumerate() {
-                                        let label = RichText::new(item.label).monospace();
-                                        if ui.selectable_label(i == sel, label).clicked() {
-                                            accepted = Some(i);
-                                        }
-                                        ui.label(RichText::new(kind_name(item.kind)).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
-                                        ui.end_row();
-                                    }
-                                });
-                            });
-                        });
+                        let caret = galley.pos_from_cursor(CCursor::new(self.index.char_of_byte(caret))).translate(origin.to_vec2());
+                        let rows: Vec<(&str, String)> = items.iter().take(POPUP_ROWS).map(|i| (i.label, kind_name(i.kind))).collect();
+                        let rows: Vec<(&str, &str)> = rows.iter().map(|(label, kind)| (*label, kind.as_str())).collect();
+                        let (accepted, _) = completion::popup(ui.ctx(), id.with("completion"), caret, &rows, Some(sel));
                         if let Some(i) = accepted {
                             changed |= self.accept(ui.ctx(), id, text, lang, i);
                         } else if let Some(c) = self.completion.as_mut() {
@@ -631,16 +615,6 @@ fn span_end(text: &str, start: usize, line_end: usize) -> usize {
         start + word
     } else {
         start + rest.chars().next().map_or(0, char::len_utf8)
-    }
-}
-
-/// Kind of a candidate, as a short label of the popup.
-fn kind_name(kind: ItemKind) -> String {
-    match kind {
-        ItemKind::Keyword => projekt_i18n::t!("panel.code.kind.keyword"),
-        ItemKind::Type => projekt_i18n::t!("panel.code.kind.type"),
-        ItemKind::Function => projekt_i18n::t!("panel.code.kind.function"),
-        ItemKind::Variable => projekt_i18n::t!("panel.code.kind.variable"),
     }
 }
 
