@@ -565,6 +565,9 @@ impl App {
             let level = if recovery.as_ref() == Some(a) { Level::Warning } else { Level::guess(a) };
             toasts.push(level, a.clone(), Instant::now());
         }
+        if let Some(message) = config.take_unfinished_recordings() {
+            toasts.push(Level::Warning, message, Instant::now());
+        }
         let mep = config.layout();
         let engine = Engine::new(rs.device.clone(), rs.queue.clone());
         let info = rs.adapter.get_info();
@@ -769,7 +772,10 @@ impl App {
         // The question is only drawn in a visible window.
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        self.ask_confirmation(Replacement::Close, None);
+        // A question already on screen stays, with the action it is about.
+        if self.confirmation.is_none() {
+            self.ask_confirmation(Replacement::Close, None);
+        }
     }
 
     /// Shows the unsaved changes question before `r`; `error`: why the save just failed.
@@ -4868,7 +4874,8 @@ impl eframe::App for App {
             self.config.remove_own_session_copy();
         }
         // The live recordings are closed here, and only here: see `finish_live`.
-        projekt_video::export::finish_live(crate::export_window::CLOSE_RECORDINGS);
+        let unfinished = projekt_video::export::finish_live(crate::export_window::CLOSE_RECORDINGS);
+        self.config.remember_unfinished_recordings(&unfinished);
     }
 }
 

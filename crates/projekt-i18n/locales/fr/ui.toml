@@ -301,6 +301,7 @@ project.session.set_aside = "session précédente illisible ({error}) : mise de 
 project.session.set_aside_failed = "session précédente illisible ({error}) et impossible à mettre de côté ({cause}) : exemple chargé"
 project.session.set_aside_other = "session précédente avec du travail non enregistré : mise de côté dans {path}"
 project.session.set_aside_other_failed = "session précédente avec du travail non enregistré impossible à mettre de côté ({cause}) : ce travail peut être perdu"
+project.recordings.unfinished = "enregistrement en direct interrompu par la fermeture de Projekt, fichier peut-être incomplet : {paths}"
 project.scene_drafts.kept = "plus de {limit} brouillons de scènes non répondus : aucun n'est supprimé, ils restent dans {folder}"
 audio.diagnostics.default_input = "l'entrée par défaut du système"
 audio.diagnostics.no_sound = "aucun son capté depuis {seconds} s sur {device} ; si de la musique joue, vérifiez qu'elle part vers ce périphérique"

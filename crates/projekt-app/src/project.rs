@@ -1,5 +1,6 @@
 //! Open project: graph history, *.projekt file, autosave.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -19,12 +20,22 @@ pub struct Project {
     saved: Option<Graph>,
     revision_saved: u64,
     revision_auto: u64,
+    /// Last answer of [`Project::modified`] and the revision it is about: asked on every frame, it
+    /// compares the graphs once per revision. Forgotten when `saved` changes.
+    modified_memo: Cell<Option<(u64, bool)>>,
 }
 
 impl Project {
     pub fn from_graph(graph: Graph, path: Option<PathBuf>) -> Self {
         let r = graph.revision();
-        Self { saved: Some(graph.clone()), history: History::new(graph), path, revision_saved: r, revision_auto: r }
+        Self {
+            saved: Some(graph.clone()),
+            history: History::new(graph),
+            path,
+            revision_saved: r,
+            revision_auto: r,
+            modified_memo: Cell::new(None),
+        }
     }
 
     pub fn empty() -> Self {
@@ -67,6 +78,7 @@ impl Project {
             project.saved = on_disk;
             // No revision of the history stands for the file's content.
             project.revision_saved = u64::MAX;
+            project.modified_memo.set(None);
         }
         project
     }
@@ -76,6 +88,7 @@ impl Project {
         self.path = Some(path.to_path_buf());
         self.saved = Some(self.history.graph().clone());
         self.revision_saved = self.history.graph().revision();
+        self.modified_memo.set(None);
         Ok(())
     }
 
@@ -85,7 +98,18 @@ impl Project {
     pub fn modified(&self) -> bool {
         let g = self.history.graph();
         let Some(saved) = &self.saved else { return true };
-        g.revision() != self.revision_saved && !same_content(g, saved)
+        let revision = g.revision();
+        if revision == self.revision_saved {
+            return false;
+        }
+        if let Some((known, answer)) = self.modified_memo.get()
+            && known == revision
+        {
+            return answer;
+        }
+        let answer = !same_content(g, saved);
+        self.modified_memo.set(Some((revision, answer)));
+        answer
     }
 
     pub fn needs_autosave(&self) -> bool {
@@ -238,6 +262,8 @@ pub struct SceneDraft {
     /// File of the scene: never written by the draft.
     pub scene: PathBuf,
     graph: Graph,
+    /// Hash of the graph as written, see [`SceneDrafts::discard`].
+    content: String,
 }
 
 impl SceneDraft {
@@ -376,6 +402,9 @@ impl SceneDrafts {
                 continue;
             }
             let Some((draft_main, draft)) = read_draft(&file) else { continue };
+            if std::fs::read_to_string(declined_mark(&file)).is_ok_and(|m| m == draft.content) {
+                continue;
+            }
             if !same(draft_main.as_deref(), main) && !same(Some(&draft.scene), scene) {
                 continue;
             }
@@ -403,10 +432,17 @@ impl SceneDrafts {
         self.own = Some(OwnDraft { file, scene, revision });
     }
 
-    /// The user gave up the changes of `draft`.
+    /// The user gave up the changes of `draft`. If its owner may still be running, the file stays
+    /// and a mark next to it keeps this content from being offered again; changes written later by
+    /// that owner are another content, offered in turn.
     pub fn discard(&self, draft: &SceneDraft) {
-        if matches!(self.owner(&draft.file), Owner::Dead(_)) {
-            remove_draft(&draft.file);
+        match self.owner(&draft.file) {
+            Owner::Dead(_) => remove_draft(&draft.file),
+            Owner::Alive | Owner::Unknown => {
+                if let Err(e) = write(&declined_mark(&draft.file), &draft.content) {
+                    log::warn!("scene draft {} not marked as declined: {e}", draft.file.display());
+                }
+            }
         }
     }
 
@@ -462,16 +498,26 @@ impl Drop for SceneDrafts {
 fn read_draft(file: &Path) -> Option<(Option<PathBuf>, SceneDraft)> {
     let content = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<DraftFile>(&t).ok())?;
     let graph = Graph::from_json(&content.graph).ok()?;
-    Some((content.main, SceneDraft { file: file.to_path_buf(), scene: content.scene, graph }))
+    let hash = format!("{:016x}", fnv1a(&content.graph));
+    Some((content.main, SceneDraft { file: file.to_path_buf(), scene: content.scene, graph, content: hash }))
+}
+
+/// Mark of a draft that the user declined but that could not be removed.
+fn declined_mark(draft: &Path) -> PathBuf {
+    draft.with_extension("declined")
 }
 
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// FNV-1a: the same from one version to the next, unlike the hasher of the standard library.
 fn path_hash(path: &Path) -> u64 {
-    path.to_string_lossy().bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    fnv1a(&path.to_string_lossy())
+}
+
+/// FNV-1a: the same from one version to the next, unlike the hasher of the standard library.
+fn fnv1a(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 fn write_draft(file: &Path, content: &DraftFile) -> Result<(), String> {
@@ -485,6 +531,7 @@ fn remove_draft(file: &Path) {
     {
         log::warn!("scene draft {} not removed: {e}", file.display());
     }
+    let _ = std::fs::remove_file(declined_mark(file));
 }
 
 /// File that a write to `path` must replace: the end of the chain of symbolic links, which may
@@ -647,6 +694,42 @@ impl Configuration {
 
     pub fn remember_recent(&self, recent: &crate::recent::Recent) -> Result<(), String> {
         write(&self.folder.join("recent.txt"), &recent.to_text())
+    }
+
+    fn unfinished_recordings(&self) -> PathBuf {
+        self.folder.join("unfinished_recordings.txt")
+    }
+
+    /// Live recordings cut by the closing of the application: written to the journal, and kept
+    /// for the next launch, since no window is left to tell it.
+    pub fn remember_unfinished_recordings(&self, recordings: &[PathBuf]) {
+        use std::io::Write;
+        if recordings.is_empty() {
+            return;
+        }
+        let lines: String = recordings.iter().map(|p| format!("{}\n", absolute(p).display())).collect();
+        for path in lines.lines() {
+            log::error!("live recording not finished when closing, the file may be incomplete: {path}");
+        }
+        // Appended: another instance may have left its own.
+        let file = self.unfinished_recordings();
+        let written = std::fs::create_dir_all(&self.folder)
+            .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(&file))
+            .and_then(|mut f| f.write_all(lines.as_bytes()));
+        if let Err(e) = written {
+            log::error!("{} not written: {e}", file.display());
+        }
+    }
+
+    /// Message about the recordings cut by a previous closing, given once.
+    pub fn take_unfinished_recordings(&self) -> Option<String> {
+        let file = self.unfinished_recordings();
+        let text = std::fs::read_to_string(&file).ok()?;
+        if let Err(e) = std::fs::remove_file(&file) {
+            log::warn!("{} not removed: {e}", file.display());
+        }
+        let paths: Vec<_> = text.lines().filter(|l| !l.is_empty()).collect();
+        (!paths.is_empty()).then(|| t!("project.recordings.unfinished", paths = paths.join(", ")))
     }
 
     fn remember_path(&self, path: Option<&Path>) {
@@ -1381,6 +1464,74 @@ mod tests {
         second.adopt(&found[0]);
         assert!(SceneDrafts::new(&c).find(Some(&main_file), None).is_empty(), "now the second one's");
         assert_eq!(std::fs::read(&second.files()[0]).unwrap(), bytes);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_declined_draft_of_an_unknown_owner_stays_but_is_not_offered_again() {
+        let d = temp_folder("scene-drafts-unknown");
+        let c = Configuration::at(d.join("config"));
+        let (mut current, _, main_file, _) = scene_loaded(&d);
+        add_color(&mut current);
+        let mut unlocked = SceneDrafts::new(&c);
+        unlocked.run.push_str(UNLOCKED);
+        unlocked.follow(Some(&current), Some(&main_file), true).unwrap();
+        let file = unlocked.files()[0].clone();
+        let bytes = std::fs::read(&file).unwrap();
+
+        let next = SceneDrafts::new(&c);
+        let found = next.find(Some(&main_file), None);
+        assert_eq!(found.len(), 1);
+        next.discard(&found[0]);
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "never deleted");
+        assert!(next.find(Some(&main_file), None).is_empty());
+        assert!(SceneDrafts::new(&c).find(Some(&main_file), None).is_empty(), "nor by a later run");
+
+        // Its owner was running after all: its new work was never declined.
+        add_color(&mut current);
+        unlocked.follow(Some(&current), Some(&main_file), true).unwrap();
+        assert_eq!(SceneDrafts::new(&c).find(Some(&main_file), None).len(), 1);
+        unlocked.abandon();
+        assert_eq!(std::fs::read_dir(c.folder().join("scene-drafts")).unwrap().count(), 0, "the mark goes with the draft");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_graphs_are_compared_once_per_revision() {
+        let d = temp_folder("modified-memo");
+        let c = Configuration::at(d.join("config"));
+        let (mut current, _, main_file, scene_file) = scene_loaded(&d);
+        add_color(&mut current);
+        let mut drafts = SceneDrafts::new(&c);
+        drafts.follow(Some(&current), Some(&main_file), true).unwrap();
+        // A comparison made now would find no difference and remove the draft.
+        let reference = current.saved.replace(current.history.graph().clone());
+        drafts.follow(Some(&current), Some(&main_file), false).unwrap();
+        assert_eq!(drafts.files().len(), 1, "same revision: not compared again");
+        current.saved = reference;
+        // A new revision and a save are both seen at once.
+        current.history.undo().unwrap();
+        assert!(!current.modified());
+        add_color(&mut current);
+        assert!(current.modified());
+        current.save_under(&scene_file).unwrap();
+        assert!(!current.modified());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn unfinished_recordings_are_told_once() {
+        let d = temp_folder("unfinished-recordings");
+        let c = Configuration::at(d.join("config"));
+        c.remember_unfinished_recordings(&[]);
+        assert!(!c.unfinished_recordings().exists());
+        let paths = [d.join("a.mp4"), d.join("b.mov")];
+        c.remember_unfinished_recordings(&paths[..1]);
+        c.remember_unfinished_recordings(&paths[1..]);
+        let message = c.take_unfinished_recordings().unwrap();
+        assert!(paths.iter().all(|p| message.contains(&p.display().to_string())), "{message}");
+        assert!(!c.unfinished_recordings().exists());
+        assert!(c.take_unfinished_recordings().is_none());
         let _ = std::fs::remove_dir_all(d);
     }
 

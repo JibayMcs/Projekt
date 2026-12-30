@@ -568,25 +568,41 @@ impl Drop for Closing<'_> {
     }
 }
 
+/// A live recording, as [`finish_live`] sees it.
+struct Live {
+    tx: Sender<Message>,
+    shared: Arc<Shared>,
+    /// Name asked for: the only one known until the file is reserved.
+    wished: PathBuf,
+}
+
 /// Live recordings not known to be closed, for [`finish_live`].
-static LIVE: Mutex<Vec<(Sender<Message>, Arc<Shared>)>> = Mutex::new(Vec::new());
+static LIVE: Mutex<Vec<Live>> = Mutex::new(Vec::new());
 
 /// Closes every live recording ([`Recorder::start_live`]) and waits until their files are written,
 /// for `timeout` at most. Called when the application closes: dropping a [`Recorder`] does not
-/// wait, since a node can be deleted while the render runs. False when the time ran out.
-pub fn finish_live(timeout: Duration) -> bool {
+/// wait, since a node can be deleted while the render runs. Returns the recordings still being
+/// written when the time ran out (none in the normal case): their files may be incomplete.
+#[must_use]
+pub fn finish_live(timeout: Duration) -> Vec<PathBuf> {
     let live = std::mem::take(&mut *LIVE.lock().unwrap_or_else(|p| p.into_inner()));
-    for (tx, _) in &live {
-        let _ = tx.send(Message::Finish);
+    for l in &live {
+        let _ = l.tx.send(Message::Finish);
     }
     let deadline = Instant::now() + timeout;
-    while live.iter().any(|(_, s)| !s.status().finished) {
-        if Instant::now() >= deadline {
-            return false;
+    loop {
+        let unfinished: Vec<PathBuf> = live
+            .iter()
+            .filter_map(|l| {
+                let status = l.shared.status();
+                (!status.finished).then(|| status.path.clone().unwrap_or_else(|| l.wished.clone()))
+            })
+            .collect();
+        if unfinished.is_empty() || Instant::now() >= deadline {
+            return unfinished;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    true
 }
 
 /// Live recordings whose owner went away while they were writing (see [`abandon`]).
@@ -648,10 +664,11 @@ impl Recorder {
     /// of its own (`name-2`, `name-3`... when it is taken): [`RecorderStatus::path`]. See also
     /// [`finish_live`].
     pub fn start_live(settings: EncodeSettings) -> Self {
+        let wished = settings.path.clone();
         let recorder = Self::spawn(settings, true);
         let mut live = LIVE.lock().unwrap_or_else(|p| p.into_inner());
-        live.retain(|(_, s)| !s.status().finished);
-        live.push((recorder.tx.clone(), recorder.shared.clone()));
+        live.retain(|l| !l.shared.status().finished);
+        live.push(Live { tx: recorder.tx.clone(), shared: recorder.shared.clone(), wished });
         recorder
     }
 
@@ -1071,7 +1088,7 @@ mod tests {
             }
         }
         // As when the application closes: nobody stopped them.
-        assert!(finish_live(Duration::from_secs(20)));
+        assert!(finish_live(Duration::from_secs(20)).is_empty());
         let mut paths = Vec::new();
         for (n, r) in recorders.iter().enumerate() {
             let status = r.status();
@@ -1083,12 +1100,19 @@ mod tests {
         paths.sort();
         assert_eq!(paths, [path, folder.join("live-20261201-201530Z-2")]);
 
-        // The wait is bounded: a recording that never ends does not hold the application.
-        let (tx, _rx) = mpsc::channel();
-        let stuck = Shared { status: Default::default(), pending: AtomicUsize::new(0), frames: AtomicU64::new(0) };
-        LIVE.lock().unwrap().push((tx, Arc::new(stuck)));
+        // The wait is bounded: a recording that never ends does not hold the application, and it is
+        // named, by its settled path if it has one. One that is closed is not.
+        let stuck = |finished: bool, path: Option<PathBuf>, wished: &str| {
+            let status = Mutex::new(RecorderStatus { finished, path, ..Default::default() });
+            let shared = Shared { status, pending: AtomicUsize::new(0), frames: AtomicU64::new(0) };
+            LIVE.lock().unwrap().push(Live { tx: mpsc::channel().0, shared: Arc::new(shared), wished: wished.into() });
+        };
+        stuck(false, Some("a-2.mp4".into()), "a.mp4");
+        stuck(true, None, "closed.mp4");
+        stuck(false, None, "b.mp4");
         let start = Instant::now();
-        assert!(!finish_live(Duration::from_millis(50)));
+        assert_eq!(finish_live(Duration::from_millis(50)), [PathBuf::from("a-2.mp4"), PathBuf::from("b.mp4")]);
+        assert!(start.elapsed() >= Duration::from_millis(50));
         assert!(start.elapsed() < Duration::from_secs(10));
         let _ = std::fs::remove_dir_all(&folder);
     }

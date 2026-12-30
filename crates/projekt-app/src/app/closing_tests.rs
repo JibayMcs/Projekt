@@ -175,6 +175,36 @@ fn closing_with_a_modified_scene_asks_and_cancel_keeps_everything() {
 }
 
 #[test]
+fn closing_keeps_the_question_already_on_screen() {
+    let Some(mut b) = Bench::new("pending-question") else { return };
+    add_color(&mut b.app.project);
+    let other = b.file("other.projekt");
+    b.app.request_replacement(Replacement::Open(other.clone()));
+    assert!(!b.close(), "the window stays open");
+    assert!(matches!(&b.app.confirmation, Some(Replacement::Open(p)) if *p == other));
+    b.app.answer_confirmation(Answer::Discard);
+    assert_eq!(b.app.project.path.as_deref(), Some(other.as_path()));
+    assert!(!b.app.quitting);
+    b.end();
+}
+
+#[test]
+fn a_recording_cut_by_the_closing_is_told_once_at_the_next_start() {
+    let Some(b) = Bench::new("cut-recording") else { return };
+    let recording = b.file("live.mp4");
+    b.app.config.remember_unfinished_recordings(std::slice::from_ref(&recording));
+    let told = |b: &Bench| b.app.toasts.list().iter().any(|t| t.level == Level::Warning && t.text.contains(&recording.display().to_string()));
+    let folder = b.folder.clone();
+    drop(b);
+    let b = Bench::launch(folder.clone()).unwrap();
+    assert!(told(&b));
+    drop(b);
+    let b = Bench::launch(folder).unwrap();
+    assert!(!told(&b), "once");
+    b.end();
+}
+
+#[test]
 fn closing_saves_the_scene_then_closes() {
     let Some(mut b) = Bench::new("save") else { return };
     b.load_scene(1);
