@@ -133,7 +133,7 @@ l'agent lit dans la liste des outils. Les messages d'erreur renvoyés au client 
 | `group_nodes` / `ungroup` | Regroupe des nœuds dans un composant (renvoie son id) / dégroupe un composant. |
 | `expose_param` | Expose un paramètre d'un nœud contenu sur son composant. |
 | `create_scene_3d` | Crée une scène 3D type (rendu, caméra, lumière, objets avec matériau) en un lot. |
-| `create_shader` | Crée un nœud shader WGSL (`texture.shader`) ou GLSL (`texture.glsl`) avec son code ; renvoie son id et l'erreur de compilation éventuelle. |
+| `create_shader` | Crée un nœud shader WGSL (`texture.shader`) ou GLSL (`texture.glsl`), un matériau 3D (`geometry.shader_material`) ou un compute à état (`texture.compute`, contrat dans [`dev/td/compute.md`](dev/td/compute.md)) avec son code ; renvoie son id et l'erreur de compilation éventuelle. |
 | `arrange_nodes` | Range les nœuds d'un niveau selon le flux (un seul lot). |
 | `get_errors` | Erreurs par nœud (évalue le graphe d'abord), et dans `warnings` ce qui n'arrête pas un nœud (expression en erreur, canal introuvable). |
 | `snapshot` | Image PNG d'un nœud (`node`) ou de la sortie, au temps de la dernière image ; `max_size` borne le plus grand côté (512 par défaut, 2048 au plus). |

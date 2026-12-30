@@ -38,6 +38,7 @@ const COMPILED_TEXT: Color32 = theme::OK;
 pub fn language_of(kind: &str) -> Option<Language> {
     let def = registry().get(kind)?;
     def.params.iter().any(|p| p.id == "code").then_some(match kind {
+        "texture.compute" => Language::WgslCompute,
         "texture.glsl" => Language::Glsl,
         "channels.script" => Language::Rhai,
         _ => Language::Wgsl,
@@ -47,7 +48,7 @@ pub fn language_of(kind: &str) -> Option<Language> {
 /// Name of a language, as shown in the title (a proper name, not translated).
 fn language_name(language: Language) -> &'static str {
     match language {
-        Language::Wgsl => "WGSL",
+        Language::Wgsl | Language::WgslCompute => "WGSL",
         Language::Glsl => "GLSL",
         Language::Rhai => "Rhai",
     }
@@ -57,6 +58,7 @@ fn language_name(language: Language) -> &'static str {
 pub fn language_hint(language: Language) -> String {
     match language {
         Language::Wgsl => projekt_i18n::t!("panel.code.wgsl.hint"),
+        Language::WgslCompute => projekt_i18n::t!("panel.code.compute.hint"),
         Language::Glsl => projekt_i18n::t!("panel.code.glsl.hint"),
         Language::Rhai => projekt_i18n::t!("panel.code.rhai.hint"),
     }
@@ -65,7 +67,7 @@ pub fn language_hint(language: Language) -> String {
 /// Status shown for a node in error: a script also fails while it runs, not only to compile.
 pub fn error_status(language: Language) -> String {
     match language {
-        Language::Wgsl | Language::Glsl => projekt_i18n::t!("panel.code.error"),
+        Language::Wgsl | Language::WgslCompute | Language::Glsl => projekt_i18n::t!("panel.code.error"),
         Language::Rhai => projekt_i18n::t!("panel.code.script_error"),
     }
 }
@@ -424,6 +426,7 @@ mod tests {
     #[test]
     fn code_nodes_are_the_ones_with_a_code_parameter() {
         assert_eq!(language_of("texture.shader"), Some(Language::Wgsl));
+        assert_eq!(language_of("texture.compute"), Some(Language::WgslCompute));
         assert_eq!(language_of("texture.glsl"), Some(Language::Glsl));
         assert_eq!(language_of("geometry.shader_material"), Some(Language::Wgsl));
         assert_eq!(language_of("channels.script"), Some(Language::Rhai));

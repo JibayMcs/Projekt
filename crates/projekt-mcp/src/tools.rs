@@ -95,14 +95,18 @@ pub enum Language {
     Glsl,
     /// Material of a 3D object (`geometry.shader_material`): WGSL `fn material(s: Surface) -> vec4<f32>`.
     Material,
+    /// Compute shader with a state kept between frames (`texture.compute`): WGSL `fn compute(id: vec3<u32>)`.
+    Compute,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateShaderParams {
     /// Shader language: `wgsl` (function `image(uv, t)`; `p1` to `p16`, `c1`, `c2` and the inputs `a`, `b`, `c`, `d` are
-    /// available), `glsl` (GLSL 450 fragment, same names: `iChannel0` to `iChannel3` for the inputs) or `material` (WGSL material of a 3D object,
+    /// available), `glsl` (GLSL 450 fragment, same names: `iChannel0` to `iChannel3` for the inputs), `material` (WGSL material of a 3D object,
     /// function `material(s: Surface) -> vec4<f32>` returning the base color; `p1` to `p8`, `c1`, `c2` and `emissive` are
-    /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D).
+    /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D)
+    /// or `compute` (WGSL compute shader with a persistent state: the contract is under `compute_shader` in
+    /// describe_capabilities).
     pub language: Language,
     /// Source code of the shader.
     pub code: String,
@@ -375,6 +379,9 @@ pub struct SceneObject {
 /// The text parameters of the orbit camera, for `describe_capabilities`.
 const CAMERA_HELP: &str = "orbit camera of channels.camera3d (also texture.render3d, texture.relief3d, texture.lidar): azimuth, elevation, distance, fov, target_x, target_y, target_z, roll (degrees around the view axis, -180 to 180; positive turns the image counterclockwise) and rotation (automatic, degrees per second). `path` (channels.camera3d only): JSON text, trajectory on the project time, e.g. [{\"t\": 0, \"azimuth\": 0, \"elevation\": 20, \"distance\": 5, \"fov\": 45, \"target_x\": 0, \"target_y\": 0, \"target_z\": 0, \"roll\": 0, \"i\": \"smooth\"}, {\"t\": 4, \"azimuth\": 90, \"distance\": 3}]; `t` in seconds, `i` (linear, smooth or constant) applies to the segment starting at the key, omitted settings take the parameter defaults, ends are held, azimuth and roll turn the shortest way, rotation still adds to the azimuth; empty: the parameters drive the camera. `views`: JSON text of saved viewpoints [{\"name\": \"Front\", \"azimuth\": 0, ..., \"roll\": 0}], no effect on the render.";
 
+/// The contract of the code of `texture.compute`, for `describe_capabilities`.
+const COMPUTE_HELP: &str = "`code` of texture.compute: WGSL that defines fn compute(id: vec3<u32>), without entry point nor binding. Parameter `grid`: 0 = every pass runs for each pixel (id.xy), 1 = for each element of state (id.x, from 0 to count - 1), 2 = first pass over the pixels, the others over the elements (fade the trails, then draw points), 3 = last pass over the pixels, the others over the elements (simulate, then draw). `passes`: 1 to 16 passes per frame. Available names: state (read_write array<vec4<f32>> of `count` elements, kept between frames, zero at the start; its writes are seen by the next pass), previous (texture_2d<f32>, image of the previous frame), output (write with textureStore(output, id.xy, color); a pixel not written keeps its value), a, b, c, d (texture_2d<f32> inputs), smp, sample_texture(tex, uv), channel(i) and channel_count (u32), values of the `channels` input in the order of its channels, p1 to p16 (f32), c1, c2 (vec4<f32>), time, dt (f32, seconds), frame (u32, 0 at the start and after a reset: initialize state there), resolution (vec2<f32>, pixels), pass_index, pass_count, count (u32). Changing the code keeps the state; changing `count` or the output size, or `reset` = true, restarts it from zero. Limits: no barrier nor workgroup memory (use several passes); within a pass the threads run in any order, so do not read elements that others write (keep two halves of state and alternate with frame); 16384 loop iterations per thread and per frame, shared by the passes. Invalid code: error on the node, last image and state kept.";
+
 /// Orbit camera of the scene (3D camera node). Absent values: defaults of the node. A trajectory
 /// (`path`) or saved viewpoints (`views`) are set afterwards with `set_params` on the camera node.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -429,6 +436,7 @@ impl Tools {
             "node_types": crate::catalog::node_types(),
             "port_types": ["Texture", "Channels", "Geometry", "Value"],
             "camera_3d": CAMERA_HELP,
+            "compute_shader": COMPUTE_HELP,
             "growing_inputs": "a node type with `growing_input` (e.g. \"object\" of texture.render3d) accepts <prefix>N beyond the listed inputs, with no practical limit (object17, object100...)",
             "commands": {
                 "add_node": {"kind": "id of a node type", "position": "[x, y]", "name": "optional", "ref": "local name for the following commands of the batch", "params": "{param: value}"},
@@ -504,13 +512,14 @@ impl Tools {
 
     #[tool(
         name = "create_shader",
-        description = "Creates a shader node (WGSL or GLSL, or the WGSL material of a 3D object with language `material`) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
+        description = "Creates a shader node (WGSL or GLSL, the WGSL material of a 3D object with language `material`, or a WGSL compute shader with a persistent state with language `compute`) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
     )]
     async fn create_shader(&self, Parameters(p): Parameters<CreateShaderParams>) -> CallToolResult {
         let kind = match p.language {
             Language::Wgsl => "texture.shader",
             Language::Glsl => "texture.glsl",
             Language::Material => "geometry.shader_material",
+            Language::Compute => "texture.compute",
         };
         let cmd = McpCommand::AddNode {
             kind: kind.into(),

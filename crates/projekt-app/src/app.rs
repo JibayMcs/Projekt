@@ -5129,7 +5129,7 @@ fn group_title(group: &str) -> String {
 fn group_of(kind: &str, p: &ParamDef) -> &'static str {
     if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT {
         "resolution"
-    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl" | "channels.script") {
+    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.compute" | "texture.glsl" | "channels.script") {
         "code"
     } else {
         "params"

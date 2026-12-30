@@ -587,7 +587,12 @@ impl LoopMonitor {
 
 /// Warning of a node whose shader ran out of budget.
 pub(crate) fn warning() -> String {
-    projekt_i18n::t!("engine.shader_guard.exceeded", budget = LOOP_BUDGET)
+    warning_for(LOOP_BUDGET)
+}
+
+/// Same warning for a shader compiled with its own [`Guard::budget`].
+pub(crate) fn warning_for(budget: u32) -> String {
+    projekt_i18n::t!("engine.shader_guard.exceeded", budget = budget)
 }
 
 #[cfg(test)]

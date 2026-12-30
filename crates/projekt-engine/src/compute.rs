@@ -6,7 +6,7 @@
 
 use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
 use crate::fullscreen::clean_error;
-use crate::fullscreen::shader_guard::{self, Guard, GuardedModule, LoopMonitor};
+use crate::fullscreen::shader_guard::{self, Guard, GuardedModule, LOOP_BUDGET, LoopMonitor};
 use crate::pass_cache::SlotList;
 
 /// Compute pipeline and its binding layout.
@@ -16,6 +16,8 @@ pub struct ComputePipeline {
     types: Vec<BindingKind>,
     /// Overrun flag of the loops, for a user shader that has some.
     monitor: Option<LoopMonitor>,
+    /// Loop iterations allowed to one thread in one pass.
+    budget: u32,
 }
 
 impl ComputePipeline {
@@ -41,14 +43,29 @@ impl ComputePipeline {
         input: &str,
         types: &[BindingKind],
     ) -> Result<Self, String> {
-        let guarded = shader_guard::create_module(device, name, source, Guard { report: true, ..Default::default() })?;
-        Self::compile_module(device, name, source, Some(guarded), input, types)
+        Self::compile_guarded_passes(device, name, source, input, types, 1)
+    }
+
+    /// Like [`compile_guarded`](Self::compile_guarded) for a pipeline run up to `passes` times per
+    /// frame: the passes share the budget of one frame, so that an endless loop costs the same
+    /// whatever their number.
+    pub fn compile_guarded_passes(
+        device: &wgpu::Device,
+        name: &str,
+        source: &str,
+        input: &str,
+        types: &[BindingKind],
+        passes: u32,
+    ) -> Result<Self, String> {
+        let budget = (LOOP_BUDGET / passes.max(1)).max(1);
+        let guarded = shader_guard::create_module(device, name, source, Guard { budget, report: true, user_code: None })?;
+        Ok(Self { budget, ..Self::compile_module(device, name, source, Some(guarded), input, types)? })
     }
 
     /// Warning for the node that owns this pipeline: a loop of its user code was cut in the last
     /// pass read back (one or more frames ago, the GPU is never waited for).
     pub fn loop_warning(&self) -> Option<String> {
-        self.monitor.as_ref().filter(|m| m.exceeded()).map(|_| shader_guard::warning())
+        self.monitor.as_ref().filter(|m| m.exceeded()).map(|_| shader_guard::warning_for(self.budget))
     }
 
     fn compile_module(
@@ -86,7 +103,7 @@ impl ComputePipeline {
         match pollster::block_on(guard.pop()) {
             None => {
                 let monitor = flag_layout.map(|l| LoopMonitor::new(device, &l));
-                Ok(Self { pipeline, layout, types: types.to_vec(), monitor })
+                Ok(Self { pipeline, layout, types: types.to_vec(), monitor, budget: LOOP_BUDGET })
             }
             Some(e) => Err(clean_error(&e.to_string())),
         }
