@@ -400,3 +400,37 @@ fn a_shape_whose_writing_was_undone_is_not_lost_with_the_document() {
     assert_eq!(facade.drafts.list.len(), 1);
     assert_eq!(facade.drafts.list[0].linked, None);
 }
+
+#[test]
+fn a_placed_shape_is_still_placed_after_undo_and_redo() {
+    let (mut facade, mut h, node) = written_window();
+    facade.check_links(&h);
+    h.undo().unwrap();
+    facade.check_links(&h);
+    assert!(facade.drafts.list[0].missing);
+    h.redo().unwrap();
+    facade.check_links(&h);
+    assert!(!facade.drafts.list[0].missing);
+    assert!(!facade.drafts.list[0].changed);
+    let target = facade.target(&h, &|_| None);
+    assert_eq!(target.node, Some(node));
+    let surfaces = target.surfaces.as_deref().unwrap_or_default();
+    assert_eq!(facade.drafts.list[0].status(target.node, surfaces), Status::Written);
+    let plan = facade.plan(&target);
+    assert!(plan.new.is_empty() && plan.corrected.is_empty());
+}
+
+#[test]
+fn a_corrected_shape_is_still_to_correct_after_undo_and_redo() {
+    let (mut facade, mut h, node) = written_window();
+    let d = &mut facade.drafts.list[0];
+    d.touch();
+    d.converted = Some((d.revision, convert(&flat().map, &d.figure)));
+    h.undo().unwrap();
+    facade.check_links(&h);
+    h.redo().unwrap();
+    facade.check_links(&h);
+    let target = facade.target(&h, &|_| None);
+    assert_eq!(target.node, Some(node));
+    assert_eq!(facade.plan(&target).corrected.len(), 1);
+}

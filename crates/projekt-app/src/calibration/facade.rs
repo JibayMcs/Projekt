@@ -258,8 +258,8 @@ impl Facade {
     pub fn document_replaced(&mut self) {
         for drafts in self.shelf.values_mut().chain([&mut self.drafts]) {
             for list in [&mut drafts.list, &mut drafts.refused] {
-                list.retain(|d| d.linked.is_none() || d.changed);
-                list.iter_mut().for_each(|d| d.linked = None);
+                list.retain(|d| d.linked.is_none() || d.changed || d.missing);
+                list.iter_mut().for_each(|d| (d.linked, d.missing) = (None, false));
             }
             drafts.selected.clear();
         }
@@ -269,7 +269,8 @@ impl Facade {
         }
     }
 
-    /// A shape whose surface left the graph (undo, removal) is not written any more.
+    /// A shape whose surface left the graph (undo, removal) is flagged as missing, not changed: the
+    /// flag clears as soon as the surface is back, as undo and redo do.
     fn check_links(&mut self, h: &History) {
         let g = h.graph();
         if self.checked == g.revision() {
@@ -278,8 +279,8 @@ impl Facade {
         self.checked = g.revision();
         for drafts in self.shelf.values_mut().chain([&mut self.drafts]) {
             for d in drafts.list.iter_mut().chain(&mut drafts.refused) {
-                let Some(l) = &d.linked else { continue };
-                d.changed |= !surfaces::read(g, l.node).is_ok_and(|list| list.iter().any(|s| s.id == l.id));
+                let present = d.linked.as_ref().is_some_and(|l| surfaces::read(g, l.node).is_ok_and(|list| list.iter().any(|s| s.id == l.id)));
+                d.missing = d.linked.is_some() && !present;
             }
         }
     }
@@ -474,7 +475,7 @@ impl Facade {
             Ok((node, ids)) => {
                 for (key, id) in keys.iter().zip(ids) {
                     if let Some(d) = self.drafts.get_mut(*key) {
-                        (d.linked, d.changed) = (Some(Linked { node, id }), false);
+                        (d.linked, d.changed, d.missing) = (Some(Linked { node, id }), false, false);
                     }
                 }
                 self.goal = Goal { output: Some(output), node: Some(node), fresh: false };
