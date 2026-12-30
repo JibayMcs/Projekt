@@ -20,6 +20,11 @@
 //! unlit point, see `texture.render3d`). A geometry may also carry Gaussian splats
 //! ([`Geometry::splats`], see [`crate::splats`]), in the same local space as the mesh.
 //!
+//! Particles: a geometry may carry particles simulated on the GPU ([`Geometry::particles`], see
+//! [`crate::particles3d`]), placed by its instances. The CPU never sees their points: the nodes
+//! that read or move points refuse them with an error (see `Producer::PARTICLE_INPUTS` in
+//! `operators/geometry_common.rs`).
+//!
 //! Deformers: a geometry may carry a stack of point edits not applied yet
 //! ([`Geometry::deformers`], see [`crate::deform`]); [`Geometry::baked`] applies them.
 
@@ -32,6 +37,7 @@ use wgpu::util::DeviceExt;
 
 use crate::deform::Deformer;
 use crate::material::{Light, Material};
+use crate::particles3d::ParticleCloud;
 use crate::splats::{MAX_SPLATS, SplatCloud};
 use crate::render3d::{Mat4, identity, multiply};
 
@@ -292,6 +298,9 @@ pub struct Geometry {
     /// Gaussian splats, in the local space of the mesh (the instances place them too). Not
     /// drawn by `texture.render3d` yet.
     pub splats: Option<Rc<SplatCloud>>,
+    /// Particles simulated on the GPU, in the local space of the mesh (the instances place them
+    /// too). The value changes with each state of the simulation.
+    pub particles: Option<Rc<ParticleCloud>>,
     /// Point edits recorded but not applied to `mesh` and `splats` (empty for most geometries),
     /// applied in order by [`Geometry::baked`]. They work in the local space of the mesh and
     /// index the points like [`crate::points`]: nodes that only change the instances, the
@@ -320,6 +329,7 @@ impl Geometry {
             light: None,
             shape: None,
             splats: None,
+            particles: None,
             deformers: Rc::new([]),
             bake_source: None,
             baked: OnceCell::new(),
@@ -332,19 +342,27 @@ impl Geometry {
         Self::from_mesh(Mesh::new(Vec::new(), Vec::new())).with_splats(Some(Rc::new(splats)))
     }
 
+    /// Particles alone: empty mesh, one white identity instance.
+    pub fn from_particles(particles: Rc<ParticleCloud>) -> Self {
+        let mut g = Self::from_mesh(Mesh::new(Vec::new(), Vec::new()));
+        g.particles = Some(particles);
+        g
+    }
+
     /// Same geometry with other splats.
     pub fn with_splats(mut self, splats: Option<Rc<SplatCloud>>) -> Self {
         self.splats = splats;
         self
     }
 
-    /// Takes the material, the light, the splats and the deformers from `other` (for nodes that
-    /// rebuild the instances or the mesh: the splats follow, untouched). A node that rebuilds
+    /// Takes the material, the light, the splats, the particles and the deformers from `other` (for
+    /// nodes that rebuild the instances or the mesh: the splats and particles follow, untouched). A node that rebuilds
     /// the points reads a baked geometry, whose stack is empty.
     pub fn inheriting_from(mut self, other: &Geometry) -> Self {
         self.material = other.material.clone();
         self.light = other.light;
         self.splats = other.splats.clone();
+        self.particles = other.particles.clone();
         self.deformers = other.deformers.clone();
         self
     }
@@ -425,6 +443,7 @@ impl Geometry {
         g.material = Some(Rc::new(material));
         g.light = self.light;
         g.splats = self.splats.clone();
+        g.particles = self.particles.clone();
         g.deformers = self.deformers.clone();
         g
     }
@@ -444,6 +463,7 @@ impl Geometry {
         g.light = self.light;
         g.shape = self.shape.clone();
         g.splats = self.splats.clone();
+        g.particles = self.particles.clone();
         g.deformers = self.deformers.clone();
         g.bake_source = self.bake_source.clone();
         if let Some(baked) = self.baked.get() {
@@ -454,7 +474,7 @@ impl Geometry {
     }
 
     /// True if only the materials of the two geometries may differ: same mesh, instances,
-    /// splats, deformers, light and outline.
+    /// splats, particles, deformers, light and outline.
     pub(crate) fn same_points(&self, other: &Geometry) -> bool {
         let same_shape = match (&self.shape, &other.shape) {
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
@@ -490,14 +510,13 @@ impl Geometry {
         })
     }
 
-    /// Bounding box (min, max) in local space of the mesh vertices and of the splat centers;
-    /// `None` if both are empty.
+    /// Bounding box (min, max) in local space of the mesh vertices, of the splat centers and of
+    /// the particles (estimated, see [`ParticleCloud::bounds`]); `None` if all are empty.
     pub fn local_bounds(&self) -> Option<([f32; 3], [f32; 3])> {
         let splats = self.splats.as_ref().and_then(|s| s.bounds());
-        match (self.mesh.bounds(), splats) {
-            (Some(a), Some(b)) => Some((std::array::from_fn(|k| a.0[k].min(b.0[k])), std::array::from_fn(|k| a.1[k].max(b.1[k])))),
-            (a, b) => a.or(b),
-        }
+        let particles = self.particles.as_ref().map(|p| p.bounds);
+        let boxes = [self.mesh.bounds(), splats, particles].into_iter().flatten();
+        boxes.reduce(|a, b| (std::array::from_fn(|k| a.0[k].min(b.0[k])), std::array::from_fn(|k| a.1[k].max(b.1[k]))))
     }
 
     /// Bounding sphere (center, radius) of all the instances (mesh and splats); `None` if empty.
@@ -588,16 +607,25 @@ impl PartialEq for Geometry {
             (None, None) => true,
             _ => false,
         };
+        let same_particles = match (&self.particles, &other.particles) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
         let same_deformers = Rc::ptr_eq(&self.deformers, &other.deformers) || self.deformers == other.deformers;
         Rc::ptr_eq(&self.mesh, &other.mesh)
             && (Rc::ptr_eq(&self.instances, &other.instances) || self.instances == other.instances)
-            && same_splats && same_deformers
+            && same_splats && same_particles && same_deformers
     }
 }
 
 impl std::fmt::Debug for Geometry {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Geometry({:?}, {} instances, {} splats, {} deformers)", self.mesh, self.instances.len(), self.splat_count(), self.deformers.len())
+        write!(f, "Geometry({:?}, {} instances, {} splats, {} deformers", self.mesh, self.instances.len(), self.splat_count(), self.deformers.len())?;
+        if let Some(p) = &self.particles {
+            write!(f, ", {p:?}")?;
+        }
+        f.write_str(")")
     }
 }
 
@@ -662,7 +690,7 @@ fn column3(m: &Mat4, c: usize) -> [f32; 3] {
     [m[c][0], m[c][1], m[c][2]]
 }
 
-fn determinant3(m: &Mat4) -> f32 {
+pub(crate) fn determinant3(m: &Mat4) -> f32 {
     let (a, b, c) = (column3(m, 0), column3(m, 1), column3(m, 2));
     let x = cross(b, c);
     a[0] * x[0] + a[1] * x[1] + a[2] * x[2]

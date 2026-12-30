@@ -24,6 +24,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use super::geometry_common::{GeometryNode, Producer};
+use crate::particles3d::MAX_COPIED_PARTICLES;
 use crate::geometry::{Geometry, MAX_INSTANCES, Instance, apply3, cofactors, scale, rotation_x, rotation_y, transform_point, translation};
 use crate::render3d::{Mat4, multiply};
 use crate::{Context, Params, operator};
@@ -286,6 +287,7 @@ struct Instances;
 
 impl Producer for Instances {
     const INPUTS: &'static [&'static str] = &["input", "points"];
+    const PARTICLE_INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let input = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;
@@ -304,6 +306,12 @@ impl Producer for Instances {
         let total = r.total(&feeds).saturating_mul(input.instances.len());
         if total > MAX_INSTANCES {
             return Err(projekt_i18n::t!("engine.geometry.too_many_instances", count = total, max = MAX_INSTANCES));
+        }
+        if let Some(p) = &input.particles {
+            let count = total.saturating_mul(p.capacity as usize);
+            if total > 1 && count > MAX_COPIED_PARTICLES {
+                return Err(projekt_i18n::t!("engine.particles3d.too_many_copied", count = count, max = MAX_COPIED_PARTICLES));
+            }
         }
         let mut instances = Vec::with_capacity(total);
         for new_instance in placements(&r, ctx.time, &feeds) {

@@ -31,6 +31,8 @@ pub mod material;
 pub mod splats;
 mod splat_render;
 pub mod points;
+/// 3D particles simulated on the GPU, carried by a geometry.
+pub mod particles3d;
 // Deformer stack of point geometries: deferred point edits, baked on the CPU on demand.
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
@@ -40,6 +42,8 @@ pub mod depth_source;
 // Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
 pub mod dmx;
 pub mod ply;
+/// Photoshop files of `texture.image_layers`.
+pub mod psd;
 // Channels received from the network: message parsing and the store of the network nodes.
 pub mod net_channels;
 // WebSocket client thread (`channels.websocket_in`, `output.websocket`).

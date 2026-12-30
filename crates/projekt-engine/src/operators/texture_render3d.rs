@@ -26,6 +26,9 @@
 //! deformers run in the preprocessing pass of the splat renderer (the cloud is uploaded once),
 //! except for stacks too deep for the GPU, whose bake is drawn.
 //!
+//! The GPU particles of a geometry ([`Geometry::particles`]) are drawn as points with the meshes,
+//! or as blended sprites after the splats, without lighting nor shadows: see [`particles`].
+//!
 //! The material shaders (`fn material` of `geometry.shader_material` and `geometry.material`) see a
 //! stable contract, documented in `docs/scene-3d.md`: `Surface`, `color_tex`, `emission_tex`,
 //! `displacement_tex`, `tex1` to `tex4`, the sampler `smp` and `sample_tex`. The object pipelines
@@ -67,6 +70,8 @@ use super::texture_projection::{CUBE_FACES, PROJECTION_WGSL, Projection};
 
 #[path = "texture_render3d/environment.rs"]
 mod environment;
+#[path = "texture_render3d/particles.rs"]
+mod particles;
 use crate::gpu_state::DepthBuffer;
 use crate::geometry::Geometry;
 use crate::bindings::{Binding, BindingKind};
@@ -854,6 +859,7 @@ pub(crate) struct Render3d {
     /// The last scene had a material shader: it depends on time.
     has_shader: bool,
     info: Option<String>,
+    warning: Option<String>,
     /// Vertex buffers of the wireframe and points modes, by mesh and mode, kept as long as
     /// the mesh is drawn.
     unshared: Vec<UnsharedMesh>,
@@ -1665,6 +1671,8 @@ impl Render3d {
             });
         }
 
+        let particle_draws = particles::prepare(ctx, objects, &config, camera)?;
+
         self.splats.begin_frame();
         let has_splats = objects.iter().any(|g| g.splats.is_some());
         let splat_pipeline = if !has_splats {
@@ -1843,10 +1851,16 @@ impl Render3d {
                     let binding = d.pipeline.bind(slots, device, ctx.queue, &bindings);
                     d.record(&mut pass, &binding, &d.pipeline, device, &self.unshared);
                 }
+                for d in particle_draws.iter().filter(|d| d.opaque) {
+                    d.record(&mut pass, slots, device, ctx.queue, scene_uniforms, &sampler);
+                }
                 if let Some(p) = &splat_pipeline {
                     for &index in &splat_draws {
                         self.splats.draw(index, device, ctx.queue, &mut pass, p, [vw, vh]);
                     }
+                }
+                for d in particle_draws.iter().filter(|d| !d.opaque) {
+                    d.record(&mut pass, slots, device, ctx.queue, scene_uniforms, &sampler);
                 }
             }
 
@@ -1910,6 +1924,12 @@ impl Render3d {
             && let Some(info) = &mut self.info
         {
             info.push_str(&projekt_i18n::t!("engine.render3d.info_splats", count = splat_count));
+        }
+        if !particle_draws.is_empty()
+            && let Some(info) = &mut self.info
+        {
+            let count: usize = particle_draws.iter().map(|d| d.capacity()).sum();
+            info.push_str(&projekt_i18n::t!("engine.render3d.info_particles", count = count));
         }
         if panoramic
             && let Some(info) = &mut self.info
@@ -1986,6 +2006,17 @@ impl Operator for Render3d {
             .collect();
         numbered.sort_by_key(|(i, _)| *i);
         let objects: Vec<Rc<Geometry>> = numbered.into_iter().map(|(_, g)| g).filter(|g| g.light.is_none()).collect();
+        // Particles have no surface to shade: what the render ignores is said on the node.
+        let shader = |g: &Rc<Geometry>| {
+            g.particles.is_some() && g.material.as_ref().is_some_and(|m| m.shader.as_deref().is_some_and(|s| !s.trim().is_empty()))
+        };
+        let misplaced = (1..=LIGHTS_MAX)
+            .map(|i| format!("light{i}"))
+            .find(|port| ctx.geometry_deferred(port).is_some_and(|g| g.light.is_none() && g.particles.is_some()));
+        self.warning = match misplaced {
+            Some(port) => Some(projekt_i18n::t!("engine.particles3d.on_light_input", port = port)),
+            None => objects.iter().any(shader).then(|| projekt_i18n::t!("engine.particles3d.shader_ignored")),
+        };
         let mut lights: Vec<Light> = (1..=LIGHTS_MAX)
             .filter_map(|i| ctx.geometry_deferred(&format!("light{i}")).and_then(|g| g.light))
             .collect();
@@ -2020,6 +2051,10 @@ impl Operator for Render3d {
 
     fn info(&self) -> Option<String> {
         self.info.clone()
+    }
+
+    fn warning(&self) -> Option<String> {
+        self.warning.clone()
     }
 
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {

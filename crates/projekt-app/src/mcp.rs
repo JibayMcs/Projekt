@@ -450,6 +450,17 @@ impl Host for McpHost<'_> {
                 let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
                 return Some(screen_capture_details(&projekt_video::screen::source_list(), info));
             }
+            "texture.image_layers" => {
+                let graph = self.project.history.graph();
+                let file = match graph.node(node)?.params.get("file") {
+                    Some(projekt_graph::ParamValue::Text(t)) if !t.trim().is_empty() => t.clone(),
+                    _ => return Some(json!({ "layers": [] })),
+                };
+                let folder = self.project.path.as_deref().and_then(Path::parent);
+                let layers = projekt_engine::psd::cached_layers(&projekt_engine::files::resolve_path(&file, folder));
+                let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
+                return Some(image_layers_details(layers.as_deref().map(Vec::as_slice), info));
+            }
             "texture.camera" => {}
             _ => return None,
         }
@@ -523,6 +534,23 @@ pub fn camera_devices_json(devices: &[projekt_video::camera::DeviceInfo]) -> Val
             .map(|d| json!({ "name": d.name, "id": d.id, "modes": d.modes().iter().map(|m| m.text()).collect::<Vec<_>>() }))
             .collect(),
     )
+}
+
+/// `details` of a `texture.image_layers`: every layer and group (top to bottom) with the exact
+/// value to write in `layer`. `None` until the node has read its file.
+pub fn image_layers_details(layers: Option<&[projekt_engine::psd::LayerEntry]>, info: Option<String>) -> Value {
+    let list: Vec<Value> = layers
+        .unwrap_or_default()
+        .iter()
+        .map(|l| json!({ "layer": l.path, "group": l.group, "visible": l.visible }))
+        .collect();
+    json!({
+        "layers": list,
+        "read": layers.is_some(),
+        "info": info,
+        "note": "Write a `layer` value as is in the `layer` parameter (a name alone also works); \
+                 empty: the merged image. `read` false: the file is not read yet, describe the node again.",
+    })
 }
 
 /// `details` of a `texture.screen_capture`: every screen and window with the exact value to
