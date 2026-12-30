@@ -19,6 +19,7 @@ pub mod arrange;
 pub mod hands;
 pub mod resolution;
 pub mod panel;
+pub mod projector_solve;
 pub mod projectors;
 pub mod show;
 mod types;

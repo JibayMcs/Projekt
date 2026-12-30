@@ -12,6 +12,8 @@ fn definition() -> NodeKindDef {
         .with_param(ParamDef::new("near", ParamValue::Float(0.05)).range(0.0001, 100.0))
         .with_param(ParamDef::new("far", ParamValue::Float(200.0)).range(1.0, 100000.0))
         .with_param(ParamDef::new("fov", ParamValue::Float(45.0)).range(5.0, 120.0).unit("°"))
+        .with_param(ParamDef::new("shift_x", ParamValue::Float(0.0)).range(-2.0, 2.0))
+        .with_param(ParamDef::new("shift_y", ParamValue::Float(0.0)).range(-2.0, 2.0))
         .with_param(ParamDef::new("radius", ParamValue::Float(0.5)).range(0.01, 50.0))
         .with_param(ParamDef::new("intensity", ParamValue::Float(1.0)).range(0.0, 4.0))
         .with_param(ParamDef::new("bias", ParamValue::Float(0.02)).range(0.0, 1.0))

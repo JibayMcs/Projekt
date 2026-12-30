@@ -6,6 +6,7 @@
 use crate::Context;
 use crate::bindings::BindingKind;
 use crate::render3d::{Camera, Mat4};
+use projekt_graph::camera::EXACT_CAMERA_CHANNEL;
 
 /// Number of vec4s that follow the matrix in the uniform buffer (see [`HEADER`]).
 pub(crate) const FIELDS: usize = 7;
@@ -137,14 +138,19 @@ pub(crate) fn camera(ctx: &Context<'_>, aspect: f32) -> Camera {
     let azimuth = linked("azimuth").unwrap_or_else(|| p.float("azimuth") + p.float("rotation") * ctx.time);
     let elevation = linked("elevation").unwrap_or_else(|| p.float("elevation"));
     let distance = linked("distance").unwrap_or_else(|| p.float("distance")).max(0.1);
-    let fov = linked("fov").unwrap_or_else(|| p.float("fov")).clamp(5.0, 120.0);
+    // An aligned projector is taken as it is, outside the limits of the parameters too.
+    let exact = linked(EXACT_CAMERA_CHANNEL).is_some_and(|v| v > 0.5);
+    let fov = linked("fov").unwrap_or_else(|| p.float("fov"));
+    let fov = if exact { fov.clamp(0.1, 175.0) } else { fov.clamp(5.0, 120.0) };
     let target = [
         linked("target_x").unwrap_or_else(|| p.float("target_x")),
         linked("target_y").unwrap_or_else(|| p.float("target_y")),
         linked("target_z").unwrap_or_else(|| p.float("target_z")),
     ];
     let roll = linked("roll").unwrap_or_else(|| p.float("roll"));
-    Camera::orbit(target, distance, azimuth, elevation, fov, aspect).rolled(roll)
+    let shift = ["shift_x", "shift_y"].map(|name| linked(name).unwrap_or_else(|| p.float(name)));
+    let orbit = if exact { Camera::orbit_exact } else { Camera::orbit };
+    orbit(target, distance, azimuth, elevation, fov, aspect).rolled(roll).shifted(shift[0], shift[1])
 }
 
 /// Number of columns and rows of the grid, clamped to 2..=512.

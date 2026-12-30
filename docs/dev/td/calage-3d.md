@@ -1,0 +1,110 @@
+# Calage 3D d'un projecteur
+
+Retrouver la position et l'optique d'un projecteur à partir de paires « point du modèle 3D,
+position sur l'image projetée », pour qu'un Rendu 3D du bâtiment tombe sur la façade.
+
+## Morceaux
+
+| Où | Rôle |
+|---|---|
+| `projekt-graph/src/projector_solve.rs` | solveur pur (`solve`), projection de référence (`project`), lecture et écriture des paires |
+| `channels.projector_align` | nœud « Projecteur calé » : paires, valeurs connues, canaux de caméra |
+| `projekt-graph/src/camera.rs` | `shift_x`, `shift_y`, canal `EXACT_CAMERA_CHANNEL` |
+| `projekt-engine/src/render3d.rs` | `Camera::shift`, `Camera::orbit_exact` |
+
+## Paires
+
+Paramètre texte `pairs`, en JSON :
+
+```json
+[{"x": -6, "y": 0, "z": 0, "u": 0.21, "v": 0.83}, ...]
+```
+
+`x`, `y`, `z` : le point dans l'espace de la scène du Rendu 3D, Y vers le haut, donc après les
+nœuds Transformation du modèle. `u`, `v` : sa position sur l'image, de (0, 0) en haut à gauche à
+(1, 1) en bas à droite. Les erreurs sont en pixels de `width` x `height`. Seul le rapport de ces
+deux valeurs joue sur le résultat : il doit être celui de la sortie du Rendu 3D. 256 paires au plus.
+
+## Décalage d'optique
+
+`shift_x` et `shift_y` sont en tailles d'image, dans le sens des fiches de projecteurs : l'image
+glisse vers la droite et vers le haut. Avec `shift_y = 0,5`, l'axe de l'optique tombe sur le bord
+bas de l'image. En NDC : `x = f X / Z / aspect - 2 shift_x`, `y = f Y / Z - 2 shift_y`.
+
+Présents sur Caméra 3D, Rendu 3D, Relief 3D et Lidar (paramètres, canaux, trajectoires et points de
+vue) et dans la fenêtre de cadrage. Le décalage passe par la matrice de projection (maillages,
+points, particules, découpe), plus trois endroits qui n'utilisent pas cette matrice :
+
+- splats : centre, rejet hors champ et borne du jacobien, tous recentrés sur l'image visible ;
+- fond d'environnement : la direction du milieu de l'image n'est plus l'axe ;
+- SSAO : paramètres `shift_x` et `shift_y`, à recopier du Rendu 3D comme `fov`, `near` et `far`.
+
+Les projections panoramiques l'ignorent, comme le champ de vision. À 0, la matrice est la même au
+bit près. Les images d'une scène de contrôle (maillages, points, splats, environnement, brouillard,
+MSAA, SSAO, relief, lidar) ont été comparées octet par octet à celles d'avant : aucune différence.
+
+## Calcul
+
+Inconnues : position (3), orientation (3), focale (1), décalage (2).
+
+1. Points centrés et mis à l'échelle, images en hauteurs d'image.
+2. Estimations de départ pour quelques focales (6 à 85 degrés) et décalages (0, 0,5 et -0,5
+   vertical) : homographie du plan principal, avec ses deux inclinaisons possibles, et POSIT quand
+   les points ne sont pas dans un plan.
+3. Affinage de l'erreur en pixels par Levenberg-Marquardt depuis chaque départ.
+4. Contrôles, puis conversion en caméra orbitale. Les erreurs publiées sont mesurées sur les
+   réglages arrondis en `f32`, ceux que le rendu reçoit.
+
+Durée : 0,03 à 3 ms en général (version optimisée), une dizaine de ms pour un relief très faible,
+une quarantaine quand une paire fausse est recherchée. Le nœud ne recalcule que si les paires ou ses
+réglages changent.
+
+| À trouver | Paires distinctes au moins |
+|---|---|
+| pose, ou pose et focale (décalage connu) | 4 |
+| pose et décalage (focale connue) | 5 |
+| tout | 6, dont au moins une hors du plan des autres |
+
+Une façade plate ne peut pas donner la focale et le décalage à la fois : verrouiller l'un des deux.
+
+## Refus
+
+Le nœud ne publie alors aucun canal de caméra, seulement `valid = 0` et `error = -1`, avec la raison
+en avertissement. Le Rendu 3D relié revient à ses propres paramètres.
+
+- pas assez de paires distinctes ;
+- points du modèle, ou positions sur l'image, alignés ou confondus ;
+- tout dans un plan avec focale et décalage libres ;
+- indéterminé : 1 px d'erreur déplacerait le projecteur de plus de 10 % de sa distance. Cas
+  typique : façade plate vue de face avec focale libre, où focale et distance se compensent ;
+- ambigu : deux projecteurs distincts à moins de 1 px (ou 1,5 fois l'erreur du meilleur) ;
+- scène derrière le projecteur ou image en miroir : seule la scène inversée convient ;
+- champ vertical hors de 1 à 150 degrés, ou décalage de plus de 2 images ;
+- une paire si fausse que rien ne convient : elle est nommée.
+
+Un résultat dont l'erreur moyenne dépasse `tolerance` (5 px par défaut) est publié pour être
+regardé, avec `valid = 0` et un avertissement.
+
+La paire suspecte est celle dont le retrait met toutes les autres d'accord, pas celle qui a la plus
+grande erreur : une paire fausse tire aussi le projecteur loin des bonnes. Il faut assez de paires
+pour qu'il reste de la redondance sans elle.
+
+Limite : avec des points tous dans un plan, une image en miroir correspond exactement à un
+projecteur placé de l'autre côté du plan. Rien dans les paires ne le distingue d'une
+rétroprojection : vérifier la position affichée sur le nœud.
+
+## Pose exacte
+
+`Camera::orbit` borne l'élévation à 89 degrés et l'entrée `camera` le champ à 5 à 120 degrés. Un
+projecteur au plafond vise pourtant droit vers le bas, et une longue focale passe sous 5 degrés. Le
+nœud publie donc `exact_camera = 1` : les nœuds 3D utilisent alors `Camera::orbit_exact`, dont le
+vecteur haut vient des angles et reste défini à la verticale, et un champ de 0,1 à 175 degrés. Sans
+ce canal, rien ne change. La cible est placée sur l'axe de l'optique, à la profondeur moyenne des
+points et à au moins 0,1.
+
+Conséquences :
+
+- relier la sortie à l'entrée `camera`. Lier les canaux un par un aux paramètres d'une Caméra 3D
+  remet les bornes de ces paramètres ;
+- le SSAO garde sa borne de 5 à 120 degrés ;
+- `near` et `far` restent des réglages du Rendu 3D, à adapter à la distance du projecteur.

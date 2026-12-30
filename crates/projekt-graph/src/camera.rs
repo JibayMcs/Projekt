@@ -16,7 +16,12 @@ use serde::{Deserialize, Serialize};
 /// Two keys closer than this (in seconds) are the same key.
 pub const KEY_TIME_TOLERANCE: f64 = 0.01;
 
-/// The eight settings of the camera, named like the parameters and the channels.
+/// Channel published at 1 next to the settings by a node whose camera must be taken as it is
+/// (`channels.projector_align`): the elevation then goes up to 90 degrees and the field of view
+/// is not limited to the range of the parameters.
+pub const EXACT_CAMERA_CHANNEL: &str = "exact_camera";
+
+/// The settings of the camera, named like the parameters and the channels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CameraSettings {
@@ -28,21 +33,44 @@ pub struct CameraSettings {
     pub target_y: f32,
     pub target_z: f32,
     pub roll: f32,
+    /// Lens shift: the image slides to the right by this many image widths, so what is in front of
+    /// the lens moves to the left (0.5: it is on the left edge). 0: symmetrical projection.
+    pub shift_x: f32,
+    /// Same upwards, in image heights (0.5: what is in front of the lens is on the bottom edge).
+    pub shift_y: f32,
 }
 
 impl Default for CameraSettings {
     /// The defaults of the camera parameters.
     fn default() -> Self {
-        Self { azimuth: 25.0, elevation: 20.0, distance: 3.0, fov: 45.0, target_x: 0.0, target_y: 0.0, target_z: 0.0, roll: 0.0 }
+        Self { azimuth: 25.0, elevation: 20.0, distance: 3.0, fov: 45.0, target_x: 0.0, target_y: 0.0, target_z: 0.0, roll: 0.0, shift_x: 0.0, shift_y: 0.0 }
     }
 }
 
 impl CameraSettings {
     /// Ids of the settings, in the order of [`CameraSettings::values`].
-    pub const NAMES: [&'static str; 8] = ["azimuth", "elevation", "distance", "fov", "target_x", "target_y", "target_z", "roll"];
+    pub const NAMES: [&'static str; 10] =
+        ["azimuth", "elevation", "distance", "fov", "target_x", "target_y", "target_z", "roll", "shift_x", "shift_y"];
 
-    pub fn values(&self) -> [f32; 8] {
-        [self.azimuth, self.elevation, self.distance, self.fov, self.target_x, self.target_y, self.target_z, self.roll]
+    pub fn values(&self) -> [f32; 10] {
+        [
+            self.azimuth,
+            self.elevation,
+            self.distance,
+            self.fov,
+            self.target_x,
+            self.target_y,
+            self.target_z,
+            self.roll,
+            self.shift_x,
+            self.shift_y,
+        ]
+    }
+
+    /// Settings from their [`CameraSettings::values`].
+    pub fn from_values(values: [f32; 10]) -> Self {
+        let [azimuth, elevation, distance, fov, target_x, target_y, target_z, roll, shift_x, shift_y] = values;
+        Self { azimuth, elevation, distance, fov, target_x, target_y, target_z, roll, shift_x, shift_y }
     }
 
     fn is_finite(&self) -> bool {
@@ -116,6 +144,8 @@ pub fn interpolate_settings(a: &CameraSettings, b: &CameraSettings, u: f32) -> C
         target_y: line(a.target_y, b.target_y),
         target_z: line(a.target_z, b.target_z),
         roll: angle(a.roll, b.roll, u, 180.0),
+        shift_x: line(a.shift_x, b.shift_x),
+        shift_y: line(a.shift_y, b.shift_y),
     }
 }
 

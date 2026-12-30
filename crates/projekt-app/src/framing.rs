@@ -555,6 +555,8 @@ fn short_label(param: &str) -> String {
         "distance" => projekt_i18n::t!("framing.param.distance"),
         "fov" => projekt_i18n::t!("framing.param.fov"),
         "roll" => projekt_i18n::t!("framing.param.roll"),
+        "shift_x" => projekt_i18n::t!("framing.param.shift_x"),
+        "shift_y" => projekt_i18n::t!("framing.param.shift_y"),
         "target_x" => projekt_i18n::t!("framing.param.target_x"),
         "target_y" => projekt_i18n::t!("framing.param.target_y"),
         "target_z" => projekt_i18n::t!("framing.param.target_z"),
@@ -595,8 +597,7 @@ impl Frame<'_, '_> {
                     *v = *x;
                 }
             }
-            let [azimuth, elevation, distance, fov, target_x, target_y, target_z, roll] = values;
-            s = CameraSettings { azimuth, elevation, distance, fov, target_x, target_y, target_z, roll };
+            s = CameraSettings::from_values(values);
         }
         s
     }
@@ -757,6 +758,9 @@ impl Frame<'_, '_> {
             field(ui, "distance", &mut s.distance, 0.01, camera::DISTANCE_RANGE, "");
             field(ui, "fov", &mut s.fov, 0.1, camera::FOV_RANGE, "°");
             field(ui, "roll", &mut s.roll, 0.2, (-180.0, 180.0), "°");
+            let shift = (-camera::SHIFT_LIMIT, camera::SHIFT_LIMIT);
+            field(ui, "shift_x", &mut s.shift_x, 0.002, shift, "");
+            field(ui, "shift_y", &mut s.shift_y, 0.002, shift, "");
             let t = (-camera::TARGET_LIMIT, camera::TARGET_LIMIT);
             field(ui, "target_x", &mut s.target_x, 0.01, t, "");
             field(ui, "target_y", &mut s.target_y, 0.01, t, "");
