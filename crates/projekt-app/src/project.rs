@@ -120,8 +120,7 @@ impl Project {
     /// Ctrl+S, `save_project` or the initial creation), then remembers the path for the next
     /// launch.
     pub fn write_autosave(&mut self, config: &Configuration) -> Result<(), String> {
-        write(&config.autosave(), &self.history.graph().to_json())?;
-        config.remember_path(self.path.as_deref());
+        config.write_session(&self.history.graph().to_json(), self.path.as_deref())?;
         self.revision_auto = self.history.graph().revision();
         Ok(())
     }
@@ -135,9 +134,7 @@ impl Project {
             .and_then(|f| std::fs::read_to_string(f).ok())
             .filter(|text| Graph::from_json(text).is_ok())
             .unwrap_or_else(|| Graph::new().to_json());
-        write(&config.autosave(), &saved)?;
-        config.remember_path(self.path.as_deref());
-        Ok(())
+        config.write_session(&saved, self.path.as_deref())
     }
 }
 
@@ -288,9 +285,24 @@ enum Owner {
     /// Still running: its draft is none of our business.
     Alive,
     /// Ended. Its lock is held while its draft is handled.
-    Dead(#[expect(dead_code, reason = "held, never read")] Option<std::fs::File>),
+    Dead(Option<std::fs::File>),
     /// Cannot tell: the draft is offered but never deleted.
     Unknown,
+}
+
+impl Owner {
+    /// Owner of what the lock file `lock` protects.
+    fn of(lock: &Path) -> Self {
+        match instance_lock::acquire(lock, false) {
+            Lock::Acquired(file) => Self::Dead(Some(file)),
+            Lock::Missing => Self::Dead(None),
+            Lock::Busy => Self::Alive,
+            Lock::Unknown(e) => {
+                log::warn!("lock {}: owner unknown: {e}", lock.display());
+                Self::Unknown
+            }
+        }
+    }
 }
 
 /// Automatic copies of the scenes, next to the autosave of the main project but apart from it. A
@@ -336,9 +348,11 @@ impl SceneDrafts {
             None => self.new_file(&path),
         };
         let content = DraftFile { scene: path.clone(), main: main.map(absolute), graph: graph.to_json() };
+        let created = !file.exists();
         write_draft(&file, &content)?;
         self.own = Some(OwnDraft { file, scene: path, revision: graph.revision() });
-        Ok(self.prune())
+        // The number of drafts only grows with a new file: the others are not read again before.
+        Ok(if created { self.prune() } else { None })
     }
 
     /// File of this run for the draft of the scene `path`, the lock of the run being taken first.
@@ -363,24 +377,30 @@ impl SceneDrafts {
 
     /// Who wrote the draft `file`, and are they still running?
     fn owner(&self, file: &Path) -> Owner {
-        let Some((_, run)) = file.file_stem().and_then(|s| s.to_str()).and_then(|s| s.split_once('-')) else {
-            return Owner::Unknown;
-        };
+        let Some(run) = run_of(file) else { return Owner::Unknown };
         if run == self.run {
             return Owner::Dead(None);
         }
         if run.ends_with(UNLOCKED) {
             return Owner::Unknown;
         }
-        match instance_lock::acquire(&self.lock_file(run), false) {
-            Lock::Acquired(lock) => Owner::Dead(Some(lock)),
-            Lock::Missing => Owner::Dead(None),
-            Lock::Busy => Owner::Alive,
-            Lock::Unknown(e) => {
-                log::warn!("scene draft {}: owner unknown: {e}", file.display());
-                Owner::Unknown
-            }
+        Owner::of(&self.lock_file(run))
+    }
+
+    /// The draft `file` of the ended run `owner` was removed or adopted: the lock file of that run
+    /// goes with its last draft. No run takes the lock of another one's name: nobody can hold it.
+    fn release(&self, file: &Path, owner: Owner) {
+        let (Owner::Dead(Some(lock)), Some(run)) = (owner, run_of(file)) else { return };
+        // Closed first: Windows does not remove an open file.
+        drop(lock);
+        if !self.has_drafts(run) {
+            let _ = std::fs::remove_file(self.lock_file(run));
         }
+    }
+
+    /// Does the run `run` still have a draft on disk?
+    fn has_drafts(&self, run: &str) -> bool {
+        self.files().iter().any(|f| run_of(f) == Some(run))
     }
 
     /// Removes the draft of the scene being edited (saved, or given up by the user).
@@ -412,6 +432,7 @@ impl SceneDrafts {
                 found.push(draft);
             } else if matches!(owner, Owner::Dead(_)) {
                 remove_draft(&draft.file);
+                self.release(&draft.file, owner);
             }
         }
         found
@@ -423,10 +444,11 @@ impl SceneDrafts {
     pub fn adopt(&mut self, draft: &SceneDraft) {
         let scene = absolute(&draft.scene);
         let file = self.new_file(&scene);
-        let moved = match self.owner(&draft.file) {
-            Owner::Dead(_) => std::fs::rename(&draft.file, &file).is_ok(),
-            Owner::Alive | Owner::Unknown => false,
-        };
+        let owner = self.owner(&draft.file);
+        let moved = matches!(owner, Owner::Dead(_)) && std::fs::rename(&draft.file, &file).is_ok();
+        if moved {
+            self.release(&draft.file, owner);
+        }
         // Not moved: written again at the next backup.
         let revision = if moved { draft.graph.revision() } else { u64::MAX };
         self.own = Some(OwnDraft { file, scene, revision });
@@ -437,7 +459,10 @@ impl SceneDrafts {
     /// that owner are another content, offered in turn.
     pub fn discard(&self, draft: &SceneDraft) {
         match self.owner(&draft.file) {
-            Owner::Dead(_) => remove_draft(&draft.file),
+            owner @ Owner::Dead(_) => {
+                remove_draft(&draft.file);
+                self.release(&draft.file, owner);
+            }
             Owner::Alive | Owner::Unknown => {
                 if let Err(e) = write(&declined_mark(&draft.file), &draft.content) {
                     log::warn!("scene draft {} not marked as declined: {e}", draft.file.display());
@@ -470,7 +495,10 @@ impl SceneDrafts {
             let owner = self.owner(&file);
             match read_draft(&file) {
                 _ if matches!(owner, Owner::Alive) => {}
-                Some((_, draft)) if matches!(owner, Owner::Dead(_)) && !draft.project().modified() => remove_draft(&file),
+                Some((_, draft)) if matches!(owner, Owner::Dead(_)) && !draft.project().modified() => {
+                    remove_draft(&file);
+                    self.release(&file, owner);
+                }
                 _ => kept += 1,
             }
         }
@@ -487,11 +515,15 @@ impl Drop for SceneDrafts {
         if self.lock.take().is_none() {
             return;
         }
-        let suffix = format!("-{}", self.run);
-        if !self.files().iter().any(|f| f.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with(&suffix))) {
+        if !self.has_drafts(&self.run) {
             let _ = std::fs::remove_file(self.lock_file(&self.run));
         }
     }
+}
+
+/// Run that wrote the draft `file`, according to its name.
+fn run_of(file: &Path) -> Option<&str> {
+    file.file_stem()?.to_str()?.split_once('-').map(|(_, run)| run)
 }
 
 /// Reads a draft file: the main project it was made for, and the draft. `None` if unreadable.
@@ -569,13 +601,88 @@ fn write(path: &Path, content: &str) -> Result<(), String> {
     written
 }
 
+/// Unsaved work of an ended run, kept in a `session-*.projekt` file of the configuration folder.
+pub struct SessionCopy {
+    file: PathBuf,
+    /// File of the project, if it had one: never written by the copy.
+    pub path: Option<PathBuf>,
+    graph: Graph,
+    /// Hash of the graph as written, see [`Configuration::settle_session_copy`].
+    content: String,
+}
+
+impl SessionCopy {
+    /// The project with its unsaved changes, compared with what its file holds.
+    pub fn project(&self) -> Project {
+        Project::recovered(self.graph.clone(), self.path.clone())
+    }
+
+    fn read(file: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let graph = Graph::from_json(&text).ok()?;
+        let path = std::fs::read_to_string(origin_file(file)).ok().map(PathBuf::from);
+        Some(Self { file: file.to_path_buf(), path, graph, content: format!("{:016x}", fnv1a(&text)) })
+    }
+
+    /// Who wrote the copy `file`? A copy set aside by [`Configuration::session_before`] has no lock:
+    /// its run had already ended.
+    fn owner(file: &Path) -> Owner {
+        if file.file_stem().and_then(|s| s.to_str()).is_none_or(|s| s.ends_with(UNLOCKED)) {
+            return Owner::Unknown;
+        }
+        Owner::of(&copy_lock(file))
+    }
+}
+
+/// File next to a session copy which holds the path of its project.
+fn origin_file(copy: &Path) -> PathBuf {
+    copy.with_extension("path")
+}
+
+/// Lock of the instance which writes a session copy.
+fn copy_lock(copy: &Path) -> PathBuf {
+    copy.with_extension("lock")
+}
+
+/// Writes a session copy and, next to it, the path of its project. While the path changes the copy
+/// has none: a crash at that moment never ties it to the file of another project.
+fn write_session_copy(copy: &Path, content: &str, path: Option<&Path>) -> Result<(), String> {
+    let origin = origin_file(copy);
+    let wanted = path.map(|p| absolute(p).to_string_lossy().into_owned());
+    let known = std::fs::read_to_string(&origin).ok();
+    if known == wanted {
+        return write(copy, content);
+    }
+    if known.is_some() {
+        std::fs::remove_file(&origin).map_err(|e| t!("io.write", path = origin.display(), error = e))?;
+    }
+    write(copy, content)?;
+    wanted.map_or(Ok(()), |path| write(&origin, &path))
+}
+
+/// Removes a session copy and the files next to it, then its lock, held by `lock`. Nothing else
+/// goes if the copy itself cannot be removed.
+fn remove_session_copy(copy: &Path, lock: Option<std::fs::File>) {
+    if let Err(e) = std::fs::remove_file(copy)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("session copy {} not removed: {e}", copy.display());
+        return;
+    }
+    let _ = std::fs::remove_file(origin_file(copy));
+    let _ = std::fs::remove_file(declined_mark(copy));
+    // Closed first: Windows does not remove an open file.
+    drop(lock);
+    let _ = std::fs::remove_file(copy_lock(copy));
+}
+
 /// Who the session files of the configuration folder (`autosave.projekt`, `path.txt`) belong to.
 enum Session {
     /// This instance; the lock is held once claimed (see [`Configuration::claim_session`]).
     Owned(#[expect(dead_code, reason = "held, never read")] Option<std::fs::File>),
     /// Another running instance, maybe: they are never written, and this instance keeps its
-    /// automatic copy in a file of its own.
-    Elsewhere(PathBuf),
+    /// automatic copy in a file of its own, with a lock which tells the others that it runs.
+    Elsewhere { copy: PathBuf, lock: Option<std::fs::File> },
 }
 
 /// Projekt configuration folder.
@@ -603,16 +710,80 @@ impl Configuration {
             self.session = Session::Owned(Some(file));
             return None;
         }
-        let copy = self.folder.join(format!("session-{}-{}.projekt", unix_timestamp(), std::process::id()));
+        let mut copy = self.new_session_copy("");
+        let lock = match instance_lock::acquire(&copy_lock(&copy), true) {
+            Lock::Acquired(file) => Some(file),
+            _ => {
+                log::warn!("session copy lock {} not taken", copy_lock(&copy).display());
+                copy = self.new_session_copy(UNLOCKED);
+                None
+            }
+        };
         let message = t!("project.session.other_instance", path = copy.display());
-        self.session = Session::Elsewhere(copy);
+        self.session = Session::Elsewhere { copy, lock };
         Some(message)
     }
 
+    /// Name for a new session copy, never used before.
+    fn new_session_copy(&self, suffix: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+        self.folder.join(format!("session-{}-{}-{count}{suffix}.projekt", unix_timestamp(), std::process::id()))
+    }
+
+    /// Session copies of ended runs that hold unsaved work, newest first. Those that hold nothing
+    /// more than their file are removed, those of a running instance are ignored, and an unreadable
+    /// one is left alone.
+    pub fn session_copies(&self) -> Vec<SessionCopy> {
+        let mut files: Vec<_> = std::fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with("session-") && n.ends_with(".projekt")))
+            .map(|e| (e.metadata().and_then(|m| m.modified()).ok(), e.path()))
+            .filter(|(_, file)| *file != self.autosave())
+            .collect();
+        files.sort();
+        let mut found = vec![];
+        for (_, file) in files.into_iter().rev() {
+            let owner = SessionCopy::owner(&file);
+            if matches!(owner, Owner::Alive) {
+                continue;
+            }
+            let Some(copy) = SessionCopy::read(&file) else {
+                log::warn!("session copy {} unreadable, left in place", file.display());
+                continue;
+            };
+            if std::fs::read_to_string(declined_mark(&file)).is_ok_and(|m| m == copy.content) {
+                continue;
+            }
+            if copy.project().modified() {
+                found.push(copy);
+            } else if let Owner::Dead(lock) = owner {
+                remove_session_copy(&file, lock);
+            }
+        }
+        found
+    }
+
+    /// The work of `copy` was given up by the user, or is now in the automatic copy of this
+    /// instance: it is not offered again. If its owner may still be running, the file stays with a
+    /// mark about this content.
+    pub fn settle_session_copy(&self, copy: &SessionCopy) {
+        match SessionCopy::owner(&copy.file) {
+            Owner::Dead(lock) => remove_session_copy(&copy.file, lock),
+            Owner::Alive | Owner::Unknown => {
+                if let Err(e) = write(&declined_mark(&copy.file), &copy.content) {
+                    log::warn!("session copy {} not marked as settled: {e}", copy.file.display());
+                }
+            }
+        }
+    }
+
     /// End of a run with nothing left to recover: its own copy goes. The shared one stays.
-    pub fn remove_own_session_copy(&self) {
-        if let Session::Elsewhere(copy) = &self.session {
-            let _ = std::fs::remove_file(copy);
+    pub fn remove_own_session_copy(&mut self) {
+        if let Session::Elsewhere { copy, lock } = &mut self.session {
+            remove_session_copy(copy, lock.take());
         }
     }
 
@@ -630,13 +801,20 @@ impl Configuration {
     pub fn autosave(&self) -> PathBuf {
         match &self.session {
             Session::Owned(_) => self.folder.join("autosave.projekt"),
-            Session::Elsewhere(copy) => copy.clone(),
+            Session::Elsewhere { copy, .. } => copy.clone(),
         }
     }
 
-    /// Automatic copy of the previous run.
-    fn previous_autosave(&self) -> PathBuf {
-        self.folder.join("autosave.projekt")
+    /// Writes the automatic copy of this instance and the path of its project.
+    fn write_session(&self, content: &str, path: Option<&Path>) -> Result<(), String> {
+        match &self.session {
+            Session::Owned(_) => {
+                write(&self.autosave(), content)?;
+                self.remember_path(path);
+                Ok(())
+            }
+            Session::Elsewhere { copy, .. } => write_session_copy(copy, content, path),
+        }
     }
 
     fn file_path(&self) -> PathBuf {
@@ -733,9 +911,6 @@ impl Configuration {
     }
 
     fn remember_path(&self, path: Option<&Path>) {
-        if matches!(self.session, Session::Elsewhere(_)) {
-            return;
-        }
         let f = self.file_path();
         match path {
             Some(c) => {
@@ -753,8 +928,12 @@ impl Configuration {
     /// differs from its file is [`Project::modified`], and the message says so. An unreadable
     /// autosave (format from another version, damaged file) is not overwritten: it is renamed
     /// to `autosave.invalid-<timestamp>.projekt`, the example is loaded, and the returned
-    /// message is to be shown in the status bar.
+    /// message is to be shown in the status bar. While another instance owns the session, this one
+    /// starts like a first launch.
     pub fn load_session(&self) -> (Project, Option<String>) {
+        if matches!(self.session, Session::Elsewhere { .. }) {
+            return (Project::demo(), None);
+        }
         match self.read_session() {
             Ok(None) => (Project::demo(), None),
             Ok(Some((graph, path))) => {
@@ -776,7 +955,7 @@ impl Configuration {
     /// Nothing unsaved: `opened` as is.
     pub fn session_before(&self, opened: Project) -> (Project, Option<String>) {
         // The session belongs to a running instance: nothing to recover, nothing to move.
-        if matches!(self.session, Session::Elsewhere(_)) {
+        if matches!(self.session, Session::Elsewhere { .. }) {
             return (opened, None);
         }
         let (graph, path) = match self.read_session() {
@@ -794,11 +973,11 @@ impl Configuration {
             let message = t!("project.session.recovered", path = file.display());
             return (recovered, Some(message));
         }
-        if !Project::recovered(graph.clone(), path).modified() {
+        if !Project::recovered(graph.clone(), path.clone()).modified() {
             return (opened, None);
         }
-        let copy = self.folder.join(format!("session-{}.projekt", unix_timestamp()));
-        let message = match write(&copy, &graph.to_json()) {
+        let copy = self.new_session_copy("");
+        let message = match write_session_copy(&copy, &graph.to_json(), path.as_deref()) {
             Ok(()) => {
                 // Moved, not copied: the autosave is then free to hold the document just opened.
                 let _ = std::fs::remove_file(self.autosave());
@@ -809,10 +988,10 @@ impl Configuration {
         (opened, Some(message))
     }
 
-    /// The session copy of the previous run, read. `Ok(None)` without one. An unreadable one is
+    /// The session copy of the previous run, read by the instance that owns it. `Ok(None)` without one. An unreadable one is
     /// set aside (renamed, never overwritten), and the message is the `Err`.
     fn read_session(&self) -> Result<Option<(Graph, Option<PathBuf>)>, String> {
-        let autosave = self.previous_autosave();
+        let autosave = self.autosave();
         let error = match std::fs::read_to_string(&autosave) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => e.to_string(),
@@ -824,9 +1003,6 @@ impl Configuration {
                 Err(e) => e.to_string(),
             },
         };
-        if matches!(self.session, Session::Elsewhere(_)) {
-            return Ok(None);
-        }
         let copy = self.folder.join(format!("autosave.invalid-{}.projekt", unix_timestamp()));
         Err(match std::fs::rename(&autosave, &copy) {
             Ok(()) => t!("project.session.set_aside", error = error, path = copy.display()),
@@ -1567,6 +1743,151 @@ mod tests {
         let _ = std::fs::remove_dir_all(d);
     }
 
+    /// Files `session-*` of the configuration folder whose name ends with `end`.
+    fn session_files(c: &Configuration, end: &str) -> Vec<PathBuf> {
+        let named = |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("session-") && n.ends_with(end));
+        std::fs::read_dir(c.folder()).unwrap().flatten().map(|e| e.path()).filter(named).collect()
+    }
+
+    #[test]
+    fn the_copy_of_an_ended_second_instance_is_offered_again() {
+        let d = temp_folder("session-copy-offered");
+        let (_, file, _) = unsaved_session(&d);
+        let mut first = Configuration::at(d.join("config"));
+        assert!(first.claim_session().is_none());
+        let mut second = Configuration::at(d.join("config"));
+        assert!(second.claim_session().is_some());
+        let mut p = Project::open(&file).unwrap();
+        add_color(&mut p);
+        add_color(&mut p);
+        p.write_autosave(&second).unwrap();
+        let bytes = std::fs::read(second.autosave()).unwrap();
+        assert!(first.session_copies().is_empty(), "its instance is running");
+        assert!(second.session_copies().is_empty(), "nor its own");
+        assert_eq!(std::fs::read(second.autosave()).unwrap(), bytes);
+
+        // The second instance crashes: nothing goes before an answer.
+        drop(second);
+        for _ in 0..2 {
+            let found = first.session_copies();
+            assert_eq!(found.len(), 1);
+            let recovered = found[0].project();
+            assert!(recovered.modified());
+            assert_eq!(recovered.path.as_deref(), Some(file.as_path()), "tied to its file");
+            assert_eq!(recovered.history.graph(), p.history.graph());
+            assert_eq!(std::fs::read(&found[0].file).unwrap(), bytes);
+        }
+        first.settle_session_copy(&first.session_copies()[0]);
+        assert!(session_files(&first, "").is_empty(), "the copy, its path and its lock");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), DEMO, "the user's file is intact");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_session_copy_without_a_file_or_without_work() {
+        let d = temp_folder("session-copy-untitled");
+        let file = d.join("a.projekt");
+        let mut first = Configuration::at(d.join("config"));
+        assert!(first.claim_session().is_none());
+        let mut second = Configuration::at(d.join("config"));
+        second.claim_session();
+        let mut p = Project::empty();
+        add_color(&mut p);
+        p.write_autosave(&second).unwrap();
+        // The path follows the project, both ways.
+        p.save_under(&file).unwrap();
+        p.write_autosave(&second).unwrap();
+        assert_eq!(session_files(&first, ".path").len(), 1);
+        let mut untitled = Project::empty();
+        add_color(&mut untitled);
+        untitled.write_autosave(&second).unwrap();
+        drop(second);
+        let found = first.session_copies();
+        assert_eq!(found.len(), 1);
+        assert!(found[0].path.is_none() && found[0].project().modified());
+
+        // A copy that holds what its file holds has nothing to offer.
+        write_session_copy(&found[0].file, &p.history.graph().to_json(), Some(&file)).unwrap();
+        assert!(first.session_copies().is_empty());
+        assert!(session_files(&first, "").is_empty());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_settled_copy_of_an_unknown_owner_stays_but_is_not_offered_again() {
+        let d = temp_folder("session-copy-unknown");
+        let c = Configuration::at(d.join("config"));
+        let copy = c.new_session_copy(UNLOCKED);
+        let mut p = Project::empty();
+        add_color(&mut p);
+        write_session_copy(&copy, &p.history.graph().to_json(), None).unwrap();
+        let bytes = std::fs::read(&copy).unwrap();
+        c.settle_session_copy(&c.session_copies()[0]);
+        assert!(c.session_copies().is_empty());
+        assert_eq!(std::fs::read(&copy).unwrap(), bytes, "never deleted");
+        // Its owner was running after all: its new work was never answered.
+        add_color(&mut p);
+        write_session_copy(&copy, &p.history.graph().to_json(), None).unwrap();
+        assert_eq!(c.session_copies().len(), 1);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn a_second_instance_does_not_read_the_session_of_the_first() {
+        let d = temp_folder("session-not-read");
+        unsaved_session(&d);
+        let mut first = Configuration::at(d.join("config"));
+        assert!(first.claim_session().is_none());
+        let mut second = Configuration::at(d.join("config"));
+        second.claim_session();
+        let (p, message) = second.load_session();
+        assert_eq!(p.history.graph(), Project::demo().history.graph(), "like a first launch");
+        assert!(p.path.is_none() && !p.modified() && message.is_none());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_lock_of_an_ended_run_goes_with_its_last_draft() {
+        let d = temp_folder("scene-drafts-locks");
+        let c = Configuration::at(d.join("config"));
+        let (mut current, _, main_file, scene_file) = scene_loaded(&d);
+        let locks = || {
+            let entries = std::fs::read_dir(c.folder().join("scene-drafts")).unwrap().flatten();
+            entries.filter(|e| e.path().extension().is_some_and(|x| x == "lock")).count()
+        };
+        add_color(&mut current);
+        // A run that ended with its draft on disk.
+        let crash = || SceneDrafts::new(&c).follow(Some(&current), Some(&main_file), true).unwrap();
+        crash();
+        assert_eq!(locks(), 1);
+        let next = SceneDrafts::new(&c);
+        next.discard(&next.find(Some(&main_file), None)[0]);
+        assert_eq!(locks(), 0, "given up");
+
+        crash();
+        let mut next = SceneDrafts::new(&c);
+        // Another draft of the same run keeps the lock.
+        let file = next.files()[0].clone();
+        let other = file.with_file_name(format!("0000000000000001-{}.json", run_of(&file).unwrap()));
+        std::fs::copy(&file, &other).unwrap();
+        let found = next.find(Some(&main_file), None);
+        assert_eq!(found.len(), 2);
+        next.discard(&found[0]);
+        assert_eq!(locks(), 1, "one draft left");
+        next.adopt(&found[1]);
+        assert_eq!(locks(), 1, "only the lock of the new run");
+        assert!(next.lock_file(&next.run).exists());
+        next.abandon();
+        drop(next);
+        assert_eq!(locks(), 0);
+
+        crash();
+        std::fs::write(&scene_file, current.history.graph().to_json()).unwrap();
+        assert!(SceneDrafts::new(&c).find(Some(&main_file), None).is_empty());
+        assert_eq!(locks(), 0, "nothing unsaved any more");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_write_through_a_symbolic_link_keeps_the_link() {
@@ -1598,17 +1919,15 @@ mod tests {
         let (p, message) = c.session_before(Project::open(&other).unwrap());
         assert_eq!(p.path.as_deref(), Some(other.as_path()));
         assert!(!p.modified());
-        let copies: Vec<PathBuf> = std::fs::read_dir(c.folder())
-            .unwrap()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("session-")))
-            .collect();
+        let copies = session_files(&c, ".projekt");
         assert_eq!(copies.len(), 1, "{copies:?}");
         let message = message.expect("the set aside session is reported");
         assert!(message.contains(&copies[0].display().to_string()), "{message}");
         assert_eq!(Graph::from_json(&std::fs::read_to_string(&copies[0]).unwrap()).unwrap(), draft);
         assert!(!c.autosave().exists(), "the autosave is free for the document just opened");
+        let offered = c.session_copies();
+        assert_eq!(offered.len(), 1);
+        assert_eq!(offered[0].path.as_deref(), Some(file.as_path()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), DEMO, "the user's file is intact");
         let _ = std::fs::remove_dir_all(d);
     }

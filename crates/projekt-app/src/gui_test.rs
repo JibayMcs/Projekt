@@ -24,6 +24,11 @@ pub const POSITIONS_VAR: &str = "PROJEKT_GUI_TEST_POSITIONS";
 /// per second on the error output, see docs/gui-test.md.
 pub const PROFILE_VAR: &str = "PROJEKT_PROFILE";
 
+/// Is the application driven by the visual bench?
+pub fn enabled() -> bool {
+    std::env::var(ENABLE_VAR).is_ok_and(|v| v == "1")
+}
+
 /// Averages, over one second, of the per-frame cost (milliseconds) of the stages of a frame.
 pub struct Profile {
     /// Wait for the GPU work to finish on each frame (`PROJEKT_PROFILE=gpu`) to count its cost.
