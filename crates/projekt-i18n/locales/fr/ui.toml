@@ -295,6 +295,7 @@ mcp.port_busy = "{prefix} 127.0.0.1:{port} (port occupé) : serveur MCP non dém
 mcp.start_error = "serveur MCP non démarré sur 127.0.0.1:{port} : {error}"
 project.error.no_file = "le projet n'a pas de fichier : indiquer le chemin à enregistrer"
 project.error.other_document = "enregistrement refusé : {path} est le projet principal, la scène l'écraserait"
+project.session.other_instance = "une autre instance de Projekt est ouverte : la copie automatique de cette fenêtre va dans {path}"
 project.session.recovered = "session récupérée : elle diffère de {path}, à enregistrer (ou Enregistrer sous)"
 project.session.set_aside = "session précédente illisible ({error}) : mise de côté dans {path}, exemple chargé"
 project.session.set_aside_failed = "session précédente illisible ({error}) et impossible à mettre de côté ({cause}) : exemple chargé"

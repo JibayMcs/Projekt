@@ -41,6 +41,7 @@ pub mod binding;
 pub mod master;
 pub mod midi_learn;
 pub mod mcp;
+mod instance_lock;
 pub mod journal;
 pub mod language;
 pub mod update;
