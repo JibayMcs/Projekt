@@ -13,7 +13,7 @@
 //! The surfaces of `texture.surfaces` are edited all together: see [`surfaces`] and [`surfaces_view`].
 //! The points of `channels.projector_align` are crosses over the image it drives: see [`crosses`].
 
-mod chain;
+pub(crate) mod chain;
 mod crosses;
 mod geometry;
 mod model;

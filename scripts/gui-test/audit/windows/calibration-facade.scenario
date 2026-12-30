@@ -1,0 +1,43 @@
+# Windows: surfaces placed on the photo of a facade, from the measurements of a simulated facade
+# (calibration/facade/bench.rs): proposals kept in one go, node written and undone in one step,
+# shapes drawn by hand, grid advised on the curved wall, corner outside the measurement told.
+# The photo is centered at W/2-174, H/2+34 and is H-355 high.
+project scripts/gui-test/audit/windows/facade/show.projekt
+wait 4
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+scroll W/2 H/2 20
+wait 1
+click-text Voir | 1
+wait 1
+click-text Poser les surfaces
+wait 4
+check-text 6 proposition(s) à vérifier
+click-text Tout garder
+wait 1
+click-text Fenêtre 2
+wait 1
+click-text Poser les surfaces (6)
+wait 1
+check-text 6 surface(s) écrite(s)
+key ctrl+z
+wait 1
+check-no-text surface(s) écrite(s)
+check-text Poser les surfaces (6)
+key ctrl+shift+z
+wait 1
+check-text Poser les surfaces (0)
+click-text Dessiner
+drag W/2-174-(H-355)*450/1000 H/2+34-(H-355)*35/1000 W/2-174+(H-355)*280/1000 H/2+34+(H-355)*10/1000
+wait 1.5
+scroll W/2+350 H/2+100 5
+wait 1
+check-text une grille
+drag W/2-174+(H-355)*350/1000 H/2+34-(H-355)*120/1000 W/2-174+(H-355)*600/1000 H/2+34
+wait 1.5
+check-text Coin hors de la zone mesurée
+scroll W/2+350 H/2+100 -30
+wait 1
+scroll W/2+350 H/2+100 30
+wait 1

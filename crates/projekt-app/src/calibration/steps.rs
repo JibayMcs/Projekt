@@ -502,6 +502,9 @@ impl Calibration {
                     }
                 }
                 self.back(ui, Step::Choose);
+                if self.facade.open_button(ui, self.review.as_ref().map(|r| &r.measurement)) {
+                    self.close();
+                }
             }
         }
     }
