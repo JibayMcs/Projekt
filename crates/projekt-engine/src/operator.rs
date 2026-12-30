@@ -359,6 +359,8 @@ pub struct Resources {
     pub(crate) input: InputFrame,
     /// Offline rendering (video export): the clock of [`Context::now`] is the project time.
     pub(crate) offline: bool,
+    /// Results computed in the render order, even live (snapshots, see [`Context::synchronous`]).
+    pub(crate) synchronous: bool,
     /// Instant of the project time 0 in offline rendering.
     pub(crate) origin: std::time::Instant,
     /// State of the cue list, read by the `channels.cue` nodes.
@@ -391,7 +393,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now(), cue_status: Default::default(), cue_requests: Vec::new(), depth: Default::default(), depth_provider: None }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, synchronous: false, origin: std::time::Instant::now(), cue_status: Default::default(), cue_requests: Vec::new(), depth: Default::default(), depth_provider: None }
     }
 }
 
@@ -441,6 +443,13 @@ impl<'a> Context<'a> {
     /// evaluated again once it is looked at. Always true for the other nodes.
     pub fn preview_watched(&self) -> bool {
         self.preview_watched
+    }
+
+    /// True when a result must be complete when it is read, in the render order: an offline
+    /// rendering or a snapshot (see [`crate::Engine::set_synchronous`]). Live, a slow operator may keep its
+    /// last result and compute the new one on another thread.
+    pub fn synchronous(&self) -> bool {
+        self.resources.offline || self.resources.synchronous
     }
 
     /// True during an offline rendering (video export): operators must not depend on the

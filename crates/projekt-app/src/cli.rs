@@ -398,6 +398,8 @@ fn render_with(graph: &Graph, node: Option<NodeId>, folder: Option<&Path>, frame
     let mut engine = Engine::new(h.device, h.queue);
     engine.set_project_folder(folder);
     engine.set_offline(frames.replay);
+    // Every frame of a snapshot is computed in order, as an offline render would.
+    engine.set_synchronous(true);
     let time = frames.time;
     let at = |k: u32| time - k as f32 / SNAPSHOT_FPS as f32;
     let ableton = |k: u32| {

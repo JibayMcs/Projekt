@@ -366,3 +366,167 @@ fn label(p: &Painter, area: Rect, at: Pos2, arm: f32, text: &str, color: Color32
     p.rect_filled(band, theme::RADIUS_SMALL, theme::OVERLAY);
     p.galley(band.min + vec2(theme::SPACE_XS, 0.0), galley, color);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync;
+    use projekt_graph::{Command, Graph};
+
+    /// The output window: 800 x 400 screen points, for an output of 1600 x 800 pixels.
+    fn area() -> Rect {
+        Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 400.0))
+    }
+    const SIZE: (u32, u32) = (1600, 800);
+
+    /// Three points on the model; the first two are placed on the image, the third is not.
+    const MODELS: [[f64; 3]; 3] = [[-3.0, -2.0, 0.0], [3.0, -2.0, 0.0], [0.0, 1.0, 2.0]];
+
+    fn setup(placed: &[Option<[f64; 2]>]) -> (History, NodeId) {
+        let mut h = History::new(Graph::new());
+        let n = sync::apply(&mut h, Command::AddNode { kind: points::KIND.into(), position: [0.0, 0.0], name: None }, None).unwrap().unwrap();
+        let list: Vec<AlignPoint> = placed.iter().enumerate().map(|(i, place)| AlignPoint { model: MODELS[i], place: *place, off: false }).collect();
+        points::edit(&mut h, n, None, |all| *all = list).unwrap();
+        (h, n)
+    }
+
+    /// Screen position of a normalized place of the image.
+    fn at(q: [f64; 2]) -> Pos2 {
+        let area = area();
+        pos2(area.min.x + (q[0] * f64::from(area.width())) as f32, area.min.y + (q[1] * f64::from(area.height())) as f32)
+    }
+
+    fn places(h: &History, n: NodeId) -> Vec<Option<[f64; 2]>> {
+        points::read(h.graph(), n).unwrap().iter().map(|p| p.place).collect()
+    }
+
+    fn moved(p: Pos2) -> egui::Event {
+        egui::Event::PointerMoved(p)
+    }
+
+    fn button(p: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }
+    }
+
+    fn key(key: Key) -> egui::Event {
+        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }
+    }
+
+    /// One frame of the mode on `node`, with the given input events.
+    fn frame(ctx: &egui::Context, m: &mut Mapping, h: &mut History, node: NodeId, events: Vec<egui::Event>) -> Outcome {
+        let input = egui::RawInput { events, ..Default::default() };
+        let mut out = Outcome::default();
+        let mut output = ctx.run_ui(input, |ui| m.show_crosses(ui, area(), area(), SIZE, h, node, true, &mut out));
+        output.textures_delta.clear();
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+        out
+    }
+
+    /// Pointer moved along `path` with the button held, one frame per point, then released there.
+    fn drag(ctx: &egui::Context, m: &mut Mapping, h: &mut History, node: NodeId, path: &[Pos2]) {
+        for p in path {
+            frame(ctx, m, h, node, vec![moved(*p)]);
+        }
+        let end = *path.last().unwrap();
+        frame(ctx, m, h, node, vec![moved(end), button(end, false)]);
+    }
+
+    fn select(ctx: &egui::Context, node: NodeId, ids: &[usize]) {
+        Shared::of(ctx).lock().select(node, ids.iter().copied().collect());
+    }
+
+    /// Dragging a cross is one gesture: one undo step takes the cross back to where it was.
+    #[test]
+    fn dragging_a_cross_is_one_undo_step() {
+        let ctx = egui::Context::default();
+        let (mut h, n) = setup(&[Some([0.25, 0.5]), Some([0.75, 0.5]), None]);
+        let before = places(&h, n);
+        let mut m = Mapping::default();
+        let start = at([0.25, 0.5]);
+        frame(&ctx, &mut m, &mut h, n, vec![moved(start), button(start, true)]);
+        assert!(m.crosses.is_some(), "the press takes the cross");
+        let path: Vec<Pos2> = (1..=5).map(|k| start + vec2(8.0 * k as f32, 4.0 * k as f32)).collect();
+        drag(&ctx, &mut m, &mut h, n, &path);
+        assert!(m.crosses.is_none());
+        let after = places(&h, n);
+        let [x, y] = after[0].unwrap();
+        // 40 and 20 screen points: 0.05 of the image each way.
+        assert!((x - 0.30).abs() < 1e-6 && (y - 0.55).abs() < 1e-6, "{x} {y}");
+        assert_eq!(after[1], before[1]);
+        h.undo().unwrap();
+        assert_eq!(places(&h, n), before, "one undo takes back the whole drag");
+    }
+
+    /// A click on an empty place puts the first point still to place there, and the press moves it
+    /// until the button is released: one undo step.
+    #[test]
+    fn a_click_places_the_next_point_where_it_is() {
+        let ctx = egui::Context::default();
+        let (mut h, n) = setup(&[Some([0.25, 0.5]), Some([0.75, 0.5]), None]);
+        let mut m = Mapping::default();
+        let p = at([0.5, 0.2]);
+        frame(&ctx, &mut m, &mut h, n, vec![moved(p), button(p, true)]);
+        frame(&ctx, &mut m, &mut h, n, vec![moved(p), button(p, false)]);
+        let placed = places(&h, n);
+        let [x, y] = placed[2].expect("the third point is placed at the click");
+        assert!((x - 0.5).abs() < 1e-3 && (y - 0.2).abs() < 1e-3, "{x} {y}");
+        assert_eq!(placed[0..2], [Some([0.25, 0.5]), Some([0.75, 0.5])]);
+        assert_eq!(Shared::of(&ctx).lock().selected(n, 3), BTreeSet::from([2]));
+        h.undo().unwrap();
+        assert_eq!(places(&h, n)[2], None, "one undo removes the placement");
+    }
+
+    /// Arrows held in a row are one undo step: each one moves one output pixel.
+    #[test]
+    fn a_burst_of_arrows_is_one_undo_step() {
+        let ctx = egui::Context::default();
+        let (mut h, n) = setup(&[Some([0.25, 0.5]), Some([0.75, 0.5]), None]);
+        select(&ctx, n, &[1]);
+        let before = places(&h, n);
+        let mut m = Mapping::default();
+        for _ in 0..3 {
+            frame(&ctx, &mut m, &mut h, n, vec![key(Key::ArrowRight)]);
+        }
+        let [x, _] = places(&h, n)[1].unwrap();
+        assert!((x - (0.75 + 3.0 / 1600.0)).abs() < 1e-9, "{x}");
+        assert_eq!(places(&h, n)[0], before[0]);
+        h.undo().unwrap();
+        assert_eq!(places(&h, n), before, "the burst is one step");
+    }
+
+    /// Delete removes the selected points; undo brings them back.
+    #[test]
+    fn delete_removes_the_selected_points_and_undo_brings_them_back() {
+        let ctx = egui::Context::default();
+        let (mut h, n) = setup(&[Some([0.25, 0.5]), Some([0.75, 0.5]), None]);
+        let before = places(&h, n);
+        select(&ctx, n, &[1]);
+        let mut m = Mapping::default();
+        frame(&ctx, &mut m, &mut h, n, vec![key(Key::Delete)]);
+        let models: Vec<[f64; 3]> = points::read(h.graph(), n).unwrap().iter().map(|p| p.model).collect();
+        assert_eq!(models, vec![MODELS[0], MODELS[2]]);
+        h.undo().unwrap();
+        assert_eq!(places(&h, n), before);
+    }
+
+    /// A list changed during a drag (here a point before the dragged one is removed) is never
+    /// overwritten: the dragged cross is not moved again, and the point now at its index is kept.
+    #[test]
+    fn a_list_changed_during_a_drag_is_not_overwritten() {
+        let ctx = egui::Context::default();
+        let (mut h, n) = setup(&[Some([0.25, 0.5]), Some([0.5, 0.5]), Some([0.75, 0.5])]);
+        let mut m = Mapping::default();
+        let start = at([0.5, 0.5]);
+        frame(&ctx, &mut m, &mut h, n, vec![moved(start), button(start, true)]);
+        frame(&ctx, &mut m, &mut h, n, vec![moved(start + vec2(20.0, 0.0))]);
+        // Another writer removes the first point while the button is held.
+        let list = points::read(h.graph(), n).unwrap();
+        points::edit(&mut h, n, None, points::without(&list, BTreeSet::from([0]))).unwrap();
+        let during = places(&h, n);
+        assert_eq!(during.len(), 2);
+        drag(&ctx, &mut m, &mut h, n, &[start + vec2(60.0, 0.0), start + vec2(90.0, 30.0)]);
+        assert_eq!(places(&h, n), during, "the list as the other writer left it");
+        let models: Vec<[f64; 3]> = points::read(h.graph(), n).unwrap().iter().map(|p| p.model).collect();
+        assert_eq!(models, vec![MODELS[1], MODELS[2]]);
+    }
+}
