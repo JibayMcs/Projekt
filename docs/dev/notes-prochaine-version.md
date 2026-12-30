@@ -23,6 +23,7 @@ Cette version ajoute les expressions sur les réglages, les simulations et les p
 ### Corrections
 - **Fermer Projekt** avec des modifications non enregistrées pose maintenant la question : Enregistrer, Ne pas enregistrer ou Annuler. Elle nomme le projet et la scène concernés, et la fenêtre reste ouverte si l'enregistrement échoue.
 - **Ce que vous êtes en train de taper** (code, note, nom de nœud) est pris en compte avant d'enregistrer, de fermer ou de changer de projet.
+- **Notes et cadres** : fermer la fenêtre de modification par la croix ou Échap garde votre texte. Ctrl+Z revient en arrière, **Annuler** abandonne.
 - **Après un arrêt brutal**, le travail non enregistré est rechargé et signalé comme tel, sans toucher à votre fichier. Le travail d'un autre projet ou d'une seconde fenêtre est mis de côté et proposé à la reprise.
 - **Scènes** : leurs modifications sont copiées à part et proposées à la reprise après un arrêt brutal. Une scène ne peut plus écraser le projet principal, et une scène demandée par un projet n'arrive plus dans le suivant.
 - **Plusieurs fenêtres de Projekt** ne s'écrasent plus leur copie automatique.
@@ -50,6 +51,7 @@ This version adds expressions on settings, simulations and 3D particles on the g
 ### Fixes
 - **Closing Projekt** with unsaved changes now asks: Save, Don't save or Cancel. The question names the project and the scene concerned, and the window stays open if the save fails.
 - **What you are still typing** (code, note, node name) is taken into account before saving, closing or switching projects.
+- **Notes and frames**: closing the edit window with its cross or Escape keeps your text. Ctrl+Z takes it back, **Cancel** drops it.
 - **After an abrupt stop**, unsaved work is reloaded and reported as such, without touching your file. Work from another project or from a second window is set aside and offered back.
 - **Scenes**: their changes are copied aside and offered back after an abrupt stop. A scene can no longer overwrite the main project, and a scene requested by one project no longer lands in the next one.
 - **Several Projekt windows** no longer overwrite each other's automatic copy.

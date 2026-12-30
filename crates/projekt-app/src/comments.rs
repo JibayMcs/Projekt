@@ -72,6 +72,14 @@ impl CommentsState {
         Ok(())
     }
 
+    /// Cross or Escape of the edit window: keeps what was typed (undo takes it back), "Annuler" is
+    /// the way to drop it. The window stays open if the text could not be written.
+    fn close(&mut self, h: &mut History) -> Result<(), String> {
+        self.commit(h)?;
+        self.edit = None;
+        Ok(())
+    }
+
     /// "Annuler" of the edit window: takes back what a save or a refused closing committed
     /// meanwhile (one undo step), unless it was changed elsewhere since.
     fn cancel(&mut self, h: &mut History) -> Result<(), String> {
@@ -351,12 +359,7 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
     } else if undo {
         state.cancel(h)
     } else {
-        // Closed by its cross or Escape: what was typed since the last commit is dropped, what is
-        // already saved stays.
-        if shown.closed {
-            state.edit = None;
-        }
-        Ok(())
+        if shown.closed { state.close(h) } else { Ok(()) }
     };
     result.err().into_iter().collect()
 }
@@ -400,6 +403,17 @@ mod tests {
         assert!(state.edit.is_none());
         h.undo().unwrap();
         assert_eq!(text(&h, id), "typed", "taking it back is one undo step");
+    }
+
+    #[test]
+    fn closing_keeps_what_was_typed_in_one_undo_step() {
+        let (mut h, mut state, id) = note();
+        state.edit.as_mut().unwrap().text = "typed".into();
+        state.close(&mut h).unwrap();
+        assert!(state.edit.is_none());
+        assert_eq!(text(&h, id), "typed");
+        h.undo().unwrap();
+        assert_eq!(text(&h, id), "before");
     }
 
     #[test]

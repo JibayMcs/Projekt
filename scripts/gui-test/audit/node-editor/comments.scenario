@@ -20,6 +20,19 @@ check-text Appliquer
 key Escape
 wait 1
 check-no-text Modifier la note
+# Escape keeps what was typed.
+double-click-text MIDI Learn
+wait-text Modifier la note
+click-text MIDI Learn | 2
+key ctrl+Home
+type KEPT 
+key Escape
+wait 1
+check-no-text Modifier la note
+check-text KEPT
+key ctrl+z
+wait 1
+check-no-text KEPT
 double-click-text Scène
 wait-text Modifier le cadre
 check-text Nom du cadre
