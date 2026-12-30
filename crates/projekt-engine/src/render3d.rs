@@ -159,6 +159,9 @@ pub struct Render3dConfig {
     pub bindings: Vec<BindingKind>,
     /// Additive blending (color and alpha added to the target) instead of overwriting.
     pub additive: bool,
+    /// With `additive`: the alpha is composited over the one of the target instead of being added
+    /// to it, so that it stays at most 1.
+    pub alpha_over: bool,
     /// Number of samples of the target (1 or 4): the pipeline must match the pass.
     pub samples: u32,
     /// Writing to the depth buffer (false for a background).
@@ -189,6 +192,7 @@ impl Render3dConfig {
             layouts: Vec::new(),
             bindings: Vec::new(),
             additive: false,
+            alpha_over: false,
             samples: 1,
             depth_write: true,
             comparison: wgpu::CompareFunction::Less,
@@ -270,13 +274,13 @@ impl Render3dPipeline {
             .zip(&attributes)
             .map(|(d, a)| Some(wgpu::VertexBufferLayout { array_stride: d.stride, step_mode: d.step, attributes: a }))
             .collect();
-        let blend = |dst_factor| {
-            let component = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
-            wgpu::BlendState { color: component, alpha: component }
-        };
+        let component = |dst_factor| wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
+        let blend = |dst_factor| wgpu::BlendState { color: component(dst_factor), alpha: component(dst_factor) };
         let target = Some(wgpu::ColorTargetState {
             format: config.format,
-            blend: if config.additive {
+            blend: if config.additive && config.alpha_over {
+                Some(wgpu::BlendState { color: component(wgpu::BlendFactor::One), alpha: component(wgpu::BlendFactor::OneMinusSrcAlpha) })
+            } else if config.additive {
                 Some(blend(wgpu::BlendFactor::One))
             } else if config.premultiplied {
                 Some(blend(wgpu::BlendFactor::OneMinusSrcAlpha))

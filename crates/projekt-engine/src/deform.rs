@@ -766,6 +766,7 @@ fn restyled(g: &Geometry, mesh: Rc<Mesh>, splats: Option<Rc<crate::splats::Splat
     out.light = g.light;
     out.shape = g.shape.clone();
     out.splats = splats;
+    out.particles = g.particles.clone();
     out
 }
 
