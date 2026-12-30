@@ -6,10 +6,29 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 
+/// A lock held by this instance, released when dropped.
+#[derive(Debug)]
+pub struct Held(#[cfg_attr(not(unix), expect(dead_code, reason = "held, never read"))] File);
+
+impl Drop for Held {
+    /// Closing the file is not enough: the lock lasts as long as any copy of the descriptor, and a
+    /// child process being started holds one until it runs its program.
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd;
+            // SAFETY: the descriptor belongs to the file of this guard, still open here.
+            if unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) } != 0 {
+                log::warn!("instance lock not released: {}", io::Error::last_os_error());
+            }
+        }
+    }
+}
+
 /// State of a lock file seen by someone who wants it.
 pub enum Lock {
-    /// Taken: nobody else holds it as long as the file stays open.
-    Acquired(File),
+    /// Taken: nobody else holds it until the guard is dropped.
+    Acquired(Held),
     /// Held by a running instance.
     Busy,
     /// No lock file: nobody ever took it.
@@ -43,5 +62,23 @@ pub fn acquire(path: &Path, create: bool) -> Lock {
             return if e.kind() == io::ErrorKind::WouldBlock { Lock::Busy } else { Lock::Unknown(e) };
         }
     }
-    Lock::Acquired(file)
+    Lock::Acquired(Held(file))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dropped_lock_is_free_even_with_a_copy_of_its_descriptor() {
+        let path = std::env::temp_dir().join(format!("projekt-instance-lock-{}", std::process::id()));
+        let Lock::Acquired(held) = acquire(&path, true) else { panic!("not taken") };
+        // What a child process holds between its creation and the start of its program.
+        let copy = held.0.try_clone().unwrap();
+        assert!(matches!(acquire(&path, false), Lock::Busy));
+        drop(held);
+        assert!(matches!(acquire(&path, false), Lock::Acquired(_)));
+        drop(copy);
+        let _ = std::fs::remove_file(path);
+    }
 }

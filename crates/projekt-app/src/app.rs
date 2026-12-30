@@ -14,7 +14,7 @@ use egui::{
 use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
 use projekt_graph::arrange;
-use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, PathKind, ParamValue, PortType, registry, resolution};
+use projekt_graph::{ParamKind, Ableton, Command, CommentKind, Graph, NodeId, ParamDef, PathKind, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod ui;
@@ -39,6 +39,7 @@ use crate::screens::{self, Screen};
 use crate::gui_test;
 use crate::gpu;
 use crate::binding;
+use crate::expression_field;
 use crate::mcp::{self, McpHost, Mcp};
 use crate::layout::Layout;
 use crate::preview_modes::{self, FirstImages, PERIOD_PREVIEWS, PreviewMode, PreviewSettings, Situation};
@@ -376,6 +377,8 @@ pub struct App {
     projectors: crate::projectors::ProjectorsDialog,
     /// Name being typed in the panel (node, text), applied on focus loss.
     renaming: Option<(NodeId, String)>,
+    /// Expressions being typed in the parameters panel.
+    expressions: expression_field::Drafts,
     /// Frame everything as soon as the editor is displayed (at launch, after a level change).
     frame_all: bool,
     /// Automatic framing in progress: editor area used and remaining frames. While the
@@ -701,6 +704,7 @@ impl App {
             component_dialog: None,
             projectors: Default::default(),
             renaming: None,
+            expressions: Default::default(),
             frame_all: true,
             framing_auto: None,
             last_backup: Instant::now(),
@@ -788,6 +792,7 @@ impl App {
         if let Err(e) = self.comments.commit(&mut self.project.history) {
             self.report(e);
         }
+        self.expressions.commit(&mut self.project.history);
     }
 
     /// The main window is asked to close (its button, Ctrl+Q): with unsaved changes it stays open
@@ -1163,6 +1168,7 @@ impl App {
         self.dialog.take_if(|d| !d.open);
         self.component_dialog = None;
         self.renaming = None;
+        self.expressions = Default::default();
     }
 
     /// Performs the project replacement.
@@ -3210,8 +3216,9 @@ impl App {
         if let Some(i) = self.engine.info(n) {
             ui.add(egui::Label::new(egui::RichText::new(i).color(theme::TEXT_SOFT)).wrap());
         }
-        if let Some(a) = self.engine.warning(n) {
-            diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), a, theme::WARNING, theme::WARNING);
+        // The errors of the expressions are under their setting.
+        if let Some(a) = self.engine.warning(n).and_then(|a| expression_field::other_warnings(a, &node, &self.engine)) {
+            diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), &a, theme::WARNING, theme::WARNING);
         }
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
@@ -3223,11 +3230,13 @@ impl App {
             .and_then(|c| self.project.history.graph().node(c))
             .map(|c| c.exposed.iter().filter(|(_, e)| e.node == n).map(|(name, e)| (e.param.clone(), name.clone())).collect())
             .unwrap_or_default();
-        // The action column: the link to a channel when the node has a bindable setting, and
-        // the exposure when it sits in a component. Every setting reserves it, so that the value
-        // column lines up.
-        let link_column = def.params.iter().any(|p| !p.hidden && binding::is_bindable(p));
+        // The action column: what drives the setting (channel, expression) when the node has a
+        // setting that can be driven, and the exposure when it sits in a component. Every setting
+        // reserves it, so that the value column lines up.
+        let offers = |p: &ParamDef| binding::is_bindable(p) || offers_expression(def, p) || binding::has_expression(&node, &p.id);
+        let link_column = def.params.iter().any(|p| !p.hidden && offers(p));
         let count = usize::from(link_column) + usize::from(parent.is_some());
+        let sources = self.expressions.concerns(n).then(|| expression_field::sources(self.project.history.graph(), &self.engine, n)).unwrap_or_default();
         theme::scroll_list(ui, ("params", n.0), |ui| {
             let fixed = node.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
@@ -3242,7 +3251,7 @@ impl App {
                 if params.is_empty() {
                     continue;
                 }
-                theme::section(ui, ui.make_persistent_id(("group", n.0, group)), &group_title(group), group != "resolution", |ui| {
+                theme::section(ui, ui.make_persistent_id(("group", n.0, group)), &group_title(group), group != "resolution" || params.iter().any(|p| binding::has_expression(&node, &p.id)), |ui| {
                 for p in params {
                     if p.id == resolution::PARAM_RESOLUTION
                         && let Some((l, h)) = self.engine.size(n)
@@ -3272,7 +3281,7 @@ impl App {
                         self.editor_code(ui, n, language);
                         continue;
                     }
-                    if node.kind == "output.screen" && p.id == "screen" {
+                    if node.kind == "output.screen" && p.id == "screen" && !binding::has_expression(&node, &p.id) {
                         label_param(ui, &p.label, false, ui.available_width());
                         let screens = &self.screens;
                         let screen = self.screen_of(n);
@@ -3298,7 +3307,7 @@ impl App {
                         ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
-                    if node.kind == "texture.feedback" && p.id == "target" {
+                    if node.kind == "texture.feedback" && p.id == "target" && !binding::has_expression(&node, &p.id) {
                         let list: Vec<(NodeId, String)> = self
                             .project
                             .history
@@ -3332,11 +3341,15 @@ impl App {
                         ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
-                    let bound = binding::is_bound(&node.bindings, &p.id);
+                    let bound = binding::is_driven(&node, &p.id);
                     let status_lines = binding::status_lines(self.project.history.graph(), n, p);
-                    let waiting = binding::waiting(&self.midi_learn, &node.bindings, n, p);
+                    let waiting = binding::waiting(&self.midi_learn, &node, n, p);
                     let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &status_lines, waiting);
                     let bindable = binding::is_bindable(p);
+                    let offered = offers(p);
+                    let expressible = expression_field::accepts(def, p);
+                    let mut typing = ExpressionTyping::new(self.project.history.graph(), &self.engine, &self.expressions, n, p, &current);
+                    let mut edit = None;
                     let exposed = exposes.get(&p.id).cloned();
                     let audio_source = node.kind == "audio.analysis" && p.id == "device";
                     let ableton = if audio_source {
@@ -3347,10 +3360,10 @@ impl App {
                     let (history, engine, learn, gesture) = (&mut self.project.history, &self.engine, &mut self.midi_learn, self.gesture);
                     let mut draw_actions = |ui: &mut egui::Ui| {
                         if link_column {
-                            if bindable {
-                                if let Some(e) = binding::action(ui, history, engine, n, p, gesture, learn) {
-                                    errors.push(e);
-                                }
+                            if offered {
+                                let done = binding::action(ui, history, engine, n, p, expressible, gesture, learn);
+                                errors.extend(done.error);
+                                edit = done.edit.or(edit.take());
                             } else {
                                 theme::param_action_slot(ui);
                             }
@@ -3374,7 +3387,10 @@ impl App {
                         }
                     };
                     let mut actions = Actions { count, draw: &mut draw_actions };
-                    let new = if audio_source {
+                    let new = if let Some(whole) = typing.whole.clone() {
+                        ui.push_id((n.0, &p.id), |ui| typing.whole_row(ui, &mut self.expressions, p, &whole, &sources, &mut actions, &mut status));
+                        None
+                    } else if audio_source {
                         let current = match &current {
                             ParamValue::Text(t) => t.clone(),
                             _ => String::new(),
@@ -3452,12 +3468,18 @@ impl App {
                     } else {
                         let mut request = false;
                         // Its own ids: the text being typed in a field never moves to another node.
-                        let r = ui.push_id((n.0, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
+                        let shown = typing.shown(p, &current).clone();
+                        let mut row = Row { enabled: !bound || typing.partial(p), actions: &mut actions, status: &mut status, browse: &mut request, typing: Some((&mut typing, &mut self.expressions, &sources)) };
+                        let r = ui.push_id((n.0, &p.id), |ui| widget_param(ui, p, &shown, &mut row)).inner;
                         if request && let Some(kind) = &p.path {
                             browse = Some((p.id.clone(), kind.clone()));
                         }
                         r
                     };
+                    if let Some((key, text)) = edit {
+                        self.expressions.open(ui.ctx(), n, &key, text, false);
+                    }
+                    typing.finish(ui.ctx(), &mut self.expressions, &mut self.project.history, n, p, expressible);
                     if let Some(mut new) = new {
                         relativize_value(p, &mut new, self.engine.project_folder());
                         if let Err(e) = sync::set_param(&mut self.project.history, n, &p.id, new, self.gesture) {
@@ -3581,7 +3603,8 @@ impl App {
                                     [(key, _)] => Some(key.clone()),
                                     _ => None,
                                 };
-                                self.channel_menu = Some(ChannelMenu { node: row.node, keys, key, source: drag.node, channels, pos });
+                                let channel = key.as_ref().and(channels.first()).filter(|_| channels.len() == 1).cloned();
+                                self.channel_menu = Some(ChannelMenu { node: row.node, keys, key, source: drag.node, channels, channel, pos });
                             }
                             Err(e) => self.report(e),
                         }
@@ -3590,10 +3613,13 @@ impl App {
             }
         }
         let Some(menu) = self.channel_menu.clone() else { return };
-        let mut key = menu.key.clone();
-        let mut chosen = None;
-        let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+        let (mut key, mut channel) = (menu.key.clone(), menu.channel.clone());
+        // An expression is never replaced without asking: once the key and the channel are known,
+        // the menu shows what would be lost.
+        let expression_of = |key: &Option<String>| self.project.history.graph().node(menu.node)?.expressions.get(key.as_ref()?).map(|e| e.text.clone());
+        let (mut replace, mut cancel) = (false, false);
+        let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).constrain_to(theme::work_area(ctx)).show(ctx, |ui| {
+            theme::frame_popup().show(ui, |ui| {
                 if key.is_none() {
                     // First the component of a colour (R, G, B, A or all of them).
                     ui.weak(projekt_i18n::t!("binding.drop.choose_component"));
@@ -3601,33 +3627,41 @@ impl App {
                         if ui.button(label).clicked() {
                             key = Some(k.clone());
                             if let [only] = menu.channels.as_slice() {
-                                chosen = Some(only.clone());
+                                channel = Some(only.clone());
                             }
                         }
                     }
-                } else {
+                } else if channel.is_none() {
                     ui.weak(projekt_i18n::t!("binding.drop.choose"));
                     for c in &menu.channels {
                         if ui.button(c).clicked() {
-                            chosen = Some(c.clone());
+                            channel = Some(c.clone());
                         }
                     }
+                } else if let Some(text) = expression_of(&key) {
+                    ui.set_max_width(theme::BINDING_POPUP_WIDTH);
+                    ui.label(projekt_i18n::t!("expression.replace.question"));
+                    ui.add(egui::Label::new(egui::RichText::new(text).monospace().color(theme::MODULATION)).wrap());
+                    ui.horizontal(|ui| {
+                        cancel = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
+                        replace = ui.button(projekt_i18n::t!("expression.replace.confirm")).clicked();
+                    });
                 }
             });
         });
         let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let closing = chosen.is_some() || outside || escape;
-        if let (Some(channel), Some(key)) = (chosen, &key) {
-            let cmd = binding::bind_command(menu.node, key, menu.source, &channel);
+        let ready = channel.is_some() && key.is_some() && (replace || expression_of(&key).is_none());
+        if ready && let (Some(channel), Some(key)) = (&channel, &key) {
+            let cmd = binding::bind_command(menu.node, key, menu.source, channel);
             if let Err(e) = apply(&mut self.project.history, cmd, None) {
                 self.report(e);
             }
         }
-        if closing {
+        if ready || cancel || outside || escape {
             self.channel_menu = None;
         } else if let Some(m) = &mut self.channel_menu {
-            m.key = key;
+            (m.key, m.channel) = (key, channel);
         }
     }
 
@@ -3799,7 +3833,7 @@ impl App {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
-                    let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
+                    let bound = nodes.iter().any(|n| binding::is_driven(n, &p.id));
                     let mut notes: Vec<String> = Vec::new();
                     if bound {
                         notes.push(projekt_i18n::t!("panel.params.multi.bound"));
@@ -3814,7 +3848,8 @@ impl App {
                     };
                     let mut request = false;
                     let mut actions = Actions { count: 0, draw: &mut no_action };
-                    let new = ui.push_id((ids, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
+                    let mut row = Row { enabled: !bound, actions: &mut actions, status: &mut status, browse: &mut request, typing: None };
+                    let new = ui.push_id((ids, &p.id), |ui| widget_param(ui, p, &current, &mut row)).inner;
                     // The dialog offers what the first node accepts.
                     if request && let Some(kind) = &p.path {
                         browse = Some((p.id.clone(), kind.clone()));
@@ -3909,7 +3944,11 @@ impl App {
                 for (name, node, pd) in &exposes {
                     let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
                     let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
-                    let bound = binding::is_bound(&inner_node.bindings, &pd.id);
+                    let bound = binding::is_driven(inner_node, &pd.id);
+                    let expressible = registry().get(&inner_node.kind).is_some_and(|def| expression_field::accepts(def, pd));
+                    let graph = self.project.history.graph();
+                    let mut typing = ExpressionTyping::new(graph, &self.engine, &self.expressions, *node, pd, &current);
+                    let sources = if self.expressions.concerns(*node) { expression_field::sources(graph, &self.engine, *node) } else { Vec::new() };
                     let lines = binding::status_lines(self.project.history.graph(), *node, pd);
                     let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &lines, false);
                     let mut displayed = pd.clone();
@@ -3921,7 +3960,24 @@ impl App {
                     };
                     let mut row_actions = Actions { count: 1, draw: &mut draw };
                     let mut request = false;
-                    let new = ui.push_id((node.0, &pd.id), |ui| widget_param(ui, &displayed, &current, !bound, &mut row_actions, &mut status, &mut request)).inner;
+                    let new = ui
+                        .push_id((node.0, &pd.id), |ui| {
+                            if let Some(whole) = typing.whole.clone() {
+                                typing.whole_row(ui, &mut self.expressions, &displayed, &whole, &sources, &mut row_actions, &mut status);
+                                return None;
+                            }
+                            let shown = typing.shown(pd, &current).clone();
+                            let mut row = Row {
+                                enabled: !bound || typing.partial(pd),
+                                actions: &mut row_actions,
+                                status: &mut status,
+                                browse: &mut request,
+                                typing: Some((&mut typing, &mut self.expressions, &sources)),
+                            };
+                            widget_param(ui, &displayed, &shown, &mut row)
+                        })
+                        .inner;
+                    typing.finish(ui.ctx(), &mut self.expressions, &mut self.project.history, *node, pd, expressible);
                     if let Some(mut v) = new {
                         relativize_value(pd, &mut v, self.engine.project_folder());
                         if let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture) {
@@ -4458,13 +4514,16 @@ impl eframe::App for App {
         // MIDI Learn: the control that moved binds the setting waiting for it; "Forget MIDI" unbinds.
         // A control heard while the performance view is shown (learn armed before F10) is not bound.
         if let Some((heard, Some(target))) = self.midi_learn.poll() {
+            let replaced = self.project.history.graph().node(target.0).is_some_and(|n| n.expressions.contains_key(&target.1));
             let bound = if self.performance.learning_allowed() {
                 crate::midi_learn::finish(&mut self.project.history, &target, &heard)
             } else {
                 Err(projekt_i18n::t!("midi_learn.locked").to_string())
             };
-            if let Err(e) = bound {
-                self.report(e);
+            match bound {
+                Err(e) => self.report(e),
+                Ok(()) if replaced => self.notify(Level::Info, projekt_i18n::t!("midi_learn.replaced_expression")),
+                Ok(()) => {}
             }
         }
         if let Some((node, param)) = binding::take_forget(&ctx)
@@ -4807,6 +4866,7 @@ impl eframe::App for App {
         self.state_empty(&ctx);
         self.menu_fil(&ctx);
         self.channel_drop(&ctx);
+        self.expressions.settle(&mut self.project.history, ctx.cumulative_pass_nr());
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
@@ -5086,6 +5146,8 @@ struct ChannelMenu {
     key: Option<String>,
     source: NodeId,
     channels: Vec<String>,
+    /// Channel chosen: what is left to confirm is the replacement of an expression.
+    channel: Option<String>,
     pos: egui::Pos2,
 }
 
@@ -5196,22 +5258,63 @@ fn unit_suffix(unit: Option<&str>) -> String {
 
 /// Precise numeric field of a parameter: typed with the keyboard or dragged (Shift: 10 times
 /// finer), with the decimals of [`decimals`].
-fn drag_float(value: &mut f32, range: Option<(f32, f32)>) -> egui::DragValue<'_> {
+fn drag_float<'a>(value: &'a mut f32, range: Option<(f32, f32)>, formula: &'a Formula) -> egui::DragValue<'a> {
     let d = decimals(*value);
-    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d);
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d).custom_parser(|t| number_or_formula(t, formula));
     match range {
         Some((a, b)) => field.range(a..=b),
         None => field,
     }
 }
 
-/// Numeric fields of equal width across `width` (Vec2, Vec3, points).
+/// Text typed after a leading `=` in a numeric field: the start of an expression.
+type Formula = std::cell::RefCell<Option<String>>;
+
+/// Reads the text typed in a numeric field: a number (spaces ignored, typographic minus
+/// accepted, like egui), or, after a leading `=`, an expression noted in `formula`.
+fn number_or_formula(text: &str, formula: &Formula) -> Option<f64> {
+    if let Some(start) = text.trim_start().strip_prefix('=') {
+        *formula.borrow_mut() = Some(start.trim_start().to_string());
+        return None;
+    }
+    let number: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '\u{2212}' { '-' } else { c }).collect();
+    number.parse().ok()
+}
+
+/// Fields of a vector: the components computed by an expression only show their value. Returns
+/// true if an entered one changed; a component given a formula notes it in `typing`.
+fn fields_vector(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>, width: f32, typing: Option<&mut ExpressionTyping>) -> bool {
+    let Some(typing) = typing else { return fields_numeric(ui, values, range, width) };
+    let n = values.len() as f32;
+    let field = ((width - theme::PARAM_GAP * (n - 1.0)) / n).max(theme::SPACE_2XL);
+    let mut changed = false;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        for (i, value) in values.iter_mut().enumerate() {
+            let driven = typing.components.iter().any(|v| v.component.is_some_and(|(c, _)| c == i));
+            let formula = Formula::default();
+            let mut shown = if driven { typing.live.as_ref().and_then(|v| binding::component(v, i)).map_or(*value, |v| (v * 100.0).round() / 100.0) } else { *value };
+            let edited = ui.add_enabled_ui(!driven, |ui| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(&mut shown, range, &formula)).changed()).inner;
+            if edited && !driven {
+                *value = shown;
+                changed = true;
+            }
+            if let Some(text) = formula.into_inner() {
+                typing.started = Some((Some(i), text));
+            }
+        }
+    });
+    changed
+}
+
+/// Numeric fields of equal width across `width` (points, vectors of several nodes).
 fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>, width: f32) -> bool {
     let n = values.len() as f32;
     let field = ((width - theme::PARAM_GAP * (n - 1.0)) / n).max(theme::SPACE_2XL);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
-        values.iter_mut().map(|c| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(c, range)).changed()).fold(false, |a, b| a | b)
+        let ignored = Formula::default();
+        values.iter_mut().map(|c| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(c, range, &ignored)).changed()).fold(false, |a, b| a | b)
     })
     .inner
 }
@@ -5382,6 +5485,193 @@ fn inline_line(
     changed
 }
 
+/// What surrounds the control of a setting (see [`widget_param`]).
+struct Row<'a, 'b> {
+    /// False when something else gives the value (its own value is then not edited).
+    enabled: bool,
+    actions: &'a mut Actions<'b>,
+    /// Drawn under the label line (the binding of the setting).
+    status: &'a mut dyn FnMut(&mut egui::Ui),
+    /// Becomes true if the user asks for the "Browse..." dialog (paths).
+    browse: &'a mut bool,
+    /// Expressions of the setting, with what their fields need. `None`: several nodes.
+    typing: Option<(&'a mut ExpressionTyping, &'a mut expression_field::Drafts, &'a [expression_field::Source])>,
+}
+
+/// True if the button of the setting offers an expression though no channel can drive it: a
+/// check box, a list, a plain text. A path, a code or the keys of a curve have their own editor.
+fn offers_expression(def: &projekt_graph::NodeKindDef, p: &ParamDef) -> bool {
+    let own_editor = p.path.is_some()
+        || matches!(p.id.as_str(), "keys" | "code")
+        || def.id == "audio.analysis" && p.id == "device"
+        || crate::export_window::has_button(&def.id, &p.id)
+        || crate::share_input::has_list(&def.id, &p.id)
+        || crate::camera_input::has_list(&def.id, &p.id);
+    expression_field::accepts(def, p) && !own_editor && (matches!(p.type_, ParamKind::Bool | ParamKind::Text) || !p.choices.is_empty())
+}
+
+/// Expressions of one setting while its row is drawn, and what the user did with them.
+struct ExpressionTyping {
+    node: NodeId,
+    /// Expression of the whole setting: it takes the place of the control.
+    whole: Option<expression_field::KeyView>,
+    components: Vec<expression_field::KeyView>,
+    /// Current value of the setting, when an expression computes some of it.
+    live: Option<ParamValue>,
+    /// Expression started with `=`: component of the field, and what follows the sign.
+    started: Option<(Option<usize>, String)>,
+    ended: Vec<(String, expression_field::End)>,
+}
+
+impl ExpressionTyping {
+    fn new(g: &Graph, engine: &Engine, drafts: &expression_field::Drafts, node: NodeId, p: &ParamDef, entered: &ParamValue) -> Self {
+        let mut views = drafts.views(g, engine, node, p);
+        let live = (!views.is_empty()).then(|| engine.bound_value(node, &p.id).unwrap_or(entered).clone());
+        let whole = views.first().is_some_and(|v| v.component.is_none()).then(|| views.remove(0));
+        Self { node, whole, components: views, live, started: None, ended: Vec::new() }
+    }
+
+    /// True if only components of a vector are computed: the others are still entered.
+    fn partial(&self, p: &ParamDef) -> bool {
+        matches!(p.type_, ParamKind::Vec2 | ParamKind::Vec3) && self.whole.is_none() && !self.components.is_empty()
+    }
+
+    /// Value the control shows: the current one for a colour with a computed component (its
+    /// swatch is not edited then); a vector shows it field by field.
+    fn shown<'a>(&'a self, p: &ParamDef, entered: &'a ParamValue) -> &'a ParamValue {
+        match &self.live {
+            Some(live) if p.type_ == ParamKind::Color => live,
+            _ => entered,
+        }
+    }
+
+    /// Row of a setting computed as a whole: its label and its current value, then the field of
+    /// the expression across the control width, then the error.
+    #[allow(clippy::too_many_arguments)]
+    fn whole_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        drafts: &mut expression_field::Drafts,
+        p: &ParamDef,
+        view: &expression_field::KeyView,
+        sources: &[expression_field::Source],
+        actions: &mut Actions<'_>,
+        status: &mut dyn FnMut(&mut egui::Ui),
+    ) {
+        let full = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            let value = self.live.as_ref();
+            let text = value.map(|v| computed_value(p, v)).unwrap_or_default();
+            let font = egui::FontId::monospace(theme::TEXT_MONO);
+            let measured = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font, theme::TEXT).size().x);
+            // A swatch keeps the value column; a text leaves its room to the label.
+            let width = match value {
+                Some(ParamValue::Color(_)) => theme::PARAM_VALUE_WIDTH,
+                _ => measured.ceil().clamp(theme::PARAM_COMPONENT_VALUE, (full * 0.6).max(theme::PARAM_VALUE_WIDTH)),
+            };
+            label_param(ui, &p.label, view.committed.is_some() && view.problem.is_none(), full - width - theme::PARAM_GAP);
+            if let Some(ParamValue::Color(c)) = value {
+                ui.add_enabled_ui(false, |ui| swatch(ui, &mut c.clone()));
+            } else {
+                value_text(ui, &text, width);
+            }
+        });
+        status(ui);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            self.field(ui, drafts, view, sources, full);
+            actions.show(ui);
+        });
+        problem_line(ui, drafts.text(self.node, view), view, 0.0, full);
+        // Components with their own expression win over the whole one.
+        self.component_rows(ui, drafts, p, sources, full);
+        ui.add_space(theme::PARAM_ROW_GAP);
+    }
+
+    /// Lines of the computed components of a colour or a vector: letter, field, and for a colour
+    /// the current value (a vector shows it in the field of the component).
+    fn component_rows(&mut self, ui: &mut egui::Ui, drafts: &mut expression_field::Drafts, p: &ParamDef, sources: &[expression_field::Source], full: f32) {
+        for view in self.components.clone() {
+            let Some((i, letter)) = view.component else { continue };
+            let value = self.live.as_ref().filter(|_| p.type_ == ParamKind::Color).and_then(|v| binding::component(v, i));
+            let beside = if value.is_some() { theme::PARAM_COMPONENT_VALUE + theme::PARAM_GAP } else { 0.0 };
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(vec2(theme::PARAM_LETTER, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(theme::PARAM_LETTER);
+                    ui.label(egui::RichText::new(letter).color(theme::TEXT_SOFT));
+                });
+                self.field(ui, drafts, &view, sources, full - theme::PARAM_LETTER - beside);
+                if let Some(v) = value {
+                    ui.add_space(theme::PARAM_GAP);
+                    value_text(ui, &theme::format_value(v), theme::PARAM_COMPONENT_VALUE);
+                }
+            });
+            problem_line(ui, drafts.text(self.node, &view), &view, theme::PARAM_LETTER, full - theme::PARAM_LETTER);
+        }
+    }
+
+    fn field(&mut self, ui: &mut egui::Ui, drafts: &mut expression_field::Drafts, view: &expression_field::KeyView, sources: &[expression_field::Source], width: f32) {
+        ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(width);
+            if let Some(end) = drafts.field(ui, self.node, view, sources) {
+                self.ended.push((view.key.clone(), end));
+            }
+        });
+    }
+
+    /// Carries what was typed in the row over to the graph, and opens the field of the expression
+    /// started with `=`.
+    fn finish(self, ctx: &egui::Context, drafts: &mut expression_field::Drafts, h: &mut projekt_graph::History, node: NodeId, p: &ParamDef, expressible: bool) {
+        for (key, end) in self.ended {
+            drafts.finish(h, node, &key, end);
+        }
+        if let Some((component, text)) = self.started.filter(|_| expressible) {
+            let key = match component {
+                Some(i) => expression_field::component_keys(p).get(i).map(|(key, _)| key.clone()),
+                None => Some(p.id.clone()),
+            };
+            if let Some(key) = key {
+                drafts.open(ctx, node, &key, text, true);
+                ctx.request_repaint();
+            }
+        }
+    }
+}
+
+/// Current value of a setting computed as a whole, with its unit; a list shows its choice.
+fn computed_value(p: &ParamDef, v: &ParamValue) -> String {
+    match v {
+        ParamValue::Int(i) if !p.choices.is_empty() => usize::try_from(*i).ok().and_then(|i| p.choices.get(i).cloned()).unwrap_or_else(|| i.to_string()),
+        // Always the same decimals: the text would jump while the value moves.
+        ParamValue::Float(x) => format!("{x:.MIN_DECIMALS$}{}", unit_suffix(p.unit.as_deref())),
+        ParamValue::Int(i) => format!("{i}{}", unit_suffix(p.unit.as_deref())),
+        _ => binding::whole_text(v),
+    }
+}
+
+/// Value that is read, not edited: code font, against the right edge of `width`.
+fn value_text(ui: &mut egui::Ui, text: &str, width: f32) {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.set_min_width(width);
+        ui.add(egui::Label::new(egui::RichText::new(text).size(theme::TEXT_MONO).monospace().color(theme::TEXT)).truncate());
+    });
+}
+
+/// Error of an expression under its field, `indent` from the left.
+fn problem_line(ui: &mut egui::Ui, text: &str, view: &expression_field::KeyView, indent: f32, width: f32) {
+    let Some(problem) = &view.problem else { return };
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(indent);
+        ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(width);
+            ui.add(egui::Label::new(egui::RichText::new(problem.describe(text)).small().color(theme::ERROR_TEXT)).wrap());
+        });
+    });
+}
+
 /// Control of a parameter on the form grid of the panel (see `theme::PARAM_VALUE_WIDTH`):
 /// - slider settings (a number with a range): the label line, then the slider and the value
 ///   column, then the actions;
@@ -5389,18 +5679,12 @@ fn inline_line(
 /// - a check box: one line; a list, fields, a path: the label line, then the control across the
 ///   control width.
 ///
-/// `enabled`: false when a channel drives the setting (its own value is then not edited).
-/// `status`: drawn under the label line (the binding of the setting). `browse` becomes true if
-/// the user asks for the "Browse..." dialog (paths).
-fn widget_param(
-    ui: &mut egui::Ui,
-    p: &ParamDef,
-    current: &ParamValue,
-    enabled: bool,
-    actions: &mut Actions<'_>,
-    status: &mut dyn FnMut(&mut egui::Ui),
-    browse: &mut bool,
-) -> Option<ParamValue> {
+/// The expressions of the components of a colour or a vector come last, one line each.
+fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, row: &mut Row<'_, '_>) -> Option<ParamValue> {
+    let Row { enabled, actions, status, browse, typing } = row;
+    let enabled = *enabled;
+    let formula = Formula::default();
+    let partial = typing.as_ref().is_some_and(|(t, _, _)| t.partial(p));
     let suffix = unit_suffix(p.unit.as_deref());
     let range = p.min.zip(p.max);
     let modulated = !enabled;
@@ -5416,11 +5700,11 @@ fn widget_param(
                     control_line(ui, enabled, actions, |ui, width| {
                         ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
                         let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
-                        let field = ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, range).suffix(suffix.as_str())).changed();
+                        let field = ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, range, &formula).suffix(suffix.as_str())).changed();
                         field || slider
                     })
                 }
-                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, None).suffix(suffix.as_str())).changed()),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, None, &formula).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Float(x))
         }
@@ -5449,12 +5733,12 @@ fn widget_param(
                         ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
                         let slider = ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).show_value(false)).changed();
                         let field = ui
-                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).suffix(suffix.as_str()))
+                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str()))
                             .changed();
                         field || slider
                     })
                 }
-                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).suffix(suffix.as_str())).changed()),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Int(x))
         }
@@ -5466,15 +5750,15 @@ fn widget_param(
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            label_param(ui, &p.label, modulated, full);
+            label_param(ui, &p.label, modulated || partial, full);
             status(ui);
-            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec2(x))
+            control_line(ui, enabled, actions, |ui, width| fields_vector(ui, &mut x, range, width, typing.as_mut().map(|t| &mut *t.0))).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            label_param(ui, &p.label, modulated, full);
+            label_param(ui, &p.label, modulated || partial, full);
             status(ui);
-            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec3(x))
+            control_line(ui, enabled, actions, |ui, width| fields_vector(ui, &mut x, range, width, typing.as_mut().map(|t| &mut *t.0))).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Color(v) => {
             let mut x = *v;
@@ -5528,6 +5812,12 @@ fn widget_param(
             }
         }
     };
+    if let Some((typing, drafts, sources)) = typing {
+        if let Some(text) = formula.into_inner() {
+            typing.started = Some((None, text));
+        }
+        typing.component_rows(ui, drafts, p, sources, full);
+    }
     ui.add_space(theme::PARAM_ROW_GAP);
     result
 }
@@ -5710,7 +6000,7 @@ mod tests {
                 theme::param_action_slot(ui);
             };
             let mut actions = Actions { count: 1, draw: &mut draw };
-            in_panel(|ui| widget_param(ui, &p, &value, true, &mut actions, &mut |_| {}, &mut false));
+            in_panel(|ui| widget_param(ui, &p, &value, &mut Row { enabled: true, actions: &mut actions, status: &mut |_| {}, browse: &mut false, typing: None }));
             assert_eq!(drawn, 1, "{id}: the expose / hide action is drawn once");
         }
     }

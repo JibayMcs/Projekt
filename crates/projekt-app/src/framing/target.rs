@@ -72,10 +72,10 @@ pub fn resolve(graph: &Graph, opened: NodeId) -> Option<Target> {
     }
 }
 
-/// Camera parameters of `node` bound to a channel: they are not written.
+/// Camera parameters of `node` driven by a channel or an expression: they are not written.
 pub fn bound_params(graph: &Graph, node: NodeId) -> Vec<&'static str> {
     let Some(n) = graph.node(node) else { return Vec::new() };
-    CameraSettings::NAMES.into_iter().filter(|p| n.bindings.contains_key(*p)).collect()
+    CameraSettings::NAMES.into_iter().filter(|p| crate::binding::is_driven(n, p)).collect()
 }
 
 fn float_param(graph: &Graph, node: NodeId, param: &str) -> Option<f32> {

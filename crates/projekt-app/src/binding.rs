@@ -1,12 +1,14 @@
-//! Binding of a numeric parameter to a channel, in the parameters panel: the link button at the
-//! end of a setting line, its menu (choice of the Channels node and of the channel, scale,
-//! offset, range, unbind, MIDI learn) and the bound state shown under the label. Everything goes
-//! through `BindParam` / `UnbindParam` applied to the history.
+//! What drives a parameter, in the parameters panel: the link button at the end of a setting
+//! line, its menu (choice of the Channels node and of the channel, scale, offset, range, unbind,
+//! expression, MIDI learn) and the bound state shown under the label. Everything goes through
+//! commands applied to the history. The text of an expression is typed in the panel itself (see
+//! [`crate::expression_field`]).
 
 use egui::RichText;
 use projekt_engine::Engine;
-use projekt_graph::{Command, Graph, History, Binding, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
+use projekt_graph::{Command, Graph, History, Binding, Node, NodeId, ParamDef, ParamKind, ParamValue, PortType, registry};
 
+use crate::expression_field::{component_keys, designation};
 use crate::midi_learn::MidiLearn;
 use crate::sync::apply;
 
@@ -18,6 +20,17 @@ pub fn is_bindable(p: &ParamDef) -> bool {
 /// True if a binding (on the whole parameter or on one of its colour components) drives `param`.
 pub fn is_bound(bindings: &std::collections::BTreeMap<String, Binding>, param: &str) -> bool {
     bindings.keys().any(|k| projekt_graph::split_binding_key(k).0 == param)
+}
+
+/// True if an expression computes `param` or one of its components.
+pub fn has_expression(node: &Node, param: &str) -> bool {
+    node.expressions.keys().any(|k| projekt_graph::split_expression_key(k).0 == param)
+}
+
+/// True if something else than its entered value gives `param` (or one of its components): a
+/// channel or an expression.
+pub fn is_driven(node: &Node, param: &str) -> bool {
+    is_bound(&node.bindings, param) || has_expression(node, param)
 }
 
 /// Graph nodes that produce channels (possible binding sources), at the level
@@ -75,17 +88,18 @@ pub enum Plan {
     /// A single key and a single channel: bound right away.
     Bind(Command),
     /// Several binding keys (a colour: R, G, B, A or all) or several channels: the user picks
-    /// the key first, then the channel. `keys` holds the binding key and its label.
+    /// the key first, then the channel. `keys` holds the binding key and its label. Also when the
+    /// only key has an expression: the user is asked before it is replaced.
     Choose { keys: Vec<(String, String)>, channels: Vec<String> },
 }
 
 /// Binding keys a wire dropped on the row of `p` can bind, with their label: for a colour not
 /// bound as a whole, each component (R, G, B, A) then the whole colour ("all"); otherwise the
 /// key of the row itself.
-pub fn drop_keys(bindings: &std::collections::BTreeMap<String, Binding>, p: &ParamDef, row_key: &str) -> Vec<(String, String)> {
+pub fn drop_keys(node: &Node, p: &ParamDef, row_key: &str) -> Vec<(String, String)> {
     let whole = row_key == p.id;
-    if matches!(p.type_, ParamKind::Color) && whole && !bindings.contains_key(&p.id) {
-        let mut keys: Vec<(String, String)> = keys(bindings, p).into_iter().map(|(k, l)| (k, l.unwrap_or_default().to_string())).collect();
+    if matches!(p.type_, ParamKind::Color) && whole && !drives_whole(node, p) {
+        let mut keys: Vec<(String, String)> = component_keys(p).into_iter().map(|(k, l)| (k, l.to_string())).collect();
         keys.push((p.id.clone(), projekt_i18n::t!("binding.drop.all")));
         keys
     } else {
@@ -107,11 +121,35 @@ pub fn plan_drop(g: &Graph, source: NodeId, channels: &[String], row: &DropRow) 
     let Some(p) = registry().get(&target.kind).and_then(|k| k.params.iter().find(|p| p.id == base && is_bindable(p))) else {
         return Err(projekt_i18n::t!("binding.drop.not_bindable"));
     };
-    let keys = drop_keys(&target.bindings, p, &row.param);
+    let keys = drop_keys(target, p, &row.param);
     match (keys.as_slice(), channels) {
         (_, []) => Err(projekt_i18n::t!("binding.no_channel")),
-        ([(key, _)], [only]) => Ok(Plan::Bind(bind_command(row.node, key, source, only))),
+        ([(key, _)], [only]) if !target.expressions.contains_key(key) => Ok(Plan::Bind(bind_command(row.node, key, source, only))),
         _ => Ok(Plan::Choose { keys, channels: channels.to_vec() }),
+    }
+}
+
+/// Text of a whole value given by an expression: every component of a vector or a colour.
+pub fn whole_text(v: &ParamValue) -> String {
+    let all = |x: &[f32]| x.iter().map(|x| crate::theme::format_value(*x)).collect::<Vec<_>>().join("  ");
+    match v {
+        ParamValue::Vec2(x) => all(x),
+        ParamValue::Vec3(x) => all(x),
+        ParamValue::Color(x) => all(x),
+        ParamValue::Bool(true) => projekt_i18n::t!("expression.value.on"),
+        ParamValue::Bool(false) => projekt_i18n::t!("expression.value.off"),
+        ParamValue::Text(t) => t.clone(),
+        _ => text_value(v),
+    }
+}
+
+/// Value of the component `i` of a vector or a colour.
+pub fn component(v: &ParamValue, i: usize) -> Option<f32> {
+    match v {
+        ParamValue::Vec2(x) => x.get(i).copied(),
+        ParamValue::Vec3(x) => x.get(i).copied(),
+        ParamValue::Color(x) => x.get(i).copied(),
+        _ => None,
     }
 }
 
@@ -141,10 +179,33 @@ pub fn bound_text(engine: &Engine, n: NodeId, key: &str) -> Option<String> {
     engine.bound_value(n, projekt_graph::split_binding_key(key).0).map(|v| value_text(v, key))
 }
 
-/// Summary of a binding for the graph badge: "param <- Source.channel".
-pub fn summary(g: &Graph, param: &str, l: &Binding) -> String {
-    let source = g.node(l.source).map_or("?", |n| n.name.as_str());
-    format!("{param} <- {source}.{}", l.channel)
+/// Current value of the expression `key` of `n`, when it gives one.
+pub fn computed_text(engine: &Engine, n: NodeId, key: &str) -> Option<String> {
+    if engine.expression_error(n, key).is_some() {
+        return None;
+    }
+    let (param, index) = projekt_graph::split_expression_key(key);
+    let value = engine.bound_value(n, param)?;
+    match index {
+        Some(i) => component(value, i).map(crate::theme::format_value),
+        None => Some(whole_text(value)),
+    }
+}
+
+/// Expression that reads what the binding `l` of a setting of `n` reads, to start from it.
+pub fn as_expression(g: &Graph, n: NodeId, l: &Binding) -> String {
+    use projekt_graph::expression::quote;
+    let mut text = format!("ch({}, {})", quote(&designation(g, n, l.source)), quote(&l.channel));
+    if l.scale != 1.0 {
+        text = format!("{text} * {:?}", l.scale);
+    }
+    if l.offset != 0.0 {
+        text = format!("{text} {} {:?}", if l.offset < 0.0 { '-' } else { '+' }, l.offset.abs());
+    }
+    match l.range {
+        Some([a, b]) => format!("clamp({text}, {a:?}, {b:?})"),
+        None => text,
+    }
 }
 
 /// Source of a binding: "Source.channel".
@@ -173,13 +234,14 @@ pub fn is_learnable(kind: ParamKind, key: &str) -> bool {
 
 /// MIDI items of a setting (its right-click menu, the end of its link menu): "Learn MIDI"
 /// (disabled, with an explanation, when the setting cannot follow a single control) and, when
-/// it reads a MIDI node, "Forget MIDI".
-fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, key: &str, kind: ParamKind, is_midi: bool) {
+/// it reads a MIDI node, "Forget MIDI". `replaces`: the setting has an expression, and the entry
+/// says that the control takes its place.
+fn learn_menu(ui: &mut egui::Ui, learn: &mut MidiLearn, n: NodeId, key: &str, kind: ParamKind, is_midi: bool, replaces: bool) {
     crate::theme::menu_padding(ui);
     if !is_learnable(kind, key) {
         ui.add_enabled(false, egui::Button::new(projekt_i18n::t!("midi_learn.menu.learn")))
             .on_disabled_hover_text(projekt_i18n::t!("midi_learn.menu.whole_vector"));
-    } else if ui.button(projekt_i18n::t!("midi_learn.menu.learn")).clicked() {
+    } else if ui.button(crate::midi_learn::menu_text(replaces)).clicked() {
         let ctx = ui.ctx().clone();
         learn.arm(Some((n, key.to_string())), move || ctx.request_repaint());
         ui.close();
@@ -199,15 +261,16 @@ pub fn take_forget(ctx: &egui::Context) -> Option<(NodeId, String)> {
     ctx.data_mut(|d| d.remove_temp::<(u64, String)>(forget_id())).map(|(n, k)| (NodeId(n), k))
 }
 
-/// Binding keys a setting can carry: the parameter itself, or, for a colour that is not bound as
-/// a whole (older projects), one key per component (R, G, B, A) with its letter.
-pub fn keys(bindings: &std::collections::BTreeMap<String, Binding>, p: &ParamDef) -> Vec<(String, Option<&'static str>)> {
-    if matches!(p.type_, ParamKind::Color) && !bindings.contains_key(&p.id) {
-        ["R", "G", "B", "A"]
-            .into_iter()
-            .enumerate()
-            .map(|(i, letter)| (projekt_graph::color_component_key(&p.id, i), Some(letter)))
-            .collect()
+/// True if the whole of a setting is driven, not one of its components.
+fn drives_whole(node: &Node, p: &ParamDef) -> bool {
+    node.bindings.contains_key(&p.id) || node.expressions.contains_key(&p.id)
+}
+
+/// Binding keys a setting can carry: the parameter itself, or, for a colour that is not driven as
+/// a whole, one key per component (R, G, B, A) with its letter.
+pub fn keys(node: &Node, p: &ParamDef) -> Vec<(String, Option<&'static str>)> {
+    if matches!(p.type_, ParamKind::Color) && !node.bindings.contains_key(&p.id) {
+        component_keys(p).into_iter().map(|(key, letter)| (key, Some(letter))).collect()
     } else {
         vec![(p.id.clone(), None)]
     }
@@ -217,7 +280,7 @@ pub fn keys(bindings: &std::collections::BTreeMap<String, Binding>, p: &ParamDef
 /// colour component, with its MIDI control when it reads one). Empty when the setting is free.
 pub fn status_lines(g: &Graph, n: NodeId, p: &ParamDef) -> Vec<String> {
     let Some(node) = g.node(n) else { return Vec::new() };
-    keys(&node.bindings, p)
+    keys(node, p)
         .into_iter()
         .filter_map(|(key, letter)| {
             let l = node.bindings.get(&key)?;
@@ -235,8 +298,8 @@ pub fn status_lines(g: &Graph, n: NodeId, p: &ParamDef) -> Vec<String> {
 }
 
 /// True while "Learn MIDI" waits for a control for one of the keys of `p`.
-pub fn waiting(learn: &MidiLearn, bindings: &std::collections::BTreeMap<String, Binding>, n: NodeId, p: &ParamDef) -> bool {
-    keys(bindings, p).iter().any(|(key, _)| learn.is_waiting_for(n, key))
+pub fn waiting(learn: &MidiLearn, node: &Node, n: NodeId, p: &ParamDef) -> bool {
+    keys(node, p).iter().any(|(key, _)| learn.is_waiting_for(n, key))
 }
 
 /// Draws the bound state of a setting under its label (see [`status_lines`]): small text in the
@@ -254,96 +317,175 @@ pub fn draw_status(ui: &mut egui::Ui, lines: &[String], waiting: bool) {
     }
 }
 
-/// Link action of a setting: the square button at the end of its control line. Unbound, it
-/// opens the menu of the Channels nodes and their channels (and "Learn MIDI"); bound, it is lit in
-/// the modulation colour and opens the binding settings (source, channel, scale, offset, clamp,
-/// unbind). A colour offers its four components. Returns any error message.
-pub fn action(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
-    let node = h.graph().node(n)?;
-    let keys = keys(&node.bindings, p);
-    let bound: Vec<String> = keys.iter().filter(|(k, _)| node.bindings.contains_key(k)).map(|(k, _)| k.clone()).collect();
-    let tooltip = if bound.is_empty() {
-        projekt_i18n::t!("binding.action.link")
+/// What the user did with the button of a setting.
+#[derive(Default)]
+pub struct Outcome {
+    pub error: Option<String>,
+    /// The expression of this key is to be typed, starting from this text.
+    pub edit: Option<(String, String)>,
+}
+
+/// Action of a setting: the square button at the end of its control line, whose glyph and colour
+/// tell what gives the value. Entered: a grey link (a grey function when no channel can drive the
+/// setting); bound to a channel: a lit link; computed by an expression: a lit function; expression
+/// in error: a warning. Its menu binds the setting, or edits, replaces and removes what drives
+/// it. A colour or a vector offers its components, then the whole of it.
+#[allow(clippy::too_many_arguments)]
+pub fn action(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, expressible: bool, gesture: u64, learn: &mut MidiLearn) -> Outcome {
+    use egui_phosphor::regular::{FUNCTION, LINK, LINK_SIMPLE, WARNING};
+    let mut out = Outcome::default();
+    let Some(node) = h.graph().node(n) else { return out };
+    let bindable = is_bindable(p);
+    let bound: Vec<String> = keys(node, p).iter().filter_map(|(k, _)| node.bindings.get(k)).map(|l| source_channel(h.graph(), l)).collect();
+    let computed: Vec<&String> = node.expressions.keys().filter(|k| projekt_graph::split_expression_key(k).0 == p.id).collect();
+    let failed = computed.iter().any(|k| engine.expression_error(n, k).is_some());
+    let (glyph, lit, color, tooltip) = if failed {
+        (WARNING, true, crate::theme::ERROR, projekt_i18n::t!("expression.action.error"))
+    } else if !computed.is_empty() {
+        (FUNCTION, true, crate::theme::MODULATION, projekt_i18n::t!("expression.action.computed"))
+    } else if !bound.is_empty() {
+        (LINK, true, crate::theme::MODULATION, projekt_i18n::t!("binding.action.bound", source = bound.join(", ")))
+    } else if bindable {
+        (LINK_SIMPLE, false, crate::theme::MODULATION, projekt_i18n::t!("binding.action.link"))
     } else {
-        let g = h.graph();
-        let sources: Vec<String> = bound.iter().filter_map(|k| node.bindings.get(k)).map(|l| source_channel(g, l)).collect();
-        projekt_i18n::t!("binding.action.bound", source = sources.join(", "))
+        (FUNCTION, false, crate::theme::MODULATION, projekt_i18n::t!("expression.action.create"))
     };
-    let glyph = if bound.is_empty() { egui_phosphor::regular::LINK_SIMPLE } else { egui_phosphor::regular::LINK };
-    let response = crate::theme::param_action(ui, glyph, !bound.is_empty(), crate::theme::MODULATION, &tooltip);
-    let mut error = None;
-    let single = keys.len() == 1;
+    let whole = drives_whole(node, p);
+    let parts = if whole { Vec::new() } else { component_keys(p) };
+    let part_driven = !bound.is_empty() || !computed.is_empty();
+    let response = crate::theme::param_action(ui, glyph, lit, color, &tooltip);
     egui::Popup::menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         crate::theme::menu_padding(ui);
         ui.set_min_width(crate::theme::BINDING_POPUP_WIDTH);
-        if single {
-            let (key, _) = &keys[0];
-            error = key_menu(ui, h, engine, n, p, key, gesture, learn);
-        } else {
-            for (key, letter) in &keys {
-                let label = match h.graph().node(n).and_then(|x| x.bindings.get(key)) {
-                    Some(l) => format!("{} <- {}", letter.unwrap_or_default(), source_channel(h.graph(), l)),
-                    None => letter.unwrap_or_default().to_string(),
-                };
-                ui.menu_button(label, |ui| {
-                    crate::theme::menu_padding(ui);
-                    ui.set_min_width(crate::theme::BINDING_POPUP_WIDTH);
-                    if let Some(e) = key_menu(ui, h, engine, n, p, key, gesture, learn) {
-                        error = Some(e);
-                    }
-                });
-            }
+        if parts.is_empty() {
+            key_menu(ui, h, engine, n, p, &p.id, expressible, gesture, learn, &mut out);
+            return;
+        }
+        // The whole is offered while no component is driven: a component would hide it.
+        let all = (!part_driven).then(|| (p.id.clone(), projekt_i18n::t!("binding.drop.all")));
+        for (key, name) in parts.iter().map(|(k, letter)| (k.clone(), letter.to_string())).chain(all) {
+            let Some(node) = h.graph().node(n) else { return };
+            let label = match (node.bindings.get(&key), node.expressions.get(&key)) {
+                (Some(l), _) => format!("{name} <- {}", source_channel(h.graph(), l)),
+                (_, Some(_)) => projekt_i18n::t!("expression.menu.component", name = name),
+                _ => name,
+            };
+            ui.menu_button(label, |ui| {
+                crate::theme::menu_padding(ui);
+                ui.set_min_width(crate::theme::BINDING_POPUP_WIDTH);
+                key_menu(ui, h, engine, n, p, &key, expressible, gesture, learn, &mut out);
+            });
         }
     });
-    if single {
-        let is_midi = h.graph().node(n).and_then(|x| x.bindings.get(&p.id)).is_some_and(|l| crate::midi_learn::is_midi_binding(h.graph(), l));
+    if bindable && parts.is_empty()
+        && let Some(node) = h.graph().node(n)
+    {
+        let is_midi = node.bindings.get(&p.id).is_some_and(|l| crate::midi_learn::is_midi_binding(h.graph(), l));
+        let replaces = node.expressions.contains_key(&p.id);
         // Its own popup id: the link menu above shares the response, and a context menu closes
         // the popup of its id on every left click.
-        egui::Popup::context_menu(&response).id(response.id.with("learn-midi")).show(|ui| learn_menu(ui, learn, n, &p.id, p.type_, is_midi));
+        egui::Popup::context_menu(&response).id(response.id.with("learn-midi")).show(|ui| learn_menu(ui, learn, n, &p.id, p.type_, is_midi, replaces));
     }
-    error
+    out
 }
 
-/// Menu of one binding key: the sources to bind it, or the settings of its binding; then the
-/// MIDI items.
+/// Menu of one key: the sources to bind it, or the settings of its binding, or its expression;
+/// then the MIDI items.
 #[allow(clippy::too_many_arguments)]
-fn key_menu(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, key: &str, gesture: u64, learn: &mut MidiLearn) -> Option<String> {
-    let mut error = None;
+fn key_menu(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, p: &ParamDef, key: &str, expressible: bool, gesture: u64, learn: &mut MidiLearn, out: &mut Outcome) {
     if learn.is_waiting_for(n, key) && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
         learn.cancel();
     }
-    let existing = h.graph().node(n).and_then(|x| x.bindings.get(key)).cloned();
+    let Some(node) = h.graph().node(n) else { return };
+    let existing = node.bindings.get(key).cloned();
+    let expression = node.expressions.get(key).map(|e| e.text.clone());
     let is_midi = existing.as_ref().is_some_and(|l| crate::midi_learn::is_midi_binding(h.graph(), l));
-    match existing {
-        None => {
-            // A node never drives its own setting (see `plan_drop`).
-            let sources: Vec<(NodeId, String)> = sources(h.graph(), n).into_iter().filter(|(id, _)| *id != n).collect();
-            if sources.is_empty() {
-                ui.weak(projekt_i18n::t!("binding.no_channels_node"));
-            }
-            for (src, name) in sources {
-                ui.menu_button(&name, |ui| {
-                    crate::theme::menu_padding(ui);
-                    let channels: Vec<String> = engine.channels(src).iter().map(|(c, _)| c.clone()).collect();
-                    if channels.is_empty() {
-                        ui.weak(projekt_i18n::t!("binding.no_channel"));
-                    }
-                    for c in channels {
-                        if ui.button(&c).clicked() {
-                            if let Err(e) = apply(h, bind_command(n, key, src, &c), None) {
-                                error = Some(e);
-                            }
-                            ui.close();
-                        }
-                    }
-                });
-            }
+    // A component of a vector takes an expression, not a binding.
+    let bindable = is_bindable(p) && (key == p.id || p.type_ == ParamKind::Color);
+    let entry = |ui: &mut egui::Ui, glyph: &str, text: String| {
+        let clicked = ui.button(format!("{glyph} {text}")).clicked();
+        if clicked {
+            ui.close();
         }
-        Some(l) => error = editor(ui, h, engine, n, p, key, l, gesture),
+        clicked
+    };
+    if let Some(text) = expression {
+        if entry(ui, egui_phosphor::regular::PENCIL_SIMPLE, projekt_i18n::t!("expression.menu.edit")) {
+            out.edit = Some((key.to_string(), text));
+        }
+        if entry(ui, egui_phosphor::regular::X, projekt_i18n::t!("expression.menu.remove"))
+            && let Err(e) = apply(h, Command::RemoveExpression { node: n, param: key.to_string() }, None)
+        {
+            out.error = Some(e);
+        }
+        if bindable {
+            ui.separator();
+            ui.menu_button(projekt_i18n::t!("expression.menu.replace_by_channel"), |ui| {
+                crate::theme::menu_padding(ui);
+                source_menu(ui, h, engine, n, key, out);
+            });
+            learn_menu(ui, learn, n, key, p.type_, false, true);
+        }
+        return;
     }
-    ui.separator();
-    learn_menu(ui, learn, n, key, p.type_, is_midi);
-    error
+    let bound = existing.is_some();
+    let start = existing.as_ref().map(|l| as_expression(h.graph(), n, l)).unwrap_or_default();
+    match existing {
+        Some(l) => out.error = editor(ui, h, engine, n, p, key, l, gesture).or(out.error.take()),
+        None if bindable => source_menu(ui, h, engine, n, key, out),
+        None => {}
+    }
+    if expressible {
+        if bindable && !bound {
+            ui.separator();
+        }
+        // Only the numeric fields read a leading "=".
+        let types_equals = match p.type_ {
+            ParamKind::Float | ParamKind::Vec2 | ParamKind::Vec3 => true,
+            ParamKind::Int => p.choices.is_empty(),
+            _ => false,
+        };
+        let text = if bound {
+            projekt_i18n::t!("expression.menu.replace_binding")
+        } else if types_equals {
+            projekt_i18n::t!("expression.menu.create")
+        } else {
+            projekt_i18n::t!("expression.action.create")
+        };
+        if entry(ui, egui_phosphor::regular::FUNCTION, text) {
+            out.edit = Some((key.to_string(), start));
+        }
+    }
+    if bindable {
+        ui.separator();
+        learn_menu(ui, learn, n, key, p.type_, is_midi, false);
+    }
+}
+
+/// The Channels nodes that can drive `key`, and their channels: a click binds it.
+fn source_menu(ui: &mut egui::Ui, h: &mut History, engine: &Engine, n: NodeId, key: &str, out: &mut Outcome) {
+    // A node never drives its own setting (see `plan_drop`).
+    let sources: Vec<(NodeId, String)> = sources(h.graph(), n).into_iter().filter(|(id, _)| *id != n).collect();
+    if sources.is_empty() {
+        ui.weak(projekt_i18n::t!("binding.no_channels_node"));
+    }
+    for (src, name) in sources {
+        ui.menu_button(&name, |ui| {
+            crate::theme::menu_padding(ui);
+            let channels: Vec<String> = engine.channels(src).iter().map(|(c, _)| c.clone()).collect();
+            if channels.is_empty() {
+                ui.weak(projekt_i18n::t!("binding.no_channel"));
+            }
+            for c in channels {
+                if ui.button(&c).clicked() {
+                    if let Err(e) = apply(h, bind_command(n, key, src, &c), None) {
+                        out.error = Some(e);
+                    }
+                    ui.close();
+                }
+            }
+        });
+    }
 }
 
 /// Settings of the binding `l` of `key`: its current value, source node and channel, scale and
@@ -570,5 +712,35 @@ mod tests {
         let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
         let param = bindable_param(&h, f);
         assert!(plan_drop(h.graph(), lfo, &[], &row(f, &param)).is_err());
+    }
+
+    #[test]
+    fn a_wire_asks_before_it_replaces_an_expression() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let expression = h.graph().parse_expression(f, "scale", "time").unwrap();
+        h.apply(Command::SetExpression { node: f, param: "scale".into(), expression }).unwrap();
+        let plan = plan_drop(h.graph(), lfo, &names(&["out"]), &row(f, "scale")).unwrap();
+        assert_eq!(plan, Plan::Choose { keys: vec![("scale".into(), String::new())], channels: names(&["out"]) });
+        let node = h.graph().node(f).unwrap();
+        assert!(is_driven(node, "scale") && !is_driven(node, "speed"));
+        // Replaced on purpose: one undo gives the expression back.
+        h.apply(bind_command(f, "scale", lfo, "out")).unwrap();
+        assert!(h.graph().node(f).unwrap().expressions.is_empty());
+        h.undo().unwrap();
+        assert_eq!(h.graph().node(f).unwrap().expressions["scale"].text, "time");
+    }
+
+    #[test]
+    fn a_binding_becomes_an_equivalent_expression() {
+        let mut h = History::new(Graph::new());
+        let (lfo, f) = (add(&mut h, "value.lfo"), add(&mut h, "texture.noise"));
+        let name = h.graph().node(lfo).unwrap().name.clone();
+        let mut l = Binding::new(lfo, "value");
+        assert_eq!(as_expression(h.graph(), f, &l), format!("ch(\"{name}\", \"value\")"));
+        (l.scale, l.offset, l.range) = (2.0, -0.5, Some([0.0, 1.0]));
+        let text = as_expression(h.graph(), f, &l);
+        assert_eq!(text, format!("clamp(ch(\"{name}\", \"value\") * 2.0 - 0.5, 0.0, 1.0)"));
+        assert_eq!(h.graph().parse_expression(f, "scale", &text).unwrap().sources, [Some(lfo)]);
     }
 }

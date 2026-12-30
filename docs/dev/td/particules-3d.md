@@ -84,10 +84,11 @@ ou croix se raccordent donc.
 | `geometry.mesh_to_points` | inchangées : ce sont déjà des points |
 | `texture.render3d` (`objectN`) | dessinées |
 | `texture.render3d` (`lightN`) | avertissement qui nomme l'entrée |
-| tous les autres (`merge`, `deform`, `sweep`, `points_*`, `emitter`, `points` de `instances`...) | nœud en erreur, message `engine.particles3d.unsupported` |
+| tous les autres (`merge`, `deform`, `sweep`, `points_*`, `points_to_texture`, `emitter`, `points` de `instances`...) | nœud en erreur, message `engine.particles3d.unsupported` |
 
 Le refus est la règle par défaut : `GeometryNode` rejette les particules sur toute entrée absente de
-`Producer::PARTICLE_INPUTS`. Un nouveau nœud Géométrie est donc sûr sans rien faire. Le test
+`Producer::PARTICLE_INPUTS`. Un nouveau nœud Géométrie est donc sûr sans rien faire. Un opérateur qui
+n'utilise pas `GeometryNode` (`geometry.points_to_texture`) doit tester `particles` lui-même. Le test
 `every_geometry_input_takes_the_particles_or_refuses_them_with_a_message` parcourt tout le registre.
 
 ## Points d'extension
