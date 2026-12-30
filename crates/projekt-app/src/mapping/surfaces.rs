@@ -38,6 +38,11 @@ pub fn write(h: &mut History, node: NodeId, surfaces: &[Surface], key: Option<&s
     sync::apply(h, projekt_graph::Command::SetParam { node, param: "surfaces".into(), value }, key).map(|_| ())
 }
 
+/// The surface chosen by default: the top one that is shown.
+pub fn top(surfaces: &[Surface]) -> Option<u32> {
+    surfaces.iter().rev().find(|s| s.visible).or(surfaces.last()).map(|s| s.id)
+}
+
 /// Pairs of points joined by a line, and dragged together by it.
 pub fn segments(s: &Surface) -> Vec<(usize, usize)> {
     let n = s.points.len();
@@ -104,7 +109,9 @@ pub fn free_name(surfaces: &[Surface], name: &str) -> String {
     if name.is_empty() || !used(name) {
         return name.to_string();
     }
-    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit()).trim_end();
+    // Only a number of its own is counted on: "3-2" is a place, not the second of "3-".
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let stem = if stem.is_empty() || stem.ends_with(char::is_whitespace) { stem.trim_end() } else { name };
     let separator = if stem.is_empty() { "" } else { " " };
     (2..).map(|k| format!("{stem}{separator}{k}")).find(|n| !used(n)).expect("a bounded list leaves free names")
 }
@@ -176,7 +183,7 @@ pub struct Editor {
     /// Identifier of the active surface.
     pub active: Option<u32>,
     /// A first surface was made active (once per entry in the mode: a click beside deselects).
-    started: bool,
+    pub started: bool,
     /// Selected points of the active surface; none: the whole surface.
     pub points: BTreeSet<usize>,
     pub gesture: Option<Gesture>,
@@ -202,11 +209,17 @@ impl Editor {
         self.guides.clear();
     }
 
+    /// Makes `id` the active surface, chosen before: on entry, the top one is not taken instead.
+    pub fn restore(&mut self, id: Option<u32>) {
+        self.started = true;
+        self.activate(id);
+    }
+
     /// Drops what no longer exists (undo, removal elsewhere). On entry, the top surface is active.
     pub fn follow(&mut self, surfaces: &[Surface]) {
         if !self.started {
             self.started = true;
-            self.activate(surfaces.iter().rev().find(|s| s.visible).or(surfaces.last()).map(|s| s.id));
+            self.activate(top(surfaces));
         }
         match self.active_in(surfaces) {
             Some(i) => self.points.retain(|p| *p < surfaces[i].points.len()),
@@ -610,6 +623,14 @@ mod tests {
         assert_eq!(h.graph().revision(), revision);
         e.run(&mut h, n, Action::Remove).unwrap();
         assert_eq!((ids(&h), e.active), (vec![1, 2], None));
+    }
+
+    #[test]
+    fn a_copy_counts_on_a_number_of_its_own() {
+        let named = |n: &str| Surface { name: n.into(), ..Default::default() };
+        let v = [named("Surface 1"), named("Window 3-2")];
+        assert_eq!(free_name(&v, "Surface 1"), "Surface 2");
+        assert_eq!(free_name(&v, "Window 3-2"), "Window 3-2 2");
     }
 
     #[test]

@@ -54,6 +54,7 @@ pub mod performance_view;
 pub mod clipboard;
 pub mod project;
 pub mod search;
+pub mod surfaces_panel;
 pub mod sync;
 pub mod theme;
 pub mod toasts;

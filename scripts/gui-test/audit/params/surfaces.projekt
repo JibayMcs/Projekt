@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "resolution": [1280, 720],
+  "next_id": 4,
+  "nodes": {
+    "1": { "id": 1, "kind": "texture.noise", "name": "Image de façade", "position": [0, 0], "params": {} },
+    "2": { "id": 2, "kind": "texture.surfaces", "name": "Façade", "position": [300, 0], "params": {} },
+    "3": { "id": 3, "kind": "output.screen", "name": "Projecteur", "position": [600, 0], "params": {} }
+  },
+  "links": [
+    { "from": { "node": 1, "port": "output" }, "to": { "node": 2, "port": "input_1" } },
+    { "from": { "node": 2, "port": "output" }, "to": { "node": 3, "port": "input" } }
+  ]
+}
