@@ -148,6 +148,8 @@ pub struct Facade {
     message: Option<(bool, String)>,
     /// Revision of the graph after the last writing: its message goes with it.
     written: Option<u64>,
+    /// Revision of the graph the links were last checked against.
+    checked: u64,
 }
 
 impl Default for Facade {
@@ -169,6 +171,7 @@ impl Default for Facade {
             realignment: None,
             message: None,
             written: None,
+            checked: u64::MAX,
         }
     }
 }
@@ -214,6 +217,7 @@ impl Facade {
         if self.project.as_deref() != project {
             self.change_project(project);
         }
+        self.check_links(h);
         if !self.open || locked {
             return None;
         }
@@ -242,23 +246,42 @@ impl Facade {
         self.canvas.clicks.clear();
     }
 
-    /// Another project, or the same one under another name. Its nodes are not those the shapes
-    /// were written in; the shapes that are not in the graph yet are not lost.
+    /// First save, or "Save as": the same document under another name, only its measurements are
+    /// elsewhere. A replaced document is told by [`Self::document_replaced`].
     fn change_project(&mut self, project: Option<&Path>) {
-        let first_save = self.project.is_none();
         self.project = project.map(Path::to_path_buf);
         self.list_entries();
-        if first_save {
-            return;
-        }
+    }
+
+    /// Another document (new, opened, recovered, scene): its nodes are not those the shapes were
+    /// written in, even with the same ids. The shapes that are not in a graph yet are not lost.
+    pub fn document_replaced(&mut self) {
         for drafts in self.shelf.values_mut().chain([&mut self.drafts]) {
-            drafts.list.retain(|d| d.linked.is_none() || d.changed);
-            drafts.list.iter_mut().for_each(|d| d.linked = None);
+            for list in [&mut drafts.list, &mut drafts.refused] {
+                list.retain(|d| d.linked.is_none() || d.changed || d.missing);
+                list.iter_mut().for_each(|d| (d.linked, d.missing) = (None, false));
+            }
             drafts.selected.clear();
         }
-        (self.goal, self.realignment, self.message) = (Goal::default(), None, None);
+        (self.goal, self.realignment, self.message, self.written) = (Goal::default(), None, None, None);
         if self.drafts.list.is_empty() {
             self.close();
+        }
+    }
+
+    /// A shape whose surface left the graph (undo, removal) is flagged as missing, not changed: the
+    /// flag clears as soon as the surface is back, as undo and redo do.
+    fn check_links(&mut self, h: &History) {
+        let g = h.graph();
+        if self.checked == g.revision() {
+            return;
+        }
+        self.checked = g.revision();
+        for drafts in self.shelf.values_mut().chain([&mut self.drafts]) {
+            for d in drafts.list.iter_mut().chain(&mut drafts.refused) {
+                let present = d.linked.as_ref().is_some_and(|l| surfaces::read(g, l.node).is_ok_and(|list| list.iter().any(|s| s.id == l.id)));
+                d.missing = d.linked.is_some() && !present;
+            }
         }
     }
 
@@ -452,7 +475,7 @@ impl Facade {
             Ok((node, ids)) => {
                 for (key, id) in keys.iter().zip(ids) {
                     if let Some(d) = self.drafts.get_mut(*key) {
-                        (d.linked, d.changed) = (Some(Linked { node, id }), false);
+                        (d.linked, d.changed, d.missing) = (Some(Linked { node, id }), false, false);
                     }
                 }
                 self.goal = Goal { output: Some(output), node: Some(node), fresh: false };

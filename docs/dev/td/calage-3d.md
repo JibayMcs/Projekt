@@ -73,7 +73,8 @@ Durée mesurée (version optimisée, `cargo test --release`, 5 passes par cas, m
 Le pire cas dépasse quelques millisecondes : le calcul ne se fait pas sur le fil de rendu en direct.
 
 - En direct, il tourne sur son propre fil. Le nœud garde le dernier projecteur trouvé en attendant
-  (canaux et avertissements), et demande à être évalué de nouveau tant qu'un calcul est en cours.
+  (canaux et avertissements), et n'est pas prêt (`ready()`) tant qu'un calcul est en cours : le moteur
+  le réévalue à chaque passe, même à un instant identique (projet en pause).
 - Hors ligne (export vidéo) et pour un instantané (`--snapshot`), il reste synchrone : chaque image
   est la même d'une fois à l'autre. Le drapeau est `Context::synchronous()`, réglé par
   `Engine::set_synchronous` pour l'instantané ; `offline()` ne change pas.

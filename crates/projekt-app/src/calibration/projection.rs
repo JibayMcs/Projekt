@@ -24,9 +24,9 @@ pub const COUNTDOWN: Duration = Duration::from_secs(5);
 /// Black kept after the sequence, so that a video holds all of its end.
 const TAIL: Duration = Duration::from_millis(1500);
 /// Time a window may take to cover its screen.
-const OPENING: Duration = Duration::from_secs(5);
+pub(super) const OPENING: Duration = Duration::from_secs(5);
 /// Time left to a window to reach its screen before another number is tried.
-const PLACING: Duration = Duration::from_millis(1200);
+pub(super) const PLACING: Duration = Duration::from_millis(1200);
 /// The size must hold for this long before anything is projected.
 const STEADY: Duration = Duration::from_millis(400);
 /// Part of a step an image may be late by: past it, the video would be refused.
@@ -530,7 +530,7 @@ fn watch(screen: Screen, detect: Detect, alive: &Arc<()>, ctx: egui::Context) ->
 
 /// Whether a window is exactly over a screen, in real pixels. `at` is its position and `monitor`
 /// the size of the monitor it is on, when the window system tells them.
-fn covers(screen: &Screen, size: egui::Vec2, at: Option<egui::Vec2>, monitor: Option<egui::Vec2>) -> bool {
+pub(super) fn covers(screen: &Screen, size: egui::Vec2, at: Option<egui::Vec2>, monitor: Option<egui::Vec2>) -> bool {
     let same = |a: egui::Vec2, b: egui::Vec2| (a - b).abs().max_elem() <= 2.0;
     let known = screen.width > 0;
     let placed = !known || at.is_none_or(|at| same(at, vec2(screen.x as f32, screen.y as f32)));

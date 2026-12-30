@@ -11,8 +11,8 @@
 //! A computation takes milliseconds, and tens of milliseconds when a false pair has to be looked
 //! for (see `docs/dev/td/calage-3d.md`). Offline, and for a snapshot ([`crate::Context::synchronous`]),
 //! it runs when the node is evaluated, so that every frame is the same from one run to another. Live,
-//! it runs on its own thread: the node keeps its last projector meanwhile and asks to be evaluated
-//! again until the new one is there.
+//! it runs on its own thread: the node keeps its last projector meanwhile and is not ready until
+//! the new one is there, so the engine evaluates it again at each pass, even when time is paused.
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
@@ -174,10 +174,10 @@ impl Operator for ProjectorAlign {
         Ok(OpResult::Channels(self.found.channels.clone()))
     }
 
-    /// While a computation runs on its thread, the node is evaluated again as time moves, to pick
-    /// its answer up.
-    fn time_dependent(&self, _params: &Params<'_>) -> bool {
-        self.job.is_some()
+    /// Not ready while a computation runs on its thread: the engine evaluates the node again at
+    /// each pass, even when time is paused, to pick its answer up.
+    fn ready(&self) -> bool {
+        self.job.is_none()
     }
 
     fn info(&self) -> Option<String> {
@@ -341,12 +341,13 @@ mod tests {
         assert!(n.refresh((text.clone(), SolveOptions { height: 1200.0, ..options })));
         assert!(n.refresh((String::new(), options)));
         assert!(!n.refresh((String::new(), options)));
-        assert!(!n.time_dependent(&Params::new(&dummy(), None)));
+        assert!(n.ready(), "synchronous: no thread, nothing to wait for");
     }
 
     /// Live, the projector comes from its own thread: the node answers at once with what it had,
-    /// and the answer is there a little later. The wait is bounded, the computation takes
-    /// milliseconds; nothing here measures speed.
+    /// and the answer is there a little later. The time stays the same (project paused): the
+    /// node is evaluated again at that same instant until the answer comes. The wait is bounded,
+    /// the computation takes milliseconds; nothing here measures speed.
     #[test]
     fn live_the_projector_is_computed_on_its_own_thread() {
         let Some(mut e) = engine() else { return };
@@ -354,21 +355,14 @@ mod tests {
         let n = add_node(&mut g, "channels.projector_align");
         param(&mut g, n, "pairs", ParamValue::Text(write_pairs(&pairs(&truth()))));
         let started = std::time::Instant::now();
-        let mut time = 0.0;
+        let time = 0.0;
         e.evaluate(g.graph(), time, &[n]).unwrap();
         assert_eq!(channel(&e, n, "valid"), None, "the first answer is not waited for");
         while channel(&e, n, "valid").is_none() {
             assert!(started.elapsed() < std::time::Duration::from_secs(30), "the projector never came");
             std::thread::sleep(std::time::Duration::from_millis(5));
-            time += 0.1;
             e.evaluate(g.graph(), time, &[n]).unwrap();
         }
         assert_eq!((channel(&e, n, "valid"), channel(&e, n, "error").is_some()), (Some(1.0), true));
-    }
-
-    fn dummy() -> projekt_graph::Node {
-        let mut g = History::new(Graph::new());
-        let n = add_node(&mut g, "channels.projector_align");
-        g.graph().node(n).unwrap().clone()
     }
 }

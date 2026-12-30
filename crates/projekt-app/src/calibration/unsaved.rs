@@ -15,7 +15,7 @@ use crate::theme;
 impl Calibration {
     /// Whether closing Projekt would lose a measurement.
     pub fn unsaved(&self) -> bool {
-        self.current_unsaved() || !self.kept.is_empty()
+        self.current_unsaved() || !self.kept.is_empty() || self.straighten.series_unsaved()
     }
 
     fn current_unsaved(&self) -> bool {
@@ -25,13 +25,28 @@ impl Calibration {
     /// The project was replaced (new, opened): what was measured was for the previous one.
     pub fn project_replaced(&mut self) {
         self.generation += 1;
+        self.end_series();
+    }
+
+    /// Ends a series of projectors: what it had measured is kept, to be saved one by one.
+    pub(super) fn end_series(&mut self) {
+        let (measurements, (project, generation)) = self.straighten.end_series();
+        for measurement in measurements {
+            let mut review = Review::new(measurement);
+            (review.project, review.generation) = (project.clone(), generation);
+            let name = self.free_name();
+            self.kept.push((review, name));
+        }
     }
 
     /// Opens the window on a measurement that is not in a file.
     pub fn show_unsaved(&mut self) {
         self.open = true;
         self.refresh_entries();
-        self.resume_unsaved();
+        // A series going on stays where it is: it holds its own measurements.
+        if !self.straighten.series_unsaved() {
+            self.resume_unsaved();
+        }
     }
 
     pub(super) fn resume_unsaved(&mut self) {

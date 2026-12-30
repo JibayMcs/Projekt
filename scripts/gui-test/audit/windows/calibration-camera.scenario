@@ -25,7 +25,7 @@ wait 1
 check-text Projection arrêtée
 click-text Lancer la projection
 wait 38
-check-text Mesure réussie
+wait-text Mesure réussie
 click-text Projeter la mire de contrôle
 wait 1.5
 key Escape
