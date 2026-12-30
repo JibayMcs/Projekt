@@ -306,6 +306,38 @@ fn a_decided_restart_is_never_held_back_and_keeps_the_scene() {
 }
 
 #[test]
+fn a_session_copy_is_recovered_only_over_a_saved_document() {
+    let Some(b) = Bench::new("session-copy") else { return };
+    // A second instance on the same configuration crashes with unsaved work.
+    let mut second = Configuration::at(b.file("config"));
+    assert!(second.claim_session().is_some());
+    let mut work = Project::open(&b.file("other.projekt")).unwrap();
+    add_color(&mut work);
+    work.write_autosave(&second).unwrap();
+    let copy = second.autosave();
+    drop(second);
+    let folder = b.folder.clone();
+    drop(b);
+
+    let mut b = Bench::launch(folder).unwrap();
+    assert_eq!(b.app.session_offers.len(), 1, "offered at the next start");
+    b.frame(false);
+    add_color(&mut b.app.project);
+    b.app.recover_session();
+    assert_eq!(b.app.project.path.as_deref(), Some(b.file("main.projekt").as_path()), "refused");
+    assert!(copy.exists() && b.app.session_offers.len() == 1);
+    b.app.save_open_documents().unwrap();
+    b.app.recover_session();
+    assert_eq!(b.app.project.path.as_deref(), Some(b.file("other.projekt").as_path()));
+    assert!(b.app.project.modified());
+    assert_eq!(b.app.project.history.graph(), work.history.graph());
+    assert_eq!(nodes(&b.file("other.projekt")), 0, "the file is untouched");
+    assert_eq!(nodes(&b.file("config/autosave.projekt")), 1, "the work is in the automatic copy");
+    assert!(!copy.exists());
+    b.end();
+}
+
+#[test]
 fn a_scene_asked_by_a_project_never_enters_the_next_one() {
     let Some(mut b) = Bench::new("late-scene") else { return };
     b.load_scene(1);

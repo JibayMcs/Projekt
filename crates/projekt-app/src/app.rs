@@ -43,7 +43,7 @@ use crate::mcp::{self, McpHost, Mcp};
 use crate::layout::Layout;
 use crate::preview_modes::{self, FirstImages, PERIOD_PREVIEWS, PreviewMode, PreviewSettings, Situation};
 use crate::master::{self, Effect, Remote, SceneArrival, SceneRequest};
-use crate::project::{Configuration, DocumentSession, Project, SceneDraft, SceneDrafts, put_scene, same_target, save_document, save_modified};
+use crate::project::{Configuration, DocumentSession, Project, SceneDraft, SceneDrafts, SessionCopy, put_scene, same_target, save_document, save_modified};
 use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
@@ -403,6 +403,8 @@ pub struct App {
     last_scene_backup: Instant,
     /// Drafts of a previous run offered to the user, the first one on screen.
     scene_offers: Vec<SceneDraft>,
+    /// Session copies of ended runs offered at startup, the first one on screen.
+    session_offers: Vec<SessionCopy>,
     /// Audio diagnostic being built in the background, copied to the clipboard when it arrives.
     pending_audio_diagnostic: Option<Receiver<String>>,
     /// "Ableton" window (slots and scenes) open.
@@ -473,6 +475,34 @@ pub struct App {
     performance: crate::performance_view::PerformanceView,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
+}
+
+/// Answer to the question about unsaved work left by an ended run.
+enum DraftAnswer {
+    Recover,
+    Discard,
+    Later,
+}
+
+/// Window of that question; `None` as long as it is not answered.
+fn draft_question(ctx: &egui::Context, id: &str, title: String, message: String, later_tooltip: String) -> Option<DraftAnswer> {
+    use projekt_i18n::t;
+    let mut answer = None;
+    let shown = theme::Floating::dialog(id, title).show(ctx, |ui| {
+        ui.add(egui::Label::new(message).wrap());
+        theme::window_actions(ui, |ui| {
+            if theme::button_primary(ui, true, &t!("dialog.scene_draft.recover")).clicked() {
+                answer = Some(DraftAnswer::Recover);
+            }
+            if ui.button(t!("dialog.scene_draft.discard")).clicked() {
+                answer = Some(DraftAnswer::Discard);
+            }
+            if ui.button(t!("dialog.scene_draft.later")).on_hover_text(later_tooltip).clicked() {
+                answer = Some(DraftAnswer::Later);
+            }
+        });
+    });
+    answer.or(shown.closed.then_some(DraftAnswer::Later))
 }
 
 impl App {
@@ -582,6 +612,8 @@ impl App {
         let performance = crate::performance_view::PerformanceView::restore(config.performance_view(), &mut panels);
         let scene_drafts = SceneDrafts::new(&config);
         let scene_offers = scene_drafts.find(project.path.as_deref(), None);
+        // The visual bench is never asked anything.
+        let session_offers = if crate::gui_test::enabled() { vec![] } else { config.session_copies() };
         Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             midi_learn: Default::default(),
@@ -682,6 +714,7 @@ impl App {
             scene_drafts,
             last_scene_backup: Instant::now(),
             scene_offers,
+            session_offers,
             pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
@@ -1330,30 +1363,61 @@ impl App {
         self.scene_drafts.adopt(&draft);
     }
 
-    /// Question about the scene changes left by a run that ended before saving them.
-    fn window_scene_draft(&mut self, ctx: &egui::Context) {
+    /// Opens the first offered session copy as a modified project. Refused if an open document has
+    /// unsaved changes: they would be lost. The copy goes only once its work is in the automatic
+    /// copy of this instance.
+    fn recover_session(&mut self) {
+        self.commit_typing();
+        if self.modified_open() {
+            self.notify(Level::Warning, projekt_i18n::t!("dialog.session_copy.save_first"));
+            return;
+        }
+        if self.session_offers.is_empty() {
+            return;
+        }
+        // The other copies stay on disk: offered again at the next start.
+        let copy = std::mem::take(&mut self.session_offers).swap_remove(0);
+        self.replace_project(copy.project());
+        crate::journal::project_opened(copy.path.as_deref());
+        match self.back_up_auto() {
+            Ok(()) => self.config.settle_session_copy(&copy),
+            Err(e) => self.report(e),
+        }
+    }
+
+    /// Question about the work left by a run that ended before saving it: a whole session first
+    /// (recovering it replaces the project), then the scenes of the project.
+    fn window_drafts(&mut self, ctx: &egui::Context) {
         use projekt_i18n::t;
         // One question at a time, and none over a set being played.
         if self.confirmation.is_some() || self.performance.active {
             return;
         }
-        let Some(draft) = self.scene_offers.first() else { return };
-        let (mut recover, mut discard, mut later) = (false, false, false);
-        let shown = theme::Floating::dialog("scene-draft", t!("dialog.scene_draft.title")).show(ctx, |ui| {
-            ui.add(egui::Label::new(t!("dialog.scene_draft.message", path = draft.scene.display())).wrap());
-            theme::window_actions(ui, |ui| {
-                recover = theme::button_primary(ui, true, &t!("dialog.scene_draft.recover")).clicked();
-                discard = ui.button(t!("dialog.scene_draft.discard")).clicked();
-                later = ui.button(t!("dialog.scene_draft.later")).on_hover_text(t!("dialog.scene_draft.later_tooltip")).clicked();
-            });
-        });
-        if recover {
-            self.recover_scene();
-        } else if discard {
-            let draft = self.scene_offers.remove(0);
-            self.scene_drafts.discard(&draft);
-        } else if later || shown.closed {
-            self.scene_offers.clear();
+        if let Some(copy) = self.session_offers.first() {
+            let message = match &copy.path {
+                Some(path) => t!("dialog.session_copy.message", path = path.display()),
+                None => t!("dialog.session_copy.message_untitled"),
+            };
+            match draft_question(ctx, "session-copy", t!("dialog.session_copy.title"), message, t!("dialog.session_copy.later_tooltip")) {
+                Some(DraftAnswer::Recover) => self.recover_session(),
+                Some(DraftAnswer::Discard) => {
+                    let copy = self.session_offers.remove(0);
+                    self.config.settle_session_copy(&copy);
+                }
+                Some(DraftAnswer::Later) => self.session_offers.clear(),
+                None => {}
+            }
+        } else if let Some(draft) = self.scene_offers.first() {
+            let message = t!("dialog.scene_draft.message", path = draft.scene.display());
+            match draft_question(ctx, "scene-draft", t!("dialog.scene_draft.title"), message, t!("dialog.scene_draft.later_tooltip")) {
+                Some(DraftAnswer::Recover) => self.recover_scene(),
+                Some(DraftAnswer::Discard) => {
+                    let draft = self.scene_offers.remove(0);
+                    self.scene_drafts.discard(&draft);
+                }
+                Some(DraftAnswer::Later) => self.scene_offers.clear(),
+                None => {}
+            }
         }
     }
 
@@ -4526,7 +4590,7 @@ impl eframe::App for App {
                 }
                 if escape && self.search_tab.is_none() {
                     self.selection_manual.clear();
-                    let window = self.help || self.dialog.is_some() || self.confirmation.is_some() || self.component_dialog.is_some() || !self.scene_offers.is_empty();
+                    let window = self.help || self.dialog.is_some() || self.confirmation.is_some() || self.component_dialog.is_some() || !self.scene_offers.is_empty() || !self.session_offers.is_empty();
                     if !window && self.level().is_some() {
                         self.up();
                     }
@@ -4801,7 +4865,7 @@ impl eframe::App for App {
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
         self.window_confirmation(&ctx);
-        self.window_scene_draft(&ctx);
+        self.window_drafts(&ctx);
         self.window_update_notes(&ctx);
         self.window_update_confirmation(&ctx);
         for a in actions {
