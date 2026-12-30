@@ -1156,6 +1156,7 @@ impl App {
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
         self.cues.reset();
+        self.calibration.facade.document_replaced();
         self.panels.reset();
         self.performance.reset();
         self.previews.clear(&self.rs);
