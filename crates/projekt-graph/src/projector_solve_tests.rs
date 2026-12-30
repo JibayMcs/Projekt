@@ -265,3 +265,16 @@ fn projectors_all_around_are_found() {
     }
     assert!(refused * 5 < total, "{refused} of {total} refused");
 }
+
+#[test]
+fn a_point_not_placed_or_set_aside_keeps_its_number_and_does_not_count() {
+    let point = |x: f64, place: Option<[f64; 2]>, off: bool| AlignPoint { model: [x, 0.5, -2.0], place, off };
+    let points = vec![point(1.0, None, false), point(2.0, Some([0.25, 0.5]), true), point(3.0, Some([0.75, 0.125]), false)];
+    let text = write_points(&points);
+    assert_eq!(parse_points(&text).unwrap(), points);
+    assert_eq!(text, r#"[{"x":1.0,"y":0.5,"z":-2.0},{"x":2.0,"y":0.5,"z":-2.0,"u":0.25,"v":0.5,"off":true},{"x":3.0,"y":0.5,"z":-2.0,"u":0.75,"v":0.125}]"#);
+    let (pairs, numbers) = active_pairs(&points);
+    assert_eq!((pairs.len(), pairs[0].x, numbers.as_slice()), (1, 3.0, [2].as_slice()));
+    assert_eq!(parse_pairs(&text).unwrap(), pairs);
+    assert_eq!(SolveError::WrongPair(0).renumbered(&numbers), SolveError::WrongPair(2));
+}

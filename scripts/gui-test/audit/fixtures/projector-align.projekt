@@ -1,0 +1,15 @@
+{
+ "version": 2,
+ "resolution": [1920, 1080],
+ "next_comment": 1,
+ "next_id": 4,
+ "nodes": {
+  "1": {"id": 1, "kind": "geometry.cube", "name": "Bâtiment", "position": [0, 0], "params": {"divisions": {"Int": 1}}},
+  "2": {"id": 2, "kind": "texture.render3d", "name": "Rendu 3D", "position": [320, 60], "params": {}},
+  "3": {"id": 3, "kind": "output.screen", "name": "Sortie 1", "position": [640, 60], "params": {}}
+ },
+ "links": [
+  {"from": {"node": 1, "port": "output"}, "to": {"node": 2, "port": "object1"}},
+  {"from": {"node": 2, "port": "output"}, "to": {"node": 3, "port": "input"}}
+ ]
+}

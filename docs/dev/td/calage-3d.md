@@ -11,6 +11,8 @@ position sur l'image projetée », pour qu'un Rendu 3D du bâtiment tombe sur la
 | `channels.projector_align` | nœud « Projecteur calé » : paires, valeurs connues, canaux de caméra |
 | `projekt-graph/src/camera.rs` | `shift_x`, `shift_y`, canal `EXACT_CAMERA_CHANNEL` |
 | `projekt-engine/src/render3d.rs` | `Camera::shift`, `Camera::orbit_exact` |
+| `projekt-app/src/projector_align.rs` et son dossier | fenêtre du modèle, choix d'un sommet, état du calage |
+| `projekt-app/src/mapping/crosses.rs` | croix et fil de fer sur la sortie, dans le mode mapping |
 
 ## Paires
 
@@ -108,3 +110,38 @@ Conséquences :
   remet les bornes de ces paramètres ;
 - le SSAO garde sa borne de 5 à 120 degrés ;
 - `near` et `far` restent des réglages du Rendu 3D, à adapter à la distance du projecteur.
+
+## Interface
+
+**Fenêtre du modèle.** Bouton « Caler sur la façade... » du nœud ou d'un Rendu 3D. Depuis un Rendu 3D
+sans projecteur calé, le nœud est créé et relié à `camera`, à la place de ce qui s'y trouve, en un
+seul pas d'annulation. Clic : point sur le sommet visible le plus proche. Glisser : tourner. Clic
+droit : vol de la fenêtre Cadrage (le clic gauche y sert au vol, ici il choisit).
+
+**Croix sur la sortie.** Le nœud est une cible du mode mapping, dans la fenêtre de sortie (M) comme
+dans la visionneuse. Un clic à un endroit libre place le point sélectionné, sinon le premier à placer,
+et le pointeur en porte le numéro. Un Rendu 3D sélectionné au démarrage du mode vaut pour son
+projecteur calé.
+
+Choix d'architecture :
+
+- le module est déclaré par `framing.rs` et sa fenêtre vit dans `Framing`, qui a déjà tout ce qu'il
+  faut dans l'application : bouton du panneau, nœuds à évaluer, clavier, dessin ;
+- la fenêtre et les croix sont dessinées par deux parties de l'application. Ce qu'elles partagent
+  (sélection, solveur, arêtes) est dans la mémoire d'egui : `shared.rs` ;
+- toute écriture passe par `points::edit`, qui relit la liste dans le graphe, la change et l'écrit.
+  Un geste retrouve ses points par leur rang et leur sommet : une liste changée entre-temps (MCP,
+  annulation) n'est jamais écrasée par une copie, et un point disparu n'en déplace pas un autre ;
+- croix et fil de fer sont peints par egui par-dessus l'image. Ils n'entrent dans aucune texture du
+  moteur, donc ni dans NDI, ni dans Spout, ni dans un export. Un test compare l'image de sortie avec
+  et sans eux.
+
+Modèle lourd :
+
+- `Capture` copie sommets et indices par tranches de 1,5 million par image ;
+- le choix d'un sommet, la recherche des arêtes et le solveur tournent sur un autre fil (`Latest`) ;
+- le dessin reprend les tampons GPU déjà créés par le Rendu 3D ;
+- le fil de fer garde les 4000 arêtes les plus longues parmi les plis et les bords. Un nuage de points
+  est montré par 3000 points au plus ;
+- une géométrie déformée de plus de 200 000 points est laissée de côté et la fenêtre le dit : appliquer
+  ses déformations bloquerait l'interface.

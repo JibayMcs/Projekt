@@ -11,8 +11,10 @@
 //! their own. An arrow that moves nothing (no selection, or a handle at its limit) writes nothing.
 //!
 //! The surfaces of `texture.surfaces` are edited all together: see [`surfaces`] and [`surfaces_view`].
+//! The points of `channels.projector_align` are crosses over the image it drives: see [`crosses`].
 
 mod chain;
+mod crosses;
 mod geometry;
 mod model;
 mod snap;
@@ -86,6 +88,10 @@ pub struct Mapping {
     keys_owned: bool,
     /// Editing of the surfaces, when the target is a `texture.surfaces`.
     surfaces: surfaces::Editor,
+    /// Crosses being dragged, when the target is a `channels.projector_align`.
+    crosses: Option<crosses::Drag>,
+    /// Cross whose context menu was asked.
+    cross_menu: Option<usize>,
     /// Surface chosen in each node of surfaces, shared with the parameters panel and kept when the
     /// mode ends (`None`: deselected).
     chosen: BTreeMap<NodeId, Option<u32>>,
@@ -127,7 +133,8 @@ impl Mapping {
         self.stop();
         self.output = Some(output);
         self.surface = surface;
-        self.target = default_target(&targets(g, output), selected);
+        let selected = crate::framing::projector_align::points::with_aligned(g, selected);
+        self.target = default_target(&targets(g, output), &selected);
     }
 
     pub fn stop(&mut self) {
@@ -140,6 +147,8 @@ impl Mapping {
         self.nudge_burst = None;
         self.keys_owned = false;
         self.surfaces.reset();
+        self.crosses = None;
+        self.cross_menu = None;
     }
 
     /// Keyboard of the mode on the viewer, to call before [`Mapping::show`]. When no widget has
@@ -176,6 +185,7 @@ impl Mapping {
         }
         let name = self.target_name(h.graph());
         let surfaces = self.surfaces_target(h.graph());
+        let crosses = self.crosses_target(h.graph());
         ui.horizontal_wrapped(|ui| {
             match &name {
                 Some(n) => ui.label(RichText::new(projekt_i18n::t!("mapping.target", target = n)).strong()),
@@ -187,7 +197,14 @@ impl Mapping {
             if let Some(node) = surfaces {
                 out.errors.extend(self.surface_controls(ui, h, node).err());
             }
-            let keys = if surfaces.is_some() { projekt_i18n::t!("mapping.surfaces.keys") } else { projekt_i18n::t!("mapping.keys") };
+            if crosses.is_some() {
+                self.cross_controls(ui);
+            }
+            let keys = match (surfaces, crosses) {
+                (Some(_), _) => projekt_i18n::t!("mapping.surfaces.keys"),
+                (_, Some(_)) => projekt_i18n::t!("projector_align.keys"),
+                _ => projekt_i18n::t!("mapping.keys"),
+            };
             let keys = ui.label(RichText::new(keys).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
             if surfaces.is_some() {
                 keys.on_hover_text(projekt_i18n::t!("mapping.surfaces.keys_tooltip"));
@@ -297,6 +314,8 @@ impl Mapping {
         self.target = t;
         self.selection.clear();
         self.drag = None;
+        self.crosses = None;
+        self.cross_menu = None;
         self.frame = None;
         self.nudge_burst = None;
     }
@@ -460,6 +479,10 @@ impl Mapping {
             self.show_surfaces(ui, area, image, size, covered, h, node, keyboard, &mut out);
             return out;
         }
+        if let Some(node) = self.crosses_target(h.graph()) {
+            self.show_crosses(ui, area, image, size, h, node, keyboard, &mut out);
+            return out;
+        }
         let (Some(target), Some(model)) = (self.target, model) else { return out };
         if let Some(d) = &self.drag
             && d.node != target
@@ -614,8 +637,9 @@ impl Mapping {
     fn output_bar(&mut self, ui: &mut Ui, area: Rect, image: Rect, h: &mut History, out: &mut Outcome) -> Rect {
         let surfaces = self.surfaces_target(h.graph());
         let shifting = self.shifting(h.graph());
+        let crosses = self.crosses_target(h.graph());
         let banner = self.banner(ui, area, h.graph(), surfaces.is_some(), shifting.is_some());
-        if surfaces.is_none() && shifting.is_none() {
+        if surfaces.is_none() && crosses.is_none() && shifting.is_none() {
             return banner;
         }
         // The places the controls can take, the first one under the text. They stay where they are
@@ -624,11 +648,12 @@ impl Mapping {
         let below = Rect::from_min_max(egui::pos2(inner.left(), banner.bottom() + theme::SPACE_XS), inner.max);
         let size = self.controls.rect.size();
         let places = [egui::Align2::LEFT_TOP, egui::Align2::RIGHT_TOP, egui::Align2::LEFT_BOTTOM, egui::Align2::RIGHT_BOTTOM].map(|a| a.align_size_within_rect(size, below));
-        let busy = self.drag.is_some() || self.surfaces.gesture.is_some() || ui.input(|i| i.pointer.latest_pos().is_some_and(|p| self.controls.rect.contains(p))) || egui::Popup::is_any_open(ui.ctx());
+        let busy = self.drag.is_some() || self.crosses.is_some() || self.surfaces.gesture.is_some() || ui.input(|i| i.pointer.latest_pos().is_some_and(|p| self.controls.rect.contains(p))) || egui::Popup::is_any_open(ui.ctx());
         if !busy {
-            let handles = match surfaces {
-                Some(node) => self.surface_handles(h, node, area, image),
-                None => self.target.and_then(|t| h.graph().node(t)).and_then(Model::read).map(|m| m.screen(image)).unwrap_or_default(),
+            let handles = match (surfaces, crosses) {
+                (Some(node), _) => self.surface_handles(h, node, area, image),
+                (_, Some(node)) => self.cross_handles(h.graph(), node, image),
+                _ => self.target.and_then(|t| h.graph().node(t)).and_then(Model::read).map(|m| m.screen(image)).unwrap_or_default(),
             };
             self.controls.corner = clear_place(&places, &handles);
         }
@@ -639,6 +664,9 @@ impl Mapping {
                 ui.horizontal(|ui| {
                     if let Some(node) = surfaces {
                         out.errors.extend(self.surface_controls(ui, h, node).err());
+                    }
+                    if crosses.is_some() {
+                        self.cross_controls(ui);
                     }
                     if let Some(node) = shifting {
                         out.select = select_button(ui, h.graph(), node);
@@ -654,12 +682,15 @@ impl Mapping {
     /// the warning of a node that shifts the alignment. Wrapped to the width of the window, in the
     /// top left corner. Returns its rectangle.
     fn banner(&self, ui: &Ui, area: Rect, g: &Graph, surfaces: bool, shifted: bool) -> Rect {
+        let crosses = self.crosses_target(g);
         let text = match self.target_name(g) {
             Some(n) if surfaces => projekt_i18n::t!("mapping.surfaces.banner", target = n),
+            Some(n) if crosses.is_some() => projekt_i18n::t!("projector_align.banner", target = n),
             Some(n) => projekt_i18n::t!("mapping.banner", target = n),
             None => projekt_i18n::t!("mapping.banner_none"),
         };
         let mut lines = vec![(text, theme::TEXT)];
+        lines.extend(crosses.into_iter().flat_map(|node| self.cross_lines(ui.ctx(), g, node)));
         if self.mire {
             lines.push((projekt_i18n::t!("mapping.banner_mire"), theme::ACCENT));
         }

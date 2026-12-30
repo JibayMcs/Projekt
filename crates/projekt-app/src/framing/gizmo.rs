@@ -3,7 +3,7 @@
 //! buttons to drag: look around from the camera (pan and tilt), move in the plane of the screen,
 //! zoom, roll. Drawn over the top right corner of the view.
 
-use egui::{Align2, Color32, CursorIcon, FontId, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, CursorIcon, FontId, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2};
 use projekt_graph::camera::CameraSettings;
 
 use super::camera::{self, ELEVATION_LIMIT, Vec3};
@@ -96,7 +96,7 @@ pub fn show(ui: &mut Ui, area: Rect, s: &CameraSettings, view_height: f32) -> Ou
     // Ball: drag to orbit, click an axis end to look along it.
     let centre = pos2(area.center().x, area.min.y + BALL_RADIUS);
     let ball_rect = Rect::from_center_size(centre, Vec2::splat(2.0 * BALL_RADIUS));
-    let ball = ui.interact(ball_rect, Id::unique("framing_gizmo_ball"), Sense::click_and_drag());
+    let ball = ui.interact(ball_rect, ui.scope_id().with("framing_gizmo_ball"), Sense::click_and_drag());
     let hover = ball.hover_pos().filter(|p| p.distance(centre) <= BALL_RADIUS);
     let ball_fill = if hover.is_some() || ball.dragged() { Color32::from_black_alpha(170) } else { fill };
     painter.circle(centre, BALL_RADIUS, ball_fill, stroke);
@@ -152,7 +152,7 @@ pub fn show(ui: &mut Ui, area: Rect, s: &CameraSettings, view_height: f32) -> Ou
         let (col, row) = ((k % 2) as f32, (k / 2) as f32);
         let left = area.min.x + (area.width() - 2.0 * BUTTON - GAP) / 2.0;
         let r = Rect::from_min_size(pos2(left + col * (BUTTON + GAP), top + row * (BUTTON + GAP)), Vec2::splat(BUTTON));
-        let response = ui.interact(r, Id::unique("framing_gizmo_button").with(k), Sense::drag());
+        let response = ui.interact(r, ui.scope_id().with(("framing_gizmo_button", k)), Sense::drag());
         let highlighted = response.hovered() || response.dragged();
         painter.rect(r, theme::RADIUS_LARGE, if highlighted { Color32::from_black_alpha(190) } else { fill }, stroke, egui::StrokeKind::Inside);
         painter.text(r.center(), Align2::CENTER_CENTER, icon, FontId::proportional(theme::GIZMO_ICON), if highlighted { Color32::WHITE } else { Color32::from_white_alpha(200) });
