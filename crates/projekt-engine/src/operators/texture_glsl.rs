@@ -1,7 +1,8 @@
 //! `texture.glsl`: GLSL 450 fragment written by the user, translated to WGSL by naga
 //! (`glsl-in` frontend), then compiled like `texture.shader`. Same contract: invalid code
 //! does not stop rendering, the error is carried by the node, which keeps its last valid
-//! image. naga errors are mapped back to the lines of the entered code.
+//! image. naga errors are mapped back to the lines of the entered code. The loops are bounded
+//! like those of `texture.shader`.
 //!
 //! User code contract:
 //! - `vec4 image(vec2 uv, float t)` (`uv` has its origin at the top left, `t` is the time in
@@ -157,6 +158,10 @@ struct Glsl {
 impl Operator for Glsl {
     fn time_dependent(&self, params: &Params<'_>) -> bool {
         uses_time(&params.text("code"))
+    }
+
+    fn warning(&self) -> Option<String> {
+        self.compile.as_ref()?.as_ref().ok()?.loop_warning()
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {

@@ -15,8 +15,9 @@ video = ["projekt-video/ffmpeg"]
 [dependencies]
 projekt-i18n = { path = "../projekt-i18n" }
 projekt-graph = { path = "../projekt-graph" }
-wgpu.workspace = true
-naga = { workspace = true, features = ["glsl-in", "wgsl-out"] }
+# `naga-ir`: user shaders are given to wgpu as naga modules, once their loops are bounded (shader_guard.rs).
+wgpu = { workspace = true, features = ["naga-ir"] }
+naga = { workspace = true, features = ["glsl-in", "wgsl-in", "wgsl-out"] }
 bytemuck = { workspace = true, features = ["derive"] }
 pollster.workspace = true
 log.workspace = true

@@ -263,3 +263,47 @@ Binaire « avant » contre binaire « après », comparés octet par octet, tous
   puis aux noires 0, 17,5, 64 et 256 ;
 - `--export --codec png` de ces trois projets (2 s à 30 images/s, 640x360, `--position 40`,
   slots 1 à 3 à un niveau de 0,5) : 60 images distinctes par projet, aucune différence.
+
+## Protection des shaders contre les boucles infinies
+
+Le code WGSL ou GLSL de l'utilisateur est transformé avant d'atteindre le GPU : ses boucles
+s'arrêtent au-delà de `LOOP_BUDGET` (16 384) itérations par pixel. Principe et limites :
+[`td/shader-guard.md`](td/shader-guard.md).
+
+Mesuré le 30 décembre 2026 (RTX 4070 Laptop, pilote 620.73, Vulkan), en 1920x1080 et
+`Rgba16Float`, médiane de 30 séries de 10 dessins, versions avec et sans protection alternées,
+attente du GPU comprise, machine non dédiée :
+
+| Shader | Sans protection (ms) | Protégé (ms) | Écart | Itérations comptées, pire pixel |
+|---|---|---|---|---|
+| Ray marcher WGSL (ombres, occlusion, 2 reflets, volume) | 15,16 | 14,52 | -4,2 % | 530 |
+| Ray marcher GLSL (fractale, style Shadertoy) | 4,24 | 4,30 | +1,4 % | 184 |
+| `pendules-ableton` (fixture, 34 tours constants) | 3,10 | 3,11 | +0,2 % | 0 |
+
+- Les images sont identiques au bit près (test `ray_marchers_render_the_same_image`, en 320x180).
+- L'écart négatif du premier vient du compilateur du pilote, qui organise le code autrement : ce
+  n'est pas un gain à attendre ailleurs.
+- Ni `examples/` ni les fixtures ne contiennent de ray marcher : les deux premiers ont été écrits
+  pour ce test (`shader_guard_tests.rs`).
+- Un shader sans boucle à compter garde son module d'origine : aucun coût.
+- Les courtes boucles à nombre d'itérations constant ne sont pas comptées. Quand elles l'étaient,
+  le ray marcher GLSL coûtait 30 % de plus : le pilote ne pouvait plus les dérouler.
+- À la compilation, le code est analysé et validé deux fois (l'original puis le module protégé),
+  seulement quand il change.
+
+Coût d'une image dont tous les pixels tournent sans fin (`sin` et `cos` à chaque tour) :
+
+| Taille | 240x135 | 480x270 | 960x540 | 1920x1080 |
+|---|---|---|---|---|
+| Budget de 16 384 (retenu) | 3,5 ms | 9,4 ms | 33 ms | 150 ms |
+| Budget de 65 536 (écarté) | 13 ms | 39 ms | 144 ms | 528 ms |
+
+Le budget retenu laisse environ 30 fois ce que compte le plus gourmand des shaders mesurés.
+L'interface reste utilisable pendant qu'on corrige le code. Sur un GPU intégré, ou avec un corps de
+boucle bien plus lourd, une telle image peut dépasser la seconde.
+
+Refaire la mesure, machine au repos (environ 20 s) :
+
+```sh
+cargo test --release -p projekt-engine --lib measure_the_loop_guard -- --ignored --nocapture
+```

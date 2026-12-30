@@ -1,6 +1,7 @@
 //! `texture.shader`: WGSL shader written by the user, recompiled on every code change.
 //! Invalid code does not stop rendering: the error is carried by the node, which keeps its
-//! last valid image.
+//! last valid image. Its loops are bounded (see `shader_guard.rs`): an endless one is cut and
+//! reported as a warning of the node.
 
 use crate::fullscreen::header;
 use crate::{Context, Operator, Params, FullscreenPipeline, OpResult, Uniforms, operator};
@@ -120,12 +121,16 @@ impl Operator for Shader {
         uses_time(&params.text("code"))
     }
 
+    fn warning(&self) -> Option<String> {
+        self.compile.as_ref()?.as_ref().ok()?.loop_warning()
+    }
+
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
         let output = ctx.output_texture()?;
         let code = ctx.params.text("code");
         let format = ctx.output_format();
         if self.attempted.as_ref().is_none_or(|(c, f)| *c != code || *f != format) {
-            self.compile = Some(FullscreenPipeline::compile(
+            self.compile = Some(FullscreenPipeline::compile_guarded(
                 ctx.device,
                 "projekt.user_shader",
                 &shader_source(&code),

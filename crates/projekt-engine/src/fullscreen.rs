@@ -17,9 +17,14 @@
 
 use std::marker::PhantomData;
 
+// Declared here because it completes the pipelines of this file; `compute` and `render3d` use it too.
+#[path = "shader_guard.rs"]
+pub(crate) mod shader_guard;
+
 use crate::bindings::Binding;
 use crate::operator::{Context, Operator, Params, OpResult};
 use crate::pass_cache::SlotList;
+use shader_guard::{Guard, GuardedModule, LOOP_BUDGET, LoopMonitor};
 
 /// Uniforms of a fullscreen operator (`u` in WGSL), 6 x vec4<f32>.
 #[repr(C)]
@@ -83,6 +88,8 @@ pub struct FullscreenPipeline {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     nb_textures: usize,
+    /// Overrun flag of the loops, for a user shader that has some.
+    monitor: Option<LoopMonitor>,
 }
 
 impl FullscreenPipeline {
@@ -95,13 +102,27 @@ impl FullscreenPipeline {
         nb_textures: usize,
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
+        let dims = vec![wgpu::TextureViewDimension::D2; nb_textures];
+        Self::compile_dims(device, name, source, &dims, format)
+    }
+
+    /// Like [`compile`](Self::compile) for a source that contains user code: its loops are
+    /// bounded (see `shader_guard.rs`), so that an endless one cannot freeze the GPU.
+    pub fn compile_guarded(
+        device: &wgpu::Device,
+        name: &str,
+        source: &str,
+        nb_textures: usize,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
         Self::compile_with(device, name, source, source, "fs", nb_textures, format)
     }
 
     /// Like [`compile`](Self::compile), with two sources: `vertex_source` provides `vs`
     /// (usually [`header`] alone), `source_fragment` the entry point `fragment_entry`.
     /// Used when the fragment comes from another language translated to WGSL (see `texture.glsl`).
-    /// Both sources must declare the same bindings for the fragment.
+    /// Both sources must declare the same bindings for the fragment. The fragment is user code:
+    /// its loops are bounded, like with [`compile_guarded`](Self::compile_guarded).
     pub fn compile_with(
         device: &wgpu::Device,
         name: &str,
@@ -111,8 +132,34 @@ impl FullscreenPipeline {
         nb_textures: usize,
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
+        Self::compile_with_budget(device, name, vertex_source, source_fragment, fragment_entry, nb_textures, format, LOOP_BUDGET)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_with_budget(
+        device: &wgpu::Device,
+        name: &str,
+        vertex_source: &str,
+        source_fragment: &str,
+        fragment_entry: &str,
+        nb_textures: usize,
+        format: wgpu::TextureFormat,
+        budget: u32,
+    ) -> Result<Self, String> {
         let dims = vec![wgpu::TextureViewDimension::D2; nb_textures];
-        Self::compile_dims_with(device, name, vertex_source, source_fragment, fragment_entry, &dims, format)
+        let compile = |report| {
+            let guarded = shader_guard::create_module(device, name, source_fragment, Guard { budget, report, user_code: None })
+                .map_err(|e| (e, report))?;
+            let reports = guarded.reports;
+            // A single source: its vertex stage comes from the protected module too.
+            let vertex_source = (vertex_source != source_fragment).then_some(vertex_source);
+            Self::compile_dims_with(device, name, vertex_source, Some(guarded), fragment_entry, &dims, format).map_err(|e| (e, reports))
+        };
+        // A device that cannot write a buffer from a fragment only loses the overrun warning.
+        match compile(true) {
+            Err((_, true)) => compile(false).map_err(|(e, _)| e),
+            result => result.map_err(|(e, _)| e),
+        }
     }
 
     /// Like [`compile`](Self::compile), with one texture per entry of `dims` (bindings 2, 3...),
@@ -124,14 +171,35 @@ impl FullscreenPipeline {
         dims: &[wgpu::TextureViewDimension],
         format: wgpu::TextureFormat,
     ) -> Result<Self, String> {
-        Self::compile_dims_with(device, name, source, source, "fs", dims, format)
+        Self::compile_dims_with(device, name, Some(source), None, "fs", dims, format)
     }
 
-    fn compile_dims_with(
+    /// Two sources without any protection, to compare the renderings: terminating shaders only.
+    #[cfg(test)]
+    fn compile_unprotected(
         device: &wgpu::Device,
         name: &str,
         vertex_source: &str,
         source_fragment: &str,
+        fragment_entry: &str,
+        nb_textures: usize,
+        format: wgpu::TextureFormat,
+    ) -> Result<Self, String> {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(name),
+            source: wgpu::ShaderSource::Wgsl(source_fragment.into()),
+        });
+        let dims = vec![wgpu::TextureViewDimension::D2; nb_textures];
+        Self::compile_dims_with(device, name, Some(vertex_source), Some(GuardedModule { module, reports: false }), fragment_entry, &dims, format)
+    }
+
+    /// At least one of the two sources is given: without `guarded_fragment`, `vertex_source`
+    /// holds both stages, and the reverse.
+    fn compile_dims_with(
+        device: &wgpu::Device,
+        name: &str,
+        vertex_source: Option<&str>,
+        guarded_fragment: Option<GuardedModule>,
         fragment_entry: &str,
         dims: &[wgpu::TextureViewDimension],
         format: wgpu::TextureFormat,
@@ -166,27 +234,30 @@ impl FullscreenPipeline {
             ));
         }
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some(name), entries: &inputs });
+        let flag_layout = guarded_fragment
+            .as_ref()
+            .is_some_and(|m| m.reports)
+            .then(|| LoopMonitor::layout(device, wgpu::ShaderStages::FRAGMENT));
+        let layouts: Vec<_> = std::iter::once(Some(&layout)).chain(flag_layout.as_ref().map(Some)).collect();
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some(name),
-            bind_group_layouts: &[Some(&layout)],
+            bind_group_layouts: &layouts,
             immediate_size: 0,
         });
-        let vertex_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(vertex_source.into()),
-        });
-        let fragment_module = (source_fragment != vertex_source).then(|| {
+        let vertex_module = vertex_source.map(|source| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(name),
-                source: wgpu::ShaderSource::Wgsl(source_fragment.into()),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
             })
         });
-        let fragment_module = fragment_module.as_ref().unwrap_or(&vertex_module);
+        let guarded_module = guarded_fragment.as_ref().map(|m| &m.module);
+        let vertex_module = vertex_module.as_ref().or(guarded_module).expect("one of the two sources");
+        let fragment_module = guarded_module.unwrap_or(vertex_module);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(name),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &vertex_module,
+                module: vertex_module,
                 entry_point: Some("vs"),
                 compilation_options: Default::default(),
                 buffers: &[],
@@ -204,9 +275,18 @@ impl FullscreenPipeline {
             cache: None,
         });
         match pollster::block_on(guard.pop()) {
-            None => Ok(Self { pipeline, layout, nb_textures }),
+            None => {
+                let monitor = flag_layout.map(|l| LoopMonitor::new(device, &l));
+                Ok(Self { pipeline, layout, nb_textures, monitor })
+            }
             Some(e) => Err(clean_error(&e.to_string())),
         }
+    }
+
+    /// Warning for the node that owns this pipeline: a loop of its user code was cut in the last
+    /// pass read back (one or more frames ago, the GPU is never waited for).
+    pub fn loop_warning(&self) -> Option<String> {
+        self.monitor.as_ref().filter(|m| m.exceeded()).map(|_| shader_guard::warning())
     }
 
     /// Encodes a pass that draws the fullscreen triangle into `target`. The uniform buffer and
@@ -227,7 +307,10 @@ impl FullscreenPipeline {
         let mut inputs = vec![Binding::Uniform(bytemuck::bytes_of(uniforms)), Binding::Sampler(sampler)];
         inputs.extend(textures.iter().map(|t| Binding::Texture(t)));
         let binding = slots.bind(device, queue, &self.layout, &inputs);
-        fullscreen_pass(encoder, target, wgpu::Color::TRANSPARENT, Some((&self.pipeline, &binding)));
+        fullscreen_pass(encoder, target, wgpu::Color::TRANSPARENT, Some((&self.pipeline, &binding, self.monitor.as_ref())));
+        if let Some(monitor) = &self.monitor {
+            monitor.record(encoder);
+        }
     }
 }
 
@@ -236,7 +319,7 @@ pub(crate) fn fullscreen_pass(
     enc: &mut wgpu::CommandEncoder,
     target: &wgpu::TextureView,
     clear: wgpu::Color,
-    draw: Option<(&wgpu::RenderPipeline, &wgpu::BindGroup)>,
+    draw: Option<(&wgpu::RenderPipeline, &wgpu::BindGroup, Option<&LoopMonitor>)>,
 ) {
     let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("projekt.pass"),
@@ -251,9 +334,12 @@ pub(crate) fn fullscreen_pass(
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    if let Some((pipeline, binding)) = draw {
+    if let Some((pipeline, binding, monitor)) = draw {
         p.set_pipeline(pipeline);
         p.set_bind_group(0, binding, &[]);
+        if let Some(monitor) = monitor {
+            p.set_bind_group(shader_guard::FLAG_GROUP, monitor.binding(), &[]);
+        }
         p.draw(0..3, 0..1);
     }
 }
