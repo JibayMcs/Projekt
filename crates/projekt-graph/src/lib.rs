@@ -22,6 +22,7 @@ pub mod panel;
 pub mod projector_solve;
 pub mod projectors;
 pub mod show;
+pub mod surfaces;
 mod types;
 
 // Files of `src/nodes/`: one module per file, discovered by build.rs.
