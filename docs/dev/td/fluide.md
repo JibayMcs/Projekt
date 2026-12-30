@@ -70,7 +70,7 @@ sortie principale du nœud source. Pour voir le champ à l'écran, le faire pass
 
 ## Coût mesuré
 
-`cargo test -p projekt-engine --lib texture_fluid::tests::cost_in -- --nocapture`, sortie
+`cargo test -p projekt-engine --lib texture_fluid::tests::cost_in -- --ignored --nocapture`, sortie
 1920 x 1080, un pas par image (60 i/s), NVIDIA GeForce RTX 4070 Laptop (Vulkan) :
 
 | Simulation | Itérations | GPU par image |
