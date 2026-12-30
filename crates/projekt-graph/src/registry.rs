@@ -338,6 +338,7 @@ mod tests {
             ("texture.fluid", Always),
             ("texture.optical_flow", Always),
             ("texture.particles", Always),
+            ("texture.reaction_diffusion", Always),
             ("texture.switch", WhenPositive("fade")),
             ("texture.time_cache", Always),
             ("texture.to_channels", WhenPositive("smoothing")),
