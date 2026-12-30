@@ -61,7 +61,11 @@ Branchez une texture sur l'entrée du nœud, puis cliquez sur **⏺ Enregistrer*
 Ableton…). Un nouveau clic ferme le fichier.
 
 - **Fichier** : `<dossier>/<nom>-AAAAMMJJ-HHMMSSZ.<ext>`, l'heure en UTC (marquée `Z`). Le
-  dossier (`folder`, `recordings` par défaut) est relatif au fichier du projet.
+  dossier (`folder`, `recordings` par défaut) est relatif au fichier du projet. Le nom est réservé
+  à l'ouverture : deux nœuds lancés dans la même seconde écrivent `…Z.mp4` et `…Z-2.mp4`.
+- **Arrêt** : le panneau affiche « Finalisation », sans bloquer le rendu, puis « Enregistré » une
+  fois le fichier fermé, ou l'erreur. À la fermeture de l'application, les enregistrements en cours
+  sont fermés et attendus (10 s au plus, `finish_live`).
 - **Taille** : celle de l'entrée, ou `width` x `height`. **Cadence** : `fps` (60 par défaut).
 - **Son** (`audio`) : *Aucun*, ou *Sortie système* : le son joué par la machine (moniteur de la
   sortie par défaut sous Linux via PulseAudio / PipeWire, boucle WASAPI sous Windows). Le son d'un
@@ -120,7 +124,15 @@ d'enregistrer avant), les chemins relatifs partent du dossier du projet.
   le poste le plus lourd.
 - **Déterminisme** : deux exports du même projet donnent les mêmes images (testé par une empreinte
   de chaque image rendue ; avec NVENC, même les fichiers décodés sont identiques).
-- Un export annulé ou en échec supprime le fichier partiel.
+- **Fichiers existants** : l'export s'écrit dans un fichier ou dossier temporaire voisin
+  (`<nom>.partial-…`), mis en place seulement une fois complet. Un export annulé ou en échec ne
+  supprime que ce temporaire. Si la mise en place échoue, le résultat y reste et le message donne
+  son chemin. La fenêtre demande confirmation avant de remplacer une vidéo ; `--export` remplace
+  sans demander.
+- **Séquence PNG dans un dossier qui en contient déjà une** : depuis la fenêtre, la nouvelle va
+  dans `<dossier>-2` (puis `-3`…), annoncé avant l'export. Avec `--export`, elle va dans le dossier
+  demandé et y remplace les images de même nom ; les images restantes d'une ancienne séquence plus
+  longue ne sont pas supprimées, et un avertissement donne leur nombre.
 
 ## Simulation : tempo, slots Projekt Link, warmup
 
