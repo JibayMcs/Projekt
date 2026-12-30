@@ -54,6 +54,9 @@ use projekt_i18n::Preference;
 use crate::view::{self, Search, View};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
+
+/// Age from which a temporary file of Projekt belongs to no running instance (a write lasts a moment).
+const STALE_TEMPORARY_AGE: Duration = Duration::from_secs(3600);
 /// Longest wait for the pointer position after files are dropped.
 const DROP_POINTER_WAIT: Duration = Duration::from_millis(300);
 
@@ -494,8 +497,10 @@ impl App {
         let language_preference = Preference::load(config.folder());
         let mut warnings = vec![];
         // Message about a recovered session with unsaved changes: always shown as a warning.
-        let mut recovery = None;
+        let recovery: Option<String>;
         let mut recent = config.recent();
+        // Temporary files left by a run that ended abruptly: nothing running writes them anymore.
+        config.remove_stale_temporary_files(STALE_TEMPORARY_AGE);
         let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
             Some((existed, Ok(p))) => {
                 // Opened from the command line: an existing file goes to the recent list too. A
@@ -506,6 +511,10 @@ impl App {
                         warnings.push(e);
                     }
                 }
+                // The previous session is kept before the autosave is rewritten, see `session_before`.
+                let (p, session) = config.session_before(p);
+                recovery = session.clone();
+                warnings.extend(session);
                 p
             }
             opening => {
@@ -723,8 +732,10 @@ impl App {
         if write {
             self.last_scene_backup = Instant::now();
         }
-        if let Err(e) = self.scene_drafts.follow(scene, main, write) {
-            self.report(e);
+        match self.scene_drafts.follow(scene, main, write) {
+            Ok(Some(notice)) => self.notify(Level::Warning, notice),
+            Ok(None) => {}
+            Err(e) => self.report(e),
         }
     }
 
@@ -4812,6 +4823,12 @@ impl eframe::App for App {
         }
         self.toasts.show(&ctx);
 
+        // Live recordings whose node was deleted or whose project was replaced: their failures are
+        // reported here, once each.
+        for failure in projekt_video::export::take_abandoned_failures() {
+            self.report(failure);
+        }
+
         // Automatic save.
         if self.main().needs_autosave() && self.last_backup.elapsed() > AUTOSAVE {
             self.last_backup = Instant::now();
@@ -4837,12 +4854,18 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.commit_typing();
-        let _ = self.back_up_auto();
         if self.changes_discarded {
+            // "Do not save": the refused changes of the main project and of the scene stay out of
+            // the session copy, and the scene draft goes.
             self.scene_drafts.abandon();
+            let document = self.main.as_ref().unwrap_or(&self.project);
+            let _ = document.write_discarded_autosave(&self.config);
         } else {
+            let _ = self.back_up_auto();
             self.back_up_scene(true);
         }
+        // The live recordings are closed here, and only here: see `finish_live`.
+        projekt_video::export::finish_live(crate::export_window::CLOSE_RECORDINGS);
     }
 }
 

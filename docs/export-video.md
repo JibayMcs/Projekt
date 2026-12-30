@@ -77,8 +77,9 @@ Ableton…). Un nouveau clic ferme le fichier.
   retard. Les horodatages suivent l'horloge murale : la durée du fichier est la durée réelle.
 - Le fil de rendu n'attend jamais : la texture est copiée dans un anneau de tampons lu une ou deux
   images plus tard, puis l'encodage se fait sur un fil dédié (`projekt-recorder`).
-- Les `.mp4` et `.mov` enregistrés en direct sont **fragmentés** : si Projekt s'arrête sans
-  fermer le fichier, ce qui a été écrit reste lisible.
+- Les `.mp4`, `.mov` et `.m4v` enregistrés en direct sont **fragmentés** : si Projekt s'arrête sans
+  fermer le fichier, ce qui a été écrit reste lisible. Les autres conteneurs (dont `.webm`) ne
+  bénéficient pas de cette garantie : un enregistrement coupé en `.webm` peut ne pas se lire.
 - Le nœud est évalué à chaque image, affiché ou non (comme les sorties NDI et Spout).
 
 ## Export hors ligne

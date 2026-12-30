@@ -9,7 +9,8 @@
 //!   waiting ([`Recorder::try_video`]); the offline export waits instead ([`Recorder::video`]).
 //! - [`StagedOutput`]: an offline export is written beside its destination, and takes its place
 //!   only once complete. A live recording ([`Recorder::start_live`]) writes straight to a new
-//!   file of its own, readable after a crash.
+//!   file of its own; only a fragmented MP4 or MOV (see [`EncodeSettings::fragmented`]) is
+//!   guaranteed readable after a crash, the other containers are not.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -139,8 +140,8 @@ pub struct EncodeSettings {
     pub bitrate_mbps: f32,
     /// True to write a stereo audio track at [`AUDIO_RATE`].
     pub audio: bool,
-    /// Fragmented MP4 / MOV (live recording): the file stays readable if Projekt stops before
-    /// closing it.
+    /// Fragmented MP4 / MOV / M4V (live recording): the file stays readable if Projekt stops before
+    /// closing it. Other containers are written as usual, with no such guarantee.
     pub fragmented: bool,
 }
 
@@ -248,6 +249,21 @@ fn create_parent(path: &Path) -> std::io::Result<()> {
 }
 
 /// Creates `path`, which must not exist: a folder for a PNG sequence, else an empty file.
+/// Where a symbolic link leads, through every link of the chain, even when the file at the end
+/// does not exist yet (a dangling link): the export then creates that file, and the link stays.
+/// A path that is not a link is returned as is.
+fn resolve_link(path: &Path) -> PathBuf {
+    if !path.is_symlink() {
+        return path.to_path_buf();
+    }
+    let mut current = path.to_path_buf();
+    for _ in 0..40 {
+        let Ok(target) = std::fs::read_link(&current) else { break };
+        current = if target.is_absolute() { target } else { current.parent().unwrap_or(Path::new(".")).join(target) };
+    }
+    current.canonicalize().unwrap_or(current)
+}
+
 fn create_exclusive(path: &Path, codec: Codec) -> std::io::Result<()> {
     if codec == Codec::Png { std::fs::create_dir(path) } else { std::fs::File::create_new(path).map(drop) }
 }
@@ -308,8 +324,8 @@ impl StagedOutput {
         let png = codec == Codec::Png;
         let mut destination = if png { png_folder(path) } else { path.to_path_buf() };
         // The file a link points to is replaced, not the link.
-        if !png && destination.is_symlink() {
-            destination = destination.canonicalize().unwrap_or(destination);
+        if !png {
+            destination = resolve_link(&destination);
         }
         let target = if png { png_destination(&destination, replace) } else { destination.clone() };
         if let Ok(m) = target.metadata() {
@@ -571,6 +587,43 @@ pub fn finish_live(timeout: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(5));
     }
     true
+}
+
+/// Live recordings whose owner went away while they were writing (see [`abandon`]).
+static ABANDONED: Mutex<Vec<Recorder>> = Mutex::new(Vec::new());
+/// Failures that their owner could not report any more (see [`keep_failure`]).
+static ABANDONED_FAILURES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Closes a live recording whose owner goes away while it writes (a node deleted, a project
+/// replaced): the file is still finalized, its failure is kept for [`take_abandoned_failures`],
+/// and [`finish_live`] waits for it like any other live recording.
+pub fn abandon(mut recorder: Recorder) {
+    recorder.stop();
+    ABANDONED.lock().unwrap_or_else(|p| p.into_inner()).push(recorder);
+}
+
+/// Keeps a failure that its owner can no longer report, for [`take_abandoned_failures`].
+pub fn keep_failure(message: String) {
+    ABANDONED_FAILURES.lock().unwrap_or_else(|p| p.into_inner()).push(message);
+}
+
+/// Failures to report, each once: those kept, and those of the abandoned recordings that have
+/// finished with an error. Read without waiting: the application calls it at each frame, and an
+/// abandoned recording that is still being written stays for the next call.
+pub fn take_abandoned_failures() -> Vec<String> {
+    let mut failures = std::mem::take(&mut *ABANDONED_FAILURES.lock().unwrap_or_else(|p| p.into_inner()));
+    ABANDONED.lock().unwrap_or_else(|p| p.into_inner()).retain(|recorder| {
+        let status = recorder.status();
+        if !status.finished {
+            return true;
+        }
+        if let Some(error) = status.error {
+            let path = status.path.as_deref().map_or_else(|| "...".into(), |p| p.display().to_string());
+            failures.push(projekt_i18n::t!("node.output.file.error.not_saved", path = path, error = error));
+        }
+        false
+    });
+    failures
 }
 
 /// Maximum number of video frames waiting for the encoder thread: beyond it,
@@ -986,6 +1039,24 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"someone else");
         assert_eq!(std::fs::read(&temporary).unwrap(), b"result");
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A link whose target does not exist yet is followed: the export goes to the file it points
+    /// to, and the link itself stays.
+    #[cfg(unix)]
+    #[test]
+    fn an_export_to_a_dangling_link_writes_the_file_it_points_to() {
+        let d = std::env::temp_dir().join(format!("projekt-dangling-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let target = d.join("real.mp4");
+        let link = d.join("link.mp4");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let staged = StagedOutput::create(&link, Codec::H264, true).unwrap();
+        assert_eq!(staged.destination, target, "the file behind the link, not the link");
+        assert!(link.is_symlink(), "the link is not replaced");
+        drop(staged);
+        let _ = std::fs::remove_dir_all(d);
     }
 
     /// One test for the live recordings: `finish_live` closes those of the whole process.

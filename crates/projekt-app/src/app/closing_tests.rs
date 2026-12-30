@@ -14,9 +14,12 @@ struct Bench {
     folder: PathBuf,
 }
 
+/// The render state of the tests. Without a GPU, a test is skipped with a message when
+/// `PROJEKT_NO_GPU=1` (the convention of the project); otherwise it fails, since these guarantees
+/// must not be validated without being tested.
 fn render_state() -> Option<RenderState> {
     static STATE: OnceLock<Option<RenderState>> = OnceLock::new();
-    STATE
+    let state = STATE
         .get_or_init(|| {
             let config = gpu::configuration_eframe();
             tokio::runtime::Runtime::new().expect("runtime").block_on(async {
@@ -24,7 +27,15 @@ fn render_state() -> Option<RenderState> {
                 RenderState::create(&config, &instance, None, Default::default()).await.ok()
             })
         })
-        .clone()
+        .clone();
+    if state.is_none() {
+        if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") {
+            eprintln!("test skipped (PROJEKT_NO_GPU=1): no GPU adapter");
+        } else {
+            panic!("no GPU adapter; set PROJEKT_NO_GPU=1 to skip the closing tests");
+        }
+    }
+    state
 }
 
 fn add_color(p: &mut Project) {
@@ -287,6 +298,22 @@ fn a_late_scene_does_not_replace_code_being_typed() {
     b.app.receive_scene();
     assert_eq!(code_of(&b.app.project, n), Some(ParamValue::Text("// being typed".into())));
     assert_eq!(b.app.remote.scene, Some(1), "the scene on screen stays");
+    b.end();
+}
+
+#[test]
+fn closing_without_saving_leaves_no_refused_change_in_the_session() {
+    let Some(mut b) = Bench::new("discard-session") else { return };
+    b.load_scene(1);
+    add_color(b.app.main_mut());
+    add_color(&mut b.app.project);
+    assert!(!b.close());
+    b.app.answer_confirmation(Answer::Discard);
+    assert!(b.close());
+    eframe::App::on_exit(&mut b.app);
+    // The session copy holds what the main project's file holds: the refused changes are gone.
+    let saved = std::fs::read_to_string(b.file("main.projekt")).unwrap();
+    assert_eq!(std::fs::read_to_string(b.file("config/autosave.projekt")).unwrap(), saved);
     b.end();
 }
 
