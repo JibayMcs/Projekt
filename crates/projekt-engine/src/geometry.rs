@@ -38,6 +38,7 @@ use wgpu::util::DeviceExt;
 use crate::deform::Deformer;
 use crate::material::{Light, Material};
 use crate::particles3d::ParticleCloud;
+use crate::particles3d::forces::ParticleForces;
 use crate::splats::{MAX_SPLATS, SplatCloud};
 use crate::render3d::{Mat4, identity, multiply};
 
@@ -301,6 +302,9 @@ pub struct Geometry {
     /// Particles simulated on the GPU, in the local space of the mesh (the instances place them
     /// too). The value changes with each state of the simulation.
     pub particles: Option<Rc<ParticleCloud>>,
+    /// Forces and colliders for the `forces` input of `geometry.particles` (empty mesh, no
+    /// instance). Only the nodes that build such a list hand it over.
+    pub forces: Option<Rc<ParticleForces>>,
     /// Point edits recorded but not applied to `mesh` and `splats` (empty for most geometries),
     /// applied in order by [`Geometry::baked`]. They work in the local space of the mesh and
     /// index the points like [`crate::points`]: nodes that only change the instances, the
@@ -330,6 +334,7 @@ impl Geometry {
             shape: None,
             splats: None,
             particles: None,
+            forces: None,
             deformers: Rc::new([]),
             bake_source: None,
             baked: OnceCell::new(),
@@ -346,6 +351,13 @@ impl Geometry {
     pub fn from_particles(particles: Rc<ParticleCloud>) -> Self {
         let mut g = Self::from_mesh(Mesh::new(Vec::new(), Vec::new()));
         g.particles = Some(particles);
+        g
+    }
+
+    /// Forces and colliders alone: no vertex, no instance.
+    pub fn from_forces(forces: Rc<ParticleForces>) -> Self {
+        let mut g = Self::with_instances(Rc::new(Mesh::new(Vec::new(), Vec::new())), Vec::new());
+        g.forces = Some(forces);
         g
     }
 
@@ -612,10 +624,15 @@ impl PartialEq for Geometry {
             (None, None) => true,
             _ => false,
         };
+        let same_forces = match (&self.forces, &other.forces) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
         let same_deformers = Rc::ptr_eq(&self.deformers, &other.deformers) || self.deformers == other.deformers;
         Rc::ptr_eq(&self.mesh, &other.mesh)
             && (Rc::ptr_eq(&self.instances, &other.instances) || self.instances == other.instances)
-            && same_splats && same_particles && same_deformers
+            && same_splats && same_particles && same_forces && same_deformers
     }
 }
 

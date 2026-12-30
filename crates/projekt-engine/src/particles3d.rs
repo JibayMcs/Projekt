@@ -15,8 +15,8 @@
 //! accelerations are integrated exactly, so their trajectories do not depend on the cut, and a
 //! particle born inside a step is moved by the part of the step it has lived.
 //!
-//! **Extension.** Forces and collisions plug in through [`Extension`]; see
-//! docs/dev/td/particules-3d.md, which also describes the seams of the rendering.
+//! **Extension.** Forces and collisions plug in through [`Extension`]; those of the nodes are in
+//! [`forces`]. See docs/dev/td/particules-3d.md, which also describes the seams of the rendering.
 
 use std::rc::Rc;
 
@@ -25,7 +25,9 @@ use crate::geometry::{Geometry, Mesh};
 use crate::points;
 use crate::render3d::Mat4;
 use crate::splats::SplatCloud;
-use crate::Context;
+use crate::{ComputePipeline, Context};
+
+pub(crate) mod forces;
 
 /// Largest capacity of a cloud.
 pub const MAX_PARTICLES: u32 = 1_000_000;
@@ -33,6 +35,8 @@ pub const MAX_PARTICLES: u32 = 1_000_000;
 pub const MAX_COPIED_PARTICLES: usize = 8_000_000;
 /// Size of a `Particle` record.
 pub const PARTICLE_BYTES: u64 = 48;
+/// Size of the birth position of a particle, kept in a buffer of its own.
+const ORIGIN_BYTES: u64 = 16;
 /// Usual length of a step, in seconds.
 const MAX_STEP: f64 = 1.0 / 60.0;
 /// Steps of one evaluation at most.
@@ -60,6 +64,37 @@ struct Particle {
 };
 fn particle_color(p: Particle) -> vec4<f32> {
     return vec4<f32>(unpack2x16float(p.color.x), unpack2x16float(p.color.y));
+}
+"#;
+
+/// Random numbers and noise, shared by the simulation and the custom forces.
+pub(crate) const NOISE_WGSL: &str = r#"
+fn pcg(x: u32) -> u32 {
+    let state = x * 747796405u + 2891336453u;
+    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+// Curl of a noise vector potential: the sum over the lattice corners of `gradient of the weight x
+// random vector`, exact and free of divergence.
+fn curl(q: vec3<f32>, seed: u32) -> vec3<f32> {
+    let cell = floor(q);
+    let f = q - cell;
+    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    let dw = 30.0 * f * f * (f - 1.0) * (f - 1.0);
+    let base = vec3<i32>(cell);
+    var sum = vec3<f32>(0.0);
+    for (var k = 0; k < 8; k = k + 1) {
+        let c = vec3<i32>(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        let n = bitcast<vec3<u32>>(base + c);
+        let h = pcg(n.x ^ pcg(n.y ^ pcg(n.z ^ seed)));
+        let v = vec3<f32>(f32(h & 1023u), f32((h >> 10u) & 1023u), f32((h >> 20u) & 1023u)) / 511.5 - 1.0;
+        let t = vec3<f32>(c);
+        let s = mix(1.0 - w, w, t);
+        let ds = mix(-dw, dw, t);
+        sum = sum + cross(vec3<f32>(ds.x * s.y * s.z, s.x * ds.y * s.z, s.x * s.y * ds.z), v);
+    }
+    return sum;
 }
 "#;
 
@@ -107,23 +142,32 @@ pub(crate) struct Extension<'a> {
     pub key: &'a str,
     /// Must define `external_acceleration` and `resolve_collisions` (see [`NO_EXTENSION`]).
     pub wgsl: &'a str,
-    /// Read only storage buffers, bound from [`EXTENSION_BINDING`] in this order (5 at most).
+    /// User code, which defines `custom_force`; empty without any. Its loops are bounded, and it
+    /// has a pipeline of its own.
+    pub custom: &'a str,
+    /// Read only storage buffers, bound from [`EXTENSION_BINDING`] in this order (3 at most).
     pub buffers: &'a [&'a wgpu::Buffer],
+    /// Textures, bound after the buffers.
+    pub textures: &'a [wgpu::TextureView],
 }
 
-/// First binding (group 0) of the buffers of an [`Extension`].
-pub(crate) const EXTENSION_BINDING: u32 = 6;
+/// First binding (group 0) of the resources of an [`Extension`].
+pub(crate) const EXTENSION_BINDING: u32 = 7;
 
 /// No force nor collision beyond those of the node.
 pub(crate) const NO_EXTENSION: Extension<'static> = Extension {
     key: "",
     wgsl: r#"
-// Acceleration added to gravity and noise, constant over the step.
-fn external_acceleration(p: Particle, time: f32, dt: f32) -> vec3<f32> { return vec3<f32>(0.0); }
+// Acceleration of the step, constant over it: `base` (gravity and noise) and the added forces.
+// The step moves the particle by `velocity * c1 + acceleration * c2`, and adds
+// `acceleration * c1` to its velocity.
+fn external_acceleration(p: Particle, birth: vec3<f32>, base: vec3<f32>, now: f32, step: f32, c1: f32, c2: f32) -> vec3<f32> { return base; }
 // Called once the particle has moved from `before`: may change its position and velocity.
-fn resolve_collisions(p: ptr<function, Particle>, before: vec3<f32>, dt: f32) {}
+fn resolve_collisions(p: ptr<function, Particle>, before: Particle, step: f32) {}
 "#,
+    custom: "",
     buffers: &[],
+    textures: &[],
 };
 
 const SIMULATION_WGSL: &str = r#"
@@ -183,50 +227,25 @@ struct Step {
 @group(0) @binding(3) var<storage, read> copies: array<vec4<f32>>;
 @group(0) @binding(4) var emitter_tex: texture_2d<f32>;
 @group(0) @binding(5) var smp: sampler;
+// Birth position of each particle.
+@group(0) @binding(6) var<storage, read_write> origins: array<vec4<f32>>;
 
-fn pcg(x: u32) -> u32 {
-    let state = x * 747796405u + 2891336453u;
-    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
 // The `k`-th random number of a particle, in [0, 1).
-fn random(base: u32, k: u32) -> f32 {
+fn draw(base: u32, k: u32) -> f32 {
     return f32(pcg(base + k * 2654435761u) >> 8u) / 16777216.0;
 }
 
-// Curl of a noise vector potential: the sum over the lattice corners of `gradient of the weight x
-// random vector`, exact and free of divergence.
-fn curl_noise(q: vec3<f32>) -> vec3<f32> {
-    let cell = floor(q);
-    let f = q - cell;
-    let w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-    let dw = 30.0 * f * f * (f - 1.0) * (f - 1.0);
-    let base = vec3<i32>(cell);
-    var sum = vec3<f32>(0.0);
-    for (var k = 0; k < 8; k = k + 1) {
-        let c = vec3<i32>(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-        let n = bitcast<vec3<u32>>(base + c);
-        let h = pcg(n.x ^ pcg(n.y ^ pcg(n.z ^ u.seed)));
-        let v = vec3<f32>(f32(h & 1023u), f32((h >> 10u) & 1023u), f32((h >> 20u) & 1023u)) / 511.5 - 1.0;
-        let t = vec3<f32>(c);
-        let s = mix(1.0 - w, w, t);
-        let ds = mix(-dw, dw, t);
-        sum = sum + cross(vec3<f32>(ds.x * s.y * s.z, s.x * ds.y * s.z, s.x * s.y * ds.z), v);
-    }
-    return sum;
-}
-
 // Ages and moves a particle by `dt` seconds.
-fn advance(p: ptr<function, Particle>, dt: f32) {
+fn advance(p: ptr<function, Particle>, birth: vec3<f32>, dt: f32) {
     (*p).age = (*p).age + dt;
     if (*p).age >= (*p).life {
         (*p).life = 0.0;
         return;
     }
-    let before = (*p).position;
-    var a = u.gravity + external_acceleration(*p, u.time, dt);
+    let before = *p;
+    var a = u.gravity;
     if u.noise_strength != 0.0 {
-        a = a + curl_noise(before * u.noise_scale + vec3<f32>(0.31, 0.77, 0.55) * (u.time * u.noise_speed)) * u.noise_strength;
+        a = a + curl(before.position * u.noise_scale + vec3<f32>(0.31, 0.77, 0.55) * (u.time * u.noise_speed), u.seed) * u.noise_strength;
     }
     // Exact solution of v' = a - drag v; the series avoid the cancellations of a weak drag.
     let x = u.drag * dt;
@@ -236,8 +255,9 @@ fn advance(p: ptr<function, Particle>, dt: f32) {
         c1 = (1.0 - exp(-x)) / u.drag;
         c2 = (dt - c1) / u.drag;
     }
-    (*p).position = before + (*p).velocity * c1 + a * c2;
-    (*p).velocity = (*p).velocity * exp(-x) + a * c1;
+    a = external_acceleration(before, birth, a, u.time, dt, c1, c2);
+    (*p).position = before.position + before.velocity * c1 + a * c2;
+    (*p).velocity = before.velocity * exp(-x) + a * c1;
     resolve_collisions(p, before, dt);
 }
 
@@ -261,7 +281,7 @@ fn emit(base: u32, instant: f32) -> Source {
     // The copy of the emitter, drawn by weight.
     var copy = 0u;
     if u.instance_count > 1u {
-        let target_weight = random(base, 0u);
+        let target_weight = draw(base, 0u);
         var hi = u.instance_count - 1u;
         while copy < hi {
             let mid = (copy + hi) / 2u;
@@ -273,9 +293,9 @@ fn emit(base: u32, instant: f32) -> Source {
     let r2 = mix(copies[copy * 8u + 5u], copies[copy * 8u + 2u], instant);
     let columns = mat3x3<f32>(vec3<f32>(r0.x, r1.x, r2.x), vec3<f32>(r0.y, r1.y, r2.y), vec3<f32>(r0.z, r1.z, r2.z));
 
-    let a = random(base, 1u);
-    let b = random(base, 2u);
-    let c = random(base, 3u);
+    let a = draw(base, 1u);
+    let b = draw(base, 2u);
+    let c = draw(base, 3u);
     var p = vec3<f32>(0.0);
     var n = sphere_direction(a, b);
     var color = vec4<f32>(1.0);
@@ -291,7 +311,7 @@ fn emit(base: u32, instant: f32) -> Source {
             // The face the point belongs to (or is the closest to), drawn by area.
             let size = vec3<f32>(length(columns[0]), length(columns[1]), length(columns[2]));
             let areas = size.yzx * size.zxy;
-            let pick = random(base, 4u) * (areas.x + areas.y + areas.z);
+            let pick = draw(base, 4u) * (areas.x + areas.y + areas.z);
             let axis = select(select(2, 1, pick < areas.x + areas.y), 0, pick < areas.x);
             let side = sign(p[axis] + 1e-9);
             n = vec3<f32>(0.0);
@@ -351,8 +371,8 @@ fn emit(base: u32, instant: f32) -> Source {
     return out;
 }
 
-// The birth `k` of this step (the left out ones included).
-fn spawn(k: u32, id: u32) -> Particle {
+// The birth `k` of this step (the left out ones included), in the slot `i`.
+fn spawn(k: u32, id: u32, i: u32) -> Particle {
     let base = pcg(id ^ pcg(u.seed));
     var lived = 0.0;
     if k < u.continuous {
@@ -361,9 +381,9 @@ fn spawn(k: u32, id: u32) -> Particle {
     let source = emit(base, clamp(u.frame_start + (u.dt - lived) * u.frame_rate, 0.0, 1.0));
 
     // Uniform direction in the cone.
-    let z = mix(1.0, u.spread, random(base, 5u));
+    let z = mix(1.0, u.spread, draw(base, 5u));
     let r = sqrt(max(1.0 - z * z, 0.0));
-    let angle = random(base, 6u) * 6.2831853;
+    let angle = draw(base, 6u) * 6.2831853;
     let d = u.direction;
     let side = normalize(select(cross(d, vec3<f32>(0.0, 1.0, 0.0)), vec3<f32>(1.0, 0.0, 0.0), abs(d.y) > 0.999));
     let up = cross(side, d);
@@ -371,15 +391,16 @@ fn spawn(k: u32, id: u32) -> Particle {
 
     var p: Particle;
     p.position = source.position;
-    p.velocity = (direction * u.speed + source.normal * u.normal_speed) * (1.0 - u.speed_random * random(base, 7u));
+    origins[i] = vec4<f32>(source.position, 0.0);
+    p.velocity = (direction * u.speed + source.normal * u.normal_speed) * (1.0 - u.speed_random * draw(base, 7u));
     p.age = 0.0;
-    p.life = max(u.life * (1.0 - u.life_random * random(base, 8u)), 0.001);
+    p.life = max(u.life * (1.0 - u.life_random * draw(base, 8u)), 0.001);
     let color = clamp(u.color * mix(vec4<f32>(1.0), source.color, u.inherit), vec4<f32>(0.0), vec4<f32>(1000.0));
     p.color = vec2<u32>(pack2x16float(color.rg), pack2x16float(color.ba));
-    p.size = u.size * (1.0 - u.size_random * random(base, 9u));
+    p.size = u.size * (1.0 - u.size_random * draw(base, 9u));
     p.id = id;
     if lived > 0.0 {
-        advance(&p, lived);
+        advance(&p, source.position, lived);
     }
     return p;
 }
@@ -390,12 +411,12 @@ fn simulate(@builtin(global_invocation_id) gid: vec3<u32>) {
     if i >= u.capacity { return; }
     let offset = (i + u.capacity - u.cursor) % u.capacity;
     if offset < u.births {
-        particles[i] = spawn(offset + u.skipped, u.first_id + offset);
+        particles[i] = spawn(offset + u.skipped, u.first_id + offset, i);
         return;
     }
     var p = particles[i];
     if p.age >= p.life { return; }
-    advance(&p, u.dt);
+    advance(&p, origins[i].xyz, u.dt);
     particles[i] = p;
 }
 "#;
@@ -732,6 +753,8 @@ impl Emitter {
 pub(crate) struct Simulation {
     /// Power of two number of slots, at least `capacity`.
     buffer: Option<wgpu::Buffer>,
+    /// Birth position of each slot.
+    origins: Option<wgpu::Buffer>,
     capacity: u32,
     /// Next slot to fill.
     cursor: u32,
@@ -745,6 +768,8 @@ pub(crate) struct Simulation {
     /// Instant after which every particle is dead.
     alive_until: f64,
     pub(crate) emitter: Emitter,
+    /// Pipeline of the current user code ([`Extension::custom`]) and that code.
+    custom: Option<(String, Result<Rc<ComputePipeline>, String>)>,
 }
 
 impl Simulation {
@@ -758,27 +783,61 @@ impl Simulation {
     /// Gives the ring `capacity` slots, keeping the particles that fit.
     fn resize(&mut self, ctx: &mut Context<'_>, capacity: u32) {
         let capacity = capacity.clamp(1, MAX_PARTICLES);
-        let size = u64::from(capacity.next_power_of_two().max(GROUP)) * PARTICLE_BYTES;
-        if self.buffer.as_ref().is_none_or(|b| b.size() != size) {
-            let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("projekt.particles"),
-                size,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let kept = u64::from(self.used.min(capacity)) * PARTICLE_BYTES;
-            if let Some(old) = &self.buffer
-                && kept > 0
+        let slots = u64::from(capacity.next_power_of_two().max(GROUP));
+        if self.buffer.as_ref().is_none_or(|b| b.size() != slots * PARTICLE_BYTES) {
+            let kept = u64::from(self.used.min(capacity));
+            for (buffer, bytes, label) in
+                [(&mut self.buffer, PARTICLE_BYTES, "projekt.particles"), (&mut self.origins, ORIGIN_BYTES, "projekt.particles.origins")]
             {
-                ctx.encoder.copy_buffer_to_buffer(old, 0, &buffer, 0, kept);
+                let new = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: slots * bytes,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                if let Some(old) = buffer
+                    && kept > 0
+                {
+                    ctx.encoder.copy_buffer_to_buffer(old, 0, &new, 0, kept * bytes);
+                }
+                *buffer = Some(new);
             }
-            self.buffer = Some(buffer);
         }
         if self.capacity != capacity {
             self.used = self.used.min(capacity);
             // A larger ring fills its new slots first.
             self.cursor = self.used % capacity;
             self.capacity = capacity;
+        }
+    }
+
+    /// Pipeline of a step with `extension`. The one of a user code is compiled when that code
+    /// changes; if it cannot be (each code was checked alone by its node), the other forces go on
+    /// without it, see [`Simulation::warning`].
+    fn pipeline(&mut self, ctx: &mut Context<'_>, extension: &Extension<'_>, types: &[BindingKind]) -> Result<Rc<ComputePipeline>, String> {
+        let engine_code = |custom: &str| format!("{custom}{PARTICLE_WGSL}{NOISE_WGSL}{}{SIMULATION_WGSL}", extension.wgsl);
+        if extension.custom.is_empty() {
+            self.custom = None;
+        } else {
+            if self.custom.as_ref().is_none_or(|(code, _)| code != extension.custom) {
+                let source = engine_code(extension.custom);
+                let user = extension.custom.len();
+                let built = ComputePipeline::compile_guarded_prefix(ctx.device, "particles3d.custom", &source, "simulate", types, MAX_STEPS, user);
+                self.custom = Some((extension.custom.to_string(), built.map(Rc::new)));
+            }
+            if let Some((_, Ok(pipeline))) = &self.custom {
+                return Ok(pipeline.clone());
+            }
+        }
+        let key = format!("particles3d.simulation.{}", extension.key);
+        ctx.compute_pipeline(&key, "simulate", types, || engine_code(forces::NO_CUSTOM))
+    }
+
+    /// What is wrong with the user code of the last step.
+    pub(crate) fn warning(&self) -> Option<String> {
+        match &self.custom.as_ref()?.1 {
+            Ok(pipeline) => pipeline.loop_warning(),
+            Err(e) => Some(projekt_i18n::t!("engine.particles3d.custom_ignored", e = e)),
         }
     }
 
@@ -797,14 +856,16 @@ impl Simulation {
             BindingKind::Storage { read_only: true },
             BindingKind::FilterableTexture,
             BindingKind::Sampler,
+            BindingKind::Storage { read_only: false },
         ];
         debug_assert_eq!(types.len() as u32, EXTENSION_BINDING);
         types.extend(extension.buffers.iter().map(|_| BindingKind::Storage { read_only: true }));
-        let key = format!("particles3d.simulation.{}", extension.key);
-        let pipeline = ctx.compute_pipeline(&key, "simulate", &types, || format!("{PARTICLE_WGSL}{}{SIMULATION_WGSL}", extension.wgsl))?;
+        types.extend(extension.textures.iter().map(|_| BindingKind::FilterableTexture));
+        let pipeline = self.pipeline(ctx, extension, &types)?;
 
         let e = &self.emitter;
         let buffer = self.buffer.as_ref().expect("particle buffer");
+        let origins = self.origins.as_ref().expect("origin buffer");
         let (records, copies) = (e.records.as_ref().expect("emitter"), e.copies.as_ref().expect("emitter copies"));
         let texture = e.texture.clone().unwrap_or_else(|| ctx.view_or_empty(""));
         let sampler = ctx.sampler().clone();
@@ -882,8 +943,10 @@ impl Simulation {
                 Binding::Storage(copies),
                 Binding::Texture(&texture),
                 Binding::Sampler(&sampler),
+                Binding::Storage(origins),
             ];
             bindings.extend(extension.buffers.iter().map(|b| Binding::Storage(b)));
+            bindings.extend(extension.textures.iter().map(Binding::Texture));
             ctx.compute(&pipeline, &bindings, [self.used.div_ceil(GROUP), 1, 1]);
         }
         // Everything is dead (with a margin for the rounding of the ages): nothing left to
@@ -907,6 +970,6 @@ impl Simulation {
     }
 
     pub(crate) fn bytes(&self) -> u64 {
-        self.buffer.as_ref().map_or(0, |b| b.size()) + self.emitter.bytes()
+        [&self.buffer, &self.origins].into_iter().flatten().map(|b| b.size()).sum::<u64>() + self.emitter.bytes()
     }
 }

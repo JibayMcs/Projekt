@@ -11,6 +11,8 @@ pub enum Language {
     Wgsl,
     /// WGSL of a compute node: same language, other names in the prelude.
     WgslCompute,
+    /// WGSL of a particle force: same language, other names in the prelude.
+    WgslForce,
     Glsl,
     Rhai,
 }
@@ -96,7 +98,7 @@ fn is_wgsl_type(word: &str) -> bool {
 
 fn classify_word(word: &str, lang: Language) -> Kind {
     match lang {
-        Language::Wgsl | Language::WgslCompute => {
+        Language::Wgsl | Language::WgslCompute | Language::WgslForce => {
             if WGSL_KEYWORDS.contains(&word) {
                 Kind::Keyword
             } else if is_wgsl_type(word) {

@@ -6,7 +6,8 @@ use std::rc::Rc;
 
 use super::geometry_common::{GeometryNode, Producer};
 use crate::geometry::{Geometry, trs_matrix};
-use crate::particles3d::{NO_EXTENSION, ParticleCloud, ParticleStyle, Settings, Shape, Simulation};
+use crate::particles3d::forces::{MAX_FIELDS, Packed, ParticleForces, forces_wgsl};
+use crate::particles3d::{EXTENSION_BINDING, Extension, NO_EXTENSION, ParticleCloud, ParticleStyle, Settings, Shape, Simulation};
 use crate::{Context, Params, operator};
 
 fn settings(p: &Params<'_>) -> Settings {
@@ -48,9 +49,45 @@ fn style(p: &Params<'_>) -> ParticleStyle {
     }
 }
 
+/// The forces and colliders of the `forces` input, as given to the simulation.
+#[derive(Default)]
+struct Effects {
+    /// The list `packed` was made from.
+    list: Option<Rc<ParticleForces>>,
+    packed: Option<Packed>,
+    buffer: Option<wgpu::Buffer>,
+    /// The fixed part of the shader.
+    wgsl: String,
+}
+
+impl Effects {
+    fn set(&mut self, ctx: &Context<'_>, list: Rc<ParticleForces>) {
+        if self.list.as_ref().is_some_and(|l| Rc::ptr_eq(l, &list)) {
+            return;
+        }
+        self.packed = (!list.is_empty()).then(|| list.pack());
+        self.list = Some(list);
+        let Some(packed) = &mut self.packed else { return };
+        packed.fields.resize_with(MAX_FIELDS, || ctx.view_or_empty(""));
+        if self.wgsl.is_empty() {
+            self.wgsl = forces_wgsl(EXTENSION_BINDING);
+        }
+        let buffer = self.buffer.get_or_insert_with(|| {
+            ctx.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("projekt.particles.effects"),
+                size: packed.bytes.len() as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        ctx.queue.write_buffer(buffer, 0, &packed.bytes);
+    }
+}
+
 #[derive(Default)]
 struct ParticlesNode {
     simulation: Simulation,
+    effects: Effects,
     cloud: Option<Rc<ParticleCloud>>,
     /// Bumped with each new cloud.
     revision: u64,
@@ -61,7 +98,7 @@ struct ParticlesNode {
 }
 
 impl Producer for ParticlesNode {
-    const INPUTS: &'static [&'static str] = &["emitter"];
+    const INPUTS: &'static [&'static str] = &["emitter", "forces"];
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Result<(), String> {
         let s = settings(&ctx.params);
@@ -81,6 +118,9 @@ impl Producer for ParticlesNode {
             self.simulation.emitter.set_shape(ctx, shape, p.bool("shape_fill"), &matrix);
         }
 
+        let list = ParticleForces::received(ctx, "forces")?;
+        self.effects.set(ctx, list);
+
         let held = p.float("burst") >= 0.5;
         let fired = held && !self.burst_held;
         self.burst_held = held;
@@ -88,7 +128,19 @@ impl Producer for ParticlesNode {
             self.simulation.restart();
         } else {
             let burst = if fired { p.int("burst_count").max(0) as u32 } else { 0 };
-            self.simulation.advance(ctx, &s, burst, &NO_EXTENSION)?;
+            match (&self.effects.packed, &self.effects.buffer) {
+                (Some(packed), Some(buffer)) => {
+                    let extension = Extension {
+                        key: "forces",
+                        wgsl: &self.effects.wgsl,
+                        custom: &packed.custom,
+                        buffers: &[buffer],
+                        textures: &packed.fields,
+                    };
+                    self.simulation.advance(ctx, &s, burst, &extension)?;
+                }
+                _ => self.simulation.advance(ctx, &s, burst, &NO_EXTENSION)?,
+            }
         }
         // Mean life: the draw removes up to `life_random` of it.
         let needed = f64::from(s.rate) * f64::from(s.life) * (1.0 - f64::from(s.life_random) / 2.0);
@@ -115,7 +167,8 @@ impl Producer for ParticlesNode {
     }
 
     fn warning(&self) -> Option<String> {
-        self.needed.map(|needed| projekt_i18n::t!("engine.particles3d.capacity_too_small", needed = needed))
+        let small = self.needed.map(|needed| projekt_i18n::t!("engine.particles3d.capacity_too_small", needed = needed));
+        self.simulation.warning().or(small)
     }
 
     fn gpu_bytes(&self) -> u64 {
@@ -126,27 +179,27 @@ impl Producer for ParticlesNode {
 operator!("geometry.particles", GeometryNode<ParticlesNode>);
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::time::Duration;
 
     use super::super::geometry_common::tests::{new_history, preview_drawn};
     use super::*;
     use crate::Engine;
     use crate::geometry::transform_point;
-    use crate::particles3d::{EXTENSION_BINDING, Extension, PARTICLE_BYTES};
+    use crate::particles3d::PARTICLE_BYTES;
     use crate::tests::*;
     use projekt_graph::{Command, History, NodeId, ParamValue, PortType};
 
     #[repr(C)]
     #[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-    struct Record {
-        position: [f32; 3],
-        age: f32,
-        velocity: [f32; 3],
-        life: f32,
-        color: [u32; 2],
-        size: f32,
-        id: u32,
+    pub(crate) struct Record {
+        pub position: [f32; 3],
+        pub age: f32,
+        pub velocity: [f32; 3],
+        pub life: f32,
+        pub color: [u32; 2],
+        pub size: f32,
+        pub id: u32,
     }
 
     impl Record {
@@ -177,7 +230,7 @@ mod tests {
     }
 
     /// The living particles of a node, in birth order.
-    fn alive(e: &Engine, n: NodeId) -> Vec<Record> {
+    pub(crate) fn alive(e: &Engine, n: NodeId) -> Vec<Record> {
         assert_eq!(e.error(n), None);
         let cloud = e.geometry(n).unwrap().particles.clone().expect("particles");
         let mut all: Vec<Record> = read(e, &cloud).into_iter().filter(|p| p.age < p.life).collect();
@@ -185,12 +238,12 @@ mod tests {
         all
     }
 
-    fn float(g: &mut History, n: NodeId, p: &str, v: f32) {
+    pub(crate) fn float(g: &mut History, n: NodeId, p: &str, v: f32) {
         param(g, n, p, ParamValue::Float(v));
     }
 
     /// 100 births per second at the origin, one second each, without any force nor draw.
-    fn still_node(g: &mut History) -> NodeId {
+    pub(crate) fn still_node(g: &mut History) -> NodeId {
         let n = add_node(g, "geometry.particles");
         for (p, v) in [
             ("rate", 100.0),
@@ -210,7 +263,7 @@ mod tests {
     }
 
     /// Evaluates the frames `from..=to` at `rate` frames per second.
-    fn run(e: &mut Engine, g: &History, n: NodeId, rate: u32, from: u32, to: u32) {
+    pub(crate) fn run(e: &mut Engine, g: &History, n: NodeId, rate: u32, from: u32, to: u32) {
         for k in from..=to {
             e.evaluate(g.graph(), k as f32 / rate as f32, &[n]).unwrap();
         }
@@ -769,14 +822,14 @@ mod tests {
             });
             let wgsl = format!(
                 "@group(0) @binding({EXTENSION_BINDING}) var<storage, read> wind: array<vec4<f32>>;
-                fn external_acceleration(p: Particle, time: f32, dt: f32) -> vec3<f32> {{ return wind[0].xyz; }}
-                fn resolve_collisions(p: ptr<function, Particle>, before: vec3<f32>, dt: f32) {{
+                fn external_acceleration(p: Particle, birth: vec3<f32>, base: vec3<f32>, now: f32, step: f32, c1: f32, c2: f32) -> vec3<f32> {{ return base + wind[0].xyz; }}
+                fn resolve_collisions(p: ptr<function, Particle>, before: Particle, step: f32) {{
                     if (*p).position.y < -0.1 {{ (*p).position.y = -0.1; (*p).velocity.y = 0.0; }}
                 }}"
             );
             let s = settings(&ctx.params);
             self.simulation.emitter.set_shape(ctx, Shape::Point, true, &crate::render3d::identity());
-            self.simulation.advance(ctx, &s, 0, &Extension { key: "test", wgsl: &wgsl, buffers: &[wind] })?;
+            self.simulation.advance(ctx, &s, 0, &Extension { key: "test", wgsl: &wgsl, custom: "", buffers: &[wind], textures: &[] })?;
             let cloud = self.simulation.cloud(&s, style(&ctx.params)).expect("cloud");
             Ok(crate::OpResult::Geometry(Rc::new(Geometry::from_particles(Rc::new(cloud)))))
         }

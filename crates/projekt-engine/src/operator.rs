@@ -142,6 +142,9 @@ pub enum OpResult {
     /// Geometry produced (Geometry nodes): it becomes the value of the `Geometry` output port
     /// for downstream nodes. The node also drew its preview in the output texture.
     Geometry(Rc<Geometry>),
+    /// Like [`OpResult::Geometry`] for a node in error whose output goes on without its own part:
+    /// what it receives still reaches the downstream nodes (a chain of particle forces).
+    GeometryWithError(Rc<Geometry>, String),
     /// The node shows the texture received on this input, without copying (e.g. `output.screen`).
     Relay(String),
     /// Nothing changed: dependents keep their result.

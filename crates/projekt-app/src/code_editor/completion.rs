@@ -64,6 +64,13 @@ const WGSL_COMPUTE_PRELUDE: &[&str] = &[
     "channel_count", "time", "dt", "frame", "resolution", "pass_index", "pass_count", "compute",
 ];
 
+/// Names given to the code of a particle force (`geometry.particle_force`, see `CUSTOM_PRELUDE`
+/// in the engine), and the members of `Particle`.
+const WGSL_FORCE_PRELUDE: &[&str] = &[
+    "force", "Particle", "position", "velocity", "age", "life", "size", "id", "time", "dt", "origin", "center", "axis",
+    "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "random", "noise", "particle_color",
+];
+
 /// Names declared by the GLSL node preamble (`texture.glsl`, its `#define` aliases and inputs).
 const GLSL_PRELUDE: &[&str] = &[
     "u", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "c1", "c2", "a", "b", "smp", "iTime", "iResolution", "iDt",
@@ -137,6 +144,7 @@ pub fn candidates(language: Language) -> Vec<Item> {
     let (keywords, types, functions, prelude) = match language {
         Language::Wgsl => (WGSL_KEYWORDS, WGSL_TYPES, WGSL_FUNCTIONS, WGSL_PRELUDE),
         Language::WgslCompute => (WGSL_KEYWORDS, WGSL_TYPES, WGSL_FUNCTIONS, WGSL_COMPUTE_PRELUDE),
+        Language::WgslForce => (WGSL_KEYWORDS, WGSL_TYPES, WGSL_FUNCTIONS, WGSL_FORCE_PRELUDE),
         Language::Glsl => (GLSL_KEYWORDS, GLSL_TYPES, GLSL_FUNCTIONS, GLSL_PRELUDE),
         Language::Rhai => (RHAI_KEYWORDS, &[][..], RHAI_FUNCTIONS, RHAI_PRELUDE),
     };
@@ -220,6 +228,10 @@ mod tests {
             assert!(compute.iter().any(|i| i.label == name && i.kind == ItemKind::Variable), "{name}");
         }
         assert!(!compute.iter().any(|i| i.label == "image"));
+        let force = candidates(Language::WgslForce);
+        for name in ["force", "velocity", "origin", "p8", "noise"] {
+            assert!(force.iter().any(|i| i.label == name && i.kind == ItemKind::Variable), "{name}");
+        }
         let glsl = candidates(Language::Glsl);
         assert!(glsl.iter().any(|i| i.label == "iTime"));
         assert!(!glsl.iter().any(|i| i.label == "smoothstep" && i.kind == ItemKind::Keyword));

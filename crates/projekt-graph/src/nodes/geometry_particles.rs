@@ -10,6 +10,8 @@ fn definition() -> NodeKindDef {
             .stateful()
             // Without it, the particles are born on `shape`.
             .with_optional_input("emitter", PortType::Geometry)
+            // Chain of `geometry.particle_force` and `geometry.particle_collider`.
+            .with_optional_input("forces", PortType::Geometry)
             // Population.
             .with_param(int_param("capacity", 100_000, 1, 1_000_000))
             // Births per second.

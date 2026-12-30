@@ -1247,6 +1247,11 @@ impl Engine {
                                 state.geometry = Some(g);
                                 state.image_valid = true;
                             }
+                            OpResult::GeometryWithError(g, message) => {
+                                state.geometry = Some(g);
+                                state.image_valid = true;
+                                state.error = Some(message);
+                            }
                             OpResult::Relay(port) => state.source = links.get(&port).copied(),
                             OpResult::Unchanged => changed = false,
                         }
