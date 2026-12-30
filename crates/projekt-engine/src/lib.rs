@@ -902,6 +902,12 @@ impl Engine {
         self.resources.offline = offline;
     }
 
+    /// Results computed in the render order even outside offline rendering: a snapshot, whose
+    /// frames must not depend on the timing of a background computation (see [`Context::synchronous`]).
+    pub fn set_synchronous(&mut self, synchronous: bool) {
+        self.resources.synchronous = synchronous;
+    }
+
     /// Where the depth model of this engine comes from, instead of the provider of the process
     /// ([`depth_model::set_provider`]).
     pub fn set_depth_provider(&mut self, provider: depth_model::Provider) {

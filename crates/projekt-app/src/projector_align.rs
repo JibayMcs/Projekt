@@ -115,6 +115,8 @@ struct State {
     ended_flight: bool,
     /// The last click found no vertex.
     missed: bool,
+    /// The last click replaced nothing: its vertex is already the point with this index.
+    already: Option<usize>,
     captures: bool,
     grabbed: bool,
     view_rect: Option<Rect>,
@@ -135,6 +137,7 @@ impl State {
             replace: None,
             ended_flight: false,
             missed: false,
+            already: None,
             captures: false,
             grabbed: false,
             view_rect: None,
@@ -363,17 +366,20 @@ impl Frame<'_, '_> {
     fn take_clicked(&mut self) {
         while let Some((replaced, found)) = self.state.click.poll() {
             self.state.missed = found.is_none();
+            self.state.already = None;
             let Some(model) = found else { continue };
             let at = points::read(self.graph(), self.state.node).ok().and_then(|list| list.iter().position(|p| p.model == model));
             if let Some((i, before)) = replaced {
                 self.state.replace = None;
-                // Two points on the same vertex would say nothing more.
+                // Two points on the same vertex would say nothing more: nothing is replaced then.
                 if at.is_none() {
                     self.edit(|list| {
                         if let Some(p) = list.get_mut(i).filter(|p| p.model == before) {
                             p.model = model;
                         }
                     });
+                } else {
+                    self.state.already = at;
                 }
                 self.select(at.unwrap_or(i));
                 continue;
@@ -508,6 +514,7 @@ impl Frame<'_, '_> {
             && !on_gizmo
         {
             self.state.missed = false;
+            self.state.already = None;
             self.state.click.ask((self.state.replace, place(p)));
         }
 
@@ -520,6 +527,8 @@ impl Frame<'_, '_> {
             lines.push((t!("projector_align.searching"), theme::TEXT_SOFT));
         } else if self.state.missed {
             lines.push((t!("projector_align.missed"), theme::WARNING));
+        } else if let Some(point) = self.state.already {
+            lines.push((t!("projector_align.already", point = point + 1), theme::WARNING));
         }
         if flying {
             lines.push((t!("framing.flying", speed = format!("{:.2}", self.state.nav.speed)), theme::TEXT));

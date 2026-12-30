@@ -7,18 +7,43 @@
 //! published, so that it can be looked at, with `valid` at 0.
 //!
 //! The projector is computed again only when the pairs or the settings change.
+//!
+//! A computation takes milliseconds, and tens of milliseconds when a false pair has to be looked
+//! for (see `docs/dev/td/calage-3d.md`). Offline, and for a snapshot ([`crate::Context::synchronous`]),
+//! it runs when the node is evaluated, so that every frame is the same from one run to another. Live,
+//! it runs on its own thread: the node keeps its last projector meanwhile and asks to be evaluated
+//! again until the new one is there.
+
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use crate::{Context, OpResult, Operator, Params, operator};
 use projekt_graph::camera::{CameraSettings, EXACT_CAMERA_CHANNEL};
 use projekt_graph::projector_solve::{Solution, SolveOptions, active_pairs, parse_points, solve};
 
+/// Pairs (the text, as written) and settings: what a projector is computed from.
+type Key = (String, SolveOptions);
+
+/// What a computation gives: the channels, and the info and warning shown.
 #[derive(Default)]
-struct ProjectorAlign {
-    /// Text and settings of the last computation.
-    solved: Option<(String, SolveOptions)>,
+struct Found {
     channels: Vec<(String, f32)>,
     info: Option<String>,
     warning: Option<String>,
+}
+
+/// A computation running on its own thread, for the pairs and settings of `key`.
+struct Job {
+    key: Key,
+    answer: Receiver<Found>,
+}
+
+#[derive(Default)]
+struct ProjectorAlign {
+    /// Pairs and settings of the projector below.
+    solved: Option<Key>,
+    found: Found,
+    /// Live only: the computation in progress.
+    job: Option<Job>,
 }
 
 fn options(p: &Params<'_>) -> SolveOptions {
@@ -31,39 +56,80 @@ fn options(p: &Params<'_>) -> SolveOptions {
     }
 }
 
+/// Computes the projector of the pairs and settings of `key`.
+fn compute(key: &Key) -> Found {
+    let (text, options) = key;
+    let needed = options.min_pairs();
+    // Unreadable pairs are refused like the unusable ones.
+    let points = parse_points(text);
+    // The points not placed yet or set aside do not count, but the others keep their number.
+    let (pairs, numbers) = points.as_deref().map(active_pairs).unwrap_or_default();
+    let result = match points {
+        Ok(_) if pairs.is_empty() => None,
+        Ok(_) => Some(solve(&pairs, &options).map_err(|e| e.renumbered(&numbers).to_string())),
+        Err(e) => Some(Err(e)),
+    };
+    let found = result.as_ref().and_then(|r| r.as_ref().ok());
+    let camera = found.map(|s| CameraSettings::NAMES.into_iter().zip(s.settings.values()).chain([(EXACT_CAMERA_CHANNEL, 1.0)]));
+    let error = found.map_or(-1.0, |s| s.mean_error as f32);
+    let valid = found.is_some_and(|s| s.valid);
+    let channels = camera
+        .into_iter()
+        .flatten()
+        .chain([("error", error), ("valid", f32::from(u8::from(valid)))])
+        .map(|(name, value)| (name.to_string(), value))
+        .collect();
+    let (info, warning) = match &result {
+        None => (Some(projekt_i18n::t!("engine.projector_align.no_pairs", needed = needed)), None),
+        Some(Err(e)) => (None, Some(projekt_i18n::t!("engine.projector_align.refused", reason = e))),
+        Some(Ok(s)) => (Some(info_text(s, &numbers)), warning_text(s, &numbers, options.tolerance)),
+    };
+    Found { channels, info, warning }
+}
+
+/// Starts the computation of `key` on its own thread.
+fn start(key: Key) -> Job {
+    let (sender, answer) = mpsc::channel();
+    let job_key = key.clone();
+    std::thread::spawn(move || {
+        // Nobody waits for the answer once the node is gone: nothing to report then.
+        let _ = sender.send(compute(&key));
+    });
+    Job { key: job_key, answer }
+}
+
 impl ProjectorAlign {
-    /// Computes the projector if the pairs or the options changed; true if it was computed.
-    fn refresh(&mut self, text: String, options: SolveOptions) -> bool {
-        if self.solved.as_ref().is_some_and(|(t, o)| *t == text && *o == options) {
+    /// Offline: computes the projector now if the pairs or the settings changed; true if it was computed.
+    fn refresh(&mut self, key: Key) -> bool {
+        if self.solved.as_ref() == Some(&key) {
             return false;
         }
-        let needed = options.min_pairs();
-        // Unreadable pairs are refused like the unusable ones.
-        let points = parse_points(&text);
-        // The points not placed yet or set aside do not count, but the others keep their number.
-        let (pairs, numbers) = points.as_deref().map(active_pairs).unwrap_or_default();
-        let result = match points {
-            Ok(_) if pairs.is_empty() => None,
-            Ok(_) => Some(solve(&pairs, &options).map_err(|e| e.renumbered(&numbers).to_string())),
-            Err(e) => Some(Err(e)),
-        };
-        let found = result.as_ref().and_then(|r| r.as_ref().ok());
-        let camera = found.map(|s| CameraSettings::NAMES.into_iter().zip(s.settings.values()).chain([(EXACT_CAMERA_CHANNEL, 1.0)]));
-        let error = found.map_or(-1.0, |s| s.mean_error as f32);
-        let valid = found.is_some_and(|s| s.valid);
-        self.channels = camera
-            .into_iter()
-            .flatten()
-            .chain([("error", error), ("valid", f32::from(u8::from(valid)))])
-            .map(|(name, value)| (name.to_string(), value))
-            .collect();
-        (self.info, self.warning) = match &result {
-            None => (Some(projekt_i18n::t!("engine.projector_align.no_pairs", needed = needed)), None),
-            Some(Err(e)) => (None, Some(projekt_i18n::t!("engine.projector_align.refused", reason = e))),
-            Some(Ok(s)) => (Some(info_text(s, &numbers)), warning_text(s, &numbers, options.tolerance)),
-        };
-        self.solved = Some((text, options));
+        self.found = compute(&key);
+        self.solved = Some(key);
         true
+    }
+
+    /// Live: the projector found last stays until the new one comes from its thread, which is
+    /// started when the settings changed and none is running.
+    fn refresh_live(&mut self, key: Key) {
+        if let Some(job) = self.job.take() {
+            match job.answer.try_recv() {
+                Ok(found) => {
+                    self.found = found;
+                    self.solved = Some(job.key);
+                }
+                Err(TryRecvError::Empty) => {
+                    self.job = Some(job);
+                    return;
+                }
+                // The thread ended without an answer (a panic): the last projector stays until the
+                // settings change, instead of starting the same computation again at each frame.
+                Err(TryRecvError::Disconnected) => self.solved = Some(job.key),
+            }
+        }
+        if self.solved.as_ref() != Some(&key) {
+            self.job = Some(start(key));
+        }
     }
 }
 
@@ -99,16 +165,27 @@ fn warning_text(s: &Solution, numbers: &[usize], tolerance: f64) -> Option<Strin
 
 impl Operator for ProjectorAlign {
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
-        self.refresh(ctx.params.text("pairs"), options(&ctx.params));
-        Ok(OpResult::Channels(self.channels.clone()))
+        let key = (ctx.params.text("pairs"), options(&ctx.params));
+        if ctx.synchronous() {
+            self.refresh(key);
+        } else {
+            self.refresh_live(key);
+        }
+        Ok(OpResult::Channels(self.found.channels.clone()))
+    }
+
+    /// While a computation runs on its thread, the node is evaluated again as time moves, to pick
+    /// its answer up.
+    fn time_dependent(&self, _params: &Params<'_>) -> bool {
+        self.job.is_some()
     }
 
     fn info(&self) -> Option<String> {
-        self.info.clone()
+        self.found.info.clone()
     }
 
     fn warning(&self) -> Option<String> {
-        self.warning.clone()
+        self.found.warning.clone()
     }
 }
 
@@ -173,6 +250,8 @@ mod tests {
     fn a_linked_render_shows_the_points_where_they_were_pointed() {
         let Some(mut e) = engine() else { return };
         e.set_resolution(320, 180);
+        // The results are read at once here: the live computation has its own test below.
+        e.set_synchronous(true);
         // The second one looks straight down: outside the limits of the camera parameters.
         for wanted in [truth(), CameraSettings { elevation: 90.0, ..truth() }] {
             let mut g = History::new(Graph::new());
@@ -219,6 +298,7 @@ mod tests {
     #[test]
     fn a_refused_alignment_leaves_the_render_on_its_own_camera() {
         let Some(mut e) = engine() else { return };
+        e.set_synchronous(true);
         let mut g = History::new(Graph::new());
         let n = add_node(&mut g, "channels.projector_align");
         let pairs = pairs(&truth());
@@ -256,12 +336,34 @@ mod tests {
     fn the_projector_is_computed_only_when_something_changes() {
         let (text, options) = (write_pairs(&pairs(&truth())), SolveOptions::default());
         let mut n = ProjectorAlign::default();
-        assert!(n.refresh(text.clone(), options));
-        assert!(!n.refresh(text.clone(), options));
-        assert!(n.refresh(text.clone(), SolveOptions { height: 1200.0, ..options }));
-        assert!(n.refresh(String::new(), options));
-        assert!(!n.refresh(String::new(), options));
+        assert!(n.refresh((text.clone(), options)));
+        assert!(!n.refresh((text.clone(), options)));
+        assert!(n.refresh((text.clone(), SolveOptions { height: 1200.0, ..options })));
+        assert!(n.refresh((String::new(), options)));
+        assert!(!n.refresh((String::new(), options)));
         assert!(!n.time_dependent(&Params::new(&dummy(), None)));
+    }
+
+    /// Live, the projector comes from its own thread: the node answers at once with what it had,
+    /// and the answer is there a little later. The wait is bounded, the computation takes
+    /// milliseconds; nothing here measures speed.
+    #[test]
+    fn live_the_projector_is_computed_on_its_own_thread() {
+        let Some(mut e) = engine() else { return };
+        let mut g = History::new(Graph::new());
+        let n = add_node(&mut g, "channels.projector_align");
+        param(&mut g, n, "pairs", ParamValue::Text(write_pairs(&pairs(&truth()))));
+        let started = std::time::Instant::now();
+        let mut time = 0.0;
+        e.evaluate(g.graph(), time, &[n]).unwrap();
+        assert_eq!(channel(&e, n, "valid"), None, "the first answer is not waited for");
+        while channel(&e, n, "valid").is_none() {
+            assert!(started.elapsed() < std::time::Duration::from_secs(30), "the projector never came");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            time += 0.1;
+            e.evaluate(g.graph(), time, &[n]).unwrap();
+        }
+        assert_eq!((channel(&e, n, "valid"), channel(&e, n, "error").is_some()), (Some(1.0), true));
     }
 
     fn dummy() -> projekt_graph::Node {

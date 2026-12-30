@@ -39,7 +39,9 @@ points, particules, découpe), plus trois endroits qui n'utilisent pas cette mat
 
 - splats : centre, rejet hors champ et borne du jacobien, tous recentrés sur l'image visible ;
 - fond d'environnement : la direction du milieu de l'image n'est plus l'axe ;
-- SSAO : paramètres `shift_x` et `shift_y`, à recopier du Rendu 3D comme `fov`, `near` et `far`.
+- SSAO : son entrée `camera` (la même caméra que le Rendu 3D) donne `fov`, `shift_x` et `shift_y`,
+  lus comme le Rendu 3D les lit. Sans entrée, ce sont ses paramètres, à recopier du Rendu 3D.
+  `near` et `far` restent des réglages.
 
 Les projections panoramiques l'ignorent, comme le champ de vision. À 0, la matrice est la même au
 bit près. Les images d'une scène de contrôle (maillages, points, splats, environnement, brouillard,
@@ -57,9 +59,24 @@ Inconnues : position (3), orientation (3), focale (1), décalage (2).
 4. Contrôles, puis conversion en caméra orbitale. Les erreurs publiées sont mesurées sur les
    réglages arrondis en `f32`, ceux que le rendu reçoit.
 
-Durée : 0,03 à 3 ms en général (version optimisée), une dizaine de ms pour un relief très faible,
-une quarantaine quand une paire fausse est recherchée. Le nœud ne recalcule que si les paires ou ses
-réglages changent.
+Le nœud ne recalcule que si les paires ou ses réglages changent.
+
+Durée mesurée (version optimisée, `cargo test --release`, 5 passes par cas, médiane) :
+
+| Paires | Sans paire fausse | Avec une paire fausse (au milieu) |
+|---|---|---|
+| 12 | 1,1 ms | 50 ms |
+| 13 | 1,2 ms | 23 ms |
+| 64 | 3,9 ms | 64 ms |
+| 256 | 14 ms | 38 ms |
+
+Le pire cas dépasse quelques millisecondes : le calcul ne se fait pas sur le fil de rendu en direct.
+
+- En direct, il tourne sur son propre fil. Le nœud garde le dernier projecteur trouvé en attendant
+  (canaux et avertissements), et demande à être évalué de nouveau tant qu'un calcul est en cours.
+- Hors ligne (export vidéo) et pour un instantané (`--snapshot`), il reste synchrone : chaque image
+  est la même d'une fois à l'autre. Le drapeau est `Context::synchronous()`, réglé par
+  `Engine::set_synchronous` pour l'instantané ; `offline()` ne change pas.
 
 | À trouver | Paires distinctes au moins |
 |---|---|
@@ -108,7 +125,7 @@ Conséquences :
 
 - relier la sortie à l'entrée `camera`. Lier les canaux un par un aux paramètres d'une Caméra 3D
   remet les bornes de ces paramètres ;
-- le SSAO garde sa borne de 5 à 120 degrés ;
+- le SSAO prend la même borne que le Rendu 3D : 0,1 à 175 degrés avec la pose exacte, 5 à 120 sinon ;
 - `near` et `far` restent des réglages du Rendu 3D, à adapter à la distance du projecteur.
 
 ## Interface
