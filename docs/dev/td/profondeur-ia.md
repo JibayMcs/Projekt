@@ -1,0 +1,272 @@
+# Profondeur par IA : essai et mesures
+
+Essai du 30 décembre 2026. Aucun nœud n'existe encore : ce document sert à choisir. Modèles, vidéos
+et code d'essai sont restés hors du dépôt.
+
+## Recommandation
+
+| Choix | Valeur |
+|---|---|
+| Modèle | Depth Anything V2 Small, ONNX fp16 (50 Mo, Apache-2.0) |
+| Exécution | ONNX Runtime par `ort` en chargement dynamique, greffon WebGPU |
+| Résolution | 672x378 (petit côté 378, image 16:9) |
+| Direct | **oui à 15 profondeurs par seconde, non à 30** |
+
+- Le direct tient à 15 par seconde quand le GPU est à sa fréquence normale. Quand le portable garde
+  le GPU vers 800 MHz (vu pendant une bonne partie de l'essai), il tombe vers 10. Le rendu doit donc
+  tourner à sa propre cadence et reprendre la dernière profondeur prête, sans jamais l'attendre.
+- 60 par seconde n'est pas tenable à cette résolution avec cette exécution.
+- Hors ligne (export), chaque image peut avoir sa profondeur : le temps ne compte plus.
+- CUDA est environ 3 fois plus rapide et tiendrait 30 par seconde, mais il ajoute environ 1,8 Go,
+  sous licence propriétaire, pour les seules cartes NVIDIA. Ce n'est pas un choix par défaut.
+- **À lever avant de livrer sous Windows** : le greffon WebGPU n'a pas été vu en train de calculer
+  sous Windows (voir plus bas).
+
+## Licences
+
+Vérifiées sur les dépôts officiels (fichier LICENSE de GitHub, fiche Hugging Face).
+
+| Élément | Licence | Source |
+|---|---|---|
+| Depth Anything V2 Small, poids et code | Apache-2.0 | `depth-anything/Depth-Anything-V2-Small`, `DepthAnything/Depth-Anything-V2` |
+| Son export ONNX | Apache-2.0 | `onnx-community/depth-anything-v2-small`, révision `4472b736` |
+| Video Depth Anything Small, poids et code | Apache-2.0 | `depth-anything/Video-Depth-Anything-Small`, `DepthAnything/Video-Depth-Anything` |
+| Depth Anything 3 Small, poids et code | Apache-2.0 | `depth-anything/DA3-SMALL`, `ByteDance-Seed/Depth-Anything-3` |
+| Son export ONNX | Apache-2.0 | `onnx-community/depth-anything-v3-small` |
+| ONNX Runtime et greffon WebGPU | MIT, avec `ThirdPartyNotices.txt` à livrer | `microsoft/onnxruntime` |
+| `ort`, tract | MIT ou Apache-2.0 | crates.io |
+| cuBLAS, cuDNN, cuRAND, CUDA runtime | propriétaire NVIDIA, redistribution sous conditions | licences des paquets PyPI NVIDIA |
+
+**Exclus** : les versions Base et Large de Depth Anything V2 et de Video Depth Anything, déclarées
+`cc-by-nc-4.0` sur leurs fiches.
+
+Limite : les fiches `onnx-community` ne publient pas le script exact de l'export. La fiche de V2 cite
+le modèle d'origine et conseille Optimum (Apache-2.0) ; celle de DA3 ne contient que la licence.
+Video Depth Anything n'a pas d'export officiel : il a été exporté pour l'essai avec `torch.onnx`,
+en mode image par image (l'historique du modèle devient une entrée et une sortie). Écart maximal
+avec PyTorch : 0,0001 pour une étendue de 2,7.
+
+## Conditions de mesure
+
+- RTX 4070 Laptop 8 Go (pilote 620.73.04), i9-13900HX, Linux, tout en `--release`.
+- `ort` 2.0.0-rc.15, ONNX Runtime 1.32.0, greffon WebGPU 0.6.0, CUDA 13 avec cuDNN 9.29,
+  tract 0.22.5.
+- Vidéos d'exemple du dépôt Video Depth Anything : `Tokyo-Walk` (195 images) et
+  `davis_rollercoaster` (70 images). Aucune image de l'utilisateur, aucun envoi en ligne.
+- Le temps va de l'image normalisée en mémoire centrale à la profondeur revenue en mémoire centrale.
+  La normalisation prend en plus 0,1 à 1 ms. Redimensionnement et lecture GPU de Projekt non compris.
+- **La machine n'était pas dédiée** : d'autres agents compilaient et testaient. Les essais croisant un
+  autre calcul GPU ont été rejetés, sauf pour les lignes marquées d'une étoile.
+
+La fréquence du GPU change tout. Elle est restée longtemps vers 800 MHz, puis est montée à
+2325 MHz sous charge soutenue. La cause n'a pas été établie ; la machine était sur secteur et le GPU
+entre 55 et 63 °C à ce moment. Sous longue charge, il a aussi atteint 87 °C et baissé un instant à
+2070 MHz pour cause thermique. Les deux régimes sont donc donnés.
+
+## Temps par image
+
+Médiane, avec le 95e centile entre parenthèses, en millisecondes.
+
+GPU à fréquence haute :
+
+| Modèle et exécution | 448x252 | 672x378 | 924x518 |
+|---|---|---|---|
+| V2 Small fp16, CUDA | 4,4 (4,8) * | 9,9 (11,0) | 35,1 (36,0) |
+| V2 Small fp32, CUDA | 6,5 (7,0) * | 19,2 (20,8) | 59,7 (61,2) |
+| **V2 Small fp16, WebGPU** | 11,3 (12,1) * | **28,6 (33,7)** | 70,1 (76,6) * |
+| Video Depth Anything Small fp16, CUDA | 9,1 (10,6) | 22,9 (24,7) | 65,5 (66,3) |
+| DA3 Small fp32, CUDA | 8,4 (9,4) | 28,8 (30,9) | 66,5 (67,2) |
+
+\* Première série, faite avant de relever la fréquence et la présence d'autres calculs GPU.
+En 924x518, Video Depth Anything et DA3 ont tourné à 2100 et 1815 MHz de médiane, les autres lignes
+sans étoile à 2325 MHz.
+
+GPU à fréquence basse (780 à 1300 MHz, la fréquence montant pendant les essais longs) :
+
+| Modèle et exécution | 448x252 | 672x378 | 924x518 |
+|---|---|---|---|
+| V2 Small fp16, CUDA | 15,1 (16,7) | 30,1 (35,4) | 66,5 (86,0) |
+| **V2 Small fp16, WebGPU** | 45,1 (51,3) | **94,4 (104,5)** | 164,4 (239,4) |
+| Video Depth Anything Small fp16, CUDA | 25,3 (28,9) | 46,4 (58,7) | 78,6 (118,7) |
+| DA3 Small fp32, CUDA | 26,1 (29,5) | 50,1 (61,8) | 86,7 (124,1) |
+
+En image carrée (première série, V2 Small fp16), 252, 378 et 518 px : 3,2, 5,6 et 12,2 ms avec CUDA ;
+7,7, 14,2 et 28,7 ms avec WebGPU. Écraser l'image en carré coûte moitié moins, mais déforme ce que
+voit le modèle ; l'effet sur la qualité n'a pas été mesuré.
+
+Sur CPU, V2 Small fp32, machine chargée :
+
+| Exécution | 448x252 | 672x378 | 924x518 |
+|---|---|---|---|
+| ONNX Runtime, 8 fils | 124 à 219 | 389 | 873 |
+| ONNX Runtime int8, 8 fils | 282 | 420 | 851 |
+| ONNX Runtime, 1 fil | 404 | non mesuré | non mesuré |
+| tract 0.22.5, 1 fil | 4 552 | 17 638 | non relevé |
+| tract 0.22.5, 8 fils (`multithread-mm`) | 3 067 | non mesuré | non mesuré |
+
+- **tract est écarté** : 11 fois plus lent qu'ONNX Runtime à un fil. Il refuse en plus le modèle tel
+  quel (`Resize` cubique) ; il a fallu figer la taille au préalable. Ses résultats sont justes
+  (écart de 0,005 %). Il reste adapté au suivi des mains.
+- L'int8 n'apporte rien de net sur ce CPU.
+
+## Accélérateur réellement utilisé
+
+Le repli silencieux est réel. Sans les bibliothèques CUDA dans le chemin, une session demandée en CUDA
+s'ouvre sans erreur et calcule sur le CPU : 124 ms, 519 nœuds sur `CPUExecutionProvider`, aucun
+processus vu par `nvidia-smi`. Trois garde-fous vérifiés :
+
+1. `error_on_failure()` sur CUDA : l'ouverture échoue en nommant `libcublasLt.so.13`.
+2. `with_disable_cpu_fallback()` : l'ouverture échoue si un nœud irait sur le CPU. Elle réussit avec
+   CUDA et WebGPU **si la taille d'entrée est figée** (`with_dimension_override` sur `batch_size`,
+   `height`, `width`).
+3. Le profil d'ONNX Runtime, à taille figée : 488 nœuds par image sur CUDA, 711 sur WebGPU, zéro sur
+   le CPU. Sans taille figée, 56 à 64 petits nœuds de calcul de formes restent sur le CPU.
+
+À reprendre dans le futur nœud : taille figée, repli interdit, et accélérateur affiché dans l'interface.
+
+Les sorties concordent : écart moyen avec CUDA fp32 de 0,02 % de l'étendue en CUDA fp16, et de
+0,13 % en WebGPU fp16 (672x378).
+
+## Mémoire GPU et place laissée à Projekt
+
+Mémoire du processus, lue par `nvidia-smi`, en Mio :
+
+| Modèle et exécution | 448x252 | 672x378 | 924x518 |
+|---|---|---|---|
+| V2 Small fp16, CUDA | 286 | 414 | 670 |
+| **V2 Small fp16, WebGPU** | 236 | **369** | 826 |
+| V2 Small fp32, CUDA | 408 | 664 | 1176 |
+| Video Depth Anything Small fp16, CUDA | 1184 | 2208 | 3240 |
+| DA3 Small fp32, CUDA | 410 | 666 | 1178 |
+
+Avec le bureau, Projekt et l'inférence WebGPU ensemble, le total a culminé à 2015 Mio sur 8188 : il
+reste environ 6 Go. La mémoire n'est pas le facteur limitant.
+
+Cohabitation, avec `projekt --bench synthetic --frames 600` (102 nœuds, 1920x1080, sans limite de
+cadence) et V2 Small fp16 en 672x378, GPU à 2325 MHz, deux passages :
+
+| Charge | Image complète de Projekt, moyenne | 95e centile | Inférence, médiane (95e centile) |
+|---|---|---|---|
+| Projekt seul | 2,6 et 3,2 ms | 3,3 et 4,7 ms | |
+| CUDA demandé à 30/s | 3,3 et 6,3 ms | 6,3 et 9,2 ms | 12,9 (17,3) et 12,8 (15,7) ms |
+| WebGPU demandé à 30/s | 5,2 et 6,8 ms | 7,8 et 9,9 ms | 37,2 (46,9) et 39,2 (48,0) ms |
+| **WebGPU demandé à 15/s** | 3,8 et 5,1 ms | 5,7 et 8,9 ms | 37,3 (53,8) et 38,4 (54,3) ms |
+
+- WebGPU à 30/s ne tient pas : il faut 33 ms, il en prend 37 à 39.
+- À 15/s il reste sous les 66 ms, sauf un pic isolé à 108 ms.
+- Le rendu perd 1 à 2 ms en moyenne, avec des pics jusqu'à 21 ms : une image de 60 i/s peut sauter.
+- Cette scène est légère pour le GPU. Un vrai clip chargé laissera moins de place ; il n'a pas été mesuré.
+
+## Stabilité dans le temps
+
+Scintillement : chaque profondeur est recalée sur la suivante par flux optique (DIS d'OpenCV, pixels
+cohérents dans les deux sens), puis on prend l'écart moyen, en pourcentage de l'étendue de la
+profondeur sur la vidéo. Plus bas est mieux.
+
+| Modèle | Tokyo 448x252 | Tokyo 672x378 | Tokyo 924x518 | Montagnes russes 672x378 |
+|---|---|---|---|---|
+| V2 Small | 0,77 % | 0,54 % | 0,52 % | 1,83 % |
+| Video Depth Anything Small | 0,46 % | 0,37 % | 0,35 % | 1,54 % |
+| DA3 Small | 1,82 % | 1,80 % | 1,84 % | 4,99 % |
+
+- Video Depth Anything est le plus stable (environ 30 % de moins que V2 en 672x378), pour 2,3 fois le
+  temps et 5 fois la mémoire avec CUDA. Il n'a pas été essayé avec WebGPU. C'est la piste pour un
+  futur mode hors ligne, pas pour le direct.
+- DA3 Small, conçu pour plusieurs vues et utilisé ici image par image, est le moins stable.
+- Lisser V2 (moitié image courante, moitié passé) ramène Tokyo de 0,54 à 0,36 %, au niveau de Video
+  Depth Anything. Mais sur les montagnes russes il aggrave un peu (1,83 à 1,93 %) : il laisse des
+  traînées quand l'image bouge vite. À proposer en réglage, pas à imposer.
+- Scène fixe avec bruit de capteur ajouté : 0,27 % d'écart entre images pour V2, 0,10 % pour Video
+  Depth Anything.
+
+Pourquoi 378 : par rapport à V2 en 924x518, l'écart moyen est de 0,82 % en 672x378 et de 2,67 % en
+448x252, où les contours et les petits objets se perdent à l'œil. Il s'agit d'un accord avec la plus
+haute résolution, pas d'une justesse contre une profondeur réelle.
+
+## Windows gnu
+
+`scripts/build-windows.sh` vise `x86_64-pc-windows-gnu`.
+
+| Point | Résultat |
+|---|---|
+| Binaires fournis par `ort` | MSVC seulement. Pour gnu, la compilation s'arrête : `no prebuilt binaries available for target x86_64-pc-windows-gnu` |
+| `ort` avec `load-dynamic` | compile et se lie avec les options du script ; l'exe n'importe que des DLL système |
+| Exe gnu avec l'`onnxruntime.dll` officielle (MSVC), sur CPU | calcule sous Wine 9, écart de 0,006 % avec Linux |
+| Greffon WebGPU sous Wine | carte détectée, puis rien au bout de 45 s : **non concluant** |
+| Vrai Windows | **non essayé**, aucun poste disponible |
+
+La compatibilité gnu est donc établie pour le chargement et le calcul CPU, pas pour le GPU.
+Les DLL de Microsoft demandent le runtime Visual C++ (`MSVCP140.dll`, `VCRUNTIME140.dll` et, pour le
+greffon, `MSVCP140_ATOMIC_WAIT.dll`) : Wine fournit les siennes, un Windows neuf peut ne pas les avoir.
+Le README du paquet, qui promet de n'importer que des DLL système, sera à revoir.
+
+DirectML n'a pas été mesuré. Son dernier paquet NuGet pour ONNX Runtime est en 1.24.4, quand le
+paquet principal est en 1.32.0.
+
+## Taille ajoutée au paquet
+
+Fichiers décompressés, en Mo :
+
+| Élément | Windows | Linux |
+|---|---|---|
+| Code `ort` dans l'exécutable | 0,3 | non mesuré |
+| ONNX Runtime | 20,6 | 34,8 |
+| Greffon WebGPU | 14,0 | 17,4 |
+| `dxcompiler.dll`, livré avec le greffon | 18,0 | |
+| Modèle fp16 | 49,6 | 49,6 |
+| **Total** | **environ 103** | **environ 102** |
+
+Pour comparer, CUDA sous Linux : 289 Mo de fournisseur ONNX Runtime et 1 543 Mo de bibliothèques
+NVIDIA, sans compter le modèle. Le modèle et les bibliothèques gagneraient à être téléchargés à la
+demande plutôt que mis dans chaque paquet.
+
+## Pour le futur nœud
+
+- **Version d'`ort`** : la rc.15 demande Rust 1.92, le projet déclare 1.88. La rc.13 demande 1.88 et
+  passe les mêmes essais (CUDA et WebGPU en mode strict, CPU sous Wine). Prendre `=2.0.0-rc.13`, ou
+  relever la version de Rust. L'API change entre ces versions : épingler.
+- La sortie de V2 est relative, sans unité, et **grande quand c'est proche**. `texture.depth_camera`
+  fait l'inverse (0 à `near`) : il faut l'inverser, et ne pas promettre des mètres.
+- Inférence sur son propre fil, comme `DepthStream` ; en export, attendre la profondeur de chaque image.
+- La première inférence prend 0,1 à 0,5 s : la faire au chargement, pas en plein direct.
+- La documentation d'`ort` qualifie WebGPU d'expérimental. Prévoir un message clair quand il manque.
+
+## Commandes
+
+Bancs jetables, non versionnés : `depth-ort` (Rust, `ort`) et `depth-tract` (Rust, tract), compilés par
+`cargo build --release`. `S` vaut `448x252`, `672x378` ou `924x518`.
+
+```sh
+# Vidéo d'essai, à la taille du modèle
+ffmpeg -i Tokyo-Walk_rgb.mp4 -vf scale=672:378:flags=bicubic -pix_fmt rgb24 -f rawvideo tokyo_672x378.rgb
+
+# CUDA (LD_LIBRARY_PATH vers cuBLAS, cuDNN, cuRAND), puis WebGPU, à GPU chaud
+depth-ort --ort libonnxruntime.so --ep cuda --fixed --model v2s_model_fp16.onnx \
+  --size $S --video tokyo_$S.rgb --frames 100 --warmup 5 --warmsecs 12
+depth-ort --ort libonnxruntime.so --ep webgpu --plugin libonnxruntime_providers_webgpu.so --fixed \
+  --model v2s_model_fp16.onnx --size $S --video tokyo_$S.rgb --frames 100 --warmup 5 --warmsecs 12
+
+# Première série : --frames 195 (CUDA) ou 100 (WebGPU), sans --fixed ni --warmsecs
+# Fréquence basse : mêmes commandes sans --warmsecs ni --warmup
+
+# Preuve de l'accélérateur
+depth-ort ... --fixed --strict --profile prof
+
+# Video Depth Anything (état gardé sur le GPU) et DA3
+depth-ort ... --init vda16_init_$S.onnx --model vda16_step_$S.onnx
+depth-ort ... --rank5 --model da3/model.onnx
+
+# CPU
+depth-ort --ort libonnxruntime.so --ep cpu --threads 8 --model v2s_model.onnx --size $S --video tokyo_$S.rgb --frames 15 --warmup 3
+depth-tract fixed_$S.onnx $S tokyo_$S.rgb 4
+
+# Cohabitation : l'inférence cadencée tourne pendant le banc de Projekt
+depth-ort ... --fixed --fps 15 --frames 250 & projekt --bench synthetic --frames 600 --json rapport.json
+
+# Fréquence et mémoire
+nvidia-smi --query-gpu=clocks.sm,utilization.gpu,memory.used --format=csv,noheader,nounits -lms 250
+
+# Windows gnu, sous Wine
+cargo build --release --target x86_64-pc-windows-gnu
+wine depth-ort.exe --ort onnxruntime.dll --ep cpu --model v2s_model.onnx --size 448x252 --video tokyo_448x252.rgb --frames 5 --warmup 1
+```
