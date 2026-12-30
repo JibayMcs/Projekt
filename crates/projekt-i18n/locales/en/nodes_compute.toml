@@ -2,6 +2,7 @@
 # English texts of the compute node (texture.compute) and of its code editor.
 
 node.texture.compute.label = "Compute"
+node.texture.compute.keywords = "compute, shader, wgsl, glsl, simulation, automaton, gpu, code"
 node.texture.compute.description = "WGSL compute shader written in the code window, with a state kept from one frame to the next: automata, particles, simulations. It runs per pixel or per element, in one or several passes."
 node.texture.compute.param.code.label = "WGSL code"
 node.texture.compute.param.grid.label = "Runs"

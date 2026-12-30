@@ -5,9 +5,19 @@ section `## [X.Y.Z] - AAAA-MM-JJ`, au moment de la release : `scripts/release.sh
 
 ## Français
 
-Cette version corrige les cas où un projet, une scène ou un export pouvait être perdu.
+Cette version ajoute les expressions sur les réglages, les simulations et les particules 3D sur la carte graphique, de nouvelles sources d'images, et corrige les cas où un projet, une scène ou un export pouvait être perdu.
 
 ### Nouveautés
+- **Expressions** : un réglage peut être calculé par une formule (icône de lien, **Calculer par une expression**, ou `=` dans un champ numérique) à partir du temps, du tempo d'Ableton, des canaux d'un autre nœud ou des cellules d'un tableau, avec complétion et erreurs signalées sous le champ. Claude peut aussi les poser par MCP.
+- **Tableau** : un nœud lit un CSV ou un TSV, saisi ou dans un fichier, publie les colonnes numériques en canaux et fournit des textes aux expressions.
+- **Compute** : un nœud exécute un shader compute WGSL avec une mémoire conservée d'une image à l'autre.
+- **Fluide** et **Réaction-diffusion** : deux simulations sur la carte graphique, pour la fumée, l'encre et les motifs vivants.
+- **Particules 3D** : jusqu'à un million de particules, avec **Force de particules** et **Collision de particules** (dont une force écrite en WGSL), rendues en points, sprites, traits ou maillages, avec ombres pour les maillages et tri des sprites transparents.
+- **Calques Photoshop** : un nœud lit un fichier PSD et sort l'image fusionnée, un calque ou un groupe, rechargé à chaque enregistrement.
+- **Caméra de profondeur** et **Points de profondeur** : profondeur **simulée** ou rejouée depuis un enregistrement, en texture et en nuage de points. Aucun capteur réel n'est pris en charge.
+- **Capture d'écran sous Wayland** (source `portal`) par la fenêtre de partage du système. Elle n'a pas encore été essayée sur une vraie session Wayland.
+- **Anticrénelage** (FXAA) et **Points en texture** : adoucir les bords, et lire les points d'une géométrie dans un shader.
+- **Shaders protégés** : une boucle infinie s'arrête après un budget d'itérations et le nœud avertit, au lieu de figer la carte graphique.
 - **Caler à la souris** : les nœuds Coin 4 points, Grille de déformation, Masque dessiné et Fondu de bord ont un bouton **Caler à la souris** dans leurs paramètres. Il lance le mode mapping sur la sortie reliée au nœud.
 
 ### Corrections
@@ -22,9 +32,19 @@ Cette version corrige les cas où un projet, une scène ou un export pouvait êt
 
 ## English
 
-This version fixes the cases where a project, a scene or an export could be lost.
+This version adds expressions on settings, simulations and 3D particles on the graphics card, new picture sources, and fixes the cases where a project, a scene or an export could be lost.
 
 ### New features
+- **Expressions**: a setting can be computed by a formula (link icon, **Compute with an expression**, or `=` in a number field) from time, the Ableton tempo, channels of another node or cells of a table, with completion and errors shown under the field. Claude can also set them over MCP.
+- **Table**: a node reads a CSV or TSV, typed or from a file, publishes the number columns as channels and supplies texts to expressions.
+- **Compute**: a node runs a WGSL compute shader with a memory kept from one frame to the next.
+- **Fluid** and **Reaction-Diffusion**: two simulations on the graphics card, for smoke, ink and living patterns.
+- **3D Particles**: up to a million particles, with **Particle Force** and **Particle Collider** (including a force written in WGSL), rendered as points, sprites, trails or meshes, with shadows for meshes and sorting of transparent sprites.
+- **Photoshop Layers**: a node reads a PSD file and outputs the merged picture, a layer or a group, reloaded on every save.
+- **Depth camera** and **Depth points**: **simulated** depth or depth played back from a recording, as a texture and a point cloud. No real sensor is supported.
+- **Screen capture on Wayland** (`portal` source) through the sharing window of the system. It has not been tried on a real Wayland session yet.
+- **Antialias** (FXAA) and **Points to texture**: smooth edges, and read the points of a geometry in a shader.
+- **Guarded shaders**: an endless loop stops after an iteration budget and the node warns you, instead of freezing the graphics card.
 - **Align with the mouse**: the Corner Pin, Grid Warp, Drawn Mask and Edge Blend nodes have an **Align with the mouse** button in their settings. It starts mapping mode on the output the node is connected to.
 
 ### Fixes

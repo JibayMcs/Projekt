@@ -1,6 +1,7 @@
 # Textes français du nœud de réaction-diffusion (texture.reaction_diffusion).
 
 node.texture.reaction_diffusion.label = "Réaction-diffusion"
+node.texture.reaction_diffusion.keywords = "réaction, diffusion, gray-scott, turing, motifs, corail, labyrinthe, simulation"
 node.texture.reaction_diffusion.description = "Motifs vivants du modèle de Gray-Scott : corail, taches, labyrinthe, vagues, cellules qui se divisent. Une image peut semer le réactif, une autre faire varier les réglages dans l'image. Sortie en deux couleurs ou brute pour la carte de couleurs."
 node.texture.reaction_diffusion.param.preset.label = "Préréglage"
 node.texture.reaction_diffusion.param.preset.choice.0 = "Personnalisé"

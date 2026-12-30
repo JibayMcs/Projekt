@@ -2,6 +2,7 @@
 # Texts of the depth camera (texture.depth_camera, geometry.depth_points, depth_source module).
 
 node.texture.depth_camera.label = "Depth camera (simulated)"
+node.texture.depth_camera.keywords = "depth, kinect, realsense, sensor, camera, simulated, pjdepth"
 node.texture.depth_camera.description = "Depth of a SIMULATED scene or of a recording: no real sensor (Kinect, RealSense) is supported. Output normalized between near (black) and far (white), color on a second output, connected, fps and optics channels."
 node.texture.depth_camera.param.source.label = "Source (no real sensor supported)"
 node.texture.depth_camera.param.source.choice.0 = "Simulated"
@@ -23,6 +24,7 @@ node.texture.depth_camera.info.image = "{width}x{height} | vertical field of vie
 node.texture.depth_camera.info.stopped = "Stopped (no real sensor is supported)."
 node.texture.depth_camera.error.no_file = "Choose a recording file."
 node.geometry.depth_points.label = "Depth points"
+node.geometry.depth_points.keywords = "depth, point cloud, kinect, realsense, 3d, depth camera"
 node.geometry.depth_points.description = "3D point cloud from a depth texture (Depth camera, simulated or recorded, or the depth output of Render 3D). Link the camera channels to the optics input. No real sensor is supported."
 node.geometry.depth_points.param.step.label = "Decimation step"
 node.geometry.depth_points.param.threshold.label = "Maximum distance (0: no limit)"

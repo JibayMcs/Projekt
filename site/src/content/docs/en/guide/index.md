@@ -36,6 +36,10 @@ If you are new to Projekt, follow the first three pages in order. They take half
 - [Shadows, environment and 3D projections](./ombres-environnement-projections-3d/): shadows, HDR sky, domes and VR.
 - [Screen capture](./capture-ecran/): a screen or a window as an image.
 - [Script](./script/): compute channels in a few lines.
+- [Expressions](./expressions/): compute a setting with a formula.
+- [Simulations](./simulations/): fluid and reaction-diffusion.
+- [3D particles](./particules-3d/): a million particles, forces and collisions.
+- [Depth camera](./camera-de-profondeur/): simulated or recorded depth.
 - [Replicator](./replicator/): dozens of copies of a component.
 - [Included example](./exemples/): what the project shipped with Projekt shows.
 - [FAQ and troubleshooting](./depannage/): black screen, video that won't play, no sound analyzed.

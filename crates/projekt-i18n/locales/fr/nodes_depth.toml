@@ -1,6 +1,7 @@
 # Textes de la caméra de profondeur (texture.depth_camera, geometry.depth_points, module depth_source).
 
 node.texture.depth_camera.label = "Caméra de profondeur (simulée)"
+node.texture.depth_camera.keywords = "profondeur, depth, kinect, realsense, capteur, caméra, simulée, pjdepth"
 node.texture.depth_camera.description = "Profondeur d'une scène SIMULÉE ou d'un enregistrement : aucun capteur réel (Kinect, RealSense) n'est pris en charge. Sortie normalisée entre proche (noir) et loin (blanc), couleur en seconde sortie, canaux connected, fps et optique."
 node.texture.depth_camera.param.source.label = "Source (aucun capteur réel pris en charge)"
 node.texture.depth_camera.param.source.choice.0 = "Simulée"
@@ -22,6 +23,7 @@ node.texture.depth_camera.info.image = "{width}x{height} | champ vertical {fov}�
 node.texture.depth_camera.info.stopped = "Lecture arrêtée (aucun capteur réel n'est pris en charge)."
 node.texture.depth_camera.error.no_file = "Choisissez un fichier d'enregistrement."
 node.geometry.depth_points.label = "Points de profondeur"
+node.geometry.depth_points.keywords = "profondeur, nuage de points, kinect, realsense, depth, 3d, caméra de profondeur"
 node.geometry.depth_points.description = "Nuage de points 3D à partir d'une texture de profondeur (Caméra de profondeur, simulée ou enregistrée, ou sortie depth du Rendu 3D). Reliez les canaux de la caméra à l'entrée optics. Aucun capteur réel n'est pris en charge."
 node.geometry.depth_points.param.step.label = "Pas de décimation"
 node.geometry.depth_points.param.threshold.label = "Distance maximale (0 : sans limite)"

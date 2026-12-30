@@ -1,6 +1,7 @@
 # Textes français du nœud de fluide 2D (texture.fluid).
 
 node.texture.fluid.label = "Fluide"
+node.texture.fluid.keywords = "fluide, fumée, encre, simulation, tourbillon, navier-stokes, liquide"
 node.texture.fluid.description = "Fluide 2D incompressible : encre colorée injectée par une image, poussée par un champ de vitesse, arrêtée par un masque d'obstacles. Donne la couleur et un champ de vitesse pour Déplacement, Datamosh et Particules."
 node.texture.fluid.param.scale.label = "Résolution de simulation (fraction de la sortie)"
 node.texture.fluid.param.iterations.label = "Itérations de pression"

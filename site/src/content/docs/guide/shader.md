@@ -129,6 +129,44 @@ Les noms sont les mêmes : `p1` à `p16`, `c1`, `c2`. Pour lire une image entran
 
 Si vous avez un code Shadertoy, la fonction `void mainImage(out vec4 fragColor, in vec2 fragCoord)` est aussi acceptée : collez-la telle quelle.
 
+## Boucles infinies
+
+Une boucle sans fin figerait la carte graphique. Projekt les borne : au-delà de **16 384 itérations par pixel** (ou par sommet, ou par thread de compute), la boucle s'arrête, l'image s'affiche et le nœud porte un avertissement. Cela vaut pour les nœuds Shader et GLSL, pour les shaders de matériau 3D (sans avertissement) et pour Compute.
+
+Un shader honnête qui dépasse ce budget (un path tracer à beaucoup d'échantillons, par exemple) est aussi coupé : répartissez le travail sur plusieurs images. La protection borne le nombre d'itérations, pas le temps : une boucle très lourde en haute résolution peut rester lente.
+
+## Compute (`texture.compute`)
+
+Pour les simulations et les automates, le nœud **Compute** exécute un shader compute en WGSL avec une **mémoire conservée d'une image à l'autre**. Votre code définit `fn compute(id: vec3<u32>)` et écrit dans `output`.
+
+```wgsl
+// Une traînée : on estompe l'image précédente et on ajoute un point.
+fn compute(id: vec3<u32>) {
+    let uv = vec2<f32>(id.xy) / resolution;
+    let old = textureLoad(previous, vec2<i32>(id.xy), 0);
+    let p = 0.5 + 0.3 * vec2<f32>(cos(time), sin(time * 1.3));
+    let spot = smoothstep(0.03, 0.0, distance(uv, p));
+    let color = max(old.rgb * 0.97, vec3<f32>(1.0, 0.5, 0.2) * spot);
+    textureStore(output, id.xy, vec4<f32>(color, 1.0));
+}
+```
+
+Pour cet exemple, réglez **Exécution** sur **Par pixel**.
+
+| Nom | Contenu |
+|---|---|
+| `output` | l'image du nœud, à écrire avec `textureStore` |
+| `state` | un tableau de `count` éléments `vec4<f32>`, conservé, à zéro au départ |
+| `previous` | l'image de la fin de l'image précédente |
+| `a` à `d` | les images entrantes |
+| `channel(i)`, `channel_count` | les valeurs de l'entrée `channels` |
+| `p1` à `p16`, `c1`, `c2`, `time`, `dt`, `frame` | comme dans le nœud Shader |
+| `pass_index`, `pass_count`, `resolution`, `count` | le passage en cours et les tailles |
+
+**Exécution** choisit ce que parcourt chaque passage (pixels, éléments, ou les deux à la suite), **Passages par image** va de 1 à 16 et **Remise à zéro** vide la mémoire. Changer le code, un paramètre ou le mode garde la mémoire ; changer sa taille ou la résolution la vide.
+
+À savoir : pas de barrière ni de mémoire de groupe, pas d'opération atomique (deux threads qui écrivent le même élément perdent des valeurs), et le budget de boucles est partagé entre les passages d'une image. Un pixel non écrit garde sa valeur d'avant.
+
 ## Aller plus loin
 
 Le projet `examples/v3/demo.projekt` contient un shader complet, « Ondes », à lire et à modifier. Voir [Exemple fourni](../exemples/).

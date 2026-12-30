@@ -17,6 +17,7 @@ engine.particles3d.info = "{count} particles at most"
 engine.render3d.info_particles = " | {count} particles at most"
 
 node.geometry.particles.label = "3D Particles"
+node.geometry.particles.keywords = "particles, particle, pop, emitter, sparks, snow, rain, smoke, gpu, simulation"
 node.geometry.particles.description = "Particles simulated on the GPU, up to a million: they are born on a geometry (surface, vertices, point cloud) or on a simple shape, with a rate, bursts, a lifetime, a speed, gravity, drag and noise. Link to 3D Render, directly or through 3D Transform and Material."
 node.geometry.particles.param.capacity.label = "Maximum number of particles"
 node.geometry.particles.param.rate.label = "Rate (births per second)"
@@ -90,6 +91,7 @@ engine.particles3d.custom_ignored = "the WGSL code of the forces is ignored: {e}
 panel.code.force.hint = "WGSL code: fn force(p: Particle) -> vec3<f32>, the acceleration; p.position, p.velocity, p.age, p.life, p.size, p.id, time, dt, origin, center, axis, p1 to p8, random(n), noise(q)"
 
 node.geometry.particle_force.label = "Particle Force"
+node.geometry.particle_force.keywords = "force, attractor, repeller, vortex, wind, turbulence, spring, field, particles, pop"
 node.geometry.particle_force.description = "Force applied to 3D Particles: attractor or repeller, vortex, wind, turbulence, spring to the birth position, velocity field read from an image (Optical Flow, Fluid) or WGSL code. Link to the \"forces\" input of 3D Particles; the Force and Collider nodes are chained through the same input."
 node.geometry.particle_force.param.type.label = "Force type"
 node.geometry.particle_force.param.type.choice.0 = "Point attractor (negative: repeller)"
@@ -130,6 +132,7 @@ node.geometry.particle_force.param.field_encoding.choice.3 = "UV per second"
 node.geometry.particle_force.param.code.label = "WGSL code"
 
 node.geometry.particle_collider.label = "Particle Collider"
+node.geometry.particle_collider.keywords = "collision, collider, obstacle, bounce, plane, sphere, box, particles, pop"
 node.geometry.particle_collider.description = "Obstacle for 3D Particles: plane, sphere or box, with bounce, friction, or death on contact. Link to the \"forces\" input of 3D Particles, alone or chained with other Force and Collider nodes. Collisions with an arbitrary mesh are not supported."
 node.geometry.particle_collider.param.type.label = "Shape"
 node.geometry.particle_collider.param.type.choice.0 = "Plane"

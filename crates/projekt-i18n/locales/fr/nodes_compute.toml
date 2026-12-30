@@ -1,6 +1,7 @@
 # Textes français du nœud compute (texture.compute) et de son éditeur de code.
 
 node.texture.compute.label = "Compute"
+node.texture.compute.keywords = "compute, shader, wgsl, glsl, simulation, automate, gpu, code"
 node.texture.compute.description = "Compute shader WGSL écrit dans la fenêtre de code, avec un état conservé d'une image à l'autre : automates, particules, simulations. Il s'exécute par pixel ou par élément, en un ou plusieurs passages."
 node.texture.compute.param.code.label = "Code WGSL"
 node.texture.compute.param.grid.label = "Exécution"

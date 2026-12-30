@@ -1,6 +1,7 @@
 # Textes français du nœud de tableau (channels.table) et de la fonction cell des expressions.
 
 node.channels.table.label = "Tableau"
+node.channels.table.keywords = "tableau, table, csv, tsv, lignes, colonnes, paroles, sous-titres, données, table dat"
 node.channels.table.description = "Lit un tableau CSV ou TSV, saisi ou lu dans un fichier, et publie les colonnes numériques de la ligne choisie en canaux. Les cellules de texte se lisent par cell(\"Nom\", ligne, \"colonne\") dans une expression."
 node.channels.table.param.text.label = "Contenu (CSV ou TSV)"
 node.channels.table.param.file.label = "Fichier .csv ou .tsv (remplace le contenu ; chemin relatif au projet)"

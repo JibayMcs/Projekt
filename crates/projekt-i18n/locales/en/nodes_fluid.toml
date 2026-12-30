@@ -2,6 +2,7 @@
 # English texts of the 2D fluid node (texture.fluid).
 
 node.texture.fluid.label = "Fluid"
+node.texture.fluid.keywords = "fluid, smoke, ink, simulation, swirl, navier-stokes, liquid"
 node.texture.fluid.description = "Incompressible 2D fluid: colored ink injected by an image, pushed by a velocity field, stopped by an obstacle mask. Outputs the color and a velocity field for Displace, Datamosh and Particles."
 node.texture.fluid.param.scale.label = "Simulation resolution (fraction of the output)"
 node.texture.fluid.param.iterations.label = "Pressure iterations"
