@@ -336,6 +336,7 @@ mod tests {
             ("geometry.particles", Always),
             ("texture.compute", Always),
             ("texture.datamosh", Always),
+            ("texture.depth_estimate", Always),
             ("texture.feedback", Always),
             ("texture.fluid", Always),
             ("texture.optical_flow", Always),

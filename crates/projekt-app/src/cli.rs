@@ -168,6 +168,8 @@ pub fn launch(args: Vec<String>) -> i32 {
             return 2;
         }
     };
+    // For the depth nodes of every engine (interface, export, snapshot).
+    crate::depth::register_provider();
     let r = match cmd {
         Command::Help => {
             println!("{}", help_text());
@@ -204,6 +206,7 @@ pub fn launch(args: Vec<String>) -> i32 {
             crate::app::launch(project, crate::mcp::request_active(without_mcp, mcp_env.as_deref()), without_update_check)
         }
     };
+    projekt_engine::depth_model::close_retired(Duration::from_secs(5));
     match r {
         Ok(()) => 0,
         Err(e) => {

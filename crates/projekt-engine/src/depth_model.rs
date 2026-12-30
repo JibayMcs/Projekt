@@ -28,11 +28,18 @@
 //! [`DepthWorker`] owns the model on its own thread. A render thread submits a picture only when
 //! the worker is idle and reads the results without waiting ([`DepthWorker::poll`]); an offline
 //! computation waits for each one ([`DepthWorker::wait`]). A panic becomes an error.
+//!
+//! # Nodes
+//!
+//! The `texture.depth_estimate` nodes of an engine share one model ([`SharedModel`]). The engine
+//! does not know where the files are: the application says it once, with [`set_provider`].
 
 use std::any::Any;
+use std::collections::VecDeque;
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
+use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -42,6 +49,7 @@ use ort::environment::Environment;
 use ort::memory::DeviceType;
 use ort::session::{Session, builder::GraphOptimizationLevel};
 use ort::value::Tensor;
+use projekt_graph::NodeId;
 use projekt_i18n::t;
 
 /// The sides of the input of the model are multiples of this (its patch size).
@@ -183,6 +191,8 @@ pub enum Accelerator {
 pub enum LoadError {
     /// The graphics card cannot be used: the processor still may.
     Gpu(String),
+    /// The files are not installed: the message says how to install them.
+    Missing(String),
     Other(String),
 }
 
@@ -190,7 +200,7 @@ impl fmt::Display for LoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LoadError::Gpu(e) => f.write_str(&t!("engine.depth.error.gpu", error = e)),
-            LoadError::Other(e) => f.write_str(e),
+            LoadError::Missing(e) | LoadError::Other(e) => f.write_str(e),
         }
     }
 }
@@ -454,6 +464,11 @@ impl DepthWorker {
         jobs.send((id, picture)).is_ok()
     }
 
+    /// Next event, waiting `limit` at most (offline rendering).
+    pub fn wait_timeout(&self, limit: Duration) -> Option<DepthEvent> {
+        self.events.recv_timeout(limit).ok()
+    }
+
     /// Next event, if any. Never waits.
     pub fn poll(&self) -> Option<DepthEvent> {
         self.events.try_recv().ok()
@@ -493,9 +508,202 @@ impl DepthWorker {
 }
 
 impl Drop for DepthWorker {
-    /// Closes the queue: the thread ends after its current picture, without being waited for.
+    /// Closes the queue: the thread ends after its current picture, without being waited for here
+    /// (see [`close_retired`]).
     fn drop(&mut self) {
         self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            let mut retired = retired();
+            retired.retain(|t| !t.is_finished());
+            retired.push(thread);
+        }
+    }
+}
+
+/// Threads of the dropped workers that may still be running.
+fn retired() -> std::sync::MutexGuard<'static, Vec<std::thread::JoinHandle<()>>> {
+    static RETIRED: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+    RETIRED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Waits, `limit` at most, for the dropped workers to end: before the process ends, since ONNX
+/// Runtime closes then.
+pub fn close_retired(limit: Duration) {
+    let start = Instant::now();
+    while retired().iter().any(|t| !t.is_finished()) && start.elapsed() < limit {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The model shared by the nodes
+
+/// Gives the opening of the model for an accelerator and an input size.
+pub type Provider = Arc<dyn Fn(Accelerator, (u32, u32)) -> Loader + Send + Sync>;
+
+static PROVIDER: Mutex<Option<Provider>> = Mutex::new(None);
+
+/// Says where the models of the nodes come from, for every engine of the process. The provider
+/// only loads installed files: it never downloads.
+pub fn set_provider(provider: Provider) {
+    *PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(provider);
+}
+
+pub(crate) fn provider() -> Option<Provider> {
+    PROVIDER.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Delay between two attempts to open missing files (they may be installed meanwhile).
+const RETRY: Duration = Duration::from_secs(5);
+/// A node refused because the model was busy goes first, unless it stays away this long.
+const TURN: Duration = Duration::from_millis(500);
+/// Results kept for the nodes that have not taken them.
+const KEPT: usize = 8;
+
+/// The one model of the nodes of an engine.
+///
+/// Its input size is frozen: it is the size asked by its **owner**, the node that opened it, and
+/// the other nodes squeeze their picture to it. The ownership passes on when the owner is deleted.
+#[derive(Default)]
+pub(crate) struct SharedModel {
+    worker: Option<DepthWorker>,
+    owner: Weak<()>,
+    size: (u32, u32),
+    accelerator: Accelerator,
+    /// What the model runs on, once open.
+    ready: Option<String>,
+    error: Option<LoadError>,
+    failed_at: Option<Instant>,
+    /// Moves each time the model is opened again: the pictures submitted before are lost.
+    generation: u64,
+    next_id: u64,
+    results: VecDeque<(u64, Result<Vec<f32>, String>, Duration)>,
+    turn: Option<(NodeId, Instant)>,
+}
+
+impl SharedModel {
+    /// Opens, or opens again, the model the node asks for. Never waits.
+    pub(crate) fn configure(&mut self, token: &Rc<()>, provider: &Provider, size: (u32, u32), accelerator: Accelerator) {
+        let owner = self.owner.upgrade();
+        let mine = owner.as_ref().is_none_or(|o| Rc::ptr_eq(o, token));
+        let unopened = self.worker.is_none() && self.error.is_none();
+        if mine {
+            self.owner = Rc::downgrade(token);
+        }
+        if unopened || (mine && (self.size, self.accelerator) != (size, accelerator)) {
+            (self.size, self.accelerator) = (size, accelerator);
+            (self.ready, self.error) = (None, None);
+            self.generation += 1;
+            self.results.clear();
+            self.open(provider);
+        } else if self.worker.is_none()
+            && matches!(self.error, Some(LoadError::Missing(_)))
+            && self.failed_at.is_none_or(|t| t.elapsed() >= RETRY)
+        {
+            // The error stays shown until the outcome.
+            self.open(provider);
+        }
+    }
+
+    fn open(&mut self, provider: &Provider) {
+        // The previous one first: never two models.
+        self.worker = None;
+        match DepthWorker::with_loader(provider(self.accelerator, self.size)) {
+            Ok(w) => self.worker = Some(w),
+            Err(e) => self.fail(LoadError::Other(e)),
+        }
+    }
+
+    fn fail(&mut self, error: LoadError) {
+        self.error = Some(error);
+        self.failed_at = Some(Instant::now());
+        self.ready = None;
+        self.worker = None;
+    }
+
+    fn receive(&mut self, event: DepthEvent) {
+        match event {
+            DepthEvent::Ready(accelerator) => {
+                self.ready = Some(accelerator);
+                self.error = None;
+            }
+            DepthEvent::Failed(e) => self.fail(e),
+            DepthEvent::Depth { id, values, inference } => {
+                self.results.push_back((id, values, inference));
+                while self.results.len() > KEPT {
+                    self.results.pop_front();
+                }
+            }
+        }
+    }
+
+    /// Takes what the worker reported. Never waits.
+    pub(crate) fn pump(&mut self) {
+        while let Some(event) = self.worker.as_ref().and_then(DepthWorker::poll) {
+            self.receive(event);
+        }
+    }
+
+    /// Waits until `done` (offline rendering), `limit` at most. False if it did not happen.
+    pub(crate) fn wait(&mut self, limit: Duration, done: impl Fn(&Self) -> bool) -> bool {
+        let start = Instant::now();
+        while !done(self) {
+            let Some(worker) = &self.worker else { return false };
+            let Some(left) = limit.checked_sub(start.elapsed()) else { return false };
+            if let Some(event) = worker.wait_timeout(left.min(Duration::from_millis(50))) {
+                self.receive(event);
+            }
+        }
+        true
+    }
+
+    /// Input size of the model.
+    pub(crate) fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub(crate) fn accelerator(&self) -> Option<&str> {
+        self.ready.as_deref()
+    }
+
+    pub(crate) fn error(&self) -> Option<&LoadError> {
+        self.error.as_ref()
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// True if `node` may submit a picture now.
+    pub(crate) fn available(&self, node: NodeId) -> bool {
+        self.ready.is_some()
+            && self.worker.as_ref().is_some_and(|w| !w.busy())
+            && self.turn.is_none_or(|(n, since)| n == node || since.elapsed() > TURN)
+    }
+
+    /// Hands over a picture of [`SharedModel::size`]; `None`, and the picture is dropped, when the
+    /// model is not available. The number identifies the result ([`SharedModel::take`]).
+    pub(crate) fn submit(&mut self, node: NodeId, picture: Picture) -> Option<u64> {
+        if !self.available(node) {
+            if self.turn.is_none_or(|(n, since)| n == node || since.elapsed() > TURN) {
+                self.turn = Some((node, Instant::now()));
+            }
+            return None;
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        self.turn = None;
+        self.worker.as_ref()?.submit(id, picture).then_some(id)
+    }
+
+    pub(crate) fn has_result(&self, id: u64) -> bool {
+        self.results.iter().any(|(i, ..)| *i == id)
+    }
+
+    /// Values and inference time of the picture `id`, if computed.
+    pub(crate) fn take(&mut self, id: u64) -> Option<(Result<Vec<f32>, String>, Duration)> {
+        let index = self.results.iter().position(|(i, ..)| *i == id)?;
+        self.results.remove(index).map(|(_, values, inference)| (values, inference))
     }
 }
 

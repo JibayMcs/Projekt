@@ -11,6 +11,7 @@
 //! cancellation or an error leaves an existing file as it was.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
@@ -155,6 +156,23 @@ pub fn run_with(job: &DepthJob, opening: Opening<'_>, cancel: &AtomicBool, progr
         return Err(t!("depth.error.input", path = job.input.display()).into());
     }
     if is_picture(&job.input) { picture(job, opening, cancel, progress) } else { video(job, opening, cancel, progress) }
+}
+
+/// Tells the engine where the model of the `texture.depth_estimate` nodes is: the installed files,
+/// checked on the thread of the model. Nothing is ever downloaded from here.
+pub fn register_provider() {
+    projekt_engine::depth_model::set_provider(Arc::new(|accelerator, size| -> Loader {
+        Box::new(move || {
+            let files = installed(Store::open())?;
+            projekt_engine::depth_model::load(&files, accelerator, size)
+        })
+    }));
+}
+
+/// The files of the store, or the message that says how to install them.
+fn installed(store: Result<Store, String>) -> Result<DepthFiles, LoadError> {
+    let store = store.map_err(LoadError::Other)?;
+    store.files().map_err(|e| LoadError::Missing(t!("node.texture.depth_estimate.error.missing", detail = e)))
 }
 
 /// The open model and what the user is told about it.
