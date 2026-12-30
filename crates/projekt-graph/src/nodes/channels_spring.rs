@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.spring", "channels")
+    NodeKindDef::new("channels.spring", "channels").stateful()
         .with_input("input", PortType::Channels)
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new("stiffness", ParamValue::Float(100.0)).range(0.0, 100000.0))

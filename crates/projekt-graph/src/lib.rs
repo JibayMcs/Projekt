@@ -34,7 +34,7 @@ pub use component::{ComponentFile, ExposedParam};
 pub use error::GraphError;
 pub use graph::{Ableton, Applied, Command, CommentId, Comment, CommentKind, Graph, Binding, Link, Node, NodeId, PortRef};
 pub use history::{History, Origin};
-pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, MAX_NUMBERED_INPUTS};
+pub use registry::{NodeRegistration, NodeKindDef, PortDef, Registry, registry, Statefulness, MAX_NUMBERED_INPUTS};
 pub use panel::{MidiKind, MidiTrigger, Panel, PanelId, TargetStatus, Widget, WidgetId, WidgetKind, WidgetTarget};
 pub use show::{Cue, FadeCurve, Preset, PresetId, PresetValues, Show, interpolate};
 pub use resolution::{TextureFormat, ResolutionMode, TextureOutput};

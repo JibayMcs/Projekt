@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.trigger", "channels").with_channel("trigger")
+    NodeKindDef::new("channels.trigger", "channels").stateful().with_channel("trigger")
         .with_input("input", PortType::Channels)
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new("channel", ParamValue::Text("valeur".into())))

@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.lag", "channels")
+    NodeKindDef::new("channels.lag", "channels").stateful()
         .with_input("input", PortType::Channels)
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new("rise", ParamValue::Float(0.2)).range(0.0, 60.0).unit("s"))

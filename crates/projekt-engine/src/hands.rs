@@ -1534,6 +1534,7 @@ mod tests {
             structural: false,
             channels: vec![],
             growing_input: String::new(),
+            statefulness: Default::default(),
         });
         let mut node = projekt_graph::Node {
             id: NodeId(1),

@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("texture.time_cache", "texture")
+    NodeKindDef::new("texture.time_cache", "texture").stateful()
         .with_input("input", PortType::Texture)
         // Per-pixel delay map: luminance 0..1 is scaled by `delay` (slit-scan, echoes).
         .with_optional_input("delay_map", PortType::Texture)

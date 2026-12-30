@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.beat", "channels")
+    NodeKindDef::new("channels.beat", "channels").stateful()
         .with_channel("bpm")
         .with_channel("beat")
         .with_channel("bar")

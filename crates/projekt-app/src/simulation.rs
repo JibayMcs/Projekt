@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use projekt_audio::{Analyzer, CHANNEL_NAMES, Track};
 use projekt_engine::{Engine, LinkSnapshot, LinkState, files::resolve_path};
-use projekt_graph::{Graph, NodeId, ParamValue};
+use projekt_graph::{Graph, NodeId, ParamValue, registry};
 use projekt_i18n::t;
 use projekt_link::TransportSnapshot;
 use projekt_mcp::{Keys, LINK_SLOTS, LinkSlot, LinkSource, parse_values};
@@ -72,25 +72,10 @@ pub fn scene_tempo(graph: &Graph) -> Option<f64> {
     found
 }
 
-/// True if the scene has nodes whose result depends on the previous frames.
+/// True if the scene has nodes whose result depends on the previous frames. Each node definition
+/// says it (see [`projekt_graph::NodeKindDef::stateful`]).
 pub fn has_state(graph: &Graph) -> bool {
-    graph.nodes().any(|n| {
-        let positive = |name: &str| n.bindings.contains_key(name) || number(graph, n.id, name, 0.0) > 0.0;
-        match n.kind.as_str() {
-            "texture.feedback" | "texture.datamosh" | "texture.particles" | "texture.time_cache" | "texture.optical_flow"
-            | "channels.smoothing" | "channels.spring" | "channels.delay" | "channels.envelope" | "channels.trigger"
-            | "channels.counter" | "channels.beat" | "channels.timer" | "channels.speed" | "channels.lag"
-            | "channels.hold" | "channels.script" => true,
-            // The phase only depends on the previous frames when the rate is modulated.
-            "channels.wave" => n.bindings.contains_key("frequency") || n.bindings.contains_key("tempo"),
-            "texture.switch" | "channels.switch" => positive("fade"),
-            "audio.analysis" | "texture.to_channels" => positive("smoothing"),
-            // Scrolling history.
-            "channels.to_texture" => positive("layout"),
-            "channels.trail" => true,
-            _ => false,
-        }
-    })
+    graph.nodes().any(|n| registry().get(&n.kind).is_some_and(|kind| kind.keeps_state(n)))
 }
 
 /// One message of the FX plugin.

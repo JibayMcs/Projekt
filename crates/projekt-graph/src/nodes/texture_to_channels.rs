@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("texture.to_channels", "channels")
+    NodeKindDef::new("texture.to_channels", "channels").stateful_when_positive("smoothing")
         .with_input("input", PortType::Texture)
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new("x", ParamValue::Float(0.0)).range(0.0, 1.0))
