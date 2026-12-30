@@ -1,8 +1,8 @@
-# Calibrage par caméra : motifs projetés et décodage
+# Calibrage par caméra : assistant, motifs projetés et décodage
 
 Projekt projette des motifs, une caméra fixe (téléphone sur pied, webcam) les filme, et on en déduit
-pour chaque pixel de la caméra le pixel du projecteur qui l'éclaire. Ce module ne fait que le calcul :
-ni nœud, ni interface, ni lecture de fichier vidéo.
+pour chaque pixel de la caméra le pixel du projecteur qui l'éclaire. Le calcul (`projekt-graph`) ne
+connaît ni nœud, ni interface, ni fichier vidéo ; l'assistant (`projekt-app`) est décrit plus bas.
 
 ## Morceaux
 
@@ -15,7 +15,84 @@ ni nœud, ni interface, ni lecture de fichier vidéo.
 
 Les textes des refus sont dans `nodes_projector.toml` (`engine.structured_light.*`).
 
-## Utilisation
+## Assistant
+
+Menu Projection, « Calibrer avec une caméra… ». Quatre étapes : choisir, cadrer, mesurer, vérifier.
+
+| Où (`projekt-app/src/`) | Rôle |
+|---|---|
+| `calibration.rs` | état de la fenêtre, fils de travail, `frame()` appelé une fois par image |
+| `calibration/steps.rs` | dessin de chaque étape |
+| `calibration/projection.rs` | images projetées, compte à rebours, rythme, raisons d'arrêt |
+| `calibration/live.rs` | mesure motif par motif avec une caméra vue par le PC |
+| `calibration/film.rs` | mesure à partir d'une vidéo (téléphone ou fichier) |
+| `calibration/measurement.rs` | verdict, conseils, fichier de mesure |
+| `calibration/review.rs` | zone mesurée sur la photo, places des croix de la mire |
+| `calibration/phone.rs` | page du téléphone, QR codes, Wi-Fi temporaire (`calibrage-telephone.md`) |
+| `calibration/bench.rs` | mur, projecteur et caméra simulés, pour les essais seulement |
+
+Textes : `crates/projekt-i18n/locales/*/calibration.toml`.
+
+### Projection
+
+Une fenêtre à part, sans cadre et au premier plan, couvre l'écran choisi. Celle du spectacle continue
+dessous : fermer la première suffit à la retrouver. Les motifs sont dessinés par l'interface dans cette
+seule fenêtre. Ils n'entrent ni dans le graphe ni dans le moteur, donc ni mapping, ni NDI, ni Spout, ni
+export. La taille réelle de la fenêtre, en pixels, fixe celle des motifs : un texel par pixel. Rien n'est
+projeté avant que sa position et sa taille soient celles de l'écran choisi : le système peut numéroter les
+écrans autrement que Projekt, les autres numéros sont alors essayés, en noir.
+
+La projection s'arrête, et la mesure en direct avec elle, dans tous ces cas : Échap dans n'importe quelle
+fenêtre de Projekt, fermeture de la fenêtre ou de l'assistant, F10, écran débranché ou changé de
+résolution (liste des écrans relue toutes les 0,7 s), fenêtre qui ne couvre pas l'écran en 5 s, retard
+de plus de 30 % d'un pas pendant un film, caméra muette pendant 2 s, erreur de calcul.
+
+Clignotement : au plus 2,5 changements par seconde à la vitesse normale, 1 à la vitesse lente. Un
+avertissement est affiché au-dessus du bouton de lancement.
+
+### Mesure en direct
+
+Rien ne dit quand une image de caméra a été prise, seulement quand elle arrive. Le retard est donc
+mesuré d'abord : noir, blanc, noir, et le temps que met l'image à se stabiliser. Chaque motif est ensuite
+lu sur deux images arrivées après ce délai, avec une marge. Si un motif large et son inverse se
+ressemblent, l'image attendue n'est pas arrivée : attente d'une seconde de plus, puis refus.
+
+### Fichier de mesure
+
+`calibration/<nom>.projekt-calibration`, à côté du projet. Les mesures sont trouvées en listant ce
+dossier : aucun chemin n'est écrit dans le projet, le tout se déplace ensemble. Deux projets du même
+dossier partagent leurs mesures.
+
+| Partie | Contenu |
+|---|---|
+| 8 octets | `PRJKCAL1` |
+| 4 octets | longueur de l'en-tête |
+| en-tête | JSON : version, nom, date, sortie, tailles, statistiques, longueurs |
+| photo | JPEG, la scène éclairée en blanc |
+| carte | deflate : état de chaque pixel, puis écart avec le précédent en 1/64 px |
+| 4 octets | CRC-32 de tout ce qui précède |
+
+Écriture dans un fichier voisin, puis lien physique : un nom déjà pris n'est jamais remplacé sans
+accord, même s'il apparaît entre-temps. Un fichier abîmé est listé avec son problème et ne cache pas les
+autres. `measurement::list` et `measurement::load` suffisent pour s'en servir ailleurs.
+
+### Téléphone Android en webcam USB
+
+Vérifié le 30/12/2026. La
+[documentation d'Android](https://source.android.com/docs/core/camera/webcam) annonce la fonction à
+partir d'Android 14 QPR1, si le fabricant l'active (`ro.usb.uvc.enabled`), sans liste de modèles.
+[Google](https://support.google.com/pixelcamera/answer/14274129) la décrit pour les Pixel : câble de
+données, notification USB, « Webcam ». La presse la signale aussi sur
+[Galaxy S26](https://www.androidcentral.com/phones/samsung-galaxy/galaxy-s26-can-now-double-as-a-webcam).
+L'interface ne promet donc aucun modèle et renvoie au QR code si le choix n'apparaît pas.
+
+### Essais
+
+`cargo test -p projekt-app --lib calibration::` : la même scène simulée est mesurée par une vidéo H.264
+envoyée au serveur du téléphone et par une caméra virtuelle, puis les deux cartes sont comparées. Les
+scénarios `calibration-*` de l'audit jouent l'assistant à l'écran.
+
+## Utilisation du calcul
 
 ```rust
 let settings = PatternSettings { width: 1920, height: 1080, ..Default::default() };
@@ -117,6 +194,10 @@ cargo test --release -p projekt-graph structured_light::tests::measure -- --igno
 
 ## Limites
 
+- Une vidéo lue avec un autre écran, une autre vitesse ou d'autres bandes que ceux du film peut donner
+  une carte fausse sans refus. L'assistant garde les réglages de la dernière projection, et conseille de
+  les vérifier quand une partie de l'image manque.
+- Sous Wayland, le choix de l'écran et le premier plan dépendent du bureau : non essayé.
 - Tout est simulé : rien n'a encore été filmé avec un vrai projecteur et un vrai téléphone. Le
   traitement d'image des téléphones (contraste local, compression) reste à vérifier.
 - Une bousculade brève peut laisser passer quelques erreurs près des bords de bandes : dans les essais,

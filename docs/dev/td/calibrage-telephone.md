@@ -1,7 +1,8 @@
 # Vidéo reçue du téléphone
 
 Recevoir une vidéo filmée par un téléphone, sans application à installer, sans internet, et même
-sans Wi-Fi. C'est le transport du calibrage par caméra ; l'assistant qui s'en sert vient à part.
+sans Wi-Fi. C'est le transport du calibrage par caméra ; l'assistant qui s'en sert est décrit dans
+`calibrage-camera.md`.
 
 ## Morceaux
 
@@ -18,12 +19,6 @@ Tout est dans `crates/projekt-app/src/phone_link/`.
 | `hotspot.rs` | Wi-Fi temporaire créé par le PC |
 
 Textes : `crates/projekt-i18n/locales/*/phone_link.toml`.
-
-## Reste à brancher
-
-`crates/projekt-app/src/lib.rs` était verrouillé par une autre tâche : il ne déclare pas encore le
-module. L'assistant doit y ajouter `pub mod phone_link;` et supprimer
-`crates/projekt-app/tests/phone_link.rs`, qui compile et teste le module en attendant.
 
 ## Utilisation par l'assistant
 

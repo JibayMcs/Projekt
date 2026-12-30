@@ -274,6 +274,35 @@ impl CameraMap {
         })
     }
 
+    /// Rebuilds a map saved earlier, `None` if its parts do not go together. `positions` are only
+    /// read for the reliable pixels.
+    pub fn from_parts(
+        size: [usize; 2],
+        projector: [u32; 2],
+        cell: u32,
+        stats: MapStats,
+        states: Vec<PixelState>,
+        mut positions: Vec<[f32; 2]>,
+    ) -> Option<Self> {
+        let [width, height] = size;
+        let valid = size.iter().all(|s| (1..=super::MAX_CAMERA_SIDE).contains(s))
+            && projector.iter().all(|s| (1..=super::MAX_PROJECTOR_SIDE).contains(s))
+            && (1..=super::MAX_PROJECTOR_SIDE).contains(&cell)
+            && states.len() == width * height
+            && positions.len() == states.len();
+        if !valid {
+            return None;
+        }
+        for (state, position) in states.iter().zip(&mut positions) {
+            if !state.is_reliable() {
+                *position = [f32::NAN; 2];
+            } else if (0..2).any(|k| !(-(cell as f32)..=(projector[k] + cell) as f32).contains(&position[k])) {
+                return None;
+            }
+        }
+        Some(Self { width, height, projector, cell, stats, states, positions })
+    }
+
     #[cfg(test)]
     pub(super) fn positions_mut(&mut self) -> &mut [[f32; 2]] {
         &mut self.positions
