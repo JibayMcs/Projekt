@@ -187,6 +187,11 @@ impl Operator for PointsToTexture {
         let Some(input) = ctx.geometry_deferred("input").cloned() else {
             return Err(projekt_i18n::t!("engine.geometry.input_without_geometry"));
         };
+        // The points of GPU particles are never read back.
+        if input.particles.is_some() {
+            self.written = None;
+            return Err(projekt_i18n::t!("engine.particles3d.unsupported", port = "input"));
+        }
         let auto = ctx.params.bool("auto_size");
         let normalized = ctx.params.int("positions") == 1;
         let node_texture = (output.width, output.height, output.format);

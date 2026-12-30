@@ -43,6 +43,7 @@ pub(crate) struct Sampling {
 
 pub(crate) fn mesh_to_points(g: &Geometry, s: Sampling) -> Result<Geometry, String> {
     let has_triangles = g.mesh.triangle_count() > 0;
+    // Points already (a cloud, or GPU particles).
     if !has_triangles && g.splat_count() == 0 {
         let mut out = Geometry::with_instances(g.mesh.clone(), g.instances.clone()).inheriting_from(g);
         out.shape = g.shape.clone();
@@ -286,6 +287,7 @@ struct MeshToPoints;
 
 impl Producer for MeshToPoints {
     const INPUTS: &'static [&'static str] = &["input"];
+    const PARTICLE_INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let input = ctx.geometry("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;

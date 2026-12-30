@@ -31,6 +31,8 @@ pub mod material;
 pub mod splats;
 mod splat_render;
 pub mod points;
+/// 3D particles simulated on the GPU, carried by a geometry.
+pub mod particles3d;
 // Deformer stack of point geometries: deferred point edits, baked on the CPU on demand.
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
