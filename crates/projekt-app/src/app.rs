@@ -476,6 +476,8 @@ pub struct App {
     surfaces_panel: crate::surfaces_panel::SurfacesPanel,
     /// Control panels: window, edit and play.
     panels: crate::panels::PanelsWindow,
+    /// "Calibrate with a camera" window, and its projection over an output screen.
+    calibration: crate::calibration::Calibration,
     /// Performance view (F10): plays the set in place of the graph editor.
     performance: crate::performance_view::PerformanceView,
     /// "Exporter la vidéo…" window (offline export in a background thread).
@@ -530,6 +532,7 @@ impl App {
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
         maj.at_startup(without_update);
         let language_preference = Preference::load(config.folder());
+        let calibration = crate::calibration::Calibration::new(config.folder());
         let mut warnings = vec![];
         // Message about a recovered session with unsaved changes: always shown as a warning.
         let recovery: Option<String>;
@@ -651,6 +654,7 @@ impl App {
             max_id_known: u64::MAX,
             browse: None,
             pending_drop: None,
+            calibration,
             file_choice: None,
             lines_tree: Vec::new(),
             rect_up: None,
@@ -2646,6 +2650,7 @@ impl App {
                     actions.push(Act::Projectors(n));
                     ui.close();
                 }
+                self.calibration.menu_item(ui);
             });
             ui.menu_button(t!("menu.output.title"), |ui| {
                 theme::menu_padding(ui);
@@ -4361,6 +4366,7 @@ impl App {
             let mapping_here = self.mapping.shows_on(n, crate::mapping::Surface::Output);
             let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
+                self.calibration.escape(ui.ctx());
                 let window = ui.max_rect();
                 // Performance view keys pressed while this window has the focus (F10, Space...).
                 if !framing_keys {
@@ -4589,6 +4595,8 @@ impl eframe::App for App {
         let dt = ctx.input(|i| i.unstable_dt).max(1e-4);
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
+        // First: Escape gives the screen back before it means anything else.
+        self.calibration.escape(&ctx);
         // Keyboard shortcuts.
         if !self.performance.active {
             self.subtitles.handle_undo_keys(&ctx);
@@ -4952,6 +4960,15 @@ impl eframe::App for App {
                 },
                 Some(Err(e)) => self.report(e),
                 None => {}
+            }
+        }
+        {
+            let shown = self.calibration.frame(&ctx, self.performance.active, self.project.path.as_deref(), &self.screens);
+            for notice in shown.notices {
+                self.notify(Level::Warning, notice);
+            }
+            if shown.performance_asked {
+                self.performance.toggle(&mut self.panels);
             }
         }
         self.search_tab(&ctx);

@@ -121,6 +121,13 @@ impl PatternSettings {
         list
     }
 
+    /// Steps of [`Self::sequence`] that are measured: all but the markers. The first is the white
+    /// image, the second the black one.
+    pub fn measured_steps(&self) -> std::ops::Range<usize> {
+        let count = self.sequence().len();
+        MARKER.len().min(count)..count.saturating_sub(MARKER.len())
+    }
+
     /// Length of the whole sequence.
     pub fn duration(&self) -> f64 {
         self.sequence().len() as f64 * self.step_seconds

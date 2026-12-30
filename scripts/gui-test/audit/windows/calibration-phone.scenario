@@ -1,0 +1,23 @@
+# Windows: calibration with a phone: QR code, network, launch step with the flashing warning. The
+# network of the machine is only read, and nothing is ever created.
+project scripts/gui-test/audit/windows/calibration/show.projekt
+wait 4
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+click-text Un téléphone
+click-text Continuer
+wait 2
+check-text Scannez le QR code
+click-text Continuer
+check-text Attention
+click-text Lente
+wait 1
+click-text Lancer la projection
+wait 2
+key Escape
+wait 1
+check-text Projection arrêtée
+click-text Précédent
+wait 1
+check-text Scannez le QR code

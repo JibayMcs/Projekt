@@ -5,6 +5,7 @@
 
 pub mod help;
 pub mod bench;
+pub mod calibration;
 pub mod icon;
 pub mod previews;
 pub mod app;
@@ -50,6 +51,7 @@ pub mod layout;
 pub mod preview_modes;
 pub mod panels;
 pub mod performance;
+pub mod phone_link;
 pub mod performance_view;
 pub mod clipboard;
 pub mod project;

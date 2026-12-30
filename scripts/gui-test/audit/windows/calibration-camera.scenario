@@ -1,0 +1,45 @@
+# Windows: calibration with a camera, from end to end, with the simulated camera of the test mode
+# (calibration/bench.rs): framing, Escape, measure image by image, result, control card, file
+# beside the project, replacement question, reading back.
+project scripts/gui-test/audit/windows/calibration/show.projekt
+wait 4
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+check-text Cet écran peut être celui
+click-text Une caméra branchée
+click-text Continuer
+wait 5
+check-text Simulated camera
+click-text Projeter l'image de cadrage
+wait 1.5
+key Escape
+wait 1
+check-text Projeter l'image de cadrage
+click-text Continuer
+check-text Attention
+click-text Lancer la projection
+wait 9
+key Escape
+wait 1
+check-text Projection arrêtée
+click-text Lancer la projection
+wait 38
+check-text Mesure réussie
+click-text Projeter la mire de contrôle
+wait 1.5
+key Escape
+wait 1
+click-text Enregistrer la mesure
+wait 1
+check-text Mesure enregistrée : calibration/Mesure 1.projekt-calibration
+click-text Précédent
+wait 1
+scroll W/2 H/2 20
+wait 1
+click-text Voir
+wait 1
+check-text Mesure réussie
+click-text Terminer
+wait 1
+check-no-text Calibrer avec une caméra
