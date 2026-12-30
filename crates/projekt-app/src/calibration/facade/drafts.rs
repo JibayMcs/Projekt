@@ -40,6 +40,9 @@ pub struct Draft {
     pub linked: Option<Linked>,
     /// Changed since it was written in the graph.
     pub changed: bool,
+    /// Linked, but its surface is not in the graph now (undo, removal). Checked again each time the
+    /// graph changes: it clears as soon as the surface is back.
+    pub missing: bool,
     /// Number of the last change of the figure, and result of the conversion with its own number.
     pub revision: u64,
     pub converted: Option<(u64, Converted)>,
@@ -115,6 +118,7 @@ impl Drafts {
             form: Form::Auto,
             linked: None,
             changed: true,
+            missing: false,
             revision: 0,
             converted: None,
         });
