@@ -1,0 +1,32 @@
+# English catalog, translated from locales/fr/nodes_table.toml
+# English texts of the table node (channels.table) and of the cell function of the expressions.
+
+node.channels.table.label = "Table"
+node.channels.table.keywords = "table, csv, tsv, rows, columns, lyrics, spreadsheet, data, table dat"
+node.channels.table.description = "Reads a CSV or TSV table, typed in or read from a file, and publishes the numeric columns of the chosen row as channels. Text cells are read with cell(\"Name\", row, \"column\") in an expression."
+node.channels.table.param.text.label = "Content (CSV or TSV)"
+node.channels.table.param.file.label = ".csv or .tsv file (replaces the content; path relative to the project)"
+node.channels.table.param.separator.label = "Separator"
+node.channels.table.param.separator.choice.0 = "Detected"
+node.channels.table.param.separator.choice.1 = "Comma"
+node.channels.table.param.separator.choice.2 = "Semicolon"
+node.channels.table.param.separator.choice.3 = "Tab"
+node.channels.table.param.separator.choice.4 = "Vertical bar"
+node.channels.table.param.header.label = "First line: column names"
+node.channels.table.param.row.label = "Row (from 0)"
+node.channels.table.param.channel.label = "Input channel giving the row (empty: the first one)"
+node.channels.table.param.loop.label = "Loop"
+node.channels.table.param.interpolate.label = "Interpolate between two rows"
+
+error.graph.expression.source_not_table = "node \"{name}\" is not a Table: cell cannot read it"
+
+engine.table.info = "{rows} row(s), {columns} column(s)"
+engine.table.unreadable = "unreadable file \"{path}\": {e}"
+engine.table.too_large = "table larger than {max} MiB"
+engine.table.too_many_rows = "more than {max} rows: reduce the table"
+engine.table.too_many_columns = "more than {max} columns: reduce the table or choose the separator"
+engine.table.open_quote = "quote opened on line {line} and never closed"
+engine.table.channel_missing = "channel \"{channel}\" not found in the input"
+engine.expression.no_table = "table \"{name}\" has no readable content"
+engine.expression.row_not_found = "no row {row} in table \"{name}\" ({rows} row(s), counted from 0)"
+engine.expression.column_not_found = "column \"{column}\" not found in table \"{name}\""

@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.smoothing", "channels")
+    NodeKindDef::new("channels.smoothing", "channels").stateful()
         .with_input("input", PortType::Channels)
         .with_output("output", PortType::Channels)
         .with_param(ParamDef::new("rise", ParamValue::Float(0.0)).range(0.0, 60.0).unit("s"))

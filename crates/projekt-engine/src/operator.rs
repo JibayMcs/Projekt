@@ -11,6 +11,7 @@ use projekt_graph::{TextureFormat, Node, NodeId, NodeKindDef, ParamValue, hash_p
 use crate::compute::ComputePipeline;
 use crate::input::InputFrame;
 use crate::geometry::Geometry;
+use crate::operators::channels_table::TableData;
 use crate::pass_cache::PassCache;
 use crate::bindings::{Binding, BindingKind};
 use crate::fullscreen::{FullscreenPipeline, Uniforms};
@@ -71,6 +72,12 @@ pub trait Operator {
     /// An error (`Err(message)`) is carried by the node ([`crate::Engine::error`]) and never
     /// stops rendering: the node keeps its last valid image.
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String>;
+
+    /// Table held by the node (`channels.table`), whose cells the `cell` function of the
+    /// expressions reads. Read after each evaluation. None by default.
+    fn table(&self) -> Option<Rc<TableData>> {
+        None
+    }
 
     /// False while the node waits for external data to produce its image (first frame of a
     /// video not yet decoded). Offline rendering (`--snapshot`) waits until it is ready.
@@ -135,6 +142,9 @@ pub enum OpResult {
     /// Geometry produced (Geometry nodes): it becomes the value of the `Geometry` output port
     /// for downstream nodes. The node also drew its preview in the output texture.
     Geometry(Rc<Geometry>),
+    /// Like [`OpResult::Geometry`] for a node in error whose output goes on without its own part:
+    /// what it receives still reaches the downstream nodes (a chain of particle forces).
+    GeometryWithError(Rc<Geometry>, String),
     /// The node shows the texture received on this input, without copying (e.g. `output.screen`).
     Relay(String),
     /// Nothing changed: dependents keep their result.

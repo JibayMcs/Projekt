@@ -1,4 +1,4 @@
-//! Live capture of a screen or a window (X11 on Linux, DXGI and GDI on Windows).
+//! Live capture of a screen or a window (X11, or desktop portal and PipeWire, on Linux, DXGI and GDI on Windows).
 
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
@@ -10,6 +10,7 @@ fn definition() -> NodeKindDef {
         .with_channel("fps")
         .with_channel("connected")
         // `screen: <name or number>` or `window: <title or part of it>`; empty: primary screen.
+        // Linux: `portal` or `portal: <label>`, chosen in the dialog of the desktop.
         .with_param(ParamDef::new("source", ParamValue::Text(String::new())))
         .with_param(ParamDef::new("active", ParamValue::Bool(true)))
         .with_param(ParamDef::new("cursor", ParamValue::Bool(true)))

@@ -23,7 +23,7 @@ fn main() {
             "invalid operator file name (letters, digits and _ only): {}",
             f.display()
         );
-        code.push_str(&format!("#[path = {:?}]\nmod {name};\n", f.display().to_string()));
+        code.push_str(&format!("#[path = {:?}]\npub(crate) mod {name};\n", f.display().to_string()));
     }
     let output = Path::new(&std::env::var("OUT_DIR").unwrap()).join("operators.rs");
     std::fs::write(output, code).unwrap();

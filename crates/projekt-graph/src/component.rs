@@ -135,6 +135,10 @@ impl ComponentFile {
                 l.source = *source;
                 bindings.push(Command::BindParam { node: copy.id, param, binding: l });
             }
+            for (param, mut e) in std::mem::take(&mut copy.expressions) {
+                e.remap(|id, _| id.and_then(|id| new_ids.get(&id).copied()));
+                bindings.push(Command::SetExpression { node: copy.id, param, expression: e });
+            }
             for e in copy.exposed.values_mut() {
                 if let Some(nv) = new_ids.get(&e.node) {
                     e.node = *nv;
@@ -446,6 +450,7 @@ impl Graph {
             position,
             params: def.params.iter().map(|p| (p.id.clone(), p.default.clone())).collect(),
             bindings: BTreeMap::new(),
+            expressions: BTreeMap::new(),
             parent,
             exposed: BTreeMap::new(),
             size: None,
@@ -469,6 +474,10 @@ impl Graph {
         // Bindings to the outside: impossible (same level), but only the inside is kept.
         for n in &mut nodes {
             n.bindings.retain(|_, l| ids.contains(&l.source));
+            // An expression is kept without the node it cites: it says so once imported.
+            for e in n.expressions.values_mut() {
+                e.remap(|id, _| id.filter(|id| ids.contains(id)));
+            }
         }
         let links = self.links().filter(|l| ids.contains(&l.from.node) && ids.contains(&l.to.node) && l.to.node != c && l.from.node != c).cloned().collect();
         Ok(ComponentFile { format: FILE_FORMAT.into(), version: crate::MODEL_VERSION, nodes, links })
@@ -557,10 +566,9 @@ impl Graph {
                 return Err(GraphError::DifferentLevels);
             }
         }
-        // Parameter bindings do not cross a component.
+        // Parameter bindings and expressions do not cross a component.
         for n in self.nodes() {
-            let inside = selection.contains(&n.id);
-            if n.bindings.values().any(|l| selection.contains(&l.source) != inside) {
+            if self.reads_across(n, &selection) {
                 return Err(GraphError::BindingCrossesBoundary);
             }
         }
@@ -695,6 +703,14 @@ impl Graph {
         Ok(cmds)
     }
 
+    /// True if a binding or an expression of `n` reads a node on the other side of the border of
+    /// `selection` (a cited node that is gone is on no side).
+    fn reads_across(&self, n: &Node, selection: &BTreeSet<NodeId>) -> bool {
+        let inside = selection.contains(&n.id);
+        let cited = n.expressions.values().flat_map(|e| e.source_ids()).filter(|s| self.nodes.contains_key(s));
+        n.bindings.values().map(|l| l.source).chain(cited).any(|s| selection.contains(&s) != inside)
+    }
+
     /// Moves `nodes` (of the same level) into `parent`, validating nothing but the
     /// structure; returns the previous parent.
     pub(crate) fn reparent(&mut self, nodes: &[NodeId], parent: Option<NodeId>) -> Result<Option<NodeId>, GraphError> {
@@ -731,7 +747,7 @@ impl Graph {
             }
         }
         for n in self.nodes() {
-            if n.bindings.values().any(|l| selection.contains(&l.source) != selection.contains(&n.id)) {
+            if self.reads_across(n, &selection) {
                 return Err(GraphError::BindingCrossesBoundary);
             }
         }
@@ -756,7 +772,7 @@ fn structural_node(id: NodeId, kind: &str, name: &str, position: [f32; 2], paren
         Some(t) => [(PARAM_TYPE.to_string(), ParamValue::Int(int_of_type(t)))].into_iter().collect(),
         None => BTreeMap::new(),
     };
-    Node { id, kind: kind.into(), name: name.into(), position, params, bindings: BTreeMap::new(), parent, exposed: BTreeMap::new(), size: None }
+    Node { id, kind: kind.into(), name: name.into(), position, params, bindings: BTreeMap::new(), expressions: BTreeMap::new(), parent, exposed: BTreeMap::new(), size: None }
 }
 
 #[cfg(test)]

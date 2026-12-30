@@ -2,7 +2,9 @@
 //! File Out). See docs/export-video.md.
 //!
 //! - `recording` true opens `<folder>/<name>-<date>-<time>Z.<ext>` (folder relative to the
-//!   project), false closes it. The codec is tried hardware first (NVENC, QSV, AMF, VAAPI),
+//!   project; a name already taken gets `-2`, `-3`...), false closes it: the encoder thread
+//!   finalizes the file while the project plays on, and the result (saved, or why not) is shown
+//!   once it is known. The codec is tried hardware first (NVENC, QSV, AMF, VAAPI),
 //!   then with the free encoders of the ffmpeg build (`projekt_video::export::candidates`).
 //! - The render thread never waits: the texture is converted to RGBA8 at the output size and
 //!   copied into a ring of buffers, mapped on a later evaluation (one or two frames of latency),
@@ -12,13 +14,14 @@
 //! - `audio` 1 records the sound played by the machine (system output monitor), mono
 //!   duplicated on both channels, resampled to 48 kHz.
 
-use std::path::PathBuf;
+use std::cell::Cell;
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Instant;
 
-use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder, timestamped_name};
+use projekt_video::export::{AUDIO_RATE, Codec, EncodeSettings, Recorder, RecorderStatus, timestamped_name};
 
 use crate::files::resolve_path;
 use crate::{Context, FullscreenPipeline, OpResult, Operator, Params, Uniforms, header, operator};
@@ -51,7 +54,6 @@ struct Slot {
 /// File being written and its counters.
 struct Session {
     recorder: Recorder,
-    path: PathBuf,
     size: (u32, u32),
     fps: f64,
     started: Instant,
@@ -66,13 +68,69 @@ struct Session {
     audio_warning: Option<String>,
 }
 
+/// Recording stopped, whose file is being finalized by its thread.
+struct Finalizing {
+    recorder: Recorder,
+    lost: u64,
+}
+
+/// What a finalization came to, once the file is closed.
+enum Settled {
+    Saved(String),
+    Failed(String),
+}
+
+impl Finalizing {
+    /// Outcome of the file, read without waiting; `None` while it is still being closed.
+    fn settled(&self) -> Option<Settled> {
+        let status = self.recorder.status();
+        if !status.finished {
+            return None;
+        }
+        let path = status.path.as_deref().map_or_else(|| "...".into(), |p| p.display().to_string());
+        Some(match status.error {
+            None => Settled::Saved(projekt_i18n::t!("node.output.file.info.saved", path = path, frames = status.frames, lost = self.lost)),
+            Some(e) => Settled::Failed(projekt_i18n::t!("node.output.file.error.not_saved", path = path, error = e)),
+        })
+    }
+}
+
 #[derive(Default)]
 struct FileOutput {
     pipeline: Option<Rc<FullscreenPipeline>>,
     target: Option<(wgpu::Texture, wgpu::TextureView, (u32, u32))>,
     slots: Vec<Slot>,
     session: Option<Session>,
+    finalizing: Vec<Finalizing>,
     info: Option<String>,
+    /// Why the stopped recordings are not complete, until they are shown: a new recording does not
+    /// clear a failure nobody has seen yet.
+    failures: Vec<String>,
+    /// The failures were given to the engine (see `warning`) since they were last changed.
+    failures_shown: Cell<bool>,
+}
+
+impl Drop for FileOutput {
+    /// The node is deleted, or its project replaced, while it records: the file is closed all the
+    /// same, and what it came to stays reported (see `projekt_video::export::take_abandoned_failures`).
+    fn drop(&mut self) {
+        if let Some(s) = self.session.take() {
+            projekt_video::export::abandon(s.recorder);
+        }
+        for f in self.finalizing.drain(..) {
+            projekt_video::export::abandon(f.recorder);
+        }
+        if !self.failures_shown.get() {
+            for e in self.failures.drain(..) {
+                projekt_video::export::keep_failure(e);
+            }
+        }
+    }
+}
+
+/// Name of the file being written ("..." until it is settled).
+fn file_name(status: &RecorderStatus) -> String {
+    status.path.as_deref().and_then(Path::file_name).map_or_else(|| "...".into(), |n| n.to_string_lossy().into_owned())
 }
 
 /// Linear resampling of mono samples at `rate` to interleaved stereo at [`AUDIO_RATE`].
@@ -113,8 +171,8 @@ impl FileOutput {
             Some(Err(e)) => (None, Some(e)),
             None => (None, None),
         };
-        let recorder = Recorder::start(EncodeSettings {
-            path: path.clone(),
+        let recorder = Recorder::start_live(EncodeSettings {
+            path,
             codec,
             width: size.0,
             height: size.1,
@@ -126,7 +184,6 @@ impl FileOutput {
         let audio_warning = audio_error.map(|e| projekt_i18n::t!("node.output.file.info.no_audio", error = e));
         Session {
             recorder,
-            path,
             size,
             fps,
             started: Instant::now(),
@@ -252,14 +309,8 @@ impl FileOutput {
 
     fn stop(&mut self) {
         if let Some(mut s) = self.session.take() {
-            let status = s.recorder.status();
             s.recorder.stop();
-            self.info = Some(projekt_i18n::t!(
-                "node.output.file.info.saved",
-                path = s.path.display(),
-                frames = status.frames,
-                lost = s.lost
-            ));
+            self.finalizing.push(Finalizing { recorder: s.recorder, lost: s.lost });
         }
         // Frames in flight belong to the closed file.
         for slot in &mut self.slots {
@@ -269,21 +320,70 @@ impl FileOutput {
         }
         self.slots.clear();
     }
+
+    /// Looks, without waiting, at the files being finalized: `info` follows, and a failure is kept
+    /// until it is shown.
+    fn watch_finalizing(&mut self) {
+        let (info, failures, shown) = (&mut self.info, &mut self.failures, &self.failures_shown);
+        self.finalizing.retain(|f| match f.settled() {
+            None => {
+                let status = f.recorder.status();
+                *info = Some(projekt_i18n::t!("node.output.file.info.finalizing", path = file_name(&status)));
+                true
+            }
+            Some(Settled::Saved(line)) => {
+                *info = Some(line);
+                false
+            }
+            Some(Settled::Failed(e)) => {
+                *info = None;
+                failures.push(e);
+                shown.set(false);
+                false
+            }
+        });
+    }
+
+    /// A new recording starts: the outcome of the previous one leaves the info line. A failure
+    /// leaves too, but only once it has been shown.
+    fn begin_session(&mut self) {
+        self.info = None;
+        if self.failures_shown.replace(false) {
+            self.failures.clear();
+        }
+    }
 }
 
 impl Operator for FileOutput {
     fn time_dependent(&self, params: &Params<'_>) -> bool {
-        params.bool("recording") || self.session.is_some()
+        params.bool("recording") || self.session.is_some() || !self.finalizing.is_empty()
+    }
+
+    /// While files are being closed, the state of each one is part of the signature: the node is
+    /// evaluated again once a file has settled (its result and its info follow), even while the
+    /// project time is paused. Nothing is recomputed while the files are still being written.
+    fn external_signature(&self, _params: &Params<'_>, _project_folder: Option<&Path>) -> u64 {
+        use std::hash::{Hash, Hasher};
+        if self.finalizing.is_empty() {
+            return 0;
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for f in &self.finalizing {
+            f.recorder.status().finished.hash(&mut h);
+        }
+        h.finish()
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
         if !ctx.params.bool("recording") || ctx.offline() {
             self.stop();
-            if self.info.is_none() {
+            self.watch_finalizing();
+            if self.info.is_none() && self.failures.is_empty() {
                 self.info = Some(projekt_i18n::t!("node.output.file.info.idle"));
             }
             return Ok(OpResult::Relay("input".into()));
         }
+        self.watch_finalizing();
         let Some(input) = ctx.texture("input") else {
             self.collect(ctx.device);
             return Ok(OpResult::Relay("input".into()));
@@ -291,13 +391,14 @@ impl Operator for FileOutput {
         let (view, input_size) = (input.view.clone(), (input.width, input.height));
         if self.session.is_none() {
             self.slots.clear();
-            self.info = None;
+            self.begin_session();
             let session = self.start(ctx, input_size);
             self.session = Some(session);
         }
         self.collect(ctx.device);
         let s = self.session.as_mut().unwrap();
         let status = s.recorder.status();
+        let path = file_name(&status);
         if let Some(e) = status.error {
             return Err(projekt_i18n::t!("node.output.file.error.recording", error = e));
         }
@@ -321,7 +422,7 @@ impl Operator for FileOutput {
         let elapsed = s.started.elapsed().as_secs();
         let line = projekt_i18n::t!(
             "node.output.file.info.recording",
-            path = s.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            path = path,
             encoder = status.encoder.unwrap_or_else(|| "...".into()),
             size = format!("{}x{}", size.0, size.1),
             time = format!("{:02}:{:02}", elapsed / 60, elapsed % 60),
@@ -338,13 +439,31 @@ impl Operator for FileOutput {
     fn info(&self) -> Option<String> {
         self.info.clone()
     }
+
+    /// The failures kept, and those of files still being closed. Read without waiting, so that a
+    /// file that fails while the project is paused is reported at once.
+    fn warning(&self) -> Option<String> {
+        let closing = self.finalizing.iter().filter_map(|f| match f.settled() {
+            Some(Settled::Failed(e)) => Some(e),
+            _ => None,
+        });
+        let all: Vec<String> = self.failures.iter().cloned().chain(closing).collect();
+        if all.is_empty() {
+            return None;
+        }
+        self.failures_shown.set(true);
+        Some(all.join(" | "))
+    }
 }
 
 operator!("output.file", FileOutput);
 
 #[cfg(test)]
 mod tests {
-    use super::resample;
+    use projekt_video::export::{Codec, EncodeSettings, Recorder};
+
+    use super::{FileOutput, Finalizing, resample};
+    use crate::Operator;
     use crate::tests::*;
     use projekt_graph::{Graph, History, ParamValue};
 
@@ -394,26 +513,149 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         param(&mut g, out, "recording", ParamValue::Bool(false));
-        e.evaluate(g.graph(), t, &[out]).unwrap();
-        let info = e.info(out).unwrap_or_default().to_string();
+        // The project time stands still: the end of the file is seen all the same.
+        let info = finalized(|| {
+            e.evaluate(g.graph(), t, &[out]).unwrap();
+            e.info(out).unwrap_or_default().to_string()
+        });
         assert!(info.contains("images"), "{info}");
-        // The thread closes the sequence on its own: wait for it (up to 5 s on a loaded machine).
-        let count = || -> usize {
-            std::fs::read_dir(&folder)
-                .map(|r| {
-                    r.filter_map(Result::ok)
-                        .filter(|d| d.path().is_dir())
-                        .map(|d| std::fs::read_dir(d.path()).map_or(0, |r| r.count()))
-                        .sum()
-                })
-                .unwrap_or(0)
-        };
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while count() < 5 && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        let frames = count();
+        // Announced once closed: every frame is there already.
+        let take = std::fs::read_dir(&folder).unwrap().next().unwrap().unwrap().path();
+        let frames = std::fs::read_dir(take).unwrap().count();
         assert!(frames >= 5, "{frames} frames written ({info})");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Calls `info` until it no longer announces a finalization (20 s at most).
+    fn finalized(mut info: impl FnMut() -> String) -> String {
+        let start = std::time::Instant::now();
+        let prefix = projekt_i18n::t!("node.output.file.info.finalizing", path = "|");
+        let prefix = prefix.split('|').next().unwrap();
+        loop {
+            let line = info();
+            if !line.starts_with(prefix) {
+                return line;
+            }
+            assert!(start.elapsed().as_secs() < 20, "still finalizing: {line}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// The result is announced after the finalization, and an error met there is shown.
+    #[test]
+    fn the_result_waits_for_the_end_of_the_file() {
+        let folder = std::env::temp_dir().join(format!("projekt-output-file-end-{}", std::process::id()));
+        for fails in [false, true] {
+            let mut node = FileOutput::default();
+            let recorder = Recorder::start_live(EncodeSettings {
+                path: folder.join("take"),
+                codec: Codec::Png,
+                width: 2,
+                height: 1,
+                fps: 30,
+                bitrate_mbps: 0.0,
+                audio: true,
+                fragmented: true,
+            });
+            recorder.video(vec![0; 8], 0).unwrap();
+            while recorder.status().frames == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let path = recorder.status().path.unwrap();
+            if fails {
+                // `audio.wav` is written at the end: a folder of that name makes it fail.
+                std::fs::create_dir(path.join("audio.wav")).unwrap();
+            }
+            node.finalizing.push(Finalizing { recorder, lost: 0 });
+            // Not told to close yet: nothing is announced.
+            node.watch_finalizing();
+            assert_eq!(node.info, Some(projekt_i18n::t!("node.output.file.info.finalizing", path = path.file_name().unwrap().display())));
+            node.finalizing[0].recorder.stop();
+            finalized(|| {
+                node.watch_finalizing();
+                node.info.clone().unwrap_or_default()
+            });
+            let saved = projekt_i18n::t!("node.output.file.info.saved", path = path.display(), frames = 1, lost = 0);
+            assert_eq!(node.info, (!fails).then_some(saved));
+            assert_eq!(node.failures.iter().any(|e| e.contains("audio.wav")), fails);
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A live take of one frame. With `fails`, a folder stands where `audio.wav` is written at the
+    /// end, so that the file cannot be completed.
+    fn take(folder: &std::path::Path, fails: bool) -> (Recorder, std::path::PathBuf) {
+        let recorder = Recorder::start_live(EncodeSettings {
+            path: folder.join("take"),
+            codec: Codec::Png,
+            width: 2,
+            height: 1,
+            fps: 30,
+            bitrate_mbps: 0.0,
+            audio: true,
+            fragmented: true,
+        });
+        recorder.video(vec![0; 8], 0).unwrap();
+        while recorder.status().frames == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let path = recorder.status().path.unwrap();
+        if fails {
+            std::fs::create_dir(path.join("audio.wav")).unwrap();
+        }
+        (recorder, path)
+    }
+
+    /// A file still being closed does not make the graph wait at each pass.
+    #[test]
+    fn a_file_being_closed_does_not_hold_the_node_waiting() {
+        let folder = std::env::temp_dir().join(format!("projekt-output-file-ready-{}", std::process::id()));
+        let (recorder, _) = take(&folder, false);
+        let mut node = FileOutput::default();
+        node.finalizing.push(Finalizing { recorder, lost: 0 });
+        assert!(node.ready(), "a file being closed is not awaited at each pass");
+        drop(node);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A failure settled before a new recording starts stays until it has been shown.
+    #[test]
+    fn a_settled_failure_is_kept_by_a_new_recording_until_shown() {
+        let folder = std::env::temp_dir().join(format!("projekt-output-file-kept-{}", std::process::id()));
+        let (recorder, _) = take(&folder, true);
+        let mut node = FileOutput::default();
+        node.finalizing.push(Finalizing { recorder, lost: 0 });
+        node.finalizing[0].recorder.stop();
+        let start = std::time::Instant::now();
+        while node.failures.is_empty() {
+            node.watch_finalizing();
+            assert!(start.elapsed().as_secs() < 20, "never settled");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        node.begin_session();
+        assert_eq!(node.failures.len(), 1, "not shown yet: the new recording keeps it");
+        assert!(node.failures[0].contains("audio.wav"), "{:?}", node.failures);
+        assert!(node.warning().is_some());
+        node.begin_session();
+        assert!(node.failures.is_empty(), "shown: the next recording clears it");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// The node is deleted while its file is still being closed: its failure is still reported.
+    #[test]
+    fn a_failure_of_a_deleted_node_is_still_reported() {
+        let folder = std::env::temp_dir().join(format!("projekt-output-file-deleted-{}", std::process::id()));
+        let (recorder, _) = take(&folder, true);
+        let mut node = FileOutput::default();
+        node.finalizing.push(Finalizing { recorder, lost: 0 });
+        drop(node);
+        let start = std::time::Instant::now();
+        let mut reported = vec![];
+        while !reported.iter().any(|e: &String| e.contains("audio.wav")) {
+            reported.extend(projekt_video::export::take_abandoned_failures());
+            assert!(start.elapsed().as_secs() < 20, "never reported: {reported:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

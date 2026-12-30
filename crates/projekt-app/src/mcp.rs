@@ -22,8 +22,10 @@ use projekt_mcp::{
 use serde_json::{Value, json};
 
 use crate::code_window::CodeWindows;
+use crate::comments::CommentsState;
 use crate::preview_modes::{PreviewMode, PreviewSettings};
 use crate::project::{Project, save_document};
+use crate::sync::commit_name;
 
 /// Environment variable: `0`, `false`, `off` or `no` disable the MCP server.
 pub const VARIABLE_ACTIVATION: &str = "PROJEKT_MCP";
@@ -130,8 +132,12 @@ pub struct McpHost<'a> {
     /// `set_preview_mode` tool then answers with an error.
     pub settings: Option<&'a mut PreviewSettings>,
     /// Code windows of the application: their pending typing is committed before an agent
-    /// removes nodes or walks the history.
+    /// removes nodes, walks the history, saves or opens a project.
     pub code_windows: Option<&'a mut CodeWindows>,
+    /// Node name being typed, and note or frame window of the application: committed before an
+    /// agent saves or opens a project.
+    pub renaming: Option<&'a mut Option<(NodeId, String)>>,
+    pub comments: Option<&'a mut CommentsState>,
     /// CPU times of the whole frames of the application (interface included), absent outside
     /// the application: `get_performance` then reports them as null.
     pub frame_times: Option<&'a RollingTimes>,
@@ -141,13 +147,25 @@ pub struct McpHost<'a> {
 }
 
 impl McpHost<'_> {
-    /// Commits all the pending typing of the code windows: once its node is gone, it would be
-    /// lost.
-    fn commit_typing(&mut self) {
+    /// Commits all the pending typing of the code windows, docked or detached: once its node or
+    /// its document is gone, it would be lost, and a save would write the previous code.
+    fn commit_code(&mut self) {
         if let Some(w) = self.code_windows.as_deref_mut() {
             // Setting the code of an existing node is not refused: nothing to report.
             w.flush(&mut self.project.history, Instant::now(), true);
         }
+    }
+
+    /// Commits all the typing in progress, as `App::commit_typing` does.
+    fn commit_typing(&mut self) -> Result<(), String> {
+        self.commit_code();
+        if let Some(renaming) = self.renaming.as_deref_mut() {
+            commit_name(&mut self.project.history, renaming)?;
+        }
+        if let Some(comments) = self.comments.as_deref_mut() {
+            comments.commit(&mut self.project.history)?;
+        }
+        Ok(())
     }
 
     fn state_history(&self, done: bool) -> HistoryResult {
@@ -197,7 +215,7 @@ impl Host for McpHost<'_> {
 
     fn apply(&mut self, commands: Vec<McpCommand>) -> Result<BatchResult, Vec<CommandError>> {
         if commands.iter().any(|c| matches!(c, McpCommand::RemoveNode { .. })) {
-            self.commit_typing();
+            self.commit_code();
         }
         self.project.history.with_origin(Origin::Mcp, |h| apply_commands(h, commands))
     }
@@ -205,7 +223,7 @@ impl Host for McpHost<'_> {
     fn errors(&mut self) -> ErrorReport {
         let frozen = self.settings.as_deref().is_some_and(|s| s.mode == PreviewMode::Frozen);
         let Some(engine) = self.engine.as_deref_mut() else {
-            return ErrorReport { errors: vec![], note: Some(WITHOUT_GPU.into()) };
+            return ErrorReport { errors: vec![], warnings: vec![], note: Some(WITHOUT_GPU.into()) };
         };
         // Evaluate the nodes so the errors are up to date. When previews are frozen, only those
         // not walked since the graph changed: the others keep their state.
@@ -215,20 +233,22 @@ impl Host for McpHost<'_> {
         if !ids.is_empty()
             && let Err(e) = engine.evaluate(graph, self.time, &ids)
         {
-            return ErrorReport { errors: vec![], note: Some(e.to_string()) };
+            return ErrorReport { errors: vec![], warnings: vec![], note: Some(e.to_string()) };
         }
-        let errors = graph
-            .nodes()
-            .filter_map(|n| {
-                engine.error(n.id).map(|m| NodeError {
-                    node: n.id.0,
-                    kind: n.kind.clone(),
-                    name: n.name.clone(),
-                    message: m.to_string(),
+        let report = |message: fn(&Engine, NodeId) -> Option<&str>| {
+            graph
+                .nodes()
+                .filter_map(|n| {
+                    message(engine, n.id).map(|m| NodeError {
+                        node: n.id.0,
+                        kind: n.kind.clone(),
+                        name: n.name.clone(),
+                        message: m.to_string(),
+                    })
                 })
-            })
-            .collect();
-        ErrorReport { errors, note: None }
+                .collect()
+        };
+        ErrorReport { errors: report(Engine::error), warnings: report(Engine::warning), note: None }
     }
 
     /// Preview of a node, evaluated at the last frame's time. The time is the frame's, and
@@ -276,13 +296,13 @@ impl Host for McpHost<'_> {
 
 
     fn undo(&mut self, force: bool) -> Result<HistoryResult, String> {
-        self.commit_typing();
+        self.commit_code();
         let done = undo_from_mcp(&mut self.project.history, force)?;
         Ok(self.state_history(done))
     }
 
     fn redo(&mut self, force: bool) -> Result<HistoryResult, String> {
-        self.commit_typing();
+        self.commit_code();
         let done = redo_from_mcp(&mut self.project.history, force)?;
         Ok(self.state_history(done))
     }
@@ -304,6 +324,7 @@ impl Host for McpHost<'_> {
                 .collect();
             verify_target_saving(target, &open, overwrite)?;
         }
+        self.commit_typing()?;
         let saved = save_document(&mut *self.project, &mut *self.main, path.as_deref())?;
         // "Save as" in another folder: the relative paths are read from it at once.
         if let Some(engine) = self.engine.as_deref_mut() {
@@ -316,6 +337,8 @@ impl Host for McpHost<'_> {
     /// changes: opening must never erase work that exists only in the session copy.
     fn open(&mut self, path: PathBuf) -> Result<PathBuf, String> {
         verify_file_project(&path)?;
+        // Before the decision: what was typed a moment ago is an unsaved change like any other.
+        self.commit_typing()?;
         if self.project.modified() || self.main.as_ref().is_some_and(Project::modified) {
             return Err(
                 "open refused: the current project has unsaved changes (save first with save_project)"
@@ -427,6 +450,17 @@ impl Host for McpHost<'_> {
                 let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
                 return Some(screen_capture_details(&projekt_video::screen::source_list(), info));
             }
+            "texture.image_layers" => {
+                let graph = self.project.history.graph();
+                let file = match graph.node(node)?.params.get("file") {
+                    Some(projekt_graph::ParamValue::Text(t)) if !t.trim().is_empty() => t.clone(),
+                    _ => return Some(json!({ "layers": [] })),
+                };
+                let folder = self.project.path.as_deref().and_then(Path::parent);
+                let layers = projekt_engine::psd::cached_layers(&projekt_engine::files::resolve_path(&file, folder));
+                let info = self.engine.as_deref().and_then(|e| e.info(node)).map(str::to_string);
+                return Some(image_layers_details(layers.as_deref().map(Vec::as_slice), info));
+            }
             "texture.camera" => {}
             _ => return None,
         }
@@ -502,6 +536,23 @@ pub fn camera_devices_json(devices: &[projekt_video::camera::DeviceInfo]) -> Val
     )
 }
 
+/// `details` of a `texture.image_layers`: every layer and group (top to bottom) with the exact
+/// value to write in `layer`. `None` until the node has read its file.
+pub fn image_layers_details(layers: Option<&[projekt_engine::psd::LayerEntry]>, info: Option<String>) -> Value {
+    let list: Vec<Value> = layers
+        .unwrap_or_default()
+        .iter()
+        .map(|l| json!({ "layer": l.path, "group": l.group, "visible": l.visible }))
+        .collect();
+    json!({
+        "layers": list,
+        "read": layers.is_some(),
+        "info": info,
+        "note": "Write a `layer` value as is in the `layer` parameter (a name alone also works); \
+                 empty: the merged image. `read` false: the file is not read yet, describe the node again.",
+    })
+}
+
 /// `details` of a `texture.screen_capture`: every screen and window with the exact value to
 /// write in `source`, the current state (`info`) and the limits of the platform.
 pub fn screen_capture_details(sources: &[projekt_video::screen::SourceInfo], info: Option<String>) -> Value {
@@ -528,7 +579,9 @@ pub fn screen_capture_details(sources: &[projekt_video::screen::SourceInfo], inf
         "platform_note": projekt_video::screen::platform_note(),
         "note": "Write the `source` value as is (`screen: <name>` or `window: <title>`), or a part of a \
                  window title (`window: firefox`), or `screen: 2` (screens counted from 1); empty: the \
-                 primary screen. Linux captures through X11 only (under Wayland, only XWayland content). \
+                 primary screen. On Linux, `portal` (or `portal: <label>`) opens a system dialog where the \
+                 user chooses what to share (desktop portal and PipeWire); in a Wayland session, screens \
+                 and an empty source go through it too, and `window:` only finds XWayland windows. \
                  The region (`region_*`) is in pixels of the source, 0 width or height = to the edge.",
     })
 }
@@ -587,7 +640,7 @@ mod tests {
     }
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
-        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None, cues: None }
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, renaming: None, comments: None, frame_times: None, cues: None }
     }
 
     #[test]
@@ -686,6 +739,98 @@ mod tests {
         h.apply(vec![McpCommand::RemoveNode { node: McpNode::Id(n.0) }]).unwrap();
         p.history.undo().unwrap();
         assert_eq!(p.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// typed".into())));
+    }
+
+    /// A project saved in `file` holding one shader, whose code window has `typed` not sent yet.
+    fn project_with_pending_code(file: &Path, typed: &str) -> (Project, NodeId, CodeWindows) {
+        let mut p = Project::empty();
+        let n = p.history.apply(Command::AddNode { kind: "texture.shader".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        p.save_under(file).unwrap();
+        let mut windows = CodeWindows::default();
+        windows.open(&egui::Context::default(), &p.history, n);
+        windows.type_pending(&mut p.history, n, typed);
+        (p, n, windows)
+    }
+
+    #[test]
+    fn save_project_right_after_a_keystroke_writes_the_last_code() {
+        let d = mcp_folder("save-pending-code");
+        let file = d.join("a.projekt");
+        let (mut p, n, mut windows) = project_with_pending_code(&file, "// last text");
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.code_windows = Some(&mut windows);
+        h.save(None, false).unwrap();
+        let written = Project::open(&file).unwrap();
+        assert_eq!(written.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// last text".into())));
+        assert!(!p.modified(), "nothing is left to save");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A project saved in `file` holding one note, whose window has `typed` not applied yet.
+    fn project_with_pending_note(file: &Path, typed: &str) -> (Project, CommentsState) {
+        let mut p = Project::empty();
+        let comment = projekt_graph::Comment::new(projekt_graph::CommentKind::Note, [0.0, 0.0], [220.0, 120.0]);
+        p.history.apply(Command::AddComment { comment }).unwrap();
+        p.save_under(file).unwrap();
+        let mut comments = CommentsState::default();
+        comments.edit(p.history.graph().comments().next().unwrap());
+        comments.edit.as_mut().unwrap().text = typed.into();
+        (p, comments)
+    }
+
+    fn note_text(p: &Project) -> String {
+        p.history.graph().comments().next().unwrap().text.clone()
+    }
+
+    #[test]
+    fn save_project_writes_the_note_and_the_name_being_typed() {
+        let d = mcp_folder("save-pending-note");
+        let file = d.join("a.projekt");
+        let (mut p, mut comments) = project_with_pending_note(&file, "last words");
+        let n = p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let mut renaming = Some((n, "Backdrop".to_string()));
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.comments = Some(&mut comments);
+        h.renaming = Some(&mut renaming);
+        h.save(None, false).unwrap();
+        let written = Project::open(&file).unwrap();
+        assert_eq!(note_text(&written), "last words");
+        assert_eq!(written.history.graph().node(n).unwrap().name, "Backdrop");
+        assert!(!p.modified(), "nothing is left to save");
+        assert!(comments.edit.is_some(), "the window stays open");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_project_is_refused_while_a_note_is_being_typed() {
+        let d = mcp_folder("open-pending-note");
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&other).unwrap();
+        let (mut p, mut comments) = project_with_pending_note(&d.join("a.projekt"), "last words");
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.comments = Some(&mut comments);
+        assert!(h.open(other).is_err(), "the typing is an unsaved change");
+        assert!(!h.project_replaces);
+        assert_eq!(note_text(&p), "last words");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_project_right_after_a_keystroke_is_refused_and_keeps_the_code() {
+        let d = mcp_folder("open-pending-code");
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&other).unwrap();
+        let (mut p, n, mut windows) = project_with_pending_code(&d.join("a.projekt"), "// last text");
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.code_windows = Some(&mut windows);
+        assert!(h.open(other).is_err(), "the typing is an unsaved change");
+        assert!(!h.project_replaces);
+        assert_eq!(p.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// last text".into())));
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]
@@ -884,6 +1029,49 @@ mod tests {
         std::fs::create_dir_all(d.join("third")).unwrap();
         h.save(Some(d.join("third/scene.projekt")), false).unwrap();
         assert_eq!(engine.project_folder(), Some(d.join("third").as_path()));
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn save_project_never_writes_a_scene_over_the_main_project() {
+        let d = mcp_folder("scene-over-main");
+        let main_file = d.join("main.projekt");
+        let scene_file = d.join("scene.projekt");
+        let (mut p, mut main) = project_empty();
+        p.save_under(&main_file).unwrap();
+        let mut scene = History::new(Graph::new());
+        scene.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
+        crate::project::put_scene(&mut p, &mut main, Project::from_graph(scene.graph().clone(), Some(scene_file.clone())));
+        p.save_under(&scene_file).unwrap();
+        let bytes = std::fs::read(&main_file).unwrap();
+        let mut h = host(&mut p, &mut main);
+        for overwrite in [false, true] {
+            assert!(h.save(Some(main_file.clone()), overwrite).is_err(), "overwrite={overwrite}");
+            assert_eq!(std::fs::read(&main_file).unwrap(), bytes, "overwrite={overwrite}");
+        }
+        assert_eq!(h.save(None, false).unwrap(), scene_file);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_refused_after_recovering_unsaved_changes() {
+        let d = mcp_folder("open-recovered");
+        let file = d.join("a.projekt");
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&file).unwrap();
+        Project::empty().save_under(&other).unwrap();
+        let config = crate::project::Configuration::at(d.join("config"));
+        let mut edited = Project::open(&file).unwrap();
+        edited.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
+        edited.write_autosave(&config).unwrap();
+
+        let (mut p, _) = config.load_session();
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        assert!(h.open(other.clone()).is_err(), "the session copy is the only one");
+        assert_eq!(h.graph().graph.nodes().count(), 1);
+        h.save(None, false).unwrap();
+        assert_eq!(h.open(other.clone()).unwrap(), other, "accepted once saved");
         let _ = std::fs::remove_dir_all(d);
     }
 

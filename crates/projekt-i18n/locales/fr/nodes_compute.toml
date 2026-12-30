@@ -1,0 +1,19 @@
+# Textes français du nœud compute (texture.compute) et de son éditeur de code.
+
+node.texture.compute.label = "Compute"
+node.texture.compute.keywords = "compute, shader, wgsl, glsl, simulation, automate, gpu, code"
+node.texture.compute.description = "Compute shader WGSL écrit dans la fenêtre de code, avec un état conservé d'une image à l'autre : automates, particules, simulations. Il s'exécute par pixel ou par élément, en un ou plusieurs passages."
+node.texture.compute.param.code.label = "Code WGSL"
+node.texture.compute.param.grid.label = "Exécution"
+node.texture.compute.param.grid.choice.0 = "Par pixel"
+node.texture.compute.param.grid.choice.1 = "Par élément"
+node.texture.compute.param.grid.choice.2 = "Pixels, puis éléments"
+node.texture.compute.param.grid.choice.3 = "Éléments, puis pixels"
+node.texture.compute.param.count.label = "Éléments de l'état"
+node.texture.compute.param.passes.label = "Passages par image"
+node.texture.compute.param.reset.label = "Remise à zéro"
+
+panel.code.compute.hint = "Code WGSL : fn compute(id: vec3<u32>), écrit dans output avec textureStore ; state, previous, a à d, channel(i), p1 à p16, c1, c2, time, dt, frame, resolution, pass_index, count"
+
+engine.texture.compute.contract = "Le code doit définir fn compute(id: vec3<u32>) et fermer ses accolades"
+engine.texture.compute.capped = "{asked} éléments demandés : la carte graphique en accepte {max} au plus"

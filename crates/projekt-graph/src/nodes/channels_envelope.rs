@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.envelope", "channels")
+    NodeKindDef::new("channels.envelope", "channels").stateful()
         .with_channel("envelope")
         .with_channel("slope")
         .with_channel("integral")

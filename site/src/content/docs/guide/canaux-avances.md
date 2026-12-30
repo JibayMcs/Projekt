@@ -25,6 +25,24 @@ Un **canal** est une valeur qui change dans le temps (le grave de la musique, la
 - **Éventail** (`channels.fan`) : mode Éclater, un index entier devient `count` canaux 0 ou 1 dont un seul est actif ; mode Rassembler, l'inverse. Les canaux portent le préfixe `prefix`.
 - **Canaux vers texture** (`channels.to_texture`) : dessine les canaux en barres, en courbe ou en historique défilant (`layout`, `display`, `history`, `window`). Pratique pour voir ce qui se passe, ou pour envoyer des valeurs à un shader.
 
+## Tableau (`channels.table`)
+
+Un tableau CSV ou TSV, saisi dans **Contenu** ou lu dans un fichier `.csv`, `.tsv` ou `.txt` (relu quand il change), pilote des canaux et fournit des textes : paroles, titres, crédits, listes de valeurs.
+
+- **Ligne** (à partir de 0) choisit la ligne lue, par une liaison, une expression ou l'entrée de canaux. **Boucle** revient au début après la dernière ; **Interpoler entre deux lignes** mélange les valeurs.
+- Une colonne dont toutes les cellules sont des nombres donne un canal de son nom. S'ajoutent `row` (la ligne lue) et `rows` (le nombre de lignes).
+- Les textes se lisent par `cell` dans une [expression](../expressions/) : sur le réglage **Texte** d'un nœud Texte, `cell("Paroles", ch("Paroles", "row"), "texte")`, avec un Tableau nommé `Paroles`.
+
+Exemple de contenu, un texte et une intensité par ligne :
+
+```text
+texte;force
+Bonsoir;0.2
+On commence;1
+```
+
+Le séparateur est détecté sur la première ligne. Limites : 10 000 lignes, 128 colonnes, 4 Mio.
+
 ## Compter, intégrer et retenir dans le temps
 
 Ces nœuds mesurent le temps écoulé, jamais le nombre d'images : ils donnent le même résultat à 30, 60 ou 144 images par seconde et en export vidéo. Un retour en arrière du temps les remet à zéro.

@@ -9,8 +9,9 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
+use crate::graph::Node;
 use crate::resolution;
-use crate::types::{ParamDef, PortType};
+use crate::types::{ParamDef, ParamValue, PortType};
 
 /// Input or output port of a node kind.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,6 +32,19 @@ pub struct InputFraming {
     pub right: String,
     pub top: String,
     pub bottom: String,
+}
+
+/// When the result of a node depends on the previous frames, so that an offline render has to
+/// warm it up. Set with the `stateful*` methods of [`NodeKindDef`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Statefulness {
+    #[default]
+    Never,
+    Always,
+    /// Only when one of these parameters is bound.
+    WhenBound(&'static [&'static str]),
+    /// Only when this parameter is bound or greater than zero.
+    WhenPositive(&'static str),
 }
 
 /// Definition of a node kind.
@@ -59,6 +73,9 @@ pub struct NodeKindDef {
     /// (see [`crate::Graph::inputs_of`]).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub growing_input: String,
+    /// See [`Statefulness`]. Only used by the application, not part of the serialized catalog.
+    #[serde(skip)]
+    pub statefulness: Statefulness,
 }
 
 /// Highest number of an input of a growing family: only a guard against absurd port names, a
@@ -81,6 +98,7 @@ impl NodeKindDef {
             structural: false,
             channels: vec![],
             growing_input: String::new(),
+            statefulness: Statefulness::Never,
         }
     }
 
@@ -116,6 +134,44 @@ impl NodeKindDef {
     pub fn structural(mut self) -> Self {
         self.structural = true;
         self
+    }
+
+    /// The result depends on the previous frames (feedback, smoothing, counter...).
+    pub fn stateful(mut self) -> Self {
+        self.statefulness = Statefulness::Always;
+        self
+    }
+
+    /// Stateful only when one of these parameters is bound (see [`Statefulness::WhenBound`]).
+    pub fn stateful_when_bound(mut self, params: &'static [&'static str]) -> Self {
+        self.statefulness = Statefulness::WhenBound(params);
+        self
+    }
+
+    /// Stateful only when this parameter is bound or positive (see
+    /// [`Statefulness::WhenPositive`]).
+    pub fn stateful_when_positive(mut self, param: &'static str) -> Self {
+        self.statefulness = Statefulness::WhenPositive(param);
+        self
+    }
+
+    /// True if this node, of this kind, depends on the previous frames with its current
+    /// parameters, bindings and expressions.
+    pub fn keeps_state(&self, node: &Node) -> bool {
+        let driven = |p: &str| node.bindings.contains_key(p) || node.expressions.contains_key(p);
+        match self.statefulness {
+            Statefulness::Never => false,
+            Statefulness::Always => true,
+            Statefulness::WhenBound(params) => params.iter().any(|p| driven(p)),
+            Statefulness::WhenPositive(param) => {
+                driven(param)
+                    || match node.params.get(param) {
+                        Some(ParamValue::Float(v)) => *v > 0.0,
+                        Some(ParamValue::Int(v)) => *v > 0,
+                        _ => false,
+                    }
+            }
+        }
     }
 
     /// The output resolution follows the crop described by these four parameters.
@@ -244,4 +300,51 @@ impl Registry {
 pub fn registry() -> &'static Registry {
     static REG: OnceLock<Registry> = OnceLock::new();
     REG.get_or_init(Registry::builtin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kinds an offline render warms up. A new stateful node adds its line here.
+    #[test]
+    fn stateful_kinds() {
+        use Statefulness::{Always, WhenBound, WhenPositive};
+        let marked: Vec<(&str, Statefulness)> = registry()
+            .list()
+            .filter(|k| k.statefulness != Statefulness::Never)
+            .map(|k| (k.id.as_str(), k.statefulness))
+            .collect();
+        let expected = [
+            ("audio.analysis", WhenPositive("smoothing")),
+            ("channels.beat", Always),
+            ("channels.counter", Always),
+            ("channels.delay", Always),
+            ("channels.envelope", Always),
+            ("channels.hold", Always),
+            ("channels.lag", Always),
+            ("channels.script", Always),
+            ("channels.smoothing", Always),
+            ("channels.speed", Always),
+            ("channels.spring", Always),
+            ("channels.switch", WhenPositive("fade")),
+            ("channels.timer", Always),
+            ("channels.to_texture", WhenPositive("layout")),
+            ("channels.trail", Always),
+            ("channels.trigger", Always),
+            ("channels.wave", WhenBound(&["frequency", "tempo"])),
+            ("geometry.particles", Always),
+            ("texture.compute", Always),
+            ("texture.datamosh", Always),
+            ("texture.feedback", Always),
+            ("texture.fluid", Always),
+            ("texture.optical_flow", Always),
+            ("texture.particles", Always),
+            ("texture.reaction_diffusion", Always),
+            ("texture.switch", WhenPositive("fade")),
+            ("texture.time_cache", Always),
+            ("texture.to_channels", WhenPositive("smoothing")),
+        ];
+        assert_eq!(marked, expected);
+    }
 }

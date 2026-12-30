@@ -31,6 +31,17 @@ fn init() {
     });
 }
 
+/// Outcome of `receive_packet`: true with a packet, false when the encoder has none ready (or is
+/// flushed), else its error.
+fn received(result: Result<(), ff::Error>) -> Result<bool, VideoError> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(ff::Error::Eof) => Ok(false),
+        Err(ff::Error::Other { errno }) if errno == ff::error::EAGAIN => Ok(false),
+        Err(e) => Err(err(e)),
+    }
+}
+
 /// VAAPI device and frame pool of a VAAPI encoder.
 struct HwFrames {
     device: *mut ffi::AVBufferRef,
@@ -327,7 +338,7 @@ impl VideoEncoder {
     fn drain_video(&mut self) -> Result<(), VideoError> {
         let mut packet = Packet::empty();
         let v = &mut self.video;
-        while v.encoder.receive_packet(&mut packet).is_ok() {
+        while received(v.encoder.receive_packet(&mut packet))? {
             packet.set_stream(v.index);
             if packet.duration() <= 0 {
                 // One frame per tick: the file then lasts exactly `frames / fps`.
@@ -342,7 +353,7 @@ impl VideoEncoder {
     fn drain_audio(&mut self) -> Result<(), VideoError> {
         let Some(a) = self.audio.as_mut() else { return Ok(()) };
         let mut packet = Packet::empty();
-        while a.encoder.receive_packet(&mut packet).is_ok() {
+        while received(a.encoder.receive_packet(&mut packet))? {
             packet.set_stream(a.index);
             packet.rescale_ts(Rational(1, AUDIO_RATE as i32), a.time_base);
             packet.write_interleaved(&mut self.output).map_err(err)?;

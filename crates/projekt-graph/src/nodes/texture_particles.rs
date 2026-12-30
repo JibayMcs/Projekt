@@ -7,7 +7,7 @@ fn float_param(id: &str, default: f32, min: f32, max: f32) -> ParamDef {
 }
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("texture.particles", "texture")
+    NodeKindDef::new("texture.particles", "texture").stateful()
         .with_input("emission", PortType::Texture)
         .with_optional_input("field", PortType::Texture)
         .with_output("output", PortType::Texture)

@@ -127,6 +127,12 @@ pub fn finish(h: &mut History, target: &Target, heard: &MidiHeard) -> Result<(),
     crate::sync::apply(h, cmd, None).map(|_| ())
 }
 
+/// Entry of a menu that starts learning. `replaces`: the setting has an expression, whose place
+/// the control takes.
+pub fn menu_text(replaces: bool) -> String {
+    if replaces { projekt_i18n::t!("midi_learn.menu.replace_expression") } else { projekt_i18n::t!("midi_learn.menu.learn") }
+}
+
 /// True if the binding reads a `channels.midi_in` node.
 pub fn is_midi_binding(g: &Graph, b: &Binding) -> bool {
     g.node(b.source).is_some_and(|n| n.kind == MIDI_KIND)
@@ -234,5 +240,19 @@ mod tests {
         assert_eq!(indicator(&b).as_deref(), Some("CC 21"));
         assert_eq!(indicator(&Binding::new(NodeId(1), "note60")).as_deref(), Some("Note 60"));
         assert_eq!(indicator(&Binding::new(NodeId(1), "velocity")), None);
+    }
+
+    #[test]
+    fn learning_over_an_expression_is_undone_at_once() {
+        let mut h = History::new(Graph::new());
+        let f = add(&mut h, "texture.noise");
+        let expression = h.graph().parse_expression(f, "scale", "time * 2").unwrap();
+        h.apply(Command::SetExpression { node: f, param: "scale".into(), expression }).unwrap();
+        finish(&mut h, &(f, "scale".into()), &heard("Pad", MidiControl::Cc(7))).unwrap();
+        assert!(h.graph().node(f).unwrap().expressions.is_empty());
+        h.undo().unwrap();
+        let node = h.graph().node(f).unwrap();
+        assert!(node.bindings.is_empty());
+        assert_eq!(node.expressions["scale"].text, "time * 2");
     }
 }

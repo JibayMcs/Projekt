@@ -6,11 +6,13 @@
 
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use projekt_graph::{Ableton, Graph};
 use projekt_i18n::t;
 use projekt_link::{Control, LinkSnapshot, SLOTS, StatusInfo};
+
+use crate::project::DocumentSession;
 
 /// Message returned to the Master for `capture`, `export` and `export_cancel` (step 6 of the plan).
 pub fn message_capture() -> String {
@@ -102,6 +104,14 @@ impl Remote {
         self.message = t!("master.scene.loaded", number = number, name = name);
     }
 
+    /// The project was replaced: no scene is loaded any more. The fade to black stays, it belongs
+    /// to the session.
+    pub fn unload(&mut self) {
+        self.scene = None;
+        self.scene_name.clear();
+        self.message.clear();
+    }
+
     /// Error or status message to display and to return to the Master.
     pub fn report(&mut self, text: impl Into<String>) {
         self.message = text.into();
@@ -141,6 +151,46 @@ pub fn read_scene(path: PathBuf) -> Receiver<Result<Graph, String>> {
         let _ = tx.send(result);
     });
     rx
+}
+
+/// Scene being read for the project that asked for it.
+pub struct SceneRequest {
+    pub number: u8,
+    pub path: PathBuf,
+    session: DocumentSession,
+    result: Receiver<Result<Graph, String>>,
+}
+
+/// State of a [`SceneRequest`].
+#[derive(Debug, PartialEq)]
+pub enum SceneArrival {
+    /// Still being read.
+    Waiting,
+    /// The project that asked for the scene was replaced: the scene is not for the current one.
+    Stale,
+    Ready(Graph),
+    Failed(String),
+    /// The reading thread stopped without an answer.
+    Interrupted,
+}
+
+impl SceneRequest {
+    pub fn new(number: u8, path: PathBuf, session: DocumentSession, result: Receiver<Result<Graph, String>>) -> Self {
+        Self { number, path, session, result }
+    }
+
+    /// `session`: the documents open now.
+    pub fn poll(&self, session: DocumentSession) -> SceneArrival {
+        if !self.session.same_project(session) {
+            return SceneArrival::Stale;
+        }
+        match self.result.try_recv() {
+            Ok(Ok(graph)) => SceneArrival::Ready(graph),
+            Ok(Err(e)) => SceneArrival::Failed(e),
+            Err(TryRecvError::Empty) => SceneArrival::Waiting,
+            Err(TryRecvError::Disconnected) => SceneArrival::Interrupted,
+        }
+    }
 }
 
 /// Status bar message when Projekt Link reception fails to start (port in use...).
@@ -239,6 +289,36 @@ mod tests {
 
     fn folder() -> PathBuf {
         PathBuf::from("/project")
+    }
+
+    #[test]
+    fn a_late_scene_never_reaches_another_project() {
+        let mut session = DocumentSession::default();
+        let (tx, rx) = mpsc::channel();
+        let request = SceneRequest::new(2, folder().join("drop.projekt"), session, rx);
+        assert_eq!(request.poll(session), SceneArrival::Waiting);
+        // Another scene of the same project came in between: still for this project.
+        session.replace_document();
+        assert_eq!(request.poll(session), SceneArrival::Waiting);
+        session.replace_project();
+        tx.send(Ok(Graph::new())).unwrap();
+        assert_eq!(request.poll(session), SceneArrival::Stale);
+
+        let (tx, rx) = mpsc::channel();
+        let request = SceneRequest::new(2, folder().join("drop.projekt"), session, rx);
+        tx.send(Ok(Graph::new())).unwrap();
+        assert_eq!(request.poll(session), SceneArrival::Ready(Graph::new()));
+        drop(tx);
+        assert_eq!(request.poll(session), SceneArrival::Interrupted);
+    }
+
+    #[test]
+    fn unloading_forgets_the_scene_and_keeps_the_fade() {
+        let mut p = Remote { black: 0.5, ..Default::default() };
+        p.load(3, "drop");
+        p.unload();
+        assert_eq!(p, Remote { black: 0.5, ..Default::default() });
+        assert_eq!(p.status().scene, "");
     }
 
     #[test]

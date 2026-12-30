@@ -1,0 +1,20 @@
+# English catalog, translated from locales/fr/nodes_compute.toml
+# English texts of the compute node (texture.compute) and of its code editor.
+
+node.texture.compute.label = "Compute"
+node.texture.compute.keywords = "compute, shader, wgsl, glsl, simulation, automaton, gpu, code"
+node.texture.compute.description = "WGSL compute shader written in the code window, with a state kept from one frame to the next: automata, particles, simulations. It runs per pixel or per element, in one or several passes."
+node.texture.compute.param.code.label = "WGSL code"
+node.texture.compute.param.grid.label = "Runs"
+node.texture.compute.param.grid.choice.0 = "Per pixel"
+node.texture.compute.param.grid.choice.1 = "Per element"
+node.texture.compute.param.grid.choice.2 = "Pixels, then elements"
+node.texture.compute.param.grid.choice.3 = "Elements, then pixels"
+node.texture.compute.param.count.label = "State elements"
+node.texture.compute.param.passes.label = "Passes per frame"
+node.texture.compute.param.reset.label = "Reset"
+
+panel.code.compute.hint = "WGSL code: fn compute(id: vec3<u32>), writes to output with textureStore; state, previous, a to d, channel(i), p1 to p16, c1, c2, time, dt, frame, resolution, pass_index, count"
+
+engine.texture.compute.contract = "The code must define fn compute(id: vec3<u32>) and close its braces"
+engine.texture.compute.capped = "{asked} elements requested: the graphics card accepts {max} at most"

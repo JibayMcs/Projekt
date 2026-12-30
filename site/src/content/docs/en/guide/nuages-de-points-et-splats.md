@@ -255,6 +255,10 @@ A sweeping front reveals the points: they appear as it passes, stay for a while,
 | **Head color** (`head_color`) | color of this band | light turquoise |
 | **Measurement noise** (`noise`) | random jitter of the points | 0 |
 
+## Points to texture (`geometry.points_to_texture`)
+
+Writes the points of a geometry (vertices then splats) into two pictures, one pixel per point, row by row: `output` holds the positions (alpha 1 where the pixel holds a point), `colors` the colors, and `channels` the number of points, the overflow, the size and the bounding box. This is how you read a cloud in a [shader or a Compute](../shader/). The pictures are 16-bit floats: normalized positions are more precise than raw ones. To process the points one by one downstream, give both nodes the same resolution and turn off **Automatic size**.
+
 ## Recipes
 
 Modulations work as everywhere else: the link icon at the end of the parameter row (**Bind to a channel**), then **Scale**, **Offset** and **Clamp** (see [Nodes and links](../noeuds-liens/)).

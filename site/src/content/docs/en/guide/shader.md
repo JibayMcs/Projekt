@@ -129,6 +129,44 @@ The names are the same: `p1` to `p16`, `c1`, `c2`. To read an incoming image, wr
 
 If you have Shadertoy code, the function `void mainImage(out vec4 fragColor, in vec2 fragCoord)` is accepted too: paste it as is.
 
+## Endless loops
+
+A loop that never ends would freeze the graphics card. Projekt bounds them: beyond **16,384 iterations per pixel** (or per vertex, or per compute thread), the loop stops, the picture is shown and the node carries a warning. This applies to the Shader and GLSL nodes, to 3D material shaders (without warning) and to Compute.
+
+An honest shader beyond this budget (a path tracer with many samples, for example) is cut too: spread the work over several frames. The guard bounds the number of iterations, not the time: a very heavy loop at high resolution can still be slow.
+
+## Compute (`texture.compute`)
+
+For simulations and automata, the **Compute** node runs a WGSL compute shader with a **memory kept from one frame to the next**. Your code defines `fn compute(id: vec3<u32>)` and writes into `output`.
+
+```wgsl
+// A trail: fade the previous picture and add a dot.
+fn compute(id: vec3<u32>) {
+    let uv = vec2<f32>(id.xy) / resolution;
+    let old = textureLoad(previous, vec2<i32>(id.xy), 0);
+    let p = 0.5 + 0.3 * vec2<f32>(cos(time), sin(time * 1.3));
+    let spot = smoothstep(0.03, 0.0, distance(uv, p));
+    let color = max(old.rgb * 0.97, vec3<f32>(1.0, 0.5, 0.2) * spot);
+    textureStore(output, id.xy, vec4<f32>(color, 1.0));
+}
+```
+
+For this example, set **Runs** to **Per pixel**.
+
+| Name | Content |
+|---|---|
+| `output` | the picture of the node, written with `textureStore` |
+| `state` | an array of `count` `vec4<f32>` elements, kept, zero at the start |
+| `previous` | the picture at the end of the previous frame |
+| `a` to `d` | the incoming pictures |
+| `channel(i)`, `channel_count` | the values of the `channels` input |
+| `p1` to `p16`, `c1`, `c2`, `time`, `dt`, `frame` | as in the Shader node |
+| `pass_index`, `pass_count`, `resolution`, `count` | the current pass and the sizes |
+
+**Runs** chooses what each pass goes through (pixels, elements, or one then the other), **Passes per frame** goes from 1 to 16 and **Reset** empties the memory. Changing the code, a parameter or the mode keeps the memory; changing its size or the resolution empties it.
+
+Good to know: no barrier and no workgroup memory, no atomic operation (two threads writing the same element lose values), and the loop budget is shared between the passes of a frame. A pixel you do not write keeps its previous value.
+
 ## Going further
 
 The `examples/v3/demo.projekt` project contains a complete shader, "Ondes" (waves), that you can read and edit. See [Included examples](../exemples/).

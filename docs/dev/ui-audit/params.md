@@ -261,3 +261,69 @@ Vérifications : `cargo test -p projekt-app --lib --quiet binding` (10 tests) et
 `cargo test -p projekt-i18n --quiet` passent ; tests ajoutés
 `numeric_fields_show_two_decimals_and_more_only_when_needed` et
 `the_action_column_is_as_wide_as_its_buttons`.
+
+## Expressions
+
+Saisie des expressions (`docs/dev/td/expressions.md`) dans le panneau. Champ, brouillons et complétion : `expression_field.rs` ;
+menu et état du bouton : `binding.rs` ; lignes : `ExpressionTyping` dans `app.rs`. Scénario :
+`scripts/gui-test/audit/params/expressions.scenario` sur `expressions.projekt`.
+
+### Une ligne sous expression
+
+| Partie | Rendu |
+|---|---|
+| Ligne du libellé | libellé, puis valeur en direct contre le bord droit de la colonne de valeurs (deux décimales fixes, unité) ; une couleur montre une pastille, une liste son choix |
+| Ligne de contrôle | champ de l'expression à la place du curseur, police de code, passe à la ligne si le texte est long |
+| Sous le champ | l'erreur, « Colonne 9 : nom inconnu « oops » » (avec la ligne si le texte en a plusieurs) ; le mot fautif est souligné |
+| Composantes | une ligne par composante calculée (R, G, B, A ou X, Y, Z) sous le contrôle ; les composantes d'un vecteur sans expression restent réglables |
+
+Le bouton au bout de la ligne montre l'état :
+
+| État | Bouton |
+|---|---|
+| Valeur saisie | lien gris (fonction grise si aucun canal ne peut piloter le réglage : case, liste, texte) |
+| Lié à un canal | lien vert |
+| Expression | fonction verte |
+| Expression en erreur | triangle rouge |
+
+L'erreur d'une expression est retirée de l'encadré d'avertissement en haut du panneau : elle n'y est pas répétée.
+
+### Gestes
+
+- `=` en tête d'un champ numérique ouvre le champ de l'expression ; dans un champ de vecteur, celle de la composante.
+- Entrée ou perte du focus valide : une seule étape d'annulation. Échap abandonne. Maj+Entrée passe à la ligne.
+- Un texte vidé puis validé retire l'expression ; vidé puis quitté, il ne change rien.
+- Un texte que le graphe refuse (nœud absent, cycle) reste dans son champ avec la raison ; il n'est jamais perdu en silence.
+- Complétion : variables et fonctions en tapant, nœuds puis canaux dans `ch(`. Tab prend la proposition. Entrée la prend
+  dans `ch(` ou après une flèche, sinon elle valide. Ctrl+Espace propose tout.
+- Menu du bouton : « Calculer par une expression (=) », « Remplacer par une expression » (part de l'équivalent de la liaison),
+  « Modifier l'expression », « Retirer l'expression ». Une couleur ou un vecteur propose ses composantes, puis « Toutes ».
+
+### Jamais de perte silencieuse
+
+| Geste | Sur un réglage sous expression |
+|---|---|
+| Apprendre MIDI (panneau, widget) | l'entrée devient « Remplacer l'expression par un contrôle MIDI », et une notification rappelle Ctrl+Z |
+| Dépôt d'un câble | l'expression est montrée et la question posée avant de remplacer |
+| Panneaux de contrôle | le widget montre la valeur calculée en lecture seule, et dit pourquoi |
+| Fenêtre Cadrage | le réglage de caméra calculé n'est pas écrit |
+| Sélection multiple | le réglage est grisé, avec la raison |
+
+### Résultat du banc
+
+`sh scripts/ui-audit.sh params`, sept scénarios par taille :
+
+| Taille | Défauts | Marqués à vérifier | Scénarios en échec |
+| --- | --- | --- | --- |
+| 1600x900 | 0 | 24 | 0 |
+| 1280x720 | 0 | 29 | 0 |
+
+Captures recadrées regardées aux deux tailles pour `expressions` : complétion des nœuds et des
+canaux, valeur en direct, erreur avec sa colonne et le mot souligné, menus du bouton, composante G
+d'une couleur, centre X d'un vecteur, couleur entière, badge du nœud. À 1280x720 seulement : les
+captures du panneau des autres scénarios, le texte refusé, et le câble déposé sur un réglage sous
+expression (question, « Remplacer », puis Ctrl+Z qui rend l'expression), joué par un scénario
+temporaire car il vise des coordonnées.
+
+Corrigé en regardant : le guillemet fermant d'un message d'erreur passait seul à la ligne (espaces
+insécables), et le menu annonçait `=` sur des réglages sans champ numérique.

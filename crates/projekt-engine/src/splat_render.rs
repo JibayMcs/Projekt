@@ -653,6 +653,11 @@ struct Workspace {
 
 impl Workspace {
     fn new(device: &wgpu::Device, capacity: u32) -> Self {
+        Self::sized(device, capacity, PROJECTED_WORDS)
+    }
+
+    /// `projected_words`: per element of the `projected` buffer (the sort alone needs none).
+    fn sized(device: &wgpu::Device, capacity: u32, projected_words: u64) -> Self {
         let capacity = capacity.max(1);
         let tiles = capacity.div_ceil(TILE);
         let entries = 256 * tiles;
@@ -665,11 +670,16 @@ impl Workspace {
         Self {
             capacity,
             tiles,
-            projected: buffer("projekt.splats.projected", u64::from(capacity) * PROJECTED_WORDS * 4, s),
+            projected: buffer("projekt.splats.projected", (u64::from(capacity) * projected_words * 4).max(16), s),
             pairs: [pairs(), pairs()],
             hist: buffer("projekt.splats.histogram", u64::from(entries + blocks) * 4, s),
             counter: buffer("projekt.splats.counter", 32, s | wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC),
         }
+    }
+
+    /// Bytes of the buffers of the workspace.
+    fn bytes(&self) -> u64 {
+        [&self.projected, &self.pairs[0], &self.pairs[1], &self.hist, &self.counter].into_iter().map(|b| b.size()).sum()
     }
 
     /// Sorts the first `counter[0]` pairs of `pairs[0]` by key (result in `pairs[0]`) and writes
@@ -706,6 +716,46 @@ impl Workspace {
             );
         }
         run(&k.args, &[Binding::Storage(&self.counter)], [1, 1, 1]);
+    }
+}
+
+/// The radix sort of the splats, for another GPU list (the particles): the caller writes
+/// `[key, payload]` pairs and their number in the first word of [`PairSorter::counter`].
+pub(crate) struct PairSorter {
+    kernels: Kernels,
+    work: Workspace,
+}
+
+impl PairSorter {
+    pub(crate) fn new(device: &wgpu::Device, capacity: u32) -> Result<Self, String> {
+        Ok(Self { kernels: Kernels::compile(device)?, work: Workspace::sized(device, capacity, 0) })
+    }
+
+    /// Grows the buffers to `capacity` pairs.
+    pub(crate) fn reserve(&mut self, device: &wgpu::Device, capacity: u32) {
+        if self.work.capacity < capacity {
+            self.work = Workspace::sized(device, capacity, 0);
+        }
+    }
+
+    pub(crate) fn pairs(&self) -> &wgpu::Buffer {
+        &self.work.pairs[0]
+    }
+
+    /// `[count, _, _, _, vertex_count, instance_count, first_vertex, first_instance]`: after
+    /// [`PairSorter::order`], the draw arguments (six vertices per pair) are at byte 16.
+    pub(crate) fn counter(&self) -> &wgpu::Buffer {
+        &self.work.counter
+    }
+
+    /// Bytes of the work buffers (see [`crate::Engine::gpu_memory`]).
+    pub(crate) fn bytes(&self) -> u64 {
+        self.work.bytes()
+    }
+
+    /// Sorts the pairs by ascending key and writes the draw arguments.
+    pub(crate) fn order(&self, slots: &mut SlotList, device: &wgpu::Device, queue: &wgpu::Queue, encoder: &mut wgpu::CommandEncoder) {
+        self.work.order_by_key(slots, device, queue, encoder, &self.kernels);
     }
 }
 

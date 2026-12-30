@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.trail", "channels")
+    NodeKindDef::new("channels.trail", "channels").stateful()
         .with_input("input", PortType::Channels)
         .with_output("output", PortType::Texture)
         .with_output("stats", PortType::Channels)

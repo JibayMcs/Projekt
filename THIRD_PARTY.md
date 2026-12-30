@@ -45,7 +45,7 @@ SOFTWARE.
 
 ## flate2 (flux compressés gzip et zlib)
 
-- **Composant** : crate `flate2`, déjà présente par la crate `image`, désormais dépendance directe du moteur pour les nuages de points compressés.
+- **Composant** : crate `flate2`, déjà présente par la crate `image`, désormais dépendance directe du moteur pour les nuages de points compressés et les canaux ZIP des fichiers PSD (`texture.image_layers`, lus par un lecteur interne, sans crate PSD).
 - **Version** : 1.1.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/rust-lang/flate2-rs).
 
@@ -115,6 +115,14 @@ freely, subject to the following restrictions:
 - **Version** : 0.13.2.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/psychon/x11rb).
 - **Dépendances ajoutées avec elles** : aucune nouvelle (`gethostname`, `rustix`, `libc` déjà présentes).
+
+## zbus, libloading et PipeWire (capture d'écran par le portail du bureau)
+
+- **Composant** : crate `zbus` (client D-Bus de xdg-desktop-portal, avec `zvariant`), crate `libloading` (chargement de libpipewire à l'exécution) et crate `futures-core`, pour la source `portal` et les sessions Wayland du nœud « Capture d'écran » (`texture.screen_capture`). Déjà présentes dans l'arbre des dépendances, elles deviennent des dépendances directes de `projekt-video` sous Linux.
+- **Version** : `zbus` 5.19.0, `libloading` 0.8.9, `futures-core` 0.3.
+- **Licence** : `zbus` MIT (https://github.com/dbus2/zbus) ; `libloading` ISC (https://github.com/nagisa/rust_libloading) ; `futures-core` MIT OR Apache-2.0 (https://github.com/rust-lang/futures-rs).
+- **Dépendances ajoutées avec elles** : aucune nouvelle.
+- **PipeWire** (`libpipewire-0.3`, MIT, https://gitlab.freedesktop.org/pipewire/pipewire) : ni livrée ni liée. Celle du système est chargée si elle existe ; les constantes et les structures de son interface sont redéclarées dans `crates/projekt-video/src/screen/portal/`.
 
 ## Rhai (scripts du nœud Script)
 

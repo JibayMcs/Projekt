@@ -1,0 +1,22 @@
+# Textes français des nœuds texture.antialias et geometry.points_to_texture.
+
+node.texture.antialias.label = "Anticrénelage"
+node.texture.antialias.keywords = "antialiasing, aliasing, fxaa, lissage, bords, escalier"
+node.texture.antialias.description = "Adoucit les bords en escalier (FXAA, une passe). Les zones unies et l'alpha ne changent pas."
+node.texture.antialias.param.quality.label = "Qualité"
+node.texture.antialias.param.quality.choice.0 = "Basse"
+node.texture.antialias.param.quality.choice.1 = "Moyenne"
+node.texture.antialias.param.quality.choice.2 = "Haute"
+node.texture.antialias.param.threshold.label = "Seuil de contraste"
+node.texture.antialias.param.intensity.label = "Intensité"
+
+node.geometry.points_to_texture.label = "Points en texture"
+node.geometry.points_to_texture.keywords = "points, sommets, splats, texture, positions, couleurs, attributs"
+node.geometry.points_to_texture.description = "Écrit les points d'une géométrie (sommets puis splats) dans deux textures, un texel par point, ligne par ligne : positions (alpha 1 si le texel porte un point) et couleurs (sortie colors). La sortie channels donne le nombre de points, le dépassement, la taille et la boîte englobante. Textures en 16 bits flottants : les positions brutes gardent environ 3 chiffres significatifs, les positions normalisées sont plus précises. Pour traiter les données texel par texel en aval, fixer la même résolution sur les deux nœuds et désactiver la taille automatique."
+node.geometry.points_to_texture.param.auto_size.label = "Taille automatique (sinon résolution du nœud)"
+node.geometry.points_to_texture.param.positions.label = "Positions"
+node.geometry.points_to_texture.param.positions.choice.0 = "Brutes"
+node.geometry.points_to_texture.param.positions.choice.1 = "Normalisées dans la boîte englobante"
+
+engine.geometry.points_to_texture.info = "{points} point(s), texture {width} x {height}"
+engine.geometry.points_to_texture.overflow = "texture trop petite : {dropped} point(s) non écrits"

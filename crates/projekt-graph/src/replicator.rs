@@ -214,6 +214,7 @@ impl Graph {
             position: [0.0, 0.0],
             params: values,
             bindings: BTreeMap::new(),
+            expressions: BTreeMap::new(),
             parent: Some(parent),
             exposed: BTreeMap::new(),
             size: None,
@@ -232,6 +233,7 @@ impl Graph {
         node.kind = KIND_COMPONENT.into();
         node.params.clear();
         node.bindings.clear();
+        node.expressions.clear();
         node.exposed.clear();
         let Some(t) = template else { return };
         let content: Vec<NodeId> =
@@ -248,6 +250,11 @@ impl Graph {
                 for l in copy.bindings.values_mut() {
                     if let Some(s) = ids.get(&l.source) {
                         l.source = *s;
+                    }
+                }
+                for s in copy.expressions.values_mut().flat_map(|e| e.sources.iter_mut().flatten()) {
+                    if let Some(c) = ids.get(s) {
+                        *s = *c;
                     }
                 }
                 for e in copy.exposed.values_mut() {

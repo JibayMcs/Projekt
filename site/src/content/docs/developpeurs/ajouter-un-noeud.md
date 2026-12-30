@@ -63,6 +63,11 @@ Ce qu'offre `NodeKindDef` :
   `.choices(&["Sinus", "Triangle"])` (paramètre `Int` affiché en liste déroulante).
 - `with_channel(name)` : déclare un canal publié, pour un nœud Canaux dont les noms sont fixes. La
   référence les liste (voir plus bas).
+- `.stateful()` : le résultat dépend des images précédentes (rétroaction, lissage, compteur,
+  simulation). Un rendu hors ligne préchauffe alors la scène. Variantes :
+  `.stateful_when_bound(&["frequency"])` (seulement si l'un de ces paramètres est lié) et
+  `.stateful_when_positive("fade")` (seulement s'il est lié ou supérieur à zéro). Ajoutez aussi la
+  ligne du nœud au test `stateful_kinds` (`crates/projekt-graph/src/registry.rs`).
 - `.structural()` : réservé aux nœuds qui organisent le graphe sans calcul (composant, entrée et
   sortie de composant). Ils n'ont pas d'opérateur.
 

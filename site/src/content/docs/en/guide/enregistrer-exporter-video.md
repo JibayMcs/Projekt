@@ -36,7 +36,15 @@ The `projekt --codecs` command lists what opens on your computer. Sound is AAC (
 3. To record the sound played by your computer, set `audio` to "System output".
 4. Click **Record** in the panel, or bind `recording` to a channel: a MIDI button, an Ableton note. A second click closes the file.
 
-The file is named `<name>-YYYYMMDD-HHMMSSZ.<extension>` (UTC time). The panel shows the duration, the number of frames and how many were **dropped** (late rendering, overloaded encoder). `.mp4` and `.mov` files are written in fragments: if Projekt stops abruptly, what was already written can still be played.
+The file is named `<name>-YYYYMMDD-HHMMSSZ.<extension>` (UTC time). If that name is taken, Projekt adds `-2`, `-3`...: a recording never overwrites a file. The panel shows the duration, the number of frames and how many were **dropped** (late rendering, overloaded encoder).
+
+### Finalizing
+
+When you stop, the panel shows "Finalizing" while the file is being closed; rendering goes on. "Saved" only appears once the file is complete. If it fails, the "Incomplete recording" message gives the file and the reason. Wait for "Saved" before copying or editing the video.
+
+If you quit Projekt while recording, it closes the files and waits for them (10 seconds at most). A file that was not finished in time is reported at the next start.
+
+`.mp4` and `.mov` files are written in fragments: if Projekt stops abruptly, what was already written can still be played. This guarantee does not apply to `.webm`.
 
 ## Export offline
 
@@ -54,7 +62,16 @@ Options: `--start <s>` (start in seconds) or `--position <beats>` (start in quar
 - **Audio players**: all those that have a file run from the first frame, each at the start position of the export.
 - **Sound**: the first **Audio Player** of the project that has a file. Its analysis (bass, mids, treble, beats, bars) is computed for the exact time of each frame, and the sound is mixed into the video. Keyframes that follow `position` therefore stay in step with the player, frame by frame.
 - **Syncing to beats**: `--position` simulates an Ableton transport that plays from that beat, at the tempo of the scene, so Ableton nodes follow too.
-- **Deterministic**: two exports of the same project give the same frames. A canceled or failed export leaves no partial file.
+- **Deterministic**: two exports of the same project give the same frames.
+
+### Existing files, cancel and finalization
+
+The export is written to a temporary file or folder next to the destination (`<name>.partial-…`), and put in place only once complete.
+
+- **Video already there**: the window asks before replacing it. The old one stays untouched until the new export is done. On the command line, `--export` replaces it without asking.
+- **Folder that already holds a PNG sequence**: from the window, the new sequence goes to a new folder (`<folder>-2`, then `-3`...), announced before you start; the old one is not changed. With `--export`, it goes to the folder you asked for and replaces the images with the same name. If images of an older, longer sequence remain, a warning gives their number.
+- **Cancel or failure**: only the temporary output is deleted, existing files do not change. Quitting Projekt also cancels the running export. Closing just the export window does not stop it.
+- **Cannot be put in place** (disk, permissions, file open elsewhere): the result is kept and the message gives its path.
 
 ## Simulate Ableton and replay state
 

@@ -17,6 +17,7 @@ use std::rc::Rc;
 use crate::deform::{DeformedPoint, Deformer};
 use crate::gpu_state::GpuState;
 use crate::geometry::Geometry;
+use crate::particles3d::{PARTICLE_WGSL, ParticleCloud};
 use crate::bindings::{Binding, BindingKind};
 use crate::render3d::{Camera, Target3d, Render3dConfig, Draw, VertexLayout};
 use crate::{Context, Operator, Params, OpResult, NodeTexture};
@@ -25,6 +26,11 @@ use crate::{Context, Operator, Params, OpResult, NodeTexture};
 pub(crate) trait Producer: Default + 'static {
     /// Geometry input ports of the node (their change triggers the recomputation).
     const INPUTS: &'static [&'static str] = &[];
+
+    /// Those of [`Producer::INPUTS`] that take GPU particles ([`Geometry::particles`]) and hand
+    /// them over to the output. On the others the node is in error: the CPU cannot read their
+    /// points, and they must not vanish without a word.
+    const PARTICLE_INPUTS: &'static [&'static str] = &[];
 
     /// Computes the geometry. A connected Geometry input that has no geometry yet (upstream node
     /// in error) is read through `ctx.geometry(port)`, which is then `None`. Nodes that do not
@@ -58,6 +64,16 @@ pub(crate) trait Producer: Default + 'static {
     /// preview does not count.
     fn time_dependent(&self, _params: &Params<'_>) -> bool {
         false
+    }
+
+    /// See [`Operator::warning`].
+    fn warning(&self) -> Option<String> {
+        None
+    }
+
+    /// See [`Operator::gpu_bytes`].
+    fn gpu_bytes(&self) -> u64 {
+        0
     }
 
     /// Fingerprint of the files the geometry is read from (see
@@ -130,6 +146,10 @@ impl<P: Producer> Operator for GeometryNode<P> {
     }
 
     fn evaluate(&mut self, ctx: &mut Context<'_>) -> Result<OpResult, String> {
+        let refused = |p: &&&str| !P::PARTICLE_INPUTS.contains(*p) && ctx.geometry_deferred(p).is_some_and(|g| g.particles.is_some());
+        if let Some(port) = P::INPUTS.iter().find(refused) {
+            return Err(projekt_i18n::t!("engine.particles3d.unsupported", port = port));
+        }
         self.producer.update(ctx)?;
         // The received geometries, not baked: their bake is cached on them, so the same ones
         // give the same baked points.
@@ -179,6 +199,9 @@ impl<P: Producer> Operator for GeometryNode<P> {
         } else {
             projekt_i18n::t!("engine.geometry.info_copies", count = g.instance_count())
         };
+        if let Some(p) = &g.particles {
+            return Some(format!("{}{copies}", projekt_i18n::t!("engine.particles3d.info", count = p.capacity)));
+        }
         let splats = g.splats.as_ref().map_or(0, |s| s.len());
         if g.mesh.is_point_cloud() || (splats > 0 && g.mesh.vertices.is_empty()) {
             let mut parts = Vec::new();
@@ -198,6 +221,14 @@ impl<P: Producer> Operator for GeometryNode<P> {
             text = format!("{text}\n{details}");
         }
         Some(text)
+    }
+
+    fn warning(&self) -> Option<String> {
+        self.producer.warning()
+    }
+
+    fn gpu_bytes(&self) -> u64 {
+        self.producer.gpu_bytes()
     }
 
     fn secondary_textures(&self) -> Vec<(String, NodeTexture)> {
@@ -290,7 +321,46 @@ fn fs(i: S) -> @location(0) vec4<f32> {
 }
 "#;
 
-/// Points drawn by the preview of a point cloud or of splats.
+/// Preview of GPU particles, read in the vertex shader: one pixel per particle, without lighting.
+/// `p.x`: one slot drawn every `p.x`.
+const PARTICLES_SHADER: &str = r#"
+struct U {
+    vp: mat4x4<f32>,
+    p: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> particles: array<Particle>;
+
+struct S {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) c: vec4<f32>,
+};
+
+@vertex
+fn vs(
+    @location(0) m0: vec4<f32>,
+    @location(1) m1: vec4<f32>,
+    @location(2) m2: vec4<f32>,
+    @location(3) m3: vec4<f32>,
+    @location(4) c: vec4<f32>,
+    @builtin(vertex_index) i: u32,
+) -> S {
+    let p = particles[i * u32(u.p.x)];
+    // A dead particle is out of the image.
+    var o = S(vec4<f32>(2.0, 2.0, 2.0, 1.0), vec4<f32>(0.0));
+    if p.age < p.life {
+        o = S(u.vp * (mat4x4<f32>(m0, m1, m2, m3) * vec4<f32>(p.position, 1.0)), particle_color(p) * c);
+    }
+    return o;
+}
+
+@fragment
+fn fs(i: S) -> @location(0) vec4<f32> {
+    return vec4<f32>(i.c.rgb, 1.0);
+}
+"#;
+
+/// Points drawn by the preview of a point cloud, of splats or of particles.
 const PREVIEW_POINTS_MAX: usize = 60_000;
 /// Splats less opaque than this are left out of the preview (floaters, haze).
 const PREVIEW_OPACITY_MIN: f32 = 0.2;
@@ -451,6 +521,10 @@ struct Preview {
 impl Preview {
     fn draw(&mut self, ctx: &mut Context<'_>, g: &Geometry, output: &NodeTexture) -> Result<(), String> {
         let background = [0.07, 0.08, 0.10, 1.0];
+        if let Some(particles) = g.particles.as_deref().filter(|_| !g.instances.is_empty()) {
+            self.points = None;
+            return self.draw_particles(ctx, g, particles, output, background);
+        }
         let has_splats = g.splats.as_ref().is_some_and(|s| !s.is_empty());
         if !g.instances.is_empty() && (g.mesh.is_point_cloud() || (has_splats && g.mesh.indices.is_empty())) {
             return self.draw_points(ctx, g, output, background);
@@ -518,6 +592,45 @@ impl Preview {
                 vertex_count: 0,
                 instance_count: g.instances.len() as u32,
             },
+        );
+        Ok(())
+    }
+
+    /// Preview of particles, framed on their estimated bounds, in slow orbit.
+    fn draw_particles(
+        &mut self,
+        ctx: &mut Context<'_>,
+        g: &Geometry,
+        particles: &ParticleCloud,
+        output: &NodeTexture,
+        background: [f32; 4],
+    ) -> Result<(), String> {
+        let mut config = Render3dConfig::new(ctx.output_format());
+        config.topology = wgpu::PrimitiveTopology::PointList;
+        config.bindings = vec![BindingKind::Uniform, BindingKind::Storage { read_only: true }];
+        config.layouts = vec![VertexLayout {
+            step: wgpu::VertexStepMode::Instance,
+            stride: size_of::<crate::geometry::Instance>() as u64,
+            attributes: (0..5).map(|k| (wgpu::VertexFormat::Float32x4, k * 16)).collect(),
+        }];
+        let pipeline = ctx.pipeline_3d("geometry.preview.particles", &config, || format!("{PARTICLE_WGSL}{PARTICLES_SHADER}"))?;
+        let (center, radius) = g.bounding_sphere().unwrap_or(([0.0; 3], 1.0));
+        let radius = radius.max(1e-3);
+        let fov = 40.0f32;
+        let distance = radius / (fov.to_radians() / 2.0).sin() * 1.1;
+        let mut camera = Camera::orbit(center, distance, ctx.time * 25.0, 22.0, fov, output.width as f32 / output.height.max(1) as f32);
+        camera.near = (distance * 0.02).max(1e-4);
+        camera.far = distance + radius * 6.0 + 1.0;
+        let step = particles.count.div_ceil(PREVIEW_POINTS_MAX as u32).max(1);
+        let mut uniforms: Vec<f32> = camera.view_projection().iter().flatten().copied().collect();
+        uniforms.extend([step as f32, 0.0, 0.0, 0.0]);
+        let instances = g.instance_buffer(ctx.device);
+        let (depth, _) = self.state.depth(ctx.device, "depth", output.width, output.height);
+        ctx.draw_3d(
+            &pipeline,
+            &Target3d { color: &output.view, depth: Some(&depth.view), background },
+            &[Binding::Uniform(bytemuck::cast_slice(&uniforms)), Binding::Storage(&particles.buffer)],
+            &Draw { vertices: &[instances], indices: None, vertex_count: particles.count.div_ceil(step), instance_count: g.instances.len() as u32 },
         );
         Ok(())
     }

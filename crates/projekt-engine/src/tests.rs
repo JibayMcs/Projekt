@@ -376,6 +376,11 @@ fn every_registry_node_has_an_operator_and_vice_versa() {
     }
 }
 
+/// Estimated GPU memory of a node (see [`Engine::gpu_memory`]), 0 if it holds none.
+pub(crate) fn node_gpu_bytes(e: &Engine, node: NodeId) -> u64 {
+    e.gpu_memory().nodes.iter().find(|m| m.node == node).map_or(0, |m| m.bytes)
+}
+
 pub(crate) fn int(g: &mut History, node: NodeId, p: &str, v: i32) {
     param(g, node, p, ParamValue::Int(v));
 }

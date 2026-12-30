@@ -66,6 +66,10 @@ pub struct NodeError {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ErrorReport {
     pub errors: Vec<NodeError>,
+    /// Non-blocking warnings (expression in error, missing channel): the node still renders, with
+    /// the entered value of the parameter.
+    #[serde(default)]
+    pub warnings: Vec<NodeError>,
     /// Optional precision (rendering unavailable: shader errors are not checked).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,

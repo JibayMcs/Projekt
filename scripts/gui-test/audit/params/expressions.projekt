@@ -1,0 +1,90 @@
+{
+  "version": 2,
+  "resolution": [
+    1280,
+    720
+  ],
+  "next_id": 5,
+  "nodes": {
+    "1": {
+      "id": 1,
+      "kind": "value.lfo",
+      "name": "LFO lent",
+      "position": [
+        0,
+        0
+      ],
+      "params": {}
+    },
+    "2": {
+      "id": 2,
+      "kind": "texture.noise",
+      "name": "Bruit piloté",
+      "position": [
+        300,
+        0
+      ],
+      "params": {}
+    },
+    "3": {
+      "id": 3,
+      "kind": "texture.color",
+      "name": "Teinte calculée",
+      "position": [
+        0,
+        300
+      ],
+      "params": {
+        "color": {
+          "Color": [
+            0.9,
+            0.4,
+            0.1,
+            1.0
+          ]
+        }
+      },
+      "bindings": {
+        "color.r": {
+          "source": 1,
+          "channel": "value",
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      },
+      "expressions": {
+        "color.g": {
+          "text": "0.5 + 0.5 * sin(time)",
+          "sources": []
+        }
+      }
+    },
+    "4": {
+      "id": 4,
+      "kind": "texture.gradient",
+      "name": "Dégradé calculé",
+      "position": [
+        300,
+        300
+      ],
+      "params": {},
+      "expressions": {
+        "center.x": {
+          "text": "ch(\"LFO lent\", \"value\") * 0.5 + 0.25",
+          "sources": [
+            1
+          ]
+        },
+        "color_b": {
+          "text": "[1.0, 0.5, sin(time) * 0.5 + 0.5]",
+          "sources": []
+        },
+        "angle": {
+          "text": "tempo * oops",
+          "sources": []
+        }
+      }
+    }
+  },
+  "links": []
+}

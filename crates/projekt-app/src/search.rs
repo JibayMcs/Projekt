@@ -123,6 +123,7 @@ pub fn command_insert_on_link(g: &Graph, kind: &str, position: [f32; 2], l: &Lin
         position,
         params: def.params.iter().map(|p| (p.id.clone(), p.default.clone())).collect(),
         bindings: Default::default(),
+        expressions: Default::default(),
         // Inserted at the level of the link (in the open component, if any).
         parent: g.parent_of(l.from.node),
         exposed: Default::default(),

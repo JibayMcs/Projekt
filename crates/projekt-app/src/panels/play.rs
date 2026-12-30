@@ -33,8 +33,10 @@ pub struct ParamInfo {
     pub value: ParamValue,
     /// Value shown: the modulated one while a channel drives the parameter.
     pub shown: ParamValue,
-    /// A channel drives the parameter: the widget only shows it.
+    /// A channel or an expression drives the parameter: the widget only shows it.
     pub bound: bool,
+    /// What drives it is an expression.
+    pub expression: bool,
     /// "Node: setting", the default caption.
     pub title: String,
 }
@@ -60,7 +62,7 @@ pub fn resolve(g: &Graph, engine: Option<&Engine>, w: &Widget) -> Resolved {
             let def = registry().get(&n.kind).and_then(|k| k.param(param));
             let value = n.params.get(param).cloned().or_else(|| def.map(|d| d.default.clone()));
             let Some(value) = value else { return r };
-            let bound = crate::binding::is_bound(&n.bindings, param);
+            let bound = crate::binding::is_driven(n, param);
             let shown = if bound { engine.and_then(|e| e.bound_value(*node, param)).cloned().unwrap_or_else(|| value.clone()) } else { value.clone() };
             let label = def.map_or_else(|| param.clone(), |d| d.label.clone());
             r.param = Some(ParamInfo {
@@ -72,6 +74,7 @@ pub fn resolve(g: &Graph, engine: Option<&Engine>, w: &Widget) -> Resolved {
                 value,
                 shown,
                 bound,
+                expression: crate::binding::has_expression(n, param),
                 title: format!("{}: {label}", n.name),
             });
         }
@@ -92,7 +95,7 @@ pub enum Usability {
     Missing,
     /// The widget needs a target and has none.
     NoTarget,
-    /// A channel drives the parameter.
+    /// A channel or an expression drives the parameter.
     Bound,
 }
 
@@ -560,7 +563,11 @@ pub fn draw(ui: &mut Ui, rect: Rect, d: &Draw, held: &mut Option<WidgetId>) -> (
     let id = egui::Id::unique(("panel-widget", w.id.0));
     let resp = ui.interact(rect, id, sense);
     // One tooltip: the reason why the widget is unavailable, then the full label when it is cut.
-    let reason = if d.mode == Mode::Play { why_not(usable) } else { None };
+    let reason = match usable {
+        _ if d.mode != Mode::Play => None,
+        Usability::Bound if r.param.as_ref().is_some_and(|p| p.expression) => Some(t!("panels.widget.computed")),
+        _ => why_not(usable),
+    };
 
     let accent = accent_of(w, r);
     let ok = usable == Usability::Ready || usable == Usability::Bound && d.mode == Mode::Play;

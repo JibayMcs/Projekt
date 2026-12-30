@@ -13,6 +13,7 @@ struct Transformation;
 
 impl Producer for Transformation {
     const INPUTS: &'static [&'static str] = &["input"];
+    const PARTICLE_INPUTS: &'static [&'static str] = &["input"];
 
     fn produce(&mut self, ctx: &Context<'_>) -> Result<Geometry, String> {
         let input = ctx.geometry_deferred("input").ok_or_else(|| projekt_i18n::t!("engine.geometry.input_without_geometry"))?;

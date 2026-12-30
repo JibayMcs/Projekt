@@ -9,7 +9,7 @@ const DEFAULT_CODE: &str = "// Inputs: a, b (maps), time, dt, tempo, beats, stat
 ";
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.script", "channels")
+    NodeKindDef::new("channels.script", "channels").stateful()
         .with_optional_input("a", PortType::Channels)
         .with_optional_input("b", PortType::Channels)
         .with_output("output", PortType::Channels)

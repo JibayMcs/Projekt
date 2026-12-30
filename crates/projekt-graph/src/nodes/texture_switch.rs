@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    let mut def = NodeKindDef::new("texture.switch", "texture");
+    let mut def = NodeKindDef::new("texture.switch", "texture").stateful_when_positive("fade");
     for i in 0..8 {
         def = def.with_optional_input(&format!("input_{i}"), PortType::Texture);
     }

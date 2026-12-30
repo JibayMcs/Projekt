@@ -9,6 +9,7 @@
 use crate::gpu_state::DEPTH_FORMAT;
 use crate::bindings::{Binding, BindingKind, bind_group_layout, bind_group};
 use crate::fullscreen::clean_error;
+use crate::fullscreen::shader_guard::{self, Guard};
 use crate::pass_cache::SlotList;
 
 /// 4x4 column-major matrix (`m[column][row]`), like `mat4x4<f32>` in WGSL: `bytemuck`
@@ -158,6 +159,9 @@ pub struct Render3dConfig {
     pub bindings: Vec<BindingKind>,
     /// Additive blending (color and alpha added to the target) instead of overwriting.
     pub additive: bool,
+    /// With `additive`: the alpha is composited over the one of the target instead of being added
+    /// to it, so that it stays at most 1.
+    pub alpha_over: bool,
     /// Number of samples of the target (1 or 4): the pipeline must match the pass.
     pub samples: u32,
     /// Writing to the depth buffer (false for a background).
@@ -172,6 +176,9 @@ pub struct Render3dConfig {
     /// Fragment stage and color target. Without them the pipeline writes the depth alone (the
     /// shadow maps): `fs` may exist in the module, it is not used.
     pub color: bool,
+    /// Length in bytes of the user code at the start of the source: its loops are then bounded
+    /// (see `shader_guard.rs`). `None` when the source is entirely the engine's.
+    pub user_code: Option<usize>,
 }
 
 impl Render3dConfig {
@@ -185,12 +192,14 @@ impl Render3dConfig {
             layouts: Vec::new(),
             bindings: Vec::new(),
             additive: false,
+            alpha_over: false,
             samples: 1,
             depth_write: true,
             comparison: wgpu::CompareFunction::Less,
             second_target: false,
             premultiplied: false,
             color: true,
+            user_code: None,
         }
     }
 }
@@ -224,6 +233,14 @@ pub struct Draw<'a> {
 impl Render3dPipeline {
     /// Compiles `source` (entry points `vs` and `fs`). The error is a readable message.
     pub fn compile(device: &wgpu::Device, name: &str, source: &str, config: &Render3dConfig) -> Result<Self, String> {
+        // No overrun flag here: a fragment that writes a buffer loses the early depth test.
+        let guarded = match config.user_code {
+            Some(_) => {
+                let options = Guard { user_code: config.user_code, ..Default::default() };
+                Some(shader_guard::create_module(device, name, source, options)?.module)
+            }
+            None => None,
+        };
         let guard = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let layout = bind_group_layout(device, name, &config.bindings, wgpu::ShaderStages::VERTEX_FRAGMENT);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -231,9 +248,11 @@ impl Render3dPipeline {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(name),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+        let module = guarded.unwrap_or_else(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(name),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
         });
         let mut location = 0;
         let attributes: Vec<Vec<wgpu::VertexAttribute>> = config
@@ -255,13 +274,13 @@ impl Render3dPipeline {
             .zip(&attributes)
             .map(|(d, a)| Some(wgpu::VertexBufferLayout { array_stride: d.stride, step_mode: d.step, attributes: a }))
             .collect();
-        let blend = |dst_factor| {
-            let component = wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
-            wgpu::BlendState { color: component, alpha: component }
-        };
+        let component = |dst_factor| wgpu::BlendComponent { src_factor: wgpu::BlendFactor::One, dst_factor, operation: wgpu::BlendOperation::Add };
+        let blend = |dst_factor| wgpu::BlendState { color: component(dst_factor), alpha: component(dst_factor) };
         let target = Some(wgpu::ColorTargetState {
             format: config.format,
-            blend: if config.additive {
+            blend: if config.additive && config.alpha_over {
+                Some(wgpu::BlendState { color: component(wgpu::BlendFactor::One), alpha: component(wgpu::BlendFactor::OneMinusSrcAlpha) })
+            } else if config.additive {
                 Some(blend(wgpu::BlendFactor::One))
             } else if config.premultiplied {
                 Some(blend(wgpu::BlendFactor::OneMinusSrcAlpha))
@@ -427,6 +446,29 @@ impl Render3dPipeline {
                 pass.draw_indexed(0..n, 0, instances);
             }
             None => pass.draw(0..draw.vertex_count, instances),
+        }
+    }
+
+    /// Like [`draw_bound`](Self::draw_bound) for an indexed draw of `instances` instances, once
+    /// per element of the vertex buffer `slot`, whose layout has a zero stride: every instance
+    /// of a draw reads the same element, `size` bytes long.
+    pub(crate) fn draw_bound_per_element(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        binding: &wgpu::BindGroup,
+        draw: &Draw<'_>,
+        (slot, size, elements): (u32, u64, u32),
+    ) {
+        let Some((indices, n)) = draw.indices else { return };
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, binding, &[]);
+        for (i, t) in draw.vertices.iter().enumerate() {
+            pass.set_vertex_buffer(i as u32, t.slice(..));
+        }
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        for element in 0..u64::from(elements) {
+            pass.set_vertex_buffer(slot, draw.vertices[slot as usize].slice(element * size..));
+            pass.draw_indexed(0..n, 0, 0..draw.instance_count);
         }
     }
 

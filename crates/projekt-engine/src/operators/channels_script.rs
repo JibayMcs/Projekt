@@ -17,31 +17,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use rhai::module_resolvers::DummyModuleResolver;
 use rhai::{AST, Dynamic, Engine, EvalAltResult, Map, Position, Scope};
 
+use crate::expressions::{Limits, Transport, error_text, innermost, push_time, reads_time, rhai_engine};
 use crate::{Context, OpResult, Operator, Params, operator};
 
-/// Operations allowed to one evaluation.
-const MAX_OPERATIONS: u64 = 200_000;
-/// Wall clock limit of one evaluation, for the operations that are expensive on large data.
-const MAX_DURATION: Duration = Duration::from_millis(250);
-const MAX_ARRAY_SIZE: usize = 10_000;
-const MAX_MAP_SIZE: usize = 10_000;
-const MAX_STRING_SIZE: usize = 100_000;
-
-/// Names whose presence in the code makes the node time dependent.
-const TIME_NAMES: [&str; 8] = ["time", "dt", "tempo", "beats", "beat", "bar", "playing", "timestamp"];
-
-/// Ableton transport seen by the script, all zero without it.
-#[derive(Clone, Copy, Default)]
-struct Transport {
-    tempo: f32,
-    beats: f64,
-    beat: f32,
-    bar: f32,
-    playing: bool,
-}
+/// Bounds of one evaluation.
+const LIMITS: Limits =
+    Limits { operations: 200_000, duration: Some(Duration::from_millis(250)), elements: 10_000, string: 100_000 };
 
 /// What one evaluation gives to the script, besides the state.
 #[derive(Default)]
@@ -68,28 +51,9 @@ struct Runner {
 
 impl Default for Runner {
     fn default() -> Self {
-        let started = Rc::new(Cell::new(Instant::now()));
-        let mut engine = Engine::new();
-        engine.set_max_operations(MAX_OPERATIONS);
-        engine.set_max_array_size(MAX_ARRAY_SIZE);
-        engine.set_max_map_size(MAX_MAP_SIZE);
-        engine.set_max_string_size(MAX_STRING_SIZE);
-        engine.set_module_resolver(DummyModuleResolver::new());
-        for symbol in ["eval", "import"] {
-            engine.disable_symbol(symbol);
-        }
-        // `sleep` would block the rendering without counting operations. `disable_symbol` does
-        // not reach library functions: these definitions take their place.
-        engine.register_fn("sleep", |_: i64| no_sleep());
-        engine.register_fn("sleep", |_: f64| no_sleep());
+        let (mut engine, started) = rhai_engine(LIMITS);
         engine.on_print(|text| log::info!("channels.script: {text}"));
         engine.on_debug(|text, _, position| log::debug!("channels.script: {position:?} {text}"));
-        let clock = started.clone();
-        engine.on_progress(move |operations| {
-            (operations % 64 == 0 && clock.get().elapsed() > MAX_DURATION).then_some(Dynamic::UNIT)
-        });
-        engine.register_fn("clamp", |x: f64, min: f64, max: f64| x.max(min).min(max));
-        engine.register_fn("lerp", |from: f64, to: f64, t: f64| from + (to - from) * t);
         Self {
             engine,
             started,
@@ -128,13 +92,7 @@ impl Runner {
         let mut scope = Scope::new();
         scope.push_constant("a", map(frame.a));
         scope.push_constant("b", map(frame.b));
-        scope.push_constant("time", f64::from(frame.time));
-        scope.push_constant("dt", f64::from(frame.dt));
-        scope.push_constant("tempo", f64::from(frame.transport.tempo));
-        scope.push_constant("beats", frame.transport.beats);
-        scope.push_constant("beat", f64::from(frame.transport.beat));
-        scope.push_constant("bar", f64::from(frame.transport.bar));
-        scope.push_constant("playing", frame.transport.playing);
+        push_time(&mut scope, frame.time, frame.dt, frame.transport);
         scope.push("state", std::mem::take(&mut self.state));
         let variables = scope.len();
         self.started.set(Instant::now());
@@ -151,10 +109,6 @@ impl Runner {
         }
         channels_of(value)
     }
-}
-
-fn no_sleep() -> Result<(), Box<EvalAltResult>> {
-    Err(projekt_i18n::t!("engine.channels.script.no_sleep").into())
 }
 
 /// Output channels of the value returned by the script.
@@ -186,80 +140,10 @@ fn located(position: Position, message: String) -> String {
     }
 }
 
-/// Text of an execution error, located at the innermost position: the line that failed, rather
-/// than the call of the function that contains it.
-// Boxed because `map_err` hands over the box of Rhai.
-#[allow(clippy::boxed_local)]
+/// Text of an execution error, located at the line that failed.
 fn runtime_error(error: Box<EvalAltResult>) -> String {
-    let mut inner = *error;
-    let mut position = inner.position();
-    while let EvalAltResult::ErrorInFunctionCall(_, _, source, _) | EvalAltResult::ErrorInModule(_, source, _) = inner {
-        inner = *source;
-        if !inner.position().is_none() {
-            position = inner.position();
-        }
-    }
-    let message = match inner {
-        EvalAltResult::ErrorTooManyOperations(_) => {
-            projekt_i18n::t!("engine.channels.script.too_many_operations", max = MAX_OPERATIONS)
-        }
-        EvalAltResult::ErrorTerminated(..) => {
-            projekt_i18n::t!("engine.channels.script.too_long", max = MAX_DURATION.as_millis())
-        }
-        mut other => {
-            let _ = other.take_position();
-            other.to_string()
-        }
-    };
-    located(position, message)
-}
-
-/// True if the code names a time variable, outside comments and strings. Names after a `.` or
-/// before a `:` (properties and map keys) do not count. Backtick strings are read as code, since
-/// they can interpolate an expression: a false positive only costs a recomputation.
-fn reads_time(code: &str) -> bool {
-    let c: Vec<char> = code.chars().collect();
-    let at = |i: usize| c.get(i).copied().unwrap_or('\0');
-    let mut i = 0;
-    while i < c.len() {
-        match c[i] {
-            '/' if at(i + 1) == '/' => {
-                while i < c.len() && c[i] != '\n' {
-                    i += 1;
-                }
-            }
-            '/' if at(i + 1) == '*' => {
-                i += 2;
-                while i < c.len() && !(c[i] == '*' && at(i + 1) == '/') {
-                    i += 1;
-                }
-                i += 2;
-            }
-            quote @ ('"' | '\'') => {
-                i += 1;
-                while i < c.len() && c[i] != quote {
-                    i += if c[i] == '\\' { 2 } else { 1 };
-                }
-                i += 1;
-            }
-            first if first.is_alphanumeric() || first == '_' => {
-                let start = i;
-                while at(i).is_alphanumeric() || at(i) == '_' {
-                    i += 1;
-                }
-                let word: String = c[start..i].iter().collect();
-                // `x.time` is a property, `0..time` is a range.
-                let property = start > 0 && c[start - 1] == '.' && (start < 2 || c[start - 2] != '.');
-                let next = c[i..].iter().position(|d| !d.is_whitespace()).map(|n| i + n);
-                let key = next.is_some_and(|n| c[n] == ':' && at(n + 1) != ':');
-                if !property && !key && TIME_NAMES.contains(&word.as_str()) {
-                    return true;
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    false
+    let (inner, position) = innermost(error);
+    located(position, error_text(inner, LIMITS))
 }
 
 #[derive(Default)]
@@ -284,13 +168,7 @@ impl Operator for Script {
         self.previous_button = button;
 
         self.runner.compile(ctx.params.text("code"));
-        let transport = ctx.ableton.map_or_else(Transport::default, |s| Transport {
-            tempo: s.transport().bpm,
-            beats: s.position(),
-            beat: s.beat(),
-            bar: s.bar(),
-            playing: s.transport().playing,
-        });
+        let transport = Transport::of(ctx.ableton);
         let frame = Frame { a: ctx.channels("a"), b: ctx.channels("b"), time: ctx.time, dt: ctx.dt, transport };
         self.runner.run(&frame).map(OpResult::Channels)
     }

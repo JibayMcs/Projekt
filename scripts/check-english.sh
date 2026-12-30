@@ -51,7 +51,7 @@ bien bilineaire blanc blanche bleu bloquer boite boites bon bonne bons booleen b
 bornee borner bornes bouchons bouclage boucle bouton brouillard bruit brume cadence
 cadrage cadrer cadres calcul calcule calculees calculer cale canal canaux candidats
 capacite capte carre carte cas casse categorie celle cellule cellules celui centree cercle
-chacune chaine champ champs changement changements changer chaque charge chargeable
+chacune chaine champ champs changement changements changer chaque chargeable
 chargee chargement chargements chargent charger chaud chauffe chemin chemins chercher
 chevauche chevauchement choisi choisir choisis choisit choix chromatique cible
 cibles ciel cinq clair claire clairement classer classique clavier cle cles clics
@@ -96,11 +96,11 @@ inattendues inchangee inclinaison inconnu inconnue inconnus independante indicat
 indisponible inexistant insere inserer installable installee installer instantane integree
 integrer interdits interieur intermediaire intermediaires interrogeable intervalle
 introuvable inutile invalide invalides inversement inverser iterer jamais jeton joue jour
-jusqu lacet laisse lampe lance lancement lancer lanceur langage large largeur le lecteur
+jusqu lacet laisse lampe lance lancement lancer lanceur langage largeur le lecteur
 lecture legende lente les lettres leur liaison liaisons libelle liberer libre libres lie
 liee lien liens lier ligne lignes limite lineaire lire lisent lisible lisibles lissage
-lissees lisser liste lister lit logiciel loin longtemps longueur lors lot lourd lu lumiere
-lumieres luminance lumineux luminosite lus maillage maintenant maintien mais mal manifeste
+lissees lisser liste lister logiciel loin longtemps longueur lors lot lourd lu lumiere
+lumieres lumineux luminosite lus maillage maintenant maintien mais mal manifeste
 manquantes mantisse manuelle marge marque marquer marques marqueur marqueurs masque
 masquer materiau materiaux materielle matrice mauvais mauvaise meilleur memoire memoriser
 mesure mesuree mesures met mettre milieu miroir mis mise modifie moins moitie molette
@@ -126,7 +126,7 @@ rapide rappel rapport rapporte rapportee rayon recadrage recalcule recalculees r
 recevoir recharge rechargee rechargement recherche rechercher reconcilier reconnexions
 reconnu reconstitue recouvre recouvrement recouvrent recreees recu recule recus redescend
 redonne reducteur reduire reduite reduites reecrire reecrit reessayee reessayer refaire
-refractaire refus refuse refusee refuses registre reglable reglage reglages regle regler
+refractaire refus refuse refusee registre reglable reglage reglages regle regler
 regroupe regroupement reimporte reinit reinitialiser reinjecte rejoue relache relachement
 relance relancer relatif relatifs relativiser relecture relever relie reliee reliees
 relier relisent relit relu remapper remet remettre remonte remonter remplace remplacement
@@ -139,7 +139,7 @@ reveils revele rien rouge routeur sa sale sans saturee sauf saut sauts sauvegard
 sauvegarder scalaire se secondaires seconde secondes selecteur selectionner selectionnes
 selon separateur separe serie sert serveur servie ses seuil seul seule seulement seuls si
 signale signalee signalees signaler signe signee simule soleil sommet sommets son sonde
-sonder sont sort sortantes sortants sortie sorties soumis soumission sous soustraction
+sonder sont sortantes sortants sortie sorties soumis soumission sous soustraction
 soustraire statut stockage structurel subdivise successifs suffixe suit suite suivant
 suivante suivent suivre supporte suppression supprime supprimer supprimes sur surcharge
 sures survol survole survolee survoles synchroniser systeme taille tailles tampon tampons
@@ -155,7 +155,7 @@ vus zone zoomer
 "
 
 # Function words that mark a comment as French (the accents are tested apart).
-FRENCH_STOPWORDS="le la les des du une est et pour avec dans sur qui que sans sont ses aux cette ces mais ont pas plus peut sous elle entre chaque lors quand"
+FRENCH_STOPWORDS="le la les des du une est et pour avec dans sur qui que sans sont ses aux cette ces mais ont pas ne peut sous elle entre chaque lors quand"
 
 tmp=$(mktemp) || exit 2
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
@@ -183,6 +183,7 @@ BEGIN { n = split(words, w, /[ \n]+/); for (i = 1; i <= n; i++) if (w[i] != "") 
     found = ""
     for (i = 1; i <= m; i++) {
         tok = t[i]; gsub(/[0-9]+$/, "", tok)
+        if (tok == "en" && i == m) continue  # language suffix
         if (tok in fr) found = found (found == "" ? "" : ", ") tok
     }
     if (found != "") print path ": file name (" found ")"
@@ -203,6 +204,7 @@ while IFS= read -r file; do
         found = ""
         for (i = 1; i <= m; i++) {
             tok = t[i]; gsub(/[0-9]+$/, "", tok)
+            if (tok == "en" && i == m) continue  # language suffix
             if (tok in fr) found = found (found == "" ? "" : ", ") tok
         }
         return found

@@ -36,7 +36,15 @@ La commande `projekt --codecs` liste ce qui s'ouvre sur votre machine. Le son es
 3. Pour enregistrer le son joué par la machine, mettez `audio` sur « Sortie système ».
 4. Cliquez sur **Enregistrer** dans le panneau, ou liez `recording` à un canal : un bouton MIDI, une note d'Ableton. Un second clic ferme le fichier.
 
-Le fichier s'appelle `<nom>-AAAAMMJJ-HHMMSSZ.<extension>` (heure UTC). Le panneau affiche la durée, le nombre d'images et celles qui ont été **perdues** (rendu en retard, encodeur dépassé). Les `.mp4` et `.mov` sont écrits en fragments : si Projekt s'arrête brutalement, ce qui était écrit reste lisible.
+Le fichier s'appelle `<nom>-AAAAMMJJ-HHMMSSZ.<extension>` (heure UTC). Si ce nom est déjà pris, Projekt ajoute `-2`, `-3`... : un enregistrement n'écrase jamais un fichier. Le panneau affiche la durée, le nombre d'images et celles qui ont été **perdues** (rendu en retard, encodeur dépassé).
+
+### Finalisation
+
+À l'arrêt, le panneau affiche « Finalisation » pendant que le fichier se ferme ; le rendu continue. « Enregistré » n'apparaît qu'une fois le fichier complet. En cas d'échec, le message « Enregistrement incomplet » donne le fichier et la raison. Attendez « Enregistré » avant de copier ou de monter la vidéo.
+
+Si vous quittez Projekt pendant un enregistrement, il ferme les fichiers et les attend (10 secondes au plus). Un fichier non terminé à temps est signalé au démarrage suivant.
+
+Les `.mp4` et `.mov` sont écrits en fragments : si Projekt s'arrête brutalement, ce qui était écrit reste lisible. Cette garantie ne vaut pas pour le `.webm`.
 
 ## Exporter hors ligne
 
@@ -54,7 +62,16 @@ Options : `--start <s>` (début en secondes) ou `--position <temps>` (début en 
 - **Lecteurs audio** : tous ceux qui ont un fichier tournent dès la première image, chacun à la position de départ de l'export.
 - **Son** : le premier **Lecteur audio** du projet qui a un fichier. Son analyse (graves, médiums, aigus, temps, mesures) est calculée pour l'instant exact de chaque image, et le son est mixé dans la vidéo. Les clés d'animation calées sur `position` suivent donc le lecteur, image par image.
 - **Calage sur des temps** : `--position` simule un transport d'Ableton qui joue à partir de ce temps, au tempo de la scène, pour que les nœuds Ableton suivent aussi.
-- **Déterministe** : deux exports du même projet donnent les mêmes images. Un export annulé ou en échec ne laisse pas de fichier partiel.
+- **Déterministe** : deux exports du même projet donnent les mêmes images.
+
+### Fichiers existants, annulation et finalisation
+
+L'export s'écrit dans un fichier ou un dossier temporaire à côté de la destination (`<nom>.partial-…`), mis à sa place seulement une fois complet.
+
+- **Vidéo déjà présente** : la fenêtre demande avant de la remplacer. L'ancienne reste intacte jusqu'à la fin du nouvel export. En ligne de commande, `--export` remplace sans demander.
+- **Dossier contenant déjà une séquence PNG** : depuis la fenêtre, la nouvelle séquence va dans un nouveau dossier (`<dossier>-2`, puis `-3`...), annoncé avant de lancer ; l'ancienne n'est pas modifiée. Avec `--export`, elle va dans le dossier demandé et remplace les images de même nom. S'il reste des images d'une ancienne séquence plus longue, un avertissement donne leur nombre.
+- **Annulation ou échec** : seul le temporaire est supprimé, les fichiers existants ne changent pas. Quitter Projekt annule aussi l'export en cours. Fermer la seule fenêtre d'export ne l'arrête pas.
+- **Mise en place impossible** (disque, droits, fichier ouvert ailleurs) : le résultat est conservé et le message donne son chemin.
 
 ## Simuler Ableton et rejouer l'état
 

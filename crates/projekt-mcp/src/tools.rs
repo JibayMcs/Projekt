@@ -95,14 +95,18 @@ pub enum Language {
     Glsl,
     /// Material of a 3D object (`geometry.shader_material`): WGSL `fn material(s: Surface) -> vec4<f32>`.
     Material,
+    /// Compute shader with a state kept between frames (`texture.compute`): WGSL `fn compute(id: vec3<u32>)`.
+    Compute,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct CreateShaderParams {
     /// Shader language: `wgsl` (function `image(uv, t)`; `p1` to `p16`, `c1`, `c2` and the inputs `a`, `b`, `c`, `d` are
-    /// available), `glsl` (GLSL 450 fragment, same names: `iChannel0` to `iChannel3` for the inputs) or `material` (WGSL material of a 3D object,
+    /// available), `glsl` (GLSL 450 fragment, same names: `iChannel0` to `iChannel3` for the inputs), `material` (WGSL material of a 3D object,
     /// function `material(s: Surface) -> vec4<f32>` returning the base color; `p1` to `p8`, `c1`, `c2` and `emissive` are
-    /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D).
+    /// available; the node is a Geometry node: connect a geometry to its `geometry` input and its output to a Render 3D)
+    /// or `compute` (WGSL compute shader with a persistent state: the contract is under `compute_shader` in
+    /// describe_capabilities).
     pub language: Language,
     /// Source code of the shader.
     pub code: String,
@@ -375,6 +379,9 @@ pub struct SceneObject {
 /// The text parameters of the orbit camera, for `describe_capabilities`.
 const CAMERA_HELP: &str = "orbit camera of channels.camera3d (also texture.render3d, texture.relief3d, texture.lidar): azimuth, elevation, distance, fov, target_x, target_y, target_z, roll (degrees around the view axis, -180 to 180; positive turns the image counterclockwise) and rotation (automatic, degrees per second). `path` (channels.camera3d only): JSON text, trajectory on the project time, e.g. [{\"t\": 0, \"azimuth\": 0, \"elevation\": 20, \"distance\": 5, \"fov\": 45, \"target_x\": 0, \"target_y\": 0, \"target_z\": 0, \"roll\": 0, \"i\": \"smooth\"}, {\"t\": 4, \"azimuth\": 90, \"distance\": 3}]; `t` in seconds, `i` (linear, smooth or constant) applies to the segment starting at the key, omitted settings take the parameter defaults, ends are held, azimuth and roll turn the shortest way, rotation still adds to the azimuth; empty: the parameters drive the camera. `views`: JSON text of saved viewpoints [{\"name\": \"Front\", \"azimuth\": 0, ..., \"roll\": 0}], no effect on the render.";
 
+/// The contract of the code of `texture.compute`, for `describe_capabilities`.
+const COMPUTE_HELP: &str = "`code` of texture.compute: WGSL that defines fn compute(id: vec3<u32>), without entry point nor binding. Parameter `grid`: 0 = every pass runs for each pixel (id.xy), 1 = for each element of state (id.x, from 0 to count - 1), 2 = first pass over the pixels, the others over the elements (fade the trails, then draw points), 3 = last pass over the pixels, the others over the elements (simulate, then draw). `passes`: 1 to 16 passes per frame. Available names: state (read_write array<vec4<f32>> of `count` elements, kept between frames, zero at the start; its writes are seen by the next pass), previous (texture_2d<f32>, image of the previous frame), output (write with textureStore(output, id.xy, color); a pixel not written keeps its value), a, b, c, d (texture_2d<f32> inputs), smp, sample_texture(tex, uv), channel(i) and channel_count (u32), values of the `channels` input in the order of its channels, p1 to p16 (f32), c1, c2 (vec4<f32>), time, dt (f32, seconds), frame (u32, 0 at the start and after a reset: initialize state there), resolution (vec2<f32>, pixels), pass_index, pass_count, count (u32). Changing the code keeps the state; changing `count` or the output size, or `reset` = true, restarts it from zero. Limits: no barrier nor workgroup memory (use several passes); within a pass the threads run in any order, so do not read elements that others write (keep two halves of state and alternate with frame); 16384 loop iterations per thread and per frame, shared by the passes. Invalid code: error on the node, last image and state kept.";
+
 /// Orbit camera of the scene (3D camera node). Absent values: defaults of the node. A trajectory
 /// (`path`) or saved viewpoints (`views`) are set afterwards with `set_params` on the camera node.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -429,6 +436,7 @@ impl Tools {
             "node_types": crate::catalog::node_types(),
             "port_types": ["Texture", "Channels", "Geometry", "Value"],
             "camera_3d": CAMERA_HELP,
+            "compute_shader": COMPUTE_HELP,
             "growing_inputs": "a node type with `growing_input` (e.g. \"object\" of texture.render3d) accepts <prefix>N beyond the listed inputs, with no practical limit (object17, object100...)",
             "commands": {
                 "add_node": {"kind": "id of a node type", "position": "[x, y]", "name": "optional", "ref": "local name for the following commands of the batch", "params": "{param: value}"},
@@ -438,6 +446,8 @@ impl Tools {
                 "set_param": {"node": "id or ref", "param": "parameter id", "value": "number, boolean, text, or array of 2/3/4 numbers (vec2/vec3/color), or [[x, y], ...] for a points parameter"},
                 "bind_modulation": {"node": "id or ref", "param": "id", "source": "id or ref of a Channels node", "channel": "name", "scale": 1.0, "offset": 0.0, "range": "optional [min, max]"},
                 "unbind_modulation": {"node": "id or ref", "param": "id"},
+                "set_expression": {"node": "id or ref", "param": "parameter id, or one component: color.r/g/b/a, vec.x/y/z", "expression": "Rhai formula, e.g. sin(time) * 0.5 + ch(\"LFO\", \"value\"). Variables: time, dt, tempo, beats, beat, bar, playing, value (the entered value). ch(\"node name\", \"channel\") reads a Channels node of the same level (\"name#id\" if several have this name). cell(\"table name\", row, \"column\") gives the text of a cell of a channels.table node (rows from 0, header excluded). Functions: those of Rhai, clamp(x, min, max), lerp(from, to, t). Replaces the modulation of the parameter; an error keeps the entered value and is listed in the warnings of get_errors"},
+                "remove_expression": {"node": "id or ref", "param": "same key as set_expression"},
                 "move_node": {"node": "id or ref", "position": "[x, y]"},
                 "resize_node": {"node": "id or ref", "size": "[width, height] of the body in graph units (min 120x68, max 2048x2048), or null for the automatic size"},
                 "rename_node": {"node": "id or ref", "name": "text"},
@@ -458,7 +468,7 @@ impl Tools {
 
     #[tool(
         name = "get_graph",
-        description = "Returns the current graph as JSON (nodes, links, parameters, bindings, resolution) and the component currently open in the editor."
+        description = "Returns the current graph as JSON (nodes, links, parameters, bindings, expressions, resolution) and the component currently open in the editor."
     )]
     async fn get_graph(&self) -> CallToolResult {
         match self.ask(Request::Graph).await {
@@ -502,13 +512,14 @@ impl Tools {
 
     #[tool(
         name = "create_shader",
-        description = "Creates a shader node (WGSL or GLSL, or the WGSL material of a 3D object with language `material`) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
+        description = "Creates a shader node (WGSL or GLSL, the WGSL material of a 3D object with language `material`, or a WGSL compute shader with a persistent state with language `compute`) with its code and returns its id, along with the compilation error if any (the node is created even if the code is invalid; fix it with apply_commands and a set_param on `code`)."
     )]
     async fn create_shader(&self, Parameters(p): Parameters<CreateShaderParams>) -> CallToolResult {
         let kind = match p.language {
             Language::Wgsl => "texture.shader",
             Language::Glsl => "texture.glsl",
             Language::Material => "geometry.shader_material",
+            Language::Compute => "texture.compute",
         };
         let cmd = McpCommand::AddNode {
             kind: kind.into(),
@@ -545,11 +556,11 @@ impl Tools {
 
     #[tool(
         name = "get_errors",
-        description = "Lists the errors per node (invalid shader, file not found...). Evaluates the graph first if rendering is available."
+        description = "Lists the errors per node (invalid shader, file not found...), and in `warnings` what does not stop a node (parameter expression in error, missing channel: the entered value is used). Evaluates the graph first if rendering is available."
     )]
     async fn get_errors(&self) -> CallToolResult {
         match self.ask(Request::Errors).await {
-            Ok(Response::Errors(r)) => json_ok(json!({ "errors": r.errors, "note": r.note })),
+            Ok(Response::Errors(r)) => json_ok(json!({ "errors": r.errors, "warnings": r.warnings, "note": r.note })),
             Ok(_) => unexpected(),
             Err(m) => text_error(m),
         }
@@ -672,7 +683,7 @@ impl Tools {
 
     #[tool(
         name = "describe_node",
-        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices and modulation (binding to a channel); the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `texture.screen_capture`, `details.sources` lists every screen and window with the exact value to write in `source` (`screen: DP-1`, `window: <title>`), its position and size, and `details.platform_note` the limits of the platform (Wayland); for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
+        description = "Describes a node: type, name, parent component; each parameter with its value, default value, bounds, unit, choices, modulation (binding to a channel) and expression (`text`, and `sources`: the nodes it cites, `node` null when missing), `component_modulations` and `component_expressions` holding those of one component; `warning` when an expression or a modulation fails; the inputs and outputs with their links (`id.port`); the error of the node if any; for a Channels node, the current values of its channels; and `details` when the node has more to say: for `texture.camera`, `details.devices` lists the capture devices present (name to write in `device`, system id, and `modes`: the texts accepted by `format`, such as `1920x1080@60 MJPEG`) and `details.info` the current device and mode; for `texture.screen_capture`, `details.sources` lists every screen and window with the exact value to write in `source` (`screen: DP-1`, `window: <title>`), its position and size, and `details.platform_note` the limits of the platform (Wayland); for `texture.image_layers`, `details.layers` lists every layer and group of the PSD file with the exact value to write in `layer` (`Group/Layer`; empty: the merged image); for `audio.analysis` and `audio.player`, `details.sources` lists every source with the exact value to write in `device` (system output, each `output: <name>` captured in loopback, each input of the machine such as a sound card input; for the player, each output), so that an agent can choose a sound card input alone; for `audio.analysis`, `details.ableton` also lists the Projekt Link slots seen and whether each sends its band analysis: `source` 2 with `slot` = that slot analyzes the sound in Ableton (the source to use when Ableton plays through ASIO); for `geometry.import_gltf`, `details.info` lists the mesh, glTF node and material names of the file, to write in `mesh_filter` and `material_filter` (comma-separated, `*` wildcard). Example: {\"node\": 4}."
     )]
     async fn describe_node(&self, Parameters(p): Parameters<DescribeNodeParams>) -> CallToolResult {
         let e = match self.ask(Request::Graph).await {
@@ -728,6 +739,19 @@ impl Tools {
                                 o["component_modulations"] = Value::Object(components);
                             }
                         }
+                        if let Some(e) = n.expressions.get(&pd.id) {
+                            o["expression"] = expression_json(g, e);
+                        }
+                        // Expressions of one component: `c1.r`, `offset.x`...
+                        let components: Map<String, Value> = n
+                            .expressions
+                            .iter()
+                            .filter(|(key, _)| matches!(projekt_graph::split_expression_key(key), (p, Some(_)) if p == pd.id))
+                            .map(|(key, e)| (key.clone(), expression_json(g, e)))
+                            .collect();
+                        if !components.is_empty() {
+                            o["component_expressions"] = Value::Object(components);
+                        }
                         o
                     })
                     .collect()
@@ -756,8 +780,11 @@ impl Tools {
                 json!({"name": pd.name, "type": pd.type_, "connected_to": to})
             })
             .collect();
-        let (error, note) = match self.ask(Request::Errors).await {
-            Ok(Response::Errors(r)) => (r.errors.into_iter().find(|x| x.node == p.node).map(|x| x.message), r.note),
+        let (error, warning, note) = match self.ask(Request::Errors).await {
+            Ok(Response::Errors(r)) => {
+                let of = |list: Vec<crate::NodeError>| list.into_iter().find(|x| x.node == p.node).map(|x| x.message);
+                (of(r.errors), of(r.warnings), r.note)
+            }
             Ok(_) => return unexpected(),
             Err(m) => return text_error(m),
         };
@@ -776,6 +803,9 @@ impl Tools {
         });
         if let Some(note) = note {
             output["note"] = json!(note);
+        }
+        if let Some(warning) = warning {
+            output["warning"] = json!(warning);
         }
         match self.ask(Request::NodeDetails(id)).await {
             Ok(Response::NodeDetails(Some(details))) => output["details"] = details,
@@ -1483,6 +1513,17 @@ impl ServerHandler for Tools {
              editor history, so the user sees it and can undo it with Ctrl+Z.",
         )
     }
+}
+
+/// JSON of the expression of a parameter: its text, and the node behind each cited name.
+fn expression_json(g: &projekt_graph::Graph, e: &projekt_graph::Expression) -> Value {
+    let cited = projekt_graph::expression::citations(&e.text).unwrap_or_default();
+    let sources: Vec<Value> = cited
+        .iter()
+        .zip(&e.sources)
+        .map(|(c, s)| json!({ "name": c.name, "node": s.filter(|s| g.node(*s).is_some()).map(|s| s.0) }))
+        .collect();
+    json!({ "text": e.text, "sources": sources })
 }
 
 /// JSON of a modulation (binding to a channel) of a parameter.

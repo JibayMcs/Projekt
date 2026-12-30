@@ -40,6 +40,8 @@ impl Bench {
         let mut app = App::new(rs, Some(path), false, true, ctx.clone());
         app.limit_frame_rate = crate::frame_rate::FrameLimit::Sync;
         app.limit_surface = app.limit_frame_rate;
+        // No question over what is measured.
+        app.session_offers.clear();
         Self { app, ctx, frame: eframe::Frame::_new_kittest(), time: 0.0 }
     }
 

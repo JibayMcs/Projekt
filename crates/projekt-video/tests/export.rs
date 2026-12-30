@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use projekt_video::export::{Codec, EncodeSettings, Recorder, available_encoders};
+use projekt_video::export::{Codec, EncodeSettings, Recorder, StagedOutput, available_encoders};
 
 fn ffprobe(path: &Path, entries: &str, stream: &str) -> Option<String> {
     let out = Command::new("ffprobe")
@@ -60,4 +60,62 @@ fn every_available_codec_writes_a_readable_file() {
     }
     let _ = std::fs::remove_dir_all(&folder);
     assert!(written > 0, "no encoder opens on this machine");
+}
+
+fn settings(path: &Path, fragmented: bool) -> EncodeSettings {
+    EncodeSettings { path: path.to_path_buf(), codec: Codec::Auto, width: 320, height: 176, fps: 30, bitrate_mbps: 0.0, audio: false, fragmented }
+}
+
+const FRAME: usize = 320 * 176 * 4;
+
+/// An encoder that fails in the middle, then an export cancelled, then a complete one: the old
+/// file changes only at the end.
+#[test]
+fn an_old_video_is_replaced_only_by_a_complete_one() {
+    let folder = std::env::temp_dir().join(format!("projekt-export-old-video-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("old.mp4");
+    std::fs::write(&path, b"old video").unwrap();
+    for fails in [true, false] {
+        let staged = StagedOutput::create(&path, Codec::Auto, true).unwrap();
+        let r = Recorder::start(settings(staged.path(), false));
+        r.video(vec![0; FRAME], 0).unwrap();
+        // A frame too short is refused by the encoder.
+        r.video(vec![0; if fails { 4 } else { FRAME }], 1).unwrap();
+        assert_eq!(r.finish().error.is_some(), fails);
+        drop(staged);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old video");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+    let staged = StagedOutput::create(&path, Codec::Auto, true).unwrap();
+    let r = Recorder::start(settings(staged.path(), false));
+    r.video(vec![0; FRAME], 0).unwrap();
+    assert_eq!(r.finish().error, None);
+    staged.publish().unwrap();
+    assert_eq!(&std::fs::read(&path).unwrap()[4..8], b"ftyp");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Two recordings that ask for the same name write two fragmented files; one that cannot open
+/// leaves no empty file.
+#[test]
+fn live_videos_have_their_own_file() {
+    let folder = std::env::temp_dir().join(format!("projekt-export-live-video-{}", std::process::id()));
+    let path = folder.join("live.mp4");
+    let recorders = [0, 1].map(|_| Recorder::start_live(settings(&path, true)));
+    for r in &recorders {
+        r.video(vec![0; FRAME], 0).unwrap();
+    }
+    for r in recorders {
+        let status = r.finish();
+        assert_eq!(status.error, None);
+        let data = std::fs::read(status.path.unwrap()).unwrap();
+        assert!(data.windows(4).any(|w| w == b"moof"), "not fragmented");
+    }
+    assert!(path.is_file() && folder.join("live-2.mp4").is_file());
+    let status = Recorder::start_live(EncodeSettings { width: 321, ..settings(&path, true) }).finish();
+    assert!(status.error.is_some());
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+    let _ = std::fs::remove_dir_all(&folder);
 }

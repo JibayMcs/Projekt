@@ -27,6 +27,20 @@ libc = "=0.2.191"
 # Screen and window capture (`screen` module): X11 protocol in pure Rust (no libxcb), with the
 # MIT-SHM, RandR and XFixes extensions. Already in the tree through the egui/winit stack.
 x11rb = { version = "=0.13.2", default-features = false, features = ["shm", "randr", "xfixes"] }
+# Screen capture through the desktop (`screen::portal`): D-Bus client of xdg-desktop-portal, the
+# same zbus as the file dialogs (rfd), on its own executor thread (`async-io`, no tokio).
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io"] }
+futures-core = "0.3"
+# libpipewire is loaded at run time: no hard link, Projekt starts without it.
+libloading = "0.8"
+# Restore tokens of the portal, in the configuration folder of the user.
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# Fake portal over a socket pair (tests of `screen::portal`).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "=5.19.0", default-features = false, features = ["async-io", "p2p"] }
 
 # Camera capture on Windows: Media Foundation interfaces. The MF functions themselves are loaded
 # at run time (LoadLibrary), so projekt.exe imports no extra DLL. Screen capture (`screen`

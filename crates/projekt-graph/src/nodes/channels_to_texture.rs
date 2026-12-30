@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.to_texture", "channels")
+    NodeKindDef::new("channels.to_texture", "channels").stateful_when_positive("layout")
         .with_input("input", PortType::Channels)
         .with_output("output", PortType::Texture)
         .with_param(ParamDef::new("channels", ParamValue::Text(String::new())))

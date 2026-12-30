@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::component::{KIND_COMPONENT, KIND_INPUT, KIND_OUTPUT, PARAM_TYPE, ExposedParam, is_port_kind};
+use crate::expression::Expression;
 use crate::panel::{Panel, PanelId, Widget, WidgetId};
 use crate::show::{Cue, Preset, PresetId, Show};
 use crate::resolution::{LEGACY_RESOLUTION, DEFAULT_PROJECT_RESOLUTION, is_valid_resolution};
@@ -144,6 +145,10 @@ pub struct Node {
     /// Parameters bound to a channel (absent from old files).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub bindings: BTreeMap<String, Binding>,
+    /// Parameters computed by an expression, by binding key (see [`crate::expression`]). A key has
+    /// a binding or an expression, never both. Absent from old files.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub expressions: BTreeMap<String, Expression>,
     /// Component that contains the node (absent: project root, and old files).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<NodeId>,
@@ -204,6 +209,11 @@ pub enum Command {
     BindParam { node: NodeId, param: String, binding: Binding },
     /// Removes a parameter's binding (the base value takes over again).
     UnbindParam { node: NodeId, param: String },
+    /// Computes a parameter with an expression (built by [`Graph::parse_expression`]), in place
+    /// of the expression or the binding of the same key. `BindParam` replaces it likewise.
+    SetExpression { node: NodeId, param: String, expression: Expression },
+    /// Removes a parameter's expression (the base value takes over again).
+    RemoveExpression { node: NodeId, param: String },
     /// Adds a note or a frame (the id of the given comment is ignored).
     AddComment { comment: Comment },
     /// Reinserts a comment (id kept): inverse of `RemoveComment` and canonical form of
@@ -538,6 +548,24 @@ impl Graph {
             g.check_binding(id, &p, &l)?;
             g.nodes.get_mut(&id).expect("node exists").bindings.insert(p, l);
         }
+        // Expressions last, one by one too: a source absent from the graph is tolerated.
+        let mut expressions = vec![];
+        for n in g.nodes.values_mut() {
+            for (p, e) in std::mem::take(&mut n.expressions) {
+                expressions.push((n.id, p, e));
+            }
+        }
+        for (id, p, mut e) in expressions {
+            // Text edited by hand in the file: the names are resolved again.
+            if crate::expression::citations(&e.text)?.len() != e.sources.len() {
+                let level = g.parent_of(id);
+                e.remap(|_, c| g.cited_source(level, c).ok());
+            }
+            g.check_expression(id, &p, &e)?;
+            let n = g.nodes.get_mut(&id).expect("node exists");
+            n.bindings.remove(&p);
+            n.expressions.insert(p, e);
+        }
         g.show.validate()?;
         g.validate_panels()?;
         g.params_hashes = g.nodes.iter().map(|(id, n)| (*id, hash_params(&n.params))).collect();
@@ -601,6 +629,7 @@ impl Graph {
                     position,
                     params,
                     bindings: BTreeMap::new(),
+                    expressions: BTreeMap::new(),
                     parent: None,
                     exposed: BTreeMap::new(),
                     size: None,
@@ -630,6 +659,7 @@ impl Graph {
                 self.next_id = self.next_id.max(id.0 + 1);
                 let mut without_bindings = node.clone();
                 without_bindings.bindings.clear();
+                without_bindings.expressions.clear();
                 self.nodes.insert(id, without_bindings);
                 let mut touched = vec![id];
                 for l in &links {
@@ -643,6 +673,17 @@ impl Graph {
                     self.nodes.get_mut(&id).expect("node exists").bindings.insert(p.clone(), l.clone());
                     touched.push(l.source);
                 }
+                for (p, e) in &node.expressions {
+                    self.check_expression(id, p, e)?;
+                    let n = self.nodes.get_mut(&id).expect("node exists");
+                    if n.bindings.contains_key(p) {
+                        return Err(GraphError::ExpressionNotAllowed(p.clone()));
+                    }
+                    n.expressions.insert(p.clone(), e.clone());
+                    touched.extend(e.source_ids());
+                }
+                // Expressions that cited this node before its removal find it again.
+                touched.extend(self.expression_readers(id));
                 (Command::RestoreNode { node, links }, Command::RemoveNode { node: id }, touched)
             }
             Command::RemoveNode { node } => {
@@ -670,6 +711,8 @@ impl Graph {
                     touched.push(l.from.node);
                     touched.push(l.to.node);
                 }
+                // Expressions that cite the node keep its id: they are in error until it is back.
+                touched.extend(self.expression_readers(node));
                 // Bindings from other nodes to this one disappear with it.
                 let mut orphaned = vec![];
                 for other in self.nodes.values_mut() {
@@ -738,11 +781,15 @@ impl Graph {
                 self.check_binding(node, &param, &binding)?;
                 let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
                 let previous = n.bindings.insert(param.clone(), binding.clone());
-                let inverse = match previous {
-                    Some(l) => Command::BindParam { node, param: param.clone(), binding: l },
-                    None => Command::UnbindParam { node, param: param.clone() },
+                let mut touched = vec![node, binding.source];
+                let inverse = match (previous, n.expressions.remove(&param)) {
+                    (Some(l), _) => Command::BindParam { node, param: param.clone(), binding: l },
+                    (None, Some(e)) => {
+                        touched.extend(e.source_ids());
+                        Command::SetExpression { node, param: param.clone(), expression: e }
+                    }
+                    (None, None) => Command::UnbindParam { node, param: param.clone() },
                 };
-                let touched = vec![node, binding.source];
                 (Command::BindParam { node, param, binding }, inverse, touched)
             }
             Command::UnbindParam { node, param } => {
@@ -750,6 +797,35 @@ impl Graph {
                 let l = n.bindings.remove(&param).ok_or_else(|| GraphError::BindingNotFound(param.clone()))?;
                 let touched = vec![node, l.source];
                 (Command::UnbindParam { node, param: param.clone() }, Command::BindParam { node, param, binding: l }, touched)
+            }
+            Command::SetExpression { node, param, expression } => {
+                self.check_expression(node, &param, &expression)?;
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let mut touched = vec![node];
+                touched.extend(expression.source_ids());
+                let previous = n.expressions.insert(param.clone(), expression.clone());
+                let inverse = match (previous, n.bindings.remove(&param)) {
+                    (Some(e), _) => {
+                        touched.extend(e.source_ids());
+                        Command::SetExpression { node, param: param.clone(), expression: e }
+                    }
+                    (None, Some(l)) => {
+                        touched.push(l.source);
+                        Command::BindParam { node, param: param.clone(), binding: l }
+                    }
+                    (None, None) => Command::RemoveExpression { node, param: param.clone() },
+                };
+                (Command::SetExpression { node, param, expression }, inverse, touched)
+            }
+            Command::RemoveExpression { node, param } => {
+                let n = self.nodes.get_mut(&node).ok_or(GraphError::UnknownNode(node))?;
+                let e = n.expressions.remove(&param).ok_or_else(|| GraphError::ExpressionNotFound(param.clone()))?;
+                let touched = std::iter::once(node).chain(e.source_ids()).collect();
+                (
+                    Command::RemoveExpression { node, param: param.clone() },
+                    Command::SetExpression { node, param, expression: e },
+                    touched,
+                )
             }
             Command::MoveNode { node, position } => {
                 check_pos(position)?;
@@ -795,7 +871,24 @@ impl Graph {
                     }
                 }
                 let previous = std::mem::replace(&mut self.nodes.get_mut(&node).expect("node exists").name, name.clone());
-                (Command::RenameNode { node, name }, Command::RenameNode { node, name: previous }, touched)
+                // The expressions that cite the node follow its name. The undo puts the exact
+                // former texts back, whatever their escapes were.
+                let mut texts = vec![];
+                for id in self.expression_readers(node) {
+                    for (param, e) in &mut self.nodes.get_mut(&id).expect("node exists").expressions {
+                        let former = e.clone();
+                        if e.rename(node, &previous, &name) {
+                            texts.push(Command::SetExpression { node: id, param: param.clone(), expression: former });
+                            touched.push(id);
+                        }
+                    }
+                }
+                let mut inverse = Command::RenameNode { node, name: previous };
+                if !texts.is_empty() {
+                    texts.insert(0, inverse);
+                    inverse = Command::Batch(texts);
+                }
+                (Command::RenameNode { node, name }, inverse, touched)
             }
             Command::SetResolution { resolution } => {
                 if !is_valid_resolution(resolution) {
@@ -982,18 +1075,29 @@ impl Graph {
     }
 
     /// Computed nodes `n` depends on, going through component ports: effective sources of
-    /// its inputs and sources of its parameter bindings.
+    /// its inputs, sources of its parameter bindings and nodes cited by its expressions.
     fn upstream(&self, n: NodeId) -> Vec<NodeId> {
         let mut v: Vec<NodeId> = self.effective_inputs(n).into_values().collect();
         if let Some(node) = self.nodes.get(&n) {
             v.extend(node.bindings.values().map(|l| l.source));
+            // A cited node can be gone: it is then reported by the engine, not waited for.
+            v.extend(node.expressions.values().flat_map(Expression::source_ids).filter(|s| self.nodes.contains_key(s)));
         }
         v
     }
 
+    /// Nodes with an expression that cites `n`.
+    fn expression_readers(&self, n: NodeId) -> Vec<NodeId> {
+        self.nodes
+            .values()
+            .filter(|x| x.expressions.values().flat_map(Expression::source_ids).any(|s| s == n))
+            .map(|x| x.id)
+            .collect()
+    }
+
     /// Nodes that directly depend on `n` in the flattened graph: targets of its outgoing
     /// links (the matching component input when the target is a component), outside
-    /// targets of a component output, and nodes bound to it.
+    /// targets of a component output, and nodes bound to it or that cite it in an expression.
     fn downstream(&self, n: NodeId) -> Vec<NodeId> {
         let mut v: Vec<NodeId> = self.links.iter().filter(|l| l.from.node == n).map(|l| self.arrival(&l.to)).collect();
         if let Some(node) = self.nodes.get(&n)
@@ -1003,6 +1107,7 @@ impl Graph {
             v.extend(self.links.iter().filter(|l| l.from.node == c && l.from.port == node.name).map(|l| self.arrival(&l.to)));
         }
         v.extend(self.nodes.values().filter(|x| x.bindings.values().any(|l| l.source == n)).map(|x| x.id));
+        v.extend(self.expression_readers(n));
         v
     }
 
@@ -1030,7 +1135,7 @@ impl Graph {
     }
 
     /// True if `target` is reachable from `start` by following links downstream.
-    fn reaches(&self, start: NodeId, target: NodeId) -> bool {
+    pub(crate) fn reaches(&self, start: NodeId, target: NodeId) -> bool {
         let mut seen = BTreeSet::new();
         let mut stack = vec![start];
         while let Some(n) = stack.pop() {

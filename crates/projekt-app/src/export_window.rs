@@ -1,16 +1,18 @@
 //! "Exporter la vidéo…" window (File menu): the settings of [`crate::export::ExportJob`], then
 //! the export in a background thread with its own windowless engine, a progress bar and a
 //! cancel button. The live render is never slowed down by a wait: the window only reads the
-//! progress shared by the thread. Also the record button of the `output.file` panel.
+//! progress shared by the thread. Existing files are never replaced without a confirmation in the
+//! window. Also the record button of the `output.file` panel.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use projekt_graph::{Graph, ParamValue};
 use projekt_i18n::t;
-use projekt_video::export::Codec;
+use projekt_video::export::{Codec, png_destination, png_folder};
 
 use crate::export::{ExportJob, ExportReport, Progress};
 use crate::file_dialogs::{self, Outcome, Pending, Request};
@@ -21,6 +23,44 @@ struct Running {
     progress: Arc<Mutex<Progress>>,
     result: Receiver<Result<ExportReport, String>>,
 }
+
+/// What the destination already holds, to confirm before the export.
+#[derive(Clone, Debug, PartialEq)]
+enum Conflict {
+    /// The video file exists: replaced if the user accepts.
+    Replace(PathBuf),
+    /// The folder holds a PNG sequence: the new one goes to another folder.
+    NewFolder { existing: PathBuf, new: PathBuf },
+}
+
+impl Conflict {
+    fn of(output: &Path, codec: Codec) -> Option<Self> {
+        if codec != Codec::Png {
+            return output.is_file().then(|| Conflict::Replace(output.to_path_buf()));
+        }
+        let (existing, new) = (png_folder(output), png_destination(output, false));
+        (existing != new).then_some(Conflict::NewFolder { existing, new })
+    }
+
+    fn question(&self) -> String {
+        match self {
+            Conflict::Replace(path) => t!("export.window.replace_question", path = path.display()),
+            Conflict::NewFolder { existing, new } => t!("export.window.new_folder_question", path = existing.display(), new = new.display()),
+        }
+    }
+
+    fn accept_label(&self) -> String {
+        match self {
+            Conflict::Replace(_) => t!("export.window.replace"),
+            Conflict::NewFolder { .. } => t!("export.window.new_folder"),
+        }
+    }
+}
+
+/// Longest wait, when the application closes, for the live recordings to be written.
+pub const CLOSE_RECORDINGS: Duration = Duration::from_secs(10);
+/// Longest wait, when the application closes, for the export to stop and clean up.
+const CLOSE_EXPORT: Duration = Duration::from_secs(5);
 
 /// State of the window.
 pub struct ExportWindow {
@@ -38,6 +78,22 @@ pub struct ExportWindow {
     running: Option<Running>,
     browse: Option<Pending>,
     outcome: Option<Result<ExportReport, String>>,
+    /// Question shown before the export starts.
+    conflict: Option<Conflict>,
+}
+
+/// A running export is cancelled (its temporary files go). The live recordings are not touched
+/// here: they are closed when the application closes (see `finish_live`), not when this window
+/// goes, since other recordings share the same list.
+impl Drop for ExportWindow {
+    fn drop(&mut self) {
+        if let Some(r) = &self.running {
+            r.cancel.store(true, Ordering::Relaxed);
+        }
+        if let Some(r) = &self.running {
+            let _ = r.result.recv_timeout(CLOSE_EXPORT);
+        }
+    }
 }
 
 impl Default for ExportWindow {
@@ -57,6 +113,7 @@ impl Default for ExportWindow {
             running: None,
             browse: None,
             outcome: None,
+            conflict: None,
         }
     }
 }
@@ -68,6 +125,7 @@ impl ExportWindow {
     /// the project resolution.
     pub fn show_for(&mut self, project: Option<&Path>, resolution: (u32, u32)) {
         self.open = true;
+        self.conflict = None;
         if self.running.is_none() {
             self.outcome = None;
         }
@@ -85,7 +143,24 @@ impl ExportWindow {
         self.running.is_some()
     }
 
-    fn launch(&mut self, graph: &Graph, folder: Option<&Path>) {
+    /// "Exporter" button: starts the export, or first asks about what the destination holds.
+    fn request(&mut self, graph: &Graph, folder: Option<&Path>) {
+        self.outcome = None;
+        self.conflict = Conflict::of(Path::new(self.output.trim()), self.codec);
+        if self.conflict.is_none() {
+            self.launch(graph, folder, false);
+        }
+    }
+
+    /// Answer to the question of [`Self::request`].
+    fn answer(&mut self, accepted: bool, graph: &Graph, folder: Option<&Path>) {
+        let conflict = self.conflict.take();
+        if accepted {
+            self.launch(graph, folder, matches!(conflict, Some(Conflict::Replace(_))));
+        }
+    }
+
+    fn launch(&mut self, graph: &Graph, folder: Option<&Path>, replace: bool) {
         let job = ExportJob {
             output: PathBuf::from(self.output.trim()),
             duration: self.duration,
@@ -95,6 +170,7 @@ impl ExportWindow {
             start: (!self.use_position).then_some(self.start),
             position: self.use_position.then_some(self.position),
             codec: self.codec,
+            replace,
             bitrate: self.bitrate,
             simulation: Default::default(),
         };
@@ -124,7 +200,10 @@ impl ExportWindow {
                     self.running = None;
                 }
                 Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => self.running = None,
+                Err(TryRecvError::Disconnected) => {
+                    self.outcome = Some(Err(t!("export.error.stopped")));
+                    self.running = None;
+                }
             }
         }
         let outcome = self.browse.as_ref()?.poll()?;
@@ -163,7 +242,7 @@ impl ExportWindow {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         let shown = theme::Floating::new("export", t!("export.window.title")).show(ctx, |ui| {
-            let busy = self.running.is_some();
+            let busy = self.running.is_some() || self.conflict.is_some();
             ui.add_enabled_ui(!busy, |ui| {
                 ui.label(t!("export.window.output"));
                 let mut browse = false;
@@ -243,6 +322,15 @@ impl ExportWindow {
                         r.cancel.store(true, Ordering::Relaxed);
                     }
                 });
+            } else if let Some(conflict) = self.conflict.clone() {
+                ui.add_space(theme::SPACE_XS);
+                ui.add(egui::Label::new(egui::RichText::new(conflict.question()).color(theme::WARNING)).wrap());
+                theme::window_actions(ui, |ui| {
+                    let accepted = theme::button_primary(ui, true, &conflict.accept_label()).clicked();
+                    if accepted || ui.button(t!("export.window.cancel")).clicked() {
+                        self.answer(accepted, graph, folder);
+                    }
+                });
             } else {
                 match &self.outcome {
                     Some(Ok(r)) => {
@@ -261,8 +349,7 @@ impl ExportWindow {
                 let valid = !self.output.trim().is_empty();
                 theme::window_actions(ui, |ui| {
                     if theme::button_primary(ui, valid, &t!("export.window.run")).clicked() {
-                        self.outcome = None;
-                        self.launch(graph, folder);
+                        self.request(graph, folder);
                     }
                 });
             }
@@ -293,4 +380,66 @@ pub fn record_button(ui: &mut egui::Ui, current: &ParamValue, enabled: bool) -> 
         b = b.fill(theme::ERROR);
     }
     ui.add_enabled(enabled, b).clicked().then_some(ParamValue::Bool(!on))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs `window` until its export is over.
+    fn wait(window: &mut ExportWindow) -> Result<ExportReport, String> {
+        let start = std::time::Instant::now();
+        while window.running() {
+            assert!(start.elapsed() < Duration::from_secs(60), "the export does not end");
+            window.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        window.outcome.clone().expect("an outcome")
+    }
+
+    #[test]
+    fn existing_files_are_confirmed_before_the_export() {
+        let folder = std::env::temp_dir().join(format!("projekt-export-window-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(folder.join("take")).unwrap();
+        std::fs::write(folder.join("take/frame_000007.png"), b"old").unwrap();
+        std::fs::write(folder.join("old.mp4"), b"old").unwrap();
+        assert_eq!(Conflict::of(&folder.join("new.mp4"), Codec::Auto), None);
+        assert_eq!(Conflict::of(&folder.join("new"), Codec::Png), None);
+
+        // An empty graph: an export that starts fails at once, which tells it from a question.
+        let graph = Graph::new();
+        let mut w = ExportWindow::default();
+        w.output = folder.join("old.mp4").display().to_string();
+        w.request(&graph, None);
+        assert_eq!(w.conflict, Some(Conflict::Replace(folder.join("old.mp4"))));
+        assert!(!w.running());
+        w.answer(false, &graph, None);
+        assert!(!w.running() && w.conflict.is_none() && w.outcome.is_none());
+        w.request(&graph, None);
+        w.answer(true, &graph, None);
+        assert_eq!(wait(&mut w).unwrap_err(), t!("export.error.no_output"));
+
+        w.output = folder.join("take").display().to_string();
+        w.codec = Codec::Png;
+        w.request(&graph, None);
+        assert_eq!(w.conflict, Some(Conflict::NewFolder { existing: folder.join("take"), new: folder.join("take-2") }));
+        w.answer(false, &graph, None);
+
+        // A real export to the new folder leaves the old take as it was.
+        let graph = Graph::from_json(crate::project::DEMO).unwrap();
+        (w.duration, w.fps, w.width, w.height) = (0.1, 30, 64, 36);
+        w.request(&graph, None);
+        w.answer(true, &graph, None);
+        match wait(&mut w) {
+            Err(e) if std::env::var("PROJEKT_NO_GPU").is_ok_and(|v| v == "1") => eprintln!("test skipped: {e}"),
+            r => {
+                assert_eq!(r.unwrap().path, folder.join("take-2"));
+                assert_eq!(std::fs::read_dir(folder.join("take-2")).unwrap().count(), 3);
+            }
+        }
+        assert_eq!(std::fs::read_dir(folder.join("take")).unwrap().count(), 1);
+        assert_eq!(std::fs::read(folder.join("old.mp4")).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

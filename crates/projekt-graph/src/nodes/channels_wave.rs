@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.wave", "channels")
+    NodeKindDef::new("channels.wave", "channels").stateful_when_bound(&["frequency", "tempo"])
         .with_channel("wave")
         .with_channel("phase")
         .with_output("output", PortType::Channels)

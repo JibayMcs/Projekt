@@ -4,7 +4,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.timer", "channels")
+    NodeKindDef::new("channels.timer", "channels").stateful()
         .with_channel("progress")
         .with_channel("time")
         .with_channel("done")

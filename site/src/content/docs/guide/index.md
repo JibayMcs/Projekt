@@ -36,6 +36,10 @@ Si vous découvrez Projekt, suivez les trois premières pages dans l'ordre. Elle
 - [Ombres, environnement et projections 3D](./ombres-environnement-projections-3d/) : ombres, ciel HDR, dômes et VR.
 - [Capture d'écran](./capture-ecran/) : un écran ou une fenêtre comme image.
 - [Script](./script/) : calculer des canaux en quelques lignes.
+- [Expressions](./expressions/) : calculer un réglage par une formule.
+- [Simulations](./simulations/) : fluide et réaction-diffusion.
+- [Particules 3D](./particules-3d/) : un million de particules, forces et collisions.
+- [Caméra de profondeur](./camera-de-profondeur/) : profondeur simulée ou enregistrée.
 - [Replicator](./replicator/) : des dizaines de copies d'un composant.
 - [Exemple fourni](./exemples/) : ce que montre le projet livré avec Projekt.
 - [Questions fréquentes et dépannage](./depannage/) : écran noir, vidéo muette, pas de son analysé.

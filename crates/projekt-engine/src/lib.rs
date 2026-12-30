@@ -22,6 +22,7 @@ mod headless;
 pub mod gpu_errors;
 mod gpu_timing;
 mod bindings;
+mod expressions;
 mod pass_cache;
 mod image_request;
 pub use image_request::ImageRequest;
@@ -30,13 +31,19 @@ pub mod material;
 pub mod splats;
 mod splat_render;
 pub mod points;
+/// 3D particles simulated on the GPU, carried by a geometry.
+pub mod particles3d;
 // Deformer stack of point geometries: deferred point edits, baked on the CPU on demand.
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
 pub mod deform_gpu;
+// Depth cameras without driver: source trait, simulated scene, recordings.
+pub mod depth_source;
 // Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
 pub mod dmx;
 pub mod ply;
+/// Photoshop files of `texture.image_layers`.
+pub mod psd;
 // Channels received from the network: message parsing and the store of the network nodes.
 pub mod net_channels;
 // WebSocket client thread (`channels.websocket_in`, `output.websocket`).
@@ -107,6 +114,8 @@ pub use inventory;
 pub use compute::ComputePipeline;
 pub use gpu_state::{GpuState, DEPTH_FORMAT, DepthBuffer, HistoryTexture};
 pub use bindings::{Binding, BindingKind};
+pub use expressions::ExpressionError;
+use operators::channels_table::TableData;
 pub use render3d::{Camera, Target3d, Render3dConfig, Draw, VertexLayout, Mat4, ScenePass, Render3dPipeline, identity, multiply};
 
 use operator::Resources;
@@ -181,6 +190,8 @@ struct NodeState {
     image_valid: bool,
     /// Named channels produced (a single `value` channel for `value.lfo`).
     channels: Vec<(String, f32)>,
+    /// Table of a `channels.table` node, read by the expressions (see [`Operator::table`]).
+    table: Option<Rc<TableData>>,
     /// Geometry produced (Geometry nodes), shared with downstream nodes.
     geometry: Option<Rc<Geometry>>,
     /// Node whose texture is relayed ([`OpResult::Relay`]).
@@ -288,6 +299,7 @@ impl NodeState {
             extras: BTreeMap::new(),
             image_valid: false,
             channels: Vec::new(),
+            table: None,
             geometry: None,
             source: None,
             error: None,
@@ -463,6 +475,8 @@ pub struct Engine {
     cpu: cpu_timing::CpuHistory,
     /// Values that replace the graph's during a fade (see [`Engine::set_param_overrides`]).
     overrides: cues::ParamOverrides,
+    /// Compiled expressions of the parameters and their last values.
+    expressions: expressions::Expressions,
 }
 
 /// Last GPU measurements read back. Nodes and the preview reduction are measured on separate
@@ -524,6 +538,7 @@ impl Engine {
             output_frames: std::collections::VecDeque::new(),
             cpu: Default::default(),
             overrides: cues::ParamOverrides::new(),
+            expressions: Default::default(),
         }
     }
 
@@ -675,8 +690,14 @@ impl Engine {
         self.states.get(&node)?.captured_level
     }
 
-    /// Current value of a parameter bound to a channel, as the last computation used it
-    /// (`None` if the parameter is not bound, or its channel is missing).
+    /// Error of the expression of the key `key` of a node at its last computation: the parameter
+    /// then keeps its entered value (it is also part of [`Engine::warning`]).
+    pub fn expression_error(&self, node: NodeId, key: &str) -> Option<&ExpressionError> {
+        self.expressions.error(node, key)
+    }
+
+    /// Current value of a parameter bound to a channel or computed by an expression, as the last computation used it
+    /// (`None` if the parameter is not driven, its channel is missing or its expression failed).
     pub fn bound_value(&self, node: NodeId, param: &str) -> Option<&ParamValue> {
         self.states.get(&node)?.resolved.get(param)
     }
@@ -917,6 +938,7 @@ impl Engine {
             .map(|(id, _)| *id)
             .collect();
         for id in to_remove {
+            self.expressions.forget(id);
             if let Some(e) = self.states.remove(&id)
                 && let Some(t) = e.texture
             {
@@ -958,6 +980,8 @@ impl Engine {
                     {
                         stack.push((id, Stage::Resolve));
                         stack.extend(node.bindings.values().map(|l| (l.source, Stage::Start)));
+                        let cited = node.expressions.values().flat_map(|e| e.source_ids());
+                        stack.extend(cited.filter(|s| graph.node(*s).is_some()).map(|s| (s, Stage::Start)));
                     }
                     continue;
                 }
@@ -969,14 +993,46 @@ impl Engine {
                     // A fade between presets gives its in-between values first; bindings override them.
                     let mut resolved: BTreeMap<String, ParamValue> = self.overrides.get(&id).cloned().unwrap_or_default();
                     let mut warnings: Vec<String> = Vec::new();
-                    // Keys are the parameters, or `param.r`... for one component of a colour. Components
-                    // come after the whole colour in key order, so they override it.
-                    for (key, l) in &node.bindings {
-                        let (param, component) = projekt_graph::split_binding_key(key);
-                        let Some(base) = node.params.get(param).cloned().or_else(|| {
-                            def.and_then(|k| k.param(param)).map(|p| p.default.clone())
-                        }) else {
+                    // Keys are the parameters, or `param.r`... for one component. Components come after the
+                    // whole parameter in key order, so they override it, whatever drives each key.
+                    self.expressions.prune(node);
+                    let mut drivers: Vec<(&String, Driver<'_>)> = node.bindings.iter().map(|(k, l)| (k, Driver::Binding(l))).collect();
+                    if !node.expressions.is_empty() {
+                        drivers.extend(node.expressions.iter().map(|(k, e)| (k, Driver::Expression(e))));
+                        drivers.sort_by_key(|(k, _)| *k);
+                    }
+                    let frame = expressions::Frame { time, ableton: self.ableton.as_ref(), ableton_changed };
+                    for (key, driver) in drivers {
+                        let (param, component) = match driver {
+                            Driver::Binding(_) => projekt_graph::split_binding_key(key),
+                            Driver::Expression(_) => projekt_graph::split_expression_key(key),
+                        };
+                        let pd = def.and_then(|k| k.param(param));
+                        let Some(base) = node.params.get(param).cloned().or_else(|| pd.map(|p| p.default.clone())) else {
                             continue;
+                        };
+                        let l = match driver {
+                            Driver::Binding(l) => l,
+                            Driver::Expression(e) => {
+                                // During a fade between presets, the entered value is the in-between one.
+                                let entered = self.overrides.get(&id).and_then(|o| o.get(param)).unwrap_or(&base);
+                                match self.expressions.value(graph, id, key, e, entered, pd, &mut self.states, frame) {
+                                    Ok(expressions::Computed::Whole(v)) => {
+                                        resolved.insert(param.to_string(), v);
+                                    }
+                                    Ok(expressions::Computed::Component(i, x)) => {
+                                        let v = resolved.entry(param.to_string()).or_insert(base);
+                                        match v {
+                                            ParamValue::Color(c) => c[i] = x,
+                                            ParamValue::Vec2(c) => c[i] = x,
+                                            ParamValue::Vec3(c) => c[i] = x,
+                                            _ => {}
+                                        }
+                                    }
+                                    Err(e) => warnings.push(projekt_i18n::t!("engine.expression.failed", param = key, message = e)),
+                                }
+                                continue;
+                            }
                         };
                         let channel = self
                             .states
@@ -984,23 +1040,20 @@ impl Engine {
                             .and_then(|e| e.channels.iter().find(|(n, _)| *n == l.channel))
                             .map(|(_, v)| *v);
                         match channel {
-                            Some(v) => {
-                                let pd = def.and_then(|k| k.param(param));
-                                match (component, &base) {
-                                    (Some(i), ParamValue::Color(c)) => {
-                                        let mut color = match resolved.get(param) {
-                                            Some(ParamValue::Color(done)) => *done,
-                                            _ => *c,
-                                        };
-                                        color[i] = finite(l.apply(v));
-                                        resolved.insert(param.to_string(), ParamValue::Color(color));
-                                    }
-                                    (None, _) => {
-                                        resolved.insert(param.to_string(), bound_value(&base, l.apply(v), pd));
-                                    }
-                                    (Some(_), _) => {}
+                            Some(v) => match (component, &base) {
+                                (Some(i), ParamValue::Color(c)) => {
+                                    let mut color = match resolved.get(param) {
+                                        Some(ParamValue::Color(done)) => *done,
+                                        _ => *c,
+                                    };
+                                    color[i] = finite(l.apply(v));
+                                    resolved.insert(param.to_string(), ParamValue::Color(color));
                                 }
-                            }
+                                (None, _) => {
+                                    resolved.insert(param.to_string(), bound_value(&base, l.apply(v), pd));
+                                }
+                                (Some(_), _) => {}
+                            },
                             None => warnings.push(projekt_i18n::t!(
                                 "engine.error.channel_not_found",
                                 param = param,
@@ -1196,6 +1249,11 @@ impl Engine {
                                 state.geometry = Some(g);
                                 state.image_valid = true;
                             }
+                            OpResult::GeometryWithError(g, message) => {
+                                state.geometry = Some(g);
+                                state.image_valid = true;
+                                state.error = Some(message);
+                            }
                             OpResult::Relay(port) => state.source = links.get(&port).copied(),
                             OpResult::Unchanged => changed = false,
                         }
@@ -1203,6 +1261,7 @@ impl Engine {
                     Err(message) => state.error = Some(message),
                 }
                 state.info = op.info();
+                state.table = op.table();
                 state.warning = merge_warnings(binding_warning, op.warning());
                 state.captured_level = op.captured_level();
                 state.extras = op.secondary_textures().into_iter().collect();
@@ -1330,6 +1389,12 @@ impl Engine {
         let t = self.node_texture(node).ok_or(EngineError::NoTexture(node))?;
         Ok(ImageRequest::submit(&self.device, &self.queue, t))
     }
+}
+
+/// What computes the value of a parameter key in place of the entered one.
+enum Driver<'a> {
+    Binding(&'a projekt_graph::Binding),
+    Expression(&'a projekt_graph::Expression),
 }
 
 /// Parameter value produced by a binding: `x` on all components (except the alpha of a

@@ -14,10 +14,12 @@ use egui::{
 use egui_snarl::ui::SnarlWidget;
 use projekt_engine::Engine;
 use projekt_graph::arrange;
-use projekt_graph::{Ableton, Command, CommentKind, Graph, NodeId, ParamDef, PathKind, ParamValue, PortType, registry, resolution};
+use projekt_graph::{ParamKind, Ableton, Command, CommentKind, Graph, NodeId, ParamDef, PathKind, ParamValue, PortType, registry, resolution};
 use projekt_link::{Control, LinkHandle, SLOTS};
 
 mod ui;
+#[cfg(test)]
+mod closing_tests;
 #[cfg(test)]
 mod ui_bench;
 
@@ -37,11 +39,12 @@ use crate::screens::{self, Screen};
 use crate::gui_test;
 use crate::gpu;
 use crate::binding;
+use crate::expression_field;
 use crate::mcp::{self, McpHost, Mcp};
 use crate::layout::Layout;
 use crate::preview_modes::{self, FirstImages, PERIOD_PREVIEWS, PreviewMode, PreviewSettings, Situation};
-use crate::master::{self, Effect, Remote};
-use crate::project::{Configuration, Project, save_document, put_scene};
+use crate::master::{self, Effect, Remote, SceneArrival, SceneRequest};
+use crate::project::{Configuration, DocumentSession, Project, SceneDraft, SceneDrafts, SessionCopy, put_scene, same_target, save_document, save_modified};
 use crate::recent::{self, Recent, RowAction};
 use crate::sync::{self, Mirror, apply};
 use crate::theme;
@@ -52,6 +55,9 @@ use projekt_i18n::Preference;
 use crate::view::{self, Search, View};
 
 const AUTOSAVE: Duration = Duration::from_secs(3);
+
+/// Age from which a temporary file of Projekt belongs to no running instance (a write lasts a moment).
+const STALE_TEMPORARY_AGE: Duration = Duration::from_secs(3600);
 /// Longest wait for the pointer position after files are dropped.
 const DROP_POINTER_WAIT: Duration = Duration::from_millis(300);
 
@@ -225,6 +231,16 @@ struct Dialog {
 enum Replacement {
     New,
     Open(PathBuf),
+    /// Closing the main window, hence the application.
+    Close,
+}
+
+/// Answer to the unsaved changes question.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Save,
+    Discard,
+    Cancel,
 }
 
 /// Window of an `output.screen` node (one per node).
@@ -330,6 +346,12 @@ pub struct App {
     last_evaluation: Instant,
     dialog: Option<Dialog>,
     confirmation: Option<Replacement>,
+    /// Why the save asked from the confirmation failed, shown in it.
+    confirmation_error: Option<String>,
+    /// The application closes: decided by the user, or restart after an update. No more question.
+    quitting: bool,
+    /// The user chose to close without saving: the draft of the scene goes too.
+    changes_discarded: bool,
     /// Updates: check, banner, installation.
     maj: crate::update::Controller,
     /// Language chosen in the menu (applied at the next start, see `crate::language`).
@@ -355,6 +377,8 @@ pub struct App {
     projectors: crate::projectors::ProjectorsDialog,
     /// Name being typed in the panel (node, text), applied on focus loss.
     renaming: Option<(NodeId, String)>,
+    /// Expressions being typed in the parameters panel.
+    expressions: expression_field::Drafts,
     /// Frame everything as soon as the editor is displayed (at launch, after a level change).
     frame_all: bool,
     /// Automatic framing in progress: editor area used and remaining frames. While the
@@ -373,9 +397,17 @@ pub struct App {
     ports_occupied: Vec<&'static str>,
     /// Master commands and session state (fade to black, loaded scene, message).
     remote: Remote,
-    /// Scene being read in the background: (number, file, expected result).
-    #[allow(clippy::type_complexity)]
-    loading_scene: Option<(u8, PathBuf, Receiver<Result<Graph, String>>)>,
+    /// Scene being read in the background.
+    loading_scene: Option<SceneRequest>,
+    /// Documents open now: what a late answer (scene read, file explorer) is checked against.
+    session: DocumentSession,
+    /// Automatic copy of the loaded scene, apart from the autosave of the main project.
+    scene_drafts: SceneDrafts,
+    last_scene_backup: Instant,
+    /// Drafts of a previous run offered to the user, the first one on screen.
+    scene_offers: Vec<SceneDraft>,
+    /// Session copies of ended runs offered at startup, the first one on screen.
+    session_offers: Vec<SessionCopy>,
     /// Audio diagnostic being built in the background, copied to the clipboard when it arrives.
     pending_audio_diagnostic: Option<Receiver<String>>,
     /// "Ableton" window (slots and scenes) open.
@@ -386,8 +418,9 @@ pub struct App {
     show_costs: bool,
     /// Ableton settings being edited in the window, applied by "Apply".
     ableton_edit: Option<Ableton>,
-    /// "Parcourir..." of a scene of the Ableton window: scene index and the explorer open.
-    ableton_browse: Option<(usize, Pending)>,
+    /// "Parcourir..." of a scene of the Ableton window: scene index, documents open at the time,
+    /// and the explorer open.
+    ableton_browse: Option<(usize, DocumentSession, Pending)>,
     /// Keyboard and mouse state read by the `channels.keyboard` and `channels.mouse` nodes.
     channel_input: crate::channels_input::ChannelInput,
     /// Audio input devices offered by the audio analysis panel, and their refresh.
@@ -421,13 +454,15 @@ pub struct App {
     transition: Option<bool>,
     /// Largest node id seen: a larger node is a new node (it takes the focus).
     max_id_known: u64,
-    /// "Browse..." dialog in progress: nodes and parameter that get the chosen path.
-    browse: Option<(Vec<NodeId>, String, Pending)>,
+    /// "Browse..." dialog in progress: nodes and parameter that get the chosen path, and documents
+    /// open at the time.
+    browse: Option<(Vec<NodeId>, String, DocumentSession, Pending)>,
     /// Dropped files waiting for the pointer position (none is known during the drag), and since
     /// when.
     pending_drop: Option<(Vec<PathBuf>, Instant)>,
-    /// System file explorer in progress for a project or a component file.
-    file_choice: Option<(FileChoice, Pending)>,
+    /// System file explorer in progress for a project or a component file, and documents open when
+    /// it was asked.
+    file_choice: Option<(FileChoice, DocumentSession, Pending)>,
     /// Test helpers: tree rows and "Up" button of the last frame.
     lines_tree: Vec<(NodeId, String, Rect)>,
     rect_up: Option<Rect>,
@@ -445,16 +480,62 @@ pub struct App {
     export_window: crate::export_window::ExportWindow,
 }
 
+/// Answer to the question about unsaved work left by an ended run.
+enum DraftAnswer {
+    Recover,
+    Discard,
+    Later,
+}
+
+/// Window of that question; `None` as long as it is not answered.
+fn draft_question(ctx: &egui::Context, id: &str, title: String, message: String, later_tooltip: String) -> Option<DraftAnswer> {
+    use projekt_i18n::t;
+    let mut answer = None;
+    let shown = theme::Floating::dialog(id, title).show(ctx, |ui| {
+        ui.add(egui::Label::new(message).wrap());
+        theme::window_actions(ui, |ui| {
+            if theme::button_primary(ui, true, &t!("dialog.scene_draft.recover")).clicked() {
+                answer = Some(DraftAnswer::Recover);
+            }
+            if ui.button(t!("dialog.scene_draft.discard")).clicked() {
+                answer = Some(DraftAnswer::Discard);
+            }
+            if ui.button(t!("dialog.scene_draft.later")).on_hover_text(later_tooltip).clicked() {
+                answer = Some(DraftAnswer::Later);
+            }
+        });
+    });
+    answer.or(shown.closed.then_some(DraftAnswer::Later))
+}
+
 impl App {
     fn new(rs: RenderState, path: Option<PathBuf>, mcp_active: bool, without_update: bool, ctx: egui::Context) -> Self {
-        let config = Configuration::standard();
+        Self::with_config(rs, Configuration::standard(), path, mcp_active, without_update, LinkHandle::start(), ctx)
+    }
+
+    /// The application on the configuration folder `config`, with the Projekt Link receiver `link`.
+    fn with_config(
+        rs: RenderState,
+        mut config: Configuration,
+        path: Option<PathBuf>,
+        mcp_active: bool,
+        without_update: bool,
+        link: std::io::Result<LinkHandle>,
+        ctx: egui::Context,
+    ) -> Self {
         let limit_frame_rate = config.limit_frame_rate();
         // Update check: background thread, never blocking (see `update`).
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
         maj.at_startup(without_update);
         let language_preference = Preference::load(config.folder());
         let mut warnings = vec![];
+        // Message about a recovered session with unsaved changes: always shown as a warning.
+        let recovery: Option<String>;
         let mut recent = config.recent();
+        // Before the session is read or written: another running instance may own it.
+        warnings.extend(config.claim_session());
+        // Temporary files left by a run that ended abruptly: nothing running writes them anymore.
+        config.remove_stale_temporary_files(STALE_TEMPORARY_AGE);
         let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
             Some((existed, Ok(p))) => {
                 // Opened from the command line: an existing file goes to the recent list too. A
@@ -465,6 +546,10 @@ impl App {
                         warnings.push(e);
                     }
                 }
+                // The previous session is kept before the autosave is rewritten, see `session_before`.
+                let (p, session) = config.session_before(p);
+                recovery = session.clone();
+                warnings.extend(session);
                 p
             }
             opening => {
@@ -472,13 +557,14 @@ impl App {
                     warnings.push(e);
                 }
                 let (p, warning) = config.load_session();
+                recovery = warning.clone().filter(|_| p.modified());
                 warnings.extend(warning);
                 p
             }
         };
         // Ports held by another Projekt instance: always shown in the status bar.
         let mut ports_occupied: Vec<&'static str> = vec![];
-        let (binding, binding_error) = match LinkHandle::start() {
+        let (binding, binding_error) = match link {
             Ok(l) => (Some(l), None),
             Err(e) => {
                 let text = master::message_error_binding(projekt_link::port_from_env(), &e);
@@ -509,7 +595,11 @@ impl App {
         file_dialogs::probe();
         let mut toasts = Toasts::default();
         for a in &warnings {
-            toasts.push(Level::guess(a), a.clone(), Instant::now());
+            let level = if recovery.as_ref() == Some(a) { Level::Warning } else { Level::guess(a) };
+            toasts.push(level, a.clone(), Instant::now());
+        }
+        if let Some(message) = config.take_unfinished_recordings() {
+            toasts.push(Level::Warning, message, Instant::now());
         }
         let mep = config.layout();
         let engine = Engine::new(rs.device.clone(), rs.queue.clone());
@@ -523,6 +613,10 @@ impl App {
             .unwrap_or_default();
         let mut panels = crate::panels::PanelsWindow::default();
         let performance = crate::performance_view::PerformanceView::restore(config.performance_view(), &mut panels);
+        let scene_drafts = SceneDrafts::new(&config);
+        let scene_offers = scene_drafts.find(project.path.as_deref(), None);
+        // The visual bench is never asked anything.
+        let session_offers = if crate::gui_test::enabled() { vec![] } else { config.session_copies() };
         Self {
             adapter: format!("{} ({:?})", info.name, info.backend),
             midi_learn: Default::default(),
@@ -591,6 +685,9 @@ impl App {
             last_evaluation: Instant::now(),
             dialog: None,
             confirmation: None,
+            confirmation_error: None,
+            quitting: false,
+            changes_discarded: false,
             maj,
             language_preference,
             maj_confirmation: false,
@@ -607,6 +704,7 @@ impl App {
             component_dialog: None,
             projectors: Default::default(),
             renaming: None,
+            expressions: Default::default(),
             frame_all: true,
             framing_auto: None,
             last_backup: Instant::now(),
@@ -616,6 +714,11 @@ impl App {
             ports_occupied,
             remote: Remote::default(),
             loading_scene: None,
+            session: DocumentSession::default(),
+            scene_drafts,
+            last_scene_backup: Instant::now(),
+            scene_offers,
+            session_offers,
             pending_audio_diagnostic: None,
             window_ableton: false,
             window_performance: false,
@@ -660,6 +763,80 @@ impl App {
             Some(p) => p.write_autosave(config),
             None => self.project.write_autosave(config),
         }
+    }
+
+    /// Keeps the draft of the loaded scene in step with it: removed once there is nothing left to
+    /// save, written at the pace of the autosave, or at once if `now`.
+    fn back_up_scene(&mut self, now: bool) {
+        let scene = self.main.is_some().then_some(&self.project);
+        let main = self.main.as_ref().and_then(|p| p.path.as_deref());
+        let write = now || self.last_scene_backup.elapsed() > AUTOSAVE;
+        if write {
+            self.last_scene_backup = Instant::now();
+        }
+        match self.scene_drafts.follow(scene, main, write) {
+            Ok(Some(notice)) => self.notify(Level::Warning, notice),
+            Ok(None) => {}
+            Err(e) => self.report(e),
+        }
+    }
+
+    /// Commits the typing in progress to the graph: code windows (docked or detached), node name,
+    /// note or frame window (left open). Before every decision that depends on what is unsaved,
+    /// never on every frame.
+    fn commit_typing(&mut self) {
+        self.send_code(true);
+        if let Err(e) = sync::commit_name(&mut self.project.history, &mut self.renaming) {
+            self.report(e);
+        }
+        if let Err(e) = self.comments.commit(&mut self.project.history) {
+            self.report(e);
+        }
+        self.expressions.commit(&mut self.project.history);
+    }
+
+    /// The main window is asked to close (its button, Ctrl+Q): with unsaved changes it stays open
+    /// and the question is asked. Never held back once the closing is decided (answer given,
+    /// restart after an update).
+    fn intercept_close(&mut self, ctx: &egui::Context) {
+        if self.quitting || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        self.commit_typing();
+        if !self.modified_open() {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // The question is only drawn in a visible window.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        // A question already on screen stays, with the action it is about.
+        if self.confirmation.is_none() {
+            self.ask_confirmation(Replacement::Close, None);
+        }
+    }
+
+    /// Shows the unsaved changes question before `r`; `error`: why the save just failed.
+    fn ask_confirmation(&mut self, r: Replacement, error: Option<String>) {
+        self.confirmation = Some(r);
+        self.confirmation_error = error;
+    }
+
+    /// Open documents with unsaved changes, as named in the question.
+    fn unsaved_documents(&self) -> Vec<String> {
+        use projekt_i18n::t;
+        let name = |p: &Project| match p.path.as_deref().and_then(Path::file_name) {
+            Some(n) => n.to_string_lossy().into_owned(),
+            None => t!("dialog.unsaved.untitled"),
+        };
+        let mut names = vec![];
+        if self.main().modified() {
+            names.push(t!("dialog.unsaved.project", name = name(self.main())));
+        }
+        if self.main.is_some() && self.project.modified() {
+            names.push(t!("dialog.unsaved.scene", name = name(&self.project)));
+        }
+        names
     }
 
     /// "Language" submenu: system language or one of the catalog, each written in its own.
@@ -935,7 +1112,18 @@ impl App {
         self.main = None;
         self.project = project;
         self.reset_document();
+        self.project_replaced();
+    }
+
+    /// The main project was just replaced: what was asked for the previous one (scene being read,
+    /// file explorer, scene table being edited) and the loaded scene are no longer about it.
+    fn project_replaced(&mut self) {
+        self.session.replace_project();
+        self.ableton_edit = None;
+        self.remote.unload();
         let _ = self.back_up_auto();
+        self.back_up_scene(false);
+        self.scene_offers = self.scene_drafts.find(self.project.path.as_deref(), None);
     }
 
     /// Closes the code windows, committing their pending typing to the current document first:
@@ -976,6 +1164,11 @@ impl App {
         self.max_id_known = u64::MAX;
         self.curves = ChannelHistory::default();
         self.comments = CommentsState::default();
+        // Typed path windows and name field: about the previous document (opening is about none).
+        self.dialog.take_if(|d| !d.open);
+        self.component_dialog = None;
+        self.renaming = None;
+        self.expressions = Default::default();
     }
 
     /// Performs the project replacement.
@@ -991,15 +1184,17 @@ impl App {
                 }
                 Err(e) => self.report(e),
             },
+            // The window closes at the end of the frame, see `ui`.
+            Replacement::Close => self.quitting = true,
         }
     }
 
-    /// Sends the pending code, then replaces the project, or asks for confirmation if it has
+    /// Commits the pending typing, then replaces the project, or asks for confirmation if it has
     /// unsaved changes (autosave is then left untouched).
     fn request_replacement(&mut self, r: Replacement) {
-        self.send_code(true);
+        self.commit_typing();
         if self.modified_open() {
-            self.confirmation = Some(r);
+            self.ask_confirmation(r, None);
         } else {
             self.replace(r);
         }
@@ -1009,6 +1204,10 @@ impl App {
     /// Ableton snapshot (every frame).
     fn sync_ableton(&mut self) {
         let controls = self.binding.as_ref().map(LinkHandle::drain_controls).unwrap_or_default();
+        // A scene replaces the document: what was typed a moment ago counts as unsaved.
+        if controls.iter().any(|c| matches!(c, Control::Scene(n) if *n != 0)) {
+            self.commit_typing();
+        }
         let effects: Vec<Effect> = {
             // Scene table and folder: those of the main project, even during a scene.
             let modified = self.modified_open();
@@ -1050,14 +1249,15 @@ impl App {
             Effect::Scene { number, path } => {
                 // Reading happens in the background: rendering continues meanwhile.
                 let rx = master::read_scene(path.clone());
-                self.loading_scene = Some((number, path, rx));
+                self.loading_scene = Some(SceneRequest::new(number, path, self.session, rx));
             }
         }
     }
 
     /// Handles the pending MCP server requests, on this thread, before the frame evaluation:
     /// they go through `History` like a user gesture. Code typed but not yet sent (typing
-    /// delay) is sent first, without forcing the send on every frame.
+    /// delay) is sent first, without forcing the send on every frame: the tools that save or
+    /// replace the project force it themselves (see `McpHost`).
     /// `time`: instant of the current frame, the same as the frame evaluation's.
     fn process_mcp(&mut self, time: f32) -> usize {
         if self.mcp.is_none() {
@@ -1076,6 +1276,8 @@ impl App {
                 project_replaces: false,
                 settings: Some(&mut self.settings),
                 code_windows: Some(&mut self.code_windows),
+                renaming: Some(&mut self.renaming),
+                comments: Some(&mut self.comments),
                 frame_times: Some(&self.frame_times),
                 cues: Some(&mut self.cues),
             };
@@ -1089,39 +1291,140 @@ impl App {
         // engine, which `McpHost::open` has already replaced.
         if replaces.0 {
             self.reset_editor();
-            let _ = self.back_up_auto();
+            self.project_replaced();
+        }
+        // Also while the window is hidden: the draft of a scene just saved goes away.
+        if replaces.1 > 0 {
+            self.back_up_scene(false);
         }
         replaces.1
     }
 
     /// Applies the scene read in the background, as soon as it is ready.
     fn receive_scene(&mut self) {
-        let Some((number, path, rx)) = self.loading_scene.take() else { return };
-        match rx.try_recv() {
-            Ok(Ok(graph)) => self.apply_scene(number, path, graph),
-            Ok(Err(e)) => self.remote.report(projekt_i18n::t!("toast.scene.error", number = number, e = e)),
-            Err(TryRecvError::Empty) => self.loading_scene = Some((number, path, rx)),
-            Err(TryRecvError::Disconnected) => self.remote.report(projekt_i18n::t!("toast.scene.interrupted", number = number)),
+        let Some(request) = self.loading_scene.take() else { return };
+        let number = request.number;
+        match request.poll(self.session) {
+            SceneArrival::Ready(graph) => self.apply_scene(number, request.path, graph),
+            SceneArrival::Failed(e) => self.remote.report(projekt_i18n::t!("toast.scene.error", number = number, e = e)),
+            SceneArrival::Waiting => self.loading_scene = Some(request),
+            SceneArrival::Interrupted => self.remote.report(projekt_i18n::t!("toast.scene.interrupted", number = number)),
+            SceneArrival::Stale => {}
         }
     }
 
     /// The scene replaces the displayed graph; the main project is set aside (see
     /// [`put_scene`]) and keeps its scene table, its slot names and its autosave.
     fn apply_scene(&mut self, number: u8, path: PathBuf, graph: Graph) {
-        self.max_id_known = u64::MAX;
-        self.fixed = None;
-        // A project modified during the read is not replaced.
+        // A project modified during the read, typing included, is not replaced.
+        self.commit_typing();
         if self.modified_open() {
             self.remote.report(projekt_i18n::t!("toast.scene.refused_modified", number = number));
             return;
         }
-        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let offers = self.scene_drafts.find(None, Some(&path));
+        self.display_scene(Some(number), Project::from_graph(graph, Some(path)));
+        self.scene_offers = offers;
+    }
+
+    /// Puts `scene` in the editor; `number`: its place in the scene table, if it has one.
+    fn display_scene(&mut self, number: Option<u8>, scene: Project) {
+        let name = scene.path.as_deref().and_then(Path::file_stem).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.close_code_windows();
-        put_scene(&mut self.project, &mut self.main, graph, path);
+        put_scene(&mut self.project, &mut self.main, scene);
+        self.session.replace_document();
         self.reset_document();
         let _ = self.back_up_auto();
-        self.remote.load(number, &name);
+        match number {
+            Some(n) => self.remote.load(n, &name),
+            None => self.remote.unload(),
+        }
         self.frame_all = true;
+    }
+
+    /// Number of the scene file `path` in the scene table of the main project.
+    fn scene_number(&self, path: &Path) -> Option<u8> {
+        let folder = self.scene_folder()?;
+        let scenes = &self.main().history.graph().ableton().scenes;
+        let i = scenes.iter().position(|s| !s.trim().is_empty() && same_target(&folder.join(s), path))?;
+        u8::try_from(i + 1).ok()
+    }
+
+    /// Puts the first offered draft back in the editor, as unsaved changes of its scene. Refused if
+    /// the scene on screen has unsaved changes: it would be lost (the main project is set aside).
+    fn recover_scene(&mut self) {
+        self.commit_typing();
+        if self.main.is_some() && self.project.modified() {
+            self.notify(Level::Warning, projekt_i18n::t!("dialog.scene_draft.save_first"));
+            return;
+        }
+        if self.scene_offers.is_empty() {
+            return;
+        }
+        // The other drafts stay on disk: offered again when their project or their scene opens.
+        let draft = std::mem::take(&mut self.scene_offers).swap_remove(0);
+        self.display_scene(self.scene_number(&draft.scene), draft.project());
+        // The scene that was on screen had nothing left to save.
+        self.scene_drafts.abandon();
+        self.scene_drafts.adopt(&draft);
+    }
+
+    /// Opens the first offered session copy as a modified project. Refused if an open document has
+    /// unsaved changes: they would be lost. The copy goes only once its work is in the automatic
+    /// copy of this instance.
+    fn recover_session(&mut self) {
+        self.commit_typing();
+        if self.modified_open() {
+            self.notify(Level::Warning, projekt_i18n::t!("dialog.session_copy.save_first"));
+            return;
+        }
+        if self.session_offers.is_empty() {
+            return;
+        }
+        // The other copies stay on disk: offered again at the next start.
+        let copy = std::mem::take(&mut self.session_offers).swap_remove(0);
+        self.replace_project(copy.project());
+        crate::journal::project_opened(copy.path.as_deref());
+        match self.back_up_auto() {
+            Ok(()) => self.config.settle_session_copy(&copy),
+            Err(e) => self.report(e),
+        }
+    }
+
+    /// Question about the work left by a run that ended before saving it: a whole session first
+    /// (recovering it replaces the project), then the scenes of the project.
+    fn window_drafts(&mut self, ctx: &egui::Context) {
+        use projekt_i18n::t;
+        // One question at a time, and none over a set being played.
+        if self.confirmation.is_some() || self.performance.active {
+            return;
+        }
+        if let Some(copy) = self.session_offers.first() {
+            let message = match &copy.path {
+                Some(path) => t!("dialog.session_copy.message", path = path.display()),
+                None => t!("dialog.session_copy.message_untitled"),
+            };
+            match draft_question(ctx, "session-copy", t!("dialog.session_copy.title"), message, t!("dialog.session_copy.later_tooltip")) {
+                Some(DraftAnswer::Recover) => self.recover_session(),
+                Some(DraftAnswer::Discard) => {
+                    let copy = self.session_offers.remove(0);
+                    self.config.settle_session_copy(&copy);
+                }
+                Some(DraftAnswer::Later) => self.session_offers.clear(),
+                None => {}
+            }
+        } else if let Some(draft) = self.scene_offers.first() {
+            let message = t!("dialog.scene_draft.message", path = draft.scene.display());
+            match draft_question(ctx, "scene-draft", t!("dialog.scene_draft.title"), message, t!("dialog.scene_draft.later_tooltip")) {
+                Some(DraftAnswer::Recover) => self.recover_scene(),
+                Some(DraftAnswer::Discard) => {
+                    let draft = self.scene_offers.remove(0);
+                    self.scene_drafts.discard(&draft);
+                }
+                Some(DraftAnswer::Later) => self.scene_offers.clear(),
+                None => {}
+            }
+        }
     }
 
     /// Ableton state in the tool bar, after the transport source: a dot and one or two words, the
@@ -1331,6 +1634,7 @@ impl App {
         }
         if let Some(n) = load {
             // Same path as the Master command (scene refused if the project is modified).
+            self.commit_typing();
             let modified = self.modified_open();
             let folder = self.main().path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             let table = self.main().history.graph().ableton().clone();
@@ -1340,42 +1644,70 @@ impl App {
         }
     }
 
+    /// Unsaved changes question, before New, Open or the closing of the window.
     fn window_confirmation(&mut self, ctx: &egui::Context) {
-        if self.confirmation.is_none() {
-            return;
-        }
-        let (mut save, mut discard, mut undo) = (false, false, false);
-        let shown = theme::Floating::dialog("unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
-            ui.add(egui::Label::new(projekt_i18n::t!("dialog.unsaved.message")).wrap());
+        use projekt_i18n::t;
+        let Some(pending) = &self.confirmation else { return };
+        let message = match pending {
+            Replacement::Close => t!("dialog.unsaved.close_message"),
+            Replacement::New | Replacement::Open(_) => t!("dialog.unsaved.message"),
+        };
+        let documents = self.unsaved_documents();
+        let mut answer = None;
+        let shown = theme::Floating::dialog("unsaved", t!("dialog.unsaved.title")).show(ctx, |ui| {
+            ui.add(egui::Label::new(message).wrap());
+            for name in &documents {
+                ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
+            }
+            if let Some(e) = &self.confirmation_error {
+                ui.add(egui::Label::new(RichText::new(e).color(theme::ERROR_TEXT)).wrap());
+            }
             theme::window_actions(ui, |ui| {
-                save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.unsaved.save")).clicked();
-                discard = ui.button(projekt_i18n::t!("dialog.unsaved.discard")).clicked();
-                undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
+                if theme::button_primary(ui, true, &t!("dialog.unsaved.save")).clicked() {
+                    answer = Some(Answer::Save);
+                }
+                if ui.button(t!("dialog.unsaved.discard")).clicked() {
+                    answer = Some(Answer::Discard);
+                }
+                if ui.button(t!("dialog.cancel")).clicked() {
+                    answer = Some(Answer::Cancel);
+                }
             });
         });
-        undo |= shown.closed;
-        if save {
-            match self.project.path.clone() {
-                Some(c) => {
-                    self.save(&c);
-                    if !self.modified_open() {
-                        let r = self.confirmation.take().expect("pending confirmation");
-                        self.replace(r);
-                    }
-                }
-                None => {
-                    // No file yet: "Save as", then the pending action
-                    // (New or Open) resumes if the save succeeds.
-                    let r = self.confirmation.take();
-                    self.ask_save_project(r);
+        if let Some(a) = answer.or(shown.closed.then_some(Answer::Cancel)) {
+            self.answer_confirmation(a);
+        }
+    }
+
+    fn answer_confirmation(&mut self, answer: Answer) {
+        let Some(r) = self.confirmation.take() else { return };
+        self.confirmation_error = None;
+        match answer {
+            // No file yet: "Save as", then the pending action resumes if the save succeeds.
+            Answer::Save if self.project.path.is_none() => self.ask_save_project(Some(r)),
+            Answer::Save => {
+                // An agent, or a code window, may have written since the question was asked.
+                self.commit_typing();
+                match self.save_open_documents() {
+                    Ok(()) => self.replace(r),
+                    Err(e) => self.ask_confirmation(r, Some(e)),
                 }
             }
-        } else if discard {
-            let r = self.confirmation.take().expect("pending confirmation");
-            self.replace(r);
-        } else if undo {
-            self.confirmation = None;
+            Answer::Discard => {
+                self.changes_discarded = matches!(r, Replacement::Close);
+                self.replace(r);
+            }
+            Answer::Cancel => {}
         }
+    }
+
+    /// Saves the main project and the scene, each into its own file, if they are modified.
+    fn save_open_documents(&mut self) -> Result<(), String> {
+        for path in save_modified(&mut self.project, &mut self.main)? {
+            self.remember_recent(&path);
+            self.report(projekt_i18n::t!("toast.project.saved", path = path.display()));
+        }
+        Ok(())
     }
 
     // ----------------------------------------------------------- updates
@@ -1410,14 +1742,19 @@ impl App {
     fn restart_after_install(&mut self, ctx: &egui::Context) {
         let Some(folder) = self.maj.folder_app().map(Path::to_path_buf) else { return };
         let exe = folder.join(crate::update::install::name_executable());
+        // Typing done during the install is an unsaved change too.
+        self.commit_typing();
         let project = if self.modified_open() { None } else { self.main().path.clone() };
         crate::update::request_restart(crate::update::restart_program(&folder, &exe), project);
+        // Already answered before the install: the closing asks nothing. A scene left unsaved comes
+        // back through its draft.
+        self.quitting = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
     /// "Install and restart": offers to save first if the project is modified.
     fn request_install(&mut self) {
-        self.send_code(true);
+        self.commit_typing();
         if self.modified_open() {
             self.maj_confirmation = true;
         } else {
@@ -1528,11 +1865,14 @@ impl App {
         undo |= shown.closed;
         if save {
             match self.project.path.clone() {
-                Some(c) => {
-                    self.save(&c);
-                    if !self.modified_open() {
-                        self.maj_confirmation = false;
-                        self.launch_install();
+                Some(_) => {
+                    self.commit_typing();
+                    match self.save_open_documents() {
+                        Ok(()) => {
+                            self.maj_confirmation = false;
+                            self.launch_install();
+                        }
+                        Err(e) => self.report(e),
                     }
                 }
                 None => {
@@ -1566,7 +1906,9 @@ impl App {
             }
             Act::Open => self.ask_open_project(),
             Act::Save => match self.project.path.clone() {
-                Some(c) => self.save(&c),
+                Some(c) => {
+                    let _ = self.save(&c);
+                }
                 None => self.run(ctx, Act::SaveUnder),
             },
             Act::ExportVideo => {
@@ -1668,15 +2010,20 @@ impl App {
         }
     }
 
-    fn save(&mut self, path: &std::path::Path) {
-        self.send_code(true);
+    /// Saves the displayed document to `path`. The error, already reported, is returned.
+    fn save(&mut self, path: &std::path::Path) -> Result<(), String> {
+        self.commit_typing();
         // The main project modified during a scene is saved into its own file.
         match save_document(&mut self.project, &mut self.main, Some(path)) {
             Ok(c) => {
                 self.remember_recent(&c);
                 self.report(projekt_i18n::t!("toast.project.saved", path = c.display()));
+                Ok(())
             }
-            Err(e) => self.report(e),
+            Err(e) => {
+                self.report(e.clone());
+                Err(e)
+            }
         }
     }
 
@@ -1695,11 +2042,11 @@ impl App {
 
     /// Saves to `path`, then resumes the action that was waiting for the save.
     fn save_then(&mut self, path: &std::path::Path, then: Option<Replacement>) {
-        self.save(path);
+        let error = self.save(path).err();
         if let Some(r) = then {
             if self.modified_open() {
-                // Save failed (message already shown): the question is asked again.
-                self.confirmation = Some(r);
+                // Save failed: the question is asked again, with the error.
+                self.ask_confirmation(r, error);
             } else {
                 self.replace(r);
             }
@@ -1727,13 +2074,15 @@ impl App {
             return;
         }
         let request = project_request(projekt_i18n::t!("dialog.project.open_title")).directory(self.dialog_directory());
-        self.file_choice = Some((FileChoice::OpenProject, file_dialogs::open_file(request)));
+        self.file_choice = Some((FileChoice::OpenProject, self.session, file_dialogs::open_file(request)));
     }
 
     fn ask_save_project(&mut self, then: Option<Replacement>) {
         if self.file_choice_pending() {
             // The confirmation stays on screen rather than losing the pending action.
-            self.confirmation = then;
+            if let Some(r) = then {
+                self.ask_confirmation(r, None);
+            }
             return;
         }
         let name = self
@@ -1746,7 +2095,7 @@ impl App {
             .directory(self.dialog_directory())
             .file_name(name)
             .extension(PROJECT_EXTENSION);
-        self.file_choice = Some((FileChoice::SaveProject { then }, file_dialogs::save_file(request)));
+        self.file_choice = Some((FileChoice::SaveProject { then }, self.session, file_dialogs::save_file(request)));
     }
 
     fn ask_export_component(&mut self, c: NodeId) {
@@ -1758,7 +2107,7 @@ impl App {
             .directory(self.dialog_directory())
             .file_name(format!("{}.{}", library::name_of_file(&name), projekt_graph::component::EXTENSION))
             .extension(projekt_graph::component::EXTENSION);
-        self.file_choice = Some((FileChoice::ExportComponent(c), file_dialogs::save_file(request)));
+        self.file_choice = Some((FileChoice::ExportComponent(c), self.session, file_dialogs::save_file(request)));
     }
 
     /// Imports start in the library folder, if it exists.
@@ -1768,7 +2117,7 @@ impl App {
         }
         let directory = Some(self.config.components()).filter(|d| d.is_dir()).or_else(|| self.dialog_directory());
         let request = component_request(projekt_i18n::t!("dialog.component.import_title")).directory(directory);
-        self.file_choice = Some((FileChoice::ImportComponent, file_dialogs::open_file(request)));
+        self.file_choice = Some((FileChoice::ImportComponent, self.session, file_dialogs::open_file(request)));
     }
 
     /// "Browse..." of a typed path window: explorer starting from the typed path.
@@ -1791,14 +2140,21 @@ impl App {
         } else {
             file_dialogs::open_file(request)
         };
-        self.file_choice = Some((choice, pending));
+        self.file_choice = Some((choice, self.session, pending));
     }
 
     /// Applies the answer of the file explorer (every frame). Without an explorer, falls back to
     /// the window where the path is typed.
     fn receive_file_choice(&mut self) {
-        let Some(outcome) = self.file_choice.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
-        let Some((choice, _)) = self.file_choice.take() else { return };
+        let Some(outcome) = self.file_choice.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
+        let Some((choice, session, _)) = self.file_choice.take() else { return };
+        // Asked for a document replaced since. Opening a project is about none: still valid.
+        if session != self.session && !matches!(choice, FileChoice::OpenProject) {
+            return match choice {
+                FileChoice::SaveProject { then: Some(r) } => self.report_stale_save(&r),
+                _ => self.report_stale_choice(&outcome),
+            };
+        }
         match outcome {
             Outcome::Chosen(path) => match choice {
                 FileChoice::OpenProject => self.request_replacement(Replacement::Open(path)),
@@ -1817,14 +2173,39 @@ impl App {
                 }
             },
             Outcome::Cancelled => {
-                if matches!(choice, FileChoice::SaveProject { then: Some(_) }) {
-                    self.report(projekt_i18n::t!("toast.project.save_cancelled"));
+                if let FileChoice::SaveProject { then: Some(r) } = choice {
+                    self.report_save_cancelled(&r);
                 }
             }
             Outcome::Unavailable => {
                 self.notify(Level::Warning, file_dialogs::unavailable_message());
                 self.type_path(choice);
             }
+        }
+    }
+
+    /// "Save as" given up: the action that was waiting for it does not happen.
+    fn report_save_cancelled(&mut self, waiting: &Replacement) {
+        self.report(match waiting {
+            Replacement::Close => projekt_i18n::t!("toast.project.close_cancelled"),
+            Replacement::New | Replacement::Open(_) => projekt_i18n::t!("toast.project.save_cancelled"),
+        });
+    }
+
+    /// "Save as" asked for a document that is no longer open, whatever the answer: nothing is
+    /// written and the action that was waiting for it does not happen.
+    fn report_stale_save(&mut self, waiting: &Replacement) {
+        self.notify(Level::Warning, match waiting {
+            Replacement::Close => projekt_i18n::t!("toast.file_dialog.stale_close"),
+            Replacement::New => projekt_i18n::t!("toast.file_dialog.stale_new"),
+            Replacement::Open(_) => projekt_i18n::t!("toast.file_dialog.stale_open"),
+        });
+    }
+
+    /// A path chosen for a document that is no longer open is not used, and the user is told.
+    fn report_stale_choice(&mut self, outcome: &Outcome) {
+        if matches!(outcome, Outcome::Chosen(_)) {
+            self.notify(Level::Warning, projekt_i18n::t!("toast.file_dialog.document_replaced"));
         }
     }
 
@@ -2835,8 +3216,9 @@ impl App {
         if let Some(i) = self.engine.info(n) {
             ui.add(egui::Label::new(egui::RichText::new(i).color(theme::TEXT_SOFT)).wrap());
         }
-        if let Some(a) = self.engine.warning(n) {
-            diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), a, theme::WARNING, theme::WARNING);
+        // The errors of the expressions are under their setting.
+        if let Some(a) = self.engine.warning(n).and_then(|a| expression_field::other_warnings(a, &node, &self.engine)) {
+            diagnostic(ui, &projekt_i18n::t!("panel.params.warning"), &a, theme::WARNING, theme::WARNING);
         }
         let mut errors: Vec<String> = Vec::new();
         let mut output_actions: Vec<Act> = Vec::new();
@@ -2848,11 +3230,13 @@ impl App {
             .and_then(|c| self.project.history.graph().node(c))
             .map(|c| c.exposed.iter().filter(|(_, e)| e.node == n).map(|(name, e)| (e.param.clone(), name.clone())).collect())
             .unwrap_or_default();
-        // The action column: the link to a channel when the node has a bindable setting, and
-        // the exposure when it sits in a component. Every setting reserves it, so that the value
-        // column lines up.
-        let link_column = def.params.iter().any(|p| !p.hidden && binding::is_bindable(p));
+        // The action column: what drives the setting (channel, expression) when the node has a
+        // setting that can be driven, and the exposure when it sits in a component. Every setting
+        // reserves it, so that the value column lines up.
+        let offers = |p: &ParamDef| binding::is_bindable(p) || offers_expression(def, p) || binding::has_expression(&node, &p.id);
+        let link_column = def.params.iter().any(|p| !p.hidden && offers(p));
         let count = usize::from(link_column) + usize::from(parent.is_some());
+        let sources = self.expressions.concerns(n).then(|| expression_field::sources(self.project.history.graph(), &self.engine, n)).unwrap_or_default();
         theme::scroll_list(ui, ("params", n.0), |ui| {
             let fixed = node.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
@@ -2867,7 +3251,7 @@ impl App {
                 if params.is_empty() {
                     continue;
                 }
-                theme::section(ui, ui.make_persistent_id(("group", n.0, group)), &group_title(group), group != "resolution", |ui| {
+                theme::section(ui, ui.make_persistent_id(("group", n.0, group)), &group_title(group), group != "resolution" || params.iter().any(|p| binding::has_expression(&node, &p.id)), |ui| {
                 for p in params {
                     if p.id == resolution::PARAM_RESOLUTION
                         && let Some((l, h)) = self.engine.size(n)
@@ -2897,7 +3281,7 @@ impl App {
                         self.editor_code(ui, n, language);
                         continue;
                     }
-                    if node.kind == "output.screen" && p.id == "screen" {
+                    if node.kind == "output.screen" && p.id == "screen" && !binding::has_expression(&node, &p.id) {
                         label_param(ui, &p.label, false, ui.available_width());
                         let screens = &self.screens;
                         let screen = self.screen_of(n);
@@ -2923,7 +3307,7 @@ impl App {
                         ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
-                    if node.kind == "texture.feedback" && p.id == "target" {
+                    if node.kind == "texture.feedback" && p.id == "target" && !binding::has_expression(&node, &p.id) {
                         let list: Vec<(NodeId, String)> = self
                             .project
                             .history
@@ -2957,11 +3341,15 @@ impl App {
                         ui.add_space(theme::PARAM_ROW_GAP);
                         continue;
                     }
-                    let bound = binding::is_bound(&node.bindings, &p.id);
+                    let bound = binding::is_driven(&node, &p.id);
                     let status_lines = binding::status_lines(self.project.history.graph(), n, p);
-                    let waiting = binding::waiting(&self.midi_learn, &node.bindings, n, p);
+                    let waiting = binding::waiting(&self.midi_learn, &node, n, p);
                     let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &status_lines, waiting);
                     let bindable = binding::is_bindable(p);
+                    let offered = offers(p);
+                    let expressible = expression_field::accepts(def, p);
+                    let mut typing = ExpressionTyping::new(self.project.history.graph(), &self.engine, &self.expressions, n, p, &current);
+                    let mut edit = None;
                     let exposed = exposes.get(&p.id).cloned();
                     let audio_source = node.kind == "audio.analysis" && p.id == "device";
                     let ableton = if audio_source {
@@ -2972,10 +3360,10 @@ impl App {
                     let (history, engine, learn, gesture) = (&mut self.project.history, &self.engine, &mut self.midi_learn, self.gesture);
                     let mut draw_actions = |ui: &mut egui::Ui| {
                         if link_column {
-                            if bindable {
-                                if let Some(e) = binding::action(ui, history, engine, n, p, gesture, learn) {
-                                    errors.push(e);
-                                }
+                            if offered {
+                                let done = binding::action(ui, history, engine, n, p, expressible, gesture, learn);
+                                errors.extend(done.error);
+                                edit = done.edit.or(edit.take());
                             } else {
                                 theme::param_action_slot(ui);
                             }
@@ -2999,7 +3387,10 @@ impl App {
                         }
                     };
                     let mut actions = Actions { count, draw: &mut draw_actions };
-                    let new = if audio_source {
+                    let new = if let Some(whole) = typing.whole.clone() {
+                        ui.push_id((n.0, &p.id), |ui| typing.whole_row(ui, &mut self.expressions, p, &whole, &sources, &mut actions, &mut status));
+                        None
+                    } else if audio_source {
                         let current = match &current {
                             ParamValue::Text(t) => t.clone(),
                             _ => String::new(),
@@ -3077,12 +3468,18 @@ impl App {
                     } else {
                         let mut request = false;
                         // Its own ids: the text being typed in a field never moves to another node.
-                        let r = ui.push_id((n.0, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
+                        let shown = typing.shown(p, &current).clone();
+                        let mut row = Row { enabled: !bound || typing.partial(p), actions: &mut actions, status: &mut status, browse: &mut request, typing: Some((&mut typing, &mut self.expressions, &sources)) };
+                        let r = ui.push_id((n.0, &p.id), |ui| widget_param(ui, p, &shown, &mut row)).inner;
                         if request && let Some(kind) = &p.path {
                             browse = Some((p.id.clone(), kind.clone()));
                         }
                         r
                     };
+                    if let Some((key, text)) = edit {
+                        self.expressions.open(ui.ctx(), n, &key, text, false);
+                    }
+                    typing.finish(ui.ctx(), &mut self.expressions, &mut self.project.history, n, p, expressible);
                     if let Some(mut new) = new {
                         relativize_value(p, &mut new, self.engine.project_folder());
                         if let Err(e) = sync::set_param(&mut self.project.history, n, &p.id, new, self.gesture) {
@@ -3206,7 +3603,8 @@ impl App {
                                     [(key, _)] => Some(key.clone()),
                                     _ => None,
                                 };
-                                self.channel_menu = Some(ChannelMenu { node: row.node, keys, key, source: drag.node, channels, pos });
+                                let channel = key.as_ref().and(channels.first()).filter(|_| channels.len() == 1).cloned();
+                                self.channel_menu = Some(ChannelMenu { node: row.node, keys, key, source: drag.node, channels, channel, pos });
                             }
                             Err(e) => self.report(e),
                         }
@@ -3215,10 +3613,13 @@ impl App {
             }
         }
         let Some(menu) = self.channel_menu.clone() else { return };
-        let mut key = menu.key.clone();
-        let mut chosen = None;
-        let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+        let (mut key, mut channel) = (menu.key.clone(), menu.channel.clone());
+        // An expression is never replaced without asking: once the key and the channel are known,
+        // the menu shows what would be lost.
+        let expression_of = |key: &Option<String>| self.project.history.graph().node(menu.node)?.expressions.get(key.as_ref()?).map(|e| e.text.clone());
+        let (mut replace, mut cancel) = (false, false);
+        let area = egui::Area::new(egui::Id::unique("channel-menu")).order(egui::Order::Foreground).fixed_pos(menu.pos).constrain_to(theme::work_area(ctx)).show(ctx, |ui| {
+            theme::frame_popup().show(ui, |ui| {
                 if key.is_none() {
                     // First the component of a colour (R, G, B, A or all of them).
                     ui.weak(projekt_i18n::t!("binding.drop.choose_component"));
@@ -3226,33 +3627,41 @@ impl App {
                         if ui.button(label).clicked() {
                             key = Some(k.clone());
                             if let [only] = menu.channels.as_slice() {
-                                chosen = Some(only.clone());
+                                channel = Some(only.clone());
                             }
                         }
                     }
-                } else {
+                } else if channel.is_none() {
                     ui.weak(projekt_i18n::t!("binding.drop.choose"));
                     for c in &menu.channels {
                         if ui.button(c).clicked() {
-                            chosen = Some(c.clone());
+                            channel = Some(c.clone());
                         }
                     }
+                } else if let Some(text) = expression_of(&key) {
+                    ui.set_max_width(theme::BINDING_POPUP_WIDTH);
+                    ui.label(projekt_i18n::t!("expression.replace.question"));
+                    ui.add(egui::Label::new(egui::RichText::new(text).monospace().color(theme::MODULATION)).wrap());
+                    ui.horizontal(|ui| {
+                        cancel = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
+                        replace = ui.button(projekt_i18n::t!("expression.replace.confirm")).clicked();
+                    });
                 }
             });
         });
         let outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
         let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        let closing = chosen.is_some() || outside || escape;
-        if let (Some(channel), Some(key)) = (chosen, &key) {
-            let cmd = binding::bind_command(menu.node, key, menu.source, &channel);
+        let ready = channel.is_some() && key.is_some() && (replace || expression_of(&key).is_none());
+        if ready && let (Some(channel), Some(key)) = (&channel, &key) {
+            let cmd = binding::bind_command(menu.node, key, menu.source, channel);
             if let Err(e) = apply(&mut self.project.history, cmd, None) {
                 self.report(e);
             }
         }
-        if closing {
+        if ready || cancel || outside || escape {
             self.channel_menu = None;
         } else if let Some(m) = &mut self.channel_menu {
-            m.key = key;
+            (m.key, m.channel) = (key, channel);
         }
     }
 
@@ -3318,14 +3727,18 @@ impl App {
             }
             PathKind::Folder => file_dialogs::pick_folder(request),
         };
-        self.browse = Some((nodes, param.to_string(), pending));
+        self.browse = Some((nodes, param.to_string(), self.session, pending));
     }
 
     /// Applies the path chosen in the "Browse..." dialog (relative to the project if possible),
     /// as one history entry.
     fn receive_file_chosen(&mut self) {
-        let Some(outcome) = self.browse.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
-        let Some((nodes, param, _)) = self.browse.take() else { return };
+        let Some(outcome) = self.browse.as_ref().and_then(|(_, _, _, pending)| pending.poll()) else { return };
+        let Some((nodes, param, session, _)) = self.browse.take() else { return };
+        // The ids belong to a document replaced since.
+        if session != self.session {
+            return self.report_stale_choice(&outcome);
+        }
         let path = match outcome {
             Outcome::Chosen(path) => path,
             Outcome::Cancelled => return,
@@ -3357,15 +3770,19 @@ impl App {
         let request = Request::new(projekt_i18n::t!("file.dialog.choose"))
             .directory(file_dialogs::default_directory(self.main().path.as_deref(), dirs::document_dir()))
             .filter(projekt_i18n::t!("file.dialog.projects"), &[PROJECT_EXTENSION]);
-        self.ableton_browse = Some((i, file_dialogs::open_file(request)));
+        self.ableton_browse = Some((i, self.session, file_dialogs::open_file(request)));
     }
 
     /// Puts the scene chosen in the explorer in the Ableton window, as a path relative to the
     /// project folder; outside of it, nothing changes and a notification says why. The change is
     /// only saved by "Apply", like a typed path.
     fn receive_scene_chosen(&mut self) {
-        let Some(outcome) = self.ableton_browse.as_ref().and_then(|(_, pending)| pending.poll()) else { return };
-        let Some((i, _)) = self.ableton_browse.take() else { return };
+        let Some(outcome) = self.ableton_browse.as_ref().and_then(|(_, _, pending)| pending.poll()) else { return };
+        let Some((i, session, _)) = self.ableton_browse.take() else { return };
+        // The scene table is the one of the main project, whatever the scene on screen.
+        if !session.same_project(self.session) {
+            return self.report_stale_choice(&outcome);
+        }
         let path = match outcome {
             Outcome::Chosen(path) => path,
             Outcome::Cancelled => return,
@@ -3416,7 +3833,7 @@ impl App {
                     let value = |n: &projekt_graph::Node| n.params.get(&p.id).cloned().unwrap_or_else(|| p.default.clone());
                     let current = value(&nodes[0]);
                     let different = nodes.iter().any(|n| value(n) != current);
-                    let bound = nodes.iter().any(|n| binding::is_bound(&n.bindings, &p.id));
+                    let bound = nodes.iter().any(|n| binding::is_driven(n, &p.id));
                     let mut notes: Vec<String> = Vec::new();
                     if bound {
                         notes.push(projekt_i18n::t!("panel.params.multi.bound"));
@@ -3431,7 +3848,8 @@ impl App {
                     };
                     let mut request = false;
                     let mut actions = Actions { count: 0, draw: &mut no_action };
-                    let new = ui.push_id((ids, &p.id), |ui| widget_param(ui, p, &current, !bound, &mut actions, &mut status, &mut request)).inner;
+                    let mut row = Row { enabled: !bound, actions: &mut actions, status: &mut status, browse: &mut request, typing: None };
+                    let new = ui.push_id((ids, &p.id), |ui| widget_param(ui, p, &current, &mut row)).inner;
                     // The dialog offers what the first node accepts.
                     if request && let Some(kind) = &p.path {
                         browse = Some((p.id.clone(), kind.clone()));
@@ -3526,7 +3944,11 @@ impl App {
                 for (name, node, pd) in &exposes {
                     let Some(inner_node) = self.project.history.graph().node(*node) else { continue };
                     let current = inner_node.params.get(&pd.id).cloned().unwrap_or_else(|| pd.default.clone());
-                    let bound = binding::is_bound(&inner_node.bindings, &pd.id);
+                    let bound = binding::is_driven(inner_node, &pd.id);
+                    let expressible = registry().get(&inner_node.kind).is_some_and(|def| expression_field::accepts(def, pd));
+                    let graph = self.project.history.graph();
+                    let mut typing = ExpressionTyping::new(graph, &self.engine, &self.expressions, *node, pd, &current);
+                    let sources = if self.expressions.concerns(*node) { expression_field::sources(graph, &self.engine, *node) } else { Vec::new() };
                     let lines = binding::status_lines(self.project.history.graph(), *node, pd);
                     let mut status = |ui: &mut egui::Ui| binding::draw_status(ui, &lines, false);
                     let mut displayed = pd.clone();
@@ -3538,7 +3960,24 @@ impl App {
                     };
                     let mut row_actions = Actions { count: 1, draw: &mut draw };
                     let mut request = false;
-                    let new = ui.push_id((node.0, &pd.id), |ui| widget_param(ui, &displayed, &current, !bound, &mut row_actions, &mut status, &mut request)).inner;
+                    let new = ui
+                        .push_id((node.0, &pd.id), |ui| {
+                            if let Some(whole) = typing.whole.clone() {
+                                typing.whole_row(ui, &mut self.expressions, &displayed, &whole, &sources, &mut row_actions, &mut status);
+                                return None;
+                            }
+                            let shown = typing.shown(pd, &current).clone();
+                            let mut row = Row {
+                                enabled: !bound || typing.partial(pd),
+                                actions: &mut row_actions,
+                                status: &mut status,
+                                browse: &mut request,
+                                typing: Some((&mut typing, &mut self.expressions, &sources)),
+                            };
+                            widget_param(ui, &displayed, &shown, &mut row)
+                        })
+                        .inner;
+                    typing.finish(ui.ctx(), &mut self.expressions, &mut self.project.history, *node, pd, expressible);
                     if let Some(mut v) = new {
                         relativize_value(pd, &mut v, self.engine.project_folder());
                         if let Err(e) = sync::set(&mut self.project.history, *node, &pd.id, v, self.gesture) {
@@ -3692,8 +4131,8 @@ impl App {
             }
         } else if validate {
             self.validate_dialog();
-        } else if undo && self.dialog.take().is_some_and(|d| d.then.is_some()) {
-            self.report(projekt_i18n::t!("toast.project.save_cancelled"));
+        } else if undo && let Some(r) = self.dialog.take().and_then(|d| d.then) {
+            self.report_save_cancelled(&r);
         }
     }
 
@@ -4062,6 +4501,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let time = self.settings.clock.time(Instant::now());
         let handled = self.process_mcp(time);
+        self.intercept_close(ctx);
         // A snapshot is read back over the next frames: the loop keeps running until it is sent.
         if handled > 0 || self.mcp.as_ref().is_some_and(|m| m.bridge.waiting()) {
             ctx.request_repaint();
@@ -4074,13 +4514,16 @@ impl eframe::App for App {
         // MIDI Learn: the control that moved binds the setting waiting for it; "Forget MIDI" unbinds.
         // A control heard while the performance view is shown (learn armed before F10) is not bound.
         if let Some((heard, Some(target))) = self.midi_learn.poll() {
+            let replaced = self.project.history.graph().node(target.0).is_some_and(|n| n.expressions.contains_key(&target.1));
             let bound = if self.performance.learning_allowed() {
                 crate::midi_learn::finish(&mut self.project.history, &target, &heard)
             } else {
                 Err(projekt_i18n::t!("midi_learn.locked").to_string())
             };
-            if let Err(e) = bound {
-                self.report(e);
+            match bound {
+                Err(e) => self.report(e),
+                Ok(()) if replaced => self.notify(Level::Info, projekt_i18n::t!("midi_learn.replaced_expression")),
+                Ok(()) => {}
             }
         }
         if let Some((node, param)) = binding::take_forget(&ctx)
@@ -4206,7 +4649,7 @@ impl eframe::App for App {
                 }
                 if escape && self.search_tab.is_none() {
                     self.selection_manual.clear();
-                    let window = self.help || self.dialog.is_some() || self.confirmation.is_some() || self.component_dialog.is_some();
+                    let window = self.help || self.dialog.is_some() || self.confirmation.is_some() || self.component_dialog.is_some() || !self.scene_offers.is_empty() || !self.session_offers.is_empty();
                     if !window && self.level().is_some() {
                         self.up();
                     }
@@ -4423,6 +4866,7 @@ impl eframe::App for App {
         self.state_empty(&ctx);
         self.menu_fil(&ctx);
         self.channel_drop(&ctx);
+        self.expressions.settle(&mut self.project.history, ctx.cumulative_pass_nr());
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
@@ -4481,6 +4925,7 @@ impl eframe::App for App {
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
         self.window_confirmation(&ctx);
+        self.window_drafts(&ctx);
         self.window_update_notes(&ctx);
         self.window_update_confirmation(&ctx);
         for a in actions {
@@ -4508,12 +4953,22 @@ impl eframe::App for App {
         }
         self.toasts.show(&ctx);
 
+        // Live recordings whose node was deleted or whose project was replaced: their failures are
+        // reported here, once each.
+        for failure in projekt_video::export::take_abandoned_failures() {
+            self.report(failure);
+        }
+
         // Automatic save.
         if self.main().needs_autosave() && self.last_backup.elapsed() > AUTOSAVE {
             self.last_backup = Instant::now();
             if let Err(e) = self.back_up_auto() {
                 self.report(e);
             }
+        }
+        self.back_up_scene(false);
+        if self.quitting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
 
         if let Some(p) = self.profile.as_mut() {
@@ -4528,8 +4983,23 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self) {
-        self.send_code(true);
-        let _ = self.back_up_auto();
+        self.commit_typing();
+        if self.changes_discarded {
+            // "Do not save": the refused changes of the main project and of the scene stay out of
+            // the session copy, and the scene draft goes.
+            self.scene_drafts.abandon();
+            let document = self.main.as_ref().unwrap_or(&self.project);
+            let _ = document.write_discarded_autosave(&self.config);
+        } else {
+            let _ = self.back_up_auto();
+            self.back_up_scene(true);
+        }
+        if self.changes_discarded || !self.main().modified() {
+            self.config.remove_own_session_copy();
+        }
+        // The live recordings are closed here, and only here: see `finish_live`.
+        let unfinished = projekt_video::export::finish_live(crate::export_window::CLOSE_RECORDINGS);
+        self.config.remember_unfinished_recordings(&unfinished);
     }
 }
 
@@ -4659,7 +5129,7 @@ fn group_title(group: &str) -> String {
 fn group_of(kind: &str, p: &ParamDef) -> &'static str {
     if p.id == resolution::PARAM_RESOLUTION || p.id == resolution::PARAM_WIDTH || p.id == resolution::PARAM_HEIGHT {
         "resolution"
-    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.glsl" | "channels.script") {
+    } else if p.id == "code" && matches!(kind, "texture.shader" | "texture.compute" | "texture.glsl" | "channels.script") {
         "code"
     } else {
         "params"
@@ -4676,6 +5146,8 @@ struct ChannelMenu {
     key: Option<String>,
     source: NodeId,
     channels: Vec<String>,
+    /// Channel chosen: what is left to confirm is the replacement of an expression.
+    channel: Option<String>,
     pos: egui::Pos2,
 }
 
@@ -4786,22 +5258,63 @@ fn unit_suffix(unit: Option<&str>) -> String {
 
 /// Precise numeric field of a parameter: typed with the keyboard or dragged (Shift: 10 times
 /// finer), with the decimals of [`decimals`].
-fn drag_float(value: &mut f32, range: Option<(f32, f32)>) -> egui::DragValue<'_> {
+fn drag_float<'a>(value: &'a mut f32, range: Option<(f32, f32)>, formula: &'a Formula) -> egui::DragValue<'a> {
     let d = decimals(*value);
-    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d);
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d).custom_parser(|t| number_or_formula(t, formula));
     match range {
         Some((a, b)) => field.range(a..=b),
         None => field,
     }
 }
 
-/// Numeric fields of equal width across `width` (Vec2, Vec3, points).
+/// Text typed after a leading `=` in a numeric field: the start of an expression.
+type Formula = std::cell::RefCell<Option<String>>;
+
+/// Reads the text typed in a numeric field: a number (spaces ignored, typographic minus
+/// accepted, like egui), or, after a leading `=`, an expression noted in `formula`.
+fn number_or_formula(text: &str, formula: &Formula) -> Option<f64> {
+    if let Some(start) = text.trim_start().strip_prefix('=') {
+        *formula.borrow_mut() = Some(start.trim_start().to_string());
+        return None;
+    }
+    let number: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '\u{2212}' { '-' } else { c }).collect();
+    number.parse().ok()
+}
+
+/// Fields of a vector: the components computed by an expression only show their value. Returns
+/// true if an entered one changed; a component given a formula notes it in `typing`.
+fn fields_vector(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>, width: f32, typing: Option<&mut ExpressionTyping>) -> bool {
+    let Some(typing) = typing else { return fields_numeric(ui, values, range, width) };
+    let n = values.len() as f32;
+    let field = ((width - theme::PARAM_GAP * (n - 1.0)) / n).max(theme::SPACE_2XL);
+    let mut changed = false;
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+        for (i, value) in values.iter_mut().enumerate() {
+            let driven = typing.components.iter().any(|v| v.component.is_some_and(|(c, _)| c == i));
+            let formula = Formula::default();
+            let mut shown = if driven { typing.live.as_ref().and_then(|v| binding::component(v, i)).map_or(*value, |v| (v * 100.0).round() / 100.0) } else { *value };
+            let edited = ui.add_enabled_ui(!driven, |ui| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(&mut shown, range, &formula)).changed()).inner;
+            if edited && !driven {
+                *value = shown;
+                changed = true;
+            }
+            if let Some(text) = formula.into_inner() {
+                typing.started = Some((Some(i), text));
+            }
+        }
+    });
+    changed
+}
+
+/// Numeric fields of equal width across `width` (points, vectors of several nodes).
 fn fields_numeric(ui: &mut egui::Ui, values: &mut [f32], range: Option<(f32, f32)>, width: f32) -> bool {
     let n = values.len() as f32;
     let field = ((width - theme::PARAM_GAP * (n - 1.0)) / n).max(theme::SPACE_2XL);
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
-        values.iter_mut().map(|c| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(c, range)).changed()).fold(false, |a, b| a | b)
+        let ignored = Formula::default();
+        values.iter_mut().map(|c| ui.add_sized([field, theme::CONTROL_HEIGHT], drag_float(c, range, &ignored)).changed()).fold(false, |a, b| a | b)
     })
     .inner
 }
@@ -4972,6 +5485,193 @@ fn inline_line(
     changed
 }
 
+/// What surrounds the control of a setting (see [`widget_param`]).
+struct Row<'a, 'b> {
+    /// False when something else gives the value (its own value is then not edited).
+    enabled: bool,
+    actions: &'a mut Actions<'b>,
+    /// Drawn under the label line (the binding of the setting).
+    status: &'a mut dyn FnMut(&mut egui::Ui),
+    /// Becomes true if the user asks for the "Browse..." dialog (paths).
+    browse: &'a mut bool,
+    /// Expressions of the setting, with what their fields need. `None`: several nodes.
+    typing: Option<(&'a mut ExpressionTyping, &'a mut expression_field::Drafts, &'a [expression_field::Source])>,
+}
+
+/// True if the button of the setting offers an expression though no channel can drive it: a
+/// check box, a list, a plain text. A path, a code or the keys of a curve have their own editor.
+fn offers_expression(def: &projekt_graph::NodeKindDef, p: &ParamDef) -> bool {
+    let own_editor = p.path.is_some()
+        || matches!(p.id.as_str(), "keys" | "code")
+        || def.id == "audio.analysis" && p.id == "device"
+        || crate::export_window::has_button(&def.id, &p.id)
+        || crate::share_input::has_list(&def.id, &p.id)
+        || crate::camera_input::has_list(&def.id, &p.id);
+    expression_field::accepts(def, p) && !own_editor && (matches!(p.type_, ParamKind::Bool | ParamKind::Text) || !p.choices.is_empty())
+}
+
+/// Expressions of one setting while its row is drawn, and what the user did with them.
+struct ExpressionTyping {
+    node: NodeId,
+    /// Expression of the whole setting: it takes the place of the control.
+    whole: Option<expression_field::KeyView>,
+    components: Vec<expression_field::KeyView>,
+    /// Current value of the setting, when an expression computes some of it.
+    live: Option<ParamValue>,
+    /// Expression started with `=`: component of the field, and what follows the sign.
+    started: Option<(Option<usize>, String)>,
+    ended: Vec<(String, expression_field::End)>,
+}
+
+impl ExpressionTyping {
+    fn new(g: &Graph, engine: &Engine, drafts: &expression_field::Drafts, node: NodeId, p: &ParamDef, entered: &ParamValue) -> Self {
+        let mut views = drafts.views(g, engine, node, p);
+        let live = (!views.is_empty()).then(|| engine.bound_value(node, &p.id).unwrap_or(entered).clone());
+        let whole = views.first().is_some_and(|v| v.component.is_none()).then(|| views.remove(0));
+        Self { node, whole, components: views, live, started: None, ended: Vec::new() }
+    }
+
+    /// True if only components of a vector are computed: the others are still entered.
+    fn partial(&self, p: &ParamDef) -> bool {
+        matches!(p.type_, ParamKind::Vec2 | ParamKind::Vec3) && self.whole.is_none() && !self.components.is_empty()
+    }
+
+    /// Value the control shows: the current one for a colour with a computed component (its
+    /// swatch is not edited then); a vector shows it field by field.
+    fn shown<'a>(&'a self, p: &ParamDef, entered: &'a ParamValue) -> &'a ParamValue {
+        match &self.live {
+            Some(live) if p.type_ == ParamKind::Color => live,
+            _ => entered,
+        }
+    }
+
+    /// Row of a setting computed as a whole: its label and its current value, then the field of
+    /// the expression across the control width, then the error.
+    #[allow(clippy::too_many_arguments)]
+    fn whole_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        drafts: &mut expression_field::Drafts,
+        p: &ParamDef,
+        view: &expression_field::KeyView,
+        sources: &[expression_field::Source],
+        actions: &mut Actions<'_>,
+        status: &mut dyn FnMut(&mut egui::Ui),
+    ) {
+        let full = (ui.available_width() - actions.width()).max(theme::SPACE_2XL * 2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            let value = self.live.as_ref();
+            let text = value.map(|v| computed_value(p, v)).unwrap_or_default();
+            let font = egui::FontId::monospace(theme::TEXT_MONO);
+            let measured = ui.fonts_mut(|f| f.layout_no_wrap(text.clone(), font, theme::TEXT).size().x);
+            // A swatch keeps the value column; a text leaves its room to the label.
+            let width = match value {
+                Some(ParamValue::Color(_)) => theme::PARAM_VALUE_WIDTH,
+                _ => measured.ceil().clamp(theme::PARAM_COMPONENT_VALUE, (full * 0.6).max(theme::PARAM_VALUE_WIDTH)),
+            };
+            label_param(ui, &p.label, view.committed.is_some() && view.problem.is_none(), full - width - theme::PARAM_GAP);
+            if let Some(ParamValue::Color(c)) = value {
+                ui.add_enabled_ui(false, |ui| swatch(ui, &mut c.clone()));
+            } else {
+                value_text(ui, &text, width);
+            }
+        });
+        status(ui);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = theme::PARAM_GAP;
+            self.field(ui, drafts, view, sources, full);
+            actions.show(ui);
+        });
+        problem_line(ui, drafts.text(self.node, view), view, 0.0, full);
+        // Components with their own expression win over the whole one.
+        self.component_rows(ui, drafts, p, sources, full);
+        ui.add_space(theme::PARAM_ROW_GAP);
+    }
+
+    /// Lines of the computed components of a colour or a vector: letter, field, and for a colour
+    /// the current value (a vector shows it in the field of the component).
+    fn component_rows(&mut self, ui: &mut egui::Ui, drafts: &mut expression_field::Drafts, p: &ParamDef, sources: &[expression_field::Source], full: f32) {
+        for view in self.components.clone() {
+            let Some((i, letter)) = view.component else { continue };
+            let value = self.live.as_ref().filter(|_| p.type_ == ParamKind::Color).and_then(|v| binding::component(v, i));
+            let beside = if value.is_some() { theme::PARAM_COMPONENT_VALUE + theme::PARAM_GAP } else { 0.0 };
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(vec2(theme::PARAM_LETTER, theme::CONTROL_HEIGHT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_width(theme::PARAM_LETTER);
+                    ui.label(egui::RichText::new(letter).color(theme::TEXT_SOFT));
+                });
+                self.field(ui, drafts, &view, sources, full - theme::PARAM_LETTER - beside);
+                if let Some(v) = value {
+                    ui.add_space(theme::PARAM_GAP);
+                    value_text(ui, &theme::format_value(v), theme::PARAM_COMPONENT_VALUE);
+                }
+            });
+            problem_line(ui, drafts.text(self.node, &view), &view, theme::PARAM_LETTER, full - theme::PARAM_LETTER);
+        }
+    }
+
+    fn field(&mut self, ui: &mut egui::Ui, drafts: &mut expression_field::Drafts, view: &expression_field::KeyView, sources: &[expression_field::Source], width: f32) {
+        ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(width);
+            if let Some(end) = drafts.field(ui, self.node, view, sources) {
+                self.ended.push((view.key.clone(), end));
+            }
+        });
+    }
+
+    /// Carries what was typed in the row over to the graph, and opens the field of the expression
+    /// started with `=`.
+    fn finish(self, ctx: &egui::Context, drafts: &mut expression_field::Drafts, h: &mut projekt_graph::History, node: NodeId, p: &ParamDef, expressible: bool) {
+        for (key, end) in self.ended {
+            drafts.finish(h, node, &key, end);
+        }
+        if let Some((component, text)) = self.started.filter(|_| expressible) {
+            let key = match component {
+                Some(i) => expression_field::component_keys(p).get(i).map(|(key, _)| key.clone()),
+                None => Some(p.id.clone()),
+            };
+            if let Some(key) = key {
+                drafts.open(ctx, node, &key, text, true);
+                ctx.request_repaint();
+            }
+        }
+    }
+}
+
+/// Current value of a setting computed as a whole, with its unit; a list shows its choice.
+fn computed_value(p: &ParamDef, v: &ParamValue) -> String {
+    match v {
+        ParamValue::Int(i) if !p.choices.is_empty() => usize::try_from(*i).ok().and_then(|i| p.choices.get(i).cloned()).unwrap_or_else(|| i.to_string()),
+        // Always the same decimals: the text would jump while the value moves.
+        ParamValue::Float(x) => format!("{x:.MIN_DECIMALS$}{}", unit_suffix(p.unit.as_deref())),
+        ParamValue::Int(i) => format!("{i}{}", unit_suffix(p.unit.as_deref())),
+        _ => binding::whole_text(v),
+    }
+}
+
+/// Value that is read, not edited: code font, against the right edge of `width`.
+fn value_text(ui: &mut egui::Ui, text: &str, width: f32) {
+    ui.allocate_ui_with_layout(vec2(width, theme::CONTROL_HEIGHT), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.set_min_width(width);
+        ui.add(egui::Label::new(egui::RichText::new(text).size(theme::TEXT_MONO).monospace().color(theme::TEXT)).truncate());
+    });
+}
+
+/// Error of an expression under its field, `indent` from the left.
+fn problem_line(ui: &mut egui::Ui, text: &str, view: &expression_field::KeyView, indent: f32, width: f32) {
+    let Some(problem) = &view.problem else { return };
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(indent);
+        ui.allocate_ui_with_layout(vec2(width, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_width(width);
+            ui.add(egui::Label::new(egui::RichText::new(problem.describe(text)).small().color(theme::ERROR_TEXT)).wrap());
+        });
+    });
+}
+
 /// Control of a parameter on the form grid of the panel (see `theme::PARAM_VALUE_WIDTH`):
 /// - slider settings (a number with a range): the label line, then the slider and the value
 ///   column, then the actions;
@@ -4979,18 +5679,12 @@ fn inline_line(
 /// - a check box: one line; a list, fields, a path: the label line, then the control across the
 ///   control width.
 ///
-/// `enabled`: false when a channel drives the setting (its own value is then not edited).
-/// `status`: drawn under the label line (the binding of the setting). `browse` becomes true if
-/// the user asks for the "Browse..." dialog (paths).
-fn widget_param(
-    ui: &mut egui::Ui,
-    p: &ParamDef,
-    current: &ParamValue,
-    enabled: bool,
-    actions: &mut Actions<'_>,
-    status: &mut dyn FnMut(&mut egui::Ui),
-    browse: &mut bool,
-) -> Option<ParamValue> {
+/// The expressions of the components of a colour or a vector come last, one line each.
+fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, row: &mut Row<'_, '_>) -> Option<ParamValue> {
+    let Row { enabled, actions, status, browse, typing } = row;
+    let enabled = *enabled;
+    let formula = Formula::default();
+    let partial = typing.as_ref().is_some_and(|(t, _, _)| t.partial(p));
     let suffix = unit_suffix(p.unit.as_deref());
     let range = p.min.zip(p.max);
     let modulated = !enabled;
@@ -5006,11 +5700,11 @@ fn widget_param(
                     control_line(ui, enabled, actions, |ui, width| {
                         ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
                         let slider = ui.add(egui::Slider::new(&mut x, a..=b).show_value(false)).changed();
-                        let field = ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, range).suffix(suffix.as_str())).changed();
+                        let field = ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, range, &formula).suffix(suffix.as_str())).changed();
                         field || slider
                     })
                 }
-                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, None).suffix(suffix.as_str())).changed()),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], drag_float(&mut x, None, &formula).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Float(x))
         }
@@ -5039,12 +5733,12 @@ fn widget_param(
                         ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
                         let slider = ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).show_value(false)).changed();
                         let field = ui
-                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).suffix(suffix.as_str()))
+                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str()))
                             .changed();
                         field || slider
                     })
                 }
-                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).suffix(suffix.as_str())).changed()),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Int(x))
         }
@@ -5056,15 +5750,15 @@ fn widget_param(
         }
         ParamValue::Vec2(v) => {
             let mut x = *v;
-            label_param(ui, &p.label, modulated, full);
+            label_param(ui, &p.label, modulated || partial, full);
             status(ui);
-            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec2(x))
+            control_line(ui, enabled, actions, |ui, width| fields_vector(ui, &mut x, range, width, typing.as_mut().map(|t| &mut *t.0))).then_some(ParamValue::Vec2(x))
         }
         ParamValue::Vec3(v) => {
             let mut x = *v;
-            label_param(ui, &p.label, modulated, full);
+            label_param(ui, &p.label, modulated || partial, full);
             status(ui);
-            control_line(ui, enabled, actions, |ui, width| fields_numeric(ui, &mut x, range, width)).then_some(ParamValue::Vec3(x))
+            control_line(ui, enabled, actions, |ui, width| fields_vector(ui, &mut x, range, width, typing.as_mut().map(|t| &mut *t.0))).then_some(ParamValue::Vec3(x))
         }
         ParamValue::Color(v) => {
             let mut x = *v;
@@ -5085,6 +5779,18 @@ fn widget_param(
             status(ui);
             if p.path.is_some() {
                 control_line(ui, enabled, actions, |ui, width| field_path(ui, p, &mut x, browse, width)).then_some(ParamValue::Text(x))
+            } else if p.multiline {
+                control_line(ui, enabled, actions, |ui, _| {
+                    // Scrolls past a few lines: a long table must not push the other settings away.
+                    egui::ScrollArea::vertical()
+                        .id_salt(("multiline", &p.id))
+                        .max_height(theme::CONTROL_HEIGHT * 8.0)
+                        .show(ui, |ui| {
+                            ui.add(egui::TextEdit::multiline(&mut x).desired_rows(4).desired_width(f32::INFINITY).margin(theme::FIELD_MARGIN).code_editor()).changed()
+                        })
+                        .inner
+                })
+                .then_some(ParamValue::Text(x))
             } else if p.id == "keys" {
                 // Keys of `channels.keyframes`: JSON text and its small curve editor.
                 let change = ui
@@ -5106,6 +5812,12 @@ fn widget_param(
             }
         }
     };
+    if let Some((typing, drafts, sources)) = typing {
+        if let Some(text) = formula.into_inner() {
+            typing.started = Some((None, text));
+        }
+        typing.component_rows(ui, drafts, p, sources, full);
+    }
     ui.add_space(theme::PARAM_ROW_GAP);
     result
 }
@@ -5288,7 +6000,7 @@ mod tests {
                 theme::param_action_slot(ui);
             };
             let mut actions = Actions { count: 1, draw: &mut draw };
-            in_panel(|ui| widget_param(ui, &p, &value, true, &mut actions, &mut |_| {}, &mut false));
+            in_panel(|ui| widget_param(ui, &p, &value, &mut Row { enabled: true, actions: &mut actions, status: &mut |_| {}, browse: &mut false, typing: None }));
             assert_eq!(drawn, 1, "{id}: the expose / hide action is drawn once");
         }
     }

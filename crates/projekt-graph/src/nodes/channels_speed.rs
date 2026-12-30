@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.speed", "channels")
+    NodeKindDef::new("channels.speed", "channels").stateful()
         .with_input("input", PortType::Channels)
         .with_optional_input("reset", PortType::Channels)
         .with_output("output", PortType::Channels)

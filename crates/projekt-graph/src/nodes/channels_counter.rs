@@ -3,7 +3,7 @@
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
 
 fn definition() -> NodeKindDef {
-    NodeKindDef::new("channels.counter", "channels")
+    NodeKindDef::new("channels.counter", "channels").stateful()
         .with_channel("count")
         .with_channel("count_mod")
         .with_input("input", PortType::Channels)

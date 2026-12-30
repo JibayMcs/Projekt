@@ -89,7 +89,29 @@ Exemple : vous supprimez par erreur trois nœuds. Ctrl+Z, ils reviennent avec le
 
 - **Ctrl+S** : enregistrer dans le fichier courant. Si le projet n'a pas encore de nom, Projekt demande où le ranger.
 - **Ctrl+Maj+S** : enregistrer sous un autre nom.
-- Si vous fermez avec des modifications non enregistrées, Projekt demande : Enregistrer, Ne pas enregistrer, ou Annuler.
+
+### Fermer Projekt
+
+Si vous fermez la fenêtre principale (ou tapez Ctrl+Q) avec des modifications non enregistrées, Projekt demande : **Enregistrer**, **Ne pas enregistrer**, ou **Annuler**. La même question précède **Nouveau** et **Ouvrir**.
+
+- Elle nomme ce qui n'est pas enregistré : le projet, la scène, ou les deux. **Enregistrer** écrit chacun dans son fichier ; un projet qui n'a pas encore de fichier ouvre d'abord « Enregistrer sous ».
+- Ce que vous êtes en train de taper (code, note, cadre, nom de nœud) compte comme une modification et est enregistré avec le reste.
+- Si l'enregistrement échoue, Projekt reste ouvert et la question affiche l'erreur. Annuler l'explorateur de fichiers le laisse aussi ouvert.
+- **Ne pas enregistrer** abandonne vraiment ces modifications : elles ne reviennent pas au prochain démarrage.
+
+Les enregistrements vidéo en cours sont fermés avant de quitter (voir [Enregistrer et exporter une vidéo](../enregistrer-exporter-video/)).
+
+### Après un arrêt brutal : la session récupérée
+
+Projekt garde une copie automatique de votre travail, sans toucher à vos fichiers. S'il s'arrête avant que vous ayez enregistré (plantage, coupure de courant), le démarrage suivant recharge ce travail et affiche un message « session récupérée » avec le nom du fichier : **Ctrl+S** pour le garder, ou **Fichier > Ouvrir** et **Ne pas enregistrer** pour revenir au fichier.
+
+Une fenêtre **Session récupérée** s'affiche quand ce travail appartient à un autre projet que celui qui s'ouvre, par exemple après un double-clic sur un autre fichier `.projekt`, ou quand il vient d'une seconde fenêtre de Projekt ouverte en même temps : **Reprendre** ouvre ce travail, **Abandonner** le supprime, **Plus tard** repose la question au prochain démarrage. Si le document affiché est modifié, enregistrez-le avant de reprendre.
+
+### Scènes
+
+Pendant qu'une scène est chargée (voir [Jouer en live](../jouer-en-live/)), **Ctrl+S** enregistre la scène dans son fichier, et le projet principal dans le sien s'il a été modifié. Une scène ne s'enregistre jamais par-dessus le fichier du projet principal. Une demande de changement de scène est refusée tant qu'il reste des modifications non enregistrées.
+
+Les modifications d'une scène sont aussi copiées à part. Après un arrêt brutal, une fenêtre **Scène récupérée** propose de **Reprendre** ces modifications, de les **Abandonner**, ou de décider **Plus tard**. Elle revient à l'ouverture du projet ou de la scène concernés. Le fichier de la scène ne change que quand vous enregistrez.
 
 Les fichiers vidéo, image et audio du projet sont retrouvés par un chemin **relatif au projet** quand ils sont dans le même dossier. Gardez donc vos médias à côté du fichier `.projekt` : vous pourrez déplacer le dossier entier sur un autre ordinateur.
 
