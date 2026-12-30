@@ -22,6 +22,7 @@ pub mod panel;
 pub mod projector_solve;
 pub mod projectors;
 pub mod show;
+pub mod structured_light;
 pub mod surfaces;
 mod types;
 
