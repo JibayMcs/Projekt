@@ -4156,13 +4156,19 @@ dependencies = [
 name = "projekt-video"
 version = "0.15.0"
 dependencies = [
+ "dirs",
  "ffmpeg-next",
+ "futures-core",
  "image",
  "libc",
+ "libloading 0.8.9",
  "projekt-i18n",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "windows",
  "x11rb",
+ "zbus",
 ]
 
 [[package]]

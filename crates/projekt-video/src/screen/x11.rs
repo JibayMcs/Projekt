@@ -12,7 +12,7 @@ use x11rb::rust_connection::RustConnection;
 use super::{CaptureOptions, GrabError, Grabber, PixelLayout, SourceInfo, SourceKind, blend_cursor, region_error, to_bgra};
 
 /// True in a Wayland session.
-fn wayland_session() -> bool {
+pub fn wayland_session() -> bool {
     std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t.eq_ignore_ascii_case("wayland"))
 }
 

@@ -579,7 +579,9 @@ pub fn screen_capture_details(sources: &[projekt_video::screen::SourceInfo], inf
         "platform_note": projekt_video::screen::platform_note(),
         "note": "Write the `source` value as is (`screen: <name>` or `window: <title>`), or a part of a \
                  window title (`window: firefox`), or `screen: 2` (screens counted from 1); empty: the \
-                 primary screen. Linux captures through X11 only (under Wayland, only XWayland content). \
+                 primary screen. On Linux, `portal` (or `portal: <label>`) opens a system dialog where the \
+                 user chooses what to share (desktop portal and PipeWire); in a Wayland session, screens \
+                 and an empty source go through it too, and `window:` only finds XWayland windows. \
                  The region (`region_*`) is in pixels of the source, 0 width or height = to the edge.",
     })
 }

@@ -1,9 +1,10 @@
 //! Screen and window capture (`texture.screen_capture`, see docs/dev/td/capture-ecran.md).
 //!
-//! - Linux: X11 only (core `GetImage`, through MIT-SHM when the server is local, XFixes for the
-//!   cursor, RandR for the monitors). Under Wayland only XWayland windows and what XWayland
-//!   shows can be captured: the xdg-desktop-portal + PipeWire path is not implemented (it would
-//!   need libpipewire and a D-Bus client), see [`platform_note`].
+//! - Linux, X11 session: core `GetImage`, through MIT-SHM when the server is local, XFixes for
+//!   the cursor, RandR for the monitors.
+//! - Linux, Wayland session: the screens go through the desktop (`portal` module: ScreenCast of
+//!   xdg-desktop-portal, then PipeWire, loaded at run time). XWayland windows stay on X11. The
+//!   source `portal` asks for that path in any session. See [`platform_note`].
 //! - Windows: DXGI Desktop Duplication for the screens (GDI `BitBlt` as a fallback), GDI
 //!   `PrintWindow` for the windows.
 //!
@@ -28,6 +29,8 @@ use std::time::{Duration, Instant};
 mod x11;
 #[cfg(target_os = "linux")]
 use x11 as system;
+#[cfg(target_os = "linux")]
+mod portal;
 
 #[cfg(windows)]
 mod win;
@@ -294,12 +297,14 @@ pub(crate) trait Grabber {
 pub enum CaptureStatus {
     /// Looking for the source and opening it.
     Opening,
+    /// The dialog of the desktop is open: the user chooses what to share.
+    AwaitingUser,
     /// Capturing `source` (value of the `source` parameter), frames of `width` x `height`.
     Running { source: String, width: u32, height: u32 },
     /// No source of this name: retried every second.
     Missing,
     /// The source exists but the capture is refused or impossible (message for the user):
-    /// retried every two seconds.
+    /// retried every two seconds, except for a source of the desktop (`portal`).
     Failed(String),
     /// The source went away: the capture thread looks for it again.
     Lost(String),
@@ -316,6 +321,20 @@ struct Shared {
     sequence: AtomicU64,
 }
 
+impl Shared {
+    fn new(options: CaptureOptions) -> Self {
+        Self {
+            latest: Mutex::new(None),
+            status: Mutex::new(CaptureStatus::Opening),
+            options: Mutex::new(options),
+            stop: AtomicBool::new(false),
+            finished: AtomicBool::new(false),
+            fps: AtomicU32::new(0),
+            sequence: AtomicU64::new(0),
+        }
+    }
+}
+
 /// A source captured on a dedicated thread (see the module).
 pub struct ScreenCapture {
     shared: Arc<Shared>,
@@ -325,15 +344,7 @@ pub struct ScreenCapture {
 impl ScreenCapture {
     /// Captures the source named `source` (value of the `source` parameter). Returns at once.
     pub fn open(source: String, options: CaptureOptions) -> ScreenCapture {
-        let shared = Arc::new(Shared {
-            latest: Mutex::new(None),
-            status: Mutex::new(CaptureStatus::Opening),
-            options: Mutex::new(options),
-            stop: AtomicBool::new(false),
-            finished: AtomicBool::new(false),
-            fps: AtomicU32::new(0),
-            sequence: AtomicU64::new(0),
-        });
+        let shared = Arc::new(Shared::new(options));
         let s = shared.clone();
         let thread = std::thread::Builder::new()
             .name("projekt-screen-capture".into())
@@ -396,6 +407,16 @@ impl Drop for ScreenCapture {
     }
 }
 
+/// To call when the user turns off a node capturing `source`, or changes its source: a refused or
+/// interrupted source of the desktop may then be asked again (see the `portal` module). Without
+/// it, a refusal holds until Projekt is restarted.
+pub fn allow_portal_again(source: &str) {
+    #[cfg(target_os = "linux")]
+    portal::allow_again(source);
+    #[cfg(not(target_os = "linux"))]
+    let _ = source;
+}
+
 /// Sleeps `d` in small steps; false if the stop was requested.
 fn pause(shared: &Shared, d: Duration) -> bool {
     let start = Instant::now();
@@ -436,8 +457,30 @@ fn system_open(_source: &SourceInfo) -> Result<Box<dyn Grabber>, String> {
     Err(projekt_i18n::t!("screen.error.platform"))
 }
 
+/// Source to capture through the desktop, known from the text of `source` alone. Virtual sources
+/// come first, and nothing real is opened when the system is hidden.
+#[cfg(target_os = "linux")]
+fn portal_source(wanted: &str) -> Option<Result<portal::Source, String>> {
+    let hidden = !SYSTEM_ENABLED.load(Ordering::Relaxed);
+    if let Some(source) = portal::explicit(wanted) {
+        return Some(if hidden { Err(projekt_i18n::t!("screen.error.platform")) } else { Ok(source) });
+    }
+    if hidden || !x11::wayland_session() {
+        return None;
+    }
+    let source = portal::of_wayland(wanted)?;
+    let virtual_sources: Vec<SourceInfo> = registry().read().map(|r| r.iter().map(|v| v.info.clone()).collect()).unwrap_or_default();
+    find_source(&virtual_sources, wanted).is_none().then_some(Ok(source))
+}
+
 /// Body of the capture thread: find, open, grab, look again.
 fn capture(shared: &Shared, wanted: &str) {
+    #[cfg(target_os = "linux")]
+    match portal_source(wanted) {
+        Some(Ok(source)) => return portal::capture(shared, &source),
+        Some(Err(e)) => return set_status(shared, CaptureStatus::Failed(e)),
+        None => {}
+    }
     while !shared.stop.load(Ordering::Relaxed) {
         let sources = match scan() {
             Ok(s) => s,
@@ -458,6 +501,11 @@ fn capture(shared: &Shared, wanted: &str) {
             }
             continue;
         };
+        // A screen named without its prefix: XWayland would only show its own windows.
+        #[cfg(target_os = "linux")]
+        if found.kind == SourceKind::Screen && !found.id.starts_with("virtual:") && x11::wayland_session() {
+            return portal::capture(shared, &portal::screen(wanted.trim()));
+        }
         let mut grabber = match open_grabber(&found) {
             Ok(g) => g,
             Err(e) => {
@@ -811,6 +859,12 @@ mod tests {
     /// Real capture of the primary screen, skipped without a display (CI, headless machine).
     #[test]
     fn primary_screen_is_captured_when_a_display_exists() {
+        // Never the dialog of the desktop in a test.
+        #[cfg(target_os = "linux")]
+        if x11::wayland_session() {
+            eprintln!("Wayland session, test skipped");
+            return;
+        }
         let sources = match scan() {
             Ok(s) if s.iter().any(|x| x.kind == SourceKind::Screen) => s,
             other => {
