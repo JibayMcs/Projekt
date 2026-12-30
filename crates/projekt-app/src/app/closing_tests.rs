@@ -120,6 +120,14 @@ impl Bench {
         n
     }
 
+    /// Text typed in the window of a new note, saved empty with the open document, not applied.
+    fn type_note(&mut self, text: &str) {
+        self.app.add_comment(CommentKind::Note, Pos2::ZERO);
+        self.app.save_open_documents().unwrap();
+        self.app.comments.edit(self.app.project.history.graph().comments().next().unwrap());
+        self.app.comments.edit.as_mut().unwrap().text = text.into();
+    }
+
     fn drafts(&self) -> usize {
         std::fs::read_dir(self.file("config/scene-drafts")).map_or(0, |d| d.count())
     }
@@ -131,6 +139,10 @@ impl Bench {
 
 fn code_of(p: &Project, n: NodeId) -> Option<ParamValue> {
     p.history.graph().node(n).and_then(|x| x.params.get("code").cloned())
+}
+
+fn note_of(p: &Project) -> String {
+    p.history.graph().comments().next().unwrap().text.clone()
 }
 
 #[test]
@@ -302,6 +314,35 @@ fn a_late_scene_does_not_replace_code_being_typed() {
 }
 
 #[test]
+fn saving_writes_the_note_being_typed_and_keeps_its_window() {
+    let Some(mut b) = Bench::new("save-note") else { return };
+    b.type_note("last words");
+    let file = b.file("main.projekt");
+    b.app.save(&file).unwrap();
+    assert_eq!(note_of(&Project::open(&file).unwrap()), "last words");
+    assert!(!b.app.modified_open(), "nothing is left to save");
+    assert_eq!(b.app.comments.edit.as_ref().map(|e| e.text.as_str()), Some("last words"));
+    let revision = b.app.project.history.graph().revision();
+    b.app.save(&file).unwrap();
+    assert_eq!(b.app.project.history.graph().revision(), revision, "no undo step without a change");
+    b.end();
+}
+
+#[test]
+fn a_late_scene_does_not_replace_a_note_being_typed() {
+    let Some(mut b) = Bench::new("scene-note") else { return };
+    b.load_scene(1);
+    let (tx, rx) = mpsc::channel();
+    b.app.loading_scene = Some(SceneRequest::new(2, b.file("finale.projekt"), b.app.session, rx));
+    b.type_note("being typed");
+    tx.send(Ok(Graph::new())).unwrap();
+    b.app.receive_scene();
+    assert_eq!(note_of(&b.app.project), "being typed");
+    assert_eq!(b.app.remote.scene, Some(1), "the scene on screen stays");
+    b.end();
+}
+
+#[test]
 fn closing_without_saving_leaves_no_refused_change_in_the_session() {
     let Some(mut b) = Bench::new("discard-session") else { return };
     b.load_scene(1);
@@ -327,6 +368,8 @@ fn a_file_chosen_for_a_replaced_document_is_dropped() {
     b.app.ableton_browse = Some((0, b.app.session, Pending::answered(Outcome::Chosen(b.file("finale.projekt")))));
     b.app.replace(Replacement::New);
     b.app.receive_file_choice();
+    let told = projekt_i18n::t!("toast.file_dialog.stale_close");
+    assert!(b.app.toasts.list().iter().any(|t| t.text == told), "the closing given up is told");
     b.app.receive_scene_chosen();
     assert!(!target.exists(), "the new project is not written in the file of the old one");
     assert!(!b.app.quitting && b.app.ableton_edit.is_none());

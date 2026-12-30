@@ -124,6 +124,8 @@ fn server_exposes_the_tools_and_goes_through_history() {
             project_replaces: false,
             settings: None,
             code_windows: None,
+            renaming: None,
+            comments: None,
             frame_times: None,
             cues: None,
         };

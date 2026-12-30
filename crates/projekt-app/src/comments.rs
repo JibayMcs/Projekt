@@ -15,6 +15,17 @@ pub struct CommentEdit {
     pub title: String,
     pub text: String,
     pub color: [u8; 4],
+    /// The comment when the window opened: what "Annuler" goes back to.
+    opened: Comment,
+    /// What the graph last received from the window (`opened` until a first commit).
+    committed: Comment,
+}
+
+impl CommentEdit {
+    /// Title to give to the comment: a frame never loses its name.
+    fn valid_title<'a>(&'a self, current: &'a str) -> &'a str {
+        if self.kind == CommentKind::Frame && self.title.trim().is_empty() { current } else { &self.title }
+    }
 }
 
 #[derive(Default)]
@@ -26,8 +37,65 @@ pub struct CommentsState {
 
 impl CommentsState {
     pub fn edit(&mut self, c: &Comment) {
-        self.edit = Some(CommentEdit { id: c.id, kind: c.kind, title: c.title.clone(), text: c.text.clone(), color: c.color });
+        self.edit = Some(CommentEdit {
+            id: c.id,
+            kind: c.kind,
+            title: c.title.clone(),
+            text: c.text.clone(),
+            color: c.color,
+            opened: c.clone(),
+            committed: c.clone(),
+        });
     }
+
+    /// Commits what was typed in the edit window since the last commit; the window stays open.
+    /// Only the fields changed there are written: an untouched window never overwrites a change
+    /// made elsewhere (undo, agent) and adds no undo step.
+    pub fn commit(&mut self, h: &mut History) -> Result<(), String> {
+        let Some(e) = &mut self.edit else { return Ok(()) };
+        let Some(mut c) = h.graph().comment(e.id).cloned() else { return Ok(()) };
+        let mut committed = e.committed.clone();
+        committed.title = e.valid_title(&e.committed.title).to_owned();
+        committed.text = e.text.clone();
+        committed.color = e.color;
+        if committed.title != e.committed.title {
+            c.title = committed.title.clone();
+        }
+        if committed.text != e.committed.text {
+            c.text = committed.text.clone();
+        }
+        if committed.color != e.committed.color {
+            c.color = committed.color;
+        }
+        update(h, c)?;
+        e.committed = committed;
+        Ok(())
+    }
+
+    /// "Annuler" of the edit window: takes back what a save or a refused closing committed
+    /// meanwhile (one undo step), unless it was changed elsewhere since.
+    fn cancel(&mut self, h: &mut History) -> Result<(), String> {
+        let Some(e) = self.edit.take() else { return Ok(()) };
+        let Some(mut c) = h.graph().comment(e.id).cloned() else { return Ok(()) };
+        if c.title == e.committed.title {
+            c.title = e.opened.title;
+        }
+        if c.text == e.committed.text {
+            c.text = e.opened.text;
+        }
+        if c.color == e.committed.color {
+            c.color = e.opened.color;
+        }
+        update(h, c)
+    }
+}
+
+/// Writes `comment` as one undo step, or nothing if the graph already holds it.
+fn update(h: &mut History, comment: Comment) -> Result<(), String> {
+    if h.graph().comment(comment.id) == Some(&comment) {
+        return Ok(());
+    }
+    apply(h, Command::UpdateComment { comment }, None).map(|_| ())
 }
 
 const PALETTE: [[u8; 4]; 7] = [
@@ -267,27 +335,82 @@ pub fn window_edit(ctx: &egui::Context, h: &mut History, state: &mut CommentsSta
             delete = ui.button(projekt_i18n::t!("comments.edit.delete")).clicked();
         });
     });
-    undo |= shown.closed;
-    let mut errors = vec![];
-    let Some(e) = state.edit.as_ref() else { return errors };
     let id = e.id;
     let result = if delete {
-        Some(apply(h, Command::RemoveComment { id }, None))
+        state.edit = None;
+        apply(h, Command::RemoveComment { id }, None).map(|_| ())
     } else if apply_ {
-        h.graph().comment(id).cloned().map(|mut c| {
-            c.title = if e.kind == CommentKind::Frame && e.title.trim().is_empty() { c.title.clone() } else { e.title.clone() };
+        let edited = h.graph().comment(id).cloned().map(|mut c| {
+            c.title = e.valid_title(&c.title).to_owned();
             c.text = e.text.clone();
             c.color = e.color;
-            apply(h, Command::UpdateComment { comment: c }, None)
-        })
-    } else {
-        None
-    };
-    if delete || apply_ || undo {
+            c
+        });
         state.edit = None;
+        edited.map_or(Ok(()), |c| update(h, c))
+    } else if undo {
+        state.cancel(h)
+    } else {
+        // Closed by its cross or Escape: what was typed since the last commit is dropped, what is
+        // already saved stays.
+        if shown.closed {
+            state.edit = None;
+        }
+        Ok(())
+    };
+    result.err().into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use projekt_graph::Graph;
+
+    use super::*;
+
+    fn note() -> (History, CommentsState, CommentId) {
+        let mut h = History::new(Graph::new());
+        let mut c = Comment::new(CommentKind::Note, [0.0, 0.0], [220.0, 120.0]);
+        c.text = "before".into();
+        h.apply(Command::AddComment { comment: c }).unwrap();
+        let c = h.graph().comments().next().unwrap().clone();
+        let mut state = CommentsState::default();
+        state.edit(&c);
+        (h, state, c.id)
     }
-    if let Some(Err(e)) = result {
-        errors.push(e);
+
+    fn text(h: &History, id: CommentId) -> &str {
+        &h.graph().comment(id).unwrap().text
     }
-    errors
+
+    #[test]
+    fn commit_writes_the_text_once_and_cancel_takes_it_back() {
+        let (mut h, mut state, id) = note();
+        let start = h.graph().revision();
+        state.commit(&mut h).unwrap();
+        assert_eq!(h.graph().revision(), start, "nothing typed, no step");
+        state.edit.as_mut().unwrap().text = "typed".into();
+        state.commit(&mut h).unwrap();
+        assert_eq!(text(&h, id), "typed");
+        let once = h.graph().revision();
+        state.commit(&mut h).unwrap();
+        assert_eq!(h.graph().revision(), once, "same text, no second step");
+        assert!(state.edit.is_some(), "the window stays open");
+        state.cancel(&mut h).unwrap();
+        assert_eq!(text(&h, id), "before");
+        assert!(state.edit.is_none());
+        h.undo().unwrap();
+        assert_eq!(text(&h, id), "typed", "taking it back is one undo step");
+    }
+
+    #[test]
+    fn an_untouched_window_keeps_a_change_made_elsewhere() {
+        let (mut h, mut state, id) = note();
+        let mut c = h.graph().comment(id).unwrap().clone();
+        c.text = "elsewhere".into();
+        h.apply(Command::UpdateComment { comment: c }).unwrap();
+        state.commit(&mut h).unwrap();
+        assert_eq!(text(&h, id), "elsewhere");
+        state.cancel(&mut h).unwrap();
+        assert_eq!(text(&h, id), "elsewhere");
+    }
 }
