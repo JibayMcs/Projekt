@@ -130,3 +130,10 @@ freely, subject to the following restrictions:
 - **Version** : `rhai` 1.27.0, `rhai_codegen` 3.3.0.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/rhaiscript/rhai).
 - **Dépendances ajoutées avec elles** : `thin-vec`, `const-random` et `const-random-macro` (MIT OR Apache-2.0), `tiny-keccak` (CC0-1.0), et `smartstring` (MPL-2.0+, https://github.com/bodil/smartstring), utilisée sans modification : ses sources restent disponibles sur crates.io.
+
+## qrcode (QR codes du calibrage par téléphone)
+
+- **Composant** : crate `qrcode`, encodeur de QR codes en Rust pur, sans son rendu d'images (`default-features = false`).
+- **Version** : 0.15.0.
+- **Licence** : MIT OR Apache-2.0, © 2016 kennytm (https://github.com/kennytm/qrcode-rust).
+- **Dépendances ajoutées avec elle** : aucune.
