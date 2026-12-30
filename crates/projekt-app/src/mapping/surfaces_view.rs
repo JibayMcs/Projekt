@@ -110,6 +110,13 @@ impl Mapping {
         if self.surfaces.gesture.as_ref().is_some_and(|g| g.node != node) {
             self.surfaces.gesture = None;
         }
+        // The surface chosen before (in the panel, or in a previous use of the mode).
+        if !self.surfaces.started
+            && let Some(&id) = self.chosen.get(&node)
+            && id.is_none_or(|id| surfaces.iter().any(|s| s.id == id))
+        {
+            self.surfaces.restore(id);
+        }
         self.surfaces.follow(&surfaces);
 
         let response = ui.interact(area, egui::Id::unique("mapping-surfaces"), Sense::click());
@@ -166,6 +173,7 @@ impl Mapping {
             surfaces = edited;
         }
         self.surfaces.follow(&surfaces);
+        self.keep_choice(node);
         let hover = input.pos.filter(|_| over && self.surfaces.gesture.is_none() && self.frame.is_none());
         self.draw_surfaces(ui, area, image, size, covered, &surfaces, hover);
         if let (Some((start, _)), Some(p)) = (self.frame, input.pos) {
@@ -421,7 +429,12 @@ impl Mapping {
             ui.label(egui::RichText::new(t!("mapping.surfaces.empty")).color(theme::TEXT_SOFT));
         }
         match shape {
-            Some(shape) => self.surfaces.run(h, node, Action::Add(shape, None)),
+            Some(shape) => {
+                let done = self.surfaces.run(h, node, Action::Add(shape, None));
+                self.surfaces.started |= done.is_ok();
+                self.keep_choice(node);
+                done
+            }
             None => Ok(()),
         }
     }
@@ -883,6 +896,32 @@ mod tests {
         b.click([0.4, 0.4]);
         b.key(Key::Tab);
         assert_eq!(b.active(), Some(2));
+    }
+
+    #[test]
+    fn the_chosen_surface_is_the_same_in_the_panel_and_on_the_handles() {
+        let mut b = Bench::new(&three());
+        let list = b.list();
+        let node = b.node;
+        // A click on the image chooses in the panel.
+        b.click([0.4, 0.4]);
+        assert_eq!(b.m.chosen_surface(node, &list), Some(2));
+        // The panel chooses the handles, which the arrows then move.
+        b.m.choose_surface(node, Some(1));
+        b.key(Key::ArrowRight);
+        assert_eq!(b.active(), Some(1));
+        assert_ne!(b.list()[0].points, list[0].points);
+        assert_eq!(b.list()[1], list[1]);
+        // Kept when the mode ends, and taken back on the next use instead of the top surface.
+        let output = b.m.active_output().unwrap();
+        b.m.stop();
+        assert_eq!(b.m.chosen_surface(node, &list), Some(1));
+        b.m.start(b.h.graph(), output, &[node], Place::Viewer);
+        b.frame(vec![]);
+        assert_eq!(b.active(), Some(1));
+        // Deselected on the image: nothing chosen in the panel either.
+        b.click([0.95, 0.95]);
+        assert_eq!(b.m.chosen_surface(node, &list), None);
     }
 
     #[test]

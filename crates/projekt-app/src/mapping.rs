@@ -16,10 +16,10 @@ mod chain;
 mod geometry;
 mod model;
 mod snap;
-mod surfaces;
+pub(crate) mod surfaces;
 mod surfaces_view;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, Modifiers, PointerButton, Pos2, Rect, RichText, Stroke, Ui, vec2};
@@ -86,6 +86,9 @@ pub struct Mapping {
     keys_owned: bool,
     /// Editing of the surfaces, when the target is a `texture.surfaces`.
     surfaces: surfaces::Editor,
+    /// Surface chosen in each node of surfaces, shared with the parameters panel and kept when the
+    /// mode ends (`None`: deselected).
+    chosen: BTreeMap<NodeId, Option<u32>>,
     /// Controls over the output window: their rectangle on the previous frame, and the place they
     /// took among the corners of the window.
     controls: Controls,
@@ -216,6 +219,72 @@ impl Mapping {
 
     pub fn target(&self) -> Option<NodeId> {
         self.target
+    }
+
+    /// True while the mode edits the surfaces of `node`, its choice being made.
+    fn editing(&self, node: NodeId) -> bool {
+        self.output.is_some() && self.target == Some(node) && self.surfaces.started
+    }
+
+    /// The chosen surface of `node`, whose list is `surfaces`. By default, the top one.
+    pub fn chosen_surface(&self, node: NodeId, surfaces: &[projekt_graph::surfaces::Surface]) -> Option<u32> {
+        let found = |id: u32| surfaces.iter().any(|s| s.id == id);
+        if self.editing(node) {
+            return self.surfaces.active.filter(|id| found(*id));
+        }
+        match self.chosen.get(&node) {
+            Some(None) => None,
+            Some(Some(id)) if found(*id) => Some(*id),
+            _ => surfaces::top(surfaces),
+        }
+    }
+
+    /// Chooses a surface of `node`: the handles of the mode follow.
+    pub fn choose_surface(&mut self, node: NodeId, id: Option<u32>) {
+        self.chosen.insert(node, id);
+        if self.output.is_some() && self.target == Some(node) && (!self.surfaces.started || self.surfaces.active != id) {
+            self.surfaces.restore(id);
+        }
+    }
+
+    /// The selected points of the chosen surface of `node`, while the mode edits it.
+    pub fn surface_points(&self, node: NodeId) -> BTreeSet<usize> {
+        if self.editing(node) { self.surfaces.points.clone() } else { BTreeSet::new() }
+    }
+
+    /// Selects points of the surface `id` of `node`, which becomes the chosen one.
+    pub fn choose_points(&mut self, node: NodeId, id: u32, points: BTreeSet<usize>) {
+        self.choose_surface(node, Some(id));
+        if self.editing(node) {
+            self.surfaces.points = points;
+        }
+    }
+
+    /// Runs an action of the mode on the chosen surface of `node`, asked from the panel.
+    pub fn run_on_surface(&mut self, h: &mut History, node: NodeId, surfaces: &[projekt_graph::surfaces::Surface], action: surfaces::Action) -> Result<(), String> {
+        let mut editor = surfaces::Editor::default();
+        editor.restore(self.chosen_surface(node, surfaces));
+        let done = editor.run(h, node, action);
+        if done.is_ok() {
+            // A removed surface leaves its place to the top one.
+            match editor.active {
+                Some(id) => self.choose_surface(node, Some(id)),
+                None => {
+                    self.chosen.remove(&node);
+                    if self.editing(node) {
+                        self.surfaces.reset();
+                    }
+                }
+            }
+        }
+        done
+    }
+
+    /// Keeps the choice of the mode, for the panel and for the next use of the mode.
+    fn keep_choice(&mut self, node: NodeId) {
+        if self.surfaces.started {
+            self.chosen.insert(node, self.surfaces.active);
+        }
     }
 
     /// Tab: the next target, cyclically.

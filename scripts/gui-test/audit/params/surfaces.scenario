@@ -1,0 +1,50 @@
+# Surfaces of a façade in the parameters panel: the starting layout (15 quads), the list (choose,
+# rename, search), the settings, then the mapping mode on the viewer, whose choice is the one of the
+# list, and 60 surfaces. The wheel over W-9 (the margin of the panel) scrolls the panel itself.
+project scripts/gui-test/audit/params/surfaces.projekt
+wait 4
+key f
+wait 1
+click-node Façade
+check-panel Façade
+check-text Aucune surface : ajoutez-en une.
+click-text Ajouter 15 quads
+check-text SURFACES : 15
+check-text Fenêtre 3-5
+click-text Fenêtre 3-3
+wait-text SURFACE CHOISIE
+scroll W-9 H/2 3
+check-text Entrée 1 : Image de façade
+scroll W-9 H/2 3
+check-text Fusion
+scroll W-9 H/2 3
+check-text Points (sortie 1280 x 720 px)
+scroll W-9 H/2 -60
+click-text Chercher un nom ou un numéro
+type 3-
+wait 1
+check-text Fenêtre 3-1
+check-no-text Fenêtre 1-5
+key ctrl+a
+key BackSpace
+check-text Fenêtre 3-5
+click-text Caler à la souris
+wait 2
+click-text Fenêtre 3-4
+wait 1
+click-text Dupliquer
+wait 1
+check-text SURFACES : 16
+key ctrl+z
+check-text SURFACES : 15
+scroll W-9 H/2 30
+click-text Ajouter 15 quads
+scroll W-9 H/2 30
+click-text Ajouter 15 quads
+scroll W-9 H/2 30
+click-text Ajouter 15 quads
+scroll W-9 H/2 -60
+check-text SURFACES : 60
+check-text Fenêtre 12-5
+scroll W-150 H/2 8
+check-text Fenêtre 8-1

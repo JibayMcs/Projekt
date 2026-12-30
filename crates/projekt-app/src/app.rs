@@ -472,6 +472,8 @@ pub struct App {
     rect_source_audio: Option<Rect>,
     /// Presets and cues: player and window.
     cues: crate::cues_panel::CuePanel,
+    /// Surfaces of `texture.surfaces` in the parameters panel.
+    surfaces_panel: crate::surfaces_panel::SurfacesPanel,
     /// Control panels: window, edit and play.
     panels: crate::panels::PanelsWindow,
     /// Performance view (F10): plays the set in place of the graph editor.
@@ -723,6 +725,7 @@ impl App {
             window_ableton: false,
             window_performance: false,
             cues: Default::default(),
+            surfaces_panel: Default::default(),
             panels,
             performance,
             show_costs: true,
@@ -793,6 +796,9 @@ impl App {
             self.report(e);
         }
         self.expressions.commit(&mut self.project.history);
+        if let Some(e) = self.surfaces_panel.commit(&mut self.project.history) {
+            self.report(e);
+        }
     }
 
     /// The main window is asked to close (its button, Ctrl+Q): with unsaved changes it stays open
@@ -3247,7 +3253,23 @@ impl App {
         let link_column = def.params.iter().any(|p| !p.hidden && offers(p));
         let count = usize::from(link_column) + usize::from(parent.is_some());
         let sources = self.expressions.concerns(n).then(|| expression_field::sources(self.project.history.graph(), &self.engine, n)).unwrap_or_default();
+        // The surfaces are listed in the pixels of the screen output they lead to.
+        let surfaces_size = (node.kind == "texture.surfaces").then(|| {
+            let output = crate::mapping::output_of(self.project.history.graph(), n, &self.outputs_by_priority());
+            output.and_then(|o| self.engine.size(o)).or_else(|| self.engine.size(n)).unwrap_or(self.engine.resolution())
+        });
         theme::scroll_list(ui, ("params", n.0), |ui| {
+            if let Some(size) = surfaces_size {
+                let mut env = crate::surfaces_panel::Env {
+                    history: &mut self.project.history,
+                    mapping: &mut self.mapping,
+                    engine: &self.engine,
+                    previews: &self.previews,
+                    size,
+                    gesture: self.gesture,
+                };
+                errors.extend(self.surfaces_panel.show(ui, &mut env, n));
+            }
             let fixed = node.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
             for group in GROUPS {
@@ -4874,6 +4896,9 @@ impl eframe::App for App {
         self.menu_fil(&ctx);
         self.channel_drop(&ctx);
         self.expressions.settle(&mut self.project.history, ctx.cumulative_pass_nr());
+        if let Some(e) = self.surfaces_panel.settle(&mut self.project.history, ctx.cumulative_pass_nr()) {
+            self.report(e);
+        }
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
@@ -5267,7 +5292,8 @@ fn unit_suffix(unit: Option<&str>) -> String {
 /// finer), with the decimals of [`decimals`].
 fn drag_float<'a>(value: &'a mut f32, range: Option<(f32, f32)>, formula: &'a Formula) -> egui::DragValue<'a> {
     let d = decimals(*value);
-    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d).custom_parser(|t| number_or_formula(t, formula));
+    // Clipped while typing: a field grown with a long text (a formula) would widen the panel.
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d).custom_parser(|t| number_or_formula(t, formula)).clip_text(true);
     match range {
         Some((a, b)) => field.range(a..=b),
         None => field,
@@ -5740,12 +5766,12 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, row: &mut
                         ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
                         let slider = ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).show_value(false)).changed();
                         let field = ui
-                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str()))
+                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).custom_parser(|t| number_or_formula(t, &formula)).clip_text(true).suffix(suffix.as_str()))
                             .changed();
                         field || slider
                     })
                 }
-                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str())).changed()),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).custom_parser(|t| number_or_formula(t, &formula)).clip_text(true).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Int(x))
         }
@@ -5965,6 +5991,31 @@ fn choice_source_audio(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_text_typed_in_a_numeric_field_does_not_widen_it() {
+        let ctx = egui::Context::default();
+        let formula = super::Formula::default();
+        let width = crate::theme::PARAM_VALUE_WIDTH;
+        let mut value = 0.1_f32;
+        let mut seen = Vec::new();
+        let mut id = None;
+        // Shown, focused, then the whole formula typed within one frame.
+        for events in [vec![], vec![], vec![egui::Event::Text("=ch(\"A channels node with a long name\", \"value\")".into())], vec![]] {
+            let input = egui::RawInput { events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                if let Some(id) = id {
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+                let r = ui.add_sized([width, crate::theme::CONTROL_HEIGHT], super::drag_float(&mut value, None, &formula));
+                id = Some(r.id);
+                seen.push((r.rect.width(), ui.min_rect().width()));
+            });
+            out.textures_delta.clear();
+        }
+        assert!(formula.borrow().is_some(), "the formula was typed in the field");
+        assert!(seen.iter().all(|(field, ui)| *field <= width + 0.5 && *ui <= seen[0].1 + 0.5), "{seen:?}");
+    }
+
     use super::*;
     use projekt_graph::History;
 
