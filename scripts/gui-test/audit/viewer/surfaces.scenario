@@ -1,0 +1,45 @@
+# Mapping mode on the surfaces (texture.surfaces) in the viewer, opened by "Caler à la souris":
+# all the outlines together, a click on a surface, the one below by a click at the same place, a
+# locked surface, a point with its coordinates, the grid and the ellipse, snapping off and on,
+# the test pattern, then leaving the mode (Escape).
+# Points of the image: x = 270+(W-593)*u, y = (H+129)/2+(W-593)*9/16*(v-1/2).
+project scripts/gui-test/audit/fixtures/surfaces.projekt
+wait 4
+key Home
+wait 1
+click-node Façade
+wait 1
+click-text Caler à la souris
+wait 1.5
+check-text Cible : Façade
+check-text Porte
+# The left window, then the wall below it, then the window again.
+click 270+(W-593)*210/1000 (H+129)/2-(W-593)*9*150/16000
+check-text Fenêtre gauche
+wait 1
+click 270+(W-593)*210/1000 (H+129)/2-(W-593)*9*150/16000
+check-text Mur
+wait 1
+click 270+(W-593)*210/1000 (H+129)/2-(W-593)*9*150/16000
+check-text Fenêtre gauche
+# Its first corner: coordinates in output pixels.
+click 270+(W-593)*120/1000 (H+129)/2-(W-593)*9*300/16000
+check-text 1 : 230.4 ; 216.0 px
+# Locked: chosen, never moved.
+drag 270+(W-593)*470/1000 (H+129)/2-(W-593)*9*150/16000 270+(W-593)*500/1000 (H+129)/2+(W-593)*9*100/16000
+check-text Fenêtre droite
+check-text 729.6 ; 216.0 - 345.6 x 324.0 px
+click 270+(W-593)*340/1000 (H+129)/2+(W-593)*9*200/16000
+check-text Rosace
+click 270+(W-593)*820/1000 (H+129)/2-(W-593)*9*50/16000
+check-text Pan courbe
+click-text Aimantation
+wait 1
+click-text Aimantation
+key g
+wait 1
+key g
+move W/2 H-60
+key Escape
+wait 1
+check-no-text Cible : Façade

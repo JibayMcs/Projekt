@@ -3113,7 +3113,8 @@ impl App {
             return;
         };
         if mapped.is_some() {
-            self.mapping.viewer_bar(ui, self.project.history.graph());
+            let out = self.mapping.viewer_bar(ui, &mut self.project.history);
+            self.mapping_outcome(out);
         }
         // The error of the node, when the parameters panel (which shows it) is on another node.
         if other.is_some()
@@ -3131,12 +3132,21 @@ impl App {
             let keyboard = keys && !self.code_windows.typing() && !self.framing.captures_keyboard();
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
             let out = self.mapping.show(ui, area, image, (l, h), &mut self.project.history, keyboard);
-            for e in out.errors {
-                self.report(e);
-            }
-            if out.quit {
+            let quit = out.quit;
+            self.mapping_outcome(out);
+            if quit {
                 self.mapping.stop();
             }
+        }
+    }
+
+    /// Errors of the mapping mode, and the node its warning asks to select.
+    fn mapping_outcome(&mut self, out: crate::mapping::Outcome) {
+        for e in out.errors {
+            self.report(e);
+        }
+        if let Some(n) = out.select {
+            self.go_at_node(n);
         }
     }
 
@@ -4324,7 +4334,7 @@ impl App {
                 builder.monitor = self.screen_of(n);
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
-            let (mut map_toggle, mut errors) = (false, Vec::new());
+            let (mut map_toggle, mut outcome) = (false, crate::mapping::Outcome::default());
             let (mut undo_asked, mut redo_asked) = (false, false);
             let mapping_here = self.mapping.shows_on(n, crate::mapping::Surface::Output);
             let size = (l, h);
@@ -4363,15 +4373,12 @@ impl App {
                     }
                     // Mapping handles: painted by the interface only, never in the texture shared or exported.
                     if mapping_here && !map_toggle {
-                        let out = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history, true);
-                        errors.extend(out.errors);
-                        map_toggle |= out.quit;
+                        outcome = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history, true);
+                        map_toggle |= outcome.quit;
                     }
                 });
             });
-            for e in errors {
-                self.report(e);
-            }
+            self.mapping_outcome(outcome);
             if redo_asked {
                 self.redo_now();
             } else if undo_asked {

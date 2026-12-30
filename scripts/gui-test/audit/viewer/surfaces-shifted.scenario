@@ -1,0 +1,14 @@
+# Surfaces followed by a node that moves the image: the warning in the bar of the viewer offers to
+# select that node, which the parameters panel then shows.
+project scripts/gui-test/audit/fixtures/surfaces.projekt
+wait 4
+key Home
+wait 1
+click-node Façade déformée
+wait 1
+click-text Caler à la souris
+wait 1.5
+check-text Un nœud qui déforme
+click-text Sélectionner « Coin de la salle »
+check-text Coin haut gauche
+wait 1

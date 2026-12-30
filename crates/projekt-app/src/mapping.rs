@@ -9,276 +9,31 @@
 //! so it is a single undo step; so is a burst of arrow keys (a held key with its repeats, or presses
 //! less than [`NUDGE_BURST_GAP`] apart). Presses further apart, insertions and removals are steps of
 //! their own. An arrow that moves nothing (no selection, or a handle at its limit) writes nothing.
+//!
+//! The surfaces of `texture.surfaces` are edited all together: see [`surfaces`] and [`surfaces_view`].
 
+mod chain;
 mod geometry;
+mod model;
+mod snap;
+mod surfaces;
+mod surfaces_view;
 
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use egui::{Color32, Key, Modifiers, PointerButton, Pos2, Rect, RichText, Stroke, Ui, vec2};
-use projekt_graph::{Command, Graph, History, Node, NodeId, ParamValue, registry};
+use projekt_graph::{Command, Graph, History, NodeId, ParamValue};
 
 use crate::{sync, theme};
-use geometry::{HANDLE_RADIUS, LINE_TOLERANCE, inside, mire_lines, nearest, nearest_segment, pixel_step, project_on_segment, to_normalized, to_screen, toggle};
+pub use chain::{KINDS, output_of, targets};
+use chain::{SURFACES, default_target, shifted_after, shifting_node};
+use geometry::{LINE_TOLERANCE, inside, mire_lines, nearest_segment, pixel_step, to_normalized, toggle};
+use model::{MAX_POLYGON, MIN_POLYGON, Model, Shape};
 
-/// Kinds of node the mode can align.
-pub const KINDS: [&str; 4] = ["texture.corner_pin", "texture.grid_warp", "texture.mask_shape", "texture.edge_blend"];
-
-/// Kinds that move the pixels: after the target, they shift the alignment.
-const GEOMETRIC: [&str; 11] = [
-    "texture.corner_pin",
-    "texture.grid_warp",
-    "texture.crop",
-    "texture.lens_distort",
-    "texture.mirror",
-    "texture.tile",
-    "texture.transform",
-    "texture.remap",
-    "texture.displace",
-    "texture.layout",
-    "texture.projection",
-];
-
-const QUAD: [&str; 4] = ["top_left", "top_right", "bottom_right", "bottom_left"];
-const BLEND: [&str; 4] = ["left", "right", "top", "bottom"];
-const MIN_POLYGON: usize = 3;
-const MAX_POLYGON: usize = 256;
 const ARROWS: [Key; 4] = [Key::ArrowLeft, Key::ArrowRight, Key::ArrowUp, Key::ArrowDown];
 /// Longest pause between two arrow presses of one burst (one undo step); a longer one starts a new step.
 pub const NUDGE_BURST_GAP: Duration = Duration::from_millis(600);
-
-/// Nodes of mapping upstream of `output`, the nearest to the output first.
-pub fn targets(g: &Graph, output: NodeId) -> Vec<NodeId> {
-    let mut found = Vec::new();
-    let mut seen = BTreeSet::new();
-    let mut queue = std::collections::VecDeque::from([output]);
-    while let Some(n) = queue.pop_front() {
-        if !seen.insert(n) {
-            continue;
-        }
-        if n != output && g.node(n).is_some_and(|x| KINDS.contains(&x.kind.as_str())) {
-            found.push(n);
-        }
-        queue.extend(g.effective_inputs(n).into_values());
-    }
-    found
-}
-
-/// Output on which `node` can be aligned: the first of `outputs` that has it among its targets.
-pub fn output_of(g: &Graph, node: NodeId, outputs: &[NodeId]) -> Option<NodeId> {
-    outputs.iter().copied().find(|o| targets(g, *o).contains(&node))
-}
-
-/// Target at the start: the last selected node if it is one of `targets`, else the nearest to the output.
-pub fn default_target(targets: &[NodeId], selected: &[NodeId]) -> Option<NodeId> {
-    selected.iter().rev().find(|n| targets.contains(n)).copied().or_else(|| targets.first().copied())
-}
-
-/// True if a node that moves the pixels sits between `target` and `output`.
-pub fn shifted_after(g: &Graph, output: NodeId, target: NodeId) -> bool {
-    /// `Some(shifted)` if `target` is reachable from `n`: `shifted` is true if some path crosses a geometric node.
-    /// `path` holds the nodes of the current path only (cycle guard), so no branch hides another.
-    fn walk(g: &Graph, n: NodeId, target: NodeId, path: &mut BTreeSet<NodeId>) -> Option<bool> {
-        if n == target {
-            return Some(false);
-        }
-        if !path.insert(n) {
-            return None;
-        }
-        let own = g.node(n).is_some_and(|x| GEOMETRIC.contains(&x.kind.as_str()));
-        let mut result: Option<bool> = None;
-        for s in g.effective_inputs(n).into_values() {
-            if let Some(later) = walk(g, s, target, path) {
-                result = Some(result.unwrap_or(false) || later || own);
-            }
-        }
-        path.remove(&n);
-        result
-    }
-    // The output node itself is not a transform: start from its sources.
-    g.effective_inputs(output).into_values().any(|s| walk(g, s, target, &mut BTreeSet::new()) == Some(true))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Shape {
-    Quad,
-    Grid { cols: usize },
-    Polygon,
-    /// Left, right, top, bottom widths: four lines.
-    Blend,
-}
-
-/// Handles of a target in the normalized frame of the image.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Model {
-    shape: Shape,
-    points: Vec<[f32; 2]>,
-}
-
-fn vec2_of(n: &Node, id: &str, default: [f32; 2]) -> [f32; 2] {
-    match n.params.get(id) {
-        Some(ParamValue::Vec2(v)) => *v,
-        _ => default,
-    }
-}
-
-fn float_of(n: &Node, id: &str, default: f32) -> f32 {
-    match n.params.get(id) {
-        Some(ParamValue::Float(v)) => *v,
-        _ => default,
-    }
-}
-
-fn int_of(n: &Node, id: &str, default: i32) -> i32 {
-    match n.params.get(id) {
-        Some(ParamValue::Int(v)) => *v,
-        _ => default,
-    }
-}
-
-/// Default list of a `Points` parameter of a node kind, read from the registry (empty if none).
-fn registry_points(kind: &str, id: &str) -> Vec<[f32; 2]> {
-    match registry().get(kind).and_then(|k| k.param(id)).map(|p| &p.default) {
-        Some(ParamValue::Points(v)) => v.clone(),
-        _ => Vec::new(),
-    }
-}
-
-impl Model {
-    pub fn read(n: &Node) -> Option<Self> {
-        match n.kind.as_str() {
-            "texture.corner_pin" => {
-                let defaults = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-                Some(Self { shape: Shape::Quad, points: (0..4).map(|i| vec2_of(n, QUAD[i], defaults[i])).collect() })
-            }
-            "texture.grid_warp" => {
-                let (cols, rows) = (int_of(n, "cols", 3).max(2) as usize, int_of(n, "rows", 3).max(2) as usize);
-                let points = match n.params.get("points") {
-                    Some(ParamValue::Points(p)) if p.len() == cols * rows => p.clone(),
-                    _ => {
-                        // The registry default when it fits this grid size, else a regular grid of it.
-                        let default = registry_points(&n.kind, "points");
-                        if default.len() == cols * rows { default } else { projekt_graph::regular_grid(cols, rows) }
-                    }
-                };
-                Some(Self { shape: Shape::Grid { cols }, points })
-            }
-            "texture.mask_shape" => {
-                let points = match n.params.get("points") {
-                    Some(ParamValue::Points(p)) => p.clone(),
-                    _ => registry_points(&n.kind, "points"),
-                };
-                Some(Self { shape: Shape::Polygon, points })
-            }
-            "texture.edge_blend" => {
-                let [l, r, t, b] = BLEND.map(|id| float_of(n, id, 0.0));
-                Some(Self { shape: Shape::Blend, points: vec![[l, 0.5], [1.0 - r, 0.5], [0.5, t], [0.5, 1.0 - b]] })
-            }
-            _ => None,
-        }
-    }
-
-    /// Pairs of handles joined by a drawn line (and grabbed as a whole).
-    pub fn segments(&self) -> Vec<(usize, usize)> {
-        let n = self.points.len();
-        match self.shape {
-            Shape::Quad | Shape::Polygon => (0..n).map(|i| (i, (i + 1) % n)).collect(),
-            Shape::Grid { cols } => {
-                let mut v = Vec::new();
-                for i in 0..n {
-                    if (i + 1) % cols != 0 && i + 1 < n {
-                        v.push((i, i + 1));
-                    }
-                    if i + cols < n {
-                        v.push((i, i + cols));
-                    }
-                }
-                v
-            }
-            Shape::Blend => Vec::new(),
-        }
-    }
-
-    /// Keeps handle `i` in its range (and on its axis for the lines of a blend).
-    fn constrain(&self, i: usize, p: [f32; 2]) -> [f32; 2] {
-        let c = |v: f32, lo: f32, hi: f32| if v.is_finite() { v.clamp(lo, hi) } else { lo };
-        match self.shape {
-            Shape::Quad | Shape::Grid { .. } => [c(p[0], -2.0, 3.0), c(p[1], -2.0, 3.0)],
-            Shape::Polygon => [c(p[0], -1.0, 2.0), c(p[1], -1.0, 2.0)],
-            Shape::Blend => match i {
-                0 => [c(p[0], 0.0, 0.5), 0.5],
-                1 => [c(p[0], 0.5, 1.0), 0.5],
-                2 => [0.5, c(p[1], 0.0, 0.5)],
-                _ => [0.5, c(p[1], 0.5, 1.0)],
-            },
-        }
-    }
-
-    /// This model with the handles of `selection` offset by `delta` (from the positions of `self`).
-    pub fn moved(&self, selection: &BTreeSet<usize>, delta: [f32; 2]) -> Self {
-        let mut m = self.clone();
-        for &i in selection {
-            if let Some(p) = self.points.get(i) {
-                m.points[i] = self.constrain(i, [p[0] + delta[0], p[1] + delta[1]]);
-            }
-        }
-        m
-    }
-
-    /// Command writing this model into `n` (only the parameters that differ).
-    pub fn command(&self, n: &Node) -> Command {
-        let node = n.id;
-        let set = |param: &str, value: ParamValue| Command::SetParam { node, param: param.into(), value };
-        let old = Self::read(n);
-        let changed = |i: usize| old.as_ref().is_none_or(|o| o.points.get(i) != self.points.get(i));
-        let cmds = match self.shape {
-            Shape::Quad => (0..4).filter(|i| changed(*i)).map(|i| set(QUAD[i], ParamValue::Vec2(self.points[i]))).collect(),
-            Shape::Blend => {
-                let width = |i: usize| match i {
-                    0 => self.points[0][0],
-                    1 => 1.0 - self.points[1][0],
-                    2 => self.points[2][1],
-                    _ => 1.0 - self.points[3][1],
-                };
-                (0..4).filter(|i| changed(*i)).map(|i| set(BLEND[i], ParamValue::Float(width(i).clamp(0.0, 0.5)))).collect()
-            }
-            Shape::Grid { .. } | Shape::Polygon => {
-                if old.as_ref().is_some_and(|o| o.points == self.points) { vec![] } else { vec![set("points", ParamValue::Points(self.points.clone()))] }
-            }
-        };
-        Command::Batch(cmds)
-    }
-
-    /// Screen positions of the handles. A line of a blend is represented by its middle.
-    fn screen(&self, image: Rect) -> Vec<Pos2> {
-        self.points.iter().map(|p| to_screen(image, *p)).collect()
-    }
-
-    /// Ends of the full line of a blend handle, on screen.
-    fn blend_line(&self, image: Rect, i: usize) -> [Pos2; 2] {
-        let p = self.points[i];
-        if i < 2 {
-            [to_screen(image, [p[0], 0.0]), to_screen(image, [p[0], 1.0])]
-        } else {
-            [to_screen(image, [0.0, p[1]]), to_screen(image, [1.0, p[1]])]
-        }
-    }
-
-    /// Handle under the pointer.
-    fn pick(&self, image: Rect, screen: &[Pos2], p: Pos2) -> Option<usize> {
-        if self.shape == Shape::Blend {
-            return (0..4)
-                .map(|i| {
-                    let [a, b] = self.blend_line(image, i);
-                    (i, project_on_segment(a, b, p).0.distance(p))
-                })
-                .filter(|(_, d)| *d <= LINE_TOLERANCE)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(i, _)| i);
-        }
-        nearest(screen, p, HANDLE_RADIUS)
-    }
-}
 
 /// A drag in progress: positions at the press, so the offset never accumulates.
 #[derive(Debug, Clone)]
@@ -296,6 +51,18 @@ pub enum Surface {
     #[default]
     Output,
     Viewer,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Controls {
+    rect: Rect,
+    corner: usize,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self { rect: Rect::ZERO, corner: 0 }
+    }
 }
 
 /// State of the mode (one output at a time, edited on one surface).
@@ -317,6 +84,11 @@ pub struct Mapping {
     nudge_burst: Option<(NodeId, String, Instant)>,
     /// The keys belonged to the mode on the previous frame of the viewer (see [`Mapping::viewer_keys`]).
     keys_owned: bool,
+    /// Editing of the surfaces, when the target is a `texture.surfaces`.
+    surfaces: surfaces::Editor,
+    /// Controls over the output window: their rectangle on the previous frame, and the place they
+    /// took among the corners of the window.
+    controls: Controls,
 }
 
 /// What a frame of the mode asks of the application.
@@ -324,6 +96,8 @@ pub struct Mapping {
 pub struct Outcome {
     pub errors: Vec<String>,
     pub quit: bool,
+    /// Node to select in the editor (the one that shifts the alignment).
+    pub select: Option<NodeId>,
 }
 
 impl Mapping {
@@ -362,6 +136,7 @@ impl Mapping {
         self.frame = None;
         self.nudge_burst = None;
         self.keys_owned = false;
+        self.surfaces.reset();
     }
 
     /// Keyboard of the mode on the viewer, to call before [`Mapping::show`]. When no widget has
@@ -388,11 +163,16 @@ impl Mapping {
         self.keys_owned
     }
 
-    /// Bar of the mode above the viewer image: the target, the test pattern state, the keys and the
-    /// warning of a node that shifts the alignment. Wrapped to the width of the viewer.
-    pub fn viewer_bar(&self, ui: &mut Ui, g: &Graph) {
-        let Some(output) = self.output else { return };
-        let name = self.target.and_then(|t| g.node(t)).map(|n| n.name.clone());
+    /// Bar of the mode above the viewer image: the target, the test pattern state, the keys, the
+    /// controls of the target and the warning of a node that shifts the alignment. Wrapped to the
+    /// width of the viewer.
+    pub fn viewer_bar(&mut self, ui: &mut Ui, h: &mut History) -> Outcome {
+        let mut out = Outcome::default();
+        if self.output.is_none() {
+            return out;
+        }
+        let name = self.target_name(h.graph());
+        let surfaces = self.surfaces_target(h.graph());
         ui.horizontal_wrapped(|ui| {
             match &name {
                 Some(n) => ui.label(RichText::new(projekt_i18n::t!("mapping.target", target = n)).strong()),
@@ -401,11 +181,37 @@ impl Mapping {
             if self.mire {
                 theme::state_tag(ui, &projekt_i18n::t!("mapping.banner_mire"), theme::ACCENT, &projekt_i18n::t!("mapping.mire_tooltip"));
             }
-            ui.label(RichText::new(projekt_i18n::t!("mapping.keys")).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
+            if let Some(node) = surfaces {
+                out.errors.extend(self.surface_controls(ui, h, node).err());
+            }
+            let keys = if surfaces.is_some() { projekt_i18n::t!("mapping.surfaces.keys") } else { projekt_i18n::t!("mapping.keys") };
+            let keys = ui.label(RichText::new(keys).size(theme::TEXT_SMALL).color(theme::TEXT_SOFT));
+            if surfaces.is_some() {
+                keys.on_hover_text(projekt_i18n::t!("mapping.surfaces.keys_tooltip"));
+            }
         });
-        if self.target.is_some_and(|t| shifted_after(g, output, t)) {
-            ui.add(egui::Label::new(RichText::new(projekt_i18n::t!("mapping.warning_after")).color(theme::WARNING)).wrap());
+        if let Some(node) = self.shifting(h.graph()) {
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::Label::new(RichText::new(projekt_i18n::t!("mapping.warning_after")).color(theme::WARNING)).wrap());
+                out.select = select_button(ui, h.graph(), node);
+            });
         }
+        out
+    }
+
+    fn target_name(&self, g: &Graph) -> Option<String> {
+        self.target.and_then(|t| g.node(t)).map(|n| n.name.clone())
+    }
+
+    /// The target, when it is a node of surfaces.
+    fn surfaces_target(&self, g: &Graph) -> Option<NodeId> {
+        self.target.filter(|t| g.node(*t).is_some_and(|n| n.kind == SURFACES))
+    }
+
+    /// The node after the target that shifts the alignment, if there is one.
+    fn shifting(&self, g: &Graph) -> Option<NodeId> {
+        let (output, target) = self.output.zip(self.target)?;
+        shifted_after(g, output, target).then(|| shifting_node(g, output, target)).flatten()
     }
 
     pub fn target(&self) -> Option<NodeId> {
@@ -424,6 +230,9 @@ impl Mapping {
     }
 
     fn set_target(&mut self, t: Option<NodeId>) {
+        if self.target != t {
+            self.surfaces.reset();
+        }
         self.target = t;
         self.selection.clear();
         self.drag = None;
@@ -468,7 +277,13 @@ impl Mapping {
         if matches!(&cmd, Command::Batch(v) if v.is_empty()) {
             return Ok(());
         }
-        let key = match &mut self.nudge_burst {
+        let key = self.burst_key(node, now);
+        sync::apply(h, cmd, Some(&key)).map(|_| ())
+    }
+
+    /// History key of an arrow press at time `now`: the one of the burst in progress, or a new one.
+    fn burst_key(&mut self, node: NodeId, now: Instant) -> String {
+        match &mut self.nudge_burst {
             Some((b, k, last)) if *b == node && now.saturating_duration_since(*last) <= NUDGE_BURST_GAP => {
                 *last = now;
                 k.clone()
@@ -479,8 +294,7 @@ impl Mapping {
                 self.nudge_burst = Some((node, k.clone(), now));
                 k
             }
-        };
-        sync::apply(h, cmd, Some(&key)).map(|_| ())
+        }
     }
 
     /// Follows the keyboard each frame at time `now`. The burst of arrow keys ends once no arrow is
@@ -496,6 +310,18 @@ impl Mapping {
         {
             *last = now;
         }
+    }
+
+    /// A burst of arrows ends at the first other action once no arrow is held, or after a pause.
+    fn follow_burst(&mut self, ui: &Ui, now: Instant) {
+        let (arrows_held, fresh_press, other_action) = ui.input(|i| {
+            let held = ARROWS.iter().any(|k| i.key_down(*k));
+            let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if ARROWS.contains(key)));
+            let other = i.pointer.any_pressed()
+                || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if !ARROWS.contains(key)));
+            (held, fresh, other)
+        });
+        self.track_burst(arrows_held, fresh_press, other_action, now);
     }
 
     /// Inserts a point of the outline of a mask in segment `seg`, at position `t` along it.
@@ -532,8 +358,14 @@ impl Mapping {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, image: Rect, size: (u32, u32), h: &mut History, keyboard: bool) -> Outcome {
         let mut out = Outcome::default();
         let Some(output) = self.output else { return out };
+        if self.surface == Surface::Output {
+            // The buttons over the image are for the mouse: Tab and the arrows stay with the mode.
+            self.viewer_keys(ui.ctx());
+        }
+        // Escape closes an open menu first.
+        let menu_open = egui::Popup::is_any_open(ui.ctx());
         let (tab, mire, escape) = if keyboard {
-            ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.consume_key(Modifiers::NONE, Key::G), i.consume_key(Modifiers::NONE, Key::Escape)))
+            ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.consume_key(Modifiers::NONE, Key::G), !menu_open && i.consume_key(Modifiers::NONE, Key::Escape)))
         } else {
             (false, false, false)
         };
@@ -552,7 +384,6 @@ impl Mapping {
             self.set_target(all.first().copied());
         }
         let model = self.target.and_then(|t| h.graph().node(t)).and_then(Model::read);
-        let name = self.target.and_then(|t| h.graph().node(t)).map(|n| n.name.clone());
 
         if self.mire {
             let p = ui.painter();
@@ -563,8 +394,10 @@ impl Mapping {
             p.rect_stroke(image, 0.0, Stroke::new(theme::MIRE_OUTLINE, Color32::WHITE), egui::StrokeKind::Inside);
         }
         // On the viewer, the same information is in the bar above the image (`viewer_bar`).
-        if self.surface == Surface::Output {
-            self.banner(ui, area, h.graph(), name.as_deref());
+        let covered = if self.surface == Surface::Output { self.output_bar(ui, area, image, h, &mut out) } else { Rect::NOTHING };
+        if let Some(node) = self.surfaces_target(h.graph()) {
+            self.show_surfaces(ui, area, image, size, covered, h, node, keyboard, &mut out);
+            return out;
         }
         let (Some(target), Some(model)) = (self.target, model) else { return out };
         if let Some(d) = &self.drag
@@ -589,16 +422,8 @@ impl Mapping {
                 keyboard && i.key_pressed(Key::Delete),
             )
         });
-        // A burst of arrows ends at the first other action once no arrow is held, or after a pause.
         let now = Instant::now();
-        let (arrows_held, fresh_press, other_action) = ui.input(|i| {
-            let held = ARROWS.iter().any(|k| i.key_down(*k));
-            let fresh = i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, repeat: false, .. } if ARROWS.contains(key)));
-            let other = i.pointer.any_pressed()
-                || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if !ARROWS.contains(key)));
-            (held, fresh, other)
-        });
-        self.track_burst(arrows_held, fresh_press, other_action, now);
+        self.follow_burst(ui, now);
         let hover = if over || self.drag.is_some() { pos.and_then(|p| model.pick(image, &screen, p)) } else { None };
         let segments = model.segments();
         let on_segment = if hover.is_none() { pos.and_then(|p| nearest_segment(&screen, &segments, p, LINE_TOLERANCE)) } else { None };
@@ -671,10 +496,7 @@ impl Mapping {
         // Arrows: one output pixel, Shift ten times finer.
         if keyboard && !command && self.drag.is_none() {
             let step = pixel_step(size, shift);
-            let dir = ui.input(|i| {
-                let k = |key| i.key_pressed(key) as i32 as f32;
-                [k(Key::ArrowRight) - k(Key::ArrowLeft), k(Key::ArrowDown) - k(Key::ArrowUp)]
-            });
+            let dir = arrows(ui);
             if dir != [0.0, 0.0]
                 && let Err(e) = self.nudge(h, target, [dir[0] * step[0], dir[1] * step[1]], now)
             {
@@ -686,9 +508,7 @@ impl Mapping {
         let model = h.graph().node(target).and_then(Model::read).unwrap_or(model);
         self.draw(ui, area, image, &model, hover);
         if let (Some((start, _)), Some(p)) = (self.frame, pos) {
-            let r = Rect::from_two_pos(start, p);
-            ui.painter().rect_filled(r, 0.0, theme::ACCENT.gamma_multiply(0.15));
-            ui.painter().rect_stroke(r, 0.0, Stroke::new(theme::STROKE, theme::ACCENT), egui::StrokeKind::Inside);
+            draw_selection_frame(ui, Rect::from_two_pos(start, p));
         }
         // Repaint only while something moves: a gesture, a hovered handle, a key or a change of target.
         let keys = ui.input(|i| !i.keys_down.is_empty() || i.events.iter().any(|e| matches!(e, egui::Event::Key { .. })));
@@ -727,11 +547,54 @@ impl Mapping {
         }
     }
 
-    /// Help of the mode over the output window (the viewer has its bar instead): the target and
-    /// the keys, the test pattern state, the warning of a node that shifts the alignment. Wrapped to
-    /// the width of the window, in the top left corner.
-    fn banner(&self, ui: &Ui, area: Rect, g: &Graph, name: Option<&str>) {
-        let text = match name {
+    /// Help of the mode over the output window (the viewer has its bar instead), then under it the
+    /// controls of the target and the button to select a node that shifts the alignment. They go to
+    /// another corner of the window rather than cover a handle. Returns the part they cover.
+    fn output_bar(&mut self, ui: &mut Ui, area: Rect, image: Rect, h: &mut History, out: &mut Outcome) -> Rect {
+        let surfaces = self.surfaces_target(h.graph());
+        let shifting = self.shifting(h.graph());
+        let banner = self.banner(ui, area, h.graph(), surfaces.is_some(), shifting.is_some());
+        if surfaces.is_none() && shifting.is_none() {
+            return banner;
+        }
+        // The places the controls can take, the first one under the text. They stay where they are
+        // during a gesture, and while the pointer is on them.
+        let inner = area.shrink(theme::SPACE_L);
+        let below = Rect::from_min_max(egui::pos2(inner.left(), banner.bottom() + theme::SPACE_XS), inner.max);
+        let size = self.controls.rect.size();
+        let places = [egui::Align2::LEFT_TOP, egui::Align2::RIGHT_TOP, egui::Align2::LEFT_BOTTOM, egui::Align2::RIGHT_BOTTOM].map(|a| a.align_size_within_rect(size, below));
+        let busy = self.drag.is_some() || self.surfaces.gesture.is_some() || ui.input(|i| i.pointer.latest_pos().is_some_and(|p| self.controls.rect.contains(p))) || egui::Popup::is_any_open(ui.ctx());
+        if !busy {
+            let handles = match surfaces {
+                Some(node) => self.surface_handles(h, node, area, image),
+                None => self.target.and_then(|t| h.graph().node(t)).and_then(Model::read).map(|m| m.screen(image)).unwrap_or_default(),
+            };
+            self.controls.corner = clear_place(&places, &handles);
+        }
+        // On its own layer: a click on a button does not reach the handles under it.
+        let bar = egui::Area::new(egui::Id::unique("mapping-controls")).order(egui::Order::Middle).fixed_pos(places[self.controls.corner].min).constrain_to(area).show(ui.ctx(), |ui| {
+            egui::Frame::new().fill(theme::OVERLAY).corner_radius(theme::RADIUS_SMALL).inner_margin(theme::margin(theme::SPACE_XS)).show(ui, |ui| {
+                ui.set_max_width(area.width() - 2.0 * theme::SPACE_L);
+                ui.horizontal(|ui| {
+                    if let Some(node) = surfaces {
+                        out.errors.extend(self.surface_controls(ui, h, node).err());
+                    }
+                    if let Some(node) = shifting {
+                        out.select = select_button(ui, h.graph(), node);
+                    }
+                });
+            });
+        });
+        self.controls.rect = bar.response.rect;
+        if self.controls.corner == 0 { banner.union(self.controls.rect) } else { banner }
+    }
+
+    /// Text of the bar over the output window: the target and the keys, the test pattern state,
+    /// the warning of a node that shifts the alignment. Wrapped to the width of the window, in the
+    /// top left corner. Returns its rectangle.
+    fn banner(&self, ui: &Ui, area: Rect, g: &Graph, surfaces: bool, shifted: bool) -> Rect {
+        let text = match self.target_name(g) {
+            Some(n) if surfaces => projekt_i18n::t!("mapping.surfaces.banner", target = n),
             Some(n) => projekt_i18n::t!("mapping.banner", target = n),
             None => projekt_i18n::t!("mapping.banner_none"),
         };
@@ -739,12 +602,38 @@ impl Mapping {
         if self.mire {
             lines.push((projekt_i18n::t!("mapping.banner_mire"), theme::ACCENT));
         }
-        if self.output.zip(self.target).is_some_and(|(o, t)| shifted_after(g, o, t)) {
+        if shifted {
             lines.push((projekt_i18n::t!("mapping.warning_after"), theme::WARNING));
         }
         let at = area.min + vec2(theme::SPACE_L, theme::SPACE_L);
-        theme::paint_overlay(ui.painter(), at, area.width() - 2.0 * theme::SPACE_L, &lines);
+        theme::paint_overlay(ui.painter(), at, area.width() - 2.0 * theme::SPACE_L, &lines)
     }
+}
+
+/// The first of `places` that leaves every handle free to be grabbed; the first one if there is none.
+fn clear_place(places: &[Rect], handles: &[Pos2]) -> usize {
+    let reach = theme::SPACE_2XL;
+    places.iter().position(|r| !handles.iter().any(|p| r.expand(reach).contains(*p))).unwrap_or(0)
+}
+
+/// Direction of the arrow keys pressed this frame, on each axis.
+fn arrows(ui: &Ui) -> [f32; 2] {
+    ui.input(|i| {
+        let k = |key| i.key_pressed(key) as i32 as f32;
+        [k(Key::ArrowRight) - k(Key::ArrowLeft), k(Key::ArrowDown) - k(Key::ArrowUp)]
+    })
+}
+
+fn draw_selection_frame(ui: &Ui, r: Rect) {
+    ui.painter().rect_filled(r, 0.0, theme::ACCENT.gamma_multiply(0.15));
+    ui.painter().rect_stroke(r, 0.0, Stroke::new(theme::STROKE, theme::ACCENT), egui::StrokeKind::Inside);
+}
+
+/// Button that selects `node`, which shifts the alignment: the node when it is clicked.
+fn select_button(ui: &mut Ui, g: &Graph, node: NodeId) -> Option<NodeId> {
+    let name = g.node(node).map(|n| n.name.clone()).unwrap_or_default();
+    let label = projekt_i18n::t!("mapping.select_shifting", name = name);
+    ui.button(label).on_hover_text(projekt_i18n::t!("mapping.select_shifting_tooltip")).clicked().then_some(node)
 }
 
 #[cfg(test)]
@@ -1125,5 +1014,33 @@ mod tests {
         link(&mut h, pin, mix, "top");
         link(&mut h, mix, out, "input");
         assert!(shifted_after(h.graph(), out, a));
+    }
+
+    #[test]
+    fn the_node_to_select_is_the_last_one_that_moves_the_image() {
+        let mut h = History::new(Graph::new());
+        let [surfaces, grid, pin, out] = ["texture.surfaces", "texture.grid_warp", "texture.corner_pin", "output.screen"].map(|k| add(&mut h, k));
+        let before = add(&mut h, "texture.corner_pin");
+        for (from, to, port) in [(before, surfaces, "input_1"), (surfaces, grid, "input"), (grid, pin, "input"), (pin, out, "input")] {
+            sync::apply(&mut h, Command::Connect { from: (from, "output".into()), to: (to, port.into()) }, None).unwrap();
+        }
+        let g = h.graph();
+        assert!(targets(g, out).contains(&surfaces));
+        assert_eq!(shifting_node(g, out, surfaces), Some(pin));
+        assert_eq!(shifting_node(g, out, grid), Some(pin));
+        assert_eq!(shifting_node(g, out, pin), None);
+        // The surfaces move the image of what is before them.
+        assert!(shifted_after(g, out, before) && !shifted_after(g, out, pin));
+    }
+
+    #[test]
+    fn the_controls_leave_the_handles_free() {
+        let r = |x: f32, y: f32| Rect::from_min_size(egui::pos2(x, y), vec2(100.0, 30.0));
+        let places = [r(10.0, 40.0), r(800.0, 40.0), r(10.0, 500.0)];
+        assert_eq!(clear_place(&places, &[egui::pos2(400.0, 300.0)]), 0);
+        // On the first place, and just beside the second one.
+        assert_eq!(clear_place(&places, &[egui::pos2(50.0, 50.0), egui::pos2(910.0, 60.0)]), 2);
+        let everywhere = places.map(|r| r.center());
+        assert_eq!(clear_place(&places, &everywhere), 0);
     }
 }
