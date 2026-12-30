@@ -741,31 +741,15 @@ impl App {
         }
     }
 
-    /// Commits the typing in progress to the graph: code windows (docked or detached) and node
-    /// name. Before every decision that depends on what is unsaved.
+    /// Commits the typing in progress to the graph: code windows (docked or detached), node name,
+    /// note or frame window (left open). Before every decision that depends on what is unsaved,
+    /// never on every frame.
     fn commit_typing(&mut self) {
         self.send_code(true);
-        if let Some((node, name)) = self.renaming.take()
-            && self.project.history.graph().node(node).is_some_and(|n| n.name != name)
-            && let Err(e) = apply(&mut self.project.history, Command::RenameNode { node, name }, None)
-        {
+        if let Err(e) = sync::commit_name(&mut self.project.history, &mut self.renaming) {
             self.report(e);
         }
-    }
-
-    /// Commits the text of the note or frame window left open, before the document goes away.
-    fn commit_note(&mut self) {
-        let Some(edit) = &self.comments.edit else { return };
-        let Some(before) = self.project.history.graph().comment(edit.id) else { return };
-        let mut comment = before.clone();
-        if edit.kind != CommentKind::Frame || !edit.title.trim().is_empty() {
-            comment.title = edit.title.clone();
-        }
-        comment.text = edit.text.clone();
-        comment.color = edit.color;
-        if comment != *before
-            && let Err(e) = apply(&mut self.project.history, Command::UpdateComment { comment }, None)
-        {
+        if let Err(e) = self.comments.commit(&mut self.project.history) {
             self.report(e);
         }
     }
@@ -777,7 +761,6 @@ impl App {
         if self.quitting || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        self.commit_note();
         self.commit_typing();
         if !self.modified_open() {
             return;
@@ -1164,7 +1147,6 @@ impl App {
     /// Commits the pending typing, then replaces the project, or asks for confirmation if it has
     /// unsaved changes (autosave is then left untouched).
     fn request_replacement(&mut self, r: Replacement) {
-        self.commit_note();
         self.commit_typing();
         if self.modified_open() {
             self.ask_confirmation(r, None);
@@ -1177,9 +1159,9 @@ impl App {
     /// Ableton snapshot (every frame).
     fn sync_ableton(&mut self) {
         let controls = self.binding.as_ref().map(LinkHandle::drain_controls).unwrap_or_default();
-        // A scene replaces the document: code typed a moment ago counts as unsaved.
+        // A scene replaces the document: what was typed a moment ago counts as unsaved.
         if controls.iter().any(|c| matches!(c, Control::Scene(n) if *n != 0)) {
-            self.send_code(true);
+            self.commit_typing();
         }
         let effects: Vec<Effect> = {
             // Scene table and folder: those of the main project, even during a scene.
@@ -1249,6 +1231,8 @@ impl App {
                 project_replaces: false,
                 settings: Some(&mut self.settings),
                 code_windows: Some(&mut self.code_windows),
+                renaming: Some(&mut self.renaming),
+                comments: Some(&mut self.comments),
                 frame_times: Some(&self.frame_times),
                 cues: Some(&mut self.cues),
             };
@@ -1288,7 +1272,7 @@ impl App {
     /// [`put_scene`]) and keeps its scene table, its slot names and its autosave.
     fn apply_scene(&mut self, number: u8, path: PathBuf, graph: Graph) {
         // A project modified during the read, typing included, is not replaced.
-        self.send_code(true);
+        self.commit_typing();
         if self.modified_open() {
             self.remote.report(projekt_i18n::t!("toast.scene.refused_modified", number = number));
             return;
@@ -1574,7 +1558,7 @@ impl App {
         }
         if let Some(n) = load {
             // Same path as the Master command (scene refused if the project is modified).
-            self.send_code(true);
+            self.commit_typing();
             let modified = self.modified_open();
             let folder = self.main().path.as_deref().and_then(Path::parent).map(Path::to_path_buf);
             let table = self.main().history.graph().ableton().clone();
@@ -1682,6 +1666,8 @@ impl App {
     fn restart_after_install(&mut self, ctx: &egui::Context) {
         let Some(folder) = self.maj.folder_app().map(Path::to_path_buf) else { return };
         let exe = folder.join(crate::update::install::name_executable());
+        // Typing done during the install is an unsaved change too.
+        self.commit_typing();
         let project = if self.modified_open() { None } else { self.main().path.clone() };
         crate::update::request_restart(crate::update::restart_program(&folder, &exe), project);
         // Already answered before the install: the closing asks nothing. A scene left unsaved comes
@@ -1692,7 +1678,6 @@ impl App {
 
     /// "Install and restart": offers to save first if the project is modified.
     fn request_install(&mut self) {
-        self.commit_note();
         self.commit_typing();
         if self.modified_open() {
             self.maj_confirmation = true;
@@ -2089,7 +2074,10 @@ impl App {
         let Some((choice, session, _)) = self.file_choice.take() else { return };
         // Asked for a document replaced since. Opening a project is about none: still valid.
         if session != self.session && !matches!(choice, FileChoice::OpenProject) {
-            return self.report_stale_choice(&outcome);
+            return match choice {
+                FileChoice::SaveProject { then: Some(r) } => self.report_stale_save(&r),
+                _ => self.report_stale_choice(&outcome),
+            };
         }
         match outcome {
             Outcome::Chosen(path) => match choice {
@@ -2125,6 +2113,16 @@ impl App {
         self.report(match waiting {
             Replacement::Close => projekt_i18n::t!("toast.project.close_cancelled"),
             Replacement::New | Replacement::Open(_) => projekt_i18n::t!("toast.project.save_cancelled"),
+        });
+    }
+
+    /// "Save as" asked for a document that is no longer open, whatever the answer: nothing is
+    /// written and the action that was waiting for it does not happen.
+    fn report_stale_save(&mut self, waiting: &Replacement) {
+        self.notify(Level::Warning, match waiting {
+            Replacement::Close => projekt_i18n::t!("toast.file_dialog.stale_close"),
+            Replacement::New => projekt_i18n::t!("toast.file_dialog.stale_new"),
+            Replacement::Open(_) => projekt_i18n::t!("toast.file_dialog.stale_open"),
         });
     }
 

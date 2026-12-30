@@ -314,6 +314,16 @@ pub fn apply(h: &mut History, cmd: Command, gesture: Option<&str>) -> Result<Opt
     r.map(|a| a.created).map_err(|e| e.to_string())
 }
 
+/// Commits the node name being typed, if it changed, and ends the typing.
+pub fn commit_name(h: &mut History, renaming: &mut Option<(NodeId, String)>) -> Result<(), String> {
+    match renaming.take() {
+        Some((node, name)) if h.graph().node(node).is_some_and(|n| n.name != name) => {
+            apply(h, Command::RenameNode { node, name }, None).map(|_| ())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Sets a parameter (a single history entry per gesture).
 pub fn set(h: &mut History, node: NodeId, param: &str, value: ParamValue, gesture: u64) -> Result<(), String> {
     let key = format!("param:{}:{param}:{gesture}", node.0);

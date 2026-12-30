@@ -22,8 +22,10 @@ use projekt_mcp::{
 use serde_json::{Value, json};
 
 use crate::code_window::CodeWindows;
+use crate::comments::CommentsState;
 use crate::preview_modes::{PreviewMode, PreviewSettings};
 use crate::project::{Project, save_document};
+use crate::sync::commit_name;
 
 /// Environment variable: `0`, `false`, `off` or `no` disable the MCP server.
 pub const VARIABLE_ACTIVATION: &str = "PROJEKT_MCP";
@@ -132,6 +134,10 @@ pub struct McpHost<'a> {
     /// Code windows of the application: their pending typing is committed before an agent
     /// removes nodes, walks the history, saves or opens a project.
     pub code_windows: Option<&'a mut CodeWindows>,
+    /// Node name being typed, and note or frame window of the application: committed before an
+    /// agent saves or opens a project.
+    pub renaming: Option<&'a mut Option<(NodeId, String)>>,
+    pub comments: Option<&'a mut CommentsState>,
     /// CPU times of the whole frames of the application (interface included), absent outside
     /// the application: `get_performance` then reports them as null.
     pub frame_times: Option<&'a RollingTimes>,
@@ -143,11 +149,23 @@ pub struct McpHost<'a> {
 impl McpHost<'_> {
     /// Commits all the pending typing of the code windows, docked or detached: once its node or
     /// its document is gone, it would be lost, and a save would write the previous code.
-    fn commit_typing(&mut self) {
+    fn commit_code(&mut self) {
         if let Some(w) = self.code_windows.as_deref_mut() {
             // Setting the code of an existing node is not refused: nothing to report.
             w.flush(&mut self.project.history, Instant::now(), true);
         }
+    }
+
+    /// Commits all the typing in progress, as `App::commit_typing` does.
+    fn commit_typing(&mut self) -> Result<(), String> {
+        self.commit_code();
+        if let Some(renaming) = self.renaming.as_deref_mut() {
+            commit_name(&mut self.project.history, renaming)?;
+        }
+        if let Some(comments) = self.comments.as_deref_mut() {
+            comments.commit(&mut self.project.history)?;
+        }
+        Ok(())
     }
 
     fn state_history(&self, done: bool) -> HistoryResult {
@@ -197,7 +215,7 @@ impl Host for McpHost<'_> {
 
     fn apply(&mut self, commands: Vec<McpCommand>) -> Result<BatchResult, Vec<CommandError>> {
         if commands.iter().any(|c| matches!(c, McpCommand::RemoveNode { .. })) {
-            self.commit_typing();
+            self.commit_code();
         }
         self.project.history.with_origin(Origin::Mcp, |h| apply_commands(h, commands))
     }
@@ -276,13 +294,13 @@ impl Host for McpHost<'_> {
 
 
     fn undo(&mut self, force: bool) -> Result<HistoryResult, String> {
-        self.commit_typing();
+        self.commit_code();
         let done = undo_from_mcp(&mut self.project.history, force)?;
         Ok(self.state_history(done))
     }
 
     fn redo(&mut self, force: bool) -> Result<HistoryResult, String> {
-        self.commit_typing();
+        self.commit_code();
         let done = redo_from_mcp(&mut self.project.history, force)?;
         Ok(self.state_history(done))
     }
@@ -304,7 +322,7 @@ impl Host for McpHost<'_> {
                 .collect();
             verify_target_saving(target, &open, overwrite)?;
         }
-        self.commit_typing();
+        self.commit_typing()?;
         let saved = save_document(&mut *self.project, &mut *self.main, path.as_deref())?;
         // "Save as" in another folder: the relative paths are read from it at once.
         if let Some(engine) = self.engine.as_deref_mut() {
@@ -317,8 +335,8 @@ impl Host for McpHost<'_> {
     /// changes: opening must never erase work that exists only in the session copy.
     fn open(&mut self, path: PathBuf) -> Result<PathBuf, String> {
         verify_file_project(&path)?;
-        // Before the decision: code typed a moment ago is an unsaved change like any other.
-        self.commit_typing();
+        // Before the decision: what was typed a moment ago is an unsaved change like any other.
+        self.commit_typing()?;
         if self.project.modified() || self.main.as_ref().is_some_and(Project::modified) {
             return Err(
                 "open refused: the current project has unsaved changes (save first with save_project)"
@@ -590,7 +608,7 @@ mod tests {
     }
 
     fn host<'a>(p: &'a mut Project, main: &'a mut Option<Project>) -> McpHost<'a> {
-        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, frame_times: None, cues: None }
+        McpHost { project: p, main, engine: None, component: None, time: 0.0, project_replaces: false, settings: None, code_windows: None, renaming: None, comments: None, frame_times: None, cues: None }
     }
 
     #[test]
@@ -714,6 +732,57 @@ mod tests {
         let written = Project::open(&file).unwrap();
         assert_eq!(written.history.graph().node(n).and_then(|x| x.params.get("code")), Some(&ParamValue::Text("// last text".into())));
         assert!(!p.modified(), "nothing is left to save");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    /// A project saved in `file` holding one note, whose window has `typed` not applied yet.
+    fn project_with_pending_note(file: &Path, typed: &str) -> (Project, CommentsState) {
+        let mut p = Project::empty();
+        let comment = projekt_graph::Comment::new(projekt_graph::CommentKind::Note, [0.0, 0.0], [220.0, 120.0]);
+        p.history.apply(Command::AddComment { comment }).unwrap();
+        p.save_under(file).unwrap();
+        let mut comments = CommentsState::default();
+        comments.edit(p.history.graph().comments().next().unwrap());
+        comments.edit.as_mut().unwrap().text = typed.into();
+        (p, comments)
+    }
+
+    fn note_text(p: &Project) -> String {
+        p.history.graph().comments().next().unwrap().text.clone()
+    }
+
+    #[test]
+    fn save_project_writes_the_note_and_the_name_being_typed() {
+        let d = mcp_folder("save-pending-note");
+        let file = d.join("a.projekt");
+        let (mut p, mut comments) = project_with_pending_note(&file, "last words");
+        let n = p.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap().created.unwrap();
+        let mut renaming = Some((n, "Backdrop".to_string()));
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.comments = Some(&mut comments);
+        h.renaming = Some(&mut renaming);
+        h.save(None, false).unwrap();
+        let written = Project::open(&file).unwrap();
+        assert_eq!(note_text(&written), "last words");
+        assert_eq!(written.history.graph().node(n).unwrap().name, "Backdrop");
+        assert!(!p.modified(), "nothing is left to save");
+        assert!(comments.edit.is_some(), "the window stays open");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_project_is_refused_while_a_note_is_being_typed() {
+        let d = mcp_folder("open-pending-note");
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&other).unwrap();
+        let (mut p, mut comments) = project_with_pending_note(&d.join("a.projekt"), "last words");
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        h.comments = Some(&mut comments);
+        assert!(h.open(other).is_err(), "the typing is an unsaved change");
+        assert!(!h.project_replaces);
+        assert_eq!(note_text(&p), "last words");
         let _ = std::fs::remove_dir_all(d);
     }
 
