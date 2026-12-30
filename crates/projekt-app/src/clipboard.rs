@@ -156,9 +156,9 @@ pub fn command_paste_in(g: &Graph, clipboard: &Clipboard, anchor: [f32; 2], leve
         }
         // Expressions are always kept: a cited node that is nowhere is reported on the parameter.
         for (param, mut e) in std::mem::take(&mut copy.expressions) {
-            e.remap(|source, name| match source.and_then(|s| new.get(&s)) {
+            e.remap(|source, cited| match source.and_then(|s| new.get(&s)) {
                 Some(copied) => Some(*copied),
-                None if first.contains(&n.id) => g.pasted_source(level, source, name),
+                None if first.contains(&n.id) => g.pasted_source(level, source, cited),
                 None => None,
             });
             bindings.push(Command::SetExpression { node: id, param, expression: e });

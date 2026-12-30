@@ -78,7 +78,8 @@ pub enum McpCommand {
         param: String,
         /// Reads `time`, `dt`, `tempo`, `beats`, `beat`, `bar`, `playing`, `value` (the entered
         /// value) and `ch("node name", "channel")` for a Channels node of the same level; write
-        /// `"name#id"` when several nodes have this name.
+        /// `"name#id"` when several nodes have this name. `cell("table name", row, "column")` gives
+        /// the text of a cell of a `channels.table` node.
         expression: String,
     },
     /// Removes the expression of a parameter, which takes its entered value back.
