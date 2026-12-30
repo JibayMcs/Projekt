@@ -104,8 +104,7 @@ pub fn read_settings(graph: &Graph, node: NodeId) -> CameraSettings {
             *v = x;
         }
     }
-    let [azimuth, elevation, distance, fov, target_x, target_y, target_z, roll] = values;
-    CameraSettings { azimuth, elevation, distance, fov, target_x, target_y, target_z, roll }
+    CameraSettings::from_values(values)
 }
 
 /// Keys of the trajectory of `node` (empty without a readable `path`).

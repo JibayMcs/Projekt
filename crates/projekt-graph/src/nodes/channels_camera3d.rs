@@ -1,5 +1,5 @@
 //! Camera 3D: a Channels node that describes an orbital camera (azimuth, elevation, distance,
-//! field of view, target, roll) and its motion (automatic rotation, keyframed trajectory). Its channels drive the 3D nodes
+//! field of view, target, roll, lens shift) and its motion (automatic rotation, keyframed trajectory). Its channels drive the 3D nodes
 //! linked to its `camera` input (relief, lidar), so that several nodes follow the same view.
 
 use crate::{NodeKindDef, ParamDef, ParamValue, PortType, define_node};
@@ -29,6 +29,9 @@ pub(crate) fn add_camera_params(def: NodeKindDef) -> NodeKindDef {
             .range(-180.0, 180.0)
             .unit("°"),
     )
+    // Lens shift in image sizes, see `crate::camera::CameraSettings::shift_x`.
+    .with_param(ParamDef::new("shift_x", ParamValue::Float(0.0)).range(-2.0, 2.0))
+    .with_param(ParamDef::new("shift_y", ParamValue::Float(0.0)).range(-2.0, 2.0))
     .with_param(ParamDef::new("target_x", ParamValue::Float(0.0)).range(-100.0, 100.0))
     .with_param(ParamDef::new("target_y", ParamValue::Float(0.0)).range(-100.0, 100.0))
     .with_param(ParamDef::new("target_z", ParamValue::Float(0.0)).range(-100.0, 100.0))
@@ -45,7 +48,7 @@ pub(crate) fn add_camera_params(def: NodeKindDef) -> NodeKindDef {
 }
 
 fn definition() -> NodeKindDef {
-    let def = NodeKindDef::new("channels.camera3d", "channels").with_channel("azimuth").with_channel("elevation").with_channel("distance").with_channel("fov").with_channel("target_x").with_channel("target_y").with_channel("target_z").with_channel("roll").with_output("output", PortType::Channels);
+    let def = NodeKindDef::new("channels.camera3d", "channels").with_channel("azimuth").with_channel("elevation").with_channel("distance").with_channel("fov").with_channel("target_x").with_channel("target_y").with_channel("target_z").with_channel("roll").with_channel("shift_x").with_channel("shift_y").with_output("output", PortType::Channels);
     // Keyframed trajectory (JSON, see `crate::camera`): empty, the parameters drive the camera.
     add_camera_params(def).with_param(ParamDef::new("path", ParamValue::Text(String::new())).hidden())
 }

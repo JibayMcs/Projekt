@@ -1,6 +1,6 @@
 //! `channels.camera3d`: channels `azimuth` (animated by the automatic rotation), `elevation`,
-//! `distance`, `fov`, `target_x`, `target_y`, `target_z`, `roll`. Connected to the `camera` input of
-//! a 3D node, it drives its camera; several nodes connected to the same 3D Camera look at the same
+//! `distance`, `fov`, `target_x`, `target_y`, `target_z`, `roll`, `shift_x`,
+//! `shift_y`. Connected to the `camera` input of a 3D node, it drives its camera; several nodes connected to the same 3D Camera look at the same
 //! scene. With at least one key in `path` (see [`projekt_graph::camera`]), the channels follow that
 //! trajectory on the project time instead of the parameters; the automatic rotation still adds to
 //! the azimuth.
@@ -48,6 +48,8 @@ impl Operator for Camera3d {
             target_y: p.float("target_y"),
             target_z: p.float("target_z"),
             roll: p.float("roll"),
+            shift_x: p.float("shift_x"),
+            shift_y: p.float("shift_y"),
         });
         settings.azimuth += p.float("rotation") * ctx.time;
         Ok(OpResult::Channels(CameraSettings::NAMES.iter().map(|n| n.to_string()).zip(settings.values()).collect()))

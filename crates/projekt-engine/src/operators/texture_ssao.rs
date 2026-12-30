@@ -6,13 +6,14 @@
 //! discontinuities) and multiplies the `image` input, or is shown alone (white: open,
 //! black: enclosed).
 //!
-//! `near`, `far` and `fov` must match the Render 3D node that produced the depth.
+//! `near`, `far`, `fov`, `shift_x` and `shift_y` must match the Render 3D node that produced the
+//! depth.
 
 use crate::{Context, NodeTexture, OpResult, Operator, Uniforms, header, operator};
 
 /// Shared by the passes: view-space position from a depth texel.
 const COMMON: &str = r#"
-// u.p = (near, far, tan(fov / 2), aspect), u.globals = (time, width, height, 0) of the output.
+// u.p = (near, far, tan(fov / 2), aspect), u.s.xy = lens shift in NDC, u.globals = (time, width, height, 0) of the output.
 fn depth_size() -> vec2<f32> {
     return vec2<f32>(textureDimensions(depth));
 }
@@ -29,7 +30,7 @@ fn view_z(d: f32) -> f32 {
 fn view_pos(px: vec2<i32>, d: f32) -> vec3<f32> {
     let uv = (vec2<f32>(px) + 0.5) / depth_size();
     let z = view_z(d);
-    return vec3<f32>((uv.x * 2.0 - 1.0) * u.p.z * u.p.w * z, (1.0 - uv.y * 2.0) * u.p.z * z, -z);
+    return vec3<f32>((uv.x * 2.0 - 1.0 + u.s.x) * u.p.z * u.p.w * z, (1.0 - uv.y * 2.0 + u.s.y) * u.p.z * z, -z);
 }
 "#;
 
@@ -90,7 +91,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         if s.z > -1e-4 {
             continue;
         }
-        let ndc = vec2<f32>(s.x / (-s.z * u.p.z * u.p.w), s.y / (-s.z * u.p.z));
+        let ndc = vec2<f32>(s.x / (-s.z * u.p.z * u.p.w), s.y / (-s.z * u.p.z)) - u.s.xy;
         let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
             continue;
@@ -196,6 +197,7 @@ impl Operator for Ssao {
             p: [near, far, tan_half, aspect],
             q: [radius, p.float("intensity").max(0.0), p.float("bias").max(0.0), p.int("samples").clamp(4, 32) as f32],
             globals,
+            s: [2.0 * p.float("shift_x"), 2.0 * p.float("shift_y"), 0.0, 0.0],
             ..Default::default()
         };
         ctx.draw(&occlusion, &ao.view, &base, &[&depth]);
