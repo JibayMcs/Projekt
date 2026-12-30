@@ -888,6 +888,49 @@ mod tests {
     }
 
     #[test]
+    fn save_project_never_writes_a_scene_over_the_main_project() {
+        let d = mcp_folder("scene-over-main");
+        let main_file = d.join("main.projekt");
+        let scene_file = d.join("scene.projekt");
+        let (mut p, mut main) = project_empty();
+        p.save_under(&main_file).unwrap();
+        let mut scene = History::new(Graph::new());
+        scene.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
+        crate::project::put_scene(&mut p, &mut main, scene.graph().clone(), scene_file.clone());
+        p.save_under(&scene_file).unwrap();
+        let bytes = std::fs::read(&main_file).unwrap();
+        let mut h = host(&mut p, &mut main);
+        for overwrite in [false, true] {
+            assert!(h.save(Some(main_file.clone()), overwrite).is_err(), "overwrite={overwrite}");
+            assert_eq!(std::fs::read(&main_file).unwrap(), bytes, "overwrite={overwrite}");
+        }
+        assert_eq!(h.save(None, false).unwrap(), scene_file);
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn open_refused_after_recovering_unsaved_changes() {
+        let d = mcp_folder("open-recovered");
+        let file = d.join("a.projekt");
+        let other = d.join("b.projekt");
+        Project::empty().save_under(&file).unwrap();
+        Project::empty().save_under(&other).unwrap();
+        let config = crate::project::Configuration::at(d.join("config"));
+        let mut edited = Project::open(&file).unwrap();
+        edited.history.apply(Command::AddNode { kind: "texture.color".into(), position: [0.0, 0.0], name: None }).unwrap();
+        edited.write_autosave(&config).unwrap();
+
+        let (mut p, _) = config.load_session();
+        let mut main = None;
+        let mut h = host(&mut p, &mut main);
+        assert!(h.open(other.clone()).is_err(), "the session copy is the only one");
+        assert_eq!(h.graph().graph.nodes().count(), 1);
+        h.save(None, false).unwrap();
+        assert_eq!(h.open(other.clone()).unwrap(), other, "accepted once saved");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
     fn open_refused_if_the_current_project_is_modified() {
         // Own folder: `mcp_folder("open")` belongs to another test running in parallel.
         let d = mcp_folder("open-modified");

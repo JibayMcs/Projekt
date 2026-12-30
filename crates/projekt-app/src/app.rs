@@ -454,6 +454,8 @@ impl App {
         maj.at_startup(without_update);
         let language_preference = Preference::load(config.folder());
         let mut warnings = vec![];
+        // Message about a recovered session with unsaved changes: always shown as a warning.
+        let mut recovery = None;
         let mut recent = config.recent();
         let project = match path.map(|c| (c.exists(), Project::open_or_create(&c))) {
             Some((existed, Ok(p))) => {
@@ -472,6 +474,7 @@ impl App {
                     warnings.push(e);
                 }
                 let (p, warning) = config.load_session();
+                recovery = warning.clone().filter(|_| p.modified());
                 warnings.extend(warning);
                 p
             }
@@ -509,7 +512,8 @@ impl App {
         file_dialogs::probe();
         let mut toasts = Toasts::default();
         for a in &warnings {
-            toasts.push(Level::guess(a), a.clone(), Instant::now());
+            let level = if recovery.as_ref() == Some(a) { Level::Warning } else { Level::guess(a) };
+            toasts.push(level, a.clone(), Instant::now());
         }
         let mep = config.layout();
         let engine = Engine::new(rs.device.clone(), rs.queue.clone());
