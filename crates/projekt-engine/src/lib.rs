@@ -38,6 +38,8 @@ pub mod deform_gpu;
 // Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
 pub mod dmx;
 pub mod ply;
+/// Photoshop files of `texture.image_layers`.
+pub mod psd;
 // Channels received from the network: message parsing and the store of the network nodes.
 pub mod net_channels;
 // WebSocket client thread (`channels.websocket_in`, `output.websocket`).
