@@ -16,6 +16,7 @@ Code : `crates/projekt-engine/src/shader_guard.rs` (constante `LOOP_BUDGET`), te
 | `texture.glsl` | oui | oui |
 | `geometry.shader_material`, shader de `geometry.material` (couleur, déplacement, ombres) | oui | non |
 | compute utilisateur, par `ComputePipeline::compile_guarded` | oui | oui |
+| `texture.compute`, par `ComputePipeline::compile_guarded_passes` : les passages d'une image se partagent le budget | oui | oui |
 
 Les shaders internes de Projekt ne passent pas par la protection.
 
