@@ -8,6 +8,7 @@
 //! `docs/ajouter-un-noeud.md`) and collected by [`Registry::builtin`].
 
 pub mod camera;
+pub mod camera_warp;
 pub mod component;
 pub mod replicator;
 mod error;

@@ -5013,6 +5013,15 @@ impl eframe::App for App {
             if shown.performance_asked {
                 self.performance.toggle(&mut self.panels);
             }
+            let straighten = self.calibration.straighten_window(&ctx, self.performance.active, self.project.history.graph(), &|n| self.engine.size(n), &self.screens);
+            match straighten.map(|cmd| cmd.and_then(|cmd| apply(&mut self.project.history, cmd, None))) {
+                Some(Ok(created)) => {
+                    self.selection_manual = created.into_iter().collect();
+                    self.selection = self.selection_manual.clone();
+                }
+                Some(Err(e)) => self.report(e),
+                None => {}
+            }
         }
         let engine = &self.engine;
         if let Some(n) = self.calibration.facade.show(&ctx, &mut self.project.history, self.performance.active, self.project.path.as_deref(), &|n| engine.size(n)) {

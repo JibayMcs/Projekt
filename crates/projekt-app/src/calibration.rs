@@ -18,6 +18,7 @@ mod phone;
 pub mod projection;
 mod review;
 mod steps;
+mod straighten;
 
 #[cfg(test)]
 mod tests;
@@ -209,6 +210,8 @@ pub struct Calibration {
     recovery: Option<Receiver<String>>,
     /// Temporary networks being removed.
     leaving: Vec<JoinHandle<()>>,
+    /// What the measurements are used for: straight image, several projectors.
+    straighten: straighten::Straighten,
     /// Surfaces placed on the photo of a measurement.
     pub facade: facade::Facade,
 }
@@ -264,6 +267,7 @@ impl Calibration {
             folder: None,
             entries: Vec::new(),
             leaving: Vec::new(),
+            straighten: Default::default(),
             facade: facade::Facade::default(),
         }
     }
@@ -286,7 +290,7 @@ impl Calibration {
 
     /// Whether the calibration covers a screen.
     pub fn projecting(&self) -> bool {
-        self.projection.is_some()
+        self.projection.is_some() || self.straighten.is_covering()
     }
 
     /// Escape in any window of Projekt gives the screen back. To be called before anything else
@@ -299,6 +303,7 @@ impl Calibration {
 
     /// Ends the projection, and the measure that needs it.
     fn stop(&mut self, why: Stop) {
+        self.straighten.uncover();
         let purpose = self.projection.take().map(|p| p.purpose());
         if self.job.as_ref().is_some_and(|(_, live)| *live) {
             self.job = None;
@@ -312,6 +317,7 @@ impl Calibration {
 
     fn close(&mut self) {
         self.open = false;
+        self.straighten.end_series();
         self.projection = None;
         self.job = None;
         self.watched = None;
@@ -349,6 +355,9 @@ impl Calibration {
     }
 
     fn project(&mut self, ctx: &egui::Context, purpose: Purpose, screens: &[Screen]) {
+        if !self.others_are_black(purpose, screens) {
+            return;
+        }
         let index = self.chosen(screens);
         let Some(screen) = screens.get(index) else { return };
         let settings = self.settings(screen);
@@ -470,7 +479,11 @@ impl Calibration {
                 self.projection = None;
             }
             match answer {
-                Some(Ok(review)) => self.show_result(review, false),
+                Some(Ok(review)) => {
+                    if let Some(review) = self.series_result(ctx, review) {
+                        self.show_result(review, false);
+                    }
+                }
                 Some(Err(Failure::Cancelled)) => {}
                 Some(Err(failure)) => self.failure = Some(failure),
                 None => self.failure = Some(Failure::Source(t!("calibration.error.crashed"))),
@@ -548,6 +561,7 @@ impl Calibration {
             }
         }
         self.follow_projection(ctx, &mut outcome);
+        self.follow_series(ctx, screens);
         if outcome.performance_asked && self.projecting() {
             self.stop(Stop::Asked);
         }

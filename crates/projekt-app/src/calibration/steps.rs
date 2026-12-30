@@ -40,6 +40,7 @@ fn paragraph(ui: &mut Ui, text: &str) {
 impl Calibration {
     pub(super) fn steps(&mut self, ui: &mut Ui, screens: &[Screen]) {
         self.header(ui);
+        self.series_banner(ui);
         ui.add_space(theme::SPACE_M);
         // The same height for every step: the window and its buttons stay in place.
         let height = (ui.available_height() - theme::window_actions_height(ui)).min(BODY_HEIGHT);
@@ -494,6 +495,7 @@ impl Calibration {
                         self.save(ui.ctx(), false);
                     }
                 }
+                self.straighten_button(ui);
                 if ui.button(t!("calibration.check.again")).clicked() {
                     (self.step, self.projection) = (Step::Frame, None);
                     // The page takes one video only.

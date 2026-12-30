@@ -1,0 +1,44 @@
+# Windows: straight image from the measurements of the project (two simulated projectors that
+# overlap at an angle): frame proposed, moved and proposed again, two projectors with their fade,
+# nodes created then undone at once, page to measure several projectors.
+project scripts/gui-test/audit/windows/calibration-warp/show.projekt
+wait 3
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+scroll W/2 H/2 20
+wait 1
+click-text Voir | 1
+wait 2
+click-text Redresser l'image
+wait 2
+check-text Tout le cadre est éclairé
+drag W/2-150 H/2 W/2-60 H/2+40
+wait 2
+check-text restera noir
+click-text Plus grand cadre
+wait 2
+check-text Tout le cadre est éclairé
+click-text Mur 2 (HDMI-2)
+wait 2
+check-text Zone partagée
+check-text Rien ne prouve
+click-text Coins libres
+wait 1
+click-text Créer les nœuds
+wait 2
+check-text Nœuds créés
+click-text Mesurer plusieurs projecteurs
+wait 1
+check-text Un seul écran est détecté
+click-text Précédent
+wait 1
+key Escape
+wait 1
+check-no-text Mesures utilisées
+click-text Arborescence
+wait 1
+check-text Image redressée
+key ctrl+z
+wait 1
+check-no-text Image redressée
