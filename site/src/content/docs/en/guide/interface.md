@@ -89,8 +89,29 @@ Example: you delete three nodes by mistake. Ctrl+Z, and they come back with thei
 
 - **Ctrl+S**: save to the current file. If the project has no name yet, Projekt asks where to put it.
 - **Ctrl+Shift+S**: save under another name.
-- If you close with unsaved changes, Projekt asks: Save, Don't save, or Cancel. The question names the project and the scene concerned. If the save fails, the window stays open with the error.
-- A modified scene is protected against a crash or a power cut: Projekt keeps a separate copy of it, without touching the scene file. The next time the project or the scene opens, it offers to **Take back** these changes, to **Discard** them, or to decide **Later**.
+
+### Closing Projekt
+
+If you close the main window (or press Ctrl+Q) with unsaved changes, Projekt asks: **Save**, **Don't save**, or **Cancel**. The same question comes before **New** and **Open**.
+
+- It names what is not saved: the project, the scene, or both. **Save** writes each one to its own file; a project that has no file yet opens "Save as" first.
+- What you are still typing (code, note, frame, node name) counts as a change and is saved with the rest.
+- If the save fails, Projekt stays open and the question shows the error. Canceling the file explorer keeps it open too.
+- **Don't save** really drops these changes: they do not come back at the next start.
+
+Video recordings in progress are closed before Projekt quits (see [Record and export video](../enregistrer-exporter-video/)).
+
+### After an abrupt stop: the recovered session
+
+Projekt keeps an automatic copy of your work, without touching your files. If it stops before you saved (crash, power cut), the next start reloads that work and shows a "recovered session" message with the file name: **Ctrl+S** to keep it, or **File > Open** and **Don't save** to go back to the file.
+
+A **Recovered session** window appears when that work belongs to another project than the one opening, for example after a double click on another `.projekt` file, or when it comes from a second Projekt window open at the same time: **Take back** opens that work, **Discard** deletes it, **Later** asks again at the next start. If the document on screen is modified, save it before taking the session back.
+
+### Scenes
+
+While a scene is loaded (see [Playing live](../jouer-en-live/)), **Ctrl+S** saves the scene to its file, and the main project to its own if it was changed. A scene is never saved over the main project file. A scene change is refused while there are unsaved changes.
+
+The changes of a scene are also copied aside. After an abrupt stop, a **Recovered scene** window offers to **Take back** these changes, to **Discard** them, or to decide **Later**. It comes back when the project or the scene concerned opens. The scene file only changes when you save.
 
 The video, image and audio files of the project are found through a path **relative to the project** when they are in the same folder. So keep your media next to the `.projekt` file: you will be able to move the whole folder to another computer.
 

@@ -1712,7 +1712,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_instance_never_touches_the_session_of_the_first() {
+    fn a_second_instance_leaves_the_session_of_the_first_alone() {
         let d = temp_folder("session-two-instances");
         let (_, file, draft) = unsaved_session(&d);
         let mut first = Configuration::at(d.join("config"));

@@ -128,8 +128,10 @@ impl Bench {
         self.app.comments.edit.as_mut().unwrap().text = text.into();
     }
 
+    /// Draft files only: the folder also holds the lock of each run.
     fn drafts(&self) -> usize {
-        std::fs::read_dir(self.file("config/scene-drafts")).map_or(0, |d| d.count())
+        std::fs::read_dir(self.file("config/scene-drafts"))
+            .map_or(0, |d| d.filter(|e| e.as_ref().is_ok_and(|e| e.path().extension().is_some_and(|x| x == "json"))).count())
     }
 
     fn end(self) {
