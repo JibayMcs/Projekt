@@ -366,7 +366,9 @@ fn a_point_is_given_another_vertex_and_the_view_turns() {
 /// and the exports is the same image with and without them, and the graph is not touched.
 #[test]
 fn the_marks_never_reach_the_image_of_the_output() {
-    let Ok(engine) = Engine::new_headless() else { return };
+    let Ok(mut engine) = Engine::new_headless() else { return };
+    // Live, the projector is computed on its own thread: the two images would not be comparable.
+    engine.set_synchronous(true);
     let mut b = Bench::new(Some(engine));
     b.take_corners();
     b.place_crosses();
