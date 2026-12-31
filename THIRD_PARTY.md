@@ -55,6 +55,21 @@ SOFTWARE.
 - **Licence** : Apache-2.0, © Google LLC (modèles MediaPipe, https://github.com/google-ai-edge/mediapipe) et contributeurs de l'OpenCV Zoo (conversion, https://github.com/opencv/opencv_zoo). Texte de la licence : `crates/projekt-engine/assets/models/LICENSE-APACHE-2.0`.
 - **Modification** : le détecteur de paumes a été modifié pour Projekt (ses deux nœuds `Resize` reçoivent une échelle explicite au lieu d'une taille, même calcul) ; détail et provenance dans `crates/projekt-engine/assets/models/README.md`.
 
+## ort (ONNX Runtime, profondeur par IA)
+
+- **Composant** : crates `ort` et `ort-sys`, pour ouvrir ONNX Runtime à l'exécution (`load-dynamic`) dans la fenêtre « Calculer la profondeur » et `projekt --depth`. Aucune bibliothèque d'ONNX Runtime n'est liée ni livrée.
+- **Version** : 2.0.0-rc.13.
+- **Licence** : MIT OR Apache-2.0, © pyke.io (https://github.com/pykeio/ort).
+
+## Fichiers de la profondeur par IA (téléchargés à la demande, non livrés)
+
+Ces fichiers ne sont ni dans le dépôt, ni dans l'exécutable, ni dans les paquets. Projekt les télécharge depuis leurs sources officielles, seulement après l'accord de l'utilisateur, et vérifie leur SHA-256 (liste et empreintes : `crates/projekt-app/src/depth_files.rs`). Les textes de licence d'ONNX Runtime et de son greffon sont installés à côté d'eux.
+
+- **Depth Anything V2 Small**, export ONNX fp16 : Apache-2.0. Modèle https://huggingface.co/depth-anything/Depth-Anything-V2-Small, export https://huggingface.co/onnx-community/depth-anything-v2-small. Texte de la licence : `crates/projekt-engine/assets/models/LICENSE-APACHE-2.0`. Les versions Base et Large, sous licence non commerciale, ne sont pas utilisées.
+- **ONNX Runtime** 1.32.0 : MIT, © Microsoft Corporation (https://github.com/microsoft/onnxruntime).
+- **Greffon WebGPU d'ONNX Runtime** 0.6.0 : MIT, © Microsoft Corporation (https://pypi.org/project/onnxruntime-ep-webgpu/).
+- **Sous Windows, avec le greffon** : `dxcompiler.dll` (DirectX Shader Compiler, licence LLVM, https://github.com/microsoft/DirectXShaderCompiler) et `D3D12Core.dll` (DirectX 12 Agility SDK, licence Microsoft, https://www.nuget.org/packages/Microsoft.Direct3D.D3D12).
+
 ## tract (inférence des modèles ONNX)
 
 - **Composant** : crate `tract-onnx` et ses crates `tract-core`, `tract-data`, `tract-hir`, `tract-linalg`, `tract-nnef` et `tract-onnx-opl` : exécution en Rust pur des modèles du suivi des mains, sans bibliothèque système.
@@ -130,3 +145,10 @@ freely, subject to the following restrictions:
 - **Version** : `rhai` 1.27.0, `rhai_codegen` 3.3.0.
 - **Licence** : MIT OR Apache-2.0 (https://github.com/rhaiscript/rhai).
 - **Dépendances ajoutées avec elles** : `thin-vec`, `const-random` et `const-random-macro` (MIT OR Apache-2.0), `tiny-keccak` (CC0-1.0), et `smartstring` (MPL-2.0+, https://github.com/bodil/smartstring), utilisée sans modification : ses sources restent disponibles sur crates.io.
+
+## qrcode (QR codes du calibrage par téléphone)
+
+- **Composant** : crate `qrcode`, encodeur de QR codes en Rust pur, sans son rendu d'images (`default-features = false`).
+- **Version** : 0.15.0.
+- **Licence** : MIT OR Apache-2.0, © 2016 kennytm (https://github.com/kennytm/qrcode-rust).
+- **Dépendances ajoutées avec elle** : aucune.

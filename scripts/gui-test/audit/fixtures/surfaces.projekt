@@ -1,0 +1,180 @@
+{
+ "version": 2,
+ "resolution": [
+  1920,
+  1080
+ ],
+ "next_comment": 6,
+ "next_id": 8,
+ "nodes": {
+  "1": {
+   "id": 1,
+   "kind": "texture.gradient",
+   "name": "Rayures",
+   "position": [
+    0,
+    0
+   ],
+   "params": {
+    "repeat": {
+     "Int": 12
+    },
+    "angle": {
+     "Float": 0.785
+    }
+   }
+  },
+  "2": {
+   "id": 2,
+   "kind": "texture.noise",
+   "name": "Bruit",
+   "position": [
+    0,
+    220
+   ],
+   "params": {
+    "scale": {
+     "Float": 3.0
+    }
+   }
+  },
+  "3": {
+   "id": 3,
+   "kind": "texture.surfaces",
+   "name": "Façade",
+   "position": [
+    320,
+    60
+   ],
+   "params": {
+    "surfaces": {
+     "Text": "[{\"id\":1,\"name\":\"Mur\",\"points\":[[0.04,0.08],[0.62,0.04],[0.64,0.94],[0.05,0.9]],\"source\":1},{\"id\":2,\"name\":\"Fenêtre gauche\",\"points\":[[0.12,0.2],[0.3,0.2],[0.3,0.5],[0.12,0.5]],\"source\":2},{\"id\":3,\"name\":\"Fenêtre droite\",\"points\":[[0.38,0.2],[0.56,0.2],[0.56,0.5],[0.38,0.5]],\"source\":2,\"locked\":true},{\"id\":4,\"name\":\"Rosace\",\"shape\":\"ellipse\",\"points\":[[0.24,0.56],[0.44,0.56],[0.44,0.84],[0.24,0.84]],\"source\":2},{\"id\":5,\"name\":\"Fronton\",\"shape\":\"triangle\",\"points\":[[0.82,0.06],[0.96,0.3],[0.68,0.3]],\"source\":2},{\"id\":6,\"name\":\"Pan courbe\",\"shape\":\"grid\",\"cols\":4,\"rows\":3,\"smooth\":true,\"source\":1,\"points\":[[0.7,0.36],[0.78,0.38],[0.87,0.38],[0.95,0.36],[0.7,0.48],[0.78,0.5],[0.87,0.5],[0.95,0.48],[0.7,0.6],[0.78,0.62],[0.87,0.62],[0.95,0.6]]},{\"id\":7,\"name\":\"Porte\",\"shape\":\"polygon\",\"points\":[[0.72,0.94],[0.72,0.74],[0.82,0.68],[0.92,0.74],[0.92,0.94]],\"source\":2}]"
+    }
+   }
+  },
+  "4": {
+   "id": 4,
+   "kind": "output.screen",
+   "name": "Sortie 1",
+   "position": [
+    900,
+    60
+   ],
+   "params": {}
+  },
+  "5": {
+   "id": 5,
+   "kind": "texture.surfaces",
+   "name": "Façade déformée",
+   "position": [
+    320,
+    420
+   ],
+   "params": {
+    "surfaces": {
+     "Text": "[{\"id\":1,\"name\":\"Mur\",\"points\":[[0.04,0.08],[0.62,0.04],[0.64,0.94],[0.05,0.9]],\"source\":1},{\"id\":2,\"name\":\"Fenêtre gauche\",\"points\":[[0.12,0.2],[0.3,0.2],[0.3,0.5],[0.12,0.5]],\"source\":2}]"
+    }
+   }
+  },
+  "6": {
+   "id": 6,
+   "kind": "texture.corner_pin",
+   "name": "Coin de la salle",
+   "position": [
+    620,
+    420
+   ],
+   "params": {
+    "top_left": {
+     "Vec2": [
+      0.08,
+      0.05
+     ]
+    }
+   }
+  },
+  "7": {
+   "id": 7,
+   "kind": "output.screen",
+   "name": "Sortie 2",
+   "position": [
+    900,
+    420
+   ],
+   "params": {}
+  }
+ },
+ "links": [
+  {
+   "from": {
+    "node": 1,
+    "port": "output"
+   },
+   "to": {
+    "node": 3,
+    "port": "input_1"
+   }
+  },
+  {
+   "from": {
+    "node": 2,
+    "port": "output"
+   },
+   "to": {
+    "node": 3,
+    "port": "input_2"
+   }
+  },
+  {
+   "from": {
+    "node": 3,
+    "port": "output"
+   },
+   "to": {
+    "node": 4,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 1,
+    "port": "output"
+   },
+   "to": {
+    "node": 5,
+    "port": "input_1"
+   }
+  },
+  {
+   "from": {
+    "node": 2,
+    "port": "output"
+   },
+   "to": {
+    "node": 5,
+    "port": "input_2"
+   }
+  },
+  {
+   "from": {
+    "node": 5,
+    "port": "output"
+   },
+   "to": {
+    "node": 6,
+    "port": "input"
+   }
+  },
+  {
+   "from": {
+    "node": 6,
+    "port": "output"
+   },
+   "to": {
+    "node": 7,
+    "port": "input"
+   }
+  }
+ ],
+ "comments": {}
+}

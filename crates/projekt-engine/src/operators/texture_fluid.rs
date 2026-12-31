@@ -1249,7 +1249,9 @@ mod tests {
         Some(cost)
     }
 
+    /// GPU budget in 1080p: depends on what else uses the GPU, so it is not a normal check.
     #[test]
+    #[ignore = "GPU speed test, run by hand on an idle GPU: cargo test -p projekt-engine --lib texture_fluid::tests::cost_in -- --ignored --nocapture"]
     fn cost_in_1920x1080() {
         let Some(half) = cost(0.5, 30) else { return };
         cost(0.25, 30);

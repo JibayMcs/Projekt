@@ -283,9 +283,14 @@ Les projets des scénarios : `tests/fixtures/*.projekt`, `examples/v3/*.projekt`
 | windows | `code-subtitles` | fenêtre de code d'un shader, éditeur de sous-titres |
 | windows | `projectors-confirm-toasts` | assistant multi-projecteurs, toasts, confirmation de modifications non enregistrées |
 | windows | `closing-question` | fermeture (Ctrl+Q) avec une scène modifiée, Annuler, puis scène et projet principal modifiés (projets dans `windows/closing/`) |
+| windows | `depth-install` | nœud « Profondeur par IA » relié à une image, sans modèle : erreur, bouton « Installer le modèle » visible sous elle sans défiler, clic, fenêtre d'accord ouverte (rien n'est téléchargé ; projet dans `windows/depth-install/`) |
+| windows | `calibration-camera` | calibrage par caméra de bout en bout, avec la caméra simulée du mode d'essai (`calibration/bench.rs`) : cadrage, Échap, mesure, mire, fichier, relecture |
+| windows | `calibration-phone` | calibrage par téléphone : QR code, avertissement de clignotement, arrêt par Échap. Le réseau de la machine n'est jamais modifié |
+| windows | `calibration-file` | calibrage par fichier vidéo simulé (`windows/calibration/film-1280x720.mp4`) : réussi à 1280x720, incomplet avec conseils à 1600x900, l'écran choisi n'étant pas celui du film |
 | viewer | `viewer-modes` | visionneuse vide puis avec la sortie, chaque mode d'aperçu |
 | viewer | `mapping` | mode mapping sur la visionneuse, mire (G), surface suivante (Tab) |
 | viewer | `framing` | fenêtre Cadrage d'un rendu 3D |
+| viewer | `projector-align` | calage 3D d'un cube de bout en bout : sommets, croix, erreur, fil de fer, point suspect, annulation |
 
 Chaque scénario vérifie qu'il atteint son écran (`check-panel`, `check-level`, `check-text`) ; les
 captures le montrent.

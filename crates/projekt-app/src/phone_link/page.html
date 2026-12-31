@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="%lang%">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>%title%</title>
+<style>
+:root { color-scheme: light dark; --back: #f6f6f8; --text: #17171c; --soft: #55555f; --main: #4a3fd0; --on-main: #fff; --line: #cfcfd8; --bad: #b3261e; --good: #18713a; }
+@media (prefers-color-scheme: dark) { :root { --back: #17171c; --text: #f2f2f5; --soft: #b4b4c0; --main: #a59cff; --on-main: #17171c; --line: #44444f; --bad: #ff9d94; --good: #86dba3; } }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 34rem; padding: 1.25rem; background: var(--back); color: var(--text); font: 1.0625rem/1.5 system-ui, sans-serif; }
+h1 { font-size: 1.6rem; line-height: 1.2; margin: .5rem 0; }
+p { margin: .75rem 0; }
+.soft { color: var(--soft); }
+ol { padding-left: 1.5rem; }
+li { margin: .75rem 0; }
+.button { display: block; width: 100%; min-height: 3.5rem; margin: 1rem 0; padding: .9rem 1rem; border: 2px solid var(--main); border-radius: .75rem; background: var(--main); color: var(--on-main); font: inherit; font-weight: 600; text-align: center; cursor: pointer; }
+.second { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; }
+input[type=file] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+input:focus-visible + .button, button:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+progress { display: block; width: 100%; height: 1.25rem; accent-color: var(--main); }
+.bad { color: var(--bad); font-weight: 600; }
+.good { color: var(--good); font-weight: 600; font-size: 1.2rem; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>%title%</h1>
+<div id="guide">
+<p class="soft">%intro%</p>
+<ol>
+<li>%step_place%</li>
+<li>%step_still%</li>
+<li>%step_record%</li>
+<li>%step_send%</li>
+</ol>
+</div>
+<p id="message" role="status" aria-live="polite" hidden></p>
+<div id="sending" hidden>
+<p><span id="label">%sending%</span> <span id="percent"></span></p>
+<progress id="bar" max="1" value="0" aria-labelledby="label"></progress>
+</div>
+<button id="retry" class="button" type="button" hidden>%retry%</button>
+<div id="pick">
+<input id="record" type="file" accept="video/*" capture="environment">
+<label class="button" for="record">%record%</label>
+<input id="choose" type="file" accept="video/*">
+<label class="button second" for="choose">%choose%</label>
+</div>
+<noscript><p class="bad">%no_script%</p></noscript>
+<script>
+(function () {
+  var limit = %limit%, texts = %texts%, file = null, busy = false;
+  function get(id) { return document.getElementById(id); }
+  function show(id, visible) { get(id).hidden = !visible; }
+  function say(text, style) {
+    get('message').textContent = text;
+    get('message').className = style;
+    show('message', true);
+  }
+  function failed(text, retry) {
+    busy = false;
+    show('sending', false);
+    show('pick', true);
+    show('retry', retry);
+    say(text, 'bad');
+  }
+  function send() {
+    if (!file || busy) { return; }
+    show('message', false);
+    if (file.size > limit) { failed(texts.too_large, false); return; }
+    if (file.size === 0) { failed(texts.empty, false); return; }
+    busy = true;
+    show('guide', false);
+    show('pick', false);
+    show('retry', false);
+    show('sending', true);
+    get('bar').value = 0;
+    get('percent').textContent = '0 %';
+    var request = new XMLHttpRequest();
+    request.upload.onprogress = function (e) {
+      if (!e.lengthComputable) { return; }
+      get('bar').value = e.loaded / e.total;
+      get('percent').textContent = Math.floor(100 * e.loaded / e.total) + ' %';
+    };
+    request.onload = function () {
+      if (request.status !== 200) {
+        failed(request.responseText || texts.network, request.status !== 410 && request.status !== 413);
+        return;
+      }
+      busy = false;
+      show('sending', false);
+      say(request.responseText, 'good');
+    };
+    request.onerror = request.onabort = function () { failed(texts.network, true); };
+    request.open('POST', location.pathname);
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.send(file);
+  }
+  function picked() {
+    if (this.files && this.files.length) {
+      file = this.files[0];
+      send();
+    }
+  }
+  // Choosing the same video again must count as a change.
+  function forget() { this.value = ''; }
+  get('record').onchange = picked;
+  get('choose').onchange = picked;
+  get('record').onclick = forget;
+  get('choose').onclick = forget;
+  get('retry').onclick = send;
+  window.onbeforeunload = function () { if (busy) { return ''; } };
+})();
+</script>
+</body>
+</html>

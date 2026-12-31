@@ -45,6 +45,8 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
 semver = "1.0.28"
 base64 = "0.22"
+# QR codes of the phone link: encoder only, pure Rust, no dependency of its own.
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]
 # flock of the instance locks (`instance_lock`).
@@ -53,6 +55,10 @@ libc = "0.2"
 [target.'cfg(not(any(target_os = "windows", target_os = "macos")))'.dependencies]
 # Detection of the file chooser portal (`file_dialogs`); already built for rfd.
 zbus = "5"
+
+[target.'cfg(windows)'.dependencies]
+# Kind of each network interface (`phone_link::addresses`); already built for wgpu and winit.
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
 # Émetteur OSC des tests de réception (messages du plugin Projekt Link).

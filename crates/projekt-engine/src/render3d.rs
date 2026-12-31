@@ -84,6 +84,9 @@ pub struct Camera {
     pub aspect: f32,
     pub near: f32,
     pub far: f32,
+    /// Lens shift, in image sizes: the image slides to the right and upwards by this much, so
+    /// what is in front of the lens moves to the left and downwards. Zero: symmetrical.
+    pub shift: [f32; 2],
 }
 
 impl Camera {
@@ -96,7 +99,24 @@ impl Camera {
             center[1] + distance * el.sin(),
             center[2] + distance * el.cos() * az.cos(),
         ];
-        Self { position, target: center, up: [0.0, 1.0, 0.0], field_of_view, aspect, near: 0.05, far: 100.0 }
+        Self { position, target: center, up: [0.0, 1.0, 0.0], field_of_view, aspect, near: 0.05, far: 100.0, shift: [0.0; 2] }
+    }
+
+    /// Like [`Camera::orbit`] without its limit on the elevation, up to straight above or below:
+    /// `up` comes from the angles, so the azimuth still turns the image there.
+    pub fn orbit_exact(center: [f32; 3], distance: f32, azimuth: f32, elevation: f32, field_of_view: f32, aspect: f32) -> Self {
+        let ((sa, ca), (se, ce)) = (f64::from(azimuth).to_radians().sin_cos(), f64::from(elevation).to_radians().sin_cos());
+        let back = [ce * sa, se, ce * ca];
+        Self {
+            position: std::array::from_fn(|k| (f64::from(center[k]) + f64::from(distance) * back[k]) as f32),
+            up: [-se * sa, ce, -se * ca].map(|v| v as f32),
+            ..Self::orbit(center, distance, azimuth, elevation, field_of_view, aspect)
+        }
+    }
+
+    /// The camera with this lens shift (see [`Camera::shift`]).
+    pub fn shifted(self, x: f32, y: f32) -> Self {
+        Self { shift: [x, y], ..self }
     }
 
     /// The camera banked by `degrees` around its view axis: `up` turns towards the right of
@@ -125,7 +145,7 @@ impl Camera {
         [
             [f / self.aspect, 0.0, 0.0, 0.0],
             [0.0, f, 0.0, 0.0],
-            [0.0, 0.0, far / (n - far), -1.0],
+            [2.0 * self.shift[0], 2.0 * self.shift[1], far / (n - far), -1.0],
             [0.0, 0.0, n * far / (n - far), 0.0],
         ]
     }
@@ -528,6 +548,47 @@ fn fs(in: Output) -> @location(0) vec4<f32> { return vec4<f32>(in.color, 1.0); }
         // A point closer to the camera (z = +1) has a smaller depth.
         let p = |z: f32| (m[0][2] * 0.0 + m[1][2] * 0.0 + m[2][2] * z + m[3][2]) / (m[2][3] * z + m[3][3]);
         assert!(p(1.0) < p(0.0));
+    }
+
+    /// Position of `p` on the image of `c`, in NDC.
+    fn ndc(c: &Camera, p: [f32; 3]) -> [f32; 2] {
+        let m = c.view_projection();
+        let v: [f32; 4] = std::array::from_fn(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r]);
+        [v[0] / v[3], v[1] / v[3]]
+    }
+
+    #[test]
+    fn the_lens_shift_slides_the_image_and_zero_changes_no_bit() {
+        let c = Camera::orbit([0.3, 1.0, -2.0], 7.0, 33.0, 12.0, 50.0, 16.0 / 9.0).rolled(9.0);
+        let f = 1.0 / (50.0f32.to_radians() / 2.0).tan();
+        let straight = [
+            [f / (16.0 / 9.0), 0.0, 0.0, 0.0],
+            [0.0, f, 0.0, 0.0],
+            [0.0, 0.0, c.far / (c.near - c.far), -1.0],
+            [0.0, 0.0, c.near * c.far / (c.near - c.far), 0.0],
+        ];
+        let bits = |m: Mat4| m.map(|column| column.map(f32::to_bits));
+        assert_eq!(bits(c.projection()), bits(straight));
+        assert_eq!(bits(c.shifted(0.0, 0.0).view_projection()), bits(c.view_projection()));
+        for p in [[0.0; 3], [2.0, 3.0, -4.0], [-1.0, 0.5, 1.0]] {
+            let (a, b) = (ndc(&c, p), ndc(&c.shifted(0.25, -0.4), p));
+            assert!((a[0] - 0.5 - b[0]).abs() < 1e-5 && (a[1] + 0.8 - b[1]).abs() < 1e-5, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn the_exact_orbit_goes_up_to_the_vertical() {
+        let p = [0.4, -0.3, 0.8];
+        for (azimuth, elevation) in [(0.0, 0.0), (120.0, 60.0), (-40.0, -88.0)] {
+            let a = Camera::orbit([1.0, 0.0, 0.5], 5.0, azimuth, elevation, 40.0, 1.5).rolled(20.0);
+            let b = Camera::orbit_exact([1.0, 0.0, 0.5], 5.0, azimuth, elevation, 40.0, 1.5).rolled(20.0);
+            assert!((0..2).all(|k| (ndc(&a, p)[k] - ndc(&b, p)[k]).abs() < 1e-4));
+        }
+        // Straight above: the top of the image is towards -Z, turned by the azimuth.
+        let above = Camera::orbit_exact([0.0; 3], 5.0, 0.0, 90.0, 40.0, 1.0);
+        assert!(ndc(&above, [0.0, 0.0, -1.0])[1] > 0.4 && ndc(&above, [1.0, 0.0, 0.0])[0] > 0.4);
+        let turned = Camera::orbit_exact([0.0; 3], 5.0, 90.0, 90.0, 40.0, 1.0);
+        assert!(ndc(&turned, [-1.0, 0.0, 0.0])[1] > 0.4);
     }
 
     #[test]

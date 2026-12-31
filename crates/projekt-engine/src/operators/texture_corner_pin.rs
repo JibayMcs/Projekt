@@ -6,6 +6,8 @@
 //! transparent (optional mask). The quality parameter supersamples each pixel on a regular
 //! 1x1, 2x2 or 4x4 grid, which also antialiases the quad edges.
 
+use projekt_graph::surfaces::{inverse, unit_square_to_quad};
+
 use crate::{Context, OpResult, Operator, Uniforms, header, operator};
 
 const FRAGMENT: &str = r#"
@@ -45,70 +47,6 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb / covered, alpha / f32(n * n));
 }
 "#;
-
-type Matrix = [[f64; 3]; 3];
-
-/// Homography mapping the unit square (0,0) (1,0) (1,1) (0,1) onto the quad `corners`
-/// (top-left, top-right, bottom-right, bottom-left). `None` if the quad is degenerate or
-/// not convex (the warp would fold).
-pub(crate) fn unit_square_to_quad(corners: [[f32; 2]; 4]) -> Option<Matrix> {
-    let c: Vec<[f64; 2]> = corners.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect();
-    // Convex and non-degenerate: all cross products of consecutive edges have the same sign.
-    let mut sign = 0.0f64;
-    for i in 0..4 {
-        let (a, b, d) = (c[i], c[(i + 1) % 4], c[(i + 2) % 4]);
-        let cross = (b[0] - a[0]) * (d[1] - b[1]) - (b[1] - a[1]) * (d[0] - b[0]);
-        if cross.abs() < 1e-9 || (sign != 0.0 && cross.signum() != sign) {
-            return None;
-        }
-        sign = cross.signum();
-    }
-    let (x0, y0, x1, y1, x2, y2, x3, y3) = (c[0][0], c[0][1], c[1][0], c[1][1], c[2][0], c[2][1], c[3][0], c[3][1]);
-    let sx = x0 - x1 + x2 - x3;
-    let sy = y0 - y1 + y2 - y3;
-    if sx.abs() < 1e-12 && sy.abs() < 1e-12 {
-        return Some([[x1 - x0, x3 - x0, x0], [y1 - y0, y3 - y0, y0], [0.0, 0.0, 1.0]]);
-    }
-    let (dx1, dx2, dy1, dy2) = (x1 - x2, x3 - x2, y1 - y2, y3 - y2);
-    let den = dx1 * dy2 - dx2 * dy1;
-    if den.abs() < 1e-12 {
-        return None;
-    }
-    let g = (sx * dy2 - dx2 * sy) / den;
-    let h = (dx1 * sy - sx * dy1) / den;
-    Some([[x1 - x0 + g * x1, x3 - x0 + h * x3, x0], [y1 - y0 + g * y1, y3 - y0 + h * y3, y0], [g, h, 1.0]])
-}
-
-/// Applies a homography to a point.
-#[cfg(test)]
-pub(crate) fn apply(m: &Matrix, p: [f64; 2]) -> [f64; 2] {
-    let w = m[2][0] * p[0] + m[2][1] * p[1] + m[2][2];
-    [(m[0][0] * p[0] + m[0][1] * p[1] + m[0][2]) / w, (m[1][0] * p[0] + m[1][1] * p[1] + m[1][2]) / w]
-}
-
-/// Inverse by the adjugate, scaled so that `w` is positive at the quad centroid (a negative
-/// scale would otherwise make the shader reject the whole quad).
-fn inverse(m: &Matrix, centroid: [f64; 2]) -> Option<Matrix> {
-    let a = m;
-    let cof = [
-        [a[1][1] * a[2][2] - a[1][2] * a[2][1], a[0][2] * a[2][1] - a[0][1] * a[2][2], a[0][1] * a[1][2] - a[0][2] * a[1][1]],
-        [a[1][2] * a[2][0] - a[1][0] * a[2][2], a[0][0] * a[2][2] - a[0][2] * a[2][0], a[0][2] * a[1][0] - a[0][0] * a[1][2]],
-        [a[1][0] * a[2][1] - a[1][1] * a[2][0], a[0][1] * a[2][0] - a[0][0] * a[2][1], a[0][0] * a[1][1] - a[0][1] * a[1][0]],
-    ];
-    let det = a[0][0] * cof[0][0] + a[0][1] * cof[1][0] + a[0][2] * cof[2][0];
-    if det.abs() < 1e-12 {
-        return None;
-    }
-    let w = cof[2][0] * centroid[0] + cof[2][1] * centroid[1] + cof[2][2];
-    let k = if w < 0.0 { -1.0 } else { 1.0 };
-    let mut out = cof;
-    for row in &mut out {
-        for v in row.iter_mut() {
-            *v *= k;
-        }
-    }
-    Some(out)
-}
 
 #[derive(Default)]
 struct CornerPin;
@@ -150,6 +88,7 @@ operator!("texture.corner_pin", CornerPin);
 mod tests {
     use super::*;
     use crate::tests::*;
+    use projekt_graph::surfaces::apply;
     use projekt_graph::{Graph, History, NodeId, ParamValue};
 
     const TRAPEZOID: [[f32; 2]; 4] = [[0.25, 0.0], [0.75, 0.0], [1.0, 1.0], [0.0, 1.0]];

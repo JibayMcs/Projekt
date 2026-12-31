@@ -1,0 +1,17 @@
+# Windows: calibration with a video file, simulated for a 1280x720 projector (on another screen
+# size, the measure is refused with its advice).
+project scripts/gui-test/audit/windows/calibration/show.projekt
+wait 4
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+click-text Un fichier vidéo
+click-text Continuer
+wait 1
+click-text Continuer
+check-text Vidéo filmée
+click-text Vidéo filmée
+type film-1280x720.mp4
+wait 0.5
+click-text Lire la vidéo
+wait 12

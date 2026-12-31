@@ -6,13 +6,16 @@
 //! discontinuities) and multiplies the `image` input, or is shown alone (white: open,
 //! black: enclosed).
 //!
-//! `near`, `far` and `fov` must match the Render 3D node that produced the depth.
+//! `near` and `far` must match the Render 3D node that produced the depth. `fov`, `shift_x` and
+//! `shift_y` must too: they are read from the `camera` input when it is connected (the same camera
+//! as the Render 3D), otherwise from the parameters.
 
+use super::scene_3d::lens;
 use crate::{Context, NodeTexture, OpResult, Operator, Uniforms, header, operator};
 
 /// Shared by the passes: view-space position from a depth texel.
 const COMMON: &str = r#"
-// u.p = (near, far, tan(fov / 2), aspect), u.globals = (time, width, height, 0) of the output.
+// u.p = (near, far, tan(fov / 2), aspect), u.s.xy = lens shift in NDC, u.globals = (time, width, height, 0) of the output.
 fn depth_size() -> vec2<f32> {
     return vec2<f32>(textureDimensions(depth));
 }
@@ -29,7 +32,7 @@ fn view_z(d: f32) -> f32 {
 fn view_pos(px: vec2<i32>, d: f32) -> vec3<f32> {
     let uv = (vec2<f32>(px) + 0.5) / depth_size();
     let z = view_z(d);
-    return vec3<f32>((uv.x * 2.0 - 1.0) * u.p.z * u.p.w * z, (1.0 - uv.y * 2.0) * u.p.z * z, -z);
+    return vec3<f32>((uv.x * 2.0 - 1.0 + u.s.x) * u.p.z * u.p.w * z, (1.0 - uv.y * 2.0 + u.s.y) * u.p.z * z, -z);
 }
 "#;
 
@@ -90,7 +93,7 @@ fn fs(in: VertexOutput) -> @location(0) vec4<f32> {
         if s.z > -1e-4 {
             continue;
         }
-        let ndc = vec2<f32>(s.x / (-s.z * u.p.z * u.p.w), s.y / (-s.z * u.p.z));
+        let ndc = vec2<f32>(s.x / (-s.z * u.p.z * u.p.w), s.y / (-s.z * u.p.z)) - u.s.xy;
         let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         if uv.x < 0.0 || uv.y < 0.0 || uv.x >= 1.0 || uv.y >= 1.0 {
             continue;
@@ -187,7 +190,8 @@ impl Operator for Ssao {
         let p = ctx.params;
         let near = p.float("near").max(1e-4);
         let far = p.float("far").max(near * 2.0);
-        let tan_half = (p.float("fov").clamp(5.0, 120.0).to_radians() / 2.0).tan();
+        let (fov, [shift_x, shift_y]) = lens(ctx);
+        let tan_half = (fov.to_radians() / 2.0).tan();
         let radius = p.float("radius").max(0.01);
         let aspect = ctx.texture("depth").map_or(1.0, |t| t.width as f32 / t.height.max(1) as f32);
         let blur_px = p.float("blur").clamp(0.0, 8.0);
@@ -196,6 +200,7 @@ impl Operator for Ssao {
             p: [near, far, tan_half, aspect],
             q: [radius, p.float("intensity").max(0.0), p.float("bias").max(0.0), p.int("samples").clamp(4, 32) as f32],
             globals,
+            s: [2.0 * shift_x, 2.0 * shift_y, 0.0, 0.0],
             ..Default::default()
         };
         ctx.draw(&occlusion, &ao.view, &base, &[&depth]);
@@ -298,6 +303,44 @@ mod tests {
         e.evaluate(g.graph(), 0.1, &[n]).unwrap();
         let p = e.read_rgba8(n).unwrap().get_pixel(32, 18).0;
         assert!(p[0] == p[1] && p[1] == p[2], "{p:?}");
+    }
+
+    /// A Camera 3D with the given lens, linked to the `camera` input of an SSAO.
+    fn camera(g: &mut History, n: NodeId, fov: f32, shift: [f32; 2]) {
+        let c = add_node(g, "channels.camera3d");
+        param(g, c, "fov", ParamValue::Float(fov));
+        param(g, c, "shift_x", ParamValue::Float(shift[0]));
+        param(g, c, "shift_y", ParamValue::Float(shift[1]));
+        link(g, c, n, "camera");
+    }
+
+    /// Linked to a shifted camera, the SSAO reads the field and the shift of the camera, as it
+    /// reads them set by hand: same values, same image. Its own parameters are then ignored.
+    #[test]
+    fn a_linked_camera_gives_the_image_of_the_same_values_set_by_hand() {
+        let Some(mut e) = engine() else { return };
+        let (fov, shift) = (60.0, [0.2, -0.3]);
+        let mut g = History::new(Graph::new());
+        let d = valley(&mut g);
+        let linked = ssao(&mut g, d);
+        camera(&mut g, linked, fov, shift);
+        // Its own settings say otherwise: they must not be read.
+        param(&mut g, linked, "fov", ParamValue::Float(20.0));
+        let by_hand = ssao(&mut g, d);
+        param(&mut g, by_hand, "fov", ParamValue::Float(fov));
+        param(&mut g, by_hand, "shift_x", ParamValue::Float(shift[0]));
+        param(&mut g, by_hand, "shift_y", ParamValue::Float(shift[1]));
+        let unshifted = ssao(&mut g, d);
+        param(&mut g, unshifted, "fov", ParamValue::Float(fov));
+        e.evaluate(g.graph(), 0.0, &[linked, by_hand, unshifted]).unwrap();
+        for n in [linked, by_hand, unshifted] {
+            assert!(e.error(n).is_none(), "{:?}", e.error(n));
+        }
+        let (a, b) = (e.read_rgba8(linked).unwrap(), e.read_rgba8(by_hand).unwrap());
+        assert!(a.as_raw() == b.as_raw(), "the linked camera gives another image than the same values by hand");
+        // The shift is not a no-op here: without it, the occlusion differs.
+        let c = e.read_rgba8(unshifted).unwrap();
+        assert!(a.as_raw() != c.as_raw(), "the shift has no effect on this scene");
     }
 
     #[test]

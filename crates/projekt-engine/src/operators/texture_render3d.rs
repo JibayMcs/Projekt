@@ -56,8 +56,8 @@
 //! are those of the single view; the scene uniforms, the splat sort and the targets are per face
 //! and kept between frames), then one pass reprojects the faces into the output. The halo is
 //! applied to the reprojected image, so it has no seam between faces, and the `depth` output is
-//! then the distance to the camera instead of the depth along its axis. The field of view of the
-//! camera is not used.
+//! then the distance to the camera instead of the depth along its axis. The field of view and the
+//! lens shift of the camera are not used.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
@@ -100,7 +100,8 @@ struct Scene {
     // x: number of lights, y: 1 if environment, z: environment brightness, w: environment
     // rotation around +Y in radians
     settings: vec4<f32>,
-    // Camera basis to recover the direction of a pixel: right, up, forward.
+    // Camera basis to recover the direction of a pixel: right, up, forward (towards the middle
+    // of the image, lens shift included).
     right: vec4<f32>,
     up: vec4<f32>,
     forward: vec4<f32>,
@@ -695,6 +696,7 @@ fn face_cameras(camera: &Camera) -> [Camera; 6] {
             up: world(face_up),
             field_of_view: 90.0,
             aspect: 1.0,
+            shift: [0.0; 2],
             ..*camera
         }
     })
@@ -1157,6 +1159,7 @@ fn shadow_projection(light: &Light, casters: &[([f32; 3], f32)]) -> Option<(Mat4
                 aspect: 1.0,
                 near,
                 far,
+                shift: [0.0; 2],
             };
             let texel = 2.0 * angle.to_radians().tan() / resolution;
             Some((camera.view_projection(), texel, light.position, near, far))
@@ -1863,6 +1866,9 @@ impl Render3d {
             let right = normalize(cross_product(forward, camera.up));
             let up = cross_product(right, forward);
             let t = (camera.field_of_view.to_radians() / 2.0).tan();
+            // With a lens shift, the middle of the image is not in front of the lens.
+            let across = [2.0 * camera.shift[0] * t * camera.aspect, 2.0 * camera.shift[1] * t];
+            let forward: [f32; 3] = std::array::from_fn(|k| forward[k] + across[0] * right[k] + across[1] * up[k]);
             for (v, k) in [(right, t * camera.aspect), (up, t), (forward, 1.0)] {
                 u.extend([v[0] * k, v[1] * k, v[2] * k, 0.0]);
             }
@@ -3711,3 +3717,7 @@ mod environment_tests;
 #[cfg(test)]
 #[path = "texture_render3d/projection_tests.rs"]
 mod projection_tests;
+
+#[cfg(test)]
+#[path = "texture_render3d/lens_shift_tests.rs"]
+mod lens_shift_tests;

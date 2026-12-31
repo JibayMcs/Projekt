@@ -1,0 +1,92 @@
+# Alignment of a projector from the photo of a camera measurement, mixed with the mouse: the facade
+# is measured with the simulated camera of the test mode, seven vertices of a cube are chosen on
+# the model, the last one is put with the mouse on the output, the six others are clicked on the
+# photo, where a known projector (that of projector-align.scenario) would show them. Then a place
+# not measured is refused, a marker is dragged and brought back by an undo.
+# Model view in the window at its first size: see projector-align.scenario. Maximized with the
+# photo: the model view is (W-330)/2 wide and H-286 high from (25, 206), the photo (16:9, as wide
+# as its view) is beside it, its middle at (33+(W-330)*3/4 ; 416+(H-720)*97/180): at 1280 the
+# hint under the views takes two lines.
+project scripts/gui-test/audit/fixtures/align-photo/show.projekt
+wait 4
+click-text Projection | 1
+click-text Calibrer avec une caméra
+wait 1
+click-text Une caméra branchée
+click-text Continuer
+wait 5
+click-text Continuer
+click-text Lancer la projection
+wait 40
+check-text Mesure réussie
+click-text Enregistrer la mesure
+wait 1
+check-text Mesure enregistrée
+click-text Terminer
+wait 1
+key Home
+wait 1
+click-node Rendu 3D
+wait 1
+click-text Caler sur la façade...
+wait 3
+check-text Calage 3D : Projecteur calé
+check-text Placer sur la photo
+click W/2-136+(420+(H-720)*95/180)*285/1000 416+(H-720)/2+(420+(H-720)*95/180)*170/1000
+click W/2-136-(420+(H-720)*95/180)*74/1000 416+(H-720)/2-(420+(H-720)*95/180)*283/1000
+click W/2-136+(420+(H-720)*95/180)*319/1000 416+(H-720)/2-(420+(H-720)*95/180)*248/1000
+click W/2-136-(420+(H-720)*95/180)*319/1000 416+(H-720)/2+(420+(H-720)*95/180)*248/1000
+click W/2-136+(420+(H-720)*95/180)*102/1000 416+(H-720)/2+(420+(H-720)*95/180)*391/1000
+click W/2-136-(420+(H-720)*95/180)*361/1000 416+(H-720)/2-(420+(H-720)*95/180)*215/1000
+click W/2-136+(420+(H-720)*95/180)*118/1000 416+(H-720)/2-(420+(H-720)*95/180)*152/1000
+check-text à placer
+# Closed: the viewer is under it. The last corner is put with the mouse on the facade.
+click W/2+481 141+(H-720)*43/180
+wait 1
+click-node Projecteur calé
+wait 1
+click-text Caler à la souris
+wait 1
+check-text Cliquer sur le point réel n° 7
+click 270+(W-593)*5795/10000 431+(H-720)*83/180-(W-593)*9*1700/160000
+wait 1
+click-text Caler sur la façade...
+wait 1
+click-text Placer sur la photo
+wait 2
+check-text Mesure du
+check-text Point 1 : cliquer sa place sur la photo
+click 33+(W-330)*3/4+(W-330)*(1618)/20000 416+(H-720)*97/180+(W-330)*9*(2462)/320000
+click 33+(W-330)*3/4+(W-330)*(-233)/20000 416+(H-720)*97/180+(W-330)*9*(-1746)/320000
+click 33+(W-330)*3/4+(W-330)*(1834)/20000 416+(H-720)*97/180+(W-330)*9*(-1675)/320000
+click 33+(W-330)*3/4+(W-330)*(-1674)/20000 416+(H-720)*97/180+(W-330)*9*(3152)/320000
+click 33+(W-330)*3/4+(W-330)*(664)/20000 416+(H-720)*97/180+(W-330)*9*(4321)/320000
+check-text Point 6 : cliquer sa place sur la photo
+# Beside the wall: nothing was measured there.
+click 33+(W-330)*3/4+(W-330)*(-4700)/20000 416+(H-720)*97/180+(W-330)*9*(-3800)/320000
+wait 1
+check-text Point refusé
+check-text Point 6 : cliquer sa place
+click 33+(W-330)*3/4+(W-330)*(-1662)/20000 416+(H-720)*97/180+(W-330)*9*(-1461)/320000
+wait 1
+check-no-text Point refusé
+check-text Erreur moyenne
+check-no-text suspect
+# The sixth marker dragged away (the others contradict it), then undone in one step.
+drag 33+(W-330)*3/4+(W-330)*(-1662)/20000 416+(H-720)*97/180+(W-330)*9*(-1461)/320000 33+(W-330)*3/4+(W-330)*(-500)/20000 416+(H-720)*97/180+(W-330)*9*(500)/320000
+wait 1
+check-text suspect
+# By the menu: without a window manager, the keyboard is lost once the projection window of the
+# measurement is closed.
+click-text Édition
+wait 1
+click-text Annuler
+wait 1
+check-no-text suspect
+# The loupe over a marker.
+move 33+(W-330)*3/4+(W-330)*(883)/20000 416+(H-720)*97/180+(W-330)*9*(-1293)/320000
+wait 1
+click-text Placer sur la photo
+wait 1
+check-no-text Mesure du
+check-text Erreur moyenne

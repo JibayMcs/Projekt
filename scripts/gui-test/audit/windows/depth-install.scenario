@@ -1,0 +1,15 @@
+# Windows: a depth node linked to a picture, with no model installed. Its error says to click the
+# install button below it: that button must be visible without scrolling, and a click opens the
+# agreement window. The download is never accepted (the data folder of the bench is empty).
+project scripts/gui-test/audit/windows/depth-install/depth-install.projekt
+wait 2
+click-node Profondeur
+check-panel Profondeur
+# The button's text: its icon (U+E20C) then its label. The error text says the same words, so the
+# whole text is needed to hit the button and not the message.
+wait-text U+E20C Installer le modèle...
+check-text U+E20C Installer le modèle...
+click-text U+E20C Installer le modèle...
+wait-text Modèle de profondeur
+check-text Télécharger
+wait 1.5

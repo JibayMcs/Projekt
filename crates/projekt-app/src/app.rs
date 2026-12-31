@@ -352,6 +352,9 @@ pub struct App {
     quitting: bool,
     /// The user chose to close without saving: the draft of the scene goes too.
     changes_discarded: bool,
+    /// Number of unsaved changes questions asked: each one opens as a new window, above the
+    /// windows used since the last one (the calibration one).
+    questions: u32,
     /// Updates: check, banner, installation.
     maj: crate::update::Controller,
     /// Language chosen in the menu (applied at the next start, see `crate::language`).
@@ -472,12 +475,18 @@ pub struct App {
     rect_source_audio: Option<Rect>,
     /// Presets and cues: player and window.
     cues: crate::cues_panel::CuePanel,
+    /// Surfaces of `texture.surfaces` in the parameters panel.
+    surfaces_panel: crate::surfaces_panel::SurfacesPanel,
     /// Control panels: window, edit and play.
     panels: crate::panels::PanelsWindow,
+    /// "Calibrate with a camera" window, and its projection over an output screen.
+    calibration: crate::calibration::Calibration,
     /// Performance view (F10): plays the set in place of the graph editor.
     performance: crate::performance_view::PerformanceView,
     /// "Exporter la vidéo…" window (offline export in a background thread).
     export_window: crate::export_window::ExportWindow,
+    /// "Calculer la profondeur" window (video and image nodes).
+    depth_window: crate::depth_window::DepthWindow,
 }
 
 /// Answer to the question about unsaved work left by an ended run.
@@ -528,6 +537,7 @@ impl App {
         let mut maj = crate::update::Controller::standard(config.folder().to_path_buf());
         maj.at_startup(without_update);
         let language_preference = Preference::load(config.folder());
+        let calibration = crate::calibration::Calibration::new(config.folder());
         let mut warnings = vec![];
         // Message about a recovered session with unsaved changes: always shown as a warning.
         let recovery: Option<String>;
@@ -649,12 +659,14 @@ impl App {
             max_id_known: u64::MAX,
             browse: None,
             pending_drop: None,
+            calibration,
             file_choice: None,
             lines_tree: Vec::new(),
             rect_up: None,
             rect_ableton: None,
             rect_source_audio: None,
             export_window: Default::default(),
+            depth_window: Default::default(),
             hover: None,
             previews_animated: BTreeSet::new(),
             curves: ChannelHistory::default(),
@@ -688,6 +700,7 @@ impl App {
             confirmation_error: None,
             quitting: false,
             changes_discarded: false,
+            questions: 0,
             maj,
             language_preference,
             maj_confirmation: false,
@@ -723,6 +736,7 @@ impl App {
             window_ableton: false,
             window_performance: false,
             cues: Default::default(),
+            surfaces_panel: Default::default(),
             panels,
             performance,
             show_costs: true,
@@ -793,6 +807,9 @@ impl App {
             self.report(e);
         }
         self.expressions.commit(&mut self.project.history);
+        if let Some(e) = self.surfaces_panel.commit(&mut self.project.history) {
+            self.report(e);
+        }
     }
 
     /// The main window is asked to close (its button, Ctrl+Q): with unsaved changes it stays open
@@ -803,7 +820,7 @@ impl App {
             return;
         }
         self.commit_typing();
-        if !self.modified_open() {
+        if !self.modified_open() && !self.calibration.unsaved() {
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -819,6 +836,7 @@ impl App {
     /// Shows the unsaved changes question before `r`; `error`: why the save just failed.
     fn ask_confirmation(&mut self, r: Replacement, error: Option<String>) {
         self.confirmation = Some(r);
+        self.questions += 1;
         self.confirmation_error = error;
     }
 
@@ -1119,6 +1137,7 @@ impl App {
     /// file explorer, scene table being edited) and the loaded scene are no longer about it.
     fn project_replaced(&mut self) {
         self.session.replace_project();
+        self.calibration.project_replaced();
         self.ableton_edit = None;
         self.remote.unload();
         let _ = self.back_up_auto();
@@ -1143,6 +1162,7 @@ impl App {
     /// Editor rebuilt for the current document, whose engine is already new.
     fn reset_editor(&mut self) {
         self.cues.reset();
+        self.calibration.facade.document_replaced();
         self.panels.reset();
         self.performance.reset();
         self.previews.clear(&self.rs);
@@ -1193,7 +1213,7 @@ impl App {
     /// unsaved changes (autosave is then left untouched).
     fn request_replacement(&mut self, r: Replacement) {
         self.commit_typing();
-        if self.modified_open() {
+        if self.modified_open() || self.calibration.unsaved() {
             self.ask_confirmation(r, None);
         } else {
             self.replace(r);
@@ -1653,8 +1673,13 @@ impl App {
             Replacement::New | Replacement::Open(_) => t!("dialog.unsaved.message"),
         };
         let documents = self.unsaved_documents();
-        let mut answer = None;
-        let shown = theme::Floating::dialog("unsaved", t!("dialog.unsaved.title")).show(ctx, |ui| {
+        // A calibration measurement in no file: told here, "Save" does not write it.
+        let measurement = self.calibration.unsaved();
+        let only_measurement = measurement && documents.is_empty();
+        let closing = matches!(pending, Replacement::Close);
+        let message = if only_measurement { t!("calibration.close.message") } else { message };
+        let (mut answer, mut show_measurement) = (None, false);
+        let shown = theme::Floating::dialog(("unsaved", self.questions), t!("dialog.unsaved.title")).show(ctx, |ui| {
             ui.add(egui::Label::new(message).wrap());
             for name in &documents {
                 ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
@@ -1662,7 +1687,25 @@ impl App {
             if let Some(e) = &self.confirmation_error {
                 ui.add(egui::Label::new(RichText::new(e).color(theme::ERROR_TEXT)).wrap());
             }
+            if measurement {
+                if !only_measurement {
+                    ui.add(egui::Label::new(RichText::new(t!("calibration.close.line")).strong()).wrap());
+                }
+                let fate = if closing { t!("calibration.close.lost") } else { t!("calibration.close.kept") };
+                ui.add(egui::Label::new(RichText::new(fate).color(theme::WARNING)).wrap());
+            }
             theme::window_actions(ui, |ui| {
+                if only_measurement {
+                    show_measurement = theme::button_primary(ui, true, &t!("calibration.close.show")).clicked();
+                    let go_on = if closing { t!("calibration.close.discard") } else { t!("calibration.close.go_on") };
+                    if ui.button(go_on).clicked() {
+                        answer = Some(Answer::Discard);
+                    }
+                    if show_measurement || ui.button(t!("dialog.cancel")).clicked() {
+                        answer = Some(Answer::Cancel);
+                    }
+                    return;
+                }
                 if theme::button_primary(ui, true, &t!("dialog.unsaved.save")).clicked() {
                     answer = Some(Answer::Save);
                 }
@@ -1674,6 +1717,9 @@ impl App {
                 }
             });
         });
+        if show_measurement {
+            self.calibration.show_unsaved();
+        }
         if let Some(a) = answer.or(shown.closed.then_some(Answer::Cancel)) {
             self.answer_confirmation(a);
         }
@@ -1694,7 +1740,7 @@ impl App {
                 }
             }
             Answer::Discard => {
-                self.changes_discarded = matches!(r, Replacement::Close);
+                self.changes_discarded = matches!(r, Replacement::Close) && self.modified_open();
                 self.replace(r);
             }
             Answer::Cancel => {}
@@ -1755,8 +1801,9 @@ impl App {
     /// "Install and restart": offers to save first if the project is modified.
     fn request_install(&mut self) {
         self.commit_typing();
-        if self.modified_open() {
+        if self.modified_open() || self.calibration.unsaved() {
             self.maj_confirmation = true;
+            self.questions += 1;
         } else {
             self.launch_install();
         }
@@ -1854,9 +1901,21 @@ impl App {
             return;
         }
         let (mut save, mut without, mut undo) = (false, false, false);
-        let shown = theme::Floating::dialog("update-unsaved", projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
-            ui.add(egui::Label::new(projekt_i18n::t!("dialog.update_unsaved.message")).wrap());
+        let (modified, measurement) = (self.modified_open(), self.calibration.unsaved());
+        let shown = theme::Floating::dialog(("update-unsaved", self.questions), projekt_i18n::t!("dialog.unsaved.title")).show(ctx, |ui| {
+            if modified {
+                ui.add(egui::Label::new(projekt_i18n::t!("dialog.update_unsaved.message")).wrap());
+            }
+            if measurement {
+                ui.add(egui::Label::new(projekt_i18n::t!("calibration.close.message")).wrap());
+                ui.add(egui::Label::new(RichText::new(projekt_i18n::t!("calibration.close.lost")).color(theme::WARNING)).wrap());
+            }
             theme::window_actions(ui, |ui| {
+                if !modified {
+                    without = ui.button(projekt_i18n::t!("calibration.close.discard_install")).clicked();
+                    undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
+                    return;
+                }
                 save = theme::button_primary(ui, true, &projekt_i18n::t!("dialog.update_unsaved.save_install")).clicked();
                 without = ui.button(projekt_i18n::t!("dialog.update_unsaved.install_only")).on_hover_text(projekt_i18n::t!("dialog.update_unsaved.install_only_tooltip")).clicked();
                 undo = ui.button(projekt_i18n::t!("dialog.cancel")).clicked();
@@ -2640,6 +2699,7 @@ impl App {
                     actions.push(Act::Projectors(n));
                     ui.close();
                 }
+                self.calibration.menu_item(ui);
             });
             ui.menu_button(t!("menu.output.title"), |ui| {
                 theme::menu_padding(ui);
@@ -3113,7 +3173,8 @@ impl App {
             return;
         };
         if mapped.is_some() {
-            self.mapping.viewer_bar(ui, self.project.history.graph());
+            let out = self.mapping.viewer_bar(ui, &mut self.project.history);
+            self.mapping_outcome(out);
         }
         // The error of the node, when the parameters panel (which shows it) is on another node.
         if other.is_some()
@@ -3131,12 +3192,21 @@ impl App {
             let keyboard = keys && !self.code_windows.typing() && !self.framing.captures_keyboard();
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(area));
             let out = self.mapping.show(ui, area, image, (l, h), &mut self.project.history, keyboard);
-            for e in out.errors {
-                self.report(e);
-            }
-            if out.quit {
+            let quit = out.quit;
+            self.mapping_outcome(out);
+            if quit {
                 self.mapping.stop();
             }
+        }
+    }
+
+    /// Errors of the mapping mode, and the node its warning asks to select.
+    fn mapping_outcome(&mut self, out: crate::mapping::Outcome) {
+        for e in out.errors {
+            self.report(e);
+        }
+        if let Some(n) = out.select {
+            self.go_at_node(n);
         }
     }
 
@@ -3212,6 +3282,14 @@ impl App {
         }
         if let Some(e) = self.engine.error(n) {
             diagnostic(ui, &projekt_i18n::t!("panel.params.error"), e, theme::ERROR, theme::ERROR_TEXT);
+            // Only for a model that is not installed: the button is under the error, above the settings.
+            if node.kind == "texture.depth_estimate" && crate::depth_window::is_missing_error(e) {
+                let label = format!("{} {}", egui_phosphor::regular::DOWNLOAD_SIMPLE, projekt_i18n::t!("node.texture.depth_estimate.install.button"));
+                if ui.button(label).clicked() {
+                    self.depth_window.show_install();
+                }
+                ui.add_space(theme::PARAM_ROW_GAP);
+            }
         }
         if let Some(i) = self.engine.info(n) {
             ui.add(egui::Label::new(egui::RichText::new(i).color(theme::TEXT_SOFT)).wrap());
@@ -3237,7 +3315,23 @@ impl App {
         let link_column = def.params.iter().any(|p| !p.hidden && offers(p));
         let count = usize::from(link_column) + usize::from(parent.is_some());
         let sources = self.expressions.concerns(n).then(|| expression_field::sources(self.project.history.graph(), &self.engine, n)).unwrap_or_default();
+        // The surfaces are listed in the pixels of the screen output they lead to.
+        let surfaces_size = (node.kind == "texture.surfaces").then(|| {
+            let output = crate::mapping::output_of(self.project.history.graph(), n, &self.outputs_by_priority());
+            output.and_then(|o| self.engine.size(o)).or_else(|| self.engine.size(n)).unwrap_or(self.engine.resolution())
+        });
         theme::scroll_list(ui, ("params", n.0), |ui| {
+            if let Some(size) = surfaces_size {
+                let mut env = crate::surfaces_panel::Env {
+                    history: &mut self.project.history,
+                    mapping: &mut self.mapping,
+                    engine: &self.engine,
+                    previews: &self.previews,
+                    size,
+                    gesture: self.gesture,
+                };
+                errors.extend(self.surfaces_panel.show(ui, &mut env, n));
+            }
             let fixed = node.params.get(resolution::PARAM_RESOLUTION).cloned().unwrap_or(ParamValue::Int(0))
                 == ParamValue::Int(resolution::ResolutionMode::Fixed as i32);
             for group in GROUPS {
@@ -3491,6 +3585,17 @@ impl App {
                         if ui.button(label).on_hover_text(projekt_i18n::t!("subtitles.editor.open_tooltip")).clicked() {
                             let env = self.subtitles_env(n);
                             self.subtitles.open(n, &env);
+                        }
+                        ui.add_space(theme::PARAM_ROW_GAP);
+                    }
+                    if crate::depth_window::has_button(&node.kind, &p.id)
+                        && let Some(ParamValue::Text(text)) = node.params.get("file")
+                    {
+                        let label = format!("{} {}", egui_phosphor::regular::STACK, projekt_i18n::t!("depth.window.open"));
+                        let button = ui.add_enabled(!bound && !text.trim().is_empty(), egui::Button::new(label));
+                        if button.on_hover_text(projekt_i18n::t!("depth.window.open_tooltip")).clicked() {
+                            let file = projekt_engine::files::resolve_path(text, self.engine.project_folder());
+                            self.depth_window.show_for(crate::depth_window::Source { node: n, name: node.name.clone(), text: text.clone(), file });
                         }
                         ui.add_space(theme::PARAM_ROW_GAP);
                     }
@@ -4324,11 +4429,12 @@ impl App {
                 builder.monitor = self.screen_of(n);
             }
             let (mut close, mut toggle, mut quit) = (false, false, false);
-            let (mut map_toggle, mut errors) = (false, Vec::new());
+            let (mut map_toggle, mut outcome) = (false, crate::mapping::Outcome::default());
             let (mut undo_asked, mut redo_asked) = (false, false);
             let mapping_here = self.mapping.shows_on(n, crate::mapping::Surface::Output);
             let size = (l, h);
             ctx.show_viewport_immediate(ViewportId::from_hash_of(("projekt-output", n.0)), builder, |ui, _class| {
+                self.calibration.escape(ui.ctx());
                 let window = ui.max_rect();
                 // Performance view keys pressed while this window has the focus (F10, Space...).
                 if !framing_keys {
@@ -4363,15 +4469,12 @@ impl App {
                     }
                     // Mapping handles: painted by the interface only, never in the texture shared or exported.
                     if mapping_here && !map_toggle {
-                        let out = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history, true);
-                        errors.extend(out.errors);
-                        map_toggle |= out.quit;
+                        outcome = self.mapping.show(ui, area, adjust(area, ratio), size, &mut self.project.history, true);
+                        map_toggle |= outcome.quit;
                     }
                 });
             });
-            for e in errors {
-                self.report(e);
-            }
+            self.mapping_outcome(outcome);
             if redo_asked {
                 self.redo_now();
             } else if undo_asked {
@@ -4560,6 +4663,8 @@ impl eframe::App for App {
         let dt = ctx.input(|i| i.unstable_dt).max(1e-4);
         self.fps += (1.0 / dt - self.fps) * 0.1;
 
+        // First: Escape gives the screen back before it means anything else.
+        self.calibration.escape(&ctx);
         // Keyboard shortcuts.
         if !self.performance.active {
             self.subtitles.handle_undo_keys(&ctx);
@@ -4867,6 +4972,9 @@ impl eframe::App for App {
         self.menu_fil(&ctx);
         self.channel_drop(&ctx);
         self.expressions.settle(&mut self.project.history, ctx.cumulative_pass_nr());
+        if let Some(e) = self.surfaces_panel.settle(&mut self.project.history, ctx.cumulative_pass_nr()) {
+            self.report(e);
+        }
         self.handle_drops(&ctx);
         if let Some(gui_test) = self.gui_test.as_ref() {
             let dropped = gui_test.drop_request();
@@ -4909,6 +5017,27 @@ impl eframe::App for App {
                 self.notify(Level::Warning, notice);
             }
         }
+        // The computation goes on during a performance, without its window.
+        if !self.performance.active {
+            let answer = self.depth_window.ui(&ctx);
+            if let Some(notice) = answer.notice {
+                self.notify(Level::Warning, notice);
+            }
+            if let Some((source, result)) = answer.add {
+                let text = result.display().to_string();
+                let file = self.engine.project_folder().map_or(text.clone(), |d| projekt_engine::files::relativize(&text, d));
+                let added = crate::depth_window::command_reader(self.project.history.graph(), &source, file)
+                    .and_then(|(cmd, id)| apply(&mut self.project.history, cmd, None).map(|_| id));
+                match added {
+                    Ok(id) => {
+                        self.selection_manual = vec![id];
+                        self.selection = self.selection_manual.clone();
+                        self.depth_window.added();
+                    }
+                    Err(e) => self.report(e),
+                }
+            }
+        }
         if self.projectors.is_open() && !self.performance.active {
             match self.projectors.ui(&ctx, self.project.history.graph(), &self.screens) {
                 Some(Ok(cmd)) => match apply(&mut self.project.history, cmd, None) {
@@ -4921,6 +5050,28 @@ impl eframe::App for App {
                 Some(Err(e)) => self.report(e),
                 None => {}
             }
+        }
+        {
+            let shown = self.calibration.frame(&ctx, self.performance.active, self.project.path.as_deref(), &self.screens);
+            for notice in shown.notices {
+                self.notify(Level::Warning, notice);
+            }
+            if shown.performance_asked {
+                self.performance.toggle(&mut self.panels);
+            }
+            let straighten = self.calibration.straighten_window(&ctx, self.performance.active, self.project.history.graph(), &|n| self.engine.size(n), &self.screens);
+            match straighten.map(|cmd| cmd.and_then(|cmd| apply(&mut self.project.history, cmd, None))) {
+                Some(Ok(created)) => {
+                    self.selection_manual = created.into_iter().collect();
+                    self.selection = self.selection_manual.clone();
+                }
+                Some(Err(e)) => self.report(e),
+                None => {}
+            }
+        }
+        let engine = &self.engine;
+        if let Some(n) = self.calibration.facade.show(&ctx, &mut self.project.history, self.performance.active, self.project.path.as_deref(), &|n| engine.size(n)) {
+            self.go_at_node(n);
         }
         self.search_tab(&ctx);
         self.window_dialog(&ctx);
@@ -4946,6 +5097,7 @@ impl eframe::App for App {
             }
             let (previews, time) = (&self.previews, self.settings.clock.time(Instant::now()));
             let env = crate::framing::Env { history: &mut self.project.history, engine: Some(&self.engine), texture: &|n| previews.id(n), clock: &mut self.settings.clock, time };
+            self.framing.set_calibration(self.project.path.as_deref(), &self.screens);
             for e in self.framing.show(&ctx, env) {
                 self.report(e);
             }
@@ -5260,7 +5412,8 @@ fn unit_suffix(unit: Option<&str>) -> String {
 /// finer), with the decimals of [`decimals`].
 fn drag_float<'a>(value: &'a mut f32, range: Option<(f32, f32)>, formula: &'a Formula) -> egui::DragValue<'a> {
     let d = decimals(*value);
-    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d).custom_parser(|t| number_or_formula(t, formula));
+    // Clipped while typing: a field grown with a long text (a formula) would widen the panel.
+    let field = egui::DragValue::new(value).speed(drag_speed(range)).min_decimals(d).max_decimals(d).custom_parser(|t| number_or_formula(t, formula)).clip_text(true);
     match range {
         Some((a, b)) => field.range(a..=b),
         None => field,
@@ -5733,12 +5886,12 @@ fn widget_param(ui: &mut egui::Ui, p: &ParamDef, current: &ParamValue, row: &mut
                         ui.spacing_mut().slider_width = width - theme::PARAM_VALUE_WIDTH - theme::PARAM_GAP;
                         let slider = ui.add(egui::Slider::new(&mut x, a as i32..=b as i32).show_value(false)).changed();
                         let field = ui
-                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str()))
+                            .add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).range(a as i32..=b as i32).custom_parser(|t| number_or_formula(t, &formula)).clip_text(true).suffix(suffix.as_str()))
                             .changed();
                         field || slider
                     })
                 }
-                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).custom_parser(|t| number_or_formula(t, &formula)).suffix(suffix.as_str())).changed()),
+                None => inline_line(ui, &p.label, enabled, full, actions, status, &mut |ui| ui.add_sized([theme::PARAM_VALUE_WIDTH, theme::CONTROL_HEIGHT], egui::DragValue::new(&mut x).custom_parser(|t| number_or_formula(t, &formula)).clip_text(true).suffix(suffix.as_str())).changed()),
             };
             changed.then_some(ParamValue::Int(x))
         }
@@ -5958,6 +6111,31 @@ fn choice_source_audio(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_text_typed_in_a_numeric_field_does_not_widen_it() {
+        let ctx = egui::Context::default();
+        let formula = super::Formula::default();
+        let width = crate::theme::PARAM_VALUE_WIDTH;
+        let mut value = 0.1_f32;
+        let mut seen = Vec::new();
+        let mut id = None;
+        // Shown, focused, then the whole formula typed within one frame.
+        for events in [vec![], vec![], vec![egui::Event::Text("=ch(\"A channels node with a long name\", \"value\")".into())], vec![]] {
+            let input = egui::RawInput { events, ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| {
+                if let Some(id) = id {
+                    ui.memory_mut(|m| m.request_focus(id));
+                }
+                let r = ui.add_sized([width, crate::theme::CONTROL_HEIGHT], super::drag_float(&mut value, None, &formula));
+                id = Some(r.id);
+                seen.push((r.rect.width(), ui.min_rect().width()));
+            });
+            out.textures_delta.clear();
+        }
+        assert!(formula.borrow().is_some(), "the formula was typed in the field");
+        assert!(seen.iter().all(|(field, ui)| *field <= width + 0.5 && *ui <= seen[0].1 + 0.5), "{seen:?}");
+    }
+
     use super::*;
     use projekt_graph::History;
 

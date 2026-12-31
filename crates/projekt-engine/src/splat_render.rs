@@ -141,6 +141,8 @@ struct Params {
     // x: index of the first splat among the points of the geometry (its mesh vertex count),
     // y: 1 if the stack holds a color deformer, z: first word of the instances in `deformers`
     deform: vec4<u32>,
+    // x, y: lens shift in NDC (twice the shift of the camera), taken away from the projection
+    shift: vec4<f32>,
 };
 struct Instance { mv: mat4x4<f32>, color: vec4<f32>, camera: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: Params;
@@ -214,7 +216,7 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec
     let t = (inst.mv * vec4<f32>(p, 1.0)).xyz;
     let depth = -t.z;
     if depth <= u.viewport.z { return; }
-    let ndc = vec2<f32>(u.proj.x * t.x / depth, u.proj.y * t.y / depth);
+    let ndc = vec2<f32>(u.proj.x * t.x / depth, u.proj.y * t.y / depth) - u.shift.xy;
     if abs(ndc.x) > 1.3 || abs(ndc.y) > 1.3 { return; }
     let z = (u.proj.z * t.z + u.proj.w) / depth;
     if z > 1.0 { return; }
@@ -235,10 +237,12 @@ fn main(@builtin(workgroup_id) wid: vec3<u32>, @builtin(num_workgroups) nwg: vec
     let m = a * rs;
     let cov = m * transpose(m);
 
-    // Jacobian of the projection, in pixels (y up like the NDC).
+    // Jacobian of the projection, in pixels (y up like the NDC). The clamp follows the visible
+    // part, which the lens shift moves away from the axis.
     let limit = 1.3 / u.proj.xy;
-    let tx = clamp(t.x / depth, -limit.x, limit.x) * depth;
-    let ty = clamp(t.y / depth, -limit.y, limit.y) * depth;
+    let middle = u.shift.xy / u.proj.xy;
+    let tx = clamp(t.x / depth, middle.x - limit.x, middle.x + limit.x) * depth;
+    let ty = clamp(t.y / depth, middle.y - limit.y, middle.y + limit.y) * depth;
     let fx = u.proj.x * u.viewport.x * 0.5;
     let fy = u.proj.y * u.viewport.y * 0.5;
     let j0 = vec3<f32>(fx / depth, 0.0, fx * tx / (depth * depth));
@@ -946,6 +950,7 @@ impl SplatRenderer {
         let mut params: Vec<u32> = params_f.iter().map(|v| v.to_bits()).collect();
         params.extend([entry.uploaded.count, g.instances.len() as u32, entry.uploaded.degree, total]);
         params.extend([g.vertex_count() as u32, u32::from(has_color), MAX_PACKED_WORDS as u32, 0]);
+        params.extend([projection[2][0].to_bits(), projection[2][1].to_bits(), 0, 0]);
         let mut instances: Vec<f32> = Vec::with_capacity(g.instances.len() * INSTANCE_WORDS);
         for inst in g.instances.iter() {
             let mv = multiply(&view_matrix, &inst.matrix);

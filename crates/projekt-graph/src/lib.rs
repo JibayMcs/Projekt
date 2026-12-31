@@ -8,6 +8,7 @@
 //! `docs/ajouter-un-noeud.md`) and collected by [`Registry::builtin`].
 
 pub mod camera;
+pub mod camera_warp;
 pub mod component;
 pub mod replicator;
 mod error;
@@ -19,8 +20,12 @@ pub mod arrange;
 pub mod hands;
 pub mod resolution;
 pub mod panel;
+pub mod projector_solve;
 pub mod projectors;
+pub mod quad_detect;
 pub mod show;
+pub mod structured_light;
+pub mod surfaces;
 mod types;
 
 // Files of `src/nodes/`: one module per file, discovered by build.rs.

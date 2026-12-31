@@ -18,6 +18,8 @@
 
 pub mod camera;
 pub mod gizmo;
+#[path = "./projector_align.rs"]
+pub mod projector_align;
 pub mod target;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -66,6 +68,7 @@ pub fn can_frame(kind: &str) -> bool {
 
 /// Button of the parameters panel opening the framing window of `node`.
 pub fn open_button(ui: &mut Ui, framing: &mut Framing, kind: &str, node: NodeId) {
+    projector_align::open_button(ui, &mut framing.align, kind, node);
     if !can_frame(kind) {
         return;
     }
@@ -416,6 +419,8 @@ pub struct Env<'a> {
 #[derive(Default)]
 pub struct Framing {
     state: Option<State>,
+    /// The window that aligns a projector on a model, next to this one.
+    align: projector_align::Window,
     /// Counter of the gestures: the writes of one gesture share a history key.
     gesture: u64,
 }
@@ -446,14 +451,15 @@ impl Framing {
 
     /// True while the view takes the keyboard: the shortcuts of the editor must not run.
     pub fn captures_keyboard(&self) -> bool {
-        self.state.as_ref().is_some_and(|s| s.captures)
+        self.state.as_ref().is_some_and(|s| s.captures) || self.align.captures_keyboard()
     }
 
     /// Nodes to evaluate every frame while the window is open: the render node shown and the
     /// node written.
     pub fn nodes_to_evaluate(&self, graph: &Graph) -> Vec<NodeId> {
-        let Some(t) = self.state.as_ref().and_then(|s| target::resolve(graph, s.opened)) else { return Vec::new() };
-        t.render.into_iter().chain([t.write]).collect()
+        let framed = self.state.as_ref().and_then(|s| target::resolve(graph, s.opened));
+        let framed = framed.into_iter().flat_map(|t| t.render.into_iter().chain([t.write]));
+        framed.chain(self.align.nodes_to_evaluate(graph)).collect::<BTreeSet<NodeId>>().into_iter().collect()
     }
 
     /// Parameters of the Camera 3D replaced while a navigated view previews over its
@@ -471,14 +477,19 @@ impl Framing {
         Some(BTreeMap::from([(t.write, values)]))
     }
 
+    /// The project and the screens: where the calibration measurements are, and whose they are.
+    pub fn set_calibration(&mut self, project: Option<&std::path::Path>, screens: &[crate::screens::Screen]) {
+        self.align.set_calibration(project, screens);
+    }
+
     /// Draws the window and applies its changes. Returns the errors to report.
-    pub fn show(&mut self, ctx: &Context, env: Env<'_>) -> Vec<String> {
-        let Some(mut state) = self.state.take() else { return Vec::new() };
+    pub fn show(&mut self, ctx: &Context, mut env: Env<'_>) -> Vec<String> {
+        let mut errors = self.align.show(ctx, &mut env);
+        let Some(mut state) = self.state.take() else { return errors };
         let Some(target) = target::resolve(env.history.graph(), state.opened) else {
             release_cursor(ctx, &mut state);
-            return Vec::new();
+            return errors;
         };
-        let mut errors = Vec::new();
         let mut open = true;
         let name = env.history.graph().node(state.opened).map(|n| n.name.clone()).unwrap_or_default();
         // Placed like every floating window: inside the work area (never over the bars), centred
@@ -519,6 +530,37 @@ fn locks_cursor() -> bool {
     cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
 }
 
+/// Captures the cursor during the flight: hidden, and locked where the system can (Wayland),
+/// otherwise brought back to the centre of the `view` every frame, so that it never stops at
+/// an edge nor leaves the window. The look reads the raw motion of the mouse.
+///
+/// No grab under X11: a pointer grab makes the server report that the pointer left the
+/// window, and egui then drops the raw motion while no button is held (the flight by click
+/// did not look around). The warp alone keeps the pointer inside.
+fn flight_cursor(ctx: &Context, flying: bool, view: Option<Rect>, grabbed: &mut bool) {
+    let locked = locks_cursor();
+    if flying != *grabbed {
+        let grab = if !flying {
+            CursorGrab::None
+        } else if locked {
+            CursorGrab::Locked
+        } else if cfg!(target_os = "windows") {
+            CursorGrab::Confined
+        } else {
+            CursorGrab::None
+        };
+        ctx.send_viewport_cmd(ViewportCommand::CursorGrab(grab));
+        ctx.send_viewport_cmd(ViewportCommand::CursorVisible(!flying));
+        *grabbed = flying;
+    }
+    if flying
+        && !locked
+        && let Some(view) = view
+    {
+        ctx.send_viewport_cmd(ViewportCommand::CursorPosition(view.center()));
+    }
+}
+
 fn view_id() -> Id {
     Id::unique("framing_view")
 }
@@ -555,6 +597,8 @@ fn short_label(param: &str) -> String {
         "distance" => projekt_i18n::t!("framing.param.distance"),
         "fov" => projekt_i18n::t!("framing.param.fov"),
         "roll" => projekt_i18n::t!("framing.param.roll"),
+        "shift_x" => projekt_i18n::t!("framing.param.shift_x"),
+        "shift_y" => projekt_i18n::t!("framing.param.shift_y"),
         "target_x" => projekt_i18n::t!("framing.param.target_x"),
         "target_y" => projekt_i18n::t!("framing.param.target_y"),
         "target_z" => projekt_i18n::t!("framing.param.target_z"),
@@ -595,8 +639,7 @@ impl Frame<'_, '_> {
                     *v = *x;
                 }
             }
-            let [azimuth, elevation, distance, fov, target_x, target_y, target_z, roll] = values;
-            s = CameraSettings { azimuth, elevation, distance, fov, target_x, target_y, target_z, roll };
+            s = CameraSettings::from_values(values);
         }
         s
     }
@@ -690,7 +733,7 @@ impl Frame<'_, '_> {
         }
         self.state.view_rect = Some(view);
         self.keyboard(&ctx, &response, &input);
-        self.flight_cursor(&ctx);
+        flight_cursor(&ctx, self.state.nav.flying, self.state.view_rect, &mut self.state.grabbed);
         if self.state.nav.flying {
             let text = projekt_i18n::t!("framing.flying", speed = format!("{:.2}", self.state.nav.speed));
             theme::paint_overlay(&ui.painter_at(view), view.left_top() + vec2(theme::SPACE_M, theme::SPACE_M), view.width() - 2.0 * theme::SPACE_M, &[(text, theme::TEXT)]);
@@ -745,6 +788,11 @@ impl Frame<'_, '_> {
             // A short label and its value, kept together when the row wraps; the long label of
             // the parameter (with its range) is in the tooltip. Every value has the same width.
             let field = |ui: &mut Ui, name: &str, v: &mut f32, speed: f64, range: (f32, f32), suffix: &str| {
+                // egui does not wrap a nested row by itself: it would widen the window instead.
+                let label = egui::WidgetText::from(short_label(name)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+                if label.size().x + ui.spacing().item_spacing.x + theme::FIELD_NUMBER_WIDTH > ui.available_size_before_wrap().x {
+                    ui.end_row();
+                }
                 ui.horizontal(|ui| {
                     let tip = format!("{}\n{}", param_label(&kind, name), projekt_i18n::t!("framing.fine_tooltip"));
                     ui.label(short_label(name)).on_hover_text(&tip);
@@ -757,6 +805,9 @@ impl Frame<'_, '_> {
             field(ui, "distance", &mut s.distance, 0.01, camera::DISTANCE_RANGE, "");
             field(ui, "fov", &mut s.fov, 0.1, camera::FOV_RANGE, "°");
             field(ui, "roll", &mut s.roll, 0.2, (-180.0, 180.0), "°");
+            let shift = (-camera::SHIFT_LIMIT, camera::SHIFT_LIMIT);
+            field(ui, "shift_x", &mut s.shift_x, 0.002, shift, "");
+            field(ui, "shift_y", &mut s.shift_y, 0.002, shift, "");
             let t = (-camera::TARGET_LIMIT, camera::TARGET_LIMIT);
             field(ui, "target_x", &mut s.target_x, 0.01, t, "");
             field(ui, "target_y", &mut s.target_y, 0.01, t, "");
@@ -826,38 +877,6 @@ impl Frame<'_, '_> {
             ctx.memory_mut(|m| m.surrender_focus(id));
         }
         self.state.captures = wants;
-    }
-
-    /// Captures the cursor during the flight: hidden, and locked where the system can (Wayland),
-    /// otherwise brought back to the centre of the view every frame, so that it never stops at
-    /// an edge nor leaves the window. The look reads the raw motion of the mouse.
-    ///
-    /// No grab under X11: a pointer grab makes the server report that the pointer left the
-    /// window, and egui then drops the raw motion while no button is held (the flight by click
-    /// did not look around). The warp alone keeps the pointer inside.
-    fn flight_cursor(&mut self, ctx: &Context) {
-        let flying = self.state.nav.flying;
-        let locked = locks_cursor();
-        if flying != self.state.grabbed {
-            let grab = if !flying {
-                CursorGrab::None
-            } else if locked {
-                CursorGrab::Locked
-            } else if cfg!(target_os = "windows") {
-                CursorGrab::Confined
-            } else {
-                CursorGrab::None
-            };
-            ctx.send_viewport_cmd(ViewportCommand::CursorGrab(grab));
-            ctx.send_viewport_cmd(ViewportCommand::CursorVisible(!flying));
-            self.state.grabbed = flying;
-        }
-        if flying
-            && !locked
-            && let Some(view) = self.state.view_rect
-        {
-            ctx.send_viewport_cmd(ViewportCommand::CursorPosition(view.center()));
-        }
     }
 
     fn views(&mut self, ui: &mut Ui, s: &mut CameraSettings, now: f64) {

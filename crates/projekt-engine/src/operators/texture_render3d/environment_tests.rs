@@ -18,7 +18,7 @@ const SKY: [f32; 3] = [0.1, 0.3, 1.0];
 const GROUND: [f32; 3] = [1.0, 0.2, 0.05];
 
 /// Equirectangular environment of `w` x `h` texels: `top` above the horizon, `bottom` below.
-fn environment(e: &crate::Engine, w: u32, h: u32, top: [f32; 3], bottom: [f32; 3]) -> NodeTexture {
+pub(super) fn environment(e: &crate::Engine, w: u32, h: u32, top: [f32; 3], bottom: [f32; 3]) -> NodeTexture {
     let texture = e.device().create_texture(&wgpu::TextureDescriptor {
         label: Some("test.environment"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -45,7 +45,7 @@ fn environment(e: &crate::Engine, w: u32, h: u32, top: [f32; 3], bottom: [f32; 3
     NodeTexture { texture, view, width: w, height: h, format: TextureFormat::Rgba16Float }
 }
 
-fn inputs(environment: &NodeTexture, version: u64) -> BTreeMap<String, Input> {
+pub(super) fn inputs(environment: &NodeTexture, version: u64) -> BTreeMap<String, Input> {
     let input = Input { texture: Some(environment.clone()), version, ..Default::default() };
     BTreeMap::from([("environment".to_string(), input)])
 }

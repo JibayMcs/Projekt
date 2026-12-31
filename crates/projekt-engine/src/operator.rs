@@ -359,12 +359,18 @@ pub struct Resources {
     pub(crate) input: InputFrame,
     /// Offline rendering (video export): the clock of [`Context::now`] is the project time.
     pub(crate) offline: bool,
+    /// Results computed in the render order, even live (snapshots, see [`Context::synchronous`]).
+    pub(crate) synchronous: bool,
     /// Instant of the project time 0 in offline rendering.
     pub(crate) origin: std::time::Instant,
     /// State of the cue list, read by the `channels.cue` nodes.
     pub(crate) cue_status: crate::cues::CueStatus,
     /// Cue triggers asked by the `channels.cue` nodes, taken by the application.
     pub(crate) cue_requests: Vec<crate::cues::CueAction>,
+    /// Depth model shared by the nodes that estimate depth, alive while one of them holds it.
+    depth: std::rc::Weak<std::cell::RefCell<crate::depth_model::SharedModel>>,
+    /// Replaces the provider of the process (tests).
+    pub(crate) depth_provider: Option<crate::depth_model::Provider>,
 }
 
 impl Resources {
@@ -387,7 +393,7 @@ impl Resources {
                 view_formats: &[],
             })
             .create_view(&Default::default());
-        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, origin: std::time::Instant::now(), cue_status: Default::default(), cue_requests: Vec::new() }
+        Self { sampler, empty, pipelines: HashMap::new(), pipelines_compute: HashMap::new(), pipelines_3d: HashMap::new(), passes: PassCache::default(), input: InputFrame::default(), offline: false, synchronous: false, origin: std::time::Instant::now(), cue_status: Default::default(), cue_requests: Vec::new(), depth: Default::default(), depth_provider: None }
     }
 }
 
@@ -439,6 +445,13 @@ impl<'a> Context<'a> {
         self.preview_watched
     }
 
+    /// True when a result must be complete when it is read, in the render order: an offline
+    /// rendering or a snapshot (see [`crate::Engine::set_synchronous`]). Live, a slow operator may keep its
+    /// last result and compute the new one on another thread.
+    pub fn synchronous(&self) -> bool {
+        self.resources.offline || self.resources.synchronous
+    }
+
     /// True during an offline rendering (video export): operators must not depend on the
     /// wall clock nor play sound, every frame is computed at the project time it shows.
     pub fn offline(&self) -> bool {
@@ -454,6 +467,20 @@ impl<'a> Context<'a> {
         } else {
             std::time::Instant::now()
         }
+    }
+
+    /// The depth model shared by the nodes of this engine (see [`crate::depth_model`]).
+    pub(crate) fn depth_model(&mut self) -> Rc<std::cell::RefCell<crate::depth_model::SharedModel>> {
+        self.resources.depth.upgrade().unwrap_or_else(|| {
+            let model = Rc::default();
+            self.resources.depth = Rc::downgrade(&model);
+            model
+        })
+    }
+
+    /// Where the depth model comes from, if the application said it.
+    pub(crate) fn depth_provider(&self) -> Option<crate::depth_model::Provider> {
+        self.resources.depth_provider.clone().or_else(crate::depth_model::provider)
     }
 
     /// Keyboard and mouse state of the frame (empty by default), read by `channels.keyboard`

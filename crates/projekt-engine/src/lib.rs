@@ -37,6 +37,8 @@ pub mod particles3d;
 pub mod deform;
 // WGSL port of the deformer stack and packing of a stack for the GPU.
 pub mod deform_gpu;
+// Depth estimated from a picture by a neural network, on its own thread.
+pub mod depth_model;
 // Depth cameras without driver: source trait, simulated scene, recordings.
 pub mod depth_source;
 // Art-Net and sACN packets, channel patching and the sending thread (`output.dmx`).
@@ -898,6 +900,18 @@ impl Engine {
     /// project time instead of the wall clock and open no audio output.
     pub fn set_offline(&mut self, offline: bool) {
         self.resources.offline = offline;
+    }
+
+    /// Results computed in the render order even outside offline rendering: a snapshot, whose
+    /// frames must not depend on the timing of a background computation (see [`Context::synchronous`]).
+    pub fn set_synchronous(&mut self, synchronous: bool) {
+        self.resources.synchronous = synchronous;
+    }
+
+    /// Where the depth model of this engine comes from, instead of the provider of the process
+    /// ([`depth_model::set_provider`]).
+    pub fn set_depth_provider(&mut self, provider: depth_model::Provider) {
+        self.resources.depth_provider = Some(provider);
     }
 
     /// Instant of the project time 0 in offline rendering (base of [`Context::now`]): the

@@ -22,6 +22,9 @@ pub mod decoder;
 pub mod export;
 #[cfg(feature = "ffmpeg")]
 pub mod encoder;
+/// 10-bit greyscale writer with exact timestamps, for computed depth.
+#[cfg(feature = "ffmpeg")]
+pub mod depth;
 #[cfg(feature = "ffmpeg")]
 pub mod player;
 #[cfg(feature = "ffmpeg")]

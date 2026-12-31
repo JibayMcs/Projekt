@@ -2,6 +2,8 @@
 //! (`--info`, `--snapshot`) goes through `projekt_engine::new_headless`, and the backend choice
 //! by `PROJEKT_BACKEND` is the engine's.
 
+use std::sync::OnceLock;
+
 use projekt_engine::backends;
 use projekt_i18n::t;
 
@@ -21,6 +23,19 @@ pub fn configuration_eframe() -> eframe::egui_wgpu::WgpuConfiguration {
         wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
         ..Default::default()
     }
+}
+
+/// Format of the surface egui draws on: a paint callback needs it for its pipelines, and is not told.
+static SURFACE_FORMAT: OnceLock<wgpu::TextureFormat> = OnceLock::new();
+
+/// Remembers the format of the surface (every window of the application has the same one).
+pub fn set_surface_format(format: wgpu::TextureFormat) {
+    let _ = SURFACE_FORMAT.set(format);
+}
+
+/// `None` until the first frame, and without a window (tests).
+pub fn surface_format() -> Option<wgpu::TextureFormat> {
+    SURFACE_FORMAT.get().copied()
 }
 
 /// Text shown by `projekt --info`.

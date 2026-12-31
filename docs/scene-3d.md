@@ -291,7 +291,7 @@ est identique au pixel près à celui d'avant.
 
 ### Sorties `depth` et SSAO
 
-Le nœud publie aussi une sortie `depth` : profondeur linéaire normalisée (0 au plan proche, 1 au plan lointain, dans R, V et B ; le fond vaut 1). Une passe plein écran la calcule à partir du tampon de profondeur. Le nœud **Occlusion ambiante** (`texture.ssao`) la prend en entrée avec les mêmes `near`, `far` et `fov` ; il reconstruit les normales depuis la profondeur, calcule l'occlusion en demi-résolution (rayon, intensité, biais, échantillons) puis la floute (flou bilatéral séparable, qui s'arrête aux contours). Il multiplie l'image reliée à `image`, ou affiche l'occlusion seule.
+Le nœud publie aussi une sortie `depth` : profondeur linéaire normalisée (0 au plan proche, 1 au plan lointain, dans R, V et B ; le fond vaut 1). Une passe plein écran la calcule à partir du tampon de profondeur. Le nœud **Occlusion ambiante** (`texture.ssao`) la prend en entrée avec les mêmes `near`, `far`, `fov` et décalage (`shift_x`, `shift_y`, lus sur l'entrée `camera` si elle est reliée, comme le Rendu 3D) ; il reconstruit les normales depuis la profondeur, calcule l'occlusion en demi-résolution (rayon, intensité, biais, échantillons) puis la floute (flou bilatéral séparable, qui s'arrête aux contours). Il multiplie l'image reliée à `image`, ou affiche l'occlusion seule.
 
 ### Caméra
 

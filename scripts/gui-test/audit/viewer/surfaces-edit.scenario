@@ -1,0 +1,49 @@
+# Editing the surfaces in the viewer: a corner snapped to the one of another surface (same
+# coordinates), one undo for the whole gesture, the context menu, a copy, the lock, the order, the
+# arrows, removal, a surface added from the bar.
+# Points of the image: see surfaces.scenario.
+project scripts/gui-test/audit/fixtures/surfaces.projekt
+wait 4
+key Home
+wait 1
+click-node Façade
+wait 1
+click-text Caler à la souris
+wait 1.5
+# Top left corner of the left window, next to the top left corner of the wall (76.8 ; 86.4).
+click 270+(W-593)*210/1000 (H+129)/2-(W-593)*9*150/16000
+drag 270+(W-593)*120/1000 (H+129)/2-(W-593)*9*300/16000 270+(W-593)*44/1000 (H+129)/2-(W-593)*9*415/16000
+check-text 1 : 76.8 ; 86.4 px
+wait 1
+key ctrl+z
+check-text 1 : 230.4 ; 216.0 px
+right-click 270+(W-593)*210/1000 (H+129)/2-(W-593)*9*150/16000
+wait 1
+check-text Tout devant
+click-text Dupliquer
+check-text Fenêtre gauche 2
+wait 1
+key l
+wait 1
+# Locked: the arrows do nothing. Unlocked: one pixel.
+key Right
+check-text 268.8 ; 237.6
+key l
+key Right
+check-text 269.8 ; 237.6
+key shift+Prior
+wait 1
+key Delete
+check-no-text Fenêtre gauche 2
+click-text U+E3D4
+wait 1
+click-text Ajouter une ellipse
+check-text Surface 1
+wait 1
+right-click 270+(W-593)*980/1000 (H+129)/2-(W-593)*9*470/16000
+wait 1
+key Escape
+check-text Cible : Façade
+key Escape
+wait 1
+check-no-text Cible : Façade

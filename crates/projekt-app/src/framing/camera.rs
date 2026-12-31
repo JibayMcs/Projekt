@@ -17,6 +17,8 @@ pub const DISTANCE_RANGE: (f32, f32) = (0.1, 100.0);
 pub const FOV_RANGE: (f32, f32) = (5.0, 120.0);
 /// Bounds of the target parameters.
 pub const TARGET_LIMIT: f32 = 100.0;
+/// Bounds of the lens shift parameters.
+pub const SHIFT_LIMIT: f32 = 2.0;
 
 fn add(a: Vec3, b: Vec3) -> Vec3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
@@ -108,6 +110,8 @@ pub fn sanitize(s: &CameraSettings) -> CameraSettings {
         target_y: t(s.target_y),
         target_z: t(s.target_z),
         roll: wrap_degrees(s.roll),
+        shift_x: s.shift_x.clamp(-SHIFT_LIMIT, SHIFT_LIMIT),
+        shift_y: s.shift_y.clamp(-SHIFT_LIMIT, SHIFT_LIMIT),
     }
 }
 
@@ -206,7 +210,7 @@ mod tests {
     }
 
     fn sample() -> CameraSettings {
-        CameraSettings { azimuth: 30.0, elevation: 15.0, distance: 4.0, fov: 50.0, target_x: 1.0, target_y: -0.5, target_z: 2.0, roll: 0.0 }
+        CameraSettings { azimuth: 30.0, elevation: 15.0, distance: 4.0, fov: 50.0, target_x: 1.0, target_y: -0.5, target_z: 2.0, roll: 0.0, ..CameraSettings::default() }
     }
 
     #[test]
