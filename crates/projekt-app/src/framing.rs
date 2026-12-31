@@ -788,6 +788,11 @@ impl Frame<'_, '_> {
             // A short label and its value, kept together when the row wraps; the long label of
             // the parameter (with its range) is in the tooltip. Every value has the same width.
             let field = |ui: &mut Ui, name: &str, v: &mut f32, speed: f64, range: (f32, f32), suffix: &str| {
+                // egui does not wrap a nested row by itself: it would widen the window instead.
+                let label = egui::WidgetText::from(short_label(name)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+                if label.size().x + ui.spacing().item_spacing.x + theme::FIELD_NUMBER_WIDTH > ui.available_size_before_wrap().x {
+                    ui.end_row();
+                }
                 ui.horizontal(|ui| {
                     let tip = format!("{}\n{}", param_label(&kind, name), projekt_i18n::t!("framing.fine_tooltip"));
                     ui.label(short_label(name)).on_hover_text(&tip);

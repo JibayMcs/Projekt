@@ -5,9 +5,16 @@ section `## [X.Y.Z] - AAAA-MM-JJ`, au moment de la release : `scripts/release.sh
 
 ## Français
 
-Cette version ajoute les expressions sur les réglages, les simulations et les particules 3D sur la carte graphique, de nouvelles sources d'images, et corrige les cas où un projet, une scène ou un export pouvait être perdu.
+Cette version apporte le mapping par surfaces, le calibrage avec un téléphone ou une caméra, le calage 3D d'un projecteur et la profondeur estimée par IA, ainsi que les expressions sur les réglages, les simulations et les particules 3D sur la carte graphique, de nouvelles sources d'images, et corrige les cas où un projet, une scène ou un export pouvait être perdu.
 
 ### Nouveautés
+- **Surfaces** : un seul nœud porte toutes les surfaces de mapping d'une sortie (quadrilatères, triangles, ellipses, polygones, grilles), chacune avec sa source, sa région, son opacité, son bord adouci et son mode de fusion. Elles s'éditent à la souris, avec aimantation, et une disposition de départ crée les fenêtres d'une façade.
+- **Calibrer avec une caméra** (menu Projection) : Projekt projette des motifs, filmés par un téléphone (QR code, sans application à installer, aussi par câble USB ou point d'accès), une webcam ou un fichier vidéo, et mesure où tombe chaque pixel du projecteur. La projection clignote : un avertissement le dit avant de la lancer.
+- **Surfaces sur la photo** : après la mesure, posez les surfaces sur la photo de la façade, avec des propositions à vérifier, et replacez-les si le projecteur a bougé.
+- **Redresser l'image** : l'image paraît droite depuis l'endroit de la caméra, avec un ou plusieurs projecteurs, fondus compris.
+- **Calage 3D** : le nœud **Projecteur calé** retrouve la position et l'optique d'un projecteur à partir de points d'un modèle 3D, placés à la souris ou cliqués sur la photo. Les caméras 3D ont un décalage d'optique (`shift_x`, `shift_y`).
+- **Profondeur par IA** : un nœud estime une profondeur **relative** (pas en mètres) d'une caméra ou d'une vidéo en direct (11 à 13 par seconde sur un portable RTX 4070), et **Calculer la profondeur** l'écrit pour un fichier. Le modèle est téléchargé à la demande, après votre accord.
+- Le calibrage et le calage 3D n'ont été vérifiés qu'en simulation : pas encore avec un vrai projecteur, un vrai téléphone ni sous Windows.
 - **Expressions** : un réglage peut être calculé par une formule (icône de lien, **Calculer par une expression**, ou `=` dans un champ numérique) à partir du temps, du tempo d'Ableton, des canaux d'un autre nœud ou des cellules d'un tableau, avec complétion et erreurs signalées sous le champ. Claude peut aussi les poser par MCP.
 - **Tableau** : un nœud lit un CSV ou un TSV, saisi ou dans un fichier, publie les colonnes numériques en canaux et fournit des textes aux expressions.
 - **Compute** : un nœud exécute un shader compute WGSL avec une mémoire conservée d'une image à l'autre.
@@ -33,9 +40,16 @@ Cette version ajoute les expressions sur les réglages, les simulations et les p
 
 ## English
 
-This version adds expressions on settings, simulations and 3D particles on the graphics card, new picture sources, and fixes the cases where a project, a scene or an export could be lost.
+This version brings surface mapping, calibration with a phone or a camera, 3D alignment of a projector and depth estimated by AI, as well as expressions on settings, simulations and 3D particles on the graphics card, new picture sources, and fixes the cases where a project, a scene or an export could be lost.
 
 ### New features
+- **Surfaces**: a single node holds every mapping surface of an output (quads, triangles, ellipses, polygons, grids), each with its source, region, opacity, edge feather and blend mode. They are edited with the mouse, with snapping, and a starting layout creates the windows of a facade.
+- **Calibrate with a camera** (Projection menu): Projekt projects patterns, filmed by a phone (QR code, no application to install, also over a USB cable or a hotspot), a webcam or a video file, and measures where each pixel of the projector lands. The projection flashes: a warning says so before it starts.
+- **Surfaces on the photo**: after the measurement, place the surfaces on the photo of the facade, with proposals to check, and move them back if the projector moved.
+- **Straighten the image**: the image looks straight from where the camera is, with one or several projectors, fades included.
+- **3D alignment**: the **Aligned Projector** node finds the position and optics of a projector from points of a 3D model, placed with the mouse or clicked on the photo. The 3D cameras have a lens shift (`shift_x`, `shift_y`).
+- **AI Depth**: a node estimates a **relative** depth (not in meters) of a camera or video live (11 to 13 per second on an RTX 4070 laptop), and **Compute depth** writes it for a file. The model is downloaded on demand, after you agree.
+- Calibration and 3D alignment have only been checked by simulation: not yet with a real projector, a real phone or on Windows.
 - **Expressions**: a setting can be computed by a formula (link icon, **Compute with an expression**, or `=` in a number field) from time, the Ableton tempo, channels of another node or cells of a table, with completion and errors shown under the field. Claude can also set them over MCP.
 - **Table**: a node reads a CSV or TSV, typed or from a file, publishes the number columns as channels and supplies texts to expressions.
 - **Compute**: a node runs a WGSL compute shader with a memory kept from one frame to the next.
