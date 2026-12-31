@@ -38,8 +38,7 @@ Wi-Fi temporaire, toujours hors du fil de l'interface (jusqu'à une minute) :
 3. Deux QR codes : `hotspot.qr_text()`, puis la page à l'adresse `hotspot.address()`.
 4. `hotspot.close()` à la fermeture ; montrer `Restored::warning()` s'il y en a un.
 5. **Au lancement de Projekt**, sur un fil : `Manager::recover()`. Sans journal, elle ne lance aucune
-   commande. Cet appel n'est pas encore branché (`app.rs` appartient à l'assistant) : il doit l'être
-   en même temps que le bouton qui crée le réseau.
+   commande. L'appel est fait par `recover` dans `crates/projekt-app/src/calibration.rs`.
 
 ## Pourquoi pas tiny_http
 
