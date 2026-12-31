@@ -206,8 +206,8 @@ pub struct Calibration {
     kept: unsaved::Kept,
     /// "View" waits for the answer about the measurement that is not saved.
     ask_view: Option<PathBuf>,
-    /// Discarding the measurement shown waits for the answer.
-    discarding: bool,
+    /// Discarding the measurement shown waits for the answer: the measurement asked about.
+    discarding: Option<Arc<Measurement>>,
     /// Phone videos received at the limit of unsaved measurements: read once a measure may start.
     pending_videos: Vec<ReceivedVideo>,
     /// Number of questions asked: each one opens as a new window, above the others.
@@ -283,7 +283,7 @@ impl Calibration {
             origin: (None, 0),
             kept: Vec::new(),
             ask_view: None,
-            discarding: false,
+            discarding: None,
             pending_videos: Vec::new(),
             asked: 0,
             abandoned: None,
@@ -352,7 +352,7 @@ impl Calibration {
         self.close_phone();
         self.browse = None;
         self.ask_view = None;
-        self.discarding = false;
+        self.discarding = None;
         (self.failure, self.stopped, self.filmed) = (None, None, false);
         // A result that is not in a file yet is kept: the window opens again on it.
         if self.step != Step::Check || self.saved {

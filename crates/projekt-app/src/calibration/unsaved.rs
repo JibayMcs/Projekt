@@ -67,12 +67,16 @@ impl Calibration {
 
     /// Asks before the measurement shown, which is in no file, is discarded on purpose.
     pub(super) fn ask_discard(&mut self) {
-        self.discarding = true;
+        self.discarding = self.review.as_ref().map(|r| r.measurement.clone());
         self.asked += 1;
     }
 
     pub(super) fn discard_question(&mut self, ctx: &egui::Context) {
-        if !self.discarding {
+        let Some(asked) = self.discarding.clone() else { return };
+        // Only the measurement the question was asked about may go: another one taking its place
+        // closes the question.
+        if !self.current_unsaved() || !self.review.as_ref().is_some_and(|r| Arc::ptr_eq(&r.measurement, &asked)) {
+            self.discarding = None;
             return;
         }
         let (mut discard, mut cancel) = (false, false);
@@ -84,10 +88,10 @@ impl Calibration {
             });
         });
         if discard {
-            self.discarding = false;
+            self.discarding = None;
             self.discard_shown();
         } else if cancel || shown.closed {
-            self.discarding = false;
+            self.discarding = None;
         }
     }
 

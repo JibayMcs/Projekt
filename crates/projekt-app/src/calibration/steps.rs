@@ -269,6 +269,9 @@ impl Calibration {
         ui.add_space(theme::SPACE_M);
         if !self.may_start_measure() {
             colored(ui, &t!("calibration.unsaved.limit", count = MAX_UNSAVED), theme::WARNING);
+            if ui.button(t!("calibration.choose.unsaved")).clicked() {
+                self.resume_unsaved();
+            }
         }
         if !self.pending_videos.is_empty() {
             colored(ui, &t!("calibration.unsaved.video_kept"), theme::WARNING);
