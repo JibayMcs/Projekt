@@ -482,3 +482,44 @@ fn the_limit_of_unsaved_measurements_refuses_a_new_measure_and_drops_none_but_th
     assert_eq!(bench.calibration.unsaved_count(), MAX_UNSAVED - 1);
     assert!(bench.calibration.may_start_measure());
 }
+
+#[test]
+fn at_the_limit_the_measure_step_leads_back_to_the_unsaved_measurement() {
+    use super::unsaved::MAX_UNSAVED;
+    let mut bench = Bench::new("unsaved-back");
+    bench.calibration.watched = None;
+    bench.calibration.source = super::Source::File;
+    bench.frame(false, None);
+    for _ in 0..MAX_UNSAVED {
+        bench.calibration.measured_for_test();
+    }
+    bench.calibration.step = super::Step::Measure;
+    assert!(!bench.calibration.may_start_measure());
+    // The button under the limit message: the measurement shown is opened in the check step.
+    bench.calibration.resume_unsaved();
+    assert_eq!(bench.calibration.step, super::Step::Check);
+    assert!(bench.calibration.review.is_some() && !bench.calibration.saved);
+    assert_eq!(bench.calibration.unsaved_count(), MAX_UNSAVED);
+}
+
+#[test]
+fn the_discard_question_closes_when_another_measurement_takes_the_shown_place() {
+    let mut bench = Bench::new("discard-question");
+    bench.calibration.watched = None;
+    bench.calibration.source = super::Source::File;
+    bench.frame(false, None);
+    bench.calibration.measured_for_test();
+    let first = bench.calibration.review.as_ref().unwrap().measurement.clone();
+    bench.calibration.ask_discard();
+    bench.frame(false, None);
+    assert!(bench.calibration.discarding.is_some(), "still asked about the same measurement");
+
+    // Another one takes the place while the question is open: the first one is set aside, and the
+    // question is closed, so that nothing shown later can be discarded by that answer.
+    bench.calibration.measured_for_test();
+    let second = bench.calibration.review.as_ref().unwrap().measurement.clone();
+    bench.frame(false, None);
+    assert!(bench.calibration.discarding.is_none(), "the question about the first one is closed");
+    assert!(Arc::ptr_eq(&bench.calibration.review.as_ref().unwrap().measurement, &second), "the second one is still shown");
+    assert!(bench.calibration.kept.iter().any(|(r, _)| Arc::ptr_eq(&r.measurement, &first)), "the first one is kept, not discarded");
+}
