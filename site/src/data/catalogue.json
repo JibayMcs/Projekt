@@ -2879,7 +2879,9 @@
         "target_x",
         "target_y",
         "target_z",
-        "roll"
+        "roll",
+        "shift_x",
+        "shift_y"
       ],
       "description": "Canaux d'une caméra orbitale (position, cible) pour le rendu 3D.",
       "id": "channels.camera3d",
@@ -2947,6 +2949,28 @@
           "min": -180.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Décalage d'optique horizontal (en largeurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Décalage d'optique vertical (en hauteurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -7956,6 +7980,137 @@
           "min": null,
           "type": "Text",
           "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Canaux",
+      "channels": [
+        "azimuth",
+        "elevation",
+        "distance",
+        "fov",
+        "target_x",
+        "target_y",
+        "target_z",
+        "roll",
+        "shift_x",
+        "shift_y",
+        "exact_camera",
+        "error",
+        "valid"
+      ],
+      "description": "Retrouve la position et l'optique d'un projecteur à partir de points du modèle 3D et de leur position sur l'image projetée. À relier à l'entrée camera d'un Rendu 3D.",
+      "id": "channels.projector_align",
+      "inputs": [],
+      "label": "Projecteur calé",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "pairs",
+          "label": "Paires (JSON : x, y, z du modèle ; u, v de 0 à 1 depuis le haut gauche de l'image)",
+          "max": null,
+          "min": null,
+          "multiline": true,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "width",
+          "label": "Largeur de l'image projetée",
+          "max": 16384.0,
+          "min": 16.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "height",
+          "label": "Hauteur de l'image projetée",
+          "max": 16384.0,
+          "min": 16.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "lock_fov",
+          "label": "Champ de vision connu",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 30.0
+          },
+          "id": "fov",
+          "label": "Champ de vision vertical",
+          "max": 150.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "lock_shift",
+          "label": "Décalage d'optique connu",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Décalage d'optique horizontal (en largeurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Décalage d'optique vertical (en hauteurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 5.0
+          },
+          "id": "tolerance",
+          "label": "Erreur moyenne admise",
+          "max": 100.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": "px"
         }
       ]
     },
@@ -20372,6 +20527,188 @@
     },
     {
       "category": "Texture",
+      "channels": [
+        "fps",
+        "latency",
+        "ready"
+      ],
+      "description": "Carte de profondeur estimée par un réseau de neurones depuis n'importe quelle texture (caméra, vidéo, NDI). Profondeur relative, pas en mètres : proche noir, loin blanc. Activez Inversion pour Relief 3D et Lidar. En direct, mesuré le 30 décembre 2026 sur un GPU de portable RTX 4070, vidéo 1920x1080 analysée en 672x378 : 11 à 13 profondeurs par seconde, avec 56 à 116 ms de retard ; 60 par seconde n'est pas possible. À l'export, chaque image a sa profondeur. Le modèle est à installer une fois.",
+      "id": "texture.depth_estimate",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "Profondeur par IA",
+      "outputs": [
+        {
+          "name": "depth",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "252 px, rapide",
+            "378 px, conseillée",
+            "518 px, fine et lente"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "resolution",
+          "label": "Résolution d'analyse",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "smoothing",
+          "label": "Lissage dans le temps",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "near",
+          "label": "Plage : proche",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "far",
+          "label": "Plage : loin",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "range_smoothing",
+          "label": "Lissage de la normalisation",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Inversion (proche en blanc)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 15
+          },
+          "id": "max_rate",
+          "label": "Cadence maximale en direct (par seconde)",
+          "max": 30.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Carte graphique",
+            "Processeur (lent)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "accelerator",
+          "label": "Calculer avec",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Déforme une texture avec une carte de déplacement.",
       "id": "texture.displace",
       "inputs": [
@@ -22812,6 +23149,28 @@
           "min": -180.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Décalage d'optique horizontal (en largeurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Décalage d'optique vertical (en hauteurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -25363,6 +25722,28 @@
           "default": {
             "Float": 0.0
           },
+          "id": "shift_x",
+          "label": "Décalage d'optique horizontal (en largeurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Décalage d'optique vertical (en hauteurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
           "id": "target_x",
           "label": "Cible X",
           "max": 100.0,
@@ -25931,6 +26312,28 @@
           "min": -180.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Décalage d'optique horizontal (en largeurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Décalage d'optique vertical (en hauteurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -26887,7 +27290,7 @@
     },
     {
       "category": "Texture",
-      "description": "Assombrit les creux et les contacts d'une scène 3D à partir de la profondeur du Rendu 3D (sortie depth), avec un flou qui respecte les contours. Multiplie l'image reliée, ou affiche l'occlusion seule.",
+      "description": "Assombrit les creux et les contacts d'une scène 3D à partir de la profondeur du Rendu 3D (sortie depth), avec un flou qui respecte les contours. Multiplie l'image reliée, ou affiche l'occlusion seule. Relier à l'entrée camera la même caméra que le Rendu 3D (Caméra 3D ou Projecteur calé) en prend le champ et le décalage d'optique ; sans elle, les réglages du nœud.",
       "id": "texture.ssao",
       "inputs": [
         {
@@ -26899,6 +27302,11 @@
           "name": "image",
           "optional": true,
           "type": "Texture"
+        },
+        {
+          "name": "camera",
+          "optional": true,
+          "type": "Channels"
         }
       ],
       "label": "Occlusion ambiante (SSAO)",
@@ -26937,11 +27345,33 @@
             "Float": 45.0
           },
           "id": "fov",
-          "label": "Champ de vision (celui du Rendu 3D)",
+          "label": "Champ de vision (celui du Rendu 3D, sans entrée camera)",
           "max": 120.0,
           "min": 5.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Décalage d'optique horizontal (en largeurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Décalage d'optique vertical (en hauteurs d'image)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -27381,6 +27811,164 @@
           "max": null,
           "min": null,
           "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Héritée de l'entrée",
+            "Projet",
+            "Fixée"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Résolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Largeur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Hauteur",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16 bits flottant",
+            "RGBA 8 bits"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Toutes les surfaces de mapping d'une sortie dans un seul nœud : quadrilatères, triangles, ellipses, polygones et grilles, chacun avec sa source, son opacité et son mode de fusion. L'entrée Canaux pilote l'opacité de chaque surface.",
+      "id": "texture.surfaces",
+      "inputs": [
+        {
+          "name": "input_1",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_2",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_3",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_4",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_5",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_6",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_7",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_8",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Surfaces",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "surfaces",
+          "label": "Surfaces",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Par nom (ou numéro) de surface",
+            "Par rang dans la liste"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "channel_mode",
+          "label": "Canaux : opacité",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Rapide (1 point)",
+            "Moyenne (4 points)",
+            "Haute (16 points)"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "quality",
+          "label": "Qualité de l'échantillonnage",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
           "unit": null
         },
         {

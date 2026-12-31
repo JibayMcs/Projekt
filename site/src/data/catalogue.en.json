@@ -2879,7 +2879,9 @@
         "target_x",
         "target_y",
         "target_z",
-        "roll"
+        "roll",
+        "shift_x",
+        "shift_y"
       ],
       "description": "Channels of an orbit camera (position, target) for 3D rendering.",
       "id": "channels.camera3d",
@@ -2947,6 +2949,28 @@
           "min": -180.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Horizontal lens shift (in image widths)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Vertical lens shift (in image heights)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -7956,6 +7980,137 @@
           "min": null,
           "type": "Text",
           "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Channels",
+      "channels": [
+        "azimuth",
+        "elevation",
+        "distance",
+        "fov",
+        "target_x",
+        "target_y",
+        "target_z",
+        "roll",
+        "shift_x",
+        "shift_y",
+        "exact_camera",
+        "error",
+        "valid"
+      ],
+      "description": "Finds the position and the optics of a projector from points of the 3D model and their position on the projected image. Link it to the camera input of a 3D Render.",
+      "id": "channels.projector_align",
+      "inputs": [],
+      "label": "Aligned Projector",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "id": "pairs",
+          "label": "Pairs (JSON: x, y, z of the model; u, v from 0 to 1 from the top left of the image)",
+          "max": null,
+          "min": null,
+          "multiline": true,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "width",
+          "label": "Projected image width",
+          "max": 16384.0,
+          "min": 16.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "height",
+          "label": "Projected image height",
+          "max": 16384.0,
+          "min": 16.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "lock_fov",
+          "label": "Known field of view",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 30.0
+          },
+          "id": "fov",
+          "label": "Vertical field of view",
+          "max": 150.0,
+          "min": 1.0,
+          "type": "Float",
+          "unit": "°"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "lock_shift",
+          "label": "Known lens shift",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Horizontal lens shift (in image widths)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Vertical lens shift (in image heights)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 5.0
+          },
+          "id": "tolerance",
+          "label": "Accepted mean error",
+          "max": 100.0,
+          "min": 0.10000000149011612,
+          "type": "Float",
+          "unit": "px"
         }
       ]
     },
@@ -20372,6 +20527,188 @@
     },
     {
       "category": "Texture",
+      "channels": [
+        "fps",
+        "latency",
+        "ready"
+      ],
+      "description": "Depth map estimated by a neural network from any texture (camera, video, NDI). Relative depth, not in meters: near is black, far is white. Turn on Invert for 3D Relief and Lidar. Live, measured on an RTX 4070 laptop GPU on 30 December 2026, with a 1920x1080 video analysed at 672x378: 11 to 13 depth maps per second, 56 to 116 ms behind; 60 per second is not possible. An export gets one depth map per frame. The model has to be installed once.",
+      "id": "texture.depth_estimate",
+      "inputs": [
+        {
+          "name": "input",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "label": "AI Depth",
+      "outputs": [
+        {
+          "name": "depth",
+          "optional": false,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": false,
+          "type": "Channels"
+        }
+      ],
+      "params": [
+        {
+          "choices": [
+            "252 px, fast",
+            "378 px, recommended",
+            "518 px, fine and slow"
+          ],
+          "default": {
+            "Int": 1
+          },
+          "id": "resolution",
+          "label": "Analysis resolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "smoothing",
+          "label": "Temporal smoothing",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "near",
+          "label": "Range: near",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 1.0
+          },
+          "id": "far",
+          "label": "Range: far",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.5
+          },
+          "id": "range_smoothing",
+          "label": "Normalization smoothing",
+          "max": 5.0,
+          "min": 0.0,
+          "type": "Float",
+          "unit": "s"
+        },
+        {
+          "default": {
+            "Bool": false
+          },
+          "id": "invert",
+          "label": "Invert (near is white)",
+          "max": null,
+          "min": null,
+          "type": "Bool",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 15
+          },
+          "id": "max_rate",
+          "label": "Highest live rate (per second)",
+          "max": 30.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Graphics card",
+            "Processor (slow)"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "accelerator",
+          "label": "Compute with",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Inherited from input",
+            "Project",
+            "Fixed"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Resolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Width",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Height",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16-bit float",
+            "RGBA 8-bit"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
       "description": "Distorts a texture with a displacement map.",
       "id": "texture.displace",
       "inputs": [
@@ -22812,6 +23149,28 @@
           "min": -180.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Horizontal lens shift (in image widths)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Vertical lens shift (in image heights)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -25363,6 +25722,28 @@
           "default": {
             "Float": 0.0
           },
+          "id": "shift_x",
+          "label": "Horizontal lens shift (in image widths)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Vertical lens shift (in image heights)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
           "id": "target_x",
           "label": "Target X",
           "max": 100.0,
@@ -25931,6 +26312,28 @@
           "min": -180.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Horizontal lens shift (in image widths)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Vertical lens shift (in image heights)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -26887,7 +27290,7 @@
     },
     {
       "category": "Texture",
-      "description": "Darkens the crevices and contact areas of a 3D scene using the depth of the 3D Render (depth output), with a blur that preserves edges. Multiplies the connected image, or shows the occlusion alone.",
+      "description": "Darkens the crevices and contact areas of a 3D scene using the depth of the 3D Render (depth output), with a blur that preserves edges. Multiplies the connected image, or shows the occlusion alone. Linking the camera input to the same camera as the 3D Render (3D Camera or Aligned Projector) takes its field of view and lens shift; without it, the node's settings are used.",
       "id": "texture.ssao",
       "inputs": [
         {
@@ -26899,6 +27302,11 @@
           "name": "image",
           "optional": true,
           "type": "Texture"
+        },
+        {
+          "name": "camera",
+          "optional": true,
+          "type": "Channels"
         }
       ],
       "label": "Ambient Occlusion (SSAO)",
@@ -26937,11 +27345,33 @@
             "Float": 45.0
           },
           "id": "fov",
-          "label": "Field of view (same as the 3D Render)",
+          "label": "Field of view (same as the 3D Render, without a camera input)",
           "max": 120.0,
           "min": 5.0,
           "type": "Float",
           "unit": "°"
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_x",
+          "label": "Horizontal lens shift (in image widths)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
+        },
+        {
+          "default": {
+            "Float": 0.0
+          },
+          "id": "shift_y",
+          "label": "Vertical lens shift (in image heights)",
+          "max": 2.0,
+          "min": -2.0,
+          "type": "Float",
+          "unit": null
         },
         {
           "default": {
@@ -27381,6 +27811,164 @@
           "max": null,
           "min": null,
           "type": "Bool",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Inherited from input",
+            "Project",
+            "Fixed"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_resolution",
+          "label": "Resolution",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "default": {
+            "Int": 1920
+          },
+          "id": "tex_width",
+          "label": "Width",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "default": {
+            "Int": 1080
+          },
+          "id": "tex_height",
+          "label": "Height",
+          "max": 8192.0,
+          "min": 1.0,
+          "type": "Int",
+          "unit": "px"
+        },
+        {
+          "choices": [
+            "RGBA 16-bit float",
+            "RGBA 8-bit"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "tex_format",
+          "label": "Format",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        }
+      ]
+    },
+    {
+      "category": "Texture",
+      "description": "Every mapping surface of an output in a single node: quads, triangles, ellipses, polygons and grids, each with its source, opacity and blend mode. The Channels input drives the opacity of each surface.",
+      "id": "texture.surfaces",
+      "inputs": [
+        {
+          "name": "input_1",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_2",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_3",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_4",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_5",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_6",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_7",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "input_8",
+          "optional": true,
+          "type": "Texture"
+        },
+        {
+          "name": "channels",
+          "optional": true,
+          "type": "Channels"
+        }
+      ],
+      "label": "Surfaces",
+      "outputs": [
+        {
+          "name": "output",
+          "optional": false,
+          "type": "Texture"
+        }
+      ],
+      "params": [
+        {
+          "default": {
+            "Text": ""
+          },
+          "hidden": true,
+          "id": "surfaces",
+          "label": "Surfaces",
+          "max": null,
+          "min": null,
+          "type": "Text",
+          "unit": null
+        },
+        {
+          "choices": [
+            "By surface name (or number)",
+            "By rank in the list"
+          ],
+          "default": {
+            "Int": 0
+          },
+          "id": "channel_mode",
+          "label": "Channels: opacity",
+          "max": 1.0,
+          "min": 0.0,
+          "type": "Int",
+          "unit": null
+        },
+        {
+          "choices": [
+            "Fast (1 point)",
+            "Medium (4 points)",
+            "High (16 points)"
+          ],
+          "default": {
+            "Int": 2
+          },
+          "id": "quality",
+          "label": "Sampling quality",
+          "max": 2.0,
+          "min": 0.0,
+          "type": "Int",
           "unit": null
         },
         {

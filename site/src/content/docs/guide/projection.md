@@ -1,11 +1,11 @@
 ---
 title: Projection
-description: "Caler une projection sur une surface : coin 4 points, grille de déformation, masque dessiné, fondu entre projecteurs, mode mapping sur la sortie et assistant multi-projecteurs."
+description: "Caler une projection sur une surface : coin 4 points, grille de déformation, éditeur de surfaces, masque dessiné, fondu entre projecteurs, mode mapping sur la sortie et assistant multi-projecteurs."
 sidebar:
   order: 15
 ---
 
-Le vidéo-mapping consiste à faire épouser à l'image la surface sur laquelle elle est projetée : un mur, un écran de travers, une boîte, une façade. Projekt fournit quatre nœuds pour cela, un mode de calage qui travaille directement sur la fenêtre de sortie, et un assistant pour découper une image sur plusieurs projecteurs.
+Le vidéo-mapping consiste à faire épouser à l'image la surface sur laquelle elle est projetée : un mur, un écran de travers, une boîte, une façade. Projekt fournit cinq nœuds pour cela, un mode de calage qui travaille directement sur la fenêtre de sortie, et un assistant pour découper une image sur plusieurs projecteurs.
 
 ## Choisir le nœud
 
@@ -15,6 +15,7 @@ Le vidéo-mapping consiste à faire épouser à l'image la surface sur laquelle 
 | **Grille de déformation** (`texture.grid_warp`) | une surface courbe ou irrégulière | déforme l'image avec une grille de points de contrôle |
 | **Masque dessiné** (`texture.mask_shape`) | découper une zone : fenêtre, porte, objet | masque l'image dans un contour tracé à la main |
 | **Fondu de bord** (`texture.edge_blend`) | le recouvrement entre deux projecteurs | adoucit un bord de l'image pour qu'il se fonde dans le voisin |
+| **Surfaces** (`texture.surfaces`) | plusieurs zones d'une même sortie | une source, une forme et une opacité par surface ([éditeur de surfaces](#éditeur-de-surfaces)) |
 
 Ces nœuds se chaînent : une source (une **Vidéo**, un **Texte**), puis un ou plusieurs de ces nœuds, puis une **Sortie écran**. L'ordre compte : le calage se règle sur la sortie du nœud, et un nœud qui déforme l'image placé après lui le décale (voir [Mode mapping sur la sortie](#mode-mapping-sur-la-sortie)).
 
@@ -84,6 +85,50 @@ Quand deux projecteurs se recouvrent, le bord commun est deux fois lumineux. Le 
 
 Un bord sans fondu (largeur 0) reste net.
 
+## Éditeur de surfaces
+
+Le nœud **Surfaces** (`texture.surfaces`) réunit toutes les surfaces d'une sortie : quadrilatères, triangles, ellipses, polygones et grilles. Chacune a sa source (entrées 1 à 8), sa région dans cette image, son opacité, son bord adouci et son mode de fusion. L'entrée **Canaux** pilote l'opacité de chaque surface, par son nom ou par son rang.
+
+### Coin 4 points, Grille ou Surfaces
+
+| Cas | Nœud conseillé |
+|---|---|
+| Une seule surface plane, image entière | **Coin 4 points** : le plus direct, ses coins se modulent par des canaux |
+| Une seule surface courbe ou irrégulière, image entière | **Grille de déformation** |
+| Plusieurs zones à remplir (fenêtres, portes, faces d'un objet), chacune avec son image | **Surfaces** : un seul nœud au lieu d'une chaîne Coin 4 points, Masque et Composite par zone |
+
+Les nœuds **Coin 4 points** et **Grille de déformation** restent inchangés.
+
+### Exemple : une façade à fenêtres
+
+1. Reliez une image ou une vidéo à l'entrée 1 d'un nœud **Surfaces**, et le nœud à une **Sortie écran** en plein écran sur le projecteur.
+2. Dans ses paramètres, **Disposition de départ** : choisissez les **Colonnes**, les **Lignes** et l'**Espacement**, puis **Ajouter 15 quadrilatères** (le nombre suit vos réglages). **Découper l'image entre eux** donne à chaque fenêtre sa part de l'image.
+3. Cliquez **Caler à la souris** : la visionneuse montre tous les contours. Cliquez une surface, puis glissez ses coins sur la vraie fenêtre.
+4. Dans la liste du panneau, renommez, masquez, réordonnez, cherchez une surface. La surface choisie dans la liste est celle du mode mapping.
+5. Réglez sa source, sa région, son opacité, son adoucissement et sa fusion sous **Surface choisie**.
+
+![Le mode mapping sur une façade : toutes les surfaces sont tracées, la surface choisie montre ses points](../../../assets/guide/surfaces.png)
+
+Avec une caméra, les fenêtres peuvent aussi être posées directement sur une photo de la façade : voir [Calibrer avec une caméra](../calibrage-camera/#poser-les-surfaces-sur-la-photo).
+
+### Commandes du mode mapping sur les surfaces
+
+| Commande | Effet |
+|---|---|
+| Clic | choisit une surface ; un second clic au même endroit prend celle du dessous |
+| **Maj** + clic ou rectangle | plusieurs points |
+| Glisser | déplace les points choisis ou la surface, avec aimantation sur les points et les bords des autres surfaces et sur les bords et le centre de la sortie |
+| **Ctrl** pendant un geste | suspend l'aimantation ; **S** la coupe ou la remet |
+| Clic droit | actions : dupliquer, verrouiller, ordre, supprimer, ajouter un point à un polygone |
+| **N**, **Ctrl+D**, **Suppr** | ajouter un quadrilatère, dupliquer, supprimer |
+| **Page préc.** / **Page suiv.** | avancer ou reculer (avec **Maj** : tout devant, tout derrière) |
+| **L** | verrouiller : la surface se choisit mais ne bouge plus |
+| Flèches | un pixel de la sortie (avec **Maj** : un dixième) |
+
+Le bouton **Surface** de la barre du mode ajoute un quadrilatère, un triangle, une ellipse, un polygone ou une grille. Un geste complet est une seule annulation.
+
+Une surface pliée ou aplatie n'est pas dessinée et le nœud l'annonce par un avertissement, sans figer le reste. Un triangle ne corrige pas la perspective : pour cela, utilisez un quadrilatère.
+
 ## Mode mapping sur la sortie
 
 Le mode mapping cale la projection directement sur l'image, à la souris et au clavier, sans passer par les paramètres. Les poignées s'affichent soit sur la fenêtre de sortie, soit sur la visionneuse de la fenêtre principale.
@@ -94,7 +139,7 @@ Le mode mapping cale la projection directement sur l'image, à la souris et au c
 
 **En vue de performance** (F10), le mode mapping est indisponible : la fenêtre de sortie continue d'afficher l'image, mais **M** et le bouton de la visionneuse n'ouvrent pas le mode, un mode déjà actif se ferme, et les poignées, les flèches, Ctrl+Z / Ctrl+Y ne modifient rien tant que la vue est active.
 
-**La cible** : c'est le dernier nœud sélectionné s'il fait partie des nœuds de calage en amont de la sortie (Coin 4 points, Grille de déformation, Masque dessiné, Fondu de bord), sinon le plus proche de la sortie. **Tab** passe à la cible suivante. Une bannière en haut de la fenêtre (ou de la visionneuse) indique la cible.
+**La cible** : c'est le dernier nœud sélectionné s'il fait partie des nœuds de calage en amont de la sortie (Coin 4 points, Grille de déformation, Masque dessiné, Fondu de bord, Surfaces, et le [Projecteur calé](../calage-3d/)), sinon le plus proche de la sortie. **Tab** passe à la cible suivante. Une bannière en haut de la fenêtre (ou de la visionneuse) indique la cible.
 
 | Commande | Effet |
 |---|---|

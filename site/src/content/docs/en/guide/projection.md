@@ -1,11 +1,11 @@
 ---
 title: Projection
-description: "Fit a projection onto a surface: four-point corner pin, grid warp, drawn mask, edge blend between projectors, mapping mode on the output and the multi-projector assistant."
+description: "Fit a projection onto a surface: four-point corner pin, grid warp, surface editor, drawn mask, edge blend between projectors, mapping mode on the output and the multi-projector assistant."
 sidebar:
   order: 15
 ---
 
-Video mapping means making the image fit the surface it is projected onto: a wall, a tilted screen, a box, a facade. Projekt provides four nodes for this, a mapping mode that works directly on the output window, and an assistant that splits one image over several projectors.
+Video mapping means making the image fit the surface it is projected onto: a wall, a tilted screen, a box, a facade. Projekt provides five nodes for this, a mapping mode that works directly on the output window, and an assistant that splits one image over several projectors.
 
 ## Choosing the node
 
@@ -15,6 +15,7 @@ Video mapping means making the image fit the surface it is projected onto: a wal
 | **Grid Warp** (`texture.grid_warp`) | a curved or irregular surface | warps the image with a grid of control points |
 | **Drawn Mask** (`texture.mask_shape`) | cutting out an area: window, door, object | masks the image inside an outline drawn by hand |
 | **Edge Blend** (`texture.edge_blend`) | the overlap between two projectors | softens one edge of the image so it fades into the neighbour |
+| **Surfaces** (`texture.surfaces`) | several areas of one output | a source, a shape and an opacity per surface ([surface editor](#surface-editor)) |
 
 These nodes chain: a source (a **Video**, a **Text**), then one or more of these nodes, then a **Screen Output**. Order matters: the alignment is set on the output of the node, and a node that moves the image placed after it shifts the alignment (see [Mapping mode on the output](#mapping-mode-on-the-output)).
 
@@ -84,6 +85,50 @@ When two projectors overlap, the shared edge is twice as bright. Edge Blend make
 
 An edge with a blend width of 0 stays sharp.
 
+## Surface editor
+
+The **Surfaces** node (`texture.surfaces`) holds every surface of an output: quads, triangles, ellipses, polygons and grids. Each has its source (inputs 1 to 8), its region in that image, its opacity, its edge feather and its blend mode. The **Channels** input drives the opacity of each surface, by name or by rank.
+
+### Corner Pin, Grid Warp or Surfaces
+
+| Case | Recommended node |
+|---|---|
+| A single flat surface, the whole image | **Corner Pin**: the most direct, and its corners can be driven by channels |
+| A single curved or irregular surface, the whole image | **Grid Warp** |
+| Several areas to fill (windows, doors, faces of an object), each with its image | **Surfaces**: one node instead of a Corner Pin, Mask and Composite chain per area |
+
+The **Corner Pin** and **Grid Warp** nodes are unchanged.
+
+### Example: a facade with windows
+
+1. Connect an image or a video to input 1 of a **Surfaces** node, and the node to a **Screen Output** in full screen on the projector.
+2. In its settings, **Starting layout**: choose the **Columns**, the **Rows** and the **Spacing**, then **Add 15 quads** (the number follows your settings). **Split the image between them** gives each window its share of the image.
+3. Click **Align with the mouse**: the viewer shows all the outlines. Click a surface, then drag its corners onto the real window.
+4. In the list of the panel, rename, hide, reorder or search for a surface. The surface chosen in the list is the one of the mapping mode.
+5. Set its source, region, opacity, feather and blend under **Chosen surface**.
+
+![Mapping mode on a facade: every surface is outlined, the chosen one shows its points](../../../../assets/guide/surfaces.png)
+
+With a camera, the windows can also be placed directly on a photo of the facade: see [Calibrate with a camera](../calibrage-camera/#placing-the-surfaces-on-the-photo).
+
+### Mapping mode commands on surfaces
+
+| Command | Effect |
+|---|---|
+| Click | chooses a surface; a second click at the same place takes the one below |
+| **Shift** + click or rectangle | several points |
+| Drag | moves the chosen points or the surface, snapping to the points and edges of the other surfaces and to the edges and centre of the output |
+| **Ctrl** during a gesture | suspends snapping; **S** turns it off or on |
+| Right click | actions: duplicate, lock, order, remove, add a point to a polygon |
+| **N**, **Ctrl+D**, **Delete** | add a quad, duplicate, remove |
+| **Page Up** / **Page Down** | bring forward or send back (with **Shift**: to the very front or back) |
+| **L** | lock: the surface can be chosen but no longer moves |
+| Arrows | one output pixel (with **Shift**: a tenth) |
+
+The **Surface** button of the mode bar adds a quad, a triangle, an ellipse, a polygon or a grid. A whole gesture is a single undo.
+
+A folded or flattened surface is not drawn and the node says so with a warning, without freezing the rest. A triangle does not correct perspective: use a quad for that.
+
 ## Mapping mode on the output
 
 Mapping mode aligns the projection directly on the image, with the mouse and the keyboard, without going through the parameters. The handles are shown either on the output window or on the viewer of the main window.
@@ -94,7 +139,7 @@ Mapping mode aligns the projection directly on the image, with the mouse and the
 
 **In the performance view** (F10), mapping mode is unavailable: the output window keeps showing the image, but neither **M** nor the viewer button opens the mode, a mode already on closes, and the handles, the arrow keys and Ctrl+Z / Ctrl+Y change nothing while the view is active.
 
-**The target**: it is the last selected node if it is one of the alignment nodes upstream of the output (Corner Pin, Grid Warp, Drawn Mask, Edge Blend), otherwise the one nearest to the output. **Tab** moves to the next target. A banner at the top of the window (or of the viewer) shows the target.
+**The target**: it is the last selected node if it is one of the alignment nodes upstream of the output (Corner Pin, Grid Warp, Drawn Mask, Edge Blend, Surfaces, and the [Aligned Projector](../calage-3d/)), otherwise the one nearest to the output. **Tab** moves to the next target. A banner at the top of the window (or of the viewer) shows the target.
 
 | Control | Effect |
 |---|---|
