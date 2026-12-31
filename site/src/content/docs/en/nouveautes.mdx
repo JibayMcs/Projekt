@@ -5,6 +5,41 @@ description: "Version history of Projekt."
 
 {/* Generated from CHANGELOG.en.md by scripts/generer-nouveautes.sh */}
 
+## [0.16.0] - 2026-12-31
+
+This version brings surface mapping, calibration with a phone or a camera, 3D alignment of a projector and depth estimated by AI, as well as expressions on settings, simulations and 3D particles on the graphics card, new picture sources, and fixes the cases where a project, a scene or an export could be lost.
+
+### New features
+- **Surfaces**: a single node holds every mapping surface of an output (quads, triangles, ellipses, polygons, grids), each with its source, region, opacity, edge feather and blend mode. They are edited with the mouse, with snapping, and a starting layout creates the windows of a facade.
+- **Calibrate with a camera** (Projection menu): Projekt projects patterns, filmed by a phone (QR code, no application to install, also over a USB cable or a hotspot), a webcam or a video file, and measures where each pixel of the projector lands. The projection flashes: a warning says so before it starts.
+- **Surfaces on the photo**: after the measurement, place the surfaces on the photo of the facade, with proposals to check, and move them back if the projector moved.
+- **Straighten the image**: the image looks straight from where the camera is, with one or several projectors, fades included.
+- **3D alignment**: the **Aligned Projector** node finds the position and optics of a projector from points of a 3D model, placed with the mouse or clicked on the photo. The 3D cameras have a lens shift (`shift_x`, `shift_y`).
+- **AI Depth**: a node estimates a **relative** depth (not in meters) of a camera or video live (11 to 13 per second on an RTX 4070 laptop), and **Compute depth** writes it for a file. The model is downloaded on demand, after you agree.
+- Calibration and 3D alignment have only been checked by simulation: not yet with a real projector, a real phone or on Windows.
+- **Expressions**: a setting can be computed by a formula (link icon, **Compute with an expression**, or `=` in a number field) from time, the Ableton tempo, channels of another node or cells of a table, with completion and errors shown under the field. Claude can also set them over MCP.
+- **Table**: a node reads a CSV or TSV, typed or from a file, publishes the number columns as channels and supplies texts to expressions.
+- **Compute**: a node runs a WGSL compute shader with a memory kept from one frame to the next.
+- **Fluid** and **Reaction-Diffusion**: two simulations on the graphics card, for smoke, ink and living patterns.
+- **3D Particles**: up to a million particles, with **Particle Force** and **Particle Collider** (including a force written in WGSL), rendered as points, sprites, trails or meshes, with shadows for meshes and sorting of transparent sprites.
+- **Photoshop Layers**: a node reads a PSD file and outputs the merged picture, a layer or a group, reloaded on every save.
+- **Depth camera** and **Depth points**: **simulated** depth or depth played back from a recording, as a texture and a point cloud. No real sensor is supported.
+- **Screen capture on Wayland** (`portal` source) through the sharing window of the system. It has not been tried on a real Wayland session yet.
+- **Antialias** (FXAA) and **Points to texture**: smooth edges, and read the points of a geometry in a shader.
+- **Guarded shaders**: an endless loop stops after an iteration budget and the node warns you, instead of freezing the graphics card.
+- **Align with the mouse**: the Corner Pin, Grid Warp, Drawn Mask and Edge Blend nodes have an **Align with the mouse** button in their settings. It starts mapping mode on the output the node is connected to.
+
+### Fixes
+- **Closing Projekt** with unsaved changes now asks: Save, Don't save or Cancel. The question names the project and the scene concerned, and the window stays open if the save fails.
+- **What you are still typing** (code, note, node name) is taken into account before saving, closing or switching projects.
+- **Notes and frames**: closing the edit window with its cross or Escape keeps your text. Ctrl+Z takes it back, **Cancel** drops it.
+- **After an abrupt stop**, unsaved work is reloaded and reported as such, without touching your file. Work from another project or from a second window is set aside and offered back.
+- **Scenes**: their changes are copied aside and offered back after an abrupt stop. A scene can no longer overwrite the main project, and a scene requested by one project no longer lands in the next one.
+- **Several Projekt windows** no longer overwrite each other's automatic copy.
+- **File explorer**: a path chosen after the project changed is no longer used.
+- **Export**: an existing video is only replaced after you confirm it in the window, and only once the new export is complete. A new image sequence goes to a new folder instead of mixing with the old one. A canceled or failed export no longer deletes anything that existed.
+- **Live recording**: two recordings started within the same second no longer overwrite each other. "Saved" shows once the file is really finished, an error is reported, and quitting Projekt closes the files first.
+
 ## [0.15.0] - 2026-12-19
 
 This version gets Projekt ready for the stage: video mapping on the output window, MIDI learn, control panels and a performance view. The interface has also been reviewed from end to end.

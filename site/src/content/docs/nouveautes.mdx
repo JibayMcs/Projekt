@@ -5,6 +5,41 @@ description: "Historique des versions de Projekt."
 
 {/* Page générée depuis CHANGELOG.md par scripts/generer-nouveautes.sh */}
 
+## [0.16.0] - 2026-12-31
+
+Cette version apporte le mapping par surfaces, le calibrage avec un téléphone ou une caméra, le calage 3D d'un projecteur et la profondeur estimée par IA, ainsi que les expressions sur les réglages, les simulations et les particules 3D sur la carte graphique, de nouvelles sources d'images, et corrige les cas où un projet, une scène ou un export pouvait être perdu.
+
+### Nouveautés
+- **Surfaces** : un seul nœud porte toutes les surfaces de mapping d'une sortie (quadrilatères, triangles, ellipses, polygones, grilles), chacune avec sa source, sa région, son opacité, son bord adouci et son mode de fusion. Elles s'éditent à la souris, avec aimantation, et une disposition de départ crée les fenêtres d'une façade.
+- **Calibrer avec une caméra** (menu Projection) : Projekt projette des motifs, filmés par un téléphone (QR code, sans application à installer, aussi par câble USB ou point d'accès), une webcam ou un fichier vidéo, et mesure où tombe chaque pixel du projecteur. La projection clignote : un avertissement le dit avant de la lancer.
+- **Surfaces sur la photo** : après la mesure, posez les surfaces sur la photo de la façade, avec des propositions à vérifier, et replacez-les si le projecteur a bougé.
+- **Redresser l'image** : l'image paraît droite depuis l'endroit de la caméra, avec un ou plusieurs projecteurs, fondus compris.
+- **Calage 3D** : le nœud **Projecteur calé** retrouve la position et l'optique d'un projecteur à partir de points d'un modèle 3D, placés à la souris ou cliqués sur la photo. Les caméras 3D ont un décalage d'optique (`shift_x`, `shift_y`).
+- **Profondeur par IA** : un nœud estime une profondeur **relative** (pas en mètres) d'une caméra ou d'une vidéo en direct (11 à 13 par seconde sur un portable RTX 4070), et **Calculer la profondeur** l'écrit pour un fichier. Le modèle est téléchargé à la demande, après votre accord.
+- Le calibrage et le calage 3D n'ont été vérifiés qu'en simulation : pas encore avec un vrai projecteur, un vrai téléphone ni sous Windows.
+- **Expressions** : un réglage peut être calculé par une formule (icône de lien, **Calculer par une expression**, ou `=` dans un champ numérique) à partir du temps, du tempo d'Ableton, des canaux d'un autre nœud ou des cellules d'un tableau, avec complétion et erreurs signalées sous le champ. Claude peut aussi les poser par MCP.
+- **Tableau** : un nœud lit un CSV ou un TSV, saisi ou dans un fichier, publie les colonnes numériques en canaux et fournit des textes aux expressions.
+- **Compute** : un nœud exécute un shader compute WGSL avec une mémoire conservée d'une image à l'autre.
+- **Fluide** et **Réaction-diffusion** : deux simulations sur la carte graphique, pour la fumée, l'encre et les motifs vivants.
+- **Particules 3D** : jusqu'à un million de particules, avec **Force de particules** et **Collision de particules** (dont une force écrite en WGSL), rendues en points, sprites, traits ou maillages, avec ombres pour les maillages et tri des sprites transparents.
+- **Calques Photoshop** : un nœud lit un fichier PSD et sort l'image fusionnée, un calque ou un groupe, rechargé à chaque enregistrement.
+- **Caméra de profondeur** et **Points de profondeur** : profondeur **simulée** ou rejouée depuis un enregistrement, en texture et en nuage de points. Aucun capteur réel n'est pris en charge.
+- **Capture d'écran sous Wayland** (source `portal`) par la fenêtre de partage du système. Elle n'a pas encore été essayée sur une vraie session Wayland.
+- **Anticrénelage** (FXAA) et **Points en texture** : adoucir les bords, et lire les points d'une géométrie dans un shader.
+- **Shaders protégés** : une boucle infinie s'arrête après un budget d'itérations et le nœud avertit, au lieu de figer la carte graphique.
+- **Caler à la souris** : les nœuds Coin 4 points, Grille de déformation, Masque dessiné et Fondu de bord ont un bouton **Caler à la souris** dans leurs paramètres. Il lance le mode mapping sur la sortie reliée au nœud.
+
+### Corrections
+- **Fermer Projekt** avec des modifications non enregistrées pose maintenant la question : Enregistrer, Ne pas enregistrer ou Annuler. Elle nomme le projet et la scène concernés, et la fenêtre reste ouverte si l'enregistrement échoue.
+- **Ce que vous êtes en train de taper** (code, note, nom de nœud) est pris en compte avant d'enregistrer, de fermer ou de changer de projet.
+- **Notes et cadres** : fermer la fenêtre de modification par la croix ou Échap garde votre texte. Ctrl+Z revient en arrière, **Annuler** abandonne.
+- **Après un arrêt brutal**, le travail non enregistré est rechargé et signalé comme tel, sans toucher à votre fichier. Le travail d'un autre projet ou d'une seconde fenêtre est mis de côté et proposé à la reprise.
+- **Scènes** : leurs modifications sont copiées à part et proposées à la reprise après un arrêt brutal. Une scène ne peut plus écraser le projet principal, et une scène demandée par un projet n'arrive plus dans le suivant.
+- **Plusieurs fenêtres de Projekt** ne s'écrasent plus leur copie automatique.
+- **Explorateur de fichiers** : un chemin choisi après un changement de projet n'est plus utilisé.
+- **Export** : une vidéo existante n'est remplacée qu'après confirmation dans la fenêtre, et seulement quand le nouvel export est complet. Une nouvelle séquence d'images va dans un nouveau dossier au lieu de se mélanger à l'ancienne. Un export annulé ou en échec ne supprime plus rien d'existant.
+- **Enregistrement en direct** : deux enregistrements lancés dans la même seconde ne s'écrasent plus. « Enregistré » s'affiche une fois le fichier vraiment terminé, une erreur est signalée, et quitter Projekt ferme d'abord les fichiers.
+
 ## [0.15.0] - 2026-12-19
 
 Cette version prépare Projekt pour la scène : vidéo-mapping sur la fenêtre de sortie, apprentissage MIDI, panneaux de contrôle et vue de performance. L'interface a aussi été revue de bout en bout.
